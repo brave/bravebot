@@ -74,7 +74,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [import.md](import.md) | `IMPORT` | 12 | a first start with nothing configured: what Claude Code and opencode set up, or a running Ollama, LM Studio or llama-server serves, and what of it may be copied here |
 | [compaction.md](compaction.md) | `COMPACT` | 20 | shortening a long conversation into a summary of itself, in the request only |
 | [retrieval.md](retrieval.md) | `RETRIEVE` | 23 | retrieving earlier excerpts of a long bot conversation instead of summarising it: the setting, what is embedded, the file the vectors are kept in, the request a retrieving turn sends, and what an administrator may pin |
-| [loop.md](loop.md) | `LOOP` | 18 | sending a prompt again and again until somebody stops it, or once after a delay |
+| [loop.md](loop.md) | `LOOP` | 19 | sending a prompt again and again until somebody stops it, or once after a delay, and the measurement-only record of what each tick did |
 | [triggers.md](triggers.md) | `TRIGGER` | 11 | `bravebot trigger`: a prompt registered under a name and an event, the loopback listener that starts it for a signed delivery, and what it is given and allowed |
 | [goal.md](goal.md) | `GOAL` | 20 | one condition a person set, judged after every turn, until it holds |
 | [open-loops.md](open-loops.md) | `OPEN` | 7 | proposed, nothing built: the unfinished business a session leaves, found by fixed rules, shown when it changes, and told to the planner |
@@ -131,7 +131,7 @@ the routing-versus-content split they share.
 | [tools/search-skills.md](tools/search-skills.md) | `FINDSKILL` | 4 | `search_skills` |
 | [tools/todo-write.md](tools/todo-write.md) | `TODO` | 4 | `todo_write` |
 | [tools/team-board.md](tools/team-board.md) | `TEAMBOARD` | 12 | `team_board`, offered only with `swarm` on: a board of tasks the driver starts in dependency order |
-| [tools/schedule-next.md](tools/schedule-next.md) | `SCHED` | 6 | `schedule_next` |
+| [tools/schedule-next.md](tools/schedule-next.md) | `SCHED` | 7 | `schedule_next` |
 | [tools/watch-file.md](tools/watch-file.md) | `ARM` | 6 | `watch_file` |
 | [tools/ask-user.md](tools/ask-user.md) | `ASK` | 13 | `ask_user` |
 | [tools/request-path.md](tools/request-path.md) | `PATHREQ` | 7 | `request_path` |

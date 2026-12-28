@@ -3278,6 +3278,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
             output.changed_a_file,
             output.ran_a_program,
             output.command_failed,
+            output.left_running,
         );
     }
     if output.wrote_in_the_session_directory {

@@ -13529,6 +13529,7 @@ mod tests {
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: true,
+            last_command_not_ended: false,
         };
         handle.set_work(work);
         // A name that is not UTF-8 is kept as its bytes, not its lossy spelling (PATH-001).

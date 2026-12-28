@@ -181,3 +181,20 @@ view.
 
 `verified-by: bravebot_agent::tools::tests::scheduling::the_descriptions_quote_the_cache_bound_in_force_and_what_a_longer_wait_costs`
 `verified-by: bravebot_agent::tools::tests::scheduling::the_confirmation_names_the_cache_bound_and_a_wait_over_it_is_kept_as_asked`
+
+<a id="SCHED-8"></a>
+### SCHED-8: a loop's measured evidence does not change what this tool decides
+
+The per-tick record and saturation report of [LOOP-19](../loop.md#LOOP-19) read the counters the
+driver kept for a turn. The module that makes them, `crates/agent/src/saturation.rs`, is not called
+from the terminal client or the desktop bridge yet, so a running loop does not record or report
+anything. Nothing they hold is passed to this tool, offered in its description or
+used to choose its `delay_seconds`, `noop` or `stop`, and a loop whose ticks stopped changing
+anything is still ended only by a `stop` the turn itself sent ([SCHED-4](#SCHED-4)) or by the
+endings [LOOP-11](../loop.md#LOOP-11) lists.
+
+**Why.** The planner chooses a moment and the driver does not choose from what a turn produced
+([SCHED-1](#SCHED-1)). A stop rule fed by the evidence would put test output and patches in that
+decision.
+
+`verified-by: by-construction (nothing in the tick path or in this tool's code calls crates/agent/src/saturation.rs yet, and that module imports nothing from repeat.rs or tools.rs, so no figure it holds reaches this tool; the day a tick records evidence, a test must drive that path and compare the tick ends and this tool's results with and without it)`

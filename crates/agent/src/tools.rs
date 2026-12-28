@@ -266,6 +266,9 @@ pub struct Output {
     /// Whether the program this call ran ended badly: a stage exited with a status other than 0,
     /// or the line was stopped. False where no program ran (OPEN-1).
     pub command_failed: bool,
+    /// Whether the program this call ran was left running in the background, so the call ended
+    /// without an exit status. False for a line that ran to its end.
+    pub left_running: bool,
     /// Whether a program was started, whatever came of the call.
     ///
     /// Wider than `ran_a_program`, which says a program ran: a line that failed after an earlier
@@ -2110,6 +2113,8 @@ struct Produced {
     ran_a_program: bool,
     /// Whether the program it ran ended badly (OPEN-1).
     command_failed: bool,
+    /// Whether the program it ran was left running in the background.
+    left_running: bool,
     /// Whether a program was started, including a call that was then refused or failed.
     started_a_program: bool,
     /// See [`Output::run_may_change_files`].
@@ -2268,6 +2273,7 @@ impl Produced {
             wrote_in_the_session_directory: false,
             ran_a_program: false,
             command_failed: false,
+            left_running: false,
             started_a_program: false,
             run_may_change_files: false,
             ran_git_in: Vec::new(),
@@ -2402,6 +2408,15 @@ impl Produced {
     fn having_run_a_program(mut self) -> Self {
         self.ran_a_program = true;
         self.started_a_program = true;
+        self
+    }
+
+    /// Say that the program this call ran was left running in the background.
+    ///
+    /// The call ended without an exit status. The driver may learn one later in the turn, but the
+    /// work record's mark does not take it (LOOP-19).
+    fn having_left_it_running(mut self) -> Self {
+        self.left_running = true;
         self
     }
 
@@ -4273,6 +4288,7 @@ fn output_of(
         wrote_in_the_session_directory: produced.wrote_in_the_session_directory,
         ran_a_program: produced.ran_a_program,
         command_failed: produced.command_failed,
+        left_running: produced.left_running,
         started_a_program: produced.started_a_program,
         run_may_change_files: produced.run_may_change_files,
         ran_git_in: produced.ran_git_in,
@@ -14200,6 +14216,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 )
                 .started_in_the_background(name, tools.jobs.is_kept(), tools.beside)
                 .having_run_a_program()
+                .having_left_it_running()
             }
             // A program refused for want of confinement is told as a foreground one is and earns
             // the same request (SANDBOX-17, SANDBOX-29), whether it is the whole of the line or
@@ -14317,7 +14334,8 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                     tools.jobs.is_kept(),
                     tools.beside,
                 )
-                .having_run_a_program();
+                .having_run_a_program()
+                .having_left_it_running();
             }
             Ok(crate::exec::Waited::Ran(ran)) => Ok(ran),
             Err(error) => Err(error),

@@ -25786,6 +25786,7 @@ fn a_turns_outcome_carries_the_summary_of_its_work() {
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         },
         "two writes to one file are two writes, and a pipeline is one command"
     );
@@ -25862,6 +25863,7 @@ fn a_run_line_that_changes_a_file_is_recorded_as_a_write() {
             commands: 1,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         },
         "one line that wrote a file is one write and one command, not two writes"
     );
@@ -25889,6 +25891,7 @@ fn a_run_line_that_writes_and_then_exits_nonzero_is_recorded_as_a_write() {
             commands: 1,
             ran_after_last_write: false,
             last_command_failed: true,
+            last_command_not_ended: false,
         },
         "a line that wrote and then failed is one write and one command"
     );
@@ -25937,6 +25940,7 @@ fn a_run_line_that_writes_only_build_output_is_not_a_write() {
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         },
         "build output in an ignored directory is not a change to the project"
     );
@@ -25977,6 +25981,7 @@ fn a_run_line_that_changes_nothing_is_not_a_write() {
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         }
     );
 }
@@ -27644,6 +27649,7 @@ fn the_record_of_a_turn_that_delivers_its_change_through_run_lines_counts_those_
             commands: 9,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         },
         "the worktree, the patch and the three copies are five writes among nine commands"
     );
@@ -27699,6 +27705,7 @@ fn a_run_line_started_in_the_background_counts_its_write_when_it_ends() {
             commands: 1,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: true,
         },
         "a background line that made a file is one command and one write, with the write last"
     );
@@ -27789,6 +27796,7 @@ fn a_moved_line_counts_what_it_wrote_before_the_move() {
             commands: 1,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: true,
         },
         "a moved line that made a file is one command and one write"
     );
@@ -27865,6 +27873,7 @@ fn a_moved_line_counts_what_it_wrote_after_the_move() {
             commands: 1,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: true,
         },
         "a moved line that made a file after the move is one command and one write"
     );
@@ -27894,6 +27903,7 @@ fn a_background_line_that_changes_nothing_counts_no_write() {
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: true,
         },
         "a background line that changed nothing was counted as a write"
     );
@@ -28002,6 +28012,7 @@ fn a_job_whose_end_job_output_reports_counts_its_write_once() {
             commands: 2,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         },
         "a job reported by job_output was not counted exactly once, at that call"
     );
@@ -28069,6 +28080,7 @@ fn a_job_whose_end_is_learned_between_rounds_counts_its_write_once() {
             commands: 1,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: true,
         },
         "a job whose end was learned between rounds was not counted exactly once"
     );
@@ -28109,6 +28121,7 @@ fn a_job_running_across_a_write_tool_counts_that_write_again() {
             commands: 1,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: true,
         },
         "the job's comparison did not cover the write made while it ran"
     );
@@ -28213,6 +28226,7 @@ fn a_kept_job_that_writes_after_its_turn_is_counted_in_the_turn_that_learns_of_i
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: true,
         },
         "the turn that started the job counted a write it never saw"
     );
@@ -28223,6 +28237,7 @@ fn a_kept_job_that_writes_after_its_turn_is_counted_in_the_turn_that_learns_of_i
             commands: 0,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         },
         "the turn that learned of the kept job's end did not count its write"
     );
@@ -28317,6 +28332,7 @@ fn a_kept_job_whose_end_a_later_job_output_reports_is_counted_as_a_programs_writ
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: true,
         },
         "the turn that started the job counted a write it never saw"
     );
@@ -28327,6 +28343,7 @@ fn a_kept_job_whose_end_a_later_job_output_reports_is_counted_as_a_programs_writ
             commands: 0,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         },
         "the turn whose job_output reported the kept job's end did not count its write once"
     );
@@ -28401,6 +28418,7 @@ fn a_job_stopped_with_the_turn_counts_what_it_wrote_before_the_stop() {
             commands: 1,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: true,
         },
         "a job stopped with the turn did not count what it wrote"
     );
@@ -29007,6 +29025,7 @@ fn a_file_a_worker_delegate_changed_through_a_run_line_is_a_write_of_the_turn() 
             commands: 1,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         },
         "a file a worker in the turn's workspace changed with a run line was not the turn's write"
     );
@@ -29097,6 +29116,7 @@ fn a_file_a_delegate_in_a_checkout_changed_through_a_run_line_is_not_a_write_of_
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         },
         "a write a delegate made in its checkout was counted as the turn's"
     );
