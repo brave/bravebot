@@ -186,7 +186,9 @@ view.
 ### SCHED-8: a loop's measured evidence does not change what this tool decides
 
 The per-tick record and saturation report of [LOOP-19](../loop.md#LOOP-19) read the counters the
-driver kept for a turn. Nothing they hold is passed to this tool, offered in its description or
+driver kept for a turn. The module that makes them, `crates/agent/src/saturation.rs`, is not called
+from the terminal client or the desktop bridge yet, so a running loop does not record or report
+anything. Nothing they hold is passed to this tool, offered in its description or
 used to choose its `delay_seconds`, `noop` or `stop`, and a loop whose ticks stopped changing
 anything is still ended only by a `stop` the turn itself sent ([SCHED-4](#SCHED-4)) or by the
 endings [LOOP-11](../loop.md#LOOP-11) lists.

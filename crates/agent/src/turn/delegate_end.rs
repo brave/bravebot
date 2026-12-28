@@ -1461,6 +1461,7 @@ mod tests {
             commands,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         };
         let english = (
             answered_sentences("review", id, 3, 3, false),
@@ -1636,6 +1637,7 @@ mod tests {
             commands: 1,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         };
         assert_eq!(
             work_sentences(work, 0, true),
@@ -1662,6 +1664,7 @@ mod tests {
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         };
         assert_eq!(
             work_sentences(work, 1, false),

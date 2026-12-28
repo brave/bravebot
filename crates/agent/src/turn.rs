@@ -1396,19 +1396,33 @@ impl Worked {
     }
 
     /// Count what one call did, in the round it was made.
-    fn count(&mut self, round: usize, changed_a_file: bool, ran_a_program: bool, failed: bool) {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "each flag is one fact about the same call, read at one call site"
+    )]
+    fn count(
+        &mut self,
+        round: usize,
+        changed_a_file: bool,
+        ran_a_program: bool,
+        failed: bool,
+        left_running: bool,
+    ) {
         if changed_a_file {
             self.changed_at.get_or_insert(round);
         }
         self.ran_a_program |= ran_a_program;
         self.work.count(changed_a_file, ran_a_program, failed);
+        if ran_a_program && left_running {
+            self.work.last_command_not_ended = true;
+        }
     }
 
     /// Count a background job's write, learned at its end in `round`: one write and no command,
     /// since the command was counted when its line started (GROUND-1). A program made the change,
     /// so TURN-4 does not say none ran, even in a later turn than the one that started the job.
     fn count_job_write(&mut self, round: usize) {
-        self.count(round, true, false, false);
+        self.count(round, true, false, false, false);
         self.ran_a_program = true;
     }
 
@@ -1436,6 +1450,7 @@ impl Worked {
         self.work.then(crate::outcome::Work {
             commands: delegate.work.commands,
             last_command_failed: delegate.work.last_command_failed,
+            last_command_not_ended: delegate.work.last_command_not_ended,
             ..Default::default()
         });
     }
@@ -7784,6 +7799,7 @@ mod tests {
         commands: 2,
         ran_after_last_write: true,
         last_command_failed: false,
+        last_command_not_ended: false,
     };
 
     /// GROUND-2. A delegate's report reaches the planner beside the driver's count of what the
@@ -7895,6 +7911,7 @@ mod tests {
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         };
         let said = "ran 1 command and made 0 writes in the project and 1 in the session directory";
         for came in [Came::Clean, Came::Untrusted, Came::Failed] {
@@ -7939,11 +7956,12 @@ mod tests {
                 commands: 0,
                 ran_after_last_write: false,
                 last_command_failed: false,
+                last_command_not_ended: false,
             },
             ..Worked::default()
         };
         let mut turn = Worked::default();
-        turn.count(0, false, true, false);
+        turn.count(0, false, true, false, false);
         turn.adopt(1, delegate);
         assert_eq!(
             turn.work,
@@ -7952,10 +7970,11 @@ mod tests {
                 commands: 1,
                 ran_after_last_write: false,
                 last_command_failed: false,
+                last_command_not_ended: false,
             }
         );
         let mut turn = Worked::default();
-        turn.count(0, true, false, false);
+        turn.count(0, true, false, false, false);
         turn.adopt_run(Worked {
             work: BUILT,
             ..Worked::default()
@@ -7967,8 +7986,24 @@ mod tests {
                 commands: 2,
                 ran_after_last_write: true,
                 last_command_failed: false,
+                last_command_not_ended: false,
             }
         );
+    }
+
+    /// LOOP-19. A call that left its program running in the background marks the work record's last
+    /// command as not ended, and a later foreground call that ran a program clears it. Rejects a
+    /// count that drops the mark, and one that leaves it set after a program that ended.
+    #[test]
+    fn a_program_left_running_marks_the_last_command_as_not_ended() {
+        let mut turn = Worked::default();
+        turn.count(0, false, true, false, true);
+        assert!(turn.work.last_command_not_ended);
+        assert!(!turn.work.last_command_failed);
+        turn.count(1, false, false, false, true);
+        assert!(turn.work.last_command_not_ended);
+        turn.count(2, false, true, false, false);
+        assert!(!turn.work.last_command_not_ended);
     }
 
     /// GROUND-1, GROUND-2. The writes a delegate made in the session's own directory are kept

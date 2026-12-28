@@ -3188,6 +3188,7 @@ fn a_new_goal_starts_a_new_record() {
         commands: 1,
         ran_after_last_write: true,
         last_command_failed: false,
+        last_command_not_ended: false,
     };
     let mut s = session();
     s.start_goal("cargo test exits 0".to_string());

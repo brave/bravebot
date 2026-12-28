@@ -366,6 +366,7 @@ mod tests {
             commands,
             ran_after_last_write: after,
             last_command_failed: failed,
+            last_command_not_ended: false,
         }
     }
 

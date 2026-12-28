@@ -2,8 +2,8 @@
 //!
 //! The fixture is a loop of eight ticks. The first three each change a file and end with a passing
 //! program, so the ceiling is tick 3. Ticks 4 to 8 change nothing, run a program that passes and
-//! spend tokens. The assertions are about what the evidence shows after the ceiling. Nothing in the
-//! tick path records evidence yet, so no test here claims that recording ends no loop.
+//! spend tokens. The assertions are about what the evidence shows after the ceiling: the spend, the
+//! accepted edits, the program endings and the events in the trail, and what a report is asked with.
 
 #[path = "../test-support/mock_model.rs"]
 mod mock_model;
@@ -96,6 +96,31 @@ fn the_check_comes_from_the_programs_the_turn_ran() {
     assert_eq!(of(Work::default()), Check::NotRun);
     assert_eq!(of(failed), Check::Failed);
     assert_eq!(of(passed), Check::Passed);
+}
+
+/// A line started in the background, or moved to it, has no exit status when the tick ends. A
+/// wrong implementation that reads it as exit status 0 records `Passed`, and one that reads it as
+/// a failure records `Failed`; both are caught. A line that ran to its end after it is read by its
+/// own status.
+#[test]
+fn a_line_left_running_in_the_background_is_not_read_as_passed() {
+    let mut background = Work::default();
+    background.count(false, true, false);
+    background.last_command_not_ended = true;
+    let of = |work| TickEvidence::of_turn(1, 1, 0, work).check;
+    assert_eq!(of(background), Check::NotEnded);
+
+    let mut then_a_foreground_one = background;
+    then_a_foreground_one.count(false, true, false);
+    assert_eq!(of(then_a_foreground_one), Check::Passed);
+
+    let mut ledger = Ledger::default();
+    ledger.record(
+        &mut RecordingSink::new(),
+        TickEvidence::of_turn(1, 1, 0, background),
+    );
+    let whole = ledger.summary(0).whole;
+    assert_eq!((whole.not_ended, whole.passed, whole.failed), (1, 0, 0));
 }
 
 /// The report is one request that holds the figures and no tool, its text is not trusted, and

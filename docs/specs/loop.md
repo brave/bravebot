@@ -602,13 +602,22 @@ of them a tick belongs to, and the person asked for neither.
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/loop-command.test.mjs holds /after to taking the loop exit, waiting only behind a waiting loop line and drawing its answer as its own row, and ui/scripts/loop-status.test.mjs holds the composer row to naming a held /after line only where no loop is live and not counting it as one; make check-ui runs both)`
 
 <a id="LOOP-19"></a>
-### LOOP-19: what each tick did is measured and reported, and nothing in it stops a loop
+### LOOP-19: the saturation module records what a tick did and reports it when called, and nothing in it stops a loop
 
-The driver can keep one record per tick of a loop: the tick's number, the tokens its turn spent, the
-calls in it that changed a file, and how the last program it ran ended (none run, exit status 0, or
-anything else). Each is a counter the driver kept for the turn ([OPEN-1](open-loops.md#OPEN-1))
-and none is read from what a model, a program or a file said, so the record is trusted and public.
-Every record is also put in the event trail as a `loop_evidence` gate event.
+`crates/agent/src/saturation.rs` can keep one record per tick of a loop: the tick's number, the
+tokens its turn spent, the calls in it that changed a file, and how the last program it ran ended
+(none run, exit status 0, anything else, or a line left running in the background that had not
+ended). Each is a counter the driver kept for the turn ([OPEN-1](open-loops.md#OPEN-1)) and none is
+read from what a model, a program or a file said, so the record is trusted and public. A record is
+put in the event trail as a `loop_evidence` gate event when it is kept.
+
+The terminal client and the desktop bridge do not call this module yet, so a running loop records
+no tick, puts no `loop_evidence` event in the trail and makes no report, and a person cannot yet ask
+for the report. Recording each tick where it ends and giving a person a way to ask for the report
+are not built.
+
+A program started in the background, or moved to it, has no exit status when the tick ends and the
+driver learns none later, so the record keeps it as not ended and never as exit status 0.
 
 The figures can be summed over every tick and over the ticks after a ceiling, the last tick that is
 known to have been able to improve anything. A benchmark states the ceiling and the loop is not
@@ -617,8 +626,8 @@ endings for each of the two sums, so a loop that kept spending past its ceiling 
 no accepted edit.
 
 A written report is one request to a processor ([PROC-1](processors.md#PROC-1)) over those figures,
-with no tool and no memory of the session, and is made only where it was asked for. The text is
-quarantined: it is released for display alone, and nothing in the driver reads it.
+with no tool and no memory of the session, and is made only where the module is called to make it.
+The text is quarantined: it is released for display alone, and nothing in the driver reads it.
 
 The record and the report do not end a loop, delay one, change the interval or choose a line. What
 ends a loop stays what [LOOP-11](#LOOP-11) lists, and a turn's own `schedule_next` verdict
@@ -633,6 +642,7 @@ from progress evidence is not built.
 `verified-by: bravebot_agent::loop_saturation_benchmark::a_loop_past_its_ceiling_shows_its_spend_and_no_accepted_edit`
 `verified-by: bravebot_agent::loop_saturation_benchmark::each_tick_leaves_one_labelled_event_in_the_trail`
 `verified-by: bravebot_agent::loop_saturation_benchmark::the_check_comes_from_the_programs_the_turn_ran`
+`verified-by: bravebot_agent::loop_saturation_benchmark::a_line_left_running_in_the_background_is_not_read_as_passed`
 `verified-by: bravebot_agent::loop_saturation_benchmark::the_report_is_one_request_with_no_tools_and_quarantined_text`
 `verified-by: by-construction (nothing in the tick path calls crates/agent/src/saturation.rs yet, and that module imports nothing from repeat.rs, so no figure it holds can reach what ends or paces a loop; the day a tick records evidence, a test must drive that path and compare the tick ends with and without it)`
 

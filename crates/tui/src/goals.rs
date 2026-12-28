@@ -166,6 +166,7 @@ mod tests {
         commands: 1,
         ran_after_last_write: true,
         last_command_failed: false,
+        last_command_not_ended: false,
     };
 
     /// GROUND-4. Every turn the goal drives adds to its record, a later write after an earlier
@@ -179,6 +180,7 @@ mod tests {
             commands: 0,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         });
         assert_eq!(
             goal.record(),
@@ -187,6 +189,7 @@ mod tests {
                 commands: 1,
                 ran_after_last_write: false,
                 last_command_failed: false,
+                last_command_not_ended: false,
             }
         );
     }

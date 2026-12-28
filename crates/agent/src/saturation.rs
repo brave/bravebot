@@ -21,7 +21,9 @@ use std::fmt;
 ///
 /// Read from the exit status the driver already keeps ([`Work::last_command_failed`]) and never from
 /// what the program printed. A program of any kind counts, since the driver does not know which of
-/// them was a test.
+/// them was a test. A line left running in the background has no exit status when the tick ends, and
+/// the driver learns none later, so it is [`Check::NotEnded`] and never [`Check::Passed`]
+/// ([`Work::last_command_not_ended`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Check {
     /// The tick ran no program.
@@ -30,6 +32,9 @@ pub enum Check {
     Passed,
     /// The last program the tick ran ended badly (OPEN-1).
     Failed,
+    /// The last program the tick ran was started in the background, or moved to it, and had not
+    /// reported an exit status when the tick ended.
+    NotEnded,
 }
 
 impl fmt::Display for Check {
@@ -38,6 +43,7 @@ impl fmt::Display for Check {
             Self::NotRun => "no program run",
             Self::Passed => "last program passed",
             Self::Failed => "last program failed",
+            Self::NotEnded => "last program not ended",
         })
     }
 }
@@ -62,6 +68,8 @@ impl TickEvidence {
     pub fn of_turn(loop_number: usize, tick: usize, tokens: u64, work: Work) -> Self {
         let check = if work.commands == 0 {
             Check::NotRun
+        } else if work.last_command_not_ended {
+            Check::NotEnded
         } else if work.last_command_failed {
             Check::Failed
         } else {
@@ -92,6 +100,8 @@ pub struct Tally {
     pub failed: usize,
     /// Ticks that ran no program.
     pub not_run: usize,
+    /// Ticks whose last program had not ended, because it was left running in the background.
+    pub not_ended: usize,
 }
 
 impl Tally {
@@ -103,6 +113,7 @@ impl Tally {
             Check::Passed => &mut self.passed,
             Check::Failed => &mut self.failed,
             Check::NotRun => &mut self.not_run,
+            Check::NotEnded => &mut self.not_ended,
         };
         *kind = kind.saturating_add(1);
     }
@@ -125,13 +136,14 @@ impl Summary {
         let line = |name: &str, tally: &Tally| {
             format!(
                 "{name}: {} ticks, {} tokens, {} accepted edits, {} ticks whose last program passed, \
-                 {} failed, {} that ran none",
+                 {} failed, {} that ran none, {} whose last program had not ended",
                 tally.ticks,
                 tally.tokens,
                 tally.accepted_edits,
                 tally.passed,
                 tally.failed,
-                tally.not_run
+                tally.not_run,
+                tally.not_ended
             )
         };
         format!(
