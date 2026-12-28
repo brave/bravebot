@@ -651,6 +651,15 @@ pub struct Seeded {
     /// [`Task::every_tool_in_full`](crate::turn::Task::every_tool_in_full) here, as a delegate takes
     /// that turn's deadlines and confinement. A flag the caller chose and no byte of anything read.
     pub every_tool_in_full: bool,
+    /// Whether the delegate collects the issues and pull requests its own `run` commands name, for
+    /// the list the person reads (PANEL-16). `false` from [`seed`]; the turn that starts it sets its
+    /// own [`Task::keeps_links`](crate::turn::Task::keeps_links), a flag the caller chose. It makes
+    /// the delegate report references only: it never sets the session's link, is never told how a
+    /// creation is learned and is not offered `set_link`.
+    pub keeps_links: bool,
+    /// The repository a bare number in the delegate's command is read as belonging to, the spawning
+    /// turn's own (PANEL-16). `None` from [`seed`].
+    pub default_repository: Option<(String, String)>,
     /// The file this swarm run's record is appended to, shared by every delegate of the run.
     /// `None` from [`seed`]; the turn that starts it sets its own, which it made itself, so no
     /// byte of anything read names the file or decides whether there is one.
@@ -941,6 +950,8 @@ pub fn seed<S: Sink>(
         context: bravebot_core::label::Integrity::Trusted,
         first_request: None,
         every_tool_in_full: false,
+        keeps_links: false,
+        default_repository: None,
         swarm_record: None,
         inherited: None,
         reports: Vec::new(),
@@ -1201,6 +1212,8 @@ pub fn run(
 
     task.file_authority = Some(seeded.file_authority.clone());
     task.every_tool_in_full = seeded.every_tool_in_full;
+    task.keeps_links = seeded.keeps_links;
+    task.default_repository = seeded.default_repository.clone();
     task.swarm_record = seeded.swarm_record.clone();
     task.inherited = seeded.inherited.clone();
     task.dependency_reports = seeded.reports.clone();

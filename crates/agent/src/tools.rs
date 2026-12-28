@@ -14801,7 +14801,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             produced.command_failed = !ran.succeeded();
             // What the line created, from its own words and only where it ran and exited cleanly
             // (PANEL-18). The line is the one the planner wrote, which the gate above released.
-            if ran.succeeded() && tools.keeping_links {
+            if ran.succeeded() && tools.keeping_links && !tools.delegated {
                 produced.created = crate::links::creation_in_command(&line);
             }
             produced.started_a_program = true;

@@ -75,7 +75,16 @@ widening the passage to the whole word.
 only part of a symbol. This is an exception to "any exact unique passage" above.
 
 **How an edit that is not refused lands.** An approved edit is written as an approved write is
-([WRITE-10](write-file.md#WRITE-10)).
+([WRITE-10](write-file.md#WRITE-10)), and holds its crash durability and its limits. On Unix the
+edited file is synced before it is renamed over the file, and its directory after, so a crash
+leaves the complete old file or the complete edited one. That holds for an edit through a symbolic
+link as well, which replaces the file the link leads to and leaves the link. A file that is written
+in place for want of its other hard links is synced after the copy and can be left holding part of
+the edit by a failure during it. On other hosts every existing file is written in place, so every
+edit has that in-place limit: it is synced after the copy, and a failure during the copy can leave
+part of the edit.
+
+`verified-by: bravebot_agent::workspace::durability_tests::an_approved_edit_through_a_link_is_synced_and_a_crash_before_the_rename_keeps_the_file`
 
 `verified-by: bravebot_agent::workspace::an_approved_edit_that_fails_part_way_leaves_the_file_as_it_was`
 `verified-by: bravebot_agent::workspace::an_approved_edit_that_lands_records_the_edit_and_the_trust_of_its_body`
