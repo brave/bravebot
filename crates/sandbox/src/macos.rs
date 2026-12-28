@@ -1957,8 +1957,11 @@ mod argument_tests {
         std::fs::remove_dir_all(&scratch).ok();
     }
 
-    /// The same policy under the budget is the rows it always was, so the merge changes only a
-    /// policy too large to compile. The regression it rejects: merging at any size.
+    /// A row the caller named is the person's own grant, so it is kept as the row it is: a grant
+    /// of its directory with refusals beneath it would widen the grant or refuse a name the caller
+    /// meant. The budget here is one the 40 rows exceed, so the merge is consulted.
+    ///
+    /// The regression it rejects: merging rows the caller named, which are not listed ones.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn rows_the_caller_named_are_never_merged_into_a_grant_of_their_directory() {

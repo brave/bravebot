@@ -706,7 +706,9 @@ no word of the reply.
 **Why.** A model that reads a picture again after changing it, for example one it draws and checks
 in turn, otherwise sends every earlier version in every later request, whether or not the provider
 refuses, and the upload grows by the size of a file each round. The newest read of a name is the one
-the planner is looking at. A provider that limits the number or size of pictures and PDFs in a request refuses it with
+the planner is looking at. A count of the newest files that ignored the name would leave out a file
+of another name that the planner still needs, so only a read of the same name supersedes.
+A provider that limits the number or size of pictures and PDFs in a request refuses it with
 a status that does not say which part was too much. Without this step a recent exchange that holds
 the files keeps being refused, and a compaction that summarises older text does not remove them.
 Keeping the newest half keeps the files the person has just attached, which are the ones they are
@@ -749,14 +751,13 @@ asking about. A wrong guess costs one request, bounded by the turn's flag.
   already read costs one miss from the place of the earlier read. The bytes sent are fewer by the
   size of the file, which is more than the miss costs for a picture of any size. Image tokens were
   not measured, so no saving in tokens is claimed.
-- **Not built: keeping a fixed number of the newest files.** A count that ignores the name would
-  leave out a file of another name that the planner still needs, so only a read of the same name
-  supersedes.
+- **Pictures of many different names all stay in the request.** Only a later read of the same
+  name supersedes an earlier one, so a session that reads many files of different names sends all
+  of them until a refusal halves them.
 - **A vetted picture is not covered.** `vet_content` names a reference and not a path the planner
   typed, so a picture it attached is left out only by the step for a refusal.
 - **The size estimate does not see files.** The bytes counted for masking (COMPACT-18) and for a
-  request are the text of a message, so a message of files counts as its words. This is not changed
-  here.
+  request are the text of a message, so a message of files counts as its words.
 
 - **Nothing is learned from the refusal.** A provider's error text often says how many pictures or PDFs
   it takes, which kind is over a limit, or what size it allows. COMPACT-14 and
