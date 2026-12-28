@@ -1264,10 +1264,10 @@ fn samples_played_for(modality: bravebot_voice::config::OutputModality) -> usize
     drop(release);
     server.join().unwrap();
     assert!(
-        events.contains(&VoiceEvent::AssistantSaid {
-            text: "hello".to_string(),
-            item_id: String::new(),
-        }),
+        events.iter().any(|event| matches!(
+            event,
+            VoiceEvent::AssistantSaid { text, .. } if text == "hello"
+        )),
         "the reply was not recorded: {events:?}"
     );
     played.lock().unwrap().len()

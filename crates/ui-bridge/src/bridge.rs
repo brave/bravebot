@@ -9389,6 +9389,7 @@ mod coverage_tests {
     /// the window to draw, and the conversation stays empty. Rejects an open that drops the lines
     /// and one that puts them into the conversation.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_desktop_open_returns_the_stored_voice_lines_apart_from_the_conversation() {
         if !test_profile::in_isolated_profile() {
             return;
