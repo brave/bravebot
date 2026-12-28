@@ -26,6 +26,14 @@ pub(crate) struct BargeIn {
     pub(crate) truncate: Option<(String, u64)>,
 }
 
+/// A reply's transcript, ready to be recorded, with the provider's id for the reply's item. The id
+/// is empty where the reply had no audio item, as a text-only reply has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Spoken {
+    pub(crate) text: String,
+    pub(crate) item_id: String,
+}
+
 /// One reply's audio, and the transcript that goes with it.
 #[derive(Debug)]
 struct Reply {
@@ -49,6 +57,7 @@ impl Reply {
 #[derive(Debug)]
 struct Cut {
     response_id: String,
+    item_id: String,
     heard: usize,
     queued: usize,
 }
@@ -64,7 +73,7 @@ pub(crate) struct Replies {
     cut: VecDeque<Cut>,
     current: Option<Reply>,
     /// Transcripts ready to be recorded, in order.
-    said: Vec<String>,
+    said: Vec<Spoken>,
     /// The session answers in text only, so no audio is queued and nothing is cut by what was
     /// heard: a reply is recorded as it was received.
     text_only: bool,
@@ -166,12 +175,18 @@ impl Replies {
             .position(|cut| !response_id.is_empty() && cut.response_id == response_id)
             && let Some(cut) = self.cut.remove(at)
         {
-            self.said.extend(heard_part(text, cut.heard, cut.queued));
+            let item_id = cut.item_id;
+            self.said.extend(
+                heard_part(text, cut.heard, cut.queued).map(|text| Spoken { text, item_id }),
+            );
             return;
         }
         match &mut self.current {
             Some(reply) if reply.answers(response_id) => reply.text = Some(text),
-            _ => self.said.push(text),
+            _ => self.said.push(Spoken {
+                text,
+                item_id: String::new(),
+            }),
         }
     }
 
@@ -203,12 +218,16 @@ impl Replies {
                 truncate = Some((reply.item_id.clone(), milliseconds(heard)));
             }
             if let Some(text) = reply.text {
-                self.said.extend(heard_part(text, heard, reply.queued));
+                let item_id = reply.item_id.clone();
+                self.said.extend(
+                    heard_part(text, heard, reply.queued).map(|text| Spoken { text, item_id }),
+                );
             } else {
                 remember(
                     &mut self.cut,
                     Cut {
                         response_id: reply.response_id.clone(),
+                        item_id: reply.item_id.clone(),
                         heard,
                         queued: reply.queued,
                     },
@@ -225,6 +244,7 @@ impl Replies {
                     &mut self.cut,
                     Cut {
                         response_id: response_id.clone(),
+                        item_id: String::new(),
                         heard: 0,
                         queued: 0,
                     },
@@ -247,12 +267,15 @@ impl Replies {
             && pending == 0
             && let Some(text) = reply.text.take()
         {
-            self.said.push(text);
+            self.said.push(Spoken {
+                text,
+                item_id: reply.item_id.clone(),
+            });
         }
     }
 
     /// The transcripts ready to be recorded.
-    pub(crate) fn take_said(&mut self) -> Vec<String> {
+    pub(crate) fn take_said(&mut self) -> Vec<Spoken> {
         std::mem::take(&mut self.said)
     }
 
@@ -267,7 +290,10 @@ impl Replies {
             return;
         }
         if !text.is_empty() {
-            self.said.push(text);
+            self.said.push(Spoken {
+                text,
+                item_id: String::new(),
+            });
             remember(&mut self.recorded, id);
         }
     }
@@ -276,7 +302,10 @@ impl Replies {
         if let Some(reply) = self.current.take()
             && let Some(text) = reply.text
         {
-            self.said.push(text);
+            self.said.push(Spoken {
+                text,
+                item_id: reply.item_id,
+            });
         }
     }
 
@@ -319,6 +348,15 @@ fn heard_part(text: String, heard: usize, queued: usize) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// The transcripts ready to be recorded, without their item ids.
+    fn texts(replies: &mut Replies) -> Vec<String> {
+        replies
+            .take_said()
+            .into_iter()
+            .map(|said| said.text)
+            .collect()
+    }
+
     /// The reply is cut by characters, so a multi-byte character is never split and the cut does
     /// not panic. Rejects a cut that slices the string by byte offset.
     #[test]
@@ -356,21 +394,52 @@ mod tests {
         replies.text_done("r1", "hello there".to_string());
         replies.played_out(4800);
         assert!(
-            replies.take_said().is_empty(),
+            texts(&mut replies).is_empty(),
             "recorded before the model finished"
         );
 
         replies.response_ended("r1");
         replies.played_out(2400);
         assert!(
-            replies.take_said().is_empty(),
+            texts(&mut replies).is_empty(),
             "recorded while audio was queued"
         );
 
         replies.played_out(0);
-        assert_eq!(replies.take_said(), ["hello there"]);
+        assert_eq!(texts(&mut replies), ["hello there"]);
         replies.played_out(0);
-        assert!(replies.take_said().is_empty(), "recorded twice");
+        assert!(texts(&mut replies).is_empty(), "recorded twice");
+    }
+
+    /// A reply is recorded with the id of the audio item it was spoken as, whether it played in
+    /// full or was cut off. Rejects dropping the id where the transcript is taken.
+    #[test]
+    fn a_recorded_reply_keeps_the_item_id_of_its_audio() {
+        let mut replies = Replies::default();
+        replies.created("r1".to_string());
+        replies.audio("r1", "i1", 4800);
+        replies.text_done("r1", "abcd".to_string());
+        replies.response_ended("r1");
+        replies.played_out(0);
+        assert_eq!(
+            replies.take_said(),
+            [Spoken {
+                text: "abcd".to_string(),
+                item_id: "i1".to_string()
+            }]
+        );
+
+        replies.created("r2".to_string());
+        replies.audio("r2", "i2", 4800);
+        replies.barge_in(2400);
+        replies.text_done("r2", "abcd".to_string());
+        assert_eq!(
+            replies.take_said(),
+            [Spoken {
+                text: "ab".to_string(),
+                item_id: "i2".to_string()
+            }]
+        );
     }
 
     /// A text-only reply interrupted before its text is complete is recorded as received, and
@@ -392,7 +461,7 @@ mod tests {
                 truncate: None,
             }
         );
-        assert_eq!(replies.take_said(), ["hello wor"]);
+        assert_eq!(texts(&mut replies), ["hello wor"]);
         replies.text_done("r1", "hello world".to_string());
         assert!(replies.take_said().is_empty(), "recorded twice");
     }
@@ -405,7 +474,7 @@ mod tests {
         replies.created("r1".to_string());
         replies.text_delta("r1", "hello");
         replies.text_done("r1", "hello".to_string());
-        assert_eq!(replies.take_said(), ["hello"]);
+        assert_eq!(texts(&mut replies), ["hello"]);
         replies.barge_in(0);
         assert!(replies.take_said().is_empty());
     }
@@ -420,7 +489,7 @@ mod tests {
         replies.barge_in(0);
         assert!(replies.take_said().is_empty());
         replies.text_done("r1", "whole".to_string());
-        assert_eq!(replies.take_said(), ["whole"]);
+        assert_eq!(texts(&mut replies), ["whole"]);
     }
 
     /// A reply with no audio is recorded at once. Rejects holding a text-only reply forever.
@@ -429,7 +498,7 @@ mod tests {
         let mut replies = Replies::default();
         replies.created("r1".to_string());
         replies.text_done("r1", "written reply".to_string());
-        assert_eq!(replies.take_said(), ["written reply"]);
+        assert_eq!(texts(&mut replies), ["written reply"]);
     }
 
     /// A barge-in truncates at the samples that played, records that share of the transcript, and
@@ -450,7 +519,7 @@ mod tests {
                 truncate: Some(("i1".to_string(), 100)),
             }
         );
-        assert_eq!(replies.take_said(), ["abcdefghij"]);
+        assert_eq!(texts(&mut replies), ["abcdefghij"]);
         assert_eq!(replies.barge_in(0), BargeIn::default());
     }
 
@@ -463,12 +532,12 @@ mod tests {
         replies.audio("r1", "i1", 4800);
         replies.barge_in(3600);
         replies.text_done("r1", "abcdefgh".to_string());
-        assert_eq!(replies.take_said(), ["ab"]);
+        assert_eq!(texts(&mut replies), ["ab"]);
 
         replies.created("r2".to_string());
         replies.barge_in(0);
         replies.text_done("r2", "never heard".to_string());
-        assert!(replies.take_said().is_empty());
+        assert!(texts(&mut replies).is_empty());
     }
 
     /// A reply that played in full is not truncated, and a barge-in has no response to cancel.

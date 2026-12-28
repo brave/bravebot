@@ -1042,6 +1042,13 @@ pub struct Session {
     voice_trail: std::sync::Arc<std::sync::Mutex<bravebot_session::audit::Trail>>,
     /// How many of the trail's events the transcript has been shown.
     voice_trail_shown: usize,
+    /// Voice lines waiting to be written to the stored record, oldest first.
+    voice_lines: Vec<bravebot_session::sessions::VoiceLine>,
+    /// The provider's id for the running voice session, once it has given one.
+    voice_session_id: Option<String>,
+    /// The model and voice of a call whose start line is not queued yet. The line waits for the
+    /// provider's session id, so the stored start carries it.
+    voice_start: Option<(String, String)>,
     /// What the person chose with `/voice model`, `/voice voice` and `/voice provider` in this
     /// session. It ranks above the environment and the settings files for the next voice start and
     /// is kept nowhere.
@@ -1738,6 +1745,9 @@ impl Session {
             voice_permissions: bravebot_core::permissions::Permissions::default(),
             voice_trail: std::sync::Arc::default(),
             voice_trail_shown: 0,
+            voice_lines: Vec::new(),
+            voice_session_id: None,
+            voice_start: None,
             voice_chosen: bravebot_config::voice::VoiceSettings::default(),
             // A unit test that clicks a link must not start the tester's browser; it names an
             // opener of its own to see the address.
@@ -2915,6 +2925,22 @@ impl Session {
         recalled: &bravebot_session::sessions::Recalled,
     ) {
         self.note(t!(session_resumed, title = title));
+        // The spoken lines of earlier voice sessions, for the transcript only. They are entries
+        // marked as voice's, and nothing here adds a message to the conversation.
+        for line in &recalled.voice {
+            use bravebot_session::sessions::VoiceKind;
+            if let Some(sentence) = line.sentence() {
+                self.transcript.push(Entry::system(sentence));
+                continue;
+            }
+            match line.kind {
+                VoiceKind::Start | VoiceKind::Stop => {}
+                VoiceKind::User => self.transcript.push(Entry::user(&line.text).from_voice()),
+                VoiceKind::Assistant => self
+                    .transcript
+                    .push(Entry::assistant(line.text.clone(), Vec::new()).from_voice()),
+            }
+        }
         self.unplaced_todos = recalled.todos.clone();
 
         if let Some(history) = &recalled.history {

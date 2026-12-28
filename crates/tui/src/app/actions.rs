@@ -338,7 +338,10 @@ impl Held<'_> {
             );
         }
         // After the move, so the session picked up again is picked up where it went.
-        (changed == Changed::Left).then(|| left_behind(self.stored))
+        (changed == Changed::Left).then(|| {
+            super::voice::end_voice_into(self.session, self.stored);
+            left_behind(self.stored)
+        })
     }
 
     /// How the session ends, where `/bg` handed it to a background process.
@@ -350,7 +353,10 @@ impl Held<'_> {
             bravebot_config::sandbox::in_force().mode,
             bravebot_core::incognito::engaged(),
         ) {
-            Ok(ended) => Some(ended),
+            Ok(ended) => {
+                super::voice::end_voice_into(self.session, self.stored);
+                Some(ended)
+            }
             Err(refused) => {
                 self.session.note(refused);
                 None
@@ -383,6 +389,7 @@ impl Held<'_> {
     ) -> Option<Ended> {
         let record =
             record_to_resume(self.session, self.workspace.root(), self.stored.id(), typed)?;
+        super::voice::end_voice_into(self.session, self.stored);
         *switch = Some(switch_session(
             self.session,
             self.workspace,
@@ -397,6 +404,7 @@ impl Held<'_> {
         servers: &mut Servers,
         layout: crate::layout::Layout,
     ) -> (LayoutChange, Ended) {
+        super::voice::end_voice_into(self.session, self.stored);
         super::hand_the_session_back(self.session, self.workspace, servers);
         let change = LayoutChange {
             layout,
@@ -848,6 +856,9 @@ impl Held<'_> {
             Some(_) => self.stored.to_resume().map(|r| r.id),
             None => None,
         };
+        // The call belongs to the session being left: its stop line and last words go to that
+        // record, and the new session begins with no call running.
+        super::voice::end_voice_into(self.session, self.stored);
         (*self.conversation, *self.stored) = clear_session(
             self.session,
             self.workspace,

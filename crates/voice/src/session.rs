@@ -180,9 +180,21 @@ impl VoiceState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VoiceEvent {
     StateChanged(VoiceState),
-    UserSaid(String),
+    UserSaid {
+        text: String,
+        /// The provider's id for the spoken item.
+        item_id: String,
+    },
+    /// The provider opened its session, with the id it gave it.
+    Ready {
+        session_id: String,
+    },
     AssistantDelta(String),
-    AssistantSaid(String),
+    AssistantSaid {
+        text: String,
+        /// The provider's id for the spoken item, empty where the reply had no audio item.
+        item_id: String,
+    },
     /// The voice model handed the planner a task. `said` is the tail of the conversation as the
     /// session heard it, bounded in characters, and `said_cut` says earlier lines were dropped.
     RunTask {
@@ -693,6 +705,31 @@ impl VoiceHandle {
             drop(worker.join());
         }
     }
+
+    /// Signal the voice session to stop, then collect the events it still sends until it reports
+    /// `Stopped` or `within` has passed, so what the person said and the heard part of a reply
+    /// still playing reach the caller. The worker is detached as in [`VoiceHandle::stop`], so a
+    /// session still connecting costs the caller at most `within`.
+    pub fn stop_and_drain(&mut self, within: Duration) -> Vec<VoiceEvent> {
+        self.commands.push_final(VoiceCommand::Stop);
+        let deadline = Instant::now() + within;
+        let mut events = Vec::new();
+        loop {
+            match self.try_recv() {
+                Some(event) => {
+                    let done = event == VoiceEvent::Stopped;
+                    events.push(event);
+                    if done {
+                        break;
+                    }
+                }
+                None if Instant::now() >= deadline => break,
+                None => thread::sleep(Duration::from_millis(2)),
+            }
+        }
+        drop(self.worker.take());
+        events
+    }
 }
 
 impl Drop for VoiceHandle {
@@ -746,7 +783,8 @@ fn handle_provider_event(
     talk: &mut Talk,
 ) {
     match event {
-        ProviderEvent::SessionReady { .. } => {
+        ProviderEvent::SessionReady { session_id } => {
+            event_tx.send(VoiceEvent::Ready { session_id });
             let ready_state = if muted {
                 VoiceState::Muted
             } else {
@@ -767,9 +805,9 @@ fn handle_provider_event(
                 emit_state(event_tx, state, VoiceState::Thinking);
             }
         }
-        ProviderEvent::UserTranscript { text, .. } => {
+        ProviderEvent::UserTranscript { text, item_id } => {
             talk.heard.push(true, &text);
-            event_tx.send(VoiceEvent::UserSaid(text));
+            event_tx.send(VoiceEvent::UserSaid { text, item_id });
         }
         ProviderEvent::AssistantTextDelta { response_id, delta } => {
             replies.text_delta(&response_id, &delta);
@@ -1229,8 +1267,11 @@ fn run_voice_loop<S: Sink>(
             // record the part that was heard and clear the active response, so the first
             // barge-in on the new connection does not cancel a response that session never had.
             replies.barge_in(audio.pending_playback());
-            for text in replies.take_said() {
-                event_tx.send(VoiceEvent::AssistantSaid(text));
+            for said in replies.take_said() {
+                event_tx.send(VoiceEvent::AssistantSaid {
+                    text: said.text,
+                    item_id: said.item_id,
+                });
             }
             audio.clear_playback();
             waiting_for_task = false;
@@ -1304,9 +1345,12 @@ fn run_voice_loop<S: Sink>(
 
         // 4. Record each reply once the speaker has played it, or the part of it that was heard.
         replies.played_out(audio.pending_playback());
-        for text in replies.take_said() {
-            talk.heard.push(false, &text);
-            event_tx.send(VoiceEvent::AssistantSaid(text));
+        for said in replies.take_said() {
+            talk.heard.push(false, &said.text);
+            event_tx.send(VoiceEvent::AssistantSaid {
+                text: said.text,
+                item_id: said.item_id,
+            });
         }
 
         if event_tx.overflowed() {
@@ -1320,8 +1364,11 @@ fn run_voice_loop<S: Sink>(
 
     // Ending the session cuts the reply off where the speaker is.
     replies.barge_in(audio.pending_playback());
-    for text in replies.take_said() {
-        event_tx.send(VoiceEvent::AssistantSaid(text));
+    for said in replies.take_said() {
+        event_tx.send(VoiceEvent::AssistantSaid {
+            text: said.text,
+            item_id: said.item_id,
+        });
     }
     audio.clear_playback();
     provider.close();
@@ -1414,7 +1461,13 @@ mod tests {
 
         let events = drain_until(&handle, |e| matches!(e, VoiceEvent::RunTask { .. }));
         assert!(events.contains(&VoiceEvent::StateChanged(VoiceState::Listening)));
-        assert!(events.contains(&VoiceEvent::UserSaid("list the crates".to_string())));
+        assert!(events.contains(&VoiceEvent::Ready {
+            session_id: "sess_1".to_string()
+        }));
+        assert!(events.contains(&VoiceEvent::UserSaid {
+            text: "list the crates".to_string(),
+            item_id: "i1".to_string(),
+        }));
         assert!(events.contains(&VoiceEvent::StateChanged(VoiceState::DelegatedTask)));
         assert!(events.contains(&VoiceEvent::RunTask {
             call_id: "call_1".to_string(),
@@ -1528,7 +1581,7 @@ mod tests {
     }
 
     fn is_user_said_done(event: &VoiceEvent) -> bool {
-        *event == VoiceEvent::UserSaid("done".to_string())
+        matches!(event, VoiceEvent::UserSaid { text, item_id } if text == "done" && item_id == "u")
     }
 
     /// A barge-in 2400 samples into a 4800-sample reply truncates the item at 100 ms, cancels the
@@ -1561,11 +1614,55 @@ mod tests {
         let said: Vec<_> = events
             .iter()
             .filter_map(|e| match e {
-                VoiceEvent::AssistantSaid(text) => Some(text.as_str()),
+                VoiceEvent::AssistantSaid { text, item_id } => {
+                    Some((text.as_str(), item_id.as_str()))
+                }
                 _ => None,
             })
             .collect();
-        assert_eq!(said, ["abcdefghij"]);
+        assert_eq!(said, [("abcdefghij", "item_1")]);
+    }
+
+    /// Stopping a call while a reply is still playing hands the caller the heard part of that
+    /// reply, then `Stopped`, so `/voice off` and leaving a session keep what was said.
+    ///
+    /// Rejects a stop that detaches the worker and drops its last events unread.
+    #[test]
+    fn stopping_while_a_reply_plays_returns_the_heard_part_and_then_stopped() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let queued = Arc::new(Mutex::new(Vec::new()));
+        let mut handle = VoiceHandle::start_with(
+            Box::new(MockProvider {
+                incoming: vec![
+                    created("r1"),
+                    audio("r1", "item_1", 4800),
+                    ProviderEvent::AssistantTextDone {
+                        response_id: "r1".to_string(),
+                        text: "abcdefghijklmnopqrst".to_string(),
+                    },
+                    user_said_done(),
+                ]
+                .into(),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(PartlyPlayed {
+                played: 2400,
+                queued: Arc::clone(&queued),
+                total: 0,
+            }),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        // The reply is in the worker before the stop, so what is left to it is the cut.
+        drain_until(&handle, is_user_said_done);
+
+        let events = handle.stop_and_drain(Duration::from_secs(5));
+
+        assert!(events.contains(&VoiceEvent::AssistantSaid {
+            text: "abcdefghij".to_string(),
+            item_id: "item_1".to_string(),
+        }));
+        assert_eq!(events.last(), Some(&VoiceEvent::Stopped));
     }
 
     /// A reply the speaker played in full is recorded whole once it has played, and sends
@@ -1589,10 +1686,13 @@ mod tests {
                 },
             ],
             4800,
-            |e| matches!(e, VoiceEvent::AssistantSaid(_)),
+            |e| matches!(e, VoiceEvent::AssistantSaid { .. }),
         );
 
-        assert!(events.contains(&VoiceEvent::AssistantSaid("all of it".to_string())));
+        assert!(events.contains(&VoiceEvent::AssistantSaid {
+            text: "all of it".to_string(),
+            item_id: "item_1".to_string(),
+        }));
         assert!(sent.is_empty(), "{sent:?}");
     }
 
@@ -2219,13 +2319,16 @@ mod tests {
         );
         let (mut said, mut rested) = (false, false);
         let events = drain_until(&handle, |e| {
-            said |= matches!(e, VoiceEvent::AssistantSaid(_));
+            said |= matches!(e, VoiceEvent::AssistantSaid { .. });
             rested |= *e == VoiceEvent::StateChanged(VoiceState::Listening);
             said && rested
         });
         handle.stop_and_join();
         assert!(
-            events.contains(&VoiceEvent::AssistantSaid("hello".to_string())),
+            events.contains(&VoiceEvent::AssistantSaid {
+                text: "hello".to_string(),
+                item_id: String::new(),
+            }),
             "the reply was not recorded: {events:?}"
         );
         assert!(
@@ -2263,10 +2366,13 @@ mod tests {
             "gpt-realtime".to_string(),
             "alloy".to_string(),
         );
-        let events = drain_until(&handle, |e| matches!(e, VoiceEvent::AssistantSaid(_)));
+        let events = drain_until(&handle, |e| matches!(e, VoiceEvent::AssistantSaid { .. }));
         handle.stop_and_join();
         assert!(
-            events.contains(&VoiceEvent::AssistantSaid("hel".to_string())),
+            events.contains(&VoiceEvent::AssistantSaid {
+                text: "hel".to_string(),
+                item_id: String::new(),
+            }),
             "the interrupted reply was not recorded: {events:?}"
         );
         assert!(
