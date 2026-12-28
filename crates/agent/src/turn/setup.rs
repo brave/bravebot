@@ -233,7 +233,7 @@ fn planner_table(
     }
     tools::offer_remember(&mut offered);
     tools::offer_propose_rule(&mut offered);
-    if tools::keeps_links(task.keeps_links) {
+    if tools::keeps_links(task.keeps_links) && task.delegate.is_none() {
         tools::offer_set_link(&mut offered);
     }
     tools::offer_recall(&mut offered);

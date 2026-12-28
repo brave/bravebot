@@ -1634,6 +1634,10 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         // The turn's own switch, which only its caller sets, so a delegate holds back what the
         // turn that started it holds back (TOOL-8).
         seeded.every_tool_in_full = task.every_tool_in_full;
+        // What the delegate's own commands may name for the list the person reads, from the turn's
+        // own settings (PANEL-16). References only: the session's link is never set from them.
+        seeded.keeps_links = tools::keeps_links(task.keeps_links);
+        seeded.default_repository = task.default_repository.clone();
         // The one file every delegate of this run writes its lines to.
         seeded.swarm_record = swarm_record.cloned();
         // The tool list and system prompt the turn's own next request sends, so this delegate's
@@ -2713,7 +2717,7 @@ pub(super) fn tools_for_a_call<'a>(
                 ledger: &mut state.messages_sent,
             }),
         delegated: task.delegate.is_some(),
-        keeping_links: task.keeps_links && task.delegate.is_none(),
+        keeping_links: task.keeps_links,
         default_repository: task
             .default_repository
             .as_ref()
@@ -3438,7 +3442,11 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     // The link an item the planner's own command created gives the session, worked out from the
     // commands and never from what they printed (PANEL-18). A call is read against what an earlier
     // call created before its own creation is noted, so what a body names is not taken for it.
-    if let Some(set) = state.inferring.named(&output.references) {
+    // The delegate's commands are reported as references above and set no link of the session's:
+    // the link belongs to the session the person is watching (PANEL-18).
+    if task.delegate.is_none()
+        && let Some(set) = state.inferring.named(&output.references)
+    {
         state.links.push(set);
     }
     if let Some(kind) = output.created {

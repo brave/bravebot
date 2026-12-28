@@ -1362,7 +1362,8 @@ pub trait Reporter {
     ///
     /// Sent as they are found, so a front end lists them while the turn runs and a turn that then
     /// fails or is stopped has still handed back what it found. Each reference has had its parts
-    /// checked by [`crate::links::Reference::new`]. Not sent for a delegate.
+    /// checked by [`crate::links::Reference::new`]. A delegate's own commands are reported here
+    /// too, through the reporter the turn lent it, and name references only.
     fn references(&mut self, _found: &[crate::links::Reference]) {}
 
     /// The model has written more of its reply.
