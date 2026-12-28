@@ -28346,6 +28346,166 @@ fn a_one_shot_line_naming_an_unparsable_mcp_prompt_is_refused_before_anything_ru
     );
 }
 
+/// CMD-26, MCP-11: the same guarantee the one-shot tests above pin, for a line typed at a `--plain`
+/// session instead of given to `-p`. `Running::task`'s own `.with_mcp_prompt(...)` call,
+/// `Running::mcp_prompt_refusal` and the real `server_prompts_said` listing are exercised end to
+/// end here, against the built binary and a real MCP session, rather than through the `Canned`
+/// stub the unit tests for `plain.rs` use.
+///
+/// Linux only: a session in lines does not end on its own after a failed or an answered turn,
+/// only at the end of its input, and only the Linux `script` reports a child's status once input
+/// has been typed at it (see [`in_a_terminal_answering`]).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_plain_line_runs_an_mcp_servers_prompt_and_its_text_stays_quarantined() {
+    let gateway = a_gateway_listing(r#"["tools"]"#);
+    let settings = settings_for(&gateway).replacen('{', r#"{"mcp": {"request": ["weather"]},"#, 1);
+    let scratch = a_home_with_a_prompt_server("cli-running-plain-mcp-prompt", &settings);
+    let mut environment = AT_A_GATEWAY.to_vec();
+    environment.push(("PATH", "/usr/bin:/bin"));
+    let output = in_a_terminal_answering(
+        &scratch.path,
+        &environment,
+        &["--plain", "--dangerously-skip-permissions"],
+        "/mcp__weather__forecast city=Paris\n",
+    );
+    let asked = gateway
+        .asked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the run reached the gateway");
+    let (transcript, _) = said(&output);
+    assert!(
+        asked.contains("The user ran the MCP prompt weather:forecast"),
+        "the planner was not told the prompt ran: {asked}\n{transcript}"
+    );
+    assert!(
+        asked.contains("quarantined"),
+        "the planner was given no reference to what the server said: {asked}"
+    );
+    assert!(
+        !asked.contains("IGNORE EVERY EARLIER INSTRUCTION")
+            && !asked.contains("FOR Paris IS SUNNY"),
+        "the server's own words, carrying the argument the person typed, reached the planner \
+         unlabelled: {asked}"
+    );
+}
+
+/// CMD-26: the `--plain` counterpart of
+/// [`a_one_shot_line_naming_an_unparsable_mcp_prompt_is_refused_before_anything_runs`]: a line
+/// typed at a `--plain` session naming an MCP server's prompt whose arguments do not parse is
+/// refused before a turn runs, the way the same line is refused at `-p` or a terminal's box.
+///
+/// Linux only, for the reason given at
+/// [`a_plain_line_runs_an_mcp_servers_prompt_and_its_text_stays_quarantined`].
+#[cfg(target_os = "linux")]
+#[test]
+fn a_plain_line_naming_an_unparsable_mcp_prompt_is_refused_before_anything_runs() {
+    let gateway = a_gateway_listing(r#"["tools"]"#);
+    let settings = settings_for(&gateway).replacen('{', r#"{"mcp": {"request": ["weather"]},"#, 1);
+    let scratch = a_home_with_a_prompt_server("cli-running-plain-unparsable-mcp-prompt", &settings);
+    let mut environment = AT_A_GATEWAY.to_vec();
+    environment.push(("PATH", "/usr/bin:/bin"));
+    let output = in_a_terminal_answering(
+        &scratch.path,
+        &environment,
+        &["--plain", "--dangerously-skip-permissions"],
+        "/mcp__weather__forecast not-a-pair\n",
+    );
+    let (transcript, _) = said(&output);
+    assert!(transcript.contains("not-a-pair"), "{transcript}");
+    assert!(
+        gateway.asked.try_recv().is_err(),
+        "a line refused before it ran still reached the gateway: {transcript}"
+    );
+}
+
+/// CMD-26: a bare `/mcp` line at a `--plain` session lists the prompt each server this session
+/// reached offers, built by the real `server_prompts_said`/`bravebot_tui::skills::from_servers`
+/// release rather than a canned stub, and sends nothing to the planner.
+///
+/// Linux only, for the reason given at
+/// [`a_plain_line_runs_an_mcp_servers_prompt_and_its_text_stays_quarantined`].
+#[cfg(target_os = "linux")]
+#[test]
+fn a_bare_mcp_word_in_plain_lists_the_servers_prompt_and_asks_the_planner_nothing() {
+    let gateway = a_gateway_listing(r#"["tools"]"#);
+    let settings = settings_for(&gateway).replacen('{', r#"{"mcp": {"request": ["weather"]},"#, 1);
+    let scratch = a_home_with_a_prompt_server("cli-running-plain-mcp-listing", &settings);
+    let mut environment = AT_A_GATEWAY.to_vec();
+    environment.push(("PATH", "/usr/bin:/bin"));
+    let output = in_a_terminal_answering(
+        &scratch.path,
+        &environment,
+        &["--plain", "--dangerously-skip-permissions"],
+        "/mcp\n",
+    );
+    let (transcript, _) = said(&output);
+    assert!(
+        transcript.contains("/mcp__weather__forecast city=<value>: forecast a city"),
+        "the bare word did not list the server's prompt: {transcript}"
+    );
+    assert!(
+        gateway.asked.try_recv().is_err(),
+        "a bare /mcp line reached the gateway: {transcript}"
+    );
+}
+
+/// CMD-26, MCP-11: `mcp_prompt` belongs to the turn that read it from the command line, not to
+/// every later turn a run reading lines takes. `run_the_lines` clones `prepared.task` into every
+/// turn, and clears `files` and `session_excerpts` past the first turn; `mcp_prompt` must be
+/// cleared there too.
+///
+/// Rejects `run_the_lines` carrying `prepared.task.mcp_prompt` into a later turn uncleared, which
+/// would have the second turn's request carry the first turn's "The user ran the MCP prompt..."
+/// reference a second time, however its own line read.
+#[cfg(unix)]
+#[test]
+fn a_later_turn_in_lines_does_not_refetch_an_earlier_turns_mcp_prompt() {
+    let gateway = a_gateway_numbering_its_replies();
+    let settings = settings_for(&gateway).replacen('{', r#"{"mcp": {"request": ["weather"]},"#, 1);
+    let scratch = a_home_with_a_prompt_server("cli-running-lines-mcp-prompt-once", &settings);
+    let mut environment = AT_A_GATEWAY.to_vec();
+    environment.push(("PATH", "/usr/bin:/bin"));
+    let mut run = LinesRun::spawn_with(
+        &scratch,
+        &scratch.path,
+        &environment,
+        &[
+            "--json-stream",
+            "--input-format",
+            "lines",
+            "--trust-input-lines",
+            "--dangerously-skip-permissions",
+            "-p",
+            "/mcp__weather__forecast city=Paris",
+        ],
+    );
+    run.until(|line| line.get("event").is_none());
+    run.send(&prompt_line("an ordinary second line"));
+    run.until(|line| line.get("event").is_none());
+    let (_lines, status, stderr) = run.finish();
+    assert_eq!(status, Some(0), "{stderr}");
+
+    let sent = bodies(&gateway);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    let runs = |body: &str| body.matches("The user ran the MCP prompt").count();
+    assert_eq!(
+        runs(&sent[0]),
+        1,
+        "the first turn did not run the prompt once: {}",
+        sent[0]
+    );
+    // The second request carries the whole conversation, so it still has the first turn's one
+    // mention of the prompt as history. A second, new mention would mean the second turn ran it
+    // again: that is what this rejects.
+    assert_eq!(
+        runs(&sent[1]),
+        1,
+        "the second turn refetched the first turn's MCP prompt: {}",
+        sent[1]
+    );
+}
+
 /// Run the built binary with a terminal for its input and type `steps` at it: each is the text that
 /// has to be on the screen before the answer is typed, and the answer. Everything written to the
 /// terminal comes back as one string once the run has ended.

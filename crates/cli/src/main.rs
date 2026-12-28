@@ -2279,6 +2279,7 @@ fn run_the_lines(mut prepared: Prepared) -> ExitCode {
         if turns > 0 {
             task.files.clear();
             task.session_excerpts.clear();
+            task.mcp_prompt = None;
         }
         if let Some(held) = &carry {
             task = task.with_injected_facts(held.injected_facts.clone());

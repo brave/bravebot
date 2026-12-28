@@ -970,7 +970,7 @@ words and set nothing. The mode has no hint line, so an
 event is said only by this word, and where a call to that server or a turn looks at its pipe.
 
 **A line that names an MCP server's prompt runs it, read the same way `-p`'s own line is
-(CLI-45).** A line beginning `/mcp__<alias>__<word>` whose arguments parse is sent as the prompt it
+(CLI-46).** A line beginning `/mcp__<alias>__<word>` whose arguments parse is sent as the prompt it
 is and the turn fetches it, labelled the way [mcp.md](mcp.md) says; one whose arguments do not
 parse is refused rather than sent, naming the word that is wrong, since there is no box here to
 leave the line in. This mode has no menu to list a server's prompts in, so a line that is `/mcp`
@@ -3505,28 +3505,6 @@ never got there, or whose usage is partly missing, reads as a result and is not 
 `verified-by: bravebot_cli::compare::a_partial_run_shows_its_timing_and_coverage_and_a_left_out_run_says_why`
 `verified-by: bravebot_cli::compare::a_baseline_that_never_reached_the_milestone_is_said_and_an_id_is_cleaned`
 `verified-by: bravebot_cli::running::stats_compare_shows_the_speedup_and_token_ratio_and_lists_the_runs_it_left_out`
-
-<a id="CLI-45"></a>
-### CLI-45: `-p`'s own line can run an MCP server's prompt, and a piped line never does
-
-The line given to `-p` is read for `/mcp__<alias>__<word>` exactly as the same line is read at a
-terminal's box ([CMD-26](commands.md#CMD-26)): where it names a prompt of a server this run
-reached and its arguments parse, the turn fetches that prompt with the arguments given and carries
-it the way [mcp.md](mcp.md) says, labelled untrusted and private, and the planner is given a
-reference rather than the server's words. `-p`'s argument is a line the person typed into the
-command they ran, so it is read for this the same as a line typed into the box is. Nothing else is:
-text read from a pipe (CLI-2, CLI-3) is never read this way, whatever it holds, because a pipe
-carries bytes nothing vouched for and not a command somebody typed. Where the arguments after the
-word do not parse, the run is refused before it starts, on the status CLI-6 gives an argument, and
-says which word is wrong; it is not sent to the planner as the sentence it would otherwise read as.
-
-**Why.** `-p "/mcp__github__review_pr number=456"` is the same words a person would type at a
-terminal's box, and what decides whether a line runs a prompt is the keystroke that sent it, not
-which surface read it. A pipe is never that keystroke, so it never runs one, however it reads.
-
-`verified-by: bravebot_cli::running::a_one_shot_prompt_runs_an_mcp_servers_prompt_and_its_text_stays_quarantined`
-`verified-by: bravebot_cli::running::a_piped_line_naming_an_mcp_prompt_is_not_run_as_one`
-`verified-by: bravebot_cli::running::a_one_shot_line_naming_an_unparsable_mcp_prompt_is_refused_before_anything_runs`
 `verified-by: bravebot_cli::running::stats_compare_refuses_what_it_cannot_compare_and_prints_no_figures`
 
 <a id="CLI-45"></a>
@@ -3564,3 +3542,36 @@ request, and no tool argument names it, so the planner cannot set or change a sh
 `verified-by: bravebot_cli::running::an_answer_shape_that_cannot_be_used_is_refused_before_the_run`
 `verified-by: bravebot_agent::turn::a_shape_from_the_command_line_replaces_the_shape_the_definition_file_declares`
 `verified-by: bravebot_agent::turn::a_shape_from_the_command_line_holds_for_a_delegate_a_coordinator_starts`
+
+<a id="CLI-46"></a>
+### CLI-46: `-p`'s own line, and a line typed at `--plain`, can run an MCP server's prompt; a piped line never does
+
+The line given to `-p`, and a line typed at a `--plain` session, is read for
+`/mcp__<alias>__<word>` exactly as the same line is read at a terminal's box
+([CMD-26](commands.md#CMD-26)): where it names a prompt of a server this run reached and its
+arguments parse, the turn fetches that prompt with the arguments given and carries it the way
+[mcp.md](mcp.md) says, labelled untrusted and private, and the planner is given a reference rather
+than the server's words. `-p`'s argument, and a line typed at `--plain`'s own marker, are a line
+the person typed into the command they ran or at the session they are in, so each is read for this
+the same as a line typed into the box is. Nothing else is: text read from a pipe (CLI-2, CLI-3) is
+never read this way, whatever it holds, because a pipe carries bytes nothing vouched for and not a
+command somebody typed. Where the arguments after the word do not parse, the run is refused before
+it starts, on the status CLI-6 gives an argument, and says which word is wrong; it is not sent to
+the planner as the sentence it would otherwise read as.
+
+A bare `/mcp` typed at `--plain`'s marker lists the prompt each server this session reached
+offers, since this mode draws no menu to show them in; words after it make the line a prompt like
+any other, since this `/mcp` takes none. Nothing is sent to the planner by it.
+
+**Why.** `-p "/mcp__github__review_pr number=456"`, and the same line typed at `--plain`, are the
+same words a person would type at a terminal's box, and what decides whether a line runs a prompt
+is the keystroke that sent it, not which surface read it. A pipe is never that keystroke, so it
+never runs one, however it reads.
+
+`verified-by: bravebot_cli::running::a_one_shot_prompt_runs_an_mcp_servers_prompt_and_its_text_stays_quarantined`
+`verified-by: bravebot_cli::running::a_piped_line_naming_an_mcp_prompt_is_not_run_as_one`
+`verified-by: bravebot_cli::running::a_one_shot_line_naming_an_unparsable_mcp_prompt_is_refused_before_anything_runs`
+`verified-by: bravebot_cli::running::a_plain_line_runs_an_mcp_servers_prompt_and_its_text_stays_quarantined`
+`verified-by: bravebot_cli::running::a_plain_line_naming_an_unparsable_mcp_prompt_is_refused_before_anything_runs`
+`verified-by: bravebot_cli::running::a_bare_mcp_word_in_plain_lists_the_servers_prompt_and_asks_the_planner_nothing`
+`verified-by: bravebot_cli::running::a_later_turn_in_lines_does_not_refetch_an_earlier_turns_mcp_prompt`
