@@ -92886,7 +92886,7 @@ fn a_planner_is_told_the_tool_a_delegate_is_inside() {
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
-        let _ = std::fs::write(&releasing, "");
+        std::fs::write(&releasing, "").expect("the release file is written");
         (seen, received)
     });
     let config = config_for(&endpoint);
