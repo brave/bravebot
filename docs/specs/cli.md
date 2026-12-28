@@ -3555,9 +3555,11 @@ than the server's words. `-p`'s argument, and a line typed at `--plain`'s own ma
 the person typed into the command they ran or at the session they are in, so each is read for this
 the same as a line typed into the box is. Nothing else is: text read from a pipe (CLI-2, CLI-3) is
 never read this way, whatever it holds, because a pipe carries bytes nothing vouched for and not a
-command somebody typed. Where the arguments after the word do not parse, the run is refused before
-it starts, on the status CLI-6 gives an argument, and says which word is wrong; it is not sent to
-the planner as the sentence it would otherwise read as.
+command somebody typed. Where the arguments after the word do not parse, `-p`'s run is refused
+before it starts, on the status CLI-6 gives an argument, and says which word is wrong; a `--plain`
+session instead prints that word and the same reason beside the reply and reads the next line,
+since the session itself did not fail. Neither sends the line to the planner as the sentence it
+would otherwise read as.
 
 A bare `/mcp` typed at `--plain`'s marker lists the prompt each server this session reached
 offers, since this mode draws no menu to show them in; words after it make the line a prompt like
@@ -3574,4 +3576,5 @@ never runs one, however it reads.
 `verified-by: bravebot_cli::running::a_plain_line_runs_an_mcp_servers_prompt_and_its_text_stays_quarantined`
 `verified-by: bravebot_cli::running::a_plain_line_naming_an_unparsable_mcp_prompt_is_refused_before_anything_runs`
 `verified-by: bravebot_cli::running::a_bare_mcp_word_in_plain_lists_the_servers_prompt_and_asks_the_planner_nothing`
+`verified-by: bravebot_cli::running::a_servers_multiline_description_is_flattened_in_the_plain_listing`
 `verified-by: bravebot_cli::running::a_later_turn_in_lines_does_not_refetch_an_earlier_turns_mcp_prompt`

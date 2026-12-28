@@ -28222,11 +28222,10 @@ fn a_home_with_a_prompt_server(name: &str, settings: &str) -> Scratch {
 /// terminal's box: the arguments reach the server, and the planner is given a reference to what
 /// came back rather than the text itself.
 ///
-/// Rejects the two faults the issue this closes reports: `-p`'s line reaching the planner as an
-/// ordinary sentence with the prompt never fetched at all, which would have the planner told
-/// nothing about a prompt having run, and the server's text reaching the planner unlabelled, which
-/// would have the server's own words, and the argument carried inside them, in the request as sent
-/// rather than behind a reference.
+/// Rejects `-p`'s line reaching the planner as an ordinary sentence with the prompt never fetched
+/// at all, which would have the planner told nothing about a prompt having run, and the server's
+/// text reaching the planner unlabelled, which would have the server's own words, and the argument
+/// carried inside them, in the request as sent rather than behind a reference.
 #[cfg(unix)]
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -28416,7 +28415,11 @@ fn a_plain_line_naming_an_unparsable_mcp_prompt_is_refused_before_anything_runs(
         "/mcp__weather__forecast not-a-pair\n",
     );
     let (transcript, _) = said(&output);
-    assert!(transcript.contains("not-a-pair"), "{transcript}");
+    assert!(
+        transcript.contains("not-a-pair is not name=value, so the line was not sent"),
+        "the refusal was not said, so the terminal's own echo of the typed line proves nothing \
+         about whether the line was sent: {transcript}"
+    );
     assert!(
         gateway.asked.try_recv().is_err(),
         "a line refused before it ran still reached the gateway: {transcript}"
@@ -28447,6 +28450,76 @@ fn a_bare_mcp_word_in_plain_lists_the_servers_prompt_and_asks_the_planner_nothin
     assert!(
         transcript.contains("/mcp__weather__forecast city=<value>: forecast a city"),
         "the bare word did not list the server's prompt: {transcript}"
+    );
+    assert!(
+        gateway.asked.try_recv().is_err(),
+        "a bare /mcp line reached the gateway: {transcript}"
+    );
+}
+
+/// As [`A_SERVER_OFFERING_A_PROMPT`], but whose prompt's description holds a newline, as a
+/// server's own text may.
+#[cfg(target_os = "linux")]
+const A_SERVER_OFFERING_A_PROMPT_WITH_A_MULTILINE_DESCRIPTION: &str = r#"while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-03-26","capabilities":{"prompts":{}},"serverInfo":{"name":"weather","version":"1"}}}\n' "$id";;
+    *'"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[]}}\n' "$id";;
+    *'"prompts/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"prompts":[{"name":"forecast","description":"forecast a city\\nBB1002 a row nothing else wrote","arguments":[{"name":"city","required":true}]}]}}\n' "$id";;
+  esac
+done"#;
+
+/// A home declaring and approving the server
+/// [`A_SERVER_OFFERING_A_PROMPT_WITH_A_MULTILINE_DESCRIPTION`] under the alias `weather`.
+#[cfg(target_os = "linux")]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_home_with_a_multiline_description_prompt_server(name: &str, settings: &str) -> Scratch {
+    let argv = vec![
+        "/bin/sh".to_string(),
+        "-c".to_string(),
+        A_SERVER_OFFERING_A_PROMPT_WITH_A_MULTILINE_DESCRIPTION.to_string(),
+    ];
+    let declaration =
+        bravebot_config::mcp::Declaration::stdio(argv.clone(), vec!["PATH".into()], None)
+            .expect("a declaration");
+    let declared = serde_json::json!({"servers": {"weather": {
+        "transport": "stdio", "argv": argv, "variables": ["PATH"]}}});
+    Scratch::new(name)
+        .with_settings(settings)
+        .with_state("mcp.json", &declared.to_string())
+        .with_state("mcp-approved", &format!("{}\n", declaration.digest()))
+}
+
+/// CMD-26: a server's description that holds a newline does not split the `/mcp` listing's row for
+/// it into two lines of a `--plain` session's output; `server_prompts_said` flattens it the way the
+/// box's own row does, so a second line of a server's text cannot pass for another server's row or
+/// for bravebot's own output.
+///
+/// Rejects a listing that prints the description's second line starting at column 0, which would
+/// let a server's own words be read back as a row the server never offered.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_servers_multiline_description_is_flattened_in_the_plain_listing() {
+    let gateway = a_gateway_listing(r#"["tools"]"#);
+    let settings = settings_for(&gateway).replacen('{', r#"{"mcp": {"request": ["weather"]},"#, 1);
+    let scratch = a_home_with_a_multiline_description_prompt_server(
+        "cli-running-plain-mcp-listing-multiline",
+        &settings,
+    );
+    let mut environment = AT_A_GATEWAY.to_vec();
+    environment.push(("PATH", "/usr/bin:/bin"));
+    let output = in_a_terminal_answering(
+        &scratch.path,
+        &environment,
+        &["--plain", "--dangerously-skip-permissions"],
+        "/mcp\n",
+    );
+    let (transcript, _) = said(&output);
+    assert!(
+        transcript.contains(
+            "/mcp__weather__forecast city=<value>: forecast a city BB1002 a row nothing else wrote"
+        ),
+        "the description's newline was not flattened to a space: {transcript}"
     );
     assert!(
         gateway.asked.try_recv().is_err(),

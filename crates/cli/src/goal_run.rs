@@ -170,11 +170,12 @@ pub(crate) struct Ended {
 /// The first round's task without what came with the person's prompt, which the rounds that send
 /// the work back are made from.
 ///
-/// The files, excerpts, pictures and piped input belong to the line the person typed. Attached to
-/// the driver's sentence they would be read again every round, and the piped bytes (CLI-3) would be
-/// presented again as well. Made once, so a large attachment is not copied to be dropped each round.
-/// The person's line was answered by the goal sending the work back; the driver's sentence is one
-/// nothing sends again, as a session's carry-on is (SCHED-6).
+/// The files, excerpts, pictures, piped input and MCP prompt belong to the line the person typed.
+/// Attached to the driver's sentence they would be read again every round, and the piped bytes
+/// (CLI-3) would be presented again as well, as would the MCP prompt the person's line named
+/// (CMD-26). Made once, so a large attachment is not copied to be dropped each round. The person's
+/// line was answered by the goal sending the work back; the driver's sentence is one nothing sends
+/// again, as a session's carry-on is (SCHED-6).
 fn without_the_prompts_extras(task: &Task) -> Task {
     let mut bare = task.clone();
     bare.later_look = turn::LaterLook::Nothing;
@@ -185,6 +186,7 @@ fn without_the_prompts_extras(task: &Task) -> Task {
     bare.session_excerpts.clear();
     bare.images.clear();
     bare.piped = None;
+    bare.mcp_prompt = None;
     bare.written_by_the_driver()
 }
 
@@ -347,6 +349,11 @@ mod tests {
             .with_file("notes.txt")
             .with_session_excerpt("abc", "an earlier question")
             .with_piped_input("a build log")
+            .with_mcp_prompt(Some(bravebot_agent::mcp::PromptRequest {
+                alias: "ci".to_string(),
+                name: "status".to_string(),
+                arguments: Vec::new(),
+            }))
             .working_towards(Some("the build is green".to_string()))
             .later_look(turn::LaterLook::UnderAGoal);
 
@@ -355,6 +362,10 @@ mod tests {
         assert!(next.files.is_empty(), "{:?}", next.files);
         assert!(next.session_excerpts.is_empty());
         assert_eq!(next.piped, None, "the piped bytes were presented again");
+        assert_eq!(
+            next.mcp_prompt, None,
+            "the MCP prompt the person's line named was fetched again (CMD-26)"
+        );
         assert!(
             next.driver_wrote_the_prompt,
             "the driver's sentence was passed off as the person's"

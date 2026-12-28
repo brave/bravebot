@@ -214,9 +214,14 @@ fn server_prompts_said(session: Option<&bravebot_agent::mcp::Session>) -> Vec<St
             Some(hint) => format!("/{} {hint}", row.name),
             None => format!("/{}", row.name),
         };
-        match row.description.is_empty() {
+        let description = row
+            .description
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        match description.is_empty() {
             true => word,
-            false => format!("{word}: {}", row.description),
+            false => format!("{word}: {description}"),
         }
     }));
     said
@@ -3563,8 +3568,7 @@ mod tests {
     /// than sent to the planner, as it is refused at a terminal's box, and the person is told why.
     ///
     /// Rejects: a plain session that sends the line to the planner as an ordinary sentence instead
-    /// of refusing it, which is the bug this reproduces (the line reached the model as text and no
-    /// prompt was fetched).
+    /// of refusing it, so the line reaches the model as text and no prompt is fetched.
     #[test]
     fn a_line_naming_an_unparsable_mcp_prompt_is_refused_and_not_sent_as_a_prompt() {
         let (prompts, beside) = session_with_mcp(
@@ -3586,7 +3590,7 @@ mod tests {
     /// nothing, since a session in lines draws no menu for them.
     ///
     /// Rejects: a session that sends `/mcp` to the planner as a prompt because this mode has no
-    /// listing command, which is the gap the issue this closes reports for `--plain`.
+    /// listing command.
     #[test]
     fn a_bare_mcp_line_lists_the_prompts_and_sends_nothing() {
         let (prompts, beside) = session_with_mcp("/mcp\n", None, &["/mcp__weather__forecast"]);
