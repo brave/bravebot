@@ -444,6 +444,7 @@ fn the_cost_report_counts_the_running_turn_and_what_no_turn_accounts_for() {
 fn the_cost_answer_carries_the_cache_miss_sentence_or_null() {
     use bravebot_aichat::protocol::{CacheMissCounts, Cached, Usage};
     let miss = |read| Usage {
+        usage_stated: true,
         cost: Default::default(),
         prompt_tokens: 1000,
         completion_tokens: 0,

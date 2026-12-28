@@ -10,8 +10,8 @@
 //!   hands the resulting summary back to the voice session to speak aloud.
 
 use crate::command_table::{
-    VOICE_MODEL, VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_PROVIDER, VOICE_STATUS, VOICE_VOICE,
-    VOICE_VOICES,
+    VOICE_MODEL, VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_OUTPUT, VOICE_PROVIDER, VOICE_STATUS,
+    VOICE_TALK, VOICE_VOICE, VOICE_VOICES,
 };
 use crate::state::{Entry, Session};
 use bravebot_config::Config;
@@ -210,7 +210,7 @@ fn ready_voice_task(
     }
 }
 
-/// Handle `/voice [on | off | mute | status | provider | model | voice | voices]`.
+/// Handle `/voice [on | off | mute | status | provider | model | voice | voices | output]`.
 pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argument: &str) {
     let argument = argument.trim();
     let (first, value) = argument
@@ -228,6 +228,7 @@ pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argum
                 value,
             );
         }
+        VOICE_OUTPUT => choose_output(session, value),
         "" => toggle_voice(session, config),
         VOICE_ON => {
             if session.voice_handle().is_some() {
@@ -248,6 +249,7 @@ pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argum
             }
         }
         VOICE_MUTE => toggle_mute(session),
+        VOICE_TALK => toggle_talk(session),
         VOICE_STATUS => report_voice_status(session),
         other => {
             session
@@ -255,6 +257,33 @@ pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argum
                 .push(Entry::system(t!(voice_unknown_option, option = other)));
         }
     }
+}
+
+/// Handle `/voice output [audio | text]`: list the modalities, or keep a choice for the next voice
+/// start. The word is checked here so a misspelling is refused with the list.
+fn choose_output(session: &mut Session, value: &str) {
+    let line = if value.is_empty() {
+        let names: Vec<&str> = bravebot_voice::config::OutputModality::ALL
+            .iter()
+            .map(|modality| modality.word())
+            .collect();
+        t!(voice_outputs_listed, outputs = names.join(", "))
+    } else {
+        match bravebot_voice::config::OutputModality::parse(value) {
+            Some(modality) => {
+                let word = modality.word().to_string();
+                session.choose_voice(|chosen| chosen.output_modality = Some(word.clone()));
+                t!(voice_choice_set, setting = VOICE_OUTPUT, value = word)
+            }
+            None => t!(
+                voice_choice_refused,
+                error = bravebot_voice::config::VoiceConfigError::UnknownOutputModality {
+                    name: value.to_string()
+                }
+            ),
+        }
+    };
+    session.transcript.push(Entry::system(line));
 }
 
 /// Handle `/voice provider`, `model`, `voice` and `voices`: list what can be chosen, or keep a
@@ -350,6 +379,41 @@ pub(super) fn toggle_mute(session: &mut Session) {
     session.transcript.push(Entry::system(note));
 }
 
+/// Start or end a push-to-talk turn (`F9` or `/voice talk`). The terminal reports no key release,
+/// so one press starts the turn and the next sends it.
+pub(super) fn toggle_talk(session: &mut Session) {
+    let next = !session.voice().talking;
+    let Some(handle) = session.voice_handle() else {
+        session.transcript.push(Entry::system(t!(voice_off_hint)));
+        return;
+    };
+    if !handle.push_to_talk() {
+        session
+            .transcript
+            .push(Entry::system(t!(voice_talk_not_manual)));
+        return;
+    }
+    // A turn started with no connection is dropped, and one started muted records nothing.
+    if next && session.voice().state == bravebot_voice::VoiceState::Connecting {
+        session
+            .transcript
+            .push(Entry::system(t!(voice_talk_connecting)));
+        return;
+    }
+    if next && session.voice().muted {
+        session.transcript.push(Entry::system(t!(voice_talk_muted)));
+        return;
+    }
+    handle.set_talking(next);
+    session.set_voice_talking(next);
+    // Whether an ended turn was sent is the session's to say, in an event.
+    if next {
+        session
+            .transcript
+            .push(Entry::system(t!(voice_talk_started)));
+    }
+}
+
 /// Dispatch a voice action (`/voice`, F7 toggle, F8 mute), returning `true` if handled.
 pub(super) fn try_carry_out_while_working(
     session: &mut Session,
@@ -367,6 +431,10 @@ pub(super) fn try_carry_out_while_working(
         }
         crate::app::Action::ToggleVoiceMute => {
             session.answer_while_working(toggle_mute);
+            true
+        }
+        crate::app::Action::ToggleVoiceTalk => {
+            session.answer_while_working(toggle_talk);
             true
         }
         _ => false,
@@ -428,21 +496,112 @@ where
     let (permissions, trail) = session.voice_connection();
     let handle = start(voice_config, permissions, trail);
     session.set_voice_active(model.clone(), persona.clone());
+    // Queued when the provider gives its session id, or when the call ends without one.
+    session.hold_voice_start(&model, &persona);
+    let started = if handle.push_to_talk() {
+        t!(voice_started_push_to_talk, model = model, voice = persona)
+    } else {
+        t!(voice_started, model = model, voice = persona)
+    };
     *session.voice_handle_mut() = Some(handle);
-    session.transcript.push(Entry::system(t!(
-        voice_started,
-        model = model,
-        voice = persona
-    )));
+    session.transcript.push(Entry::system(started));
+}
+
+/// Give the live voice model a line the person typed, so the conversation it holds includes it.
+/// Only a line the person wrote goes: the driver's, a voice model's and a consolidation turn's
+/// do not, nor does the prompt this program wrote for `/init`, `/review`, `/help` or a board
+/// release or retry, which the pending flag marks. Nothing happens with no voice session.
+pub(super) fn say_typed_to_voice(session: &Session, prompt: &str, wrote: super::turns::Wrote) {
+    if wrote != super::turns::Wrote::ThePerson || session.driver_prompt_is_pending() {
+        return;
+    }
+    if let Some(handle) = session.voice_handle() {
+        handle.say_typed(prompt.to_string());
+    }
+}
+
+/// How long stopping a call waits for the worker's last events: what the person said and the heard
+/// part of a reply still playing. A call still connecting is detached after this.
+const STOP_DRAIN: Duration = Duration::from_millis(500);
+
+/// Start a call from `session` to a listener on this machine, with no sound device, so a test of
+/// another module can leave a session with a call running. The listener is returned and has to be
+/// kept while the call is used.
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+pub(super) fn begin_voice_with_no_sound_device(session: &mut Session) -> std::net::TcpListener {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
+    let port = listener.local_addr().expect("an address").port();
+    let voice_config = bravebot_voice::VoiceConfig {
+        provider: bravebot_voice::VoiceProviderKind::OpenAiRealtime,
+        endpoint: format!("ws://127.0.0.1:{port}/realtime"),
+        model: "gpt-realtime".to_string(),
+        voice: "alloy".to_string(),
+        transcription_model: "gpt-4o-mini-transcribe".to_string(),
+        api_key: bravebot_config::Secret::new("sk-tui-test-key"),
+        instructions: "delegate tools".to_string(),
+        noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+        half_duplex: false,
+        vad_mode: Default::default(),
+        output_modality: bravebot_voice::config::OutputModality::Audio,
+        input_device: None,
+        output_device: None,
+    };
+    begin_voice(session, voice_config, |config, rules, trail| {
+        VoiceHandle::start_live_with(config, rules, trail, || {
+            Ok(Box::new(bravebot_voice::NullAudio::default()) as Box<dyn bravebot_voice::AudioIO>)
+        })
+    });
+    listener
 }
 
 /// Stop an active voice-to-voice session.
+///
+/// What the worker still sends after it is told to stop is kept: the heard part of a reply that
+/// was playing is written to the record, and only then the stop line.
 pub(super) fn stop_voice(session: &mut Session) {
     if let Some(mut handle) = session.voice_handle_mut().take() {
-        handle.stop();
+        let mut events = handle.stop_and_drain(STOP_DRAIN);
+        // The stop line below is this call's end, so the worker's own end is not written twice.
+        events.retain(|event| *event != VoiceEvent::Stopped);
+        apply_voice_events(session, events, &mut false);
+        session.queue_held_voice_start();
+        session.queue_voice_line(bravebot_session::sessions::VoiceLine::boundary(
+            bravebot_session::sessions::VoiceKind::Stop,
+            handle.model(),
+            handle.voice(),
+            session.voice_session_id(),
+            Some("stopped"),
+        ));
     }
+    session.clear_voice_session_id();
     session.set_voice_off();
     session.transcript.push(Entry::system(t!(voice_stopped)));
+}
+
+/// Write the voice lines queued so far to the record `stored` (SESSION-44).
+pub(super) fn flush_voice_lines(
+    session: &mut Session,
+    stored: &mut bravebot_session::sessions::Handle,
+) {
+    let lines = session.take_voice_lines();
+    if !lines.is_empty() {
+        stored.add_voice(lines);
+    }
+}
+
+/// End a call that is still running and write what it left to the record `stored`, as a session is
+/// left: quit, `/resume`, `/clear`, a layout change or a departure for a bot or the list. The stop
+/// line and the last words reach the record they belong to, and the next session starts without a
+/// call (SESSION-44).
+pub(super) fn end_voice_into(
+    session: &mut Session,
+    stored: &mut bravebot_session::sessions::Handle,
+) {
+    if session.voice_handle().is_some() {
+        stop_voice(session);
+    }
+    flush_voice_lines(session, stored);
 }
 
 /// Print current voice mode status into the transcript.
@@ -485,17 +644,32 @@ pub(super) fn drain_voice_events(
         }
     }
 
+    apply_voice_events(session, events, needs_draw)
+}
+
+/// Apply `events` to `session`, the way the loop does for those it drains: transcript, queued
+/// record lines and the state of the call. Returns the task the voice model asked for, if one.
+fn apply_voice_events(
+    session: &mut Session,
+    events: Vec<VoiceEvent>,
+    needs_draw: &mut bool,
+) -> Option<DelegatedVoiceTask> {
     let mut stopped = false;
     let mut delegated = None;
     for event in events {
         *needs_draw = true;
         session.apply_voice_event(&event);
         match event {
-            VoiceEvent::UserSaid(text) => {
+            VoiceEvent::UserSaid { text, item_id } => {
                 session.record_voice_user(&text);
+                session.queue_voice_user(&text, &item_id);
             }
-            VoiceEvent::AssistantSaid(text) => {
+            VoiceEvent::Ready { session_id } => {
+                session.set_voice_session_id(session_id);
+            }
+            VoiceEvent::AssistantSaid { text, item_id } => {
                 session.record_voice_assistant(&text);
+                session.queue_voice_assistant(&text, &item_id);
             }
             VoiceEvent::RunTask {
                 call_id,
@@ -540,6 +714,14 @@ pub(super) fn drain_voice_events(
                     .transcript
                     .push(Entry::system(t!(voice_reconnected)));
             }
+            VoiceEvent::TurnSent => {
+                session.transcript.push(Entry::system(t!(voice_talk_sent)));
+            }
+            VoiceEvent::NothingSent => {
+                session
+                    .transcript
+                    .push(Entry::system(t!(voice_talk_nothing_sent)));
+            }
             VoiceEvent::Stopped => {
                 stopped = true;
             }
@@ -548,6 +730,21 @@ pub(super) fn drain_voice_events(
     }
 
     if stopped {
+        // The session ended on its own, so the stop is written here and not by `stop_voice`.
+        let (model, persona) = session
+            .voice_handle()
+            .map(|handle| (handle.model().to_string(), handle.voice().to_string()))
+            .unwrap_or_default();
+        let provider_id = session.voice_session_id().map(str::to_string);
+        session.queue_held_voice_start();
+        session.queue_voice_line(bravebot_session::sessions::VoiceLine::boundary(
+            bravebot_session::sessions::VoiceKind::Stop,
+            &model,
+            &persona,
+            provider_id.as_deref(),
+            Some("ended"),
+        ));
+        session.clear_voice_session_id();
         *session.voice_handle_mut() = None;
         session.set_voice_off();
     }
@@ -627,6 +824,193 @@ mod tests {
             handle_key_while_working(&mut session, f8),
             Action::ToggleVoiceMute
         );
+    }
+
+    /// F9 is the push-to-talk key, idle and mid-turn, and with voice off it only says voice is off.
+    ///
+    /// Rejects an F9 that is unbound, and a toggle that changes the talking flag with no session.
+    #[test]
+    fn f9_toggles_push_to_talk_and_does_nothing_with_voice_off() {
+        let mut session = test_session();
+        let f9 = KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE);
+        assert_eq!(handle_key(&mut session, f9), Action::ToggleVoiceTalk);
+        assert_eq!(
+            handle_key_while_working(&mut session, f9),
+            Action::ToggleVoiceTalk
+        );
+        let before = session.transcript.len();
+        toggle_talk(&mut session);
+        assert_eq!(session.transcript.len(), before + 1);
+        assert!(!session.voice().talking);
+    }
+
+    /// A session with server detection answers F9 with how to turn push to talk on.
+    ///
+    /// Rejects a toggle that opens a turn in `server` mode.
+    #[test]
+    fn f9_on_a_server_detection_session_says_how_to_turn_push_to_talk_on() {
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        session.apply_voice_event(&VoiceEvent::StateChanged(VoiceState::Listening));
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with(
+            Box::new(ScriptedProvider {
+                events: VecDeque::new(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+
+        toggle_talk(&mut session);
+
+        assert!(!session.voice().talking);
+        assert_eq!(
+            system_lines(&session),
+            [t!(voice_talk_not_manual).to_string()]
+        );
+        stop_voice(&mut session);
+    }
+
+    /// A microphone holding the samples a test puts in it.
+    struct SharedMic(std::sync::Arc<std::sync::Mutex<Vec<i16>>>);
+
+    impl bravebot_voice::AudioIO for SharedMic {
+        fn drain_mic(&mut self, out: &mut Vec<i16>) {
+            if let Ok(mut mic) = self.0.lock() {
+                out.append(&mut mic);
+            }
+        }
+
+        fn queue_playback(&mut self, _samples: &[i16]) {}
+
+        fn clear_playback(&mut self) {}
+
+        fn pending_playback(&self) -> usize {
+            0
+        }
+
+        fn set_muted(&mut self, _muted: bool) {}
+    }
+
+    /// On a push-to-talk session F9 opens a turn and the next press ends it, and a turn that
+    /// captured audio is committed and reported as sent. No turn opens while connecting or muted,
+    /// and a lost connection closes the open one.
+    ///
+    /// Rejects a toggle that sends nothing, a sent turn the transcript does not report, and a
+    /// talking flag that disagrees with the session.
+    #[test]
+    fn f9_opens_and_sends_a_turn_only_while_connected_and_unmuted() {
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        let sent: Sent = Sent::default();
+        let mic = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with_push_to_talk(
+            Box::new(RecordingProvider {
+                events: VecDeque::new(),
+                sent: sent.clone(),
+            }),
+            Box::new(SharedMic(mic.clone())),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+
+        toggle_talk(&mut session);
+        assert!(!session.voice().talking, "a turn opened while connecting");
+        session.apply_voice_event(&VoiceEvent::StateChanged(VoiceState::Listening));
+        session.set_voice_muted(true);
+        toggle_talk(&mut session);
+        assert!(!session.voice().talking, "a turn opened while muted");
+        session.set_voice_muted(false);
+
+        toggle_talk(&mut session);
+        assert!(session.voice().talking);
+        toggle_talk(&mut session);
+        assert!(!session.voice().talking);
+        // Nothing was captured, so the turn is reported as not sent.
+        let nothing = t!(voice_talk_nothing_sent).to_string();
+        let mut needs_draw = false;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !system_lines(&session).contains(&nothing) {
+            assert!(Instant::now() < deadline, "the turn was not ended");
+            drain_voice_events(&mut session, &mut needs_draw);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(*sent.lock().unwrap(), [ClientCommand::ClearAudio]);
+        assert_eq!(
+            system_lines(&session),
+            [
+                t!(voice_talk_connecting).to_string(),
+                t!(voice_talk_muted).to_string(),
+                t!(voice_talk_started).to_string(),
+                nothing,
+            ]
+        );
+
+        // The turn has opened once the service is told to clear, so what follows is captured in it.
+        sent.lock().unwrap().clear();
+        toggle_talk(&mut session);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sent.lock().unwrap().contains(&ClientCommand::ClearAudio) {
+            assert!(Instant::now() < deadline, "the turn was not opened");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let audio = vec![2_i16; bravebot_voice::SAMPLE_RATE as usize / 10];
+        mic.lock().unwrap().extend(&audio);
+        toggle_talk(&mut session);
+        let turn_sent = t!(voice_talk_sent).to_string();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !(system_lines(&session).contains(&turn_sent)
+            && sent
+                .lock()
+                .unwrap()
+                .contains(&ClientCommand::RequestResponse))
+        {
+            assert!(Instant::now() < deadline, "the turn was not sent");
+            drain_voice_events(&mut session, &mut needs_draw);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [
+                ClientCommand::ClearAudio,
+                ClientCommand::SendAudio(audio),
+                ClientCommand::CommitAudio,
+                ClientCommand::RequestResponse,
+            ]
+        );
+        assert_eq!(system_lines(&session).last(), Some(&turn_sent));
+
+        session.set_voice_talking(true);
+        session.apply_voice_event(&VoiceEvent::Reconnecting {
+            attempt: 1,
+            of: 4,
+            reason: "dropped".to_string(),
+        });
+        assert!(!session.voice().talking);
+        stop_voice(&mut session);
+    }
+
+    /// A push-to-talk session's start message says to press F9, not to speak.
+    ///
+    /// Rejects one start message for both modes.
+    #[test]
+    fn a_push_to_talk_start_says_to_press_f9() {
+        let mut session = test_session();
+        let mut config = voice_config_for(9);
+        config.vad_mode = bravebot_voice::config::VadMode::Manual;
+        let (model, voice) = (config.model.clone(), config.voice.clone());
+
+        begin_voice(&mut session, config, |config, rules, trail| {
+            VoiceHandle::start_live_with(config, rules, trail, || {
+                Err(bravebot_voice::AudioError::NoInputDevice)
+            })
+        });
+
+        assert_eq!(
+            system_lines(&session),
+            [t!(voice_started_push_to_talk, model = model, voice = voice).to_string()]
+        );
+        stop_voice(&mut session);
     }
 
     #[test]
@@ -1029,6 +1413,253 @@ mod tests {
         assert!(session.voice().indicator().is_none());
     }
 
+    /// SESSION-44: starting voice queues a start line, and the worker ending on its own queues a
+    /// stop line, which `begin_voice_against_a_stand_in` waits for.
+    #[test]
+    fn starting_voice_and_the_worker_ending_queue_a_start_and_a_stop_line() {
+        use bravebot_session::sessions::VoiceKind;
+        let mut session = Session::new("none");
+        begin_voice_against_a_stand_in(&mut session);
+        let lines = session.take_voice_lines();
+        let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
+        assert_eq!(kinds, vec![VoiceKind::Start, VoiceKind::Stop]);
+        assert_eq!(lines[0].model.as_deref(), Some("gpt-realtime"));
+        assert_eq!(lines[1].model.as_deref(), Some("gpt-realtime"));
+        assert_eq!(lines[1].outcome.as_deref(), Some("ended"));
+    }
+
+    /// SESSION-44: the lines a call queues carry what the provider gave, so a resumed record can be
+    /// matched to the provider's own log of the call. The start line waits for `Ready` to have the
+    /// session id, and a spoken line keeps the id of its item. Rejects a start queued before the id
+    /// is known and an item id dropped on the way to the queue.
+    #[test]
+    fn provider_events_queue_lines_with_the_session_id_and_item_ids() {
+        use bravebot_session::sessions::VoiceKind;
+        let mut session = Session::new("none");
+        session.hold_voice_start("gpt-realtime", "alloy");
+        let mut needs_draw = false;
+
+        apply_voice_events(
+            &mut session,
+            vec![
+                VoiceEvent::UserSaid {
+                    text: "hello".to_string(),
+                    item_id: "item_u".to_string(),
+                },
+                VoiceEvent::Ready {
+                    session_id: "sess_1".to_string(),
+                },
+                VoiceEvent::AssistantSaid {
+                    text: "hi there".to_string(),
+                    item_id: "item_a".to_string(),
+                },
+            ],
+            &mut needs_draw,
+        );
+
+        let lines = session.take_voice_lines();
+        let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![VoiceKind::User, VoiceKind::Start, VoiceKind::Assistant]
+        );
+        assert_eq!(lines[0].item_id.as_deref(), Some("item_u"));
+        assert_eq!(lines[1].session_id.as_deref(), Some("sess_1"));
+        assert_eq!(lines[1].model.as_deref(), Some("gpt-realtime"));
+        assert_eq!(lines[2].item_id.as_deref(), Some("item_a"));
+        assert_eq!(lines[2].text, "hi there");
+    }
+
+    /// SESSION-44: a call that ends before the provider answered still has a start line, so the
+    /// record never holds a stop with nothing it closes.
+    #[test]
+    fn a_call_that_ends_before_the_provider_answers_still_queues_its_start_line() {
+        use bravebot_session::sessions::VoiceKind;
+        let mut session = Session::new("none");
+        session.hold_voice_start("gpt-realtime", "alloy");
+        session.queue_held_voice_start();
+        session.queue_held_voice_start();
+        let kinds: Vec<_> = session
+            .take_voice_lines()
+            .iter()
+            .map(|line| line.kind)
+            .collect();
+        assert_eq!(kinds, vec![VoiceKind::Start]);
+    }
+
+    /// SESSION-44: leaving a session with a call running writes the call's stop line to the record
+    /// being left, so that record is not left with a start that has no end, and the next session
+    /// begins with no call. Rejects a quit, `/resume` or `/clear` that drops the handle only.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn leaving_a_session_with_a_call_running_writes_its_lines_to_that_record() {
+        use bravebot_session::sessions::{self, VoiceKind};
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let root = crate::test_profile::project("bravebot-app-voice-leave");
+        std::fs::create_dir_all(&root).expect("create");
+        let mut stored =
+            sessions::Handle::begin(&root, sessions::Front::Terminal, bravebot_stamp::BUILD);
+        let mut session = Session::new("none");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        begin_voice(
+            &mut session,
+            voice_config_for(port),
+            |config, rules, trail| {
+                VoiceHandle::start_live_with(config, rules, trail, || {
+                    Ok(Box::new(NullAudio::default()) as Box<dyn bravebot_voice::AudioIO>)
+                })
+            },
+        );
+        session.set_voice_session_id("sess_7".to_string());
+        session.queue_voice_user("what did I say", "item_1");
+
+        end_voice_into(&mut session, &mut stored);
+
+        assert!(session.voice_handle().is_none());
+        assert!(session.take_voice_lines().is_empty());
+        let record = sessions::load(&root, stored.id()).expect("a record with the call");
+        let kinds: Vec<_> = record.voice.iter().map(|line| line.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![VoiceKind::Start, VoiceKind::User, VoiceKind::Stop]
+        );
+        assert_eq!(record.voice[0].session_id.as_deref(), Some("sess_7"));
+        assert_eq!(record.voice[2].session_id.as_deref(), Some("sess_7"));
+    }
+
+    /// SESSION-44: a person's `/voice off` queues a stop line with the provider's session id,
+    /// because the provider's own log of a call is found by that id and a stop with no id could not
+    /// be matched to it.
+    #[test]
+    fn stopping_voice_queues_a_stop_line_with_the_provider_session_id() {
+        use bravebot_session::sessions::VoiceKind;
+        let mut session = Session::new("none");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        begin_voice(
+            &mut session,
+            voice_config_for(port),
+            |config, rules, trail| {
+                VoiceHandle::start_live_with(config, rules, trail, || {
+                    Ok(Box::new(NullAudio::default()) as Box<dyn bravebot_voice::AudioIO>)
+                })
+            },
+        );
+        session.set_voice_session_id("sess_9".to_string());
+        stop_voice(&mut session);
+        let lines = session.take_voice_lines();
+        let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
+        assert_eq!(kinds, vec![VoiceKind::Start, VoiceKind::Stop]);
+        assert_eq!(lines[1].session_id.as_deref(), Some("sess_9"));
+        assert_eq!(lines[1].outcome.as_deref(), Some("stopped"));
+    }
+
+    /// A speaker that has played `played` samples of what it was given and holds the rest, so a
+    /// reply is still playing when the call is stopped.
+    struct PartlyPlayed {
+        played: usize,
+        total: usize,
+    }
+
+    impl bravebot_voice::AudioIO for PartlyPlayed {
+        fn drain_mic(&mut self, _out: &mut Vec<i16>) {}
+
+        fn queue_playback(&mut self, samples: &[i16]) {
+            self.total += samples.len();
+        }
+
+        fn clear_playback(&mut self) {
+            self.total = 0;
+            self.played = 0;
+        }
+
+        fn pending_playback(&self) -> usize {
+            self.total.saturating_sub(self.played)
+        }
+
+        fn set_muted(&mut self, _muted: bool) {}
+    }
+
+    /// SESSION-44: `/voice off` while the model's reply is still playing writes the part heard to
+    /// the record and then exactly one stop line, so the call does not end with its last words
+    /// missing and does not carry the stop line twice (the worker's own end is not written as well).
+    ///
+    /// The reply has audio and the speaker has played half of it, so the worker holds it until the
+    /// stop and no assistant line exists before then. Rejects a stop that detaches the worker and
+    /// drops what it still sends, a `stop_voice` that does not apply what it drained, and one that
+    /// queues both its own stop line and the worker's.
+    #[test]
+    fn stopping_voice_writes_the_reply_still_arriving_and_then_one_stop_line() {
+        use bravebot_session::sessions::VoiceKind;
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        // The person's words come last, so reading them means the reply events were handled.
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with(
+            Box::new(ScriptedProvider {
+                events: VecDeque::from([
+                    ProviderEvent::ResponseCreated {
+                        response_id: "r1".to_string(),
+                    },
+                    ProviderEvent::AssistantAudioDelta {
+                        response_id: "r1".to_string(),
+                        item_id: "item_1".to_string(),
+                        samples: vec![7; 4800],
+                    },
+                    ProviderEvent::AssistantTextDone {
+                        response_id: "r1".to_string(),
+                        text: "abcdefghijklmnopqrst".to_string(),
+                    },
+                    ProviderEvent::UserTranscript {
+                        item_id: "u1".to_string(),
+                        text: "what is in Cargo.toml".to_string(),
+                    },
+                ]),
+            }),
+            Box::new(PartlyPlayed {
+                played: 2400,
+                total: 0,
+            }),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+        let mut needs_draw = false;
+        let mut lines: Vec<bravebot_session::sessions::VoiceLine> = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !lines.iter().any(|line| line.kind == VoiceKind::User) {
+            assert!(Instant::now() < deadline, "the person's words never came");
+            drain_voice_events(&mut session, &mut needs_draw);
+            lines.extend(session.take_voice_lines());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            lines.iter().all(|line| line.kind != VoiceKind::Assistant),
+            "the reply was recorded before the stop: {lines:?}"
+        );
+
+        stop_voice(&mut session);
+
+        lines.extend(session.take_voice_lines());
+        let kinds: Vec<_> = lines.iter().map(|line| line.kind).collect();
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|kind| **kind == VoiceKind::Stop)
+                .count(),
+            1,
+            "{kinds:?}"
+        );
+        assert_eq!(kinds.last(), Some(&VoiceKind::Stop), "{kinds:?}");
+        let said: Vec<_> = lines
+            .iter()
+            .filter(|line| line.kind == VoiceKind::Assistant)
+            .map(|line| line.text.as_str())
+            .collect();
+        assert_eq!(said, vec!["abcdefghij"]);
+    }
+
     /// A voice config for a plain WebSocket endpoint on `port` of this machine.
     fn voice_config_for(port: u16) -> bravebot_voice::VoiceConfig {
         bravebot_voice::VoiceConfig {
@@ -1039,6 +1670,12 @@ mod tests {
             transcription_model: "gpt-4o-mini-transcribe".to_string(),
             api_key: bravebot_config::Secret::new("sk-tui-test-key"),
             instructions: "delegate tools".to_string(),
+            noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+            half_duplex: false,
+            vad_mode: Default::default(),
+            output_modality: bravebot_voice::config::OutputModality::Audio,
+            input_device: None,
+            output_device: None,
         }
     }
 
@@ -1379,31 +2016,69 @@ mod tests {
         stop_voice(&mut session);
     }
 
-    /// Every message a voice task's turn can be told, said by the program, that the tests below
-    /// compare with: the sentence the voice model is sent first after `session` has had its chance
-    /// to say something. A sentence is held until nothing is being generated and every sentence
-    /// waiting goes as one, in the order asked for, so a sentinel asked for last comes back alone
-    /// when nothing was asked for before it and joined to it when something was.
-    fn the_first_thing_said_to_the_voice_model(session: &Session, sent: &Sent) -> String {
+    /// Everything a voice task's turn can be told, said by the program, that the tests below
+    /// compare with: what the voice model is sent after `session` has had its chance to say
+    /// something, up to and including a sentinel asked for last. A sentence is held until nothing
+    /// is being generated and every sentence waiting goes as one, so the worker may send an earlier
+    /// sentence before the sentinel is asked for, and the sentinel then goes alone, a gap later.
+    /// The sentences sent are joined in the order sent, so the result is the same either way:
+    /// `sentinel` alone when nothing was asked for before it, and the earlier sentences followed
+    /// by it when something was.
+    fn what_is_said_to_the_voice_model_up_to_a_sentinel(session: &Session, sent: &Sent) -> String {
         let sentinel = "sentinel";
         if let Some(handle) = session.voice_handle() {
             handle.announce(sentinel.to_string());
         }
         let deadline = Instant::now() + Duration::from_secs(6);
         loop {
-            let said = sent.lock().unwrap().iter().find_map(|c| match c {
-                ClientCommand::Announce(text) => Some(text.clone()),
-                _ => None,
-            });
-            if let Some(said) = said {
-                return said;
+            let said: Vec<String> = sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|c| match c {
+                    ClientCommand::Announce(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect();
+            if said.last().is_some_and(|last| last.ends_with(sentinel)) {
+                return said.join(" ");
             }
             assert!(
                 Instant::now() < deadline,
-                "nothing was said to the voice model"
+                "the sentinel was not said to the voice model; said so far: {said:?}"
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// The worker can send a sentence before the sentinel is asked for, which is what happens when
+    /// the test thread is paused between the two. The sentinel then goes alone, after the gap
+    /// between sentences, and what was said is still the sentence followed by the sentinel.
+    ///
+    /// Rejects a helper that returns the first thing sent, which depends on whether the worker
+    /// looked at its commands between the two.
+    #[test]
+    fn a_sentence_sent_before_the_sentinel_is_asked_for_is_still_said_with_it() {
+        let (mut session, sent, _progress, _begun) = a_voice_task_that_runs();
+        if let Some(handle) = session.voice_handle() {
+            handle.announce("first".to_string());
+        }
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while !sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| matches!(c, ClientCommand::Announce(text) if text == "first"))
+        {
+            assert!(Instant::now() < deadline, "the sentence was never sent");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert_eq!(
+            what_is_said_to_the_voice_model_up_to_a_sentinel(&session, &sent),
+            "first sentinel"
+        );
+        stop_voice(&mut session);
     }
 
     /// A voice task's turn is begun and confirmed, and the session is ready to be served.
@@ -1428,7 +2103,7 @@ mod tests {
         serve_voice_during_a_turn(&mut session, &cancel, &mut progress, begun + PROGRESS_EVERY);
 
         let after = session.elapsed().as_secs();
-        let said = the_first_thing_said_to_the_voice_model(&session, &sent);
+        let said = what_is_said_to_the_voice_model_up_to_a_sentinel(&session, &sent);
         // The sentence holds the turn's elapsed time as it was read inside the call, which is some
         // whole second from `before` to `after`.
         let expected: Vec<String> = (before..=after)
@@ -1462,9 +2137,92 @@ mod tests {
         );
 
         assert_eq!(
-            the_first_thing_said_to_the_voice_model(&session, &sent),
+            what_is_said_to_the_voice_model_up_to_a_sentinel(&session, &sent),
             "sentinel"
         );
+        stop_voice(&mut session);
+    }
+
+    /// A line the person typed reaches the voice model as typed text, once. A line the driver, a
+    /// voice model or a consolidation turn wrote does not.
+    ///
+    /// Rejects a hook that never forwards, one that forwards every author's line, and one that
+    /// sends with no voice session running.
+    #[test]
+    fn a_typed_line_reaches_the_voice_model_and_other_authors_do_not() {
+        use super::super::turns::Wrote;
+        let (mut session, _delegated, sent) = a_session_asked_for("read Cargo.toml");
+        say_typed_to_voice(&session, "from the driver", Wrote::TheDriver);
+        say_typed_to_voice(&session, "from a voice model", Wrote::AVoiceModel);
+        say_typed_to_voice(&session, "consolidate", Wrote::Consolidation);
+        say_typed_to_voice(&session, "hello voice", Wrote::ThePerson);
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            let typed: Vec<String> = sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|c| match c {
+                    ClientCommand::TypedText(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect();
+            if !typed.is_empty() {
+                assert_eq!(typed, vec!["hello voice".to_string()]);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "typed text never reached the model"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        stop_voice(&mut session);
+        // With no session, nothing is sent and nothing panics.
+        say_typed_to_voice(&session, "nobody listens", Wrote::ThePerson);
+    }
+
+    /// A line typed while a turn runs, and taken into that turn, reaches the voice model when the
+    /// turn reports having taken it.
+    ///
+    /// Rejects forwarding only the lines that begin a turn of their own.
+    #[test]
+    fn a_typed_line_a_running_turn_takes_reaches_the_voice_model() {
+        let (mut session, _delegated, sent) = a_session_asked_for("read Cargo.toml");
+        session.set_input("start");
+        assert!(session.submit().is_some(), "the turn did not begin");
+        session.set_input("and this too");
+        assert!(session.queue(), "the line was not queued");
+
+        let question = crate::from_worker::show_in_a_turn(
+            &mut session,
+            crate::remote_confirm::ToMain::Interjected("and this too".to_string()),
+            100_000,
+            false,
+        );
+        assert!(question.is_none());
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            let typed: Vec<String> = sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|c| match c {
+                    ClientCommand::TypedText(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect();
+            if !typed.is_empty() {
+                assert_eq!(typed, vec!["and this too".to_string()]);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the taken line never reached the model"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         stop_voice(&mut session);
     }
 
@@ -1490,7 +2248,7 @@ mod tests {
         );
 
         assert_eq!(
-            the_first_thing_said_to_the_voice_model(&session, &sent),
+            what_is_said_to_the_voice_model_up_to_a_sentinel(&session, &sent),
             "sentinel"
         );
         stop_voice(&mut session);
@@ -1511,7 +2269,7 @@ mod tests {
         );
 
         assert_eq!(
-            the_first_thing_said_to_the_voice_model(&session, &sent),
+            what_is_said_to_the_voice_model_up_to_a_sentinel(&session, &sent),
             format!("{} sentinel", t!(voice_task_approval_pending))
         );
         stop_voice(&mut session);
@@ -1530,7 +2288,7 @@ mod tests {
         );
 
         assert_eq!(
-            the_first_thing_said_to_the_voice_model(&session, &sent),
+            what_is_said_to_the_voice_model_up_to_a_sentinel(&session, &sent),
             "sentinel"
         );
         stop_voice(&mut session);
@@ -1890,6 +2648,28 @@ mod tests {
         assert_eq!(
             session.voice_chosen().provider.as_deref(),
             Some("openai-realtime")
+        );
+    }
+
+    /// `/voice output text` keeps the choice, a bare `/voice output` lists the words, and a word that
+    /// is not a modality is refused and keeps nothing.
+    ///
+    /// Rejects a handler that stores the word unchecked, which fails only at the next start.
+    #[test]
+    fn voice_output_keeps_a_modality_and_refuses_another_word() {
+        let mut session = test_session();
+        choose_output(&mut session, "");
+        assert!(
+            system_lines(&session)
+                .iter()
+                .any(|l| l.contains("audio, text"))
+        );
+        choose_output(&mut session, " Speech");
+        assert!(session.voice_chosen().is_empty());
+        choose_output(&mut session, " TEXT ");
+        assert_eq!(
+            session.voice_chosen().output_modality.as_deref(),
+            Some("text")
         );
     }
 

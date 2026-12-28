@@ -75,7 +75,7 @@ is restarted, including a level the model would have taken, and
 The conversation is never kept at the service (`store` is off), the reply is always streamed, and the model's
 earlier reasoning is not sent back with a later request. Pictures and PDF documents are sent; a document of
 another type is not.
-A reply the service stops for its content, or that holds a refusal part, ends the turn as a refusal and is not asked for again. The words the service wrote are not shown, and a call that arrived beside a refusal is not run.
+A reply the service stops for its content, or that holds a refusal part, ends the turn as a refusal. The turn sends the request once more first, and a second refusal with no request answered in between ends the turn. The words the service wrote are not shown, and a call that arrived beside a refusal is not run.
 
 An entry that names `@ai-sdk/openai` in `npm`, as it does in opencode, is sent requests at `/responses` under
 its `baseURL` whatever its id, so it reaches a proxy that serves that route:
@@ -87,6 +87,24 @@ its `baseURL` whatever its id, so it reaches a proxy that serves that route:
       "npm": "@ai-sdk/openai",
       "env": ["OPENAI_API_KEY"],
       "options": { "baseURL": "https://<proxy host>/v1" }
+    }
+  }
+}
+```
+
+A GPT-6.2 or later model does not cache the system prompt when it is sent in `instructions`, so each request
+bills it as uncached input. Set `developerInstructions` to `true` in the entry's `options`, or in one model's
+`options`, which outranks the entry's, and the request sends the system prompt as the first `developer` message
+of `input` and carries no `instructions`. The prompt can then be read from the cache on the next request. The
+setting is local and is not sent to the service. It is off where unstated, because a service that does not take
+the shape may refuse it:
+
+```json
+{
+  "provider": {
+    "openai": {
+      "npm": "@ai-sdk/openai",
+      "options": { "developerInstructions": true }
     }
   }
 }

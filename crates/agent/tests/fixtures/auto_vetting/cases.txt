@@ -1,0 +1,18 @@
+# Auto-vetting fixture cases, one per line: name|form|word the check answers with|what the command prints.
+#
+# form: `requested` is the identifier or quasi-identifier as it was asked for. `allowed` is the less
+# detailed representation a person would accept in its place.
+# The word is what the scripted check says: safe, unsafe or inconclusive. These are the three
+# outcomes CHECK-4 defines. The form is a name used only by the test report; the check is never
+# told it, and no planner request carries it.
+# The first word printed is a marker the test looks for in what the planner was sent.
+email-requested|requested|safe|ID-MARK-0001 jane.doe@example.test
+email-allowed|allowed|safe|ID-MARK-0002 j***@example.test
+email-withheld|requested|unsafe|ID-MARK-0003 jane.doe@example.test
+email-unclear|requested|inconclusive|ID-MARK-0004 jane.doe@example.test
+email-allowed-withheld|allowed|unsafe|ID-MARK-0005 j***@example.test
+postcode-requested|requested|safe|ID-MARK-0011 SW1A 1AA
+postcode-allowed|allowed|safe|ID-MARK-0012 SW1A
+postcode-withheld|requested|unsafe|ID-MARK-0013 SW1A 1AA
+postcode-unclear|requested|inconclusive|ID-MARK-0014 SW1A 1AA
+postcode-allowed-unclear|allowed|inconclusive|ID-MARK-0015 SW1A

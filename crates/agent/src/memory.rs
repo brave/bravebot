@@ -424,6 +424,45 @@ pub struct Listed {
     pub recorded: bool,
 }
 
+/// Where the memory of the definition `name` stands, for a caller that has a workspace and a map
+/// and no policy of its own.
+///
+/// The map is the one a turn starting now works from: `trust`, with every path the record under
+/// `home` names distrusted. The filesystem is asked only once the map trusts the path, and nothing
+/// is read out of the file.
+pub fn standing_of(
+    workspace: &Workspace,
+    home: Option<&Path>,
+    trust: &bravebot_core::trust::TrustStore,
+    name: &str,
+) -> Standing {
+    let trust = with_recorded(trust, workspace, home);
+    let mut sink = bravebot_core::event::NullSink;
+    let Some(policy) = discovery_for_standing(workspace, trust, &mut sink) else {
+        return Standing::Withheld;
+    };
+    standing(&policy, workspace, name)
+}
+
+fn discovery_for_standing<'a>(
+    workspace: &Workspace,
+    trust: bravebot_core::trust::TrustStore,
+    sink: &'a mut bravebot_core::event::NullSink,
+) -> Option<Policy<'a, bravebot_core::event::NullSink>> {
+    let mut routing = bravebot_core::policy::Routing::new();
+    routing.insert_trusted("memory", "view");
+    Policy::begin(
+        routing,
+        bravebot_core::policy::ReleasePlan::new(),
+        bravebot_core::capability::CapabilitySet::from_iter([
+            bravebot_core::capability::Capability::FileRead,
+        ]),
+        sink,
+    )
+    .ok()
+    .map(|policy| policy.with_trust(trust).with_root(workspace.root()))
+}
+
 /// The listing of the memory of the definition `name`, where `recorded` is [`recorded`]'s answer.
 pub(crate) fn listed<S: Sink>(
     policy: &Policy<'_, S>,

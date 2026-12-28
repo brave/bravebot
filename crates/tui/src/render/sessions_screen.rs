@@ -2189,6 +2189,7 @@ mod tests {
             commands: 2,
             ran_after_last_write: true,
             last_command_failed: true,
+            last_command_not_ended: false,
         };
         task.directory = "/work/a/rather/long/directory/name/that/wraps/over/lines".to_string();
         task.prompt =
@@ -2685,6 +2686,7 @@ mod tests {
             commands: 2,
             ran_after_last_write: true,
             last_command_failed: true,
+            last_command_not_ended: false,
         };
         let all = details_of(worked.clone());
         assert!(all.contains("Edits: 4 · Commands: 2"), "{all}");
@@ -2698,6 +2700,7 @@ mod tests {
         // The bit alone, with no command behind it, is not a fact the details state.
         worked.work = bravebot_agent::Work {
             last_command_failed: true,
+            last_command_not_ended: false,
             ..Default::default()
         };
         let all = details_of(worked);

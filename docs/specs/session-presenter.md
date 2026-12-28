@@ -14,6 +14,7 @@ governs:
   - crates/session-presenter/src/questions.rs
   - crates/session-presenter/src/rows.rs
   - crates/session-presenter/src/screens.rs
+  - crates/session-presenter/src/stopped.rs
   - crates/session-presenter/src/text.rs
   - crates/session-presenter/src/screen_tests.rs
   - crates/session-presenter/src/tests.rs
@@ -251,6 +252,27 @@ From what the platform knows (whether something is typed and reads as an invitat
 `verified-by: bravebot_session_presenter::pairing::a_yes_with_no_question_waiting_starts_nothing`
 `verified-by: bravebot_session_presenter::pairing::a_tap_with_no_secure_lock_or_no_invitation_ends_at_once`
 `verified-by: bravebot_session_presenter::pairing::a_tap_while_pairing_starts_nothing`
+
+<a id="PRESENT-18"></a>
+### PRESENT-18: a session the host stopped this phone for is told at once, offers nothing to act on, and says what to do
+
+When the host stops the phone for a session ([HOST-15](local-host.md#HOST-15)), the client keeps what went past in the view ([CLIENT-20](session-client.md#CLIENT-20)) and the chat screen says so as soon as it is told: the head says the computer stopped the phone, what went past what the person approved for it, and the one thing to do, which is to type `approve NAME SESSION` on the computer, with the session's id and NAME the phone's name there. Each name the host gives a field of the scope is read into a plain phrase of its own, once each and in the order named, and a name the phone does not know, or none, reads as something the computer did not approve for this phone. While the phone is stopped the composer takes no text and has no Send, and the line above it says why; there is no Cancel, Close or suggestion, the working line is not shown, and no card is offered, so a tap on one that was on screen sends nothing, and the line above the composer goes on saying the phone is stopped. A view that has ended shows no stop. A line about an earlier action goes when the stop begins and again when it ends, so a refusal said before or during the stop is not said once the person approves. When the host sends the session's view again after the person approves, the stop and these changes end together. A session this phone is stopped in says Stopped on its row in the sessions list in place of its state, since the state its last view gave is no longer true, and a question left in that view is not marked as waiting. The row reads so from the live view of a session the phone holds, and from a join the host refused as one the phone is stopped for, until it joins that session; a session that was closed still says Closed. A session the phone neither holds nor was refused is not marked, since the host's list does not say, and a row marked from a refused join stays Stopped after the person approves the phone, until the phone joins the session. The screenshot fixtures hold the stopped head, with one thing and with many, and the composer's notes for a stop and for each refusal below. A refusal for going past the ceiling is told in words of its own and not as the host's code or a general failure: a request in a session says the phone is stopped there and what to type, a join refused for a grant for one turn says that the grant keeps the phone out until the session closes and that approving it on the computer does not change that, and a session the host will not start says it would go past what was approved for the phone. The grant's reason is not read for a session not yet opened: given there it is the host's code.
+
+**Why.** The host stops a phone without a word on the phone's side and only the person at the computer can lift it. A screen that says nothing leaves the person sending text that is refused and joining a session that fails with no reason, and neither says what would help. The rules are the presenter's so each app says the same thing, and the words are in the catalogs.
+
+`verified-by: bravebot_session_presenter::screen_tests::a_stopped_session_says_so_and_offers_nothing_to_act_on`
+`verified-by: bravebot_session_presenter::screen_tests::what_went_past_is_read_once_each_and_a_name_not_known_says_so`
+`verified-by: bravebot_session_presenter::screen_tests::every_name_the_host_gives_a_field_is_read_as_its_own`
+`verified-by: bravebot_session_presenter::screen_tests::an_ended_view_shows_no_stop`
+`verified-by: bravebot_session_presenter::screen_tests::the_fixtures_draw_the_stopped_head_with_one_thing_and_with_many`
+`verified-by: bravebot_session_presenter::screen_tests::a_problem_does_not_outlive_the_stop_it_was_said_before_or_during`
+`verified-by: bravebot_session_presenter::screen_tests::the_list_marks_the_session_the_phone_is_stopped_in`
+`verified-by: bravebot_session_presenter::screen_tests::a_join_refused_as_stopped_marks_the_row_until_it_is_joined`
+`verified-by: bravebot_session_presenter::messages::each_thing_a_stopped_session_says_has_its_own_message`
+`verified-by: bravebot_session_bindings::tests::a_stopped_phone_is_told_so_and_is_freed_by_the_view_sent_again`
+`verified-by: bravebot_session_bindings::tests::a_send_refused_as_past_the_ceiling_says_the_phone_is_stopped`
+`verified-by: bravebot_session_bindings::tests::a_refusal_past_the_ceiling_reads_by_what_it_was_about`
+`verified-by: bravebot_session_bindings::tests::the_list_and_a_refused_join_say_the_phone_is_stopped`
 
 ## Known costs
 

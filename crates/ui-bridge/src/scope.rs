@@ -54,6 +54,12 @@ pub(super) fn scope_of(
     let mut distrusted = Vec::new();
     let mut undecided = Vec::new();
     for (path, decision) in state.answers.trust.keyed() {
+        // A rule a completed write made labels the bytes the write put there (TRUST-4) and no
+        // person was asked to widen anything for it, so it is not part of what a ceiling covers.
+        // A rule from an answer, `/add-dir` or a named file stays a trust.
+        if decision == Some(Integrity::Trusted) && state.answers.trust.trusted_by_a_write(path) {
+            continue;
+        }
         let list = match decision {
             Some(Integrity::Trusted) => &mut trusted,
             Some(Integrity::Untrusted) => &mut distrusted,

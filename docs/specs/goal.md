@@ -187,10 +187,20 @@ own.
 planner answers it as a fresh request. It has to know that a condition it did not choose is what is
 holding the session open, or it treats the reason as the whole of the job.
 
+The same condition and latest reason are carried into the first prompt of a session that `/handoff`
+starts, as a marked snapshot the driver adds ([SESSION-34](sessions.md#SESSION-34)). It is added
+when a goal is set, paused or stalled and the judge has given a reason (an empty one included), and
+omitted with no goal or no reason yet. It does not arm a goal in the new session and changes no
+state of the goal it was taken from.
+
 `verified-by: bravebot_agent::goal::the_work_is_sent_back_with_the_condition_and_not_only_the_reason`
 `verified-by: bravebot_agent::goal::work_sent_back_without_a_reason_says_nothing_about_one`
 `verified-by: bravebot_tui::state::tests::a_goal_that_is_not_met_sends_the_work_back_with_the_condition_and_the_reason`
 `verified-by: bravebot_ui_bridge::goal_tests::a_goal_not_met_sends_the_work_back_as_the_drivers_sentence_naming_no_file`
+`verified-by: bravebot_agent::aside::the_condition_and_latest_reason_cross_exactly_and_before_the_next_goal`
+`verified-by: bravebot_agent::aside::no_snapshot_is_made_without_a_goal_or_without_a_reason_and_the_prompt_is_unchanged`
+`verified-by: bravebot_agent::aside::an_empty_reason_is_carried_as_the_reason`
+`verified-by: bravebot_agent::aside::a_paused_or_stalled_goal_is_snapshotted_and_left_as_it_was`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/goal-command.test.mjs asserts that the prompt a goal.carried event announces is drawn as the driver's row and not as a line the person typed; make check-ui runs it)`
 
 <a id="GOAL-8"></a>

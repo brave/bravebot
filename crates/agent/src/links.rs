@@ -301,12 +301,67 @@ const NUMBERED: [&str; 17] = [
 
 /// The `pr-fix.py` steps that take the number of the pull request they work on. `open` is not one:
 /// its number is the issue the pull request closes.
-const PR_FIX_NUMBERED: [&str; 8] = [
-    "start", "continue", "ci", "comments", "check", "push", "review", "reply",
+const PR_FIX_NUMBERED: [&str; 9] = [
+    "start", "continue", "ci", "comments", "check", "push", "review", "reply", "rerun",
 ];
 
 /// The repository `pr-fix.py` works in, which it does not take as an argument.
 const PR_FIX_REPOSITORY: (&str, &str) = ("brave", "bravebot");
+
+/// The flags of `pr-fix.py` that take no value.
+const PR_FIX_SWITCHES: [&str; 3] = ["--wait", "--use-existing", "--use-locked"];
+
+/// The flags of `pr-fix.py` that take the word after them as a value, which is never a pull request.
+const PR_FIX_VALUED: [&str; 7] = [
+    "--branch",
+    "--title",
+    "--body-file",
+    "--thread",
+    "--job",
+    "--target",
+    "--wait-seconds",
+];
+
+/// The pull requests a `pr-fix.py` step works on, from the words after the step.
+///
+/// The script takes its flags before, between and after the pull requests, so a flag it knows is
+/// skipped together with the value it takes, and every number met is one pull request. It also
+/// takes several pull requests in one word, separated by commas, and a pull request address in
+/// place of a number, so a word is split at commas and a piece that is a pull request address is
+/// passed over: [`references_in_text`] lists the address itself. A word with a piece that is
+/// neither a number nor a pull request address, and that is not a flag the script takes, ends the
+/// list, so a flag this reader does not know names nothing after it.
+fn pr_fix_numbers(words: &[&str]) -> Vec<u64> {
+    let mut numbers = Vec::new();
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        if PR_FIX_VALUED.contains(word) {
+            rest.next();
+        } else if PR_FIX_SWITCHES.contains(word)
+            || PR_FIX_VALUED.iter().any(|flag| {
+                word.strip_prefix(flag)
+                    .is_some_and(|rest| rest.starts_with('='))
+            })
+        {
+            continue;
+        } else {
+            let mut named = Vec::new();
+            for piece in word.split(',').filter(|piece| !piece.is_empty()) {
+                if let Some(number) = number_of(piece) {
+                    named.push(number);
+                } else if reference_in(piece)
+                    .is_some_and(|found| found.kind() == LinkKind::PullRequest)
+                {
+                    continue;
+                } else {
+                    return numbers;
+                }
+            }
+            numbers.extend(named);
+        }
+    }
+    numbers
+}
 
 /// The words that make the item that follows them an issue the text closes.
 const CLOSING: [&str; 9] = [
@@ -403,10 +458,16 @@ pub fn references_in_command(
                 && words
                     .get(at + 1)
                     .is_some_and(|step| PR_FIX_NUMBERED.contains(step))
-                && let Some(number) = number_after(&words[at + 2..])
             {
                 let (owner, repo) = PR_FIX_REPOSITORY;
-                segment_found.extend(Reference::new(owner, repo, number, LinkKind::PullRequest));
+                for number in pr_fix_numbers(&words[at + 2..]) {
+                    segment_found.extend(Reference::new(
+                        owner,
+                        repo,
+                        number,
+                        LinkKind::PullRequest,
+                    ));
+                }
             }
             if word.rsplit('/').next() != Some("gh") {
                 continue;
@@ -481,18 +542,32 @@ pub fn creation_in_command(line: &str) -> Option<LinkKind> {
     None
 }
 
-/// What a turn has seen of the items its own commands created, from which it works out the session's
-/// links (PANEL-18).
+/// What the session has seen of the items its own commands created, from which it works out the
+/// session's links (PANEL-18).
 ///
 /// A command that created an item does not hold its number, since the number is in what the program
 /// printed and that is never read. The first later call whose arguments name an item of that kind,
-/// by a reader that says which kind it is, is taken as the one created.
+/// by a reader that says which kind it is, is taken as the one created, in the turn that created it
+/// or in a later one: a turn ends holding the kind it still awaits ([`Inferring::awaiting`]), and
+/// the next turn begins from it ([`Inferring::waiting_for`]).
 #[derive(Debug, Default)]
 pub struct Inferring {
     awaiting: Option<LinkKind>,
 }
 
 impl Inferring {
+    /// What a turn begins with: still waiting for an item of `awaiting`, which an earlier turn's
+    /// command created, or for nothing.
+    pub fn waiting_for(awaiting: Option<LinkKind>) -> Self {
+        Self { awaiting }
+    }
+
+    /// The kind of item a command created and no call has named yet, which the session keeps for
+    /// the next turn.
+    pub fn awaiting(&self) -> Option<LinkKind> {
+        self.awaiting
+    }
+
     /// Take the references a call's own arguments named, and say which link they set, where an
     /// earlier call created an item of the kind one of them names. A call that creates an item is
     /// told of with [`Inferring::created`] after this, so what its own arguments name, such as a
@@ -1029,7 +1104,7 @@ mod tests {
     #[test]
     fn a_pr_fix_step_names_the_pull_request_it_works_on_and_open_names_none() {
         for step in [
-            "start", "continue", "ci", "comments", "check", "push", "review", "reply",
+            "start", "continue", "ci", "comments", "check", "push", "review", "reply", "rerun",
         ] {
             assert_eq!(
                 command(
@@ -1068,10 +1143,73 @@ mod tests {
         for line in [
             "python3 agents/skills/pr-fix/pr-fix.py open 3628 --branch fix-x --title t",
             "python3 agents/skills/pr-fix/pr-fix.py issue 3628",
-            "python3 agents/skills/pr-fix/pr-fix.py ci --wait 4376",
+            // A flag the script does not take is not skipped, so what follows it is not read.
+            "python3 agents/skills/pr-fix/pr-fix.py ci --unknown 4376",
+            "python3 agents/skills/pr-fix/pr-fix.py ci --interval 30",
         ] {
             assert!(command(line, None).is_empty(), "{line}");
         }
+    }
+
+    /// PANEL-16. The script takes its flags before and between the pull requests it works on, so a
+    /// flag in front of a number does not hide it, and a value a flag takes is not one.
+    ///
+    /// The regressions it rejects: a reader that stops at the first flag, one that reads the value
+    /// of `--job` or `--wait-seconds` as a pull request, and one that names only the first of
+    /// several pull requests.
+    #[test]
+    fn a_pr_fix_step_names_each_pull_request_whatever_flags_surround_them() {
+        let pr = |number: u64| format!("brave/bravebot#{number} PullRequest named=true");
+        for (line, numbers) in [
+            ("pr-fix.py ci --wait 4376", vec![4376]),
+            ("pr-fix.py ci --wait --wait-seconds 600 4376", vec![4376]),
+            ("pr-fix.py ci --wait-seconds=600 4376 --wait", vec![4376]),
+            ("pr-fix.py start --use-existing 4376", vec![4376]),
+            ("pr-fix.py start --use-locked 4376", vec![4376]),
+            (
+                "pr-fix.py reply --thread 77 --body-file b.md 4376",
+                vec![4376],
+            ),
+            ("pr-fix.py ci 4376 4377 4378", vec![4376, 4377, 4378]),
+            ("pr-fix.py ci --wait 4376 4377", vec![4376, 4377]),
+            ("pr-fix.py ci 4376 --wait 4377", vec![4376, 4377]),
+            ("pr-fix.py check 4376 --target lint 4377", vec![4376, 4377]),
+            ("pr-fix.py rerun 4376 --job 123", vec![4376]),
+            ("pr-fix.py ci 4376,4377", vec![4376, 4377]),
+            ("pr-fix.py ci 4376,4377,4378 --wait", vec![4376, 4377, 4378]),
+            ("pr-fix.py ci --wait 4376, 4377", vec![4376, 4377]),
+            (
+                "pr-fix.py ci https://github.com/brave/bravebot/pull/4376 4377",
+                vec![4376, 4377],
+            ),
+            // An address is listed with the text the command holds before the numbers are, so it
+            // comes first.
+            (
+                "pr-fix.py ci 4376,https://github.com/brave/bravebot/pull/4377,4378",
+                vec![4377, 4376, 4378],
+            ),
+        ] {
+            let expected: Vec<String> = numbers.into_iter().map(pr).collect();
+            assert_eq!(command(line, None), expected, "{line}");
+        }
+        // A value that a flag takes is not a pull request, and a word that is not a number or a
+        // flag ends the numbers.
+        assert_eq!(
+            command("pr-fix.py ci 4376 --wait-seconds 600", None),
+            [pr(4376)]
+        );
+        assert_eq!(command("pr-fix.py ci 4376 then 4377", None), [pr(4376)]);
+        // A word with one piece that is neither a number nor a pull request address adds none of
+        // its numbers, and an issue address is not a pull request, so it ends the numbers.
+        assert_eq!(command("pr-fix.py ci 4376 4377,abc 4378", None), [pr(4376)]);
+        let after_an_issue = command(
+            "pr-fix.py ci https://github.com/brave/bravebot/issues/9 4377",
+            None,
+        );
+        assert!(
+            after_an_issue.iter().all(|item| !item.contains("#4377")),
+            "{after_an_issue:?}"
+        );
     }
 
     /// PANEL-18. The regression it rejects: a reader that takes any `create` word, that misses the
@@ -1146,6 +1284,39 @@ mod tests {
         let link = inferring.named(&named("gh issue view 12")).unwrap();
         assert_eq!(link.kind, LinkKind::Issue);
         assert_eq!(link.url, "https://github.com/brave/bravebot/issues/12");
+    }
+
+    /// PANEL-18. The regression it rejects: a wait that ends with the turn, so an item created in one
+    /// turn is never linked by a call in a later one, and a wait that is kept without the kind that
+    /// created it, or that outlives the call that satisfied it.
+    #[test]
+    fn a_wait_a_turn_ends_with_is_the_wait_the_next_turn_begins_with() {
+        let mut first = Inferring::default();
+        assert_eq!(first.awaiting(), None);
+        first.created(LinkKind::PullRequest);
+        assert_eq!(first.awaiting(), Some(LinkKind::PullRequest));
+
+        let mut next = Inferring::waiting_for(first.awaiting());
+        // An issue is not the pull request the earlier turn created.
+        assert!(next.named(&named("gh issue view 9")).is_none());
+        assert_eq!(next.awaiting(), Some(LinkKind::PullRequest));
+        let link = next.named(&named("gh pr view 4376")).unwrap();
+        assert_eq!(link.url, "https://github.com/brave/bravebot/pull/4376");
+        assert!(link.inferred);
+        // Taken once, and the turn that took it ends waiting for nothing.
+        assert_eq!(next.awaiting(), None);
+        assert_eq!(Inferring::waiting_for(next.awaiting()).awaiting(), None);
+    }
+
+    /// PANEL-18. The regression it rejects: a wait seeded from an earlier turn that is satisfied by a
+    /// call of the other kind, or taken more than once.
+    #[test]
+    fn the_first_item_of_the_kind_an_earlier_turn_created_is_the_link_and_only_once() {
+        let mut inferring = Inferring::waiting_for(Some(LinkKind::Issue));
+        assert!(inferring.named(&named("gh pr view 5")).is_none());
+        let link = inferring.named(&named("gh issue view 12")).unwrap();
+        assert_eq!(link.url, "https://github.com/brave/bravebot/issues/12");
+        assert!(inferring.named(&named("gh issue view 13")).is_none());
     }
 
     /// PANEL-18. The regression it rejects: an `Inferring` that holds on to a reference read before

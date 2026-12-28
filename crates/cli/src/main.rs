@@ -10,6 +10,7 @@ mod bug_report;
 mod chatgpt;
 mod compare;
 mod completion;
+mod confirm;
 mod continued;
 mod deep_link;
 mod doctor;
@@ -51,6 +52,7 @@ mod usage;
 mod workspace;
 mod xai;
 use bravebot_agent::servers;
+use bravebot_tui::app::Ended;
 
 use crate::exit::{Ending, fail};
 use crate::finish::{
@@ -60,13 +62,13 @@ use crate::finish::{
     stopped_before_the_turn, what_ran, with_declined,
 };
 use crate::flags::{
-    ACCEPT_EDITS, AUTO, BYPASS_APPROVALS_AND_SANDBOX, DISABLE_QUARANTINE, INCOGNITO, SAFE,
-    SKIP_PERMISSIONS, TASK_FLAGS, VET, bypass_made_unreachable, continues_with_a_task,
+    ACCEPT_EDITS, AUTO, BYPASS_APPROVALS_AND_SANDBOX, DISABLE_QUARANTINE, INCOGNITO, LAYOUT, SAFE,
+    SKIP_PERMISSIONS, TASK_FLAGS, TakenOut, VET, bypass_made_unreachable, continues_with_a_task,
     disable_quarantine_refusal, flag_named, interactive_out_of_place, is_a_one_shot,
     opens_a_session, sandbox_refusal, starts_no_program, take_agent, take_flag, take_links,
     take_log_level, take_run_network, take_sandbox, take_sandbox_filesystem, take_settings,
-    take_system_prompts, take_tool_limit, wants_json, without_a_definition,
-    without_a_prompt_to_give, without_a_tool_set_to_limit,
+    take_system_prompts, take_tool_limit, take_valued, wants_json, what_layout_does_not_go_with,
+    without_a_definition, without_a_prompt_to_give, without_a_tool_set_to_limit,
 };
 use crate::invocation::{
     Given, Invocation, approve_input_lines_conflict, background_choice, input_lines_conflict,
@@ -112,6 +114,7 @@ struct Settled {
     agent: Option<String>,
     links: bravebot_tui::app::Links,
     prompts: SystemPrompts,
+    layout: Option<bravebot_tui::layout::Layout>,
 }
 
 /// The settings a session that opens in the terminal is started with, passed together from `main`
@@ -409,13 +412,10 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     // Taken out beside `--agent`, for its reason: it names what the session it opens is about.
     let links = take_links(args)
         .map_err(|complaint| stopped_before_the_turn(as_json, Ending::Argument, complaint))?;
-    if links != bravebot_tui::app::Links::default() && !opens_a_session(args) {
-        return Err(stopped_before_the_turn(
-            as_json,
-            Ending::Argument,
-            t!(cli_links_need_a_session).to_string(),
-        ));
-    }
+    // Read before `--layout` leaves the line. Once it has, an empty line opens a session, and the
+    // conflict with a link would not be reached.
+    let links_need_a_session =
+        links != bravebot_tui::app::Links::default() && !opens_a_session(args);
 
     // Taken out here for the same reason: a session, a session in lines, a resumed session and a
     // one-shot run all carry the words the same way (CLI-19).
@@ -427,6 +427,46 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
         && let Some(refused) = without_a_prompt_to_give(flag, args.first().map(String::as_str))
     {
         return Err(stopped_before_the_turn(as_json, Ending::Argument, refused));
+    }
+
+    let layout = match take_layout(args) {
+        Ok(layout) => layout,
+        Err(complaint) => {
+            return Err(stopped_before_the_turn(
+                as_json,
+                Ending::Argument,
+                complaint,
+            ));
+        }
+    };
+    // Before the layout is checked against what is left, so `--no-shell` cannot sit in front of
+    // `--plain` and hide it. A list that is refused is not taken out, and the refusal is returned
+    // after the layout's own, which is the order a line that breaks both already met.
+    let tool_limit = take_tool_limit(args);
+    if layout.is_some()
+        && let Some(other) = what_layout_does_not_go_with(
+            args.first().map(String::as_str),
+            &TakenOut {
+                incognito: bravebot_core::incognito::engaged(),
+                agent: agent.is_some(),
+                issue: links.issue.is_some(),
+                pull_request: links.pull_request.is_some(),
+                system_prompt: flag_named(&prompts),
+            },
+        )
+    {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_layout_not_with, other = other).to_string(),
+        ));
+    }
+    if links_need_a_session {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_links_need_a_session).to_string(),
+        ));
     }
 
     // After the flag above and after the layer named beside it, because a file `--settings` names is
@@ -493,10 +533,9 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
         }
     }
 
-    // Taken out after every flag that takes a value, so the first argument left is the command, and
-    // settled before a session is assembled so that the list a turn is offered is written once under
-    // one answer. A refused list stops here, ahead of any turn.
-    let tool_limit = take_tool_limit(args)
+    // The flags were taken out above, before the layout was checked. Settled here so the first
+    // argument left is the command, and a refused list stops here, ahead of any turn.
+    let tool_limit = tool_limit
         .map_err(|complaint| stopped_before_the_turn(as_json, Ending::Argument, complaint))?;
     if !tool_limit.is_none() {
         if let Some(refused) = args
@@ -559,6 +598,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
         agent,
         links,
         prompts,
+        layout,
     })
 }
 
@@ -646,6 +686,7 @@ fn main() -> ExitCode {
         agent,
         links,
         prompts,
+        layout,
     } = match settle_flags(&mut args) {
         Ok(settled) => settled,
         Err(code) => return code,
@@ -674,7 +715,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         // With no arguments the interactive session is the natural default.
-        None => interactive(bravebot_tui::app::Start::Fresh, launch),
+        None => interactive(start_in(layout), launch),
         // The same session, with a prompt from the command line sent as its first turn (CLI-31). A
         // flag of its own because `bravebot "<task>"` is the one-shot run scripts already call.
         Some("-i" | "--interactive") => open_on(&args[1..], as_json, launch),
@@ -929,6 +970,7 @@ fn background_start(
         "--json",
         "--json-stream",
         "--output-schema",
+        "--answer-shape",
         "--max-rounds",
         "--max-tokens",
         "--max-seconds",
@@ -962,6 +1004,28 @@ fn background_start(
         );
     }
     background::start(prompt, &choice)
+}
+
+/// The session `--layout` opens. `default`, and no flag, begin a fresh session. Any other layout
+/// begins none: the bots layout is a screen of its own.
+fn start_in(layout: Option<bravebot_tui::layout::Layout>) -> bravebot_tui::app::Start {
+    match layout {
+        Some(layout) if layout != bravebot_tui::layout::Layout::Default => {
+            bravebot_tui::app::Start::Layout(layout)
+        }
+        _ => bravebot_tui::app::Start::Fresh,
+    }
+}
+
+fn take_layout(args: &mut Vec<String>) -> Result<Option<bravebot_tui::layout::Layout>, String> {
+    use bravebot_tui::layout::Layout;
+    let named = take_valued(args, &[LAYOUT], |_, word| match word {
+        Some(name) if !name.is_empty() => Layout::from_name(name).ok_or_else(|| {
+            t!(cli_layout_unknown, name = name, names = Layout::names()).to_string()
+        }),
+        _ => Err(t!(cli_layout_needs_a_name, names = Layout::names()).to_string()),
+    })?;
+    Ok(named.into_iter().last())
 }
 
 /// Whether a one-shot puts its plan to somebody: only where both ends of the conversation are a
@@ -1151,6 +1215,7 @@ fn prepare_the_run(
         stream: as_stream,
         resume,
         output_schema,
+        answer_shapes,
         goal,
         input_lines,
         trust_input_lines,
@@ -1201,6 +1266,7 @@ fn prepare_the_run(
             agent: agent.is_some(),
             advisor: advisor.is_some(),
             output_schema: output_schema.is_some(),
+            answer_shapes: !answer_shapes.is_empty(),
             goal: goal.is_some(),
         },
         &prompts,
@@ -1236,6 +1302,18 @@ fn prepare_the_run(
             ));
         }
     };
+    // Read and vetted before anything is sent, as the output schema is: a shape the grammar cannot
+    // read is a refused argument, not a delegate whose whole report reaches the planner (CLI-45).
+    match load_answer_shapes(&answer_shapes) {
+        Ok(declared) => config.delegate_answers = declared,
+        Err(complaint) => {
+            return Err(stopped_before_the_turn(
+                as_json,
+                Ending::Argument,
+                complaint,
+            ));
+        }
+    }
 
     // Before anything runs, because nothing here is configured to serve a turn yet: what a person
     // would conclude from whatever came back is that the agent is poor rather than that nothing has
@@ -1509,6 +1587,13 @@ fn prepare_the_run(
     //
     let model =
         check_the_model_can_serve_the_run(&mut config, &mut task, under.as_deref(), as_json)?;
+
+    // On stderr beside the other notices, once the model in force is known: a schedule a release
+    // ships, compared with the name the turn actually resolved to, never carried to the planner and
+    // never changing which model is asked for (BACKEND-80).
+    if let Some(line) = crate::plain::scheduled_retirement_line(&config, &model) {
+        eprintln!("{line}");
+    }
 
     // The judge runs on the model `summaryModel` names (GOAL-19), so a name nothing can serve is
     // found here, ahead of a round that would spend tokens before its first check could say so.
@@ -2379,6 +2464,8 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
         loaded_tools,
         // A run from the command line opens no panel and keeps no link.
         links: _,
+        // Nor an item to wait for.
+        awaited_link: _,
     } = completed.decisions;
     if let Ok(finished) = &completed.outcome {
         // Only a turn that answered leaves anything for the next, as one that wrote a record does:
@@ -2537,6 +2624,27 @@ fn task_from_the_settings(
         // any of the three again. A run nobody is watching has no prompt to fall back to, so
         // without this every check on this path ends in a refusal.
         .with_auto_vetting(bravebot_session::store::auto_vetting(settings))
+}
+
+/// The answer shapes `--answer-shape` named, each as its definition's name and the canonical text
+/// of the shape its file holds, or the sentence that says why one cannot be used (CLI-45).
+fn load_answer_shapes(named: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+    named
+        .iter()
+        .map(|(name, path)| {
+            let text = std::fs::read_to_string(path).map_err(|err| {
+                t!(
+                    cli_answer_shape_unreadable,
+                    path = path.as_str(),
+                    problem = err.to_string()
+                )
+                .to_string()
+            })?;
+            let shape = bravebot_config::shape::Shape::parse_text(text.trim())
+                .map_err(|_| t!(cli_answer_shape_not_a_shape, path = path.as_str()).to_string())?;
+            Ok((name.clone(), shape.to_value().to_string()))
+        })
+        .collect()
 }
 
 /// The schema a path names, read and vetted, or the sentence that says why it cannot be used.
@@ -2831,7 +2939,7 @@ fn interactive(start: bravebot_tui::app::Start, launch: Launch) -> ExitCode {
             say_the_way_back_on(&mut std::io::stdout().lock(), &left, workspace.root());
             ExitCode::SUCCESS
         }
-        Ok(bravebot_tui::app::Ended::Left(None)) => ExitCode::SUCCESS,
+        Ok(Ended::Left(None) | Ended::ToTheList { .. }) => ExitCode::SUCCESS,
         // After the terminal is handed back, so what it says survives on the screen. The process
         // that starts the background session is this one, run by the person (BG-2).
         Ok(bravebot_tui::app::Ended::Background { left, mode }) => {
@@ -2974,6 +3082,9 @@ fn hand_over_or_say_the_way_back(
         }
     }
 }
+
+#[cfg(test)]
+mod layout_flag_tests;
 
 #[cfg(test)]
 mod tests {
@@ -5768,6 +5879,85 @@ mod tests {
         assert_eq!(none.output_schema, None);
     }
 
+    /// CLI-45. `--answer-shape name=path` is kept as the name and the path, may be given more than
+    /// once, and a value with no `=`, no name or no path is refused naming the flag. Rejects a
+    /// parser that keeps only the last one or takes `name=` as a shape for nothing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_answer_shape_flag_names_a_definition_and_a_file() {
+        let parsed = parse_invocation(&args(&[
+            "--answer-shape",
+            "verdict=verdict.json",
+            "--answer-shape",
+            "score = score.json",
+            "do a thing",
+        ]))
+        .expect("parses");
+        assert_eq!(
+            parsed.answer_shapes,
+            [
+                ("verdict".to_string(), "verdict.json".to_string()),
+                ("score".to_string(), "score.json".to_string()),
+            ]
+        );
+        assert_eq!(parsed.prompt, "do a thing");
+        assert!(
+            parse_invocation(&args(&["do a thing"]))
+                .expect("parses")
+                .answer_shapes
+                .is_empty()
+        );
+        for typed in [
+            args(&["--answer-shape"]),
+            args(&["--answer-shape", "verdict.json", "do a thing"]),
+            args(&["--answer-shape", "=verdict.json", "do a thing"]),
+            args(&["--answer-shape", "verdict=", "do a thing"]),
+            args(&["--answer-shape", "  =  ", "do a thing"]),
+        ] {
+            let err = parse_invocation(&typed).expect_err("refused");
+            assert!(err.contains("--answer-shape"), "{typed:?}: {err}");
+        }
+    }
+
+    /// CLI-45. A shape file is read as its canonical text, and a file the grammar cannot read or
+    /// that is not there is refused naming its path. Rejects passing the file's bytes on unread.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_answer_shape_file_is_read_as_its_canonical_text_or_refused() {
+        let scratch = crate::test_support::Scratch::new("cli-answer-shape");
+        let dir = &scratch.path;
+        let good = dir.join("good.json");
+        let bad = dir.join("bad.json");
+        std::fs::write(
+            &good,
+            "{\"verdict\": {\"values\": [\"pass\", \"fail\"], \"type\": \"enum\"}}\n",
+        )
+        .expect("write");
+        std::fs::write(&bad, "free text").expect("write");
+        let good = good.to_string_lossy().into_owned();
+        let bad = bad.to_string_lossy().into_owned();
+        let read = load_answer_shapes(&[("verdict".to_string(), good.clone())]).expect("a shape");
+        let canonical = bravebot_config::shape::Shape::parse_text(
+            "{\"verdict\": {\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}",
+        )
+        .expect("a shape")
+        .to_value()
+        .to_string();
+        assert_eq!(read, [("verdict".to_string(), canonical)]);
+        let err = load_answer_shapes(&[("verdict".to_string(), bad.clone())]).expect_err("refused");
+        assert!(
+            err.contains(&bad) && err.contains("not an answer shape"),
+            "{err}"
+        );
+        let missing = dir.join("missing.json").to_string_lossy().into_owned();
+        let err =
+            load_answer_shapes(&[("verdict".to_string(), missing.clone())]).expect_err("refused");
+        assert!(
+            err.contains(&missing) && err.contains("--answer-shape"),
+            "{err}"
+        );
+    }
+
     #[test]
     fn an_output_schema_flag_naming_no_file_is_refused() {
         for typed in [
@@ -7360,6 +7550,30 @@ mod tests {
         );
     }
 
+    /// CLI-45. A manifest run is refused `--answer-shape` ahead of `--goal`, where both are given.
+    #[test]
+    fn a_manifest_run_is_refused_an_answer_shape_before_a_goal() {
+        let words = SystemPrompts {
+            replacing: Some("words".to_string()),
+            ..SystemPrompts::default()
+        };
+        let latest = continued::Resume::Latest;
+        let first = manifest_conflict(
+            Mode::Manifest,
+            Given {
+                answer_shapes: true,
+                goal: true,
+                ..Given::default()
+            },
+            &words,
+            Some(&latest),
+        );
+        assert_eq!(
+            first.as_deref(),
+            Some(t!(cli_answer_shape_not_with_a_manifest))
+        );
+    }
+
     /// The refusals a manifest run gives for flags it cannot take: none outside a manifest run,
     /// and the first in the order the checks run where several are given.
     #[test]
@@ -7378,6 +7592,7 @@ mod tests {
                     agent: true,
                     advisor: true,
                     output_schema: true,
+                    answer_shapes: true,
                     goal: true,
                 },
                 &words,

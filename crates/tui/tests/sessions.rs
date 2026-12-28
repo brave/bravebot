@@ -4880,16 +4880,28 @@ mod preserved_history {
             // not that earlier turn's copy, to detect duplication within the resubmission.
             let first_messages = first["messages"].as_array().unwrap();
             let second_messages = second["messages"].as_array().unwrap();
-            let input_count = first_messages
-                .iter()
-                .filter(|m| m["role"] != "system")
-                .count();
-            let messages = &second_messages[second_messages.len() - input_count..];
+            // The statement of the model is said once, not with each submission (INSTR-9).
+            let states_the_model = |m: &serde_json::Value| {
+                m["content"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("The model answering this conversation"))
+            };
             assert_eq!(
-                messages,
-                &first_messages[first_messages.len() - input_count..],
-                "restoration changed request content"
+                second_messages
+                    .iter()
+                    .filter(|m| states_the_model(m))
+                    .count(),
+                1,
+                "the model was not stated exactly once"
             );
+            let input: Vec<_> = first_messages
+                .iter()
+                .filter(|m| m["role"] != "system" && !states_the_model(m))
+                .cloned()
+                .collect();
+            let input_count = input.len();
+            let messages = &second_messages[second_messages.len() - input_count..];
+            assert_eq!(messages, &input[..], "restoration changed request content");
             let urls: Vec<_> = messages
                 .iter()
                 .filter_map(|m| m["content"].as_array())

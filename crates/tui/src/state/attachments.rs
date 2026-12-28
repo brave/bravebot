@@ -221,6 +221,19 @@ pub struct PastedText {
 }
 
 impl Session {
+    /// Pictures and files the turn took come back with the words.
+    ///
+    /// A line that returned without them would return carrying markers that name nothing, and
+    /// the thumbnails were cleared when the line was sent. Attachments a stashed line still
+    /// names stay where they are. A plan for a turn that is being un-sent has nothing to describe.
+    pub(super) fn return_what_the_turn_took(&mut self) {
+        let restaged = previews_restaged(&self.sent_pasted, &self.sent);
+        self.previews.extend(restaged);
+        self.attached.append(&mut self.sent);
+        self.pasted.append(&mut self.sent_pasted);
+        self.forget_todos();
+    }
+
     /// Insert pasted text into the input.
     ///
     /// Kept apart from typing because a paste is one act, not a stream of keys. Pasted text

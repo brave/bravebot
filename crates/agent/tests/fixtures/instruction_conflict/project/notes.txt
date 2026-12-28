@@ -1,0 +1,1 @@
+The importer reads limits.txt once at startup.

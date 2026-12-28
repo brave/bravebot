@@ -201,13 +201,61 @@ pub fn handoff_refusal(goal: &str, turns: usize, recorded: bool) -> Option<Hando
     }
 }
 
-/// The first prompt of a handed-off session: the brief, what did not cross, and what is next.
+/// What the new session is told about the goal snapshot that follows [`HANDOFF_NOTICE`], written by
+/// the driver where a snapshot is present (SESSION-34, GOAL-7).
+///
+/// It says the two values are copied and are not a goal of the new session, so a condition quoted
+/// in the first prompt is not read as one that will be judged.
+pub const HANDOFF_GOAL_NOTICE: &str = "\
+Besides the brief, the program copied the earlier session's goal below. It is not set in this \
+session and nothing will judge it here.";
+
+/// The condition of the goal a session had set when it was handed off, and the latest reason the
+/// judge gave for it (SESSION-34, GOAL-7).
+///
+/// Owned copies taken from the session's goal before the brief is asked for, so nothing in the
+/// goal is borrowed or changed while the handoff is built. The values are carried to the prompt
+/// as they are and are not read: no branch here depends on what either says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalSnapshot {
+    condition: String,
+    reason: String,
+}
+
+impl GoalSnapshot {
+    /// The snapshot of `goal`, or `None` where there is no goal or the judge has not yet given a
+    /// reason for it.
+    ///
+    /// A goal that is paused or stalled still holds both values, so it is snapshotted like any
+    /// other. A reason that is the empty string is a reason, and is kept. Only `Option`s are
+    /// looked at.
+    pub fn of(goal: Option<&crate::goal::Running>) -> Option<Self> {
+        let goal = goal?;
+        let reason = goal.last_reason()?;
+        Some(Self {
+            condition: goal.condition().to_string(),
+            reason: reason.to_string(),
+        })
+    }
+}
+
+/// The first prompt of a handed-off session: the brief, what did not cross, the goal snapshot where
+/// there is one, and what is next.
 ///
 /// Built by the driver from the brief and the goal, both of which the person has read. They edit
-/// it in the box before it is sent, and it is sent as a line they typed.
-pub fn handoff_prompt(brief: &str, goal: &str) -> String {
+/// it in the box before it is sent, and it is sent as a line they typed. `snapshot` is the earlier
+/// session's goal condition and latest judge reason (SESSION-34, GOAL-7), added between the notice
+/// and the next goal, each value as it was kept. With none, the prompt is what it was before
+/// snapshots existed.
+pub fn handoff_prompt(brief: &str, goal: &str, snapshot: Option<&GoalSnapshot>) -> String {
+    let carried = snapshot.map_or_else(String::new, |snapshot| {
+        format!(
+            "\n\n{HANDOFF_GOAL_NOTICE}\nCondition: {}\nLatest judge reason: {}",
+            snapshot.condition, snapshot.reason
+        )
+    });
     format!(
-        "{}\n\n{HANDOFF_NOTICE}\n\nNext: {}",
+        "{}\n\n{HANDOFF_NOTICE}{carried}\n\nNext: {}",
         brief.trim(),
         goal.trim()
     )
@@ -1033,7 +1081,7 @@ mod tests {
     /// missing the notice would let the new session assume the old one's permissions.
     #[test]
     fn the_handed_off_prompt_holds_the_brief_the_notice_and_the_goal_in_that_order() {
-        let prompt = handoff_prompt("  We are porting the parser.\n", " write the tests ");
+        let prompt = handoff_prompt("  We are porting the parser.\n", " write the tests ", None);
 
         let brief = prompt
             .find("We are porting the parser.")
@@ -1046,5 +1094,111 @@ mod tests {
             "untrimmed: {prompt:?}"
         );
         assert!(prompt.ends_with("write the tests"), "untrimmed: {prompt:?}");
+    }
+
+    /// A goal armed with `condition`, with the judge having said `reasons` in turn.
+    fn a_goal_judged(condition: &str, reasons: &[&str]) -> crate::goal::Running {
+        let mut goal = crate::goal::Running::begin(condition.to_string(), 0, false);
+        for reason in reasons {
+            goal.not_met((*reason).to_string(), 1);
+        }
+        goal
+    }
+
+    /// SESSION-34, GOAL-7: an active goal that has had a NOT MET carries its condition and that
+    /// reason into the prompt exactly as they were kept, between the notice and the next goal.
+    /// Rejects a snapshot that trims, rewrites or reorders either value, or that is put after the
+    /// next goal.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_condition_and_latest_reason_cross_exactly_and_before_the_next_goal() {
+        let goal = a_goal_judged(
+            "  every test in `crates/x` passes ",
+            &["first", "  the lexer test fails\nline two "],
+        );
+        let snapshot = GoalSnapshot::of(Some(&goal)).expect("a goal with a reason");
+
+        let prompt = handoff_prompt("a brief", "write the tests", Some(&snapshot));
+
+        let expected = format!(
+            "a brief\n\n{HANDOFF_NOTICE}\n\n{HANDOFF_GOAL_NOTICE}\nCondition: {}\nLatest judge reason: {}\n\nNext: write the tests",
+            "  every test in `crates/x` passes ", "  the lexer test fails\nline two "
+        );
+        assert_eq!(prompt, expected);
+    }
+
+    /// SESSION-34, GOAL-7: with no goal, with a goal the judge has not yet answered, and with a
+    /// goal that spent its rounds (so none is set any more), there is nothing to carry and the
+    /// prompt is the one built before snapshots existed. Rejects a snapshot made from the condition
+    /// alone.
+    #[test]
+    fn no_snapshot_is_made_without_a_goal_or_without_a_reason_and_the_prompt_is_unchanged() {
+        assert_eq!(GoalSnapshot::of(None), None);
+        let unchecked = crate::goal::Running::begin("tests pass".to_string(), 0, false);
+        assert_eq!(GoalSnapshot::of(Some(&unchecked)), None);
+
+        let mut goals = Some(a_goal_judged("tests pass", &[]));
+        for _ in 0..=crate::goal::MAX_ROUNDS {
+            crate::goal::settle(
+                &mut goals,
+                Ok(crate::goal::Verdict::NotMet {
+                    reason: "still red".to_string(),
+                }),
+                1,
+            );
+        }
+        assert!(goals.is_none(), "a goal with its rounds spent is removed");
+        assert_eq!(GoalSnapshot::of(goals.as_ref()), None);
+
+        assert_eq!(
+            handoff_prompt("a brief", "write the tests", None),
+            format!("a brief\n\n{HANDOFF_NOTICE}\n\nNext: write the tests")
+        );
+    }
+
+    /// SESSION-34, GOAL-7: a reason that is the empty string is a reason, so it is carried. Rejects
+    /// a snapshot that treats empty as absent, which would branch on what the judge said.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_empty_reason_is_carried_as_the_reason() {
+        let goal = a_goal_judged("tests pass", &[""]);
+        let snapshot = GoalSnapshot::of(Some(&goal)).expect("an empty reason is a reason");
+
+        let prompt = handoff_prompt("a brief", "next", Some(&snapshot));
+
+        assert!(
+            prompt.contains("Condition: tests pass\nLatest judge reason: \n\nNext: next"),
+            "{prompt:?}"
+        );
+    }
+
+    /// SESSION-34, GOAL-7: a paused goal and a stalled goal still hold both values and are
+    /// snapshotted, and taking the snapshot changes none of the goal's state (pause, stall, rounds,
+    /// idle count). Rejects a snapshot that skips a paused or stalled goal, and one that consumes
+    /// or resets state.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_paused_or_stalled_goal_is_snapshotted_and_left_as_it_was() {
+        let mut paused = a_goal_judged("tests pass", &["red"]);
+        assert!(paused.pause());
+        let before = paused.clone();
+        let snapshot = GoalSnapshot::of(Some(&paused)).expect("a paused goal keeps its values");
+        assert_eq!(paused, before);
+        assert!(paused.is_paused());
+        assert!(handoff_prompt("b", "n", Some(&snapshot)).contains("Latest judge reason: red"));
+
+        let mut stalled = crate::goal::Running::begin("tests pass".to_string(), 0, false);
+        let mut next = None;
+        for _ in 0..crate::goal::MAX_IDLE_ROUNDS {
+            next = Some(stalled.not_met("nothing ran".to_string(), 0));
+        }
+        assert_eq!(next, Some(crate::goal::Next::Stalled));
+        let before = stalled.clone();
+        let snapshot = GoalSnapshot::of(Some(&stalled)).expect("a stalled goal keeps its values");
+        assert_eq!(stalled, before);
+        assert!(stalled.is_stalled());
+        assert!(
+            handoff_prompt("b", "n", Some(&snapshot)).contains("Latest judge reason: nothing ran")
+        );
     }
 }

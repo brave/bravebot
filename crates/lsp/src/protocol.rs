@@ -361,6 +361,9 @@ pub fn initialize_params(
         "rootUri": root_uri,
         "capabilities": {
             "window": { "workDoneProgress": true },
+            // Lets a server that answers only `textDocument/diagnostic` say so. This process sends
+            // that request itself (LSP-12) and registers for neither it nor its refresh.
+            "textDocument": { "diagnostic": { "dynamicRegistration": false } },
         },
         "clientInfo": { "name": client_name, "version": client_version },
     });
@@ -595,15 +598,56 @@ impl Severity {
 ///
 /// `message`, `code`, `source` and `relatedInformation` are never read.
 pub fn diagnostics_in(message: &Value, uri: &str, at_least: i64) -> Option<Diagnostics> {
+    Some(tally(current_notice(message, uri, at_least)?))
+}
+
+/// The counts and lines of a list of diagnostics: the one rule a notice and a pull report share.
+fn tally(all: &[Value]) -> Diagnostics {
     let mut found = Diagnostics::default();
-    for diagnostic in current_notice(message, uri, at_least)? {
+    for diagnostic in all {
         match Severity::of(diagnostic) {
             Severity::Error => found.errors.push(start_line(diagnostic)),
             Severity::Warning => found.warnings += 1,
             Severity::Other => found.others += 1,
         }
     }
-    Some(found)
+    found
+}
+
+/// The diagnostics in the result of a `textDocument/diagnostic` request (a
+/// `DocumentDiagnosticReport`), counted and placed by the rule [`diagnostics_in`] uses.
+///
+/// Only a `full` report is one. `unchanged`, `null` and any other shape answer `None`, which is no
+/// report and not a document with no diagnostics: the request carries no `previousResultId`, so an
+/// `unchanged` answer says nothing this process can use. A report names no document and no version,
+/// so it describes the document the request was about, as it was sent.
+///
+/// `message`, `code`, `source` and `relatedInformation` are never read.
+pub fn pull_diagnostics_in(result: &Value) -> Option<Diagnostics> {
+    Some(tally(full_report(result)?))
+}
+
+/// The items of a `full` document diagnostic report, or `None` for any other shape.
+fn full_report(result: &Value) -> Option<&Vec<Value>> {
+    if result.get("kind").and_then(Value::as_str) != Some("full") {
+        return None;
+    }
+    result.get("items")?.as_array()
+}
+
+/// Params for `textDocument/diagnostic`, with no `previousResultId`.
+pub fn pull_diagnostics_params(uri: &str) -> Value {
+    serde_json::json!({ "textDocument": { "uri": uri } })
+}
+
+/// Whether an `initialize` result advertises pull diagnostics: a `diagnosticProvider` that is an
+/// object, which is what the protocol's `DiagnosticOptions` is. Nothing else in the result is read,
+/// and the answer only gates one request to a fixed method (LSP-12).
+pub fn advertises_pull_diagnostics(result: &Value) -> bool {
+    result
+        .get("capabilities")
+        .and_then(|capabilities| capabilities.get("diagnosticProvider"))
+        .is_some_and(Value::is_object)
 }
 
 /// What a `textDocument/publishDiagnostics` notification about `uri` says in words: one entry per
@@ -620,7 +664,17 @@ pub fn diagnostics_in(message: &Value, uri: &str, at_least: i64) -> Option<Diagn
 /// indented line, so a message that quotes something shaped like an entry cannot start one. At
 /// most [`MAX_DIAGNOSTIC_ENTRIES`] are written, and a last line says how many were not.
 pub fn diagnostic_text_in(message: &Value, uri: &str, at_least: i64) -> Option<String> {
-    let all = current_notice(message, uri, at_least)?;
+    Some(words(current_notice(message, uri, at_least)?))
+}
+
+/// [`diagnostic_text_in`] for the result of a `textDocument/diagnostic` request: the words of a
+/// `full` report, written by the same rule, and `None` where [`pull_diagnostics_in`] answers `None`.
+pub fn pull_diagnostic_text_in(result: &Value) -> Option<String> {
+    Some(words(full_report(result)?))
+}
+
+/// One entry per diagnostic, capped, as [`diagnostic_text_in`] describes.
+fn words(all: &[Value]) -> String {
     let mut entries: Vec<String> = all
         .iter()
         .take(MAX_DIAGNOSTIC_ENTRIES)
@@ -664,7 +718,7 @@ pub fn diagnostic_text_in(message: &Value, uri: &str, at_least: i64) -> Option<S
             all.len() - MAX_DIAGNOSTIC_ENTRIES
         ));
     }
-    Some(entries.join("\n"))
+    entries.join("\n")
 }
 
 /// `entry` with every line break in it followed by indentation, so it stays one entry.
@@ -1264,14 +1318,22 @@ mod tests {
     ///
     /// The one advertised capability lets a server *report* progress, which LSP-7 depends on and
     /// which asks nothing of this process. Everything that would let a server drive us stays absent.
+    /// The other, `textDocument.diagnostic`, tells a server that this client can ask it for
+    /// diagnostics (LSP-12). It is advertised without dynamic registration, so a server cannot
+    /// register for anything through it.
     #[test]
     fn initialize_advertises_no_capability_a_server_can_act_through() {
         let params = initialize_params("file:///w", "bravebot", "0.1.0", None);
         assert_eq!(params["rootUri"], "file:///w");
 
         let capabilities = &params["capabilities"];
-        // The only thing granted, and it is a permission to be told something.
+        // The only things granted, and each is a permission to be told something.
         assert_eq!(capabilities["window"]["workDoneProgress"], true);
+        assert_eq!(
+            capabilities["textDocument"],
+            serde_json::json!({ "diagnostic": { "dynamicRegistration": false } })
+        );
+        assert_eq!(capabilities.as_object().map(serde_json::Map::len), Some(2));
 
         // Nothing that would let a server ask this process to do anything.
         let rendered = capabilities.to_string();
@@ -1288,6 +1350,84 @@ mod tests {
                 !rendered.contains(forbidden),
                 "{forbidden} would let a server act through this client: {rendered}"
             );
+        }
+    }
+
+    /// LSP-12: a pull report is read by the rule a notice is. Only a `full` report is one: an
+    /// `unchanged` report, a null and a notice are no report, which is not a report of nothing. The
+    /// words are the notice's words, and the type that holds the lines holds none.
+    #[test]
+    fn a_pull_report_is_read_as_a_notice_is_and_only_when_it_is_full() {
+        let full = serde_json::json!({
+            "kind": "full",
+            "items": [
+                { "severity": 1, "range": { "start": { "line": 3, "character": 1 } }, "message": "a" },
+                { "severity": 2, "range": { "start": { "line": 5 } }, "message": "b" },
+                { "range": { "start": { "line": 6 } }, "message": "c" },
+            ],
+        });
+        assert_eq!(
+            pull_diagnostics_in(&full),
+            Some(Diagnostics {
+                errors: vec![4],
+                warnings: 1,
+                others: 1
+            })
+        );
+        assert_eq!(
+            pull_diagnostic_text_in(&full).as_deref(),
+            Some("4:2 error: a\n6:1 warning: b\n7:1 note: c")
+        );
+        // Equal to what the same items published as a notice give.
+        let notice = serde_json::json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": { "uri": "file:///w/a.rs", "diagnostics": full["items"] },
+        });
+        assert_eq!(
+            pull_diagnostics_in(&full),
+            diagnostics_in(&notice, "file:///w/a.rs", 1)
+        );
+        assert_eq!(
+            pull_diagnostic_text_in(&full),
+            diagnostic_text_in(&notice, "file:///w/a.rs", 1)
+        );
+
+        let clean = serde_json::json!({ "kind": "full", "items": [] });
+        assert_eq!(pull_diagnostics_in(&clean), Some(Diagnostics::default()));
+        assert_eq!(pull_diagnostic_text_in(&clean).as_deref(), Some(""));
+
+        for not_a_report in [
+            serde_json::json!({ "kind": "unchanged", "resultId": "1" }),
+            serde_json::json!({ "kind": "unchanged", "items": [] }),
+            serde_json::json!({ "items": [] }),
+            serde_json::json!({ "kind": "full" }),
+            serde_json::json!({ "kind": "full", "items": "no" }),
+            serde_json::Value::Null,
+            notice,
+        ] {
+            assert_eq!(pull_diagnostics_in(&not_a_report), None);
+            assert_eq!(pull_diagnostic_text_in(&not_a_report), None);
+        }
+    }
+
+    /// LSP-12: the request is sent only to a server whose initialize result has a
+    /// `diagnosticProvider` object, and nothing else in the result is read.
+    #[test]
+    fn a_server_advertises_pull_diagnostics_with_a_diagnostic_provider_object() {
+        let with = |provider: Value| serde_json::json!({ "capabilities": { "diagnosticProvider": provider } });
+        assert!(advertises_pull_diagnostics(&with(serde_json::json!({
+            "interFileDependencies": false,
+            "workspaceDiagnostics": false
+        }))));
+        for not_advertised in [
+            with(serde_json::json!(true)),
+            with(serde_json::json!("yes")),
+            with(Value::Null),
+            serde_json::json!({ "capabilities": {} }),
+            serde_json::json!({ "diagnosticProvider": {} }),
+            Value::Null,
+        ] {
+            assert!(!advertises_pull_diagnostics(&not_advertised));
         }
     }
 

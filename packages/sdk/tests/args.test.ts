@@ -9,14 +9,14 @@ import { fake } from './support/fake.js'
 // reviewed against CLI-1 (nothing is approved where nobody is asked).
 test('the options the library takes are exactly these, and none lowers a permission, vouches for a path or writes the trust map', () => {
   assert.deepEqual(RUN_OPTION_NAMES, [
-    'command', 'cwd', 'effort', 'env', 'incognito', 'maxRounds', 'maxTokens', 'model', 'noShell', 'onEvent', 'onStderr',
+    'answerShapes', 'command', 'cwd', 'effort', 'env', 'incognito', 'maxRounds', 'maxTokens', 'model', 'noShell', 'onEvent', 'onStderr',
     'outputSchema', 'resume', 'signal', 'systemPrompt', 'tools',
   ])
   assert.deepEqual(SESSION_OPTION_NAMES, [...RUN_OPTION_NAMES, ...SESSION_ONLY_OPTIONS].sort())
   assert.deepEqual([...SESSION_ONLY_OPTIONS], ['trustInputLines', 'onQuestion', 'onError'])
   assert.deepEqual([...PROCESS_OPTIONS], ['command', 'cwd', 'env', 'signal', 'onStderr', 'onEvent'])
   assert.deepEqual(Object.values(FLAG_OPTIONS).sort(), [
-    '--effort', '--incognito', '--max-rounds', '--max-tokens', '--model', '--no-shell', '--output-schema', '--resume', '--system-prompt', '--tools',
+    '--answer-shape', '--effort', '--incognito', '--max-rounds', '--max-tokens', '--model', '--no-shell', '--output-schema', '--resume', '--system-prompt', '--tools',
   ])
 })
 
@@ -37,6 +37,22 @@ test('every option becomes its own flag and the prompt is last, whatever order t
   assert.deepEqual(runArguments('go', everything), ['--json-stream', ...expected, '-p', 'go'])
   assert.deepEqual(sessionArguments(everything), ['--json-stream', '--input-format', 'lines', ...expected])
   assert.deepEqual(sessionArguments({ trustInputLines: true }), ['--json-stream', '--input-format', 'lines', '--trust-input-lines'])
+})
+
+// SDK-11. Each definition in `answerShapes` becomes its own `--answer-shape name=path`, in the order
+// given, and a value the command line would read otherwise is refused before any process starts.
+// Rejects joining the names into one flag, dropping all but one, or passing a name that holds `=`.
+test('answerShapes becomes one --answer-shape name=path per definition, and a bad value is refused', () => {
+  const answerShapes = { verdict: 'verdict.json', score: 'shapes/score.json' }
+  const expected = ['--answer-shape', 'verdict=verdict.json', '--answer-shape', 'score=shapes/score.json']
+  assert.deepEqual(runArguments('go', { answerShapes }), ['--json-stream', ...expected, '-p', 'go'])
+  assert.deepEqual(sessionArguments({ answerShapes }), ['--json-stream', '--input-format', 'lines', ...expected])
+  for (const bad of [
+    {}, [], 'verdict=verdict.json', { verdict: '' }, { verdict: '--settings' }, { '-x': 'a.json' }, { 'a=b': 'c.json' }, { verdict: 3 },
+  ]) {
+    assert.throws(() => runArguments('ok', { answerShapes: bad } as never), ArgumentError, JSON.stringify(bad))
+    assert.throws(() => sessionArguments({ answerShapes: bad } as never), ArgumentError, JSON.stringify(bad))
+  }
 })
 
 test('no command line the library builds holds a flag that lowers a permission, vouches for a path or approves an effect', () => {

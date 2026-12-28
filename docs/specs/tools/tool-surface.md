@@ -11,8 +11,8 @@ guards:
     sites:
       - crates/agent/src/tools.rs: 273
       - crates/agent/src/tools/image_generate.rs: 31
-      - crates/agent/src/tools/message.rs: 32
-      - crates/agent/src/tools/team_board.rs: 11
+      - crates/agent/src/tools/message.rs: 53
+      - crates/agent/src/tools/team_board.rs: 12
       - crates/agent/src/tools/wait_for_message.rs: 2
       - crates/agent/src/tools/work_items.rs: 11
       - crates/agent/src/tools/link.rs: 6
@@ -65,12 +65,12 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`search_skills`](search-skills.md) | `query` | none | matching skills' names and descriptions, or a count of further matches |
 | [`load_tool`](#TOOL-8) ([SERVERS-16](../mcp-servers.md#SERVERS-16) for a server's tool) | `name` | none | confirmation that the tool, a built-in held back or a server's tool, is offered from the next request for the rest of the session |
 | [`todo_write`](todo-write.md) | none | `todos` | confirmation |
-| [`team_board`](team-board.md) (offered only with `swarm` on) | `tasks[].kind`, `tasks[].isolation`, `kind`, `peer_count`, `open_work`, `groups` | `tasks[].id`, `tasks[].title`, `tasks[].instruction`, `tasks[].dependencies`, `goal` | the task count and the ids that start at once |
+| [`team_board`](team-board.md) (offered only with `swarm` on) | `tasks[].kind`, `tasks[].isolation`, `kind`, `peer_count`, `open_work`, `groups` | `tasks[].id`, `tasks[].title`, `tasks[].instruction`, `tasks[].dependencies`, `goal`, `fields` (the declaration of the values a message of the board may carry, [TEAMBOARD-12](team-board.md#TEAMBOARD-12)) | the task count and the ids that start at once |
 | [`work_items`](team-board.md#TEAMBOARD-9) (offered only to the delegates of a shared-goal board with `open_work`) | `action`, `item` | `title`, `description` | the list, or whether the change was made |
 | [`schedule_next`](schedule-next.md) | `delay_seconds`, `noop` | `reason` | the wait that will happen |
 | [`watch_file`](watch-file.md) | `path` | none | confirmation that the watch exists |
 | [`advisor`](advisor.md) | none | `question` | the advisor's reply |
-| [`message_session`](../session-messages.md#MSG-1) | `target`, `to`, `group` (a delegate of a team board only, [DELEGATE-56](../delegation.md#DELEGATE-56), [DELEGATE-57](../delegation.md#DELEGATE-57)) | `text` | confirmation that the message is queued in the other session's process |
+| [`message_session`](../session-messages.md#MSG-1) | `target`, `to`, `group` (a delegate of a team board only, [DELEGATE-56](../delegation.md#DELEGATE-56), [DELEGATE-57](../delegation.md#DELEGATE-57)) | `text`; for a delegate of a team board also `refs`, a list of reference ids, strings, carried unread into the receiver's quarantine ([DELEGATE-45](../delegation.md#DELEGATE-45)); a `refs` of another type, or with an entry that is not a string, refuses the call, and `fields`, values the board declares in the shape grammar ([DELEGATE-43](../delegation.md#DELEGATE-43)) | confirmation that the message is queued in the other session's process |
 | [`wait_for_message`](team-board.md#TEAMBOARD-10) (offered only to the delegates of a shared-goal board, [DELEGATE-57](../delegation.md#DELEGATE-57)) | `timeout_seconds` | none | `message`, `timeout` or `cancelled` |
 | [`ask_user`](ask-user.md) | `questions` | none | what the user answered |
 | [`request_path`](request-path.md) | `path`, `write` | none | what the person answered |
@@ -337,7 +337,9 @@ refusals and notices of confinement are said only where the list holds `request_
 The descriptions are written from the list as well. `run` names `read_file` and `job_output` in the
 paragraph on watching it carries where the skill `watching` cannot be loaded
 ([RUN-18](run.md#RUN-18)), and `read_output` in its `read` argument, each only where the list
-holds it. `read_file` names `spawn_processor` for a picture, a PDF and the saved outputs of a
+holds it. `read_file` says that a picture or a PDF in a directory the user vouched for is attached
+to the next message for the model to look at ([READ-5](read-file.md#READ-5)), whichever tools the
+list holds, and names `spawn_processor` for any other picture, a PDF and the saved outputs of a
 notebook cell, and `edit_file` for a notebook, `write_file` names `spawn_processor` in its
 `contents_ref` argument, `edit_file` names `write_file`, `repo_map` and `lsp` name `read_file`, and
 `vet_content` names `spawn_processor`, each only where the list holds it. The description of
@@ -481,6 +483,7 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::search_and_list_files_are_offered_read_only_where_vet_content_is_and_name_no_check_word`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_job_output_read_argument_names_read_output_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_file_description_names_only_the_tools_the_list_holds`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_file_description_says_a_picture_in_a_vouched_directory_is_attached`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_write_file_reference_argument_names_spawn_processor_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_edit_file_description_names_write_file_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::tools::tests::untrusted_refusals::the_notebook_refusal_names_only_the_routes_the_turn_holds`

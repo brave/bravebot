@@ -323,6 +323,50 @@ fn a_plugin_definition_is_listed_as_a_home_definition_is() {
     assert!(definitions.iter().any(|d| d.name() == "shared"));
 }
 
+/// DELEGATE-65: a plugin's definition that declares an answer shape is not
+/// loaded, and the notice names the file, while the same file in the person's own
+/// `~/.bravebot/agents` loads with its shape. The shape decides what of a delegate's answer is
+/// released, so only the person's own file may declare one. Rejects discovery that reads a shape
+/// from a plugin root as it reads one from home.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plugin_definition_that_declares_an_answer_shape_is_refused() {
+    let scratch = Scratch::new("definition-answer-from-plugin");
+    let state = scratch.state();
+    let workspace = Workspace::new(scratch.workspace()).unwrap();
+    let shaped = "---\nname: verdict\ndescription: d\nkind: reader\nanswer: \
+                  {\"verdict\": {\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}\n---\n\nsay pass or fail";
+    let source = scratch.path.join("source").join("judge");
+    std::fs::create_dir_all(source.join("agents")).expect("create plugin");
+    std::fs::write(
+        source.join("plugin.toml"),
+        "name = \"judge\"\nversion = \"1.0.0\"\ndescription = \"d\"\nagents = \"agents\"\n",
+    )
+    .expect("write manifest");
+    std::fs::write(source.join("agents").join("verdict.md"), shaped).expect("write definition");
+    plugins::install(&source, &state).expect("install");
+
+    let mut sink = RecordingSink::new();
+    let mut policy = policy(&mut sink);
+    let (definitions, notices) = agents::discover(&mut policy, &workspace, Some(&state));
+    assert!(definitions.get("verdict").is_none());
+    assert!(
+        notices.iter().any(|n| n.message.contains(
+            "verdict.md was skipped: an answer shape is read only from a definition in \
+             ~/.bravebot/agents"
+        )),
+        "{:?}",
+        notices.iter().map(|n| &n.message).collect::<Vec<_>>()
+    );
+    drop(policy);
+
+    std::fs::create_dir_all(state.join("agents")).expect("create agents directory");
+    std::fs::write(state.join("agents").join("verdict.md"), shaped).expect("write definition");
+    let definitions = discover_definitions(&workspace, &state);
+    let home = definitions.get("verdict").expect("the home definition");
+    assert!(home.answer().is_some());
+}
+
 /// PLUGIN-12: only the parts reach a turn. The manifest description and a README are never read
 /// into a skill list or anything else the planner is given.
 #[test]

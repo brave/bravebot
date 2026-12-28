@@ -6,7 +6,7 @@
 //! checkout's (BACKEND-24). A value here is a word and nothing else: this crate only reads it, and
 //! the voice crate checks it against what it can speak before any connection is made.
 
-use crate::settings::word;
+use crate::settings::{flag, word};
 
 /// The key that holds the block.
 ///
@@ -15,7 +15,18 @@ use crate::settings::word;
 pub(crate) const BLOCK: &str = "voice";
 
 /// The keys of the block this build reads.
-pub(crate) const READ: &[&str] = &["provider", "endpoint", "model", "voice"];
+pub(crate) const READ: &[&str] = &[
+    "provider",
+    "endpoint",
+    "model",
+    "voice",
+    "noiseReduction",
+    "halfDuplex",
+    "vadMode",
+    "outputModality",
+    "inputDevice",
+    "outputDevice",
+];
 
 /// What the `voice` block said, a field for each key that said a non-blank string.
 ///
@@ -32,6 +43,22 @@ pub struct VoiceSettings {
     pub model: Option<String>,
     /// The voice the model speaks with.
     pub voice: Option<String>,
+    /// The noise reduction the service applies to the microphone audio: `near_field`, `far_field`
+    /// or `off`. The voice crate checks the word.
+    pub noise_reduction: Option<String>,
+    /// Whether the microphone is withheld from the service while the assistant speaks. Off where
+    /// no source states it, because it also stops the person interrupting the assistant by voice.
+    pub half_duplex: Option<bool>,
+    /// How the end of a spoken turn is found: `server` (the service detects speech) or `manual`
+    /// (push to talk). The voice crate checks the word.
+    pub vad_mode: Option<String>,
+    /// What the model answers with: `audio` or `text`. The voice crate checks the word.
+    pub output_modality: Option<String>,
+    /// The microphone to open, as the person names it. Unstated means the system default. The voice
+    /// crate matches the name against the devices of the machine.
+    pub input_device: Option<String>,
+    /// The speaker to open, as the person names it. Unstated means the system default.
+    pub output_device: Option<String>,
 }
 
 impl VoiceSettings {
@@ -45,6 +72,12 @@ impl VoiceSettings {
             endpoint: word(block, "endpoint"),
             model: word(block, "model"),
             voice: word(block, "voice"),
+            noise_reduction: word(block, "noiseReduction"),
+            half_duplex: flag(block, "halfDuplex"),
+            vad_mode: word(block, "vadMode"),
+            output_modality: word(block, "outputModality"),
+            input_device: word(block, "inputDevice"),
+            output_device: word(block, "outputDevice"),
         }
     }
 
@@ -60,6 +93,12 @@ impl VoiceSettings {
             (self.endpoint.is_some(), "voice.endpoint"),
             (self.model.is_some(), "voice.model"),
             (self.voice.is_some(), "voice.voice"),
+            (self.noise_reduction.is_some(), "voice.noiseReduction"),
+            (self.half_duplex.is_some(), "voice.halfDuplex"),
+            (self.vad_mode.is_some(), "voice.vadMode"),
+            (self.output_modality.is_some(), "voice.outputModality"),
+            (self.input_device.is_some(), "voice.inputDevice"),
+            (self.output_device.is_some(), "voice.outputDevice"),
         ]
         .into_iter()
         .filter_map(|(stated, key)| stated.then_some(key))
@@ -102,6 +141,77 @@ mod tests {
             let nothing = read(text);
             assert!(nothing.is_empty(), "{text}: {nothing:?}");
             assert_eq!(nothing.names().count(), 0, "{text}");
+        }
+    }
+
+    /// `noiseReduction` is a word and `halfDuplex` is a boolean, and nothing else states them: the
+    /// string `"true"` and the number 1 are no choice of half duplex.
+    ///
+    /// Rejects a reader that coerces text or a number to a boolean, which would turn gating on
+    /// (and voice interruption off) for a value the person did not write as a boolean.
+    #[test]
+    fn the_echo_keys_are_read_as_a_word_and_a_real_boolean() {
+        let stated = read(r#"{"voice": {"noiseReduction": " far_field ", "halfDuplex": true}}"#);
+        assert_eq!(stated.noise_reduction.as_deref(), Some("far_field"));
+        assert_eq!(stated.half_duplex, Some(true));
+        assert_eq!(
+            stated.names().collect::<Vec<_>>(),
+            ["voice.noiseReduction", "voice.halfDuplex"]
+        );
+        assert_eq!(
+            read(r#"{"voice": {"halfDuplex": false}}"#).half_duplex,
+            Some(false)
+        );
+
+        let nothing = read(r#"{"voice": {"noiseReduction": 3, "halfDuplex": "true"}}"#);
+        assert!(nothing.is_empty(), "{nothing:?}");
+        assert!(read(r#"{"voice": {"halfDuplex": 1}}"#).is_empty());
+    }
+
+    /// `vadMode` is a word; a number or a boolean states nothing.
+    #[test]
+    fn vad_mode_is_read_as_a_non_blank_word() {
+        let stated = read(r#"{"voice": {"vadMode": " manual "}}"#);
+        assert_eq!(stated.vad_mode.as_deref(), Some("manual"));
+        assert_eq!(stated.names().collect::<Vec<_>>(), ["voice.vadMode"]);
+        assert!(read(r#"{"voice": {"vadMode": true}}"#).is_empty());
+        assert!(read(r#"{"voice": {"vadMode": " "}}"#).is_empty());
+    }
+
+    /// `outputModality` is a word: a string states it and a boolean states nothing.
+    #[test]
+    fn the_output_modality_key_is_read_as_a_word() {
+        let stated = read(r#"{"voice": {"outputModality": " text "}}"#);
+        assert_eq!(stated.output_modality.as_deref(), Some("text"));
+        assert_eq!(stated.names().collect::<Vec<_>>(), ["voice.outputModality"]);
+        assert!(read(r#"{"voice": {"outputModality": true}}"#).is_empty());
+    }
+
+    /// `inputDevice` and `outputDevice` are names, so a blank string, a number or a boolean states
+    /// no device and the system default stays in use.
+    ///
+    /// Rejects a reader that turns a blank or non-string value into a device name, which would make
+    /// voice look for a device nobody named and end on a machine whose default works.
+    #[test]
+    fn the_device_keys_are_read_as_non_blank_names() {
+        let stated = read(
+            r#"{"voice": {"inputDevice": " USB Microphone ", "outputDevice": "Studio Display Speakers"}}"#,
+        );
+        assert_eq!(stated.input_device.as_deref(), Some("USB Microphone"));
+        assert_eq!(
+            stated.output_device.as_deref(),
+            Some("Studio Display Speakers")
+        );
+        assert_eq!(
+            stated.names().collect::<Vec<_>>(),
+            ["voice.inputDevice", "voice.outputDevice"]
+        );
+        for text in [
+            r#"{"voice": {"inputDevice": "  ", "outputDevice": ""}}"#,
+            r#"{"voice": {"inputDevice": 2, "outputDevice": true}}"#,
+        ] {
+            let nothing = read(text);
+            assert!(nothing.is_empty(), "{text}: {nothing:?}");
         }
     }
 }

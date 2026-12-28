@@ -77,6 +77,8 @@ impl<Rules> Answers<Rules> {
             loaded_tools: _,
             // The session's record holds them, not the answers.
             links: _,
+            // The session's record holds it, not the answers.
+            awaited_link: _,
         } = decisions;
         *trust = decided_trust;
         *programs = decided_programs;
@@ -275,6 +277,7 @@ mod tests {
                         injected_facts: Default::default(),
                         loaded_tools: Vec::new(),
                         links: Vec::new(),
+                        awaited_link: None,
                     })
                 },
                 [ASKED, ASKED, HELD, ASKED, ASKED, ASKED, HELD],

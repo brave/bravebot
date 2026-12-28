@@ -952,7 +952,8 @@ mod tests {
                 writes: 4,
                 commands: 2,
                 ran_after_last_write: false,
-                last_command_failed: true
+                last_command_failed: true,
+                last_command_not_ended: false
             }
         );
         assert_eq!(full.cached, Some(800));

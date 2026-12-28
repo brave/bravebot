@@ -417,6 +417,45 @@ fn each_list_the_state_holds_moves_its_own_field_of_the_scope() {
     );
 }
 
+/// A trust the person gave widens the scope, and the trust a completed write left on a file does
+/// not (HOST-15, TRUST-4). A decision made afterwards about the same path counts again.
+#[test]
+fn a_trust_a_completed_write_made_is_not_in_the_scope_until_a_decision_replaces_it() {
+    widened_by(
+        &|bridge, handle| {
+            let state = &bridge.open[handle].state;
+            state.lock().unwrap().answers.trust.trust("/work/app/docs");
+        },
+        Field::Trusted,
+    );
+    widened_by(
+        &|bridge, handle| {
+            let state = &bridge.open[handle].state;
+            let mut state = state.lock().unwrap();
+            state.answers.trust.trust_written("/work/app/notes.md");
+            state.answers.trust.trust("/work/app/notes.md");
+        },
+        Field::Trusted,
+    );
+    let mut bridge = Bridge::new(Box::new(|_| {}));
+    let handle = open_session(&mut bridge, Path::new("/work/app"));
+    bridge.open[&handle]
+        .state
+        .lock()
+        .unwrap()
+        .answers
+        .trust
+        .trust_written("/work/app/notes.md");
+    let current = scope_of(
+        &bridge.open[&handle],
+        &no_settings(),
+        &no_managed(),
+        &no_home(),
+    )
+    .unwrap();
+    assert_eq!(base_scope().covers(&current), Coverage::Covered);
+}
+
 /// What the session holds beside its lists reaches the scope: the vetting, the confined lines and
 /// the permission mode.
 #[test]

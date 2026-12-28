@@ -214,13 +214,17 @@ impl Session {
         }
         let commands = self.commands_before_the_caret();
         let skills = match &self.skills {
-            Some(held) => crate::skills::offered_for(held, self.slash_head())
-                .into_iter()
-                // A prompt of a server is taken with a stub for each argument, which would be
-                // written in front of the text after the caret and read as that text's arguments.
-                .filter(|skill| !self.text_follows_the_slash_head() || !skill.is_a_server_prompt())
-                .collect(),
-            None => Vec::new(),
+            Some(held) if !self.without_a_session() => {
+                crate::skills::offered_for(held, self.slash_head())
+                    .into_iter()
+                    // A prompt of a server is taken with a stub for each argument, which would be
+                    // written in front of the text after the caret and read as that text's arguments.
+                    .filter(|skill| {
+                        !self.text_follows_the_slash_head() || !skill.is_a_server_prompt()
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
         };
         if !commands.is_empty() || !skills.is_empty() {
             return Offered::Slash { commands, skills };
@@ -626,6 +630,9 @@ impl Session {
         let head = self.slash_head();
         if self.text_follows_the_slash_head() && head.trim_start().contains(char::is_whitespace) {
             return Vec::new();
+        }
+        if self.without_a_session() {
+            return crate::command_table::completions_without_a_session(head);
         }
         crate::command_table::completions(head)
     }

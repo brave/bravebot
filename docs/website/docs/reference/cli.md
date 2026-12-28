@@ -120,6 +120,7 @@ Anything that is not a recognised flag or subcommand is treated as the task prom
 | `--sandbox-allow-read <path>`, `--sandbox-deny-read <path>`, `--sandbox-allow-write <path>`, `--sandbox-deny-write <path>` | add a path or glob to one of the four lists that move what a program the agent runs reads and writes; repeatable ([`sandbox.filesystem`](../security/sandbox.md#sandboxfilesystem)) |
 | `--log-level <error\|info\|debug>` | how much of a failure's shape goes to the [diagnostic log](#--log-level-errorinfodebug) |
 | `--agent <name>` | address every turn to one of your definitions, as `/agent` does for one ([below](#--agent-name)) |
+| `--layout <name>` | open the interface in this layout, `default` or `bots`, with no session begun in `bots` ([below](#--layout-name)) |
 | `--issue <url>`, `--pr <url>` | give the session it opens its issue and pull request links, as `/issue` and `/pr` do ([below](#--issue-url-and---pr-url)) |
 | `--system-prompt <prompt>` | replace the opening of the system prompt for this run; the rest of it stays ([below](#--system-prompt-prompt-and---append-system-prompt-prompt)) |
 | `--append-system-prompt <prompt>` | add your own words to the system prompt for this run, after the project's `AGENTS.md` ([below](#--system-prompt-prompt-and---append-system-prompt-prompt)) |
@@ -425,6 +426,26 @@ Given twice, the last of a kind is used. On `--resume`, `--continue` and `--fork
 the one the record held, and a link the line does not give is left alone. A line that opens no
 interactive session (a one-shot run, `--plain`, `--bg` or a command such as `doctor`) refuses them
 rather than dropping them.
+
+## `--layout <name>`
+
+```sh
+bravebot --layout bots
+```
+
+Opens the interface in the layout named. `default` is the chat and is what you get with no flag. `bots`
+lists your bots with their faces and begins no session. The interface starts as it does with no flag:
+it reads your settings, including the project and local settings of the directory you started in,
+makes the workspace for that directory, starts the Model Context Protocol servers those settings
+request, asking about a project's first, and reads the hooks. The screen draws the bots from the bots
+file. Leave it with `/layout default` to begin a session. `/layout <name>` does the same from inside
+the interface.
+
+It goes only with a bare start of the interface, and is refused, naming both flags, with `--resume`,
+`--continue`, `--fork`, `--from-pr`, `-i`, `--incognito`, `--agent`, `--issue`, `--pr`,
+`--system-prompt`, `--append-system-prompt`, `--plain`, `--bg`, a task, any flag that begins a one-shot
+run, and each command that starts neither a session nor a task. A name that is not a layout is
+refused, and the refusal lists the names that exist.
 
 ## `--agent <name>`
 
@@ -1345,14 +1366,39 @@ too large or not a number, a repeated option and any other word are refused with
 
 ```sh
 bravebot stats compare <file> --baseline <id>
+bravebot stats compare <record> <record> … --baseline <id>
+bravebot stats confirm [<record>] --task <word> --milestone <word> --revision <word> --outcome <finished|failed|stopped> [--at <seconds>]
 ```
 
 Sets recorded runs of one task at different swarm sizes side by side. `<file>` is a JSON file you
 write, with a `runs` list. Each run has an `id`, `task`, `model`, `revision`, `milestone`, an
 `outcome` of `finished`, `failed` or `stopped`, and `workers`. It may have `setup_ms`,
 `confirmed_ms` (milliseconds from the start of setup to the moment you confirmed the milestone was
-reached) and `usage`, one `input_tokens` and `output_tokens` entry for each worker. The session
-records do not keep these figures, so the file is yours. It writes nothing and starts no worker.
+reached) and `usage`, one `input_tokens` and `output_tokens` entry for each worker. It writes
+nothing and starts no worker.
+
+Instead of a file you can name the [swarm run records](../security/swarm-run-record.md) themselves,
+each by its path or by its name in `swarm-runs` without `.jsonl`, and the baseline is one record's
+name. A record holds the number of workers, the time of each line and what each request spent,
+written by the run. It holds nothing you decided, so you confirm it:
+
+```sh
+bravebot stats confirm 1766500000-0123456789abcdef --task fix-build --milestone tests-pass \
+  --revision abc --outcome finished --at 3600
+```
+
+`--at` is the whole seconds from the start of the turn that ran the swarm to the moment you
+confirmed the milestone, on the clock of the record's `at_ms`. Every outcome refuses `--at 0`, and so
+does a number of seconds whose milliseconds do not fit in a number. A `finished` outcome needs it.
+The command writes your words, the outcome and the time to `<name>.confirm.json` beside the record,
+and nothing from the record. Leave out the record to confirm the latest one in `swarm-runs`. The
+command prints the name it used, and refuses with status 2 when there is no record. A word that is empty, longer than 60 characters, holds a control
+character or a mark that reorders text, or has a run of spaces or a space at either end is refused,
+not cleaned. The comparison counts each delegate's tokens up to that time, takes the model from the
+delegates' own `delegate` lines and the workers from the largest `workers` line, and shows a
+delegate with no request line, or with a request line that holds no token counts because the
+service stated no usage, as not covered. A record you have not confirmed is listed under
+`Not compared:` and gets no ratio. The text of an answer is never read.
 
 ```
 $ bravebot stats compare runs.json --baseline five
