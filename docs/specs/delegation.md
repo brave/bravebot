@@ -508,8 +508,11 @@ collected, so what a child spent counts toward it. It is not sent to a delegate 
 left, so the round at which the budget is spent has the notice above and not this one, and a run a
 person started is not sent it, whatever limit it carries ([TURN-14](turns.md#TURN-14)). The
 delegate's prompt says its tokens are bounded and that a warning comes before they are spent, only
-when it has a budget and without a figure. The `budget` of `spawn_agent` says each request counts
-the whole conversation, so a figure buys a few dozen requests
+when it has a budget and without a figure. A delegate that has a budget and may delegate is also
+told that the tokens of the delegates it starts count against its own budget and that each is given
+only part of what it has left, also without a figure. The `budget` of `spawn_agent` says each request counts
+the whole conversation, so a figure buys a few dozen requests, and that a delegate pays for the
+delegates it starts from its own budget
 ([AGENT-7](tools/spawn-agent.md#AGENT-7)).
 
 The driver says so beside the report, as [DELEGATE-26](#DELEGATE-26) does for rounds. The planner's
@@ -522,16 +525,22 @@ delegate carries when it starts, and says at its end whether the token budget, t
 both ended it.
 
 **A delegate under delegate.** A child is given the least of its own figures and the tokens its
-parent has left under its own budget when the child starts. The delegates of one fan-out divide
-what is left between them, so together they carry no more than the parent had. Delegates started
-by separate calls of one round divide it the same way: what the parent has left is its budget less
-what it has spent and less the budgets of the delegates it started and has not collected, since
-what those spend reaches the total only when they are collected (#5411). A parent with
-nothing left starts no delegate, and the refusal takes no number. What a child spends, its
+parent may share under its own budget when the child starts. The parent keeps a quarter of what it
+has not spent: the delegates it started and has not collected may carry between them at most three
+quarters of its budget less what it has spent, rounded down, a share the driver fixes and does not
+read from the call. The delegates of one fan-out divide what that leaves between them, so together
+they carry no more than the parent may share. Delegates started by separate calls of one round, or
+by later rounds before the earlier are collected, divide it the same way: the share is taken from
+the parent's budget less what it has spent, and the budgets of the delegates it started and has not
+collected are then taken off it, since what those spend reaches the total only when they are
+collected (#5411). So after its children are collected a parent that has not spent its own part
+still has a quarter of its unspent budget for its edits and its report. A parent whose share is
+nothing starts no delegate, whether it has spent its budget or has one token left, and the refusal
+takes no number. What a child spends, its
 checks and processors excluded, is added to its parent's budgeted total when the parent collects
 its report, and all of it to the parent's spend, so a parent cannot spend more than its budget by
 handing work down. A child still running when its parent's budget is reached keeps
-running to its own figure, which is at most what the parent had left.
+running to its own figure, which is at most what the parent could share.
 
 **The time a run has left.** A run a person bounded by seconds ([TURN-14](turns.md#TURN-14)) keeps
 30 seconds for itself, a constant of the driver, so it can integrate what its delegates found, run
@@ -555,7 +564,10 @@ a delegate whose work is mostly checks or processor calls spends more than its b
 are in the turn's spend, which the person's own limits read ([TURN-8](turns.md#TURN-8)). The
 reserve is a figure chosen and not measured, and a late delegate is refused even where it could have
 started and finished, so a run bounded by seconds delegates less than one that is not. A delegate
-that started with more than the reserve left is not stopped when its parent's limit passes.
+that started with more than the reserve left is not stopped when its parent's limit passes. The
+quarter of its unspent budget that a delegate keeps from its children is chosen in the same way: a
+delegate that needs more than a quarter for its own edits and report runs short, and one that needs
+less is given its children fewer tokens than they could have used.
 
 **Why a call may set it though the call sets no round bound.** [DELEGATE-6](#DELEGATE-6) keeps
 the round bound out of the planner's call because a number that lengthens a bound is authority a
@@ -616,6 +628,9 @@ tool result or a command's deadline enters it.
 `verified-by: bravebot_agent::turn::a_delegate_whose_childs_spend_takes_it_near_its_token_budget_is_warned`
 `verified-by: bravebot_agent::delegate::only_a_delegate_with_a_token_budget_is_told_of_it_and_without_a_figure`
 `verified-by: bravebot_agent::turn::a_child_carries_what_its_parent_has_left_and_its_spend_counts_against_the_parent`
+`verified-by: bravebot_agent::turn::a_fan_out_with_fewer_tokens_left_than_delegates_starts_none`
+`verified-by: bravebot_agent::turn::a_delegate_that_fans_out_keeps_its_tools_after_its_children_spend_what_they_carry`
+`verified-by: bravebot_agent::turn::round_steps::the_delegates_of_a_delegate_share_three_quarters_of_what_it_has_left`
 
 <a id="DELEGATE-7"></a>
 ### DELEGATE-7: a delegate may delegate, to the turn's depth figure and under one ceiling on the delegates running at once

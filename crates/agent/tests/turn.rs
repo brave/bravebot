@@ -74627,9 +74627,10 @@ fn a_delegate_can_spawn_its_own_delegate_and_the_trail_names_it() {
 /// cannot exceed its budget by handing work down.
 ///
 /// The parent has a budget of 5000 and has reported 4000 when it starts the child, so the child
-/// carries 1000. The child spends 1500, which takes the parent past 5000 and removes the parent's
-/// tools from its next request. A child given the parent's whole figure would carry 5000, and a
-/// parent that did not count the child's spend would still be offered its tools.
+/// carries three quarters of the 1000 left, which is 750. The child spends 1500, which takes the
+/// parent past 5000 and removes the parent's tools from its next request. A child given the
+/// parent's whole figure would carry 5000 or 1000, and a parent that did not count the child's
+/// spend would still be offered its tools.
 #[test]
 fn a_child_carries_what_its_parent_has_left_and_its_spend_counts_against_the_parent() {
     let scratch = Scratch::new("delegate-budget-nested");
@@ -74710,8 +74711,8 @@ fn a_child_carries_what_its_parent_has_left_and_its_spend_counts_against_the_par
     assert!(
         approved
             .iter()
-            .any(|d| d.starts_with("d1.1 ") && d.contains("rounds and 1000 tokens")),
-        "the child was not held to what its parent had left: {approved:?}"
+            .any(|d| d.starts_with("d1.1 ") && d.contains("rounds and 750 tokens")),
+        "the child was not held to three quarters of what its parent had left: {approved:?}"
     );
 
     let parent_offered_tools: Vec<bool> = every_request(&received)
@@ -74731,10 +74732,12 @@ fn a_child_carries_what_its_parent_has_left_and_its_spend_counts_against_the_par
     );
 }
 
-/// DELEGATE-29: the delegates one fan-out starts divide what their parent has left between them.
-/// Each given the whole of it, three of them could spend three times what the parent had.
+/// DELEGATE-29: the delegates one fan-out starts divide three quarters of what their parent has
+/// left between them. Each given the whole of it, three of them could spend three times what the
+/// parent had.
 ///
-/// The parent carries 5000 and has reported 4000 when it starts two, so each carries 500.
+/// The parent carries 5000 and has reported 4000 when it starts two, so 750 of the 1000 left is
+/// shared and each carries 375.
 #[test]
 fn a_fan_out_divides_what_its_parent_has_left_between_its_delegates() {
     let scratch = Scratch::new("delegate-budget-fan-out");
@@ -74797,8 +74800,8 @@ fn a_fan_out_divides_what_its_parent_has_left_between_its_delegates() {
         assert!(
             approved
                 .iter()
-                .any(|d| d.starts_with(id) && d.contains("rounds and 500 tokens")),
-            "{id}was not given half of what its parent had left: {approved:?}"
+                .any(|d| d.starts_with(id) && d.contains("rounds and 375 tokens")),
+            "{id}was not given half of three quarters of what its parent had left: {approved:?}"
         );
     }
 }
@@ -74809,7 +74812,8 @@ fn a_fan_out_divides_what_its_parent_has_left_between_its_delegates() {
 /// two delegates carry twice what the parent had (#5411).
 ///
 /// The parent carries 5000 and has reported 4000 when it asks for two delegates in two calls of one
-/// reply, each naming 600. The first carries 600 and the second what is left, 400.
+/// reply, each naming 600. Three quarters of the 1000 left is 750, so the first carries 600 and
+/// the second what is left of that, 150.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn delegates_started_by_separate_calls_of_one_round_do_not_carry_more_than_their_parent_had() {
@@ -74875,7 +74879,7 @@ fn delegates_started_by_separate_calls_of_one_round_do_not_carry_more_than_their
             _ => None,
         })
         .collect();
-    for (id, tokens) in [("d1.1 ", "600 tokens"), ("d1.2 ", "400 tokens")] {
+    for (id, tokens) in [("d1.1 ", "600 tokens"), ("d1.2 ", "150 tokens")] {
         assert!(
             approved
                 .iter()
@@ -74885,10 +74889,12 @@ fn delegates_started_by_separate_calls_of_one_round_do_not_carry_more_than_their
     }
 }
 
-/// DELEGATE-29: a fan-out of more delegates than its parent has tokens left starts none, since
-/// each of them given a token would carry more between them than the parent had.
+/// DELEGATE-29: a fan-out of more delegates than the tokens its parent may share starts none, since
+/// each of them given a token would carry more between them than the parent may hand out.
 ///
-/// The parent carries 5000 and has reported 4999 when it asks for two, so a share is nothing.
+/// The parent carries 5000 and has reported 4998 when it asks for two. Two tokens are left and
+/// the share of them is one, so each delegate's share is nothing. With no reserve each would carry
+/// one.
 #[test]
 fn a_fan_out_with_fewer_tokens_left_than_delegates_starts_none() {
     let scratch = Scratch::new("delegate-budget-fan-out-short");
@@ -74913,7 +74919,7 @@ fn a_fan_out_with_fewer_tokens_left_than_delegates_starts_none() {
                     "spawn_agent",
                     r#"{"kind":"reader","task":"READ-DEEPER","each":["ONE","TWO"]}"#,
                     3000,
-                    1999,
+                    1998,
                 ),
                 reply_with("gave up"),
             ],
@@ -74963,6 +74969,116 @@ fn a_fan_out_with_fewer_tokens_left_than_delegates_starts_none() {
         parent_requests.last().is_some_and(|body| body
             .contains("this run has spent its token budget, so it may not start a delegate")),
         "the parent was not told the budget refused its fan-out: {parent_requests:?}"
+    );
+}
+
+/// DELEGATE-29: a delegate that fans out to read in parallel keeps a quarter of what it has left, so
+/// after it has collected the reports it still has its tools and can make its edits and write its
+/// own report.
+///
+/// The parent carries 10000 and has reported 1000 when it asks for three delegates, so 6750 of the
+/// 9000 left is shared and each carries 2250. Each reports 2250. The parent is then at 7750 of
+/// 10000, short of the four fifths that bring a warning, and its request carrying the three reports
+/// offers its tools. With the whole of what is left shared, each would carry 3000 and spend it, the
+/// parent would be at 10000 and its request would carry no tools.
+///
+/// Rejects: a share taken from all of what the parent has left, which starts each child on 3000.
+/// The figure each child is started on is what pins the reserve. The tools check covers a parent
+/// that is offered no tools after its children are collected.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_that_fans_out_keeps_its_tools_after_its_children_spend_what_they_carry() {
+    let scratch = Scratch::new("delegate-budget-reserve");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received, held) = serve_by_marker_in(
+        vec![
+            (
+                "DELEGATE-THE-WORK",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"DO-THE-WORK","budget":10000}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "DO-THE-WORK",
+                vec![
+                    tool_request_with_usage(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"READ-DEEPER","each":["ONE","TWO","THREE"]}"#,
+                        700,
+                        300,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("relayed"),
+                ],
+            ),
+            (
+                "READ-DEEPER",
+                vec![
+                    reply_with_usage("FIRST-REPORT", 1500, 750),
+                    reply_with_usage("SECOND-REPORT", 1500, 750),
+                    reply_with_usage("THIRD-REPORT", 1500, 750),
+                ],
+            ),
+        ],
+        Order::StagedAll(&[
+            ("DO-THE-WORK", "DELEGATE-THE-WORK", 2),
+            ("READ-DEEPER", "DO-THE-WORK", 2),
+        ]),
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("DELEGATE-THE-WORK"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+    assert!(
+        held.load(Ordering::SeqCst),
+        "a delegate had ended before the run that started it answered \"waiting\""
+    );
+
+    let parent: Vec<String> = every_request(&received)
+        .into_iter()
+        .filter(|body| body.contains("DO-THE-WORK") && !body.contains("DELEGATE-THE-WORK"))
+        .collect();
+    let last = parent.last().expect("the parent's last request");
+    let approved: Vec<String> = sink
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            Event::GatePassed { gate, detail } if *gate == "delegate" => Some(detail.clone()),
+            _ => None,
+        })
+        .collect();
+    for id in ["d1.1 ", "d1.2 ", "d1.3 "] {
+        assert!(
+            approved
+                .iter()
+                .any(|d| d.starts_with(id) && d.contains("rounds and 2250 tokens")),
+            "{id}was not given a third of three quarters of what its parent had left: {approved:?}"
+        );
+    }
+    for report in ["FIRST-REPORT", "SECOND-REPORT", "THIRD-REPORT"] {
+        assert!(
+            last.contains(report),
+            "the parent's last request does not carry {report}: {last}"
+        );
+    }
+    assert!(
+        carried_tools(last),
+        "the parent had no tools after its children were collected, so it could not edit or write its own report"
     );
 }
 

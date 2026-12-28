@@ -2657,14 +2657,35 @@ pub(super) fn reserved_by(delegates: &[Working<'_>]) -> u64 {
         .fold(0, u64::saturating_add)
 }
 
-/// What a delegate's budget leaves for the delegates it starts: the budget less what the delegate
-/// has spent and less `reserved`, the budgets of the delegates it started and has not collected
-/// (DELEGATE-29). `None` for a run that is not a delegate or has no budget. Counts only.
+/// The part of what a delegate has left that the delegates it starts may carry between them, as
+/// a numerator over [`CHILDREN_SHARE_DENOMINATOR`]: three quarters. The rest stays with the
+/// delegate, so after it collects them it can still make its edits and write its report
+/// (DELEGATE-29). The figure is chosen and not measured, as `INTEGRATION_RESERVE` is for time.
+const CHILDREN_SHARE_NUMERATOR: u64 = 3;
+const CHILDREN_SHARE_DENOMINATOR: u64 = 4;
+
+/// What a delegate's budget leaves for the delegates it starts: three quarters of the budget less
+/// what the delegate has spent, less `reserved`, the budgets of the delegates it started and has
+/// not collected (DELEGATE-29). The quarter kept is taken from what the delegate has not spent,
+/// so delegates started in one call, in several calls of a round or in later rounds never hold
+/// more than three quarters of it between them. `None` for a run that is not a delegate or has
+/// no budget. Counts only.
 fn budget_left(task: &Task, spent: u64, reserved: u64) -> Option<u64> {
     task.delegate
         .as_ref()
         .and_then(bravebot_core::delegate::DelegateSpec::budget)
-        .map(|budget| budget.saturating_sub(spent).saturating_sub(reserved))
+        .map(|budget| children_share(budget.saturating_sub(spent)).saturating_sub(reserved))
+}
+
+/// Three quarters of `left`, rounded down, so a delegate with one token left has none to share.
+/// Saturating, so a count near `u64::MAX` cannot wrap.
+fn children_share(left: u64) -> u64 {
+    // Divide first for a count that multiplication would overflow, and add back the remainder's
+    // share, so the result is the same as `left * 3 / 4` where that does not overflow.
+    let whole = (left / CHILDREN_SHARE_DENOMINATOR).saturating_mul(CHILDREN_SHARE_NUMERATOR);
+    let rest =
+        (left % CHILDREN_SHARE_DENOMINATOR) * CHILDREN_SHARE_NUMERATOR / CHILDREN_SHARE_DENOMINATOR;
+    whole.saturating_add(rest)
 }
 
 /// Everything a tool works with for one call of a round: the turn's inputs, what the plan settled,
@@ -3781,6 +3802,23 @@ mod tests {
         assert_eq!(excerpt_budget(16_000, 2_000), 4_000);
         assert_eq!(excerpt_budget(16_000, 12_000), 2_000);
         assert_eq!(excerpt_budget(16_000, 20_000), 0);
+    }
+
+    /// DELEGATE-29. The delegates a delegate starts may carry three quarters of what it has left,
+    /// rounded down, so one token left shares none and a count near the largest does not wrap.
+    ///
+    /// Rejects: a share that is the whole of what is left, one that rounds up, and one computed by
+    /// multiplying first, which overflows.
+    #[test]
+    fn the_delegates_of_a_delegate_share_three_quarters_of_what_it_has_left() {
+        assert_eq!(children_share(0), 0);
+        assert_eq!(children_share(1), 0);
+        assert_eq!(children_share(2), 1);
+        assert_eq!(children_share(3), 2);
+        assert_eq!(children_share(4), 3);
+        assert_eq!(children_share(1000), 750);
+        assert_eq!(children_share(9000), 6750);
+        assert_eq!(children_share(u64::MAX), u64::MAX / 4 * 3 + 3 * 3 / 4);
     }
 
     #[test]

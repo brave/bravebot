@@ -1980,7 +1980,9 @@ fn table(
                         "type": "string",
                         "description": "Most tokens per delegate, e.g. \"500k\" or \"2m\". Each \
                                         request counts the whole conversation, so 2m is about \
-                                        thirty requests, not 2m tokens of reading."
+                                        thirty requests, not 2m tokens of reading. A delegate \
+                                        that starts delegates pays for them from its own \
+                                        budget and gives them only part of what it has left."
                     },
                     "model": {
                         "anyOf": [
