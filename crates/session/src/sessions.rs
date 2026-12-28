@@ -12512,8 +12512,8 @@ mod tests {
 
     /// SESSION-44: a start and a stop have one wording for every client, built from the stored line,
     /// and a spoken line has none because its words are the provider's. `carry_voice` holds lines
-    /// without writing a record. Rejects a client that words a boundary itself and a carry that
-    /// writes.
+    /// without writing a record. Rejects a wrong boundary sentence, a sentence for a spoken line and
+    /// a carry that writes.
     #[test]
     fn a_voice_line_words_its_start_and_stop_once_for_every_client() {
         if !in_isolated_profile() {
