@@ -3963,7 +3963,13 @@ impl Bridge {
             && !snapshot.was_wrote
             && refused.is_empty()
             && gaps.is_empty()
-            && state.answers.trust == snapshot.trust;
+            && state.answers.trust == snapshot.trust
+            // A voice call made after the first turn wrote its lines to this record (SESSION-44),
+            // so the record holds more than the turn undone.
+            && state
+                .handle
+                .as_ref()
+                .is_none_or(|stored| stored.voice().is_empty());
         // What the session had done and written before the turns undone, so their writes leave the
         // open loops with them (OPEN-1). A point a record kept without them leaves the session's.
         if discard {
@@ -8682,6 +8688,52 @@ mod coverage_tests {
             state.answers.asked_about, asked_about,
             "the undo forgot the run prompts drawn"
         );
+    }
+
+    /// SESSION-44: an undo of a session's first turn keeps a record that holds voice lines, because
+    /// the lines of a call made after that turn are in it. Rejects a rewind that discards the record.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn undoing_the_first_turn_keeps_a_record_that_holds_voice_lines() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let directory = test_profile::project("rewind-keeps-voice");
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut state = State::fresh(TrustStore::new(&directory));
+        let workspace = Workspace::new(&directory).unwrap();
+        // The point is taken before the turn, when no record exists yet.
+        open_rewind_point(&mut state, &workspace, "list the files");
+        state.first_prompt = Some("list the files".to_string());
+        save(
+            &directory,
+            &mut state,
+            1,
+            &bravebot_session::audit::Trail::default(),
+        );
+        let id = {
+            let stored = state.handle.as_mut().expect("the turn wrote a record");
+            stored.carry_voice(vec![bravebot_session::sessions::VoiceLine::said(
+                bravebot_session::sessions::VoiceKind::User,
+                "hello",
+                None,
+            )]);
+            stored.id().to_string()
+        };
+        let mut bridge = Bridge::new(Box::new(|_| {}));
+        let handle = bridge.mint(Open::opened(directory.clone(), state, true, None, false));
+
+        let line = json!({"id": 1, "method": "session.rewind", "params": {
+            "session": handle, "steps": 1
+        }})
+        .to_string();
+        bridge.dispatch(&Request::parse(&line).unwrap()).unwrap();
+
+        let record = bravebot_session::sessions::load(&directory, &id).expect("the record is kept");
+        assert_eq!(record.voice.len(), 1, "the voice line is in the record");
+        let open = bridge.open.get(&handle).unwrap();
+        let mut state = open.state.lock().unwrap();
+        state.handle.as_mut().unwrap().discard_unwritten("");
     }
 
     /// SESSION-19: an undo asks again about the trust map, as the terminal's `/undo` and `/rewind`

@@ -1471,6 +1471,51 @@ fn undo_warnings_name_recorded_causes() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// SESSION-44: undoing a session's first turn keeps a record that holds voice lines, because the
+/// lines of a call made after that turn are in it. Rejects a rewind that discards the record.
+#[test]
+fn undoing_the_first_turn_keeps_a_record_that_holds_voice_lines() {
+    if !in_isolated_profile() {
+        return;
+    }
+    let root = scratch_dir("undo-keeps-voice-lines");
+    std::fs::create_dir_all(&root).unwrap();
+    let workspace = Workspace::new(&root).unwrap();
+    let mut session = Session::new("test");
+    let mut conversation = Conversation::new();
+    let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+    let mut programs = TrustedPrograms::new();
+    let mut stored = sessions::Handle::begin(
+        workspace.root(),
+        sessions::Front::Terminal,
+        bravebot_stamp::BUILD,
+    );
+    session.rewind.open(
+        rewind_point(&session, &conversation, &trust, &programs, &stored),
+        "work".into(),
+    );
+    stored.carry_voice(vec![sessions::VoiceLine::said(
+        sessions::VoiceKind::User,
+        "hello",
+        None,
+    )]);
+    rewind(
+        &mut session,
+        &mut conversation,
+        &mut trust,
+        &mut programs,
+        &mut stored,
+        &workspace,
+        &mut None,
+        &mut bravebot_agent::confirm::Unattended,
+        1,
+    );
+    let record = sessions::load(workspace.root(), stored.id()).expect("the record is kept");
+    assert_eq!(record.voice.len(), 1, "the voice line is in the record");
+    stored.discard_unwritten("");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// Missing gap evidence must warn and keep the record even when no backed-up files need restoring.
 #[test]
 fn resumed_undo_keeps_the_record_when_gap_evidence_is_missing() {
