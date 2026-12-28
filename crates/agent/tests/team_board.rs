@@ -109,11 +109,7 @@ fn run_under(
 /// [`run_under`] with the answers a person gives to the questions the driver puts, one for each
 /// question in order, returning the prompts the person was shown beside the request bodies and the
 /// trail.
-#[expect(
-    clippy::expect_used,
-    clippy::too_many_arguments,
-    reason = "a test fails by panicking, and the turn takes each of these"
-)]
+#[expect(clippy::too_many_arguments, reason = "the turn takes each of these")]
 fn run_asking(
     name: &str,
     swarm: bool,
@@ -130,10 +126,48 @@ fn run_asking(
     Vec<bravebot_core::ask::Asking>,
     Vec<Snapshot>,
 ) {
+    run_asking_with(
+        name,
+        swarm,
+        ceiling,
+        sandbox,
+        met,
+        prompt,
+        conversation,
+        rules,
+        replies,
+        |_| {},
+    )
+}
+
+/// [`run_asking`] with `before_reply` called on each request the model receives before it is
+/// answered, which a test uses to hold a delegate's reply until the planner has made a request.
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_arguments,
+    reason = "a test fails by panicking, and the turn takes each of these"
+)]
+fn run_asking_with(
+    name: &str,
+    swarm: bool,
+    ceiling: Option<u32>,
+    sandbox: Option<bravebot_sandbox::SandboxMode>,
+    met: Integrity,
+    prompt: &str,
+    conversation: &mut Conversation,
+    rules: Vec<(&'static str, Vec<String>)>,
+    replies: Vec<bravebot_core::ask::Answer>,
+    before_reply: impl Fn(&str) + Send + Sync + 'static,
+) -> (
+    Vec<String>,
+    Vec<bravebot_core::event::Event>,
+    Vec<bravebot_core::ask::Asking>,
+    Vec<Snapshot>,
+) {
     let mut boards = Boards::default();
     let scratch = Scratch::new(name);
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    let (endpoint, received) = serve_by_marker(rules);
+    let (endpoint, received) = mock_model::serve_by_marker_before_reply(rules, before_reply);
     let mut config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
         max_retries: Some(2),
         ..bravebot_config::provider::Patience::default()
@@ -2829,7 +2863,21 @@ fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
     let mut waiting = vec![tool_request("team_board", &a_checked_board())];
     waiting.extend((0..12).map(|_| reply_with("waiting")));
     waiting.push(reply_with("the team is done"));
-    let (_bodies, _trail, asked, _) = run_asking(
+    // The planner's scripted replies are used one for each of its requests. A "waiting" reply
+    // finds the delegate it waits for only if that delegate has not been taken back already, and a
+    // planner that answers with nothing outstanding ends the turn before its second board call. A
+    // delegate that finishes before the planner request meant to wait for it is sent is taken back
+    // at the start of the round, so the request count at which each board's tasks end would depend
+    // on timing. Each delegate's reply is therefore held until that planner request has arrived.
+    // The delegates run one after another, because each depends on the one before it and the
+    // declined pair keeps `ship` from starting: build, check and docs of the first board, then of
+    // the second. They are held for planner requests 2, 3 and 4, and 6, 7 and 8.
+    let held_for = [2usize, 3, 4, 6, 7, 8];
+    let seen = std::sync::Arc::new((
+        std::sync::Mutex::new((0usize, 0usize)),
+        std::sync::Condvar::new(),
+    ));
+    let (_bodies, _trail, asked, _) = run_asking_with(
         "team-accept-two-boards",
         true,
         None,
@@ -2857,6 +2905,31 @@ fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
             ),
         ],
         vec![Answer::Declined, Answer::Declined],
+        move |body| {
+            let (counts, told) = &*seen;
+            let mut counts = counts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if body.contains(PLANNER) {
+                counts.0 += 1;
+                told.notify_all();
+                return;
+            }
+            let at = counts.1;
+            counts.1 += 1;
+            let Some(&needed) = held_for.get(at) else {
+                return;
+            };
+            let by = Instant::now() + DEADLINE;
+            while counts.0 < needed {
+                let left = by.saturating_duration_since(Instant::now());
+                assert!(!left.is_zero(), "the planner's request {needed} never came");
+                counts = told
+                    .wait_timeout(counts, left)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .0;
+            }
+        },
     );
     assert_eq!(asked.len(), 2, "each board's pair is put to the person");
 }
