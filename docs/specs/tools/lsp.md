@@ -507,6 +507,31 @@ quarantined, since a notice inside a body nobody may read tells nobody anything.
 A request may wait for indexing to finish, bounded by a limit; reaching the limit answers with what
 the index has and the notice above, rather than failing.
 
+**A read-only request a server cancels while it loads is sent again.** A server that is still
+loading a project answers a request that was well formed with `ContentModified` (-32801) or
+`ServerCancelled` (-32802), and the protocol says the client should send it again. Each request
+of the closed list ([LSP-1](#LSP-1)), and the `prepareCallHierarchy` request a call hierarchy puts
+first, is sent at most five times (the pull request for diagnostics is not one of them, and
+[LSP-12](#LSP-12) says what a cancelled one is), no send is started once the pause before it would end after
+about six seconds from the first, and the pause between sends is 1.25 seconds. Every other
+outcome ends it at once: a result, any other code, a timeout, a server that exited. A request that
+is still cancelled when the sends are spent ends as it did before there was a retry: `ContentModified`
+is nothing found, marked partial only where the index has not settled (see
+[Known costs](#known-costs)), and `ServerCancelled` is the failure
+[LSP-2](#LSP-2) already keeps it, in this crate's words ([LSP-5](#LSP-5)). The decision to send
+again takes the numeric error code, the count and the clock this process keeps, and nothing else a
+server wrote. The server chooses the code, so this is a branch on a value nobody vouched for,
+recorded under Known costs in [labels.md](../labels.md#known-costs). A method outside the closed list, such as
+`workspace/executeCommand`, is sent once whatever a server answers, since a command can have a side
+effect and a second send would be a second one. The retry adds no prompt: it is the same request to
+the server the person already approved ([LSP-5](#LSP-5)).
+
+**Why only these two codes.** Each says that the request was not run and can be run later. Any
+other code says something else ([LSP-2](#LSP-2)), and sending a request again after it would only
+ask the same question of a server that has already said what it makes of it. **Cost:** a person
+whose server is still loading waits up to about six seconds more for an answer, and the server
+answers up to four more requests.
+
 A server a person declared ([LSP-11](#LSP-11)) reports its indexing under a token this repository
 did not fix, so it counts as settled when it has begun some progress and every piece it began has
 ended, read from the protocol's two progress kinds and never from a word in one. Work it begins
@@ -535,6 +560,13 @@ nothing to show for it is [RUN-11](run.md#RUN-11)'s problem arriving by another 
 `verified-by: bravebot_lsp::server::a_completion_queued_after_the_timeout_makes_the_answer_complete`
 `verified-by: bravebot_lsp::server::a_settled_builtin_server_answers_without_waiting_or_a_partial_claim`
 `verified-by: bravebot_lsp::server::only_a_well_formed_progress_begin_begins_work`
+`verified-by: bravebot_lsp::server::a_read_only_request_the_server_cancelled_while_loading_is_answered_after_a_retry`
+`verified-by: bravebot_lsp::server::a_request_the_server_keeps_cancelling_is_sent_five_times_and_then_reported`
+`verified-by: bravebot_lsp::server::the_retry_window_ends_the_retries_before_the_attempts_do`
+`verified-by: bravebot_lsp::server::a_rejection_other_than_the_two_transient_codes_is_not_put_again`
+`verified-by: bravebot_lsp::server::a_command_is_never_put_again_and_is_not_an_operation`
+`verified-by: bravebot_lsp::server::the_retry_bounds_are_five_attempts_over_about_six_seconds`
+`verified-by: bravebot_lsp::server::every_shape_of_question_is_put_again_after_a_cancellation`
 `verified-by: bravebot_lsp::server::work_a_declared_server_begins_after_settling_makes_the_next_answer_partial`
 `verified-by: bravebot_lsp::server::a_server_launched_as_a_chosen_candidate_settles_by_the_same_generic_rule`
 `verified-by: bravebot_agent::lsp::a_partial_answer_says_so_even_when_quarantined`
@@ -1017,6 +1049,11 @@ their own merits under [READ-4](read-file.md#READ-4).
   interpreter's `.pth` files. Nothing here has measured what `ty`'s startup runs, so the prompt
   tells a person approving it the same thing it tells them approving pyright, which is the honest
   answer for a table binary and not a claim that the two behave alike.
+
+- **A server that has settled and still answers `ContentModified` reads as nothing found.**
+  [LSP-7](#LSP-7) sends such a request again, and once the sends are spent the answer is empty. It
+  carries the partial notice only where the index has not settled, so a server that reported its
+  index built and then rejects all five sends reads as having found nothing.
 
 - **A location is attention, and attention can be steered.** An
   attacker who owns a file in a tree the user vouched for decides which paths and lines come back from a query about

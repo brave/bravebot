@@ -73,8 +73,66 @@ pub const MAX_REQUEST_WAIT: Duration = Duration::from_secs(20);
 /// The protocol's code for "the index moved while I was answering".
 ///
 /// Not an error in any sense a caller can act on: the request was fine and the state it referred to
-/// changed. Answered as nothing found, with the index reported unsettled.
+/// changed. A read-only request that meets it is put again ([`RETRIES`]); one still meeting it when
+/// the retries are spent is answered as nothing found, marked partial where the index has not
+/// settled.
 const CONTENT_MODIFIED: i64 = -32801;
+
+/// The protocol's code for "the server dropped this request, and it can be sent again".
+///
+/// Sent while a project or a document is still loading. A read-only request that meets it is put
+/// again ([`RETRIES`]); one still meeting it when the retries are spent stays a failure, because
+/// nobody looked ([`NOT_AN_ABSENCE`]).
+const SERVER_CANCELLED: i64 = -32802;
+
+/// The two codes a read-only request is put again after, and no other.
+///
+/// Both are numbers the protocol assigns and say that the request was fine and the server could not
+/// answer it yet. The sentence a server sends with either is never read (LSP-5).
+const RETRIED: [i64; 2] = [CONTENT_MODIFIED, SERVER_CANCELLED];
+
+/// Whether `method` is one a read-only request is put with, and so may be put again.
+///
+/// The methods of the closed list (LSP-1) and the request a call hierarchy prepares with. A command
+/// can have side effects, so `workspace/executeCommand` is not among them and is sent at most once
+/// whatever a server answers, as is every other method this crate sends for its own purposes.
+fn is_a_read_only_method(method: &str) -> bool {
+    method == "textDocument/prepareCallHierarchy"
+        || Operation::ALL
+            .iter()
+            .any(|operation| operation.is_read_only() && operation.method() == method)
+}
+
+/// How often, how far apart and for how long a read-only request is put again. LSP-7.
+#[derive(Debug, Clone, Copy)]
+struct Retries {
+    /// The most times the request is sent, the first send included.
+    attempts: u32,
+    /// How long to wait between one answer and the next send.
+    pause: Duration,
+    /// The time from the first send after which no further send is started.
+    window: Duration,
+}
+
+/// Five sends over about six seconds. LSP-7.
+///
+/// A server answers these two codes while it loads, and loading outlasts one moment and not a
+/// minute: [`MAX_INDEX_WAIT`] is the bound on waiting for it to finish, and this is the bound on
+/// asking again before it has. Four pauses of 1.25 seconds fit inside the window, so the attempt
+/// count is what ends a request that keeps failing, and the window is what ends one whose answers
+/// are slow.
+const RETRIES: Retries = Retries {
+    attempts: 5,
+    pause: Duration::from_millis(1250),
+    window: Duration::from_secs(6),
+};
+
+/// What a server answered a request with, before a rejection is read as a failure.
+enum Reply {
+    Result(Value),
+    /// The code of a JSON-RPC error. The sentence beside it is never deserialised (LSP-5).
+    Rejected(i64),
+}
 
 /// The codes a rejection is never read as nothing found under.
 ///
@@ -834,6 +892,8 @@ pub struct Server {
     /// Whether the `initialize` result advertised pull diagnostics (`diagnosticProvider`). Read
     /// once and used only to decide whether one `textDocument/diagnostic` request may be sent.
     pull_diagnostics: bool,
+    /// How a read-only request is put again. [`RETRIES`] except where a test shortens the pause.
+    retries: Retries,
 }
 
 /// Shows what it is but nothing it has sent, so a log line cannot leak a file's contents.
@@ -1135,6 +1195,7 @@ impl Server {
             renewed: false,
             opened: HashMap::new(),
             pull_diagnostics: false,
+            retries: RETRIES,
         };
         server.initialize()?;
         Ok(server)
@@ -1216,6 +1277,102 @@ impl Server {
         params: Option<Value>,
         budget: Duration,
     ) -> LspResult<Value> {
+        let reply = self.exchange(method, params, budget)?;
+        Self::answered(&self.served, method, reply)
+    }
+
+    /// Put a read-only request, and put it again while the server says it cannot answer yet.
+    ///
+    /// LSP-7. A server that is still loading a project answers `ContentModified` or
+    /// `ServerCancelled` to a request that was well formed, and the protocol says to send it
+    /// again. The request is sent at most [`Retries::attempts`] times, and no send is started
+    /// once the next one would begin after [`Retries::window`] from the first. Every other
+    /// outcome ends it at once: a result, any other code, a timeout, a server that exited.
+    ///
+    /// Only a method of the closed list (LSP-1) is put again. Anything else is sent once, so a
+    /// method that can have an effect is never sent twice because a server answered one of these
+    /// two codes.
+    ///
+    /// What is read to decide is the error code and the count and the clock this process keeps.
+    /// The server chooses the code, so this is a branch on a number a server wrote, recorded under
+    /// Known costs in `docs/specs/labels.md`. The sentence beside the code is never read (LSP-5).
+    ///
+    /// Between two sends the server's messages are still read, so progress it reports meanwhile
+    /// settles the index and the answer that follows is not reported as partial for nothing.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the same signature as send_request, and each send takes its own copy"
+    )]
+    fn send_read_only(
+        &mut self,
+        method: &str,
+        params: Option<Value>,
+        budget: Duration,
+    ) -> LspResult<Value> {
+        let attempts = if is_a_read_only_method(method) {
+            self.retries.attempts
+        } else {
+            1
+        };
+        let started = Instant::now();
+        let mut sent = 0;
+        loop {
+            sent += 1;
+            let reply = self.exchange(method, params.clone(), budget)?;
+            let again = matches!(&reply, Reply::Rejected(code) if RETRIED.contains(code))
+                && sent < attempts
+                && started.elapsed() + self.retries.pause <= self.retries.window;
+            if !again {
+                return Self::answered(&self.served, method, reply);
+            }
+            self.read_for(self.retries.pause)?;
+        }
+    }
+
+    /// Read what the server sends for `pause`, noting progress and dropping the rest.
+    fn read_for(&mut self, pause: Duration) -> LspResult<()> {
+        let until = Instant::now() + pause;
+        loop {
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(());
+            }
+            if let Some(message) = self.next_message(remaining)? {
+                self.note_progress(&message);
+            }
+        }
+    }
+
+    /// What a reply to `method` means to a caller.
+    ///
+    /// `ContentModified` is the protocol saying the index moved under the request, which happens
+    /// while a server is still settling. One that is still being answered with it, after the
+    /// retries a read-only request is given, is answered as nothing found. LSP-7 marks that answer
+    /// partial only where the index has not settled.
+    ///
+    /// The code and the method are structure, and they are the whole of what is reported when
+    /// anything else is rejected: the sentence the server sent with them is prose it composed,
+    /// which LSP-5 keeps out of the planner's context. [`Reply::Rejected`] does not carry it, so
+    /// there is none to drop.
+    fn answered(served: &Served, method: &str, reply: Reply) -> LspResult<Value> {
+        match reply {
+            Reply::Result(value) => Ok(value),
+            Reply::Rejected(CONTENT_MODIFIED) => Ok(Value::Null),
+            Reply::Rejected(code) => Err(LspError::Server {
+                language: served.clone(),
+                code,
+                method: method.to_string(),
+            }),
+        }
+    }
+
+    /// Send a request once and wait for the reply with its id.
+    fn exchange(
+        &mut self,
+        method: &str,
+        params: Option<Value>,
+        budget: Duration,
+    ) -> LspResult<Reply> {
         let id = self.next_id;
         self.next_id += 1;
 
@@ -1250,26 +1407,11 @@ impl Server {
             }
 
             if let Some(error) = response.error {
-                // `ContentModified` is the protocol saying the index moved under the request, which
-                // happens while a server is still settling. It is a retry rather than a failure: the
-                // question was well formed and the answer is simply not available yet, so it is
-                // reported as an unsettled index and LSP-7 marks whatever comes back partial.
-                if error.code == CONTENT_MODIFIED {
-                    return Ok(Value::Null);
-                }
-                // The code and the method are structure, and they are the whole of what is
-                // reported: the sentence the server sent with them is prose it composed, which
-                // LSP-5 keeps out of the planner's context. `RpcError` does not carry it here to
-                // be dropped, because it is never deserialised.
-                return Err(LspError::Server {
-                    language: self.served.clone(),
-                    code: error.code,
-                    method: method.to_string(),
-                });
+                return Ok(Reply::Rejected(error.code));
             }
 
             // A query that matched nothing answers with null, which is an answer.
-            return Ok(response.result.unwrap_or(Value::Null));
+            return Ok(Reply::Result(response.result.unwrap_or(Value::Null)));
         }
     }
 
@@ -1298,7 +1440,7 @@ impl Server {
     /// first of those. Whether a file opened is a fact about the filesystem rather than about any
     /// byte in it, so reading it decides nothing from content.
     fn ask_at_a_position(&mut self, method: &str, params: Value, opened: bool) -> LspResult<Value> {
-        match self.send_request(method, Some(params), MAX_REQUEST_WAIT) {
+        match self.send_read_only(method, Some(params), MAX_REQUEST_WAIT) {
             Err(LspError::Server { code, .. }) if opened && !NOT_AN_ABSENCE.contains(&code) => {
                 Ok(Value::Null)
             }
@@ -1656,7 +1798,7 @@ impl Server {
             "a position is stated about a file, so anything sending one opens one first"
         );
         let result = if operation == Operation::WorkspaceSymbol {
-            self.send_request(
+            self.send_read_only(
                 operation.method(),
                 Some(serde_json::json!({ "query": question.query.unwrap_or_default() })),
                 MAX_REQUEST_WAIT,
@@ -1678,7 +1820,7 @@ impl Server {
                     });
                 }
             };
-            self.send_request(
+            self.send_read_only(
                 operation.method(),
                 Some(serde_json::json!({ "item": item })),
                 MAX_REQUEST_WAIT,
@@ -1688,7 +1830,7 @@ impl Server {
             // position to be out of range and a failure here is the server's own. Asked of the
             // predicate rather than of the operation, so an operation of the same shape added
             // later does not fall through to the position rules by default.
-            self.send_request(
+            self.send_read_only(
                 operation.method(),
                 Some(serde_json::json!({ "textDocument": { "uri": uri } })),
                 MAX_REQUEST_WAIT,
@@ -6410,6 +6552,374 @@ done
             "work begun after settling makes the answer partial"
         );
         assert!(!server.is_indexed());
+    }
+
+    /// A language server that answers a definition request with the code in `code` for its first
+    /// `failures` requests and with a location after that, and answers `workspace/executeCommand`
+    /// with the same code. Each request is counted in a file beside it (`definitions`, `commands`),
+    /// since the number of sends is what a retry changes. It is settled as it starts, so nothing waits
+    /// out LSP-7's bound.
+    #[cfg(unix)]
+    const RETRYING_SERVER: &str = r#"#!/bin/sh
+reply() {
+  printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
+}
+location='[{"uri":"file:///elsewhere/a.zz","range":{"start":{"line":3,"character":2},"end":{"line":3,"character":5}}}]'
+while IFS= read -r header; do
+  case "$header" in
+    Content-Length:*) length=$(printf '%s' "$header" | tr -cd '0-9') ;;
+    *) continue ;;
+  esac
+  IFS= read -r _blank
+  body=$(dd bs=1 count="$length" 2>/dev/null)
+  id=$(printf '%s' "$body" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$body" in
+    *'"initialize"'*)
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"capabilities\":{}}}"
+      reply '{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"kind":"end"}}}'
+      ;;
+    *'"textDocument/definition"'*)
+      echo x >> definitions
+      sent=$(wc -l < definitions | tr -d ' ')
+      if [ "$sent" -le "$(cat failures)" ]; then
+        reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$(cat code),\"message\":\"not yet\"}}"
+      else
+        reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$location}"
+      fi
+      ;;
+    *'"workspace/executeCommand"'*)
+      echo x >> commands
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$(cat code),\"message\":\"not yet\"}}"
+      ;;
+    *'"shutdown"'*)
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":null}"
+      ;;
+    *'"exit"'*)
+      exit 0
+      ;;
+  esac
+done
+"#;
+
+    #[cfg(unix)]
+    const RETRY_AFTER_CONTENT_MODIFIED: &str = "bravebot-lsp-retry-after-content-modified";
+    #[cfg(unix)]
+    const RETRY_AFTER_SERVER_CANCELLED: &str = "bravebot-lsp-retry-after-server-cancelled";
+    #[cfg(unix)]
+    const RETRY_RUNS_OUT: &str = "bravebot-lsp-retry-runs-out";
+    #[cfg(unix)]
+    const RETRY_WINDOW: &str = "bravebot-lsp-retry-window";
+    #[cfg(unix)]
+    const RETRY_OTHER_CODES: &str = "bravebot-lsp-retry-other-codes";
+    #[cfg(unix)]
+    const RETRY_NO_COMMAND: &str = "bravebot-lsp-retry-no-command";
+    #[cfg(unix)]
+    const RETRY_EVERY_SHAPE: &str = "bravebot-lsp-retry-every-shape";
+
+    /// Start [`RETRYING_SERVER`] in `scratch` with a pause between sends short enough for a test.
+    ///
+    /// `attempts` and `window` are the bounds under test, and `window` is kept small where a
+    /// missing bound would otherwise keep a request going, so that a broken retry fails the test
+    /// in seconds and does not hang it.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_retrying_server(
+        scratch: &Path,
+        code: i64,
+        failures: u32,
+        attempts: u32,
+        window: Duration,
+    ) -> (Server, PathBuf) {
+        std::fs::write(scratch.join("server"), RETRYING_SERVER).expect("write the server");
+        std::fs::write(scratch.join("code"), code.to_string()).expect("write the code");
+        std::fs::write(scratch.join("failures"), failures.to_string()).expect("write the count");
+        let (mut server, file) = a_launched_builtin_server(scratch, &[]);
+        server.retries = Retries {
+            attempts,
+            pause: Duration::from_millis(20),
+            window,
+        };
+        (server, file)
+    }
+
+    /// How many requests the server counted in `name`, which it appends to once for each.
+    #[cfg(unix)]
+    fn requests_counted(scratch: &Path, name: &str) -> usize {
+        std::fs::read_to_string(scratch.join(name)).map_or(0, |text| text.lines().count())
+    }
+
+    /// LSP-7: a read-only request a server cancels while it loads is put again, so the question is
+    /// answered once the server can answer it, whichever of the two codes it used.
+    ///
+    /// Rejects: answering `ContentModified` as nothing found on the first reply, which is what a
+    /// planner read as "no references" while the index was moving; and leaving `ServerCancelled` a
+    /// failure, which is a failed planner round for a request nobody ran.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_read_only_request_the_server_cancelled_while_loading_is_answered_after_a_retry() {
+        for (name, code) in [
+            (RETRY_AFTER_CONTENT_MODIFIED, -32801),
+            (RETRY_AFTER_SERVER_CANCELLED, -32802),
+        ] {
+            let (_launching, scratch, _file) = a_workspace_a_server_rejects(name);
+            let (mut server, file) =
+                a_retrying_server(&scratch, code, 2, 5, Duration::from_secs(5));
+
+            let answer = server
+                .ask(&definition_in(file.to_str().expect("a utf-8 path")))
+                .unwrap_or_else(|e| panic!("{code}: the request is put again, not failed: {e}"));
+
+            assert_eq!(
+                answer.locations.len(),
+                1,
+                "{code}: the later reply is the answer"
+            );
+            assert_eq!(
+                requests_counted(&scratch, "definitions"),
+                3,
+                "{code}: two cancelled sends and the one that was answered"
+            );
+            assert!(!answer.partial, "{code}: the index had settled");
+        }
+    }
+
+    /// LSP-7: five sends and no more. A server that cancels every one of them ends the request at
+    /// the fifth, as nothing found for `ContentModified` and as the failure it is for
+    /// `ServerCancelled`, which names the code and nothing the server wrote.
+    ///
+    /// Rejects: a retry with no count, which sends until the clock stops it; one that gives up
+    /// after the first reply; and one that turns the last `ServerCancelled` into nothing found,
+    /// which asserts an absence nobody looked for.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_request_the_server_keeps_cancelling_is_sent_five_times_and_then_reported() {
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(RETRY_RUNS_OUT);
+        let (mut server, file) =
+            a_retrying_server(&scratch, -32802, 1000, 5, Duration::from_secs(5));
+        let question = definition_in(file.to_str().expect("a utf-8 path"));
+
+        let refused = server.ask(&question);
+        assert!(
+            matches!(refused, Err(LspError::Server { code: -32802, .. })),
+            "a request nobody ran stays a failure once the retries are spent: {refused:?}"
+        );
+        assert_eq!(requests_counted(&scratch, "definitions"), 5);
+        let said = refused.expect_err("a failure").to_string();
+        assert!(
+            !said.contains("not yet"),
+            "{said} repeats the server's words"
+        );
+
+        std::fs::write(scratch.join("code"), "-32801").expect("write the code");
+        std::fs::remove_file(scratch.join("definitions")).expect("forget the first count");
+        let moved = server
+            .ask(&question)
+            .expect("ContentModified is answered as nothing found");
+        assert!(moved.locations.is_empty());
+        assert_eq!(requests_counted(&scratch, "definitions"), 5);
+    }
+
+    /// LSP-7: the window ends the retries when the count has not. Five hundred sends are allowed
+    /// here and the window holds the request to a few, so a request is not kept going by a server
+    /// that keeps cancelling it.
+    ///
+    /// The count is asserted as a bound and not as a number, since how many sends fit in a window
+    /// depends on how fast the machine answers; at least two shows the retry ran, and far fewer than
+    /// the attempts allowed shows the window ended it.
+    ///
+    /// Rejects: a retry that reads only the attempt count.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_retry_window_ends_the_retries_before_the_attempts_do() {
+        let (_launching, scratch, _file) = a_workspace_a_server_rejects(RETRY_WINDOW);
+        let (mut server, file) =
+            a_retrying_server(&scratch, -32802, 1000, 500, Duration::from_millis(400));
+
+        let refused = server.ask(&definition_in(file.to_str().expect("a utf-8 path")));
+
+        assert!(
+            matches!(refused, Err(LspError::Server { code: -32802, .. })),
+            "{refused:?}"
+        );
+        let sent = requests_counted(&scratch, "definitions");
+        assert!(sent >= 2, "the request was put again, sent {sent} times");
+        assert!(
+            sent < 30,
+            "the window of 400 ms held the request to {sent} sends of the 500 allowed"
+        );
+    }
+
+    /// LSP-7: the two codes are the only ones put again. A server's other rejections, including the
+    /// other two that say nobody looked, are answered on the first send.
+    ///
+    /// Rejects: a retry of every code, which re-asks a server that said the method does not exist
+    /// and waits out a request the server will never run.
+    #[cfg(unix)]
+    #[test]
+    fn a_rejection_other_than_the_two_transient_codes_is_not_put_again() {
+        for code in [-32800_i64, -32601, -32803, -32603, 0] {
+            let (_launching, scratch, _file) = a_workspace_a_server_rejects(RETRY_OTHER_CODES);
+            let (mut server, file) =
+                a_retrying_server(&scratch, code, 1000, 5, Duration::from_secs(5));
+            let uri = path_to_uri(&file.to_string_lossy());
+
+            let refused = server.send_read_only(
+                "textDocument/definition",
+                Some(position_params(&uri, 1, 1)),
+                Duration::from_secs(10),
+            );
+
+            assert!(
+                matches!(refused, Err(LspError::Server { code: seen, .. }) if seen == code),
+                "{code}: {refused:?}"
+            );
+            assert_eq!(
+                requests_counted(&scratch, "definitions"),
+                1,
+                "{code}: a rejection that does not say 'ask again' is sent once"
+            );
+        }
+    }
+
+    /// LSP-7 and LSP-1: `workspace/executeCommand` is not on the closed list, is not a read, and is
+    /// sent once whatever the server answers, because a second send is a second effect. The request
+    /// is put straight to a server that cancels everything, so a retry that keyed on the code and
+    /// not on the method would send it five times.
+    ///
+    /// Rejects: a retry that does not ask which method it is resending.
+    #[cfg(unix)]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the answer is not the point: the count of sends the server saw is"
+    )]
+    #[test]
+    fn a_command_is_never_put_again_and_is_not_an_operation() {
+        assert!(Operation::parse("workspace/executeCommand").is_none());
+        assert!(Operation::parse("executeCommand").is_none());
+        assert!(
+            Operation::ALL
+                .iter()
+                .all(|operation| operation.method() != "workspace/executeCommand")
+        );
+        assert!(!is_a_read_only_method("workspace/executeCommand"));
+        assert!(is_a_read_only_method("textDocument/definition"));
+        assert!(is_a_read_only_method("textDocument/prepareCallHierarchy"));
+
+        for code in [-32801, -32802] {
+            let (_launching, scratch, _file) = a_workspace_a_server_rejects(RETRY_NO_COMMAND);
+            let (mut server, _file) =
+                a_retrying_server(&scratch, code, 1000, 5, Duration::from_secs(5));
+
+            let _ = server.send_read_only(
+                "workspace/executeCommand",
+                Some(serde_json::json!({ "command": "anything" })),
+                Duration::from_secs(10),
+            );
+
+            assert_eq!(
+                requests_counted(&scratch, "commands"),
+                1,
+                "{code}: a command is sent once"
+            );
+        }
+    }
+
+    /// LSP-7: every request a question puts is sent again, whatever its shape: the symbol query, the
+    /// whole-file query, the position query, and both the preparation and the direction of a call
+    /// hierarchy. The server cancels the first send of each.
+    ///
+    /// Rejects: a retry wired to the position queries alone, which leaves the other call sites
+    /// failing a planner round while a server loads.
+    #[cfg(unix)]
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    #[test]
+    fn every_shape_of_question_is_put_again_after_a_cancellation() {
+        const CANCELS_EACH_ONCE: &str = r#"#!/bin/sh
+reply() {
+  printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
+}
+while IFS= read -r header; do
+  case "$header" in
+    Content-Length:*) length=$(printf '%s' "$header" | tr -cd '0-9') ;;
+    *) continue ;;
+  esac
+  IFS= read -r _blank
+  body=$(dd bs=1 count="$length" 2>/dev/null)
+  id=$(printf '%s' "$body" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  method=$(printf '%s' "$body" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+  result='[]'
+  case "$method" in
+    initialize)
+      reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"capabilities\":{}}}"
+      reply '{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"kind":"end"}}}'
+      continue
+      ;;
+    shutdown) reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":null}"; continue ;;
+    exit) exit 0 ;;
+    textDocument/prepareCallHierarchy) result='[{"name":"f"}]' ;;
+  esac
+  [ -n "$id" ] || continue
+  echo "$method" >> methods
+  if [ "$(grep -cx "$method" methods)" -eq 1 ]; then
+    reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32802,\"message\":\"not yet\"}}"
+  else
+    reply "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}"
+  fi
+done
+"#;
+        for (operation, methods) in [
+            (Operation::WorkspaceSymbol, &["workspace/symbol"][..]),
+            (Operation::DocumentSymbol, &["textDocument/documentSymbol"]),
+            (Operation::Definition, &["textDocument/definition"]),
+            (
+                Operation::IncomingCalls,
+                &[
+                    "textDocument/prepareCallHierarchy",
+                    "callHierarchy/incomingCalls",
+                ],
+            ),
+        ] {
+            let (_launching, scratch, _file) = a_workspace_a_server_rejects(RETRY_EVERY_SHAPE);
+            std::fs::write(scratch.join("server"), CANCELS_EACH_ONCE).expect("write the server");
+            let (mut server, file) = a_launched_builtin_server(&scratch, &[]);
+            server.retries = Retries {
+                attempts: 5,
+                pause: Duration::from_millis(20),
+                window: Duration::from_secs(5),
+            };
+
+            server
+                .ask(&Question {
+                    operation,
+                    query: Some("f"),
+                    ..definition_in(file.to_str().expect("a utf-8 path"))
+                })
+                .unwrap_or_else(|e| panic!("{methods:?}: {e}"));
+
+            let sent = std::fs::read_to_string(scratch.join("methods")).expect("the methods");
+            let twice: Vec<&str> = methods.iter().flat_map(|m| [*m, *m]).collect();
+            assert_eq!(sent.lines().collect::<Vec<_>>(), twice);
+        }
+    }
+
+    /// LSP-7 names five attempts over about six seconds, and the first send is one of the five.
+    #[test]
+    fn the_retry_bounds_are_five_attempts_over_about_six_seconds() {
+        assert_eq!(RETRIES.attempts, 5);
+        assert_eq!(RETRIES.window, Duration::from_secs(6));
+        assert!(
+            RETRIES.pause * (RETRIES.attempts - 1) <= RETRIES.window,
+            "the pauses between five sends fit in the window, so the count is what ends them"
+        );
+        assert_eq!(RETRIED, [-32801, -32802]);
     }
 
     /// A built-in language server whose index the client has no recognised completion for, steered
