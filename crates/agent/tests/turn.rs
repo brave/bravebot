@@ -69945,7 +69945,7 @@ fn the_result_of_starting_a_delegate_tells_the_planner_a_person_can_stop_it() {
     for body in after_start {
         assert!(
             body.contains(
-                "You cannot stop a delegate. A person can stop just one with x in its view"
+        "You can stop a delegate with job_output and kill, and a person can stop just one with x in its view"
             ),
             "the planner was not told a person can stop one delegate"
         );
@@ -70007,7 +70007,7 @@ fn the_result_of_starting_several_delegates_tells_the_planner_a_person_can_stop_
     for body in after_start {
         assert!(
             body.contains(
-                "You cannot stop a delegate. A person can stop just one with x in its view"
+        "You can stop a delegate with job_output and kill, and a person can stop just one with x in its view"
             ),
             "the planner was not told a person can stop one delegate"
         );
@@ -92618,9 +92618,9 @@ fn a_job_output_call_naming_a_delegate_says_its_report_arrives_on_its_own() {
 /// planner stopped it, the report that follows says the planner and not the person stopped it, and
 /// the trail records the planner's decision.
 ///
-/// Rejects a look at a working delegate that is refused as before, a `kill` that is ignored (the
-/// delegate answers as if never stopped), a stop reported as the person's, and a stop the trail
-/// does not record.
+/// Rejects a look at a still-working delegate that is answered as a job that does not exist, with
+/// no counts, a `kill` that is ignored (the delegate answers as if never stopped), a stop reported
+/// as the person's, and a stop the trail does not record.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_planner_can_see_how_far_a_delegate_has_got_and_stop_it() {
@@ -92715,6 +92715,14 @@ fn a_planner_can_see_how_far_a_delegate_has_got_and_stop_it() {
             && body.contains("The planner that started you stopped you")),
         "the delegate was not told its planner stopped it: {asked:?}"
     );
+    assert!(
+        reporter
+            .narration
+            .iter()
+            .any(|said| said.contains("the planner stopped this delegate")),
+        "the delegate's own lines did not say the planner stopped it: {:?}",
+        reporter.narration
+    );
     assert_eq!(
         details_of(sink.events(), "delegate_stop").len(),
         1,
@@ -92804,6 +92812,81 @@ fn a_planner_is_told_the_rounds_and_writes_a_delegate_has_made() {
     assert!(
         planner.contains("begun 1 round, run 0 commands and made 1 write."),
         "the planner was not given what the delegate had done: {planner}"
+    );
+}
+
+/// DELEGATE-67. A planner that looks at a delegate while it is inside a built-in tool is told which
+/// one, from the name the delegate's own turn recorded before it dispatched the call.
+///
+/// Rejects a delegate's turn that never records the tool a call is inside, which leaves the
+/// planner's sentence with no tool in it for a delegate that is held in a program.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_planner_is_told_the_tool_a_delegate_is_inside() {
+    let scratch = Scratch::new("job-output-delegate-tool");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    // The planner's second request is held until the delegate's run is being asked about, which is
+    // after the delegate's turn has recorded that it is inside `run` and before the call ends. The
+    // program then runs for seconds, so the look cannot come after it.
+    let opened = Gate::default();
+    let (endpoint, received) = serve_by_marker_gated(
+        vec![
+            (
+                "PLANNER-STARTS",
+                vec![tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"DELEGATE-RUNS"}"#,
+                )],
+            ),
+            (
+                "PLANNER-LOOKS",
+                vec![
+                    tool_request("job_output", r#"{"job":"d1"}"#),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "DELEGATE-RUNS",
+                vec![
+                    tool_request("run", r#"{"command":"sleep 3"}"#),
+                    reply_with("ran"),
+                ],
+            ),
+        ],
+        "PLANNER-LOOKS",
+        &opened,
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let open = opened.clone();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("PLANNER-STARTS PLANNER-LOOKS"),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve())
+            .doing_while_asked(move || open.open()),
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let asked = every_request(&received);
+    let planner = asked
+        .iter()
+        .rfind(|body| body.contains("PLANNER-STARTS"))
+        .expect("the planner was asked");
+    assert!(
+        planner.contains("and is inside run now."),
+        "the planner was not told the tool the delegate was inside: {planner}"
     );
 }
 

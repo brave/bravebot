@@ -2224,7 +2224,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     ran,
                     limit.rounds,
                     id,
-                    delegate_end::StoppedBy::of(stop.was_honoured()),
+                    delegate_end::StoppedBy::of(stop.was_honoured(), stop.was_asked_by_planner()),
                 );
                 let (said, told) = delegate_end::budget_sentences(limit.budget, tokens, false);
                 let note = match said.is_empty() {
@@ -15300,6 +15300,19 @@ mod tests {
         let (note, stopped, bound) = said(3, true);
         assert!(note.starts_with("the person stopped a review delegate after 3 rounds"));
         assert!(stopped.starts_with("The person stopped the review delegate "));
+        assert_eq!(bound, "");
+
+        // Asked for by the planner, the note, the planner's sentence and nothing else say so.
+        let (note, stopped, bound) =
+            delegate_end::answered_sentences("review", id, 3, 3, true, true);
+        assert_eq!(
+            note,
+            "the planner stopped a review delegate after 3 rounds and it answered with what it had"
+        );
+        assert_eq!(
+            stopped,
+            format!("The planner stopped the review delegate {id} before it reported. ")
+        );
         assert_eq!(bound, "");
     }
 

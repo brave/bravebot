@@ -1837,14 +1837,15 @@ bytes. The press is a person's input and is neither read from nor written into a
 going the wrong way costs the work of the ones going the right way. The stop is a bound on the same
 futility as the round limit and takes the same way out, which keeps what the delegate found.
 
-**What the planner is told.** The planner has no way to set the token. Its description of
-`spawn_agent` and the result of a call that started a delegate carry one fixed sentence of the
-driver's: it cannot stop a delegate, a person can stop just that one with `x` in its view while the
-turn and the other delegates go on, and when a person asks it to drop a delegate's work it says so
-and does not suggest ending the session (#5409). The sentence names no delegate and holds no
-content, so nothing about it is decided from bytes. A planner not told the route has no way to know
-a person can stop one delegate, and the only stop it can name is ending the session, which ends
-every other delegate too.
+**What the planner is told.** The planner can set the token of one delegate it started, with
+`job_output` and `kill` ([DELEGATE-67](#DELEGATE-67)). Its description of `spawn_agent` and the
+result of a call that started a delegate carry one fixed sentence of the driver's: it can stop a
+delegate with `job_output` and `kill`, a person can stop just that one with `x` in its view while
+the turn and the other delegates go on, and when it is asked to drop a delegate's work it stops only
+that one and does not suggest ending the session (#5409). The sentence names no delegate and holds
+no content, so nothing about it is decided from bytes. A planner not told the routes has no way to
+know one delegate can be stopped alone, and the only stop it can name is ending the session, which
+ends every other delegate too.
 
 `verified-by: bravebot_core::cancel::asking_one_delegate_to_stop_reaches_no_other`
 `verified-by: bravebot_core::cancel::a_clone_of_a_delegates_stop_reaches_the_same_delegate`
@@ -1852,7 +1853,7 @@ every other delegate too.
 `verified-by: bravebot_agent::turn::a_stop_the_delegate_never_acted_on_is_not_reported_as_one`
 `verified-by: bravebot_agent::turn::the_result_of_starting_a_delegate_tells_the_planner_a_person_can_stop_it`
 `verified-by: bravebot_agent::turn::the_result_of_starting_several_delegates_tells_the_planner_a_person_can_stop_one`
-`verified-by: bravebot_agent::tools::tests::delegate_offers::the_planner_is_told_a_person_can_stop_one_delegate`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_planner_is_told_it_and_a_person_can_stop_one_delegate`
 `verified-by: bravebot_agent::shared::a_stopped_delegates_question_is_declined_and_a_siblings_is_asked`
 `verified-by: bravebot_agent::shared::a_question_waiting_for_the_person_is_declined_when_its_delegate_is_stopped_meanwhile`
 `verified-by: bravebot_agent::shared::a_stopped_delegate_is_refused_what_the_mode_would_have_approved`
@@ -3502,12 +3503,14 @@ number the kernel minted for a delegate that has not ended. No path, result or r
 no decision is taken from untrusted bytes ([LABEL-5](labels.md#LABEL-5)). A stop widens nothing: it
 takes tools away from a delegate the planner already started.
 
-**Why.** A planner asked for an ETA while a delegate ran for hours had no figure to answer from and
-no way to end work it knew was moot, so it searched the delegate's scratch files and git log for
-guesses.
+**Why.** A planner with no count of a running delegate's progress has nothing to answer "how long
+will it take?" from, and without a way to end work it knows is moot it can only wait for the
+delegate or end the whole turn, which ends every other delegate too.
 
 `verified-by: bravebot_agent::turn::a_planner_can_see_how_far_a_delegate_has_got_and_stop_it`
 `verified-by: bravebot_agent::turn::a_planner_is_told_the_rounds_and_writes_a_delegate_has_made`
+`verified-by: bravebot_agent::turn::a_planner_is_told_the_tool_a_delegate_is_inside`
+`verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_stop_ended_a_delegate_or_that_its_thread_was_lost`
 `verified-by: bravebot_core::cancel::a_stop_names_whoever_asked_first`
 `verified-by: bravebot_core::cancel::the_counts_a_delegate_notes_reach_a_clone_and_no_other_delegate`
 

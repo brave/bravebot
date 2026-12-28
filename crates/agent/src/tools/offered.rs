@@ -373,13 +373,14 @@ fn spawn_processor_description(beside: &dyn Fn(&str) -> bool) -> String {
 }
 
 /// What the planner is told about stopping a delegate, in the description of `spawn_agent` and in
-/// the result of a call that started one (DELEGATE-25). Fixed text of the driver's: it names a key
-/// a person presses and says nothing of any delegate's content. A planner not told the route has no
-/// way to know a person can stop one delegate, and the only stop it can name is ending the session
-/// (#5409).
-pub(super) const STOPPING_A_DELEGATE: &str = "You cannot stop a delegate. A person can stop just \
-     one with x in its view, and the turn and the other delegates go on, so when they ask you to \
-     drop a delegate's work, tell them that and do not suggest ending the session.";
+/// the result of a call that started one (DELEGATE-25, DELEGATE-67). Fixed text of the driver's: it
+/// names a key a person presses and the `job_output` call that stops a delegate, and says nothing
+/// of any delegate's content. A planner not told the routes has no way to know one delegate can be
+/// stopped alone, and the only stop it can name is ending the session (#5409).
+pub(super) const STOPPING_A_DELEGATE: &str = "You can stop a delegate with job_output and kill, \
+     and a person can stop just one with x in its view. The turn and the other delegates go on, \
+     so when asked to drop a delegate's work, stop only that one and do not suggest ending the \
+     session.";
 
 /// What `spawn_agent` says about the tools a delegate cannot call, naming each of `vet_content`,
 /// `ask_user`, `fetch_url` and `download_url` only where `beside` says it is on the list. It starts

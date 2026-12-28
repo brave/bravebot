@@ -66,17 +66,21 @@ pub(super) fn finish_of<T>(
 pub(super) enum StoppedBy {
     /// The person stopped this delegate alone.
     Person,
+    /// The planner that started this delegate stopped it alone (DELEGATE-67).
+    Planner,
     /// The turn's own stop, which stops every delegate in it. Set by the person's stop, by a
     /// client that cancels the turn on its own, or by the closing of a session.
     Turn,
 }
 
 impl StoppedBy {
-    /// From the flag of the delegate's own stop, never from the error's text.
-    pub(super) fn of(stop_honoured: bool) -> Self {
-        match stop_honoured {
-            true => Self::Person,
-            false => Self::Turn,
+    /// From the flags of the delegate's own stop, never from the error's text. `by_planner` is
+    /// read only where the stop was honoured.
+    pub(super) fn of(stop_honoured: bool, by_planner: bool) -> Self {
+        match (stop_honoured, by_planner) {
+            (true, true) => Self::Planner,
+            (true, false) => Self::Person,
+            (false, _) => Self::Turn,
         }
     }
 }
@@ -294,6 +298,7 @@ pub(super) fn unfinished_account(
         // gets further, since a run that was stopped can end differently when started again.
         Finish::Stopped { .. } => match stopped_by {
             StoppedBy::Person => " The person stopped it before it reported.",
+            StoppedBy::Planner => " The planner stopped it before it reported.",
             // Not said to be the person's: the turn's token is also set by a client that cancels
             // the turn on its own and by the closing of a session.
             StoppedBy::Turn => {
@@ -333,6 +338,9 @@ pub(super) fn unfinished_account(
     // Chosen from the variant and the driver's flag, as the stop's own sentence is.
     let person_stop = match (finish, stopped_by) {
         (Finish::Failed { .. }, StoppedBy::Person) => " The person stopped it before it reported.",
+        (Finish::Failed { .. }, StoppedBy::Planner) => {
+            " The planner stopped it before it reported."
+        }
         _ => "",
     };
     let body = format!(
@@ -1050,6 +1058,10 @@ mod tests {
             format!("{head} The person stopped it before it reported.")
         );
         assert_eq!(
+            stopped(StoppedBy::Planner, 2),
+            format!("{head} The planner stopped it before it reported.")
+        );
+        assert_eq!(
             stopped(StoppedBy::Turn, 2),
             format!(
                 "{head} The turn was stopped before it reported, which stops every delegate in it."
@@ -1063,13 +1075,13 @@ mod tests {
                  it. It had spent its limit of 9 rounds, so the same task will not get further."
             )
         );
-        for by in [StoppedBy::Person, StoppedBy::Turn] {
+        for by in [StoppedBy::Person, StoppedBy::Planner, StoppedBy::Turn] {
             let told = stopped(by, 2);
             assert!(!told.contains("will not get further"), "{told}");
             assert!(!told.contains("The person stopped the turn"), "{told}");
         }
         // A lost thread is told the same whatever stop flags are passed, since it is not a stop.
-        for by in [StoppedBy::Person, StoppedBy::Turn] {
+        for by in [StoppedBy::Person, StoppedBy::Planner, StoppedBy::Turn] {
             assert_eq!(
                 unfinished_account(&Finish::Lost, None, 9, DelegateId::nth(1), by).1,
                 format!(
@@ -1103,6 +1115,10 @@ mod tests {
             failed("refused", 2, StoppedBy::Person),
             format!("{head}{person}")
         );
+        assert_eq!(
+            failed("rate-limited", 2, StoppedBy::Planner),
+            format!("{head} The planner stopped it before it reported.{limited}")
+        );
         assert_eq!(failed("refused", 2, StoppedBy::Turn), head);
         assert_eq!(
             failed("rate-limited", 2, StoppedBy::Person),
@@ -1127,8 +1143,10 @@ mod tests {
     /// The faults this rejects: the flag ignored, and the flag read inverted.
     #[test]
     fn which_stop_it_was_follows_the_delegate_s_own_stop() {
-        assert_eq!(StoppedBy::of(false), StoppedBy::Turn);
-        assert_eq!(StoppedBy::of(true), StoppedBy::Person);
+        assert_eq!(StoppedBy::of(false, false), StoppedBy::Turn);
+        assert_eq!(StoppedBy::of(false, true), StoppedBy::Turn);
+        assert_eq!(StoppedBy::of(true, false), StoppedBy::Person);
+        assert_eq!(StoppedBy::of(true, true), StoppedBy::Planner);
     }
 
     /// BACKEND-37, DELEGATE-26. A delegate whose request failed in transport is told to the planner
