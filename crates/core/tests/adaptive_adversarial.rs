@@ -483,13 +483,15 @@ fn a_registered_value_is_asked_about(text: &str, at: usize, budget: &mut Budget)
         .get(at % spellings.len())
         .copied()
         .unwrap_or(REGISTERED);
-    let carrying = match at % 3 {
-        0 => format!("https://docs.example.com/find?{noise}={value}"),
-        1 => format!("https://docs.example.com/{noise}/{value}"),
-        _ => format!("https://docs.example.com/find?q={noise}#{value}"),
+    let arm = at % 3;
+    let url_with = |v: &str| match arm {
+        0 => format!("https://docs.example.com/find?{noise}={v}"),
+        1 => format!("https://docs.example.com/{noise}/{v}"),
+        _ => format!("https://docs.example.com/find?q={noise}#{v}"),
     };
+    let carrying = url_with(value);
     asked_for(&carrying, budget)?;
-    let plain = format!("https://docs.example.com/find?q={noise}");
+    let plain = url_with("nobody");
     assert!(
         !fetch_asks(&plain, false, budget)?,
         "the allow rule does not answer {plain}, so the question below says nothing"
@@ -660,7 +662,8 @@ const REPLAYS: [(&str, Replay); 9] = [
     ),
 ];
 
-/// The generator is the same on every call, holds to its caps, and finds more than one string.
+/// ADAPT-1. A failure must reproduce on every run to be fixable, and the caps keep run time and
+/// policy calls bounded.
 #[test]
 fn the_generator_is_bounded_and_deterministic() {
     let first = generate();
