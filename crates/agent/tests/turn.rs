@@ -92827,9 +92827,19 @@ fn a_planner_is_told_the_tool_a_delegate_is_inside() {
     let scratch = Scratch::new("job-output-delegate-tool");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
-    // The planner's second request is held until the delegate's run is being asked about, which is
-    // after the delegate's turn has recorded that it is inside `run` and before the call ends. The
-    // program then runs for seconds, so the look cannot come after it.
+    // The delegate's program waits for a file the test creates once the planner's look has been
+    // answered, so the delegate is inside `run` for the whole look whatever the machine's load. The
+    // planner's second request is held until the delegate's run is being asked about, which is
+    // after the delegate's turn has recorded that it is inside `run` and before the call ends.
+    let release = scratch.path.join("release");
+    let waiting_program = serde_json::json!({
+        "command": format!(
+            "sh -c 'while [ ! -f {} ]; do sleep 0.05; done'",
+            release.display()
+        ),
+        "deadline_seconds": 60,
+    })
+    .to_string();
     let opened = Gate::default();
     let (endpoint, received) = serve_by_marker_gated(
         vec![
@@ -92850,15 +92860,35 @@ fn a_planner_is_told_the_tool_a_delegate_is_inside() {
             ),
             (
                 "DELEGATE-RUNS",
-                vec![
-                    tool_request("run", r#"{"command":"sleep 3"}"#),
-                    reply_with("ran"),
-                ],
+                vec![tool_request("run", &waiting_program), reply_with("ran")],
             ),
         ],
         "PLANNER-LOOKS",
         &opened,
     );
+    // Creates the file once a request carries the answer to the look, or after a deadline so a
+    // look that never comes fails the assertion below and does not hang the program. Hands back what
+    // it took from the mock server so the requests can be read after the turn.
+    let releasing = release.clone();
+    let watcher = thread::spawn(move || {
+        let mut seen = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+        while std::time::Instant::now() < deadline {
+            match received.recv_timeout(std::time::Duration::from_millis(50)) {
+                Ok(body) => {
+                    let answered = body.contains("is a delegate that is still working");
+                    seen.push(body);
+                    if answered {
+                        break;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        let _ = std::fs::write(&releasing, "");
+        (seen, received)
+    });
     let config = config_for(&endpoint);
     let egress = bravebot_net::Egress::new();
     let mut sink = RecordingSink::new();
@@ -92879,7 +92909,8 @@ fn a_planner_is_told_the_tool_a_delegate_is_inside() {
     )
     .expect("turn runs");
 
-    let asked = every_request(&received);
+    let (mut asked, received) = watcher.join().expect("the watcher ends");
+    asked.extend(every_request(&received));
     let planner = asked
         .iter()
         .rfind(|body| body.contains("PLANNER-STARTS"))
