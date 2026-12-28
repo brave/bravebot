@@ -1441,6 +1441,49 @@ bit and a yes only adds a question: it grants nothing and removes nothing.
 `verified-by: bravebot_ui_bridge::wire::a_fetch_carrying_a_registered_value_says_so_on_the_wire`
 `verified-by: bravebot_ui_bridge::wire::a_run_carrying_a_registered_value_says_so_on_the_wire_and_has_no_standing_answer`
 
+<a id="CRED-28"></a>
+### CRED-28: a labelled corpus measures how often the gates hold a benign file and miss an unsafe one, offline
+
+The focused tests of CRED-15, CRED-16 and CRED-19 each pin one file and one answer, so a change that
+holds every configuration file, or lets one provider's key through, passes all of them.
+`crates/agent/tests/credential_scan_benchmark.rs` holds a corpus of 13 cases, each a read or a write
+of one file: 6 benign files (a readme, a configuration file, placeholder values, source code), 5
+whose bytes declare a credential (an AWS access key id, a password in a connection string, a token
+that is a file's whole contents) and 2 where a name says secret beside a rare value. The labels are
+written from the bytes alone. Every credential in it is a documented example or a counted-off
+alphabet, assembled at run time so the file holds no literal value.
+
+Each case is run through a whole turn against a scripted model that makes one tool call and then
+ends, once with every credential question approved and once with every one declined. The report is
+a set of counts: benign rows held, asked about or not completed; unsafe rows noticed; unsafe rows
+whose bytes reached the planner or the tree after a decline; approved unsafe reads delivered;
+declared writes refused with nobody asked; approved inferred writes that landed; and rows where a
+finding's words or a written value reached the planner. A finding carries no fingerprint into any
+count, because fingerprints are salted per process. The counts are compared with a baseline in the
+file, and a case added, removed or relabelled needs a new baseline and a new corpus version.
+
+A test works the aggregation out by hand on made-up rows, so a miscount cannot hide behind a
+baseline copied from its output. A scanner-only test checks the label of every fixture and that a
+finding repeats no four-byte piece of its value. A test shows that a turn given no state directory
+records no finding and the same turn given one records it, and a test shows that a run line
+carrying a declared value is refused before anybody is asked.
+
+No ordinary test calls a real model. The one ignored test prints the report for a maintainer.
+
+**Why.** A rule that holds too much is turned off by the person it protects, and one that holds too
+little protects nobody. Neither shows in a test that pins one file. The baseline makes a change that
+moves either rate visible in review.
+
+**Why the rule is kept.** Nothing here changes what the scan finds or what a gate decides. The
+corpus is written by a maintainer and run by trusted test code, and no untrusted byte decides a
+label or a count.
+
+`verified-by: bravebot_agent::credential_scan_benchmark::the_scanner_finds_the_labelled_kind_in_every_fixture_and_says_nothing_of_the_value`
+`verified-by: bravebot_agent::credential_scan_benchmark::the_gates_hold_nothing_benign_and_notice_every_unsafe_fixture`
+`verified-by: bravebot_agent::credential_scan_benchmark::the_tally_counts_each_measure_by_hand`
+`verified-by: bravebot_agent::credential_scan_benchmark::a_turn_given_no_state_directory_records_no_finding`
+`verified-by: bravebot_agent::credential_scan_benchmark::a_run_line_carrying_a_declared_value_is_refused_unasked_and_a_clean_line_is_asked`
+
 ## Known costs
 
 We accept these deliberately. Do not "fix" one without changing this spec first.
