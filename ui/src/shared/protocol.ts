@@ -861,6 +861,8 @@ export interface ForkedSession extends SessionSettled {
   directory: string
   branch: string | null
   said: Said[]
+  /** The parent's voice lines, which the child's record keeps (SESSION-44). Absent from an older bridge. */
+  voice?: VoiceLine[]
   prefill: string
   context: string
   turns: number

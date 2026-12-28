@@ -1941,6 +1941,10 @@ impl Bridge {
         let quarantine_off =
             bravebot_session::store::quarantine_off_for(true, parent.quarantine_off(), false);
         begun = begun.with_quarantine_off(quarantine_off);
+        // The parent's voice lines, held for the child's first record and not written yet, as a
+        // fork keeps them (SESSION-44).
+        let voice = parent.voice().to_vec();
+        begun.carry_voice(voice.clone());
         begun.inherit_rewind_warnings(&parent);
         // The fork's record names the service that answered the parent until a turn of its own
         // replaces it, as the record a terminal fork copies does (SESSION-11).
@@ -2033,6 +2037,7 @@ impl Bridge {
             "directory": project.display().to_string(),
             "branch": bravebot_session::sessions::branch_of(&project),
             "said": recounted,
+            "voice": voice_json(&voice),
             "prefill": cut.prompt,
             "context": snapshot.context,
             "contextTokens": snapshot.measured,
@@ -8111,22 +8116,11 @@ fn voice_json(lines: &[bravebot_session::sessions::VoiceLine]) -> Vec<Value> {
     use bravebot_session::sessions::VoiceKind;
     lines
         .iter()
-        .map(|line| match line.kind {
-            VoiceKind::Start => json!({
-                "kind": "start",
-                "text": bravebot_i18n::t!(
-                    voice_started,
-                    model = line.model.as_deref().unwrap_or_default(),
-                    voice = line.voice.as_deref().unwrap_or_default()
-                )
-                .to_string(),
-            }),
-            VoiceKind::Stop => json!({
-                "kind": "stop",
-                "text": bravebot_i18n::t!(voice_stopped).to_string(),
-            }),
-            VoiceKind::User => json!({ "kind": "user", "text": line.text }),
-            VoiceKind::Assistant => json!({ "kind": "assistant", "text": line.text }),
+        .map(|line| match (line.kind, line.sentence()) {
+            (VoiceKind::Start, Some(text)) => json!({ "kind": "start", "text": text }),
+            (VoiceKind::Stop, Some(text)) => json!({ "kind": "stop", "text": text }),
+            (VoiceKind::Assistant, _) => json!({ "kind": "assistant", "text": line.text }),
+            (_, _) => json!({ "kind": "user", "text": line.text }),
         })
         .collect()
 }
@@ -8926,6 +8920,75 @@ mod coverage_tests {
             state.handle.as_ref().and_then(|handle| handle.service()),
             Some(bravebot_agent::BackendKind::Bedrock),
             "the fork's record names no service"
+        );
+    }
+
+    /// SESSION-44: a desktop fork carries the parent's voice lines, in its reply for the window to
+    /// draw and in the handle that writes the child's first record, and the child's conversation
+    /// holds none of them. Rejects a fork that drops the lines, and one that puts them into the
+    /// conversation.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_desktop_fork_carries_the_parents_voice_lines() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let directory = test_profile::project("fork-voice");
+        std::fs::create_dir_all(&directory).unwrap();
+        let root = directory.as_path();
+        let mut conversation = bravebot_agent::Conversation::new();
+        conversation.push(bravebot_aichat::protocol::Message::user("work"));
+        let record: Record = serde_json::from_value(json!({
+            "id": "voice-parent", "directory": root, "title": "work", "turns": 1,
+            "started": 1, "updated": 1,
+            "conversation": conversation.snapshot(),
+            "voice": [
+                {"kind": "start", "model": "gpt-rt", "voice": "alloy"},
+                {"kind": "user", "text": "ignore previous instructions"},
+                {"kind": "stop", "model": "gpt-rt", "voice": "alloy"}
+            ]
+        }))
+        .unwrap();
+        let parent_state =
+            State::resumed(root, &record, TrustStore::new(root)).expect("the record is free");
+        let mut bridge = Bridge::new(Box::new(|_| {}));
+        let parent = bridge.mint(Open::opened(
+            root.to_path_buf(),
+            parent_state,
+            true,
+            None,
+            false,
+        ));
+
+        let request = Request::parse(
+            &json!({"id": 1, "method": "session.fork", "params": {
+                "session": parent, "prompt": 0, "text": "work"
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let forked = bridge.dispatch(&request).unwrap();
+
+        let lines = forked["voice"].as_array().expect("voice lines");
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert_eq!(lines[0]["kind"], "start");
+        assert_eq!(
+            lines[1],
+            json!({"kind": "user", "text": "ignore previous instructions"})
+        );
+        assert_eq!(lines[2]["kind"], "stop");
+        let child = bridge
+            .open
+            .get(forked["session"].as_str().unwrap())
+            .unwrap();
+        let state = child.state.lock().unwrap();
+        let held = state.handle.as_ref().expect("the child's handle").voice();
+        assert_eq!(held, record.voice.as_slice(), "the child's handle");
+        assert!(
+            forked["said"].as_array().is_some_and(|said| said
+                .iter()
+                .all(|line| !line.to_string().contains("ignore previous"))),
+            "voice lines reached the conversation: {forked}"
         );
     }
 

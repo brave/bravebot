@@ -2929,13 +2929,12 @@ impl Session {
         // marked as voice's, and nothing here adds a message to the conversation.
         for line in &recalled.voice {
             use bravebot_session::sessions::VoiceKind;
+            if let Some(sentence) = line.sentence() {
+                self.transcript.push(Entry::system(sentence));
+                continue;
+            }
             match line.kind {
-                VoiceKind::Start => self.transcript.push(Entry::system(t!(
-                    voice_started,
-                    model = line.model.as_deref().unwrap_or_default(),
-                    voice = line.voice.as_deref().unwrap_or_default()
-                ))),
-                VoiceKind::Stop => self.transcript.push(Entry::system(t!(voice_stopped))),
+                VoiceKind::Start | VoiceKind::Stop => {}
                 VoiceKind::User => self.transcript.push(Entry::user(&line.text).from_voice()),
                 VoiceKind::Assistant => self
                     .transcript

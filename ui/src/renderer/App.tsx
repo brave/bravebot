@@ -1133,7 +1133,7 @@ export function App(): React.JSX.Element {
             branch: forked.branch,
             directory: forked.directory,
           },
-          entries: t.fromSaid(forked.said),
+          entries: [...t.fromVoice(forked.voice), ...t.fromSaid(forked.said)],
           todos: Object.values(forked.todos).flat(),
           contextTokens: forked.contextTokens,
           askingTrust: forked.trust.known ? null : forked.shownDirectory,

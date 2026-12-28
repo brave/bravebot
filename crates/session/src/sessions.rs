@@ -152,6 +152,24 @@ impl VoiceLine {
         }
     }
 
+    /// The program's own sentence for a start or stop line, and `None` for a spoken line, whose
+    /// words are the provider's and are drawn as they are. The terminal and the desktop both use
+    /// this wording ([SESSION-44](sessions.md#SESSION-44)).
+    pub fn sentence(&self) -> Option<String> {
+        match self.kind {
+            VoiceKind::Start => Some(
+                t!(
+                    voice_started,
+                    model = self.model.as_deref().unwrap_or_default(),
+                    voice = self.voice.as_deref().unwrap_or_default()
+                )
+                .to_string(),
+            ),
+            VoiceKind::Stop => Some(t!(voice_stopped).to_string()),
+            VoiceKind::User | VoiceKind::Assistant => None,
+        }
+    }
+
     /// A start or stop line.
     pub fn boundary(
         kind: VoiceKind,
@@ -3630,6 +3648,13 @@ impl Handle {
         }
         let voice = self.voice.clone();
         self.rewrite(|record| record.voice = voice);
+    }
+
+    /// Hold voice lines on a session that has no record yet, as a fork does for its parent's
+    /// ([SESSION-44](sessions.md#SESSION-44)). Nothing is written: the first record the session
+    /// saves carries them.
+    pub fn carry_voice(&mut self, lines: Vec<VoiceLine>) {
+        self.voice = lines;
     }
 
     /// The voice lines held for this session, oldest first.
@@ -12483,6 +12508,41 @@ mod tests {
         let record: Record = serde_json::from_value(written).expect("an older record reads");
 
         assert!(record.notes.is_empty());
+    }
+
+    /// SESSION-44: a start and a stop have one wording for every client, built from the stored line,
+    /// and a spoken line has none because its words are the provider's. `carry_voice` holds lines
+    /// without writing a record. Rejects a client that words a boundary itself and a carry that
+    /// writes.
+    #[test]
+    fn a_voice_line_words_its_start_and_stop_once_for_every_client() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let start = VoiceLine::boundary(VoiceKind::Start, "gpt-rt", "alloy", None, None);
+        let stop = VoiceLine::boundary(VoiceKind::Stop, "gpt-rt", "alloy", None, Some("stopped"));
+        assert_eq!(
+            start.sentence(),
+            Some(t!(voice_started, model = "gpt-rt", voice = "alloy").to_string())
+        );
+        assert_eq!(stop.sentence(), Some(t!(voice_stopped).to_string()));
+        assert_eq!(
+            VoiceLine::said(VoiceKind::User, "hi", None).sentence(),
+            None
+        );
+        assert_eq!(
+            VoiceLine::said(VoiceKind::Assistant, "hello", None).sentence(),
+            None
+        );
+
+        let root = an_empty_project("bravebot-session-voice-carry");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.carry_voice(vec![start.clone(), stop.clone()]);
+        assert_eq!(handle.voice(), [start, stop].as_slice());
+        assert!(
+            load(&root, handle.id()).is_none(),
+            "carrying wrote a record"
+        );
     }
 
     /// SESSION-44: voice lines are written at once, in a field of their own, and a resume restores

@@ -2716,3 +2716,7 @@ The content-free audit ([TRACE-1](trace.md#TRACE-1)) is not used for this text: 
 `verified-by: bravebot_tui::app::tests::sessions_records::branching_with_a_call_running_ends_the_call_in_the_original_and_leaves_the_copy_with_none`
 `verified-by: bravebot_tui::app::tests::sessions_records::a_refused_branch_with_a_call_running_leaves_the_call_running`
 `verified-by: bravebot_tui::app::voice::stopping_voice_writes_the_reply_still_arriving_and_then_one_stop_line`
+`verified-by: bravebot_session::sessions::a_voice_line_words_its_start_and_stop_once_for_every_client`
+`verified-by: bravebot_ui_bridge::bridge::a_desktop_open_returns_the_stored_voice_lines_apart_from_the_conversation`
+`verified-by: bravebot_ui_bridge::bridge::a_desktop_fork_carries_the_parents_voice_lines`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/voice.test.mjs holds fromVoice to one voice-line entry per line in order, an unknown kind to a spoken line of the person, a reply with no voice field to nothing, and the open and fork paths of App.tsx to placing the voice entries ahead of the typed turns; make check-ui runs it)`
