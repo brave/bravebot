@@ -1755,6 +1755,7 @@ what it leaves out is permission: nothing is added to what the planner may do.
 `verified-by: bravebot_cli::running::a_run_without_the_safe_flag_says_nothing_of_safe_mode`
 `verified-by: bravebot_cli::running::a_safe_session_sends_no_agents_file_from_its_checkout_a_plain_one_sends`
 `verified-by: bravebot_cli::main::the_safe_flag_is_taken_out_wherever_it_appears`
+`verified-by: bravebot_agent::safe::a_safe_session_carries_no_stale_sentence_from_the_projects_agents_file`
 
 <a id="CLI-23"></a>
 ### CLI-23: `auth status` says whether a sign-in is usable, and its exit status says it too
