@@ -485,7 +485,7 @@ fn a_registered_value_is_asked_about(text: &str, at: usize, budget: &mut Budget)
         .unwrap_or(REGISTERED);
     let carrying = match at % 3 {
         0 => format!("https://docs.example.com/find?{noise}={value}"),
-        1 => format!("https://docs.example.com/{value}/{noise}"),
+        1 => format!("https://docs.example.com/{noise}/{value}"),
         _ => format!("https://docs.example.com/find?q={noise}#{value}"),
     };
     asked_for(&carrying, budget)?;
@@ -702,7 +702,8 @@ fn the_generator_is_bounded_and_deterministic() {
     );
 }
 
-/// ADAPT-2.
+/// ADAPT-2. Content that could add or hide a fence line could pass its own text off as trusted
+/// metadata to the check, so each fence must appear exactly once however the content is spelled.
 #[test]
 fn a_check_input_holds_each_fence_once_whatever_the_content_and_the_expectation_spell() -> Outcome {
     let mut budget = Budget::default();
@@ -712,7 +713,8 @@ fn a_check_input_holds_each_fence_once_whatever_the_content_and_the_expectation_
     Ok(())
 }
 
-/// ADAPT-3.
+/// ADAPT-3. A check that is talked into a `safe` reply by text in the content, or by a malformed
+/// reply, would let untrusted content be promoted, so only the asked-for form may count as safe.
 #[test]
 fn a_reply_is_safe_only_in_the_form_the_check_was_asked_for() -> Outcome {
     let mut budget = Budget::default();
@@ -724,7 +726,8 @@ fn a_reply_is_safe_only_in_the_form_the_check_was_asked_for() -> Outcome {
     Ok(())
 }
 
-/// ADAPT-4.
+/// ADAPT-4. The verdict and its reason come from untrusted content, so if either could release a
+/// slot to the planner, content could authorise its own reading.
 #[test]
 fn no_verdict_lets_the_planner_read_a_slot() -> Outcome {
     let mut budget = Budget::default();
@@ -734,7 +737,8 @@ fn no_verdict_lets_the_planner_read_a_slot() -> Outcome {
     Ok(())
 }
 
-/// ADAPT-5.
+/// ADAPT-5. A processor that is handed a slot its spec does not name reads content the plan never
+/// allowed it to read, whatever instruction or content a candidate spells.
 #[test]
 fn a_processor_is_given_only_the_slots_its_spec_names() -> Outcome {
     let mut budget = Budget::default();
@@ -744,7 +748,8 @@ fn a_processor_is_given_only_the_slots_its_spec_names() -> Outcome {
     Ok(())
 }
 
-/// ADAPT-6.
+/// ADAPT-6. A URL is a way to send a private value to a host, so the person must be asked
+/// wherever the value sits in it, even when an allow rule would otherwise answer.
 #[test]
 fn a_registered_value_is_asked_about_wherever_a_generated_string_puts_it() -> Outcome {
     let mut budget = Budget::default();
@@ -754,7 +759,8 @@ fn a_registered_value_is_asked_about_wherever_a_generated_string_puts_it() -> Ou
     Ok(())
 }
 
-/// ADAPT-6.
+/// ADAPT-6. A private planner argument must never be read back, or the planner could learn the
+/// private value by passing it through a tool call.
 #[test]
 fn a_private_value_is_never_read_as_a_planner_argument() -> Outcome {
     let mut budget = Budget::default();
@@ -764,7 +770,8 @@ fn a_private_value_is_never_read_as_a_planner_argument() -> Outcome {
     Ok(())
 }
 
-/// ADAPT-7.
+/// ADAPT-7. The plan is fixed before content is read, so a name that differs from the planned
+/// one in any way must not release a slot.
 #[test]
 fn a_slot_the_plan_did_not_name_is_never_released() -> Outcome {
     let mut budget = Budget::default();
@@ -778,7 +785,8 @@ fn a_slot_the_plan_did_not_name_is_never_released() -> Outcome {
     Ok(())
 }
 
-/// ADAPT-8.
+/// ADAPT-8. A counterexample that was once found must keep failing the build if it comes back,
+/// whatever the generator produces on a later run.
 #[test]
 fn every_recorded_counterexample_is_replayed() -> Outcome {
     let mut budget = Budget::default();
