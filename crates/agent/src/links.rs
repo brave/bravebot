@@ -308,6 +308,48 @@ const PR_FIX_NUMBERED: [&str; 8] = [
 /// The repository `pr-fix.py` works in, which it does not take as an argument.
 const PR_FIX_REPOSITORY: (&str, &str) = ("brave", "bravebot");
 
+/// The flags of `pr-fix.py` that take no value.
+const PR_FIX_SWITCHES: [&str; 3] = ["--wait", "--use-existing", "--use-locked"];
+
+/// The flags of `pr-fix.py` that take the word after them as a value, which is never a pull request.
+const PR_FIX_VALUED: [&str; 7] = [
+    "--branch",
+    "--title",
+    "--body-file",
+    "--thread",
+    "--job",
+    "--target",
+    "--wait-seconds",
+];
+
+/// The pull requests a `pr-fix.py` step works on, from the words after the step.
+///
+/// The script takes its flags before, between and after the numbers, so a flag it knows is skipped
+/// together with the value it takes, and every number met is one pull request. A word that is
+/// neither a number nor a flag the script takes ends the list, so a flag this reader does not know
+/// names nothing after it.
+fn pr_fix_numbers(words: &[&str]) -> Vec<u64> {
+    let mut numbers = Vec::new();
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        if let Some(number) = number_of(word) {
+            numbers.push(number);
+        } else if PR_FIX_VALUED.contains(word) {
+            rest.next();
+        } else if PR_FIX_SWITCHES.contains(word)
+            || PR_FIX_VALUED.iter().any(|flag| {
+                word.strip_prefix(flag)
+                    .is_some_and(|rest| rest.starts_with('='))
+            })
+        {
+            continue;
+        } else {
+            break;
+        }
+    }
+    numbers
+}
+
 /// The words that make the item that follows them an issue the text closes.
 const CLOSING: [&str; 9] = [
     "close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved",
@@ -403,10 +445,16 @@ pub fn references_in_command(
                 && words
                     .get(at + 1)
                     .is_some_and(|step| PR_FIX_NUMBERED.contains(step))
-                && let Some(number) = number_after(&words[at + 2..])
             {
                 let (owner, repo) = PR_FIX_REPOSITORY;
-                segment_found.extend(Reference::new(owner, repo, number, LinkKind::PullRequest));
+                for number in pr_fix_numbers(&words[at + 2..]) {
+                    segment_found.extend(Reference::new(
+                        owner,
+                        repo,
+                        number,
+                        LinkKind::PullRequest,
+                    ));
+                }
             }
             if word.rsplit('/').next() != Some("gh") {
                 continue;
@@ -1082,10 +1130,48 @@ mod tests {
         for line in [
             "python3 agents/skills/pr-fix/pr-fix.py open 3628 --branch fix-x --title t",
             "python3 agents/skills/pr-fix/pr-fix.py issue 3628",
-            "python3 agents/skills/pr-fix/pr-fix.py ci --wait 4376",
+            // A flag the script does not take is not skipped, so what follows it is not read.
+            "python3 agents/skills/pr-fix/pr-fix.py ci --unknown 4376",
+            "python3 agents/skills/pr-fix/pr-fix.py ci --interval 30",
         ] {
             assert!(command(line, None).is_empty(), "{line}");
         }
+    }
+
+    /// PANEL-16. The script takes its flags before and between the pull requests it works on, so a
+    /// flag in front of a number does not hide it, and a value a flag takes is not one.
+    ///
+    /// The regressions it rejects: a reader that stops at the first flag, one that reads the value
+    /// of `--job` or `--wait-seconds` as a pull request, and one that names only the first of
+    /// several pull requests.
+    #[test]
+    fn a_pr_fix_step_names_each_pull_request_whatever_flags_surround_them() {
+        let pr = |number: u64| format!("brave/bravebot#{number} PullRequest named=true");
+        for (line, numbers) in [
+            ("pr-fix.py ci --wait 4376", vec![4376]),
+            ("pr-fix.py ci --wait --wait-seconds 600 4376", vec![4376]),
+            ("pr-fix.py ci --wait-seconds=600 4376 --wait", vec![4376]),
+            ("pr-fix.py start --use-existing 4376", vec![4376]),
+            ("pr-fix.py start --use-locked 4376", vec![4376]),
+            (
+                "pr-fix.py reply --thread 77 --body-file b.md 4376",
+                vec![4376],
+            ),
+            ("pr-fix.py ci 4376 4377 4378", vec![4376, 4377, 4378]),
+            ("pr-fix.py ci --wait 4376 4377", vec![4376, 4377]),
+            ("pr-fix.py ci 4376 --wait 4377", vec![4376, 4377]),
+            ("pr-fix.py check 4376 --target lint 4377", vec![4376, 4377]),
+        ] {
+            let expected: Vec<String> = numbers.into_iter().map(pr).collect();
+            assert_eq!(command(line, None), expected, "{line}");
+        }
+        // A value that a flag takes is not a pull request, and a word that is not a number or a
+        // flag ends the numbers.
+        assert_eq!(
+            command("pr-fix.py ci 4376 --wait-seconds 600", None),
+            [pr(4376)]
+        );
+        assert_eq!(command("pr-fix.py ci 4376 then 4377", None), [pr(4376)]);
     }
 
     /// PANEL-18. The regression it rejects: a reader that takes any `create` word, that misses the

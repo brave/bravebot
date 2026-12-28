@@ -591,17 +591,9 @@ fn a_pull_request_opened_by_pr_fix_is_told_how_the_number_is_learned() {
     );
 }
 
-/// PANEL-18. A delegate's own run is not followed by the sentence, even where its task says links
-/// are kept: the link belongs to the session the person is watching, and a delegate's result goes
-/// to the planner that started it.
-///
-/// The regression it rejects: a turn that records the creation for a delegate because the task says
-/// links are kept, which is what dropping the delegate test from `keeping_links` in the round's
-/// tools does. The run is checked to have exited 0 in the same request, so a delegate that never
-/// ran does not pass for one that was told nothing.
-#[test]
+/// The task a delegate the planner started runs, as its turn builds it.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn a_delegates_creation_is_not_told_how_the_number_is_learned() {
+fn a_delegates_task() -> Task {
     let mut routing = bravebot_core::policy::Routing::new();
     routing.insert_trusted("task", "open the pull request");
     let mut sink = RecordingSink::new();
@@ -624,9 +616,101 @@ fn a_delegates_creation_is_not_told_how_the_number_is_learned() {
             None,
         )
         .expect("a trusted run may delegate");
-    let task = Task::delegated(spec)
+    Task::delegated(spec)
         .keeping_links(true)
-        .with_default_repository("brave", "bravebot");
+        .with_default_repository("brave", "bravebot")
+}
+
+/// PANEL-16. The pull requests a delegate's own `run` command names reach the front end with the
+/// ones its session named, and every one of them is listed, not the first only.
+///
+/// The regressions it rejects: a delegate whose commands collect nothing, which leaves the pull
+/// requests that a delegate works on out of the panel, and a collection that stops at the first
+/// pull request a command names.
+#[test]
+fn the_pull_requests_a_delegates_command_names_are_reported() {
+    let scratch = Scratch::new("references-delegate");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let turned = a_turn(
+        &workspace,
+        &a_delegates_task(),
+        mock_model::trust_of(&workspace, false),
+        vec![
+            naming("python3 agents/skills/pr-fix/pr-fix.py ci --wait 4376 4377"),
+            naming("gh pr view 4378 --repo brave/bravebot"),
+            reply_with("done"),
+        ],
+    );
+    assert!(!turned.failed);
+    assert_eq!(
+        shorthands(&turned.references),
+        [
+            "brave/bravebot#4376",
+            "brave/bravebot#4377",
+            "brave/bravebot#4378"
+        ]
+    );
+}
+
+/// PANEL-16. A delegate the session starts reports the pull requests its own commands name, so the
+/// pull requests it works on are listed with the session's own.
+///
+/// The regression it rejects: a delegate seeded with the front end's choice to keep nothing, which
+/// leaves what a delegate works on out of the panel.
+#[test]
+fn the_pull_requests_a_started_delegates_commands_name_reach_the_session() {
+    let scratch = Scratch::new("references-started-delegate");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = mock_model::serve_by_marker(vec![
+        (
+            "HAVE-A-DELEGATE-FIX-IT",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"FIX-THE-PULL-REQUESTS"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "FIX-THE-PULL-REQUESTS",
+            vec![
+                naming("python3 agents/skills/pr-fix/pr-fix.py ci --wait 4376 4377"),
+                reply_with("fixed"),
+            ],
+        ),
+    ]);
+    let mut reporter = RecordingReporter::default();
+    let outcome = turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("HAVE-A-DELEGATE-FIX-IT").keeping_links(true),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        mock_model::trust_of(&workspace, false),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    assert!(outcome.is_ok());
+    assert_eq!(
+        shorthands(&reporter.references),
+        ["brave/bravebot#4376", "brave/bravebot#4377"]
+    );
+}
+
+/// PANEL-18. A delegate's own run is not followed by the sentence, even where its task says links
+/// are kept: the link belongs to the session the person is watching, and a delegate's result goes
+/// to the planner that started it.
+///
+/// The regression it rejects: a turn that records the creation for a delegate because the task says
+/// links are kept, which is what dropping the delegate test from the creation inference in the
+/// run tool does. The run is checked to have exited 0 in the same request, so a delegate that never
+/// ran does not pass for one that was told nothing.
+#[test]
+fn a_delegates_creation_is_not_told_how_the_number_is_learned() {
+    let task = a_delegates_task();
 
     let body = request_after_running(
         "creation-delegate",
