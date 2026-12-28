@@ -38,6 +38,7 @@ import type {
   SettingsRules,
   Shown,
   TurnAddress,
+  VoiceLine,
   VouchRequest,
   VetRequest,
 } from '../shared/protocol'
@@ -266,6 +267,13 @@ export type Entry = (
   | { kind: 'session-message'; id: string; direction: 'from' | 'to'; heading: string; kept: string | null; session: string; name: string; label: string; text: string | null }
   /** A replayed tool line from a stored session: no outcome, because none was kept. */
   | { kind: 'replayed-tool'; id: string; text: string; why: string }
+  /**
+   * A line of a voice call kept on the record (SESSION-44): the call's start or stop, or what the
+   * person or the voice model said. Drawn apart from the typed prompts and replies and never part
+   * of the conversation, so it has no ordinal and cannot be forked from. A start or a stop is the
+   * bridge's own sentence; a spoken line is the provider's words, drawn as plain text.
+   */
+  | { kind: 'voice-line'; id: string; role: 'start' | 'stop' | 'user' | 'assistant'; text: string }
 ) & { interrupted?: boolean; turn?: number }
 
 let counter = 0
@@ -274,6 +282,22 @@ const nextId = (): string => `e${++counter}`
 /** The definition an address names, where it is the one the conversation stands under. */
 function standingIn(address: TurnAddress | null | undefined): string | undefined {
   return address?.standing === true && typeof address.definition === 'string' ? address.definition : undefined
+}
+
+/**
+ * The lines of the voice calls a session's record kept, as entries (SESSION-44).
+ *
+ * Placed before the typed turns, as the terminal places them, since the record keeps them apart
+ * from the conversation and does not say where among its turns a call fell. A role this window
+ * does not know is drawn as a plain spoken line and never as one of the interface's own rows.
+ */
+export function fromVoice(lines: VoiceLine[] | undefined): Entry[] {
+  return (lines ?? []).map((line) => ({
+    kind: 'voice-line',
+    id: nextId(),
+    role: line.kind === 'start' || line.kind === 'stop' || line.kind === 'assistant' ? line.kind : 'user',
+    text: line.text,
+  }))
 }
 
 /**
@@ -924,6 +948,7 @@ export function plainText(entry: Entry): string | null {
     case 'loop-tick':
     case 'error':
     case 'replayed-tool':
+    case 'voice-line':
     case 'plan-task':
     case 'plan-reply':
     case 'open-loops':

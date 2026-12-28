@@ -1258,13 +1258,16 @@ fn samples_played_for(modality: bravebot_voice::config::OutputModality) -> usize
         },
     );
     let events = wait_for_event(&handle, |e| {
-        matches!(e, VoiceEvent::AssistantSaid(_) | VoiceEvent::Stopped)
+        matches!(e, VoiceEvent::AssistantSaid { .. } | VoiceEvent::Stopped)
     });
     handle.stop_and_join();
     drop(release);
     server.join().unwrap();
     assert!(
-        events.contains(&VoiceEvent::AssistantSaid("hello".to_string())),
+        events.contains(&VoiceEvent::AssistantSaid {
+            text: "hello".to_string(),
+            item_id: String::new(),
+        }),
         "the reply was not recorded: {events:?}"
     );
     played.lock().unwrap().len()

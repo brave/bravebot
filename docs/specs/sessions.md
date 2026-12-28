@@ -1759,7 +1759,9 @@ transcript, spend history and audit trail of the session. The start time is rese
 marked, or is the name where one is given. It moves the running session onto the copy, so the next
 turn is written to the copy, and it says in the transcript where the original is: its id, the
 directory it is in, and `bravebot --resume` as [SESSION-8](#SESSION-8) prints it. The original's
-record and audit trail are left byte for byte as the last turn wrote them. The copy is written
+record and audit trail are left byte for byte as the last turn wrote them, except that a voice call
+running is stopped first and its remaining lines and stop line are written to the original
+([SESSION-44](#SESSION-44)), so the copy begins with no call. The copy is written
 again from what the session holds, so it is not older than the session it was made from.
 
 A loop, a goal and the live watches are not written down ([LOOP-11](loop.md#LOOP-11),
@@ -1791,6 +1793,7 @@ into a conversation it was not started in.
 `verified-by: bravebot_session::sessions::branching_before_anything_is_written_refuses_and_stays_put`
 `verified-by: bravebot_session::sessions::branching_where_records_cannot_be_written_refuses_and_writes_no_copy`
 `verified-by: bravebot_session::sessions::branching_a_manifest_run_is_refused`
+`verified-by: bravebot_tui::app::tests::sessions_records::branching_with_a_call_running_and_no_turn_is_refused_and_leaves_the_call_running`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::branching_a_session_moves_onto_the_copy_and_leaves_the_original`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::branching_a_session_with_no_turn_says_so_and_stays_put`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::the_branch_command_waits_for_the_turn_in_flight`
@@ -2705,6 +2708,8 @@ The content-free audit ([TRACE-1](trace.md#TRACE-1)) is not used for this text: 
 `verified-by: bravebot_tui::app::voice::stopping_voice_queues_a_stop_line_with_the_provider_session_id`
 `verified-by: bravebot_tui::app::tests::commands_other::resuming_with_a_call_running_writes_the_call_to_the_record_left`
 `verified-by: bravebot_tui::app::tests::commands_other::leaving_for_another_layout_with_a_call_running_writes_the_call_to_the_record_left`
+`verified-by: bravebot_tui::app::tests::commands_other::a_refused_resume_or_background_with_a_call_running_leaves_the_call_running`
+`verified-by: bravebot_tui::sessions_screen_tests::a_refused_exit_to_a_directory_that_is_gone_leaves_a_running_call_running`
 `verified-by: bravebot_tui::sessions_screen_tests::forking_the_current_session_with_a_call_running_copies_the_whole_call`
 `verified-by: bravebot_tui::sessions_screen_tests::leaving_for_a_task_of_another_directory_writes_the_running_call_to_this_record`
 `verified-by: bravebot_tui::app::tests::instructions::voice_lines_queued_before_a_turn_are_written_to_the_record_by_the_turn_loop`

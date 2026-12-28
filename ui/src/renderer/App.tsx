@@ -368,7 +368,7 @@ export function App(): React.JSX.Element {
           branch: opened.record.branch,
           directory: opened.record.directory,
         },
-        entries: t.fromSaid(opened.said),
+        entries: [...t.fromVoice(opened.voice), ...t.fromSaid(opened.said)],
         todos: Object.values(opened.todos).flat(),
         notes: opened.notes ?? [],
         // CMD-8, CMD-16: the /btw and /recap answers the record kept, for the Asides panel.

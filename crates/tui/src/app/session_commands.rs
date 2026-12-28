@@ -799,6 +799,13 @@ pub(super) fn branch_session(
         ));
         return false;
     }
+    // No turn has ended, so there is no record to copy (SESSION-31). A call alone writes a record
+    // (SESSION-44), so what is on disk does not say whether a turn ended; the conversation does.
+    // Refused before the call is touched.
+    if conversation.is_empty() {
+        session.note(t!(session_branch_nothing_written));
+        return false;
+    }
     // A branch that cannot write its copy is refused before the call is touched. Not merely when
     // nothing was written yet, since ending a voice-only call is what writes its first record.
     if !stored.can_write_record() {

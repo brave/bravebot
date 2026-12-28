@@ -2319,13 +2319,16 @@ mod tests {
         );
         let (mut said, mut rested) = (false, false);
         let events = drain_until(&handle, |e| {
-            said |= matches!(e, VoiceEvent::AssistantSaid(_));
+            said |= matches!(e, VoiceEvent::AssistantSaid { .. });
             rested |= *e == VoiceEvent::StateChanged(VoiceState::Listening);
             said && rested
         });
         handle.stop_and_join();
         assert!(
-            events.contains(&VoiceEvent::AssistantSaid("hello".to_string())),
+            events.contains(&VoiceEvent::AssistantSaid {
+                text: "hello".to_string(),
+                item_id: String::new(),
+            }),
             "the reply was not recorded: {events:?}"
         );
         assert!(
@@ -2363,10 +2366,13 @@ mod tests {
             "gpt-realtime".to_string(),
             "alloy".to_string(),
         );
-        let events = drain_until(&handle, |e| matches!(e, VoiceEvent::AssistantSaid(_)));
+        let events = drain_until(&handle, |e| matches!(e, VoiceEvent::AssistantSaid { .. }));
         handle.stop_and_join();
         assert!(
-            events.contains(&VoiceEvent::AssistantSaid("hel".to_string())),
+            events.contains(&VoiceEvent::AssistantSaid {
+                text: "hel".to_string(),
+                item_id: String::new(),
+            }),
             "the interrupted reply was not recorded: {events:?}"
         );
         assert!(

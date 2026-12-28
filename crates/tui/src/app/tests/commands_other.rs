@@ -3286,6 +3286,69 @@ fn resuming_with_a_call_running_writes_the_call_to_the_record_left() {
     );
 }
 
+/// SESSION-44: `/resume` of a record that cannot be resumed, and `/bg` of a session a background
+/// process would not carry, are refused with a call running, and the call stays up with no stop
+/// line queued. Rejects a refusal that ends the call before it is decided.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_refused_resume_or_background_with_a_call_running_leaves_the_call_running() {
+    use bravebot_session::sessions::VoiceKind;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let root = crate::test_profile::project("bravebot-app-refusals-keep-a-call");
+    std::fs::create_dir_all(&root).expect("create");
+    // This session has a loop and a goal running, which `/bg` refuses.
+    let (mut workspace, mut session, mut stored, mut conversation, mut answers) =
+        a_session_to_branch(&root);
+    let _listener = crate::app::voice::begin_voice_with_no_sound_device(&mut session);
+    session.set_voice_session_id("sess_n".to_string());
+    session.queue_voice_user("said before a refusal", "item_n");
+    let mut scratch = None;
+    let settings = bravebot_config::Settings::default();
+    let run_settings = RunSettings::from_settings(&settings);
+    let mut servers = crate::state::Servers::default();
+    let mut switch = None;
+
+    let resumed = Held {
+        session: &mut session,
+        conversation: &mut conversation,
+        stored: &mut stored,
+        answers: &mut answers,
+        workspace: &mut workspace,
+        scratch: &mut scratch,
+        settings: &settings,
+        run_settings: &run_settings,
+    }
+    .resume(&mut servers, &mut switch, "no-such-session");
+    assert!(resumed.is_none(), "{resumed:?}");
+    let backgrounded = Held {
+        session: &mut session,
+        conversation: &mut conversation,
+        stored: &mut stored,
+        answers: &mut answers,
+        workspace: &mut workspace,
+        scratch: &mut scratch,
+        settings: &settings,
+        run_settings: &run_settings,
+    }
+    .background();
+    assert!(backgrounded.is_none(), "{backgrounded:?}");
+
+    assert!(switch.is_none());
+    assert!(session.voice_handle().is_some(), "a refusal ended the call");
+    let queued: Vec<_> = session
+        .take_voice_lines()
+        .iter()
+        .map(|line| line.kind)
+        .collect();
+    assert!(
+        !queued.contains(&VoiceKind::Stop),
+        "a stop line was queued: {queued:?}"
+    );
+}
+
 /// SESSION-44: leaving for another layout with a call running ends the call and writes its lines
 /// to the record of the session left. Rejects a layout change that drops the call without writing
 /// its lines.

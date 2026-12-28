@@ -543,6 +543,7 @@ pub(super) fn begin_voice_with_no_sound_device(session: &mut Session) -> std::ne
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
         vad_mode: Default::default(),
+        output_modality: bravebot_voice::config::OutputModality::Audio,
         input_device: None,
         output_device: None,
     };

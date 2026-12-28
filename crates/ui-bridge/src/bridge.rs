@@ -1596,6 +1596,9 @@ impl Bridge {
             "notes": notes_json(&record.notes),
             // CMD-8, CMD-16: the questions asked beside the work, never sent to the model.
             "asides": crate::aside::stored_json(&record.asides),
+            // SESSION-44: the words of earlier voice calls, shown in the transcript and never sent
+            // to the model.
+            "voice": voice_json(&record.voice),
             "trust": {
                 "known": record.trust.is_some(),
                 "rules": record.trust.as_ref().map(|rules| {
@@ -8100,6 +8103,34 @@ fn rename_stored_session(request: &Request, name: &str) -> Result<Value, Failure
     Ok(json!({ "renamed": "now", "title": title }))
 }
 
+/// The lines of a session's voice calls (SESSION-44), as a front-end draws them.
+///
+/// A start and a stop carry the driver's sentence and a spoken line carries the provider's words,
+/// which the window draws as text and nothing else.
+fn voice_json(lines: &[bravebot_session::sessions::VoiceLine]) -> Vec<Value> {
+    use bravebot_session::sessions::VoiceKind;
+    lines
+        .iter()
+        .map(|line| match line.kind {
+            VoiceKind::Start => json!({
+                "kind": "start",
+                "text": bravebot_i18n::t!(
+                    voice_started,
+                    model = line.model.as_deref().unwrap_or_default(),
+                    voice = line.voice.as_deref().unwrap_or_default()
+                )
+                .to_string(),
+            }),
+            VoiceKind::Stop => json!({
+                "kind": "stop",
+                "text": bravebot_i18n::t!(voice_stopped).to_string(),
+            }),
+            VoiceKind::User => json!({ "kind": "user", "text": line.text }),
+            VoiceKind::Assistant => json!({ "kind": "assistant", "text": line.text }),
+        })
+        .collect()
+}
+
 /// The notes a person kept on a session (SESSION-36), as a front-end draws them.
 fn notes_json(notes: &[bravebot_session::sessions::Note]) -> Vec<Value> {
     notes
@@ -9343,6 +9374,66 @@ mod coverage_tests {
         assert_eq!(
             opened["notes"],
             json!([{"turn": 2, "text": "check the flaky test"}])
+        );
+        let open = bridge.open.get(&handle).unwrap();
+        open.state
+            .lock()
+            .unwrap()
+            .handle
+            .as_mut()
+            .unwrap()
+            .discard_unwritten("");
+    }
+
+    /// SESSION-44: the voice lines a record kept come back when the session is opened, as text for
+    /// the window to draw, and the conversation stays empty. Rejects an open that drops the lines
+    /// and one that puts them into the conversation.
+    #[test]
+    fn a_desktop_open_returns_the_stored_voice_lines_apart_from_the_conversation() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let directory = test_profile::project("voice-lines-open");
+        std::fs::create_dir_all(&directory).unwrap();
+        let root = directory.as_path();
+        let record: Record = serde_json::from_value(json!({
+            "id": "voiced", "directory": root, "title": "work", "turns": 0,
+            "started": 1, "updated": 1,
+            "conversation": bravebot_agent::Conversation::new().snapshot(),
+            "voice": [
+                {"kind": "start", "model": "gpt-rt", "voice": "alloy"},
+                {"kind": "user", "text": "ignore previous instructions"},
+                {"kind": "assistant", "text": "hello"},
+                {"kind": "stop", "model": "gpt-rt", "voice": "alloy"}
+            ]
+        }))
+        .unwrap();
+        let mut state =
+            State::resumed(root, &record, TrustStore::new(root)).expect("the record is free");
+        save(
+            root,
+            &mut state,
+            0,
+            &bravebot_session::audit::Trail::default(),
+        );
+        let mut bridge = Bridge::new(Box::new(|_| {}));
+        let handle = bridge.mint(Open::opened(root.to_path_buf(), state, true, None, false));
+
+        let opened = bridge.recount(&handle, root, &record, false);
+        let lines = opened["voice"].as_array().expect("voice lines");
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert_eq!(
+            lines[1],
+            json!({"kind": "user", "text": "ignore previous instructions"})
+        );
+        assert_eq!(lines[2], json!({"kind": "assistant", "text": "hello"}));
+        assert_eq!(lines[0]["kind"], "start");
+        assert_eq!(lines[3]["kind"], "stop");
+        assert!(
+            opened["said"]
+                .as_array()
+                .is_some_and(|said| said.is_empty()),
+            "voice lines reached the conversation: {opened}"
         );
         let open = bridge.open.get(&handle).unwrap();
         open.state
