@@ -17,6 +17,7 @@ governs:
   - crates/tui/src/render/hint.rs
   - crates/tui/src/command_table.rs
   - crates/agent/src/repeat.rs
+  - crates/agent/src/saturation.rs
   - crates/ui-bridge/src/loop_command.rs
   - crates/ui-bridge/src/bridge.rs
   - ui/src/shared/loop.ts
@@ -599,6 +600,41 @@ of them a tick belongs to, and the person asked for neither.
 `verified-by: bravebot_ui_bridge::loop_command_tests::an_after_line_counts_towards_the_cap`
 `verified-by: bravebot_ui_bridge::loop_command_tests::an_after_line_is_taken_during_a_turn_and_needs_a_leading_delay`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/loop-command.test.mjs holds /after to taking the loop exit, waiting only behind a waiting loop line and drawing its answer as its own row, and ui/scripts/loop-status.test.mjs holds the composer row to naming a held /after line only where no loop is live and not counting it as one; make check-ui runs both)`
+
+<a id="LOOP-19"></a>
+### LOOP-19: what each tick did is measured and reported, and nothing in it stops a loop
+
+The driver can keep one record per tick of a loop: the tick's number, the tokens its turn spent, the
+calls in it that changed a file, and how the last program it ran ended (none run, exit status 0, or
+anything else). Each is a counter the driver kept for the turn ([OPEN-1](open-loops.md#OPEN-1))
+and none is read from what a model, a program or a file said, so the record is trusted and public.
+Every record is also put in the event trail as a `loop_evidence` gate event.
+
+The figures can be summed over every tick and over the ticks after a ceiling, the last tick that is
+known to have been able to improve anything. A benchmark states the ceiling and the loop is not
+told it. The report names the number of ticks, the tokens, the accepted edits and the programs'
+endings for each of the two sums, so a loop that kept spending past its ceiling shows the spend and
+no accepted edit.
+
+A written report is one request to a processor ([PROC-1](processors.md#PROC-1)) over those figures,
+with no tool and no memory of the session, and is made only where it was asked for. The text is
+quarantined: it is released for display alone, and nothing in the driver reads it.
+
+The record and the report do not end a loop, delay one, change the interval or choose a line. What
+ends a loop stays what [LOOP-11](#LOOP-11) lists, and a turn's own `schedule_next` verdict
+([SCHED-4](tools/schedule-next.md#SCHED-4)) stays the only way a turn stops a self-paced one. No
+figure here is compared with a threshold to make a decision.
+
+**Why.** A loop's tick and quiet counts say it ran, not whether it gained anything. Stopping a loop
+because the last edits or test results looked unproductive would let what a turn produced decide
+what the driver does next ([LABEL-5](labels.md#LABEL-5)), so this only measures. A policy that stops
+from progress evidence is not built.
+
+`verified-by: bravebot_agent::loop_saturation_benchmark::a_loop_past_its_ceiling_shows_its_spend_and_no_accepted_edit`
+`verified-by: bravebot_agent::loop_saturation_benchmark::recording_the_evidence_ends_no_loop_the_planner_did_not_end`
+`verified-by: bravebot_agent::loop_saturation_benchmark::each_tick_leaves_one_labelled_event_in_the_trail`
+`verified-by: bravebot_agent::loop_saturation_benchmark::the_check_comes_from_the_programs_the_turn_ran`
+`verified-by: bravebot_agent::loop_saturation_benchmark::the_report_is_one_request_with_no_tools_and_quarantined_text`
 
 ## Known costs
 

@@ -62,6 +62,7 @@ guards:
       - crates/agent/src/manifest.rs: 5
       - crates/agent/src/mcp.rs: 6
       - crates/agent/src/processor.rs: 1
+      - crates/agent/src/saturation.rs: 1
       - crates/agent/src/servers.rs: 1
       - crates/agent/src/tools.rs: 30
       - crates/agent/src/tools/image_generate.rs: 1
@@ -96,6 +97,7 @@ guards:
       - crates/agent/src/attached.rs: 1
       - crates/agent/src/commit_message.rs: 3
       - crates/agent/src/connectors.rs: 1
+      - crates/agent/src/saturation.rs: 1
       - crates/agent/src/tools/message.rs: 4
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/wait_for_message.rs: 1
@@ -355,6 +357,7 @@ guards:
       - crates/agent/src/commit_message.rs: 1
       - crates/agent/src/manifest.rs: 1
       - crates/agent/src/processor.rs: 1
+      - crates/agent/src/saturation.rs: 1
       - crates/agent/src/tools.rs: 1
       - crates/agent/src/turn.rs: 1
       - crates/agent/tests/workspace.rs: 1
