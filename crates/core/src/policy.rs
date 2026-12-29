@@ -8897,15 +8897,18 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 ));
             }
             let named = named.clone().declassify(&proof);
-            if self.delegates.get(&named).is_none() {
+            // Compared with the set a planner may start, as the kind below is, so a definition kept
+            // for a person is refused here too and is not listed (ADDRESS-14, DELEGATE-3).
+            let offered = self.delegates.for_a_planner();
+            if offered.get(&named).is_none() {
                 return Err(self.deny(
                     "delegate",
                     Principle::Capability,
                     format!(
                         "entry {} of 'each' names no kind of delegate called '{named}'; the kinds \
-                         are {}",
+                         are {}; {NEXT_TURN}",
                         at + 1,
-                        self.delegates.names().join(", ")
+                        offered.names().join(", ")
                     ),
                 ));
             }
@@ -8929,17 +8932,21 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 ));
             }
             let called = call_kind.clone().declassify(&proof);
-            if self.delegates.get(&called).is_none() {
+            // The same refusal as the one below for the kind asked about, which this one comes
+            // first for whenever an entry inherits the call's kind (DELEGATE-3, ADDRESS-14).
+            let offered = self.delegates.for_a_planner();
+            if offered.get(&called).is_none() {
                 return Err(self.deny(
                     "delegate",
                     Principle::Capability,
-                    match self.delegates.is_empty() {
+                    match offered.is_empty() {
                         true => "this run's definition names no delegate it may start; do the \
                                  work yourself or say in the report what is left"
                             .to_string(),
                         false => format!(
-                            "there is no kind of delegate called '{called}'; the kinds are {}",
-                            self.delegates.names().join(", ")
+                            "there is no kind of delegate called '{called}'; the kinds are {}; \
+                             {NEXT_TURN}",
+                            offered.names().join(", ")
                         ),
                     },
                 ));
@@ -33706,6 +33713,87 @@ five
                 0,
                 "a refused figure took a number"
             );
+        }
+
+        /// AGENT-5, ADDRESS-14, DELEGATE-3. A definition kept for a person, named by a later entry
+        /// or by the call's kind that an entry inherits, is refused before any delegate starts,
+        /// with the refusal the kind asked about gets: the kinds a planner may start, with the
+        /// one kept for a planner and without the one kept for a person, and the line on
+        /// definitions written during the turn. Rejects: a
+        /// pre-check that looks names up in every definition, which lets the first delegate start
+        /// and refuses the second, and one that lists a definition kept for a person or leaves out
+        /// the closing line.
+        #[test]
+        fn a_kind_kept_for_a_person_in_an_entry_or_the_call_is_refused_before_any_starts() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let mut definitions = crate::delegate::Definitions::default();
+            for (name, by_person, by_planner) in
+                [("person-only", true, false), ("planner-only", false, true)]
+            {
+                definitions.insert(
+                    crate::delegate::Definition::from_file(
+                        name,
+                        "d",
+                        Kind::Reader,
+                        None,
+                        "",
+                        format!(".bravebot/agents/{name}.md"),
+                    )
+                    .startable_by(by_person, by_planner),
+                );
+            }
+            policy.install_delegates(definitions);
+            let public = |name: &str| Labelled::new(name.to_string(), Label::untrusted_public());
+
+            let in_an_entry = [Some(public("planner-only")), Some(public("person-only"))];
+            let inherited = [Some(public("planner-only")), None];
+            let person_only = public("person-only");
+            for (kinds, call, wanted) in [
+                (
+                    &in_an_entry,
+                    None,
+                    "entry 2 of 'each' names no kind of delegate called 'person-only'",
+                ),
+                (
+                    &inherited,
+                    Some(&person_only),
+                    "there is no kind of delegate called 'person-only'",
+                ),
+            ] {
+                let said = policy
+                    .before_delegate_or_wait(
+                        &argument("planner-only"),
+                        &argument("fix it"),
+                        None,
+                        DelegateChoices {
+                            kind_of_the_call: call,
+                            kinds_of_the_entries: kinds,
+                            ..choosing(None, None)
+                        },
+                        None,
+                        None,
+                    )
+                    .err()
+                    .map(|refusal| format!("{}", refusal.denial))
+                    .unwrap_or_default();
+                assert!(said.contains(wanted), "{said}");
+                assert!(said.contains(super::super::NEXT_TURN), "{said}");
+                let listed: Vec<&str> = said
+                    .split("the kinds are ")
+                    .nth(1)
+                    .and_then(|rest| rest.split(';').next())
+                    .unwrap_or_default()
+                    .split(", ")
+                    .collect();
+                assert!(listed.contains(&"planner-only"), "{said}");
+                assert!(!listed.contains(&"person-only"), "{said}");
+                assert_eq!(
+                    policy.delegates_started().count(),
+                    0,
+                    "a refused kind took a number"
+                );
+            }
         }
 
         /// AGENT-5. An entry of `each` whose kind is private is refused at the gate, even when it

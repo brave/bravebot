@@ -85,6 +85,8 @@ quarantine, but the delegate is handed the same reference ([RUN-14](run.md#RUN-1
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_planner_is_told_a_delegate_cannot_read_output_it_may_not_read_either`
 `verified-by: bravebot_agent::turn::a_delegate_is_not_told_to_use_a_tool_it_is_not_offered`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_unknown_kind_is_refused_naming_it_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_plain_call_naming_an_unknown_kind_is_told_a_new_definition_is_offered_next_turn`
+`verified-by: bravebot_core::policy::a_kind_kept_for_a_person_in_an_entry_or_the_call_is_refused_before_any_starts`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_kind_enum_follows_the_offered_kinds`
 
 <a id="AGENT-2"></a>
@@ -229,6 +231,7 @@ field turning one sentence into an unbounded number of runs at once is worth a b
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_result_lists_three_kinds_with_commas`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_reader_entry_refused_for_isolation_starts_no_delegate`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_checkout_that_cannot_be_made_for_a_later_entry_starts_no_delegate`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_checkout_made_for_an_entry_whose_delegate_did_not_start_is_removed`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_temperature_is_refused`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_of_another_type_is_refused_naming_it_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_a_task_that_is_not_text_is_refused_and_starts_none`

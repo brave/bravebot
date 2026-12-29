@@ -2460,17 +2460,26 @@ struct FannedOut {
     told: String,
     started: Vec<Started>,
     shown: usize,
+    /// The checkouts the call made and the ones it removed, as the trail records them
+    /// (CHECKOUT-19), each the path after "made " or "removed ".
+    made: Vec<String>,
+    removed: Vec<String>,
 }
 
 fn fan_out(arguments: &Value) -> FannedOut {
     fan_out_in(arguments, false)
 }
 
+fn fan_out_in(arguments: &Value, repository: bool) -> FannedOut {
+    fan_out_bounded(arguments, repository, None)
+}
+
 /// [`fan_out`], in a git repository with one commit when `repository` is set, and with a `builder`
 /// definition beside `migrator` that asks for a checkout of its own (CHECKOUT-2), which a call
-/// outside a repository cannot be given.
+/// outside a repository cannot be given. `bound` is the turn's `max_running_delegates`
+/// (DELEGATE-7), where one is set.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn fan_out_in(arguments: &Value, repository: bool) -> FannedOut {
+fn fan_out_bounded(arguments: &Value, repository: bool, bound: Option<u32>) -> FannedOut {
     use super::arguments::{Scratch, with_tools};
     use bravebot_core::capability::{Capability, CapabilitySet};
     use bravebot_core::delegate::{Definition, Definitions, Kind};
@@ -2513,7 +2522,8 @@ fn fan_out_in(arguments: &Value, repository: bool) -> FannedOut {
         CapabilitySet::from_iter([Capability::FileRead, Capability::ShellExec]),
         &mut sink,
     )
-    .expect("policy");
+    .expect("policy")
+    .with_delegate_bound(bound);
     let mut definitions = Definitions::default();
     definitions.insert(
         Definition::from_file(
@@ -2550,9 +2560,23 @@ fn fan_out_in(arguments: &Value, repository: bool) -> FannedOut {
         spawn_agent(&mut policy, tools, &mut reporter, arguments, None)
     });
     let proof = policy.authorise_display_release("test inspects the tool result");
+    let told = produced.text.clone().declassify(&proof);
+    drop(policy);
+    let checkouts = |did: &str| -> Vec<String> {
+        sink.events()
+            .iter()
+            .filter_map(|event| match event {
+                bravebot_core::event::Event::GatePassed {
+                    gate: "checkout",
+                    detail,
+                } => detail.strip_prefix(did).map(str::to_string),
+                _ => None,
+            })
+            .collect()
+    };
     FannedOut {
         failed: produced.failed,
-        told: produced.text.clone().declassify(&proof),
+        told,
         started: produced
             .delegate
             .iter()
@@ -2565,6 +2589,8 @@ fn fan_out_in(arguments: &Value, repository: bool) -> FannedOut {
             })
             .collect(),
         shown: reporter.delegated.len(),
+        made: checkouts("made "),
+        removed: checkouts("removed "),
     }
 }
 
@@ -2715,6 +2741,22 @@ fn each_entry_with_unknown_kind_is_refused_naming_it_and_starts_none() {
         &json!({"kind": "reader", "task": "t", "each": [{"task": "a"}, {"kind": 7}]}),
         "error: entry 2 of 'each' must give 'kind' as the name of a kind",
     );
+}
+
+/// DELEGATE-3, AGENT-5. A plain `spawn_agent` call, with no `each`, naming a kind that is not
+/// offered is refused with the line that a definition written during the turn is offered from the
+/// next one, though the call's kind is now compared before the delegate asked about. Rejects: a
+/// pre-check of the call's kind whose refusal drops that line.
+#[test]
+fn a_plain_call_naming_an_unknown_kind_is_told_a_new_definition_is_offered_next_turn() {
+    let ran = fan_out(&json!({"kind": "nonesuch", "task": "t"}));
+    assert!(ran.failed, "{}", ran.told);
+    assert!(
+        ran.told.contains(bravebot_core::policy::NEXT_TURN),
+        "{}",
+        ran.told
+    );
+    assert!(ran.started.is_empty(), "{:?}", ran.started);
 }
 
 /// AGENT-5. The kind of the call is what an entry without a kind of its own starts as, so a call
@@ -3353,4 +3395,31 @@ fn each_entry_kind_enum_follows_the_offered_kinds() {
             "the schema and the parser name other fields"
         );
     }
+}
+
+/// AGENT-5, CHECKOUT-15, DELEGATE-7. Every checkout an `each` call needs is made before any
+/// delegate starts, so where the turn may run one delegate at a time the second entry's checkout is
+/// made, its delegate is refused at the ceiling, and its checkout is removed, while the first's
+/// stays for the delegate working in it. Rejects: a call that keeps the checkout of a delegate that
+/// did not start, which the trail shows as made and never removed.
+#[test]
+fn a_checkout_made_for_an_entry_whose_delegate_did_not_start_is_removed() {
+    let ran = fan_out_bounded(
+        &json!({"kind": "builder", "task": "t", "each": ["a", "b"]}),
+        true,
+        Some(1),
+    );
+    assert_eq!(ran.started.len(), 1, "{}", ran.told);
+    assert_eq!(
+        ran.made.len(),
+        2,
+        "both checkouts are made first: {}",
+        ran.told
+    );
+    assert_eq!(
+        ran.removed,
+        vec![ran.made[1].clone()],
+        "the second entry's checkout is removed and the first's kept: {}",
+        ran.told
+    );
 }
