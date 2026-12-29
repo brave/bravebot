@@ -289,12 +289,23 @@ impl Shared {
     }
 
     fn reply(&mut self, id: Value, outcome: Result<Value, (i64, String)>) {
-        self.send(match outcome {
-            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-            Err((code, message)) => {
-                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
-            }
-        });
+        match outcome {
+            Ok(result) => self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
+            Err((code, message)) => self.reply_error(id, code, message, None),
+        }
+    }
+
+    /// An error reply, with the `data` member where there is one to send.
+    fn reply_error(&mut self, id: Value, code: i64, message: String, data: Option<Value>) {
+        let mut error = json!({ "code": code });
+        error["message"] = Value::String(message);
+        if let Some(data) = data {
+            error["data"] = data;
+        }
+        let mut line = json!({ "jsonrpc": "2.0" });
+        line["id"] = id;
+        line["error"] = error;
+        self.send(line);
     }
 
     /// Put a form to the editor with `elicitation/create` and remember what its answer is for.
@@ -1887,12 +1898,39 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             };
             held.tools.clear();
             if let Some(id) = held.prompt.take() {
-                shared.reply(id, Err((INTERNAL, message)));
+                let (code, data) = failure_error(data);
+                shared.reply_error(id, code, message, data);
             }
         }
         name if name.ends_with(".request") => question(&mut shared, &session, name, data),
         _ => {}
     }
+}
+
+/// The code and `data` of the error a failed prompt ends with (ACP-8).
+///
+/// `kind` is the failure's category, a closed name the bridge chose and no service wrote. A
+/// failure of the unauthorized category has the code ACP gives an error that asks the person to
+/// authenticate, and any other failure has the internal error code. `status` and `retryAfterMs`
+/// are the numbers the engine parsed from the reply, copied as they are, and each is left out
+/// where the engine had none. No text a service sent is in `data`, and a failure with no category
+/// has no `data`.
+fn failure_error(failed: &Value) -> (i64, Option<Value>) {
+    let Some(category) = failed["category"].as_str() else {
+        return (INTERNAL, None);
+    };
+    let code = if category == bravebot_agent::Category::Unauthorized.name() {
+        AUTH_REQUIRED
+    } else {
+        INTERNAL
+    };
+    let mut data = json!({ "kind": category });
+    for field in ["status", "retryAfterMs"] {
+        if let Some(number) = failed[field].as_u64() {
+            data[field] = json!(number);
+        }
+    }
+    (code, Some(data))
 }
 
 fn say(shared: &mut Shared, session: &str, text: &str) {
@@ -5245,6 +5283,154 @@ mod tests {
             !not_permitted.contains("HTTP") && !not_permitted.contains("429"),
             "{not_permitted}"
         );
+    }
+
+    /// The error a prompt ends with where `error` ended its turn: what the bridge sends for the
+    /// failed turn, run through the adapter.
+    fn prompt_error_for(error: &bravebot_agent::turn::TurnError) -> Value {
+        let config = bravebot_config::Config::from_lookup(|key| match key {
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://example.invalid".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("a-key-id".into()),
+            "SERVICES_KEY_AICHAT" => Some("a-signing-key".into()),
+            _ => None,
+        })
+        .unwrap();
+        let data = crate::bridge::failure_fields(error, &config, "chatgpt/gpt-test");
+        let (shared, written) = shared_with(
+            false,
+            false,
+            Session {
+                prompt: Some(json!(7)),
+                ..Session::default()
+            },
+        );
+        on_event(&shared, Event::new("turn.error", "s", data));
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 1, "{written:?}");
+        written[0]["error"].clone()
+    }
+
+    fn egress_status(
+        status: u16,
+        retry_after: Option<std::time::Duration>,
+    ) -> bravebot_agent::turn::TurnError {
+        use bravebot_agent::backend::BackendError;
+        bravebot_agent::turn::TurnError::from(BackendError::from(
+            bravebot_aichat::ChatError::Egress(bravebot_net::EgressError::Status {
+                url: "https://api.example.invalid/v1/responses".to_string(),
+                status,
+                retry_after,
+                body: None,
+            }),
+        ))
+    }
+
+    /// ACP-8: a failed prompt's error carries `data.kind`, the failure's category word, and
+    /// `status` and `retryAfterMs` where the engine parsed them, and the code is `auth_required`
+    /// for the unauthorized category and the internal error code for every other, and a rate limit
+    /// with no wait has no `retryAfterMs`.
+    ///
+    /// The regressions it rejects: one code for every failure, which hides a sign-in that ended
+    /// from an editor, the code chosen from the status number and not the category, and a wait
+    /// sent as `null` or invented where the engine had none.
+    #[test]
+    fn a_failed_prompt_carries_its_category_and_the_sign_in_failure_has_the_auth_required_code() {
+        let limited = prompt_error_for(&egress_status(
+            429,
+            Some(std::time::Duration::from_secs(600)),
+        ));
+        assert_eq!(limited["code"], INTERNAL, "{limited}");
+        assert_eq!(
+            limited["data"],
+            json!({"kind": "rate-limited", "status": 429, "retryAfterMs": 600_000}),
+            "{limited}"
+        );
+
+        let no_wait = prompt_error_for(&egress_status(429, None));
+        assert_eq!(no_wait["code"], INTERNAL, "{no_wait}");
+        assert_eq!(
+            no_wait["data"],
+            json!({"kind": "rate-limited", "status": 429}),
+            "{no_wait}"
+        );
+
+        let unavailable = prompt_error_for(&egress_status(503, None));
+        assert_eq!(unavailable["code"], INTERNAL, "{unavailable}");
+        assert_eq!(unavailable["data"]["kind"], "unavailable", "{unavailable}");
+
+        for error in [
+            egress_status(401, None),
+            egress_status(403, None),
+            bravebot_agent::turn::TurnError::from(bravebot_agent::backend::BackendError::from(
+                bravebot_aichat::ChatError::Account(bravebot_aichat::AccountFailure::Ended),
+            )),
+        ] {
+            let signed_out = prompt_error_for(&error);
+            assert_eq!(signed_out["code"], AUTH_REQUIRED, "{signed_out}");
+            assert_eq!(signed_out["data"]["kind"], "unauthorized", "{signed_out}");
+            assert!(
+                signed_out["message"]
+                    .as_str()
+                    .is_some_and(|message| message.starts_with("the turn failed: ")),
+                "{signed_out}"
+            );
+        }
+        let refused = prompt_error_for(&egress_status(401, None));
+        assert_eq!(refused["data"]["status"], 401, "{refused}");
+    }
+
+    /// ACP-8: a failure of no category has the internal error code and no `data`, and a stopped
+    /// turn is a `cancelled` stop reason and not an error. The stopped turn carries the
+    /// `unauthorized` category on purpose: the `turn.error` arm finishes as `cancelled` before
+    /// `failure_error` runs, so a turn the person stopped must not reach the editor as -32000 and
+    /// ask them to sign in after they pressed stop.
+    #[test]
+    fn a_failed_prompt_with_no_category_has_no_data_and_a_cancelled_one_is_not_an_error() {
+        let (shared, written) = shared_with(
+            false,
+            false,
+            Session {
+                prompt: Some(json!(7)),
+                ..Session::default()
+            },
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "turn.error",
+                "s",
+                json!({"kind": "workspace", "message": "x"}),
+            ),
+        );
+        let answer = {
+            let written = written.lock().unwrap();
+            assert_eq!(written.len(), 1, "{written:?}");
+            written[0].clone()
+        };
+        assert_eq!(answer["error"]["code"], INTERNAL, "{answer}");
+        assert!(answer["error"].get("data").is_none(), "{answer}");
+
+        let (shared, written) = shared_with(
+            false,
+            false,
+            Session {
+                prompt: Some(json!(7)),
+                ..Session::default()
+            },
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "turn.error",
+                "s",
+                json!({"kind": "cancelled", "message": "cancelled", "category": "unauthorized"}),
+            ),
+        );
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 1, "{written:?}");
+        let answer = &written[0];
+        assert!(answer.get("error").is_none(), "{answer}");
+        assert_eq!(answer["result"]["stopReason"], "cancelled", "{answer}");
     }
 
     /// A shared state with one session named `s`, and the lines it wrote.

@@ -298,6 +298,16 @@ without, and a move to the fallback model after the account failed are told as l
 window's sentences, as the window narrates them, and not in the terminal's, unless the client
 advertised `session.notices`, which tells them as a `notice` each instead ([ACP-17](#ACP-17)).
 
+The error also carries `data` of `{ "kind": <category> }`, where the category is the closed name the window is
+sent as `category` and nothing a service wrote. `data.status` is the HTTP status of the refusal and
+`data.retryAfterMs` is the wait the service asked for, in milliseconds, where it asked for one longer than the
+client waits itself, each as the number the engine parsed and
+left out where there is none. A failure of the unauthorized category, which includes an account whose sign-in
+has ended, has the code `-32000`, the one ACP gives an error that asks for authentication
+([ACP-15](#ACP-15)); any other failure has `-32603`. The code is chosen from the category's name and not from
+the status or the sentence. A failure with no category has `-32603` and no `data`. A stopped turn is not an
+error and is unchanged.
+
 **Why.** The name of a category says an editor's user nothing they can act on where a sign-in has ended or an
 account has reached its usage limit, and the sentence is chosen from a closed value and quotes nothing a
 service wrote, as the category's name does not.
@@ -306,6 +316,8 @@ service wrote, as the category's name does not.
 `verified-by: bravebot_ui_bridge::acp::a_turn_that_failed_on_the_xai_account_tells_the_editor_which_command_signs_in`
 `verified-by: bravebot_ui_bridge::acp::a_summary_that_failed_on_the_chatgpt_account_is_told_to_the_editor_in_the_windows_words`
 `verified-by: bravebot_ui_bridge::acp::an_editor_is_told_the_wait_a_refusal_asked_for_and_no_status`
+`verified-by: bravebot_ui_bridge::acp::a_failed_prompt_carries_its_category_and_the_sign_in_failure_has_the_auth_required_code`
+`verified-by: bravebot_ui_bridge::acp::a_failed_prompt_with_no_category_has_no_data_and_a_cancelled_one_is_not_an_error`
 `verified-by: bravebot_agent::sign_in::the_login_command_is_the_auth_login_command_and_the_way`
 
 <a id="ACP-10"></a>
