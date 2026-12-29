@@ -912,6 +912,11 @@ of the conversation ([BOT-10](#BOT-10)).
 **Why the text is in Rust.** The terminal needs it, and a second copy in TypeScript would be a second
 implementation of one behavior ([SHARE-001](../best-practices/shared-implementation.md#SHARE-001)).
 
+Neither turn is made for a folder in which the definition's memory is withdrawn ([MEMORY-15](definition-memory.md#MEMORY-15)),
+because each asks the run to read and rewrite the memory. The terminal makes none and the bridge
+answers a null prompt with `withdrawn: true`, so the window sends no turn. A carry-over that was owed
+stays owed.
+
 `verified-by: bravebot_agent::bots::operations::the_consolidation_and_carry_over_turns_name_the_definition_memory_and_nothing_a_run_wrote`
 `verified-by: by-construction (the desktop's main process is not a crate this workspace compiles, so ui/scripts/bot-model.test.mjs pins its half: a compaction turn and a carry-over turn are asked for through bot.consolidation_turn, the compaction answer names the definition's memory and not the old path, and the carry-over answer names both. make check-ui runs it. The check resolves Rust tests only, so that script cannot be named here)`
 
@@ -928,7 +933,7 @@ terminal records it in the row after each turn, so a compaction the terminal saw
 again by the GUI.
 
 The turn runs before any line the person queued during the turn. A flag set while it runs stops its
-own end from sending another, and a turn that fails clears the flag. The terminal draws the turn as the GUI does, as one line that
+own end from sending another, and a turn that fails clears the flag. A withdrawn memory ([BOT-15](#BOT-15)) sends no consolidation and leaves a carry-over owed. The terminal draws the turn as the GUI does, as one line that
 reads "Asked to bring its memory up to date" (`ui/src/renderer/components/Transcript.tsx:1911`), never
 as words the person typed. A failure leaves the memory as it was
 and adds no error of its own.

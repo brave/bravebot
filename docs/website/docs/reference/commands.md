@@ -70,7 +70,7 @@ A line beginning with `/` is acted on by the interface itself, in place of being
 | `/plan` | `[task]` | Enter plan mode, and start on a task if you give one |
 | `/manifest` | `<task>` | Plan one task in full, show you the plan, then run it with nothing re-planned |
 | `/agent` | `<name> <task>` | Run one of your definitions on a task, by its name |
-| `/memory` | `[withdraw <name> \| restore <name>]` | List each definition's memory, where it is kept and whether it is withheld, or withdraw one or offer it again after you confirm |
+| `/memory` | `[withdraw <name> \| restore <name>]` | List each definition's memory, where it is kept and whether it is withheld, or withdraw one or offer it again |
 | `/mcp` | `[list \| reconnect [alias] \| disable <alias> \| remove <alias>]` | List the MCP servers, start one that is not running, turn one off for the session, or remove one for good |
 | `/plugin` | `[add <path or git url[#ref]> \| list \| update <name> \| remove <name> \| enable <name> \| disable <name>]` | Install a plugin from a folder on this machine or from a git URL after you confirm it, list the installed ones, fetch an installed one's source again and update it after you confirm what changed, or remove, enable or disable one |
 | `/event` | `[<server> <question>]` | List the MCP servers that left events waiting, or have the oldest event of one read in your next message for one of three fixed questions |
@@ -1224,9 +1224,10 @@ them in one line.
 
 `withdraw` stops offering the memory of the definition called `<name>`. A run under the definition is
 told the memory is withdrawn and is not to read it or write to it unless you ask. The file stays where
-it is and nothing in it changes. `restore` offers it again. Each shows you the name and the path and
-records the change only on a yes. The name must be one this listing shows, and `restore` of a memory
-that is not withdrawn asks nothing. The change is recorded under `withdrawn/` in `~/.bravebot`, one
+it is and nothing in it changes. `restore` offers it again. Each records the change as you type it and
+says so, and the other command undoes it. The name must be one this listing shows, and `restore` of a
+memory that is not withdrawn says so and records nothing. A bot's compaction and carry-over turns are
+not sent while its memory is withdrawn. The change is recorded under `withdrawn/` in `~/.bravebot`, one
 file for each working directory, and holds only the path. A path your trust map does not trust stays
 withheld whether or not it is withdrawn, and restoring does not trust it. An incognito session
 records nothing and says so. Any other words after `/memory` are answered by saying what the
