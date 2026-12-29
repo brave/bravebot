@@ -84,12 +84,15 @@ once before it is spent, and after that you have no tools and can only answer.";
 /// The ceiling and the floor are said without their numbers. Both are the kernel's to keep, and a
 /// model told it has seven left spends them; one told they run out plans for the work it has.
 const MAY_DELEGATE: &str = "\n\n\
-You can hand parts of the task to delegates of your own with spawn_agent, and it is worth doing \
-where the parts are separate enough to go at once: several files to read, or several things to \
-check. Each sees only the task you write for it, and its report comes back to you rather than to \
-the agent that asked you, so your answer still has to say what they found. Every delegate in this \
-tree counts against one ceiling for the whole turn, and one far enough down cannot delegate \
-again, so start one for work that would take you several calls, not for a single read.";
+You can hand parts of the task to delegates of your own with spawn_agent, but start in your own \
+context: do small, self-contained work yourself, since every delegate adds requests, repeats \
+context and costs time before it reports. Delegate only where the parts are independent and \
+separate enough to go at once, such as several files to read or several things to check, or where \
+it keeps a large reading out of your context. Each sees only the task you write for it, and its \
+report comes back to you rather than to the agent that asked you, so your answer still has to say \
+what they found. Every delegate in this tree counts against one ceiling for the whole turn, and \
+one far enough down cannot delegate again, so start one for work that would take you several \
+calls, not for a single read.";
 
 /// What a delegate at the bottom of the tree is told instead.
 const MAY_NOT_DELEGATE: &str = "\n\n\
@@ -2259,6 +2262,44 @@ mod tests {
                 !bottom.contains("spawn_agent"),
                 "a {name} at the bottom was told to use a tool it does not have"
             );
+        }
+    }
+
+    /// A delegate above the bottom is told to keep small self-contained work in its own context
+    /// and to delegate only for independent parts, in the system prompt and in the brief it reads
+    /// when it shares its parent's system prompt, for every kind. A delegate at the bottom has no
+    /// tool to delegate with and is told neither.
+    ///
+    /// Rejects: guidance written for the planner only, so a delegate one level down fans out
+    /// whatever the task; guidance in `prompt_for` only or `brief_for` only; and guidance told to
+    /// a delegate that cannot delegate.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegate_above_the_bottom_is_told_to_start_in_its_own_context() {
+        const SAID: &str = "start in your own context";
+        const ONLY_WHERE: &str = "Delegate only where the parts are independent";
+        for name in Kind::NAMES {
+            let kind = Kind::from_name(name).expect("enumerated");
+            let held = kind.capabilities();
+
+            let prompt = prompt_for(&held, "", "", true, Processors::Offered, false);
+            let brief = brief_for(&held, "", "", true, Processors::Offered, false, &[]);
+            for (said_in, text) in [("prompt_for", &prompt), ("brief_for", &brief)] {
+                assert!(text.contains(SAID), "{said_in} of a {name} lacks {SAID:?}");
+                assert!(
+                    text.contains(ONLY_WHERE),
+                    "{said_in} of a {name} lacks {ONLY_WHERE:?}"
+                );
+            }
+
+            let bottom_prompt = prompt_for(&held, "", "", false, Processors::Offered, false);
+            let bottom_brief = brief_for(&held, "", "", false, Processors::Offered, false, &[]);
+            for (said_in, text) in [("prompt_for", &bottom_prompt), ("brief_for", &bottom_brief)] {
+                assert!(
+                    !text.contains(SAID) && !text.contains(ONLY_WHERE),
+                    "{said_in} of a {name} at the bottom was told how to choose to delegate"
+                );
+            }
         }
     }
 

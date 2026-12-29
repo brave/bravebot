@@ -136616,3 +136616,43 @@ fn a_models_display_name_is_the_one_the_configuration_gives_it() {
         "a model the configuration does not name is stated by its request name"
     );
 }
+
+/// The system message of a turn offered `spawn_agent` puts the planner's own context first,
+/// ahead of the instruction to spawn before doing the work.
+///
+/// Rejects: guidance that is built but not sent, and guidance sent after the sentence that tells
+/// the planner to spawn first.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_planner_is_sent_the_single_context_guidance_ahead_of_the_instruction_to_spawn() {
+    let scratch = Scratch::new("single-context-guidance");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve(&reply_with("the answer"));
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("do the work"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    let body = received.recv().expect("request body");
+    let own = body
+        .find("Do small work yourself")
+        .expect("the planner was not told to do small work itself");
+    let spawn = body
+        .find("Spawn before you do the work yourself")
+        .expect("the planner was not told when to spawn first");
+    assert!(
+        own < spawn,
+        "the single-context guidance follows the spawn instruction"
+    );
+}
