@@ -1247,7 +1247,7 @@ fn fenced(text: &str) -> String {
 /// The command a prompt is, where it is one (ACP-13, CMD-1, CMD-2).
 ///
 /// A pure function of the editor's own `session/prompt` blocks and the fixed table: only the first
-/// block, and only when it is a text block, is read, and only for a name in [`SLASH_COMMANDS`]
+/// block, and only when it is a text block that is not for the person alone, is read, and only for a name in [`SLASH_COMMANDS`]
 /// that is the whole first word, followed by the end of the text or a space (CMD-2). The text is
 /// read as the terminal reads a line, by [`bravebot_core::slash_word`], so a leading space or a
 /// trailing newline does not defeat a command, and the argument is the rest, trimmed (CMD-5). A
@@ -1257,7 +1257,7 @@ fn fenced(text: &str) -> String {
 /// never read back.
 fn slash_command(blocks: Option<&Value>) -> Option<(Run, String)> {
     let first = blocks?.as_array()?.first()?;
-    if first.get("type").and_then(Value::as_str) != Some("text") {
+    if first.get("type").and_then(Value::as_str) != Some("text") || for_the_person_alone(first) {
         return None;
     }
     let line = first.get("text")?.as_str()?;
@@ -1266,6 +1266,22 @@ fn slash_command(blocks: Option<&Value>) -> Option<(Run, String)> {
         bravebot_core::slash_word::is_the_command(argument, command.hint.is_some())
             .then(|| (command.run, argument.to_string()))
     })
+}
+
+/// Whether a block's `annotations.audience` addresses the person and not the model: the list
+/// names `user` and does not name `assistant`. The annotation is protocol metadata the editor
+/// wrote about the block. It is read only to leave the block's text out, and it never vouches for
+/// any content (ACP-1, ACP-13).
+fn for_the_person_alone(block: &Value) -> bool {
+    let Some(audience) = block
+        .get("annotations")
+        .and_then(|annotations| annotations.get("audience"))
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let names = |role: &str| audience.iter().any(|entry| entry.as_str() == Some(role));
+    names("user") && !names("assistant")
 }
 
 /// What `/status` says in an editor: the lines of the `session.report.status` answer the bridge
@@ -1371,7 +1387,9 @@ fn compact_text(done: &Value) -> String {
 /// The text blocks are the words a person typed, and are sent as such. Everything else an editor
 /// attaches is carried as the bridge carries the same material from a window: a picture as a
 /// pasted one, a linked file as a dropped one, and an embedded resource or audio is refused,
-/// because the only way to carry its bytes would be to put them in the words.
+/// because the only way to carry its bytes would be to put them in the words. A text block whose
+/// audience is the person alone is left out of the words, and a prompt that holds nothing else is
+/// refused (ACP-1).
 fn turn_params(session: &str, blocks: Option<&Value>) -> Result<Value, String> {
     let blocks = blocks
         .and_then(Value::as_array)
@@ -1380,8 +1398,10 @@ fn turn_params(session: &str, blocks: Option<&Value>) -> Result<Value, String> {
     let mut images = Vec::new();
     let mut attachments = Vec::new();
     let mut dropped = Vec::new();
+    let mut left_out = false;
     for block in blocks {
         match block.get("type").and_then(Value::as_str) {
+            Some("text") if for_the_person_alone(block) => left_out = true,
             Some("text") => text.push(
                 block
                     .get("text")
@@ -1418,6 +1438,14 @@ fn turn_params(session: &str, blocks: Option<&Value>) -> Result<Value, String> {
             }
             None => return Err("a content block names its `type`".into()),
         }
+    }
+    if left_out
+        && text.is_empty()
+        && images.is_empty()
+        && attachments.is_empty()
+        && dropped.is_empty()
+    {
+        return Err("the prompt holds only text meant for the person to read".into());
     }
     Ok(json!({
         "session": session,

@@ -556,3 +556,59 @@ fn a_form_is_put_by_a_normal_turn_and_answered_cancel_in_a_delegate_and_under_by
         }
     }
 }
+
+/// ADDRESS-14. A `spawn_agent` call with no `kind` is refused with the kinds a planner may start,
+/// and a definition kept for a person (`mode: primary`) is not among them, though it is installed.
+/// One kept for a planner is.
+///
+/// Rejects: a refusal that lists every installed definition, which names one the planner cannot
+/// start and so invites a call the next refusal turns away.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_spawn_agent_call_with_no_kind_lists_no_definition_kept_for_a_person() {
+    use bravebot_core::delegate::{Definition, Definitions};
+
+    let scratch = Scratch::new("spawn-no-kind");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "start a delegate");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead, Capability::WebFetch]),
+        &mut sink,
+    )
+    .expect("policy");
+    let mut definitions = Definitions::default();
+    for (name, by_person, by_planner) in
+        [("person-only", true, false), ("planner-only", false, true)]
+    {
+        definitions.insert(
+            Definition::from_file(name, "d", Kind::Reader, None, "", name)
+                .startable_by(by_person, by_planner),
+        );
+    }
+    policy.install_delegates(definitions);
+    let call: ToolCall = serde_json::from_value(serde_json::json!({
+        "id": "1",
+        "function": {"name": "spawn_agent", "arguments": "{\"task\":\"do it\"}"}
+    }))
+    .expect("a call");
+
+    let output = with_tools(&workspace, |tools| {
+        dispatch(
+            &mut policy,
+            tools,
+            &mut crate::confirm::Unattended,
+            &mut crate::report::IgnoreReports,
+            &call,
+        )
+    });
+    let said = told(&mut policy, &output.text);
+
+    assert_eq!(
+        said,
+        "error: 'kind' is required and must be one of reader, checker, worker, planner-only"
+    );
+}

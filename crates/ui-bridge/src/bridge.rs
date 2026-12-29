@@ -6038,6 +6038,7 @@ fn offered_definitions(open: &Open, settings: Option<&Path>) -> Vec<bravebot_men
     drop(state);
     let rows: Vec<bravebot_mentions::Entry> = resolved
         .iter()
+        .filter(|definition| definition.startable_by_person())
         .filter(|definition| bravebot_agent::memory::is_a_slug(definition.name()))
         .map(|definition| {
             bravebot_mentions::definition_entry(definition.name(), definition.description())

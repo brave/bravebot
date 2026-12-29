@@ -495,6 +495,22 @@ mod tests {
         );
     }
 
+    /// A call recorded under a name this API does not take is sent under the fixed word.
+    #[test]
+    fn a_call_stored_under_a_name_no_wire_takes_is_sent_under_the_fixed_word() {
+        let tools = offered();
+        let messages = [
+            Message::user("go"),
+            Message::assistant_calling("", vec![calling("call_1", "functions.read_file", "{}")]),
+            Message::tool_result("call_1", "no such tool"),
+        ];
+        let body = body_of(&request_from("m", &messages, Some(&tools), true));
+        assert_eq!(
+            body["messages"][1]["tool_calls"][0]["function"]["name"],
+            "unknown_tool"
+        );
+    }
+
     /// An image rides on its message as bare base64, and an attachment of a type this API does not
     /// take is dropped.
     #[test]

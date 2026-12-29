@@ -371,6 +371,10 @@ pub struct Workspace {
     /// Whether this is a delegate's workspace that could not be given a directory of its own, so
     /// that it writes in the session's beside the other delegates. Set with `delegate_scratch`.
     delegate_shares_scratch: bool,
+    /// The writes this workspace's own turn made, as the driver recorded them (GROUND-2). Fresh for
+    /// each delegate, so it is the same record for one in a checkout and one in the parent's
+    /// workspace. Not the checkout's own record, which only a checkout has (CHECKOUT-13).
+    own_writes: Arc<Mutex<Candidates>>,
     /// The state directory a write that leaves a definition's memory untrusted is recorded in,
     /// where the session has one ([MEMORY-5]).
     ///
@@ -661,6 +665,7 @@ impl Workspace {
             scratch: None,
             delegate_scratch: None,
             delegate_shares_scratch: false,
+            own_writes: Arc::default(),
             memories: None,
             search_files: MAX_SEARCH_FILES,
             search_time: MAX_SEARCH_TIME,
@@ -960,6 +965,9 @@ impl Workspace {
     pub(crate) fn with_delegate_scratch(mut self, directory: Option<ScratchDirectory>) -> Self {
         self.delegate_shares_scratch = directory.is_none() && self.scratch.is_some();
         self.delegate_scratch = directory;
+        // A delegate keeps its own record of what it wrote, apart from its parent's and its
+        // siblings' (GROUND-2).
+        self.own_writes = Arc::default();
         self
     }
 
@@ -5886,6 +5894,25 @@ impl Workspace {
         }
     }
 
+    /// The name a picture or PDF read is recorded under (COMPACT-20): the window key of the name,
+    /// with the working directory in front of a name that is relative to it.
+    ///
+    /// A conversation goes on across `/cd`, and a relative name is another file from another
+    /// directory, so `out.png` read before the move and `out.png` read after it must not share a
+    /// key. A name that reaches outside the working directory already carries its own root.
+    ///
+    /// The directory is written in the debug form of its OS string, which spells a byte that is
+    /// not UTF-8 as an escape, so two directories whose names differ only in such a byte and the
+    /// replacement character have two keys (PATH-003).
+    pub(crate) fn picture_key(&self, named: &str) -> String {
+        let key = self.window_key(named);
+        if Path::new(&key).has_root() || key.starts_with('/') {
+            key
+        } else {
+            format!("{:?}/{key}", self.root.as_os_str())
+        }
+    }
+
     /// The name the trust map is asked about for a file a walk of `root` reported as `reported`,
     /// when the call that began the walk typed `typed`.
     ///
@@ -6845,7 +6872,7 @@ mod tests {
             std::fs::create_dir_all(directory).expect("scratch");
         }
         let mut workspace = Workspace::new(&first).expect("workspace");
-        workspace.record_write(Some("src/main.rs"));
+        workspace.record_write(Some("src/main.rs"), &first.join("src/main.rs"));
         assert!(
             locked(&workspace.kept.working_writes)
                 .last
@@ -6861,6 +6888,117 @@ mod tests {
             locked(&workspace.kept.working_writes).last.is_empty(),
             "a name recorded under the old root was kept under the new one"
         );
+    }
+
+    /// GROUND-2, GROUND-1. A delegate's own record names a file written in the project by its
+    /// spelling, and leaves out one that landed in the session's own directory, whatever name was
+    /// typed for it. Rejects a record that does not look at where the write landed, which names the
+    /// session-directory file as a write in the project.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_that_landed_in_the_session_directory_is_not_in_the_own_record() {
+        let root = reopen_fixture("own-record-root");
+        let session = reopen_fixture("own-record-session");
+        let mut workspace = Workspace::new(&root).unwrap();
+        workspace.open_scratch(ScratchDirectory::observed(session.clone()));
+        assert!(
+            workspace.reaches_scratch(&session.join("a.rs")),
+            "the session directory is not reached, so this is not the case under test"
+        );
+
+        workspace.record_write(Some("src/a.rs"), &session.join("a.rs"));
+        workspace.record_write(Some("notes.md"), &session.join("notes.md"));
+        assert_eq!(
+            workspace.own_writes(),
+            super::checkouts::Candidates::default(),
+            "a write in the session directory was recorded as a write in the project"
+        );
+
+        workspace.record_write(Some("src/a.rs"), &root.join("src/a.rs"));
+        let own = workspace.own_writes();
+        assert_eq!(
+            own.named.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["src/a.rs"]
+        );
+        assert_eq!(own.referenced, 0);
+        for directory in [root, session] {
+            std::fs::remove_dir_all(directory).ok();
+        }
+    }
+
+    /// GROUND-2. A write through a reference has no name typed, so it is counted and names
+    /// nothing. Rejects a record that also puts a name for it in the named set, which the finished
+    /// note would then report as a file the delegate named.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_through_a_reference_is_counted_and_names_no_file() {
+        let root = reopen_fixture("own-record-reference");
+        let workspace = Workspace::new(&root).unwrap();
+
+        workspace.record_write(None, &root.join("src/a.rs"));
+
+        let own = workspace.own_writes();
+        assert_eq!(own.referenced, 1);
+        assert!(
+            own.named.is_empty(),
+            "a write through a reference named a file: {:?}",
+            own.named
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// GROUND-2. A delegate's workspace starts with a record of its own, and its parent's record
+    /// is neither carried into it nor shared with it. Rejects a `with_delegate_scratch` that keeps
+    /// the clone's handle on the parent's record, which gives the delegate the parent's writes and
+    /// the parent the delegate's.
+    #[cfg(unix)]
+    #[test]
+    fn a_delegates_workspace_keeps_its_own_record_of_writes_apart_from_its_parents() {
+        let root = reopen_fixture("own-record-delegate");
+        let parent = Workspace::new(&root).unwrap();
+        parent.record_write(Some("src/a.rs"), &root.join("src/a.rs"));
+        assert_eq!(parent.own_writes().named.len(), 1);
+
+        let child = parent.clone().with_delegate_scratch(None);
+        assert_eq!(
+            child.own_writes(),
+            super::checkouts::Candidates::default(),
+            "a delegate began with its parent's record"
+        );
+        child.record_write(Some("src/b.rs"), &root.join("src/b.rs"));
+        child.record_write(None, &root.join("c.rs"));
+
+        let kept = parent.own_writes();
+        assert_eq!(
+            kept.named.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["src/a.rs"],
+            "the parent's record took on the delegate's writes"
+        );
+        assert_eq!(kept.referenced, 0);
+        assert_eq!(child.own_writes().named.len(), 1);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// GROUND-2, CHECKOUT-18. A file a `run` line's program left is recorded as the checkout and the
+    /// working tree's touches are, and is not in the workspace's own record of what its turn wrote
+    /// to a file tool. Rejects a record that names it or counts it as written through a reference.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_beyond_the_own_record_is_touched_and_never_named() {
+        let root = reopen_fixture("own-record-beyond");
+        let workspace = Workspace::new(&root).unwrap();
+        workspace.record_write_beyond_own(Some("out.txt"));
+        assert_eq!(
+            workspace.own_writes(),
+            super::checkouts::Candidates::default()
+        );
+        assert!(
+            locked(&workspace.kept.working_writes)
+                .last
+                .contains_key("out.txt"),
+            "the write was not recorded where a write is, so this is not the case under test"
+        );
+        std::fs::remove_dir_all(root).ok();
     }
 
     /// SANDBOX-28: reach is held by the workspace, in the order it was given and numbered from one,
@@ -8083,7 +8221,7 @@ mod tests {
         assert!(workspace.session_checkout("c1").is_none());
 
         assert!(!workspace.written_since_checkout("c1", "README"));
-        workspace.record_write(Some("README"));
+        workspace.record_write(Some("README"), &root.join("README"));
         assert!(
             workspace.written_since_checkout("c1", "README"),
             "a write after the checkout was made stopped counting with its directory"
@@ -10992,6 +11130,32 @@ mod tests {
             asked > crate::testutil::aliases::least_pairs(),
             "only {asked} pairs were two files: the alphabet is not being used"
         );
+    }
+
+    /// COMPACT-20, PATH-003. Two working directories whose names differ only in a byte that is not
+    /// UTF-8 and the replacement character give one relative name two picture keys. A key spelled
+    /// from the lossy form would join them, and the later read would replace the picture of a
+    /// different file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_picture_key_tells_two_directories_apart_that_a_lossy_name_would_join() {
+        use std::os::unix::ffi::OsStringExt;
+        let parent = crate::testutil::scratch_dir("picture-key-bytes");
+        let mut raw = parent.into_os_string().into_vec();
+        let mut lossy = raw.clone();
+        raw.extend_from_slice(b"/proj-\xff");
+        lossy.extend_from_slice("/proj-\u{FFFD}".as_bytes());
+        let raw = PathBuf::from(std::ffi::OsString::from_vec(raw));
+        let lossy = PathBuf::from(std::ffi::OsString::from_vec(lossy));
+        for directory in [&raw, &lossy] {
+            std::fs::create_dir_all(directory).expect("scratch");
+        }
+
+        let first = Workspace::new(&raw).expect("workspace");
+        let second = Workspace::new(&lossy).expect("workspace");
+
+        assert_ne!(first.picture_key("out.png"), second.picture_key("out.png"));
     }
 
     /// The name the workspace hands back and the key it asks the map about are both spelled from

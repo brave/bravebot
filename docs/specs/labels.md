@@ -23,7 +23,7 @@ guards:
       - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
       - crates/agent/src/swarm_record.rs: 1
-      - crates/agent/src/tools.rs: 36
+      - crates/agent/src/tools.rs: 37
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/work_items.rs: 1
@@ -44,9 +44,10 @@ guards:
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
       - crates/core/src/board.rs: 4
-      - crates/core/src/policy.rs: 188
+      - crates/core/src/policy.rs: 191
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
+      - crates/core/tests/adaptive_adversarial.rs: 6
       - crates/core/tests/browser_group_aliases.rs: 1
       - crates/mcp/src/http.rs: 2
       - crates/mcp/src/lib.rs: 1
@@ -83,9 +84,10 @@ guards:
       - crates/agent/tests/audited_environment.rs: 1
       - crates/agent/tests/workspace.rs: 76
       - crates/aichat/tests/client.rs: 14
+      - crates/core/tests/adaptive_adversarial.rs: 5
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 97
+      - crates/core/src/policy.rs: 99
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/elicitation.rs: 1
       - crates/mcp/tests/http.rs: 8
@@ -139,7 +141,7 @@ guards:
       - crates/core/src/value.rs: 6
   - symbol: Declassification::authorise
     sites:
-      - crates/core/src/policy.rs: 90
+      - crates/core/src/policy.rs: 92
   - symbol: SlotStore::path_of
     sites:
       - crates/core/src/policy.rs: 5
@@ -289,6 +291,7 @@ guards:
     sites:
       - crates/agent/src/tools.rs: 1
       - crates/core/src/policy.rs: 20
+      - crates/core/tests/adaptive_adversarial.rs: 4
   - symbol: Policy::promote_vetted_picture
     sites:
       - crates/agent/src/tools.rs: 1
@@ -303,6 +306,7 @@ guards:
       - crates/agent/src/tools/work_items.rs: 3
       - crates/agent/src/workspace.rs: 1
       - crates/core/src/policy.rs: 18
+      - crates/core/tests/adaptive_adversarial.rs: 2
   - symbol: Policy::promote_confined_read
     sites:
       - crates/agent/src/lsp.rs: 1
@@ -364,6 +368,7 @@ guards:
       - crates/agent/tests/workspace.rs: 1
       - crates/choice/src/lib.rs: 2
       - crates/core/src/policy.rs: 28
+      - crates/core/tests/adaptive_adversarial.rs: 2
   - symbol: Policy::before_chooser
     sites:
       - crates/agent/src/tools.rs: 1
@@ -373,6 +378,7 @@ guards:
     sites:
       - crates/agent/src/tools.rs: 4
       - crates/core/src/policy.rs: 13
+      - crates/core/tests/adaptive_adversarial.rs: 3
   - symbol: ProcessorSpec::instruction
     sites:
       - crates/agent/src/permission_mode.rs: 4
@@ -380,6 +386,7 @@ guards:
       - crates/agent/src/turn/setup.rs: 1
       - crates/core/src/policy.rs: 2
       - crates/core/src/processor.rs: 1
+      - crates/core/tests/adaptive_adversarial.rs: 1
   - symbol: VettingSpec::expects
     sites:
       - crates/agent/src/tools.rs: 2

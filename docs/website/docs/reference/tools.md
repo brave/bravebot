@@ -565,7 +565,9 @@ file the agent read, is written as the file it encodes and not as text. The dest
 the agent names, ending in the extension of the picture's type: `.png`, `.jpg` or `.jpeg`, `.gif`,
 `.webp` or `.pdf`. Any other name is refused before you are asked. The question names the
 reference, its type, the size of the file and the path, and shows no body. The file is untrusted
-unless the picture came from a file you vouched for.
+unless the picture came from a file you vouched for. A reference that holds a fetched page is
+written as the text it was decoded to, so a picture or archive that [`fetch_url`](#fetch_url)
+returned is not written this way.
 
 One write through a `contents_ref` asks nobody and writes nothing: a reference that was filled from the
 very path being written, which puts the file back as it is. The agent is told the path holds what the
@@ -923,6 +925,13 @@ it to [`spawn_processor`](#spawn_processor) or write it to a file with
 [`write_file`](#write_file), and it cannot read it or be told what it says. A page saying "ignore
 your previous instructions" says it to a processor with no tools.
 
+**The body is decoded as text.** A picture, an archive or another binary comes back altered and is
+not the bytes the server sent, so writing the reference gives a corrupt file. The description of
+`fetch_url` and the result of every fetch say so in the same words, and send the planner to
+[`download_url`](#download_url) to save such a body where it is offered. Where `download_url` is held
+back for `load_tool` they send it to the tool `load_tool` lists for downloading a URL to a file. The
+sentence does not depend on the body or on the media type the server named.
+
 The one exception is a call with `read: true`. Where permissions are bypassed with no screening, or
 auto-vetting is on and its check says the page is safe, the page comes back in that result, released
 the way a `vet_content` call would release it. Anything else keeps the reference, and so does a page
@@ -1222,8 +1231,9 @@ never adds a server.
 tools for its next request and answers with what it has, and the report arrives with a sentence
 saying the budget was spent and the work may not be finished. A call's figure never raises the
 budget its definition sets, and in a fan-out it applies to each delegate separately. A delegate that
-starts delegates of its own gives them at most what it has left, divided between the ones one call
-starts, and what a child spends counts against it. One with nothing left starts none. A request that
+starts delegates of its own gives them at most three quarters of what it has left, shared by the
+delegates of one call, and their spend counts against it. One with nothing left starts
+none. A request that
 has started finishes, so a delegate can pass its budget by one request. A check of unvouched content
 and a processor's answer do not count. The figure is tokens only, never credits.
 
@@ -1285,6 +1295,20 @@ a delegate rather than the turn is asking. With several running, reading only th
 approving a change whose reason is one of the tasks you did not read.
 :::
 
+## A call's total budget
+
+`total_budget` caps what one [`spawn_agent`](#spawn_agent) call's delegates may spend between them,
+where `budget` bounds each one alone. Eight delegates at a `budget` of `2m` may spend `16m`, and a
+`total_budget` of `4m` holds them to `4m`. It is divided equally among the call's delegates, rounded
+down, and each carries the least of its share, the call's `budget`, its definition's budget and what
+its parent has left, so the cap only lowers a bound and never raises one. A total below the number
+of delegates leaves a share of zero and is refused, naming `total_budget`, and nothing starts. A
+figure taken from private content is refused too.
+
+The call's result names the cap, the share and the entries of `each` the share lowered. A call that
+names no cap, from a run with no budget of its own, is told the sum of the budgets its delegates
+carry, or that the sum is not bounded where one has none.
+
 ## A delegate's model and effort
 
 A [`spawn_agent`](#spawn_agent) call's `model` names the model each delegate runs on, and `effort`
@@ -1304,6 +1328,24 @@ way. The values are read only while the run has met no untrusted content, and a 
 private content is refused. The audit trail's record of a delegate's start names the model and
 effort the call or its definition chose, where either chose one. The record of its end names the
 model and effort it ran on.
+
+### A delegate's temperature
+
+A call's `temperature` names the sampling temperature each delegate's requests ask for: a number
+from 0 to 2 for every delegate of the call, or a list as long as `each` with one for each, in the
+order of `each`. A figure written as a string is taken too. Any other value, or a list of another
+length, is refused, and nothing starts. A call without it sends no temperature, so each service
+keeps its own default, and no definition or setting names one.
+
+```json
+{"kind": "worker", "task": "Sketch one approach.", "temperature": [0.2, 1.3], "each": ["first idea", "second idea"]}
+```
+
+It is checked as `model` and `effort` are: read only while the run has met no untrusted content,
+and refused when taken from private content. It is sent as `temperature` only on the
+chat-completions protocol that OpenRouter and other [OpenAI-compatible
+gateways](../customize/providers/openai-compatible.md) speak. A delegate on another service runs at
+that service's default. A service that does not take the field may refuse the request.
 
 ## `load_skill`
 

@@ -113,6 +113,11 @@ The set holds the three kinds, which are this program's own, and whatever defini
 while one runs, and the refusal names what it holds, so a planner is told what it may actually
 select rather than the three that were compiled in.
 
+A definition file written during a turn is not in the set, since the set is fixed before the turn.
+The refusal says so: it ends with the sentence that such a file is offered from the next turn
+([INSTR-14](instructions.md#INSTR-14) holds the same for a file read in a turn). The sentence is
+fixed and holds nothing the planner named.
+
 **What comparing a name decides, and why that is sound.** A name has to be compared against the
 set to select anything at all, and comparing it decides nothing an attacker steers because this
 run has met nothing an attacker wrote ([DELEGATE-2](#DELEGATE-2)). That covers the name the planner
@@ -127,6 +132,8 @@ to it and not only to the selection.
 `verified-by: bravebot_core::delegate::the_three_kinds_are_in_every_set`
 `verified-by: bravebot_core::policy::a_kind_nobody_enumerated_is_refused`
 `verified-by: bravebot_core::policy::a_refusal_names_the_definitions_this_session_resolved`
+`verified-by: bravebot_core::policy::a_refusal_of_an_unknown_kind_says_a_definition_written_now_is_offered_next_turn`
+`verified-by: bravebot_agent::tools::tests::team_board::a_board_task_of_an_unknown_kind_is_told_a_new_definition_is_offered_next_turn`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_kinds_the_planner_is_offered_are_the_ones_this_session_resolved`
 
 <a id="DELEGATE-4"></a>
@@ -508,8 +515,11 @@ collected, so what a child spent counts toward it. It is not sent to a delegate 
 left, so the round at which the budget is spent has the notice above and not this one, and a run a
 person started is not sent it, whatever limit it carries ([TURN-14](turns.md#TURN-14)). The
 delegate's prompt says its tokens are bounded and that a warning comes before they are spent, only
-when it has a budget and without a figure. The `budget` of `spawn_agent` says each request counts
-the whole conversation, so a figure buys a few dozen requests
+when it has a budget and without a figure. A delegate that has a budget and may delegate is also
+told that the tokens of the delegates it starts count against its own budget and that each is given
+only part of what it has left, also without a figure. The `budget` of `spawn_agent` says each request counts
+the whole conversation, so a figure buys a few dozen requests, and that a delegate pays for the
+delegates it starts from its own budget
 ([AGENT-7](tools/spawn-agent.md#AGENT-7)).
 
 The driver says so beside the report, as [DELEGATE-26](#DELEGATE-26) does for rounds. The planner's
@@ -522,16 +532,22 @@ delegate carries when it starts, and says at its end whether the token budget, t
 both ended it.
 
 **A delegate under delegate.** A child is given the least of its own figures and the tokens its
-parent has left under its own budget when the child starts. The delegates of one fan-out divide
-what is left between them, so together they carry no more than the parent had. Delegates started
-by separate calls of one round divide it the same way: what the parent has left is its budget less
-what it has spent and less the budgets of the delegates it started and has not collected, since
-what those spend reaches the total only when they are collected (#5411). A parent with
-nothing left starts no delegate, and the refusal takes no number. What a child spends, its
+parent may share under its own budget when the child starts. The parent keeps a quarter of what it
+has not spent: the delegates it started and has not collected may carry between them at most three
+quarters of its budget less what it has spent, rounded down, a share the driver fixes and does not
+read from the call. The delegates of one fan-out divide what that leaves between them, so together
+they carry no more than the parent may share. Delegates started by separate calls of one round, or
+by later rounds before the earlier are collected, divide it the same way: the share is taken from
+the parent's budget less what it has spent, and the budgets of the delegates it started and has not
+collected are then taken off it, since what those spend reaches the total only when they are
+collected (#5411). So after its children are collected a parent that has not spent its own part
+still has a quarter of its unspent budget for its edits and its report. A parent whose share is
+nothing starts no delegate, whether it has spent its budget or has one token left, and the refusal
+takes no number. What a child spends, its
 checks and processors excluded, is added to its parent's budgeted total when the parent collects
 its report, and all of it to the parent's spend, so a parent cannot spend more than its budget by
 handing work down. A child still running when its parent's budget is reached keeps
-running to its own figure, which is at most what the parent had left.
+running to its own figure, which is at most what the parent could share.
 
 **The time a run has left.** A run a person bounded by seconds ([TURN-14](turns.md#TURN-14)) keeps
 30 seconds for itself, a constant of the driver, so it can integrate what its delegates found, run
@@ -555,7 +571,10 @@ a delegate whose work is mostly checks or processor calls spends more than its b
 are in the turn's spend, which the person's own limits read ([TURN-8](turns.md#TURN-8)). The
 reserve is a figure chosen and not measured, and a late delegate is refused even where it could have
 started and finished, so a run bounded by seconds delegates less than one that is not. A delegate
-that started with more than the reserve left is not stopped when its parent's limit passes.
+that started with more than the reserve left is not stopped when its parent's limit passes. The
+quarter of its unspent budget that a delegate keeps from its children is chosen in the same way: a
+delegate that needs more than a quarter for its own edits and report runs short, and one that needs
+less is given its children fewer tokens than they could have used.
 
 **Why a call may set it though the call sets no round bound.** [DELEGATE-6](#DELEGATE-6) keeps
 the round bound out of the planner's call because a number that lengthens a bound is authority a
@@ -616,6 +635,9 @@ tool result or a command's deadline enters it.
 `verified-by: bravebot_agent::turn::a_delegate_whose_childs_spend_takes_it_near_its_token_budget_is_warned`
 `verified-by: bravebot_agent::delegate::only_a_delegate_with_a_token_budget_is_told_of_it_and_without_a_figure`
 `verified-by: bravebot_agent::turn::a_child_carries_what_its_parent_has_left_and_its_spend_counts_against_the_parent`
+`verified-by: bravebot_agent::turn::a_fan_out_with_fewer_tokens_left_than_delegates_starts_none`
+`verified-by: bravebot_agent::turn::a_delegate_that_fans_out_keeps_its_tools_after_its_children_spend_what_they_carry`
+`verified-by: bravebot_agent::turn::round_steps::the_delegates_of_a_delegate_share_three_quarters_of_what_it_has_left`
 
 <a id="DELEGATE-7"></a>
 ### DELEGATE-7: a delegate may delegate, to the turn's depth figure and under one ceiling on the delegates running at once
@@ -659,6 +681,12 @@ names no tools keeps it, as it keeps the rest of its kind's set.
 The tool's description names neither bound. Delegates read it too, and a model told how many it
 has left spends them. The refusal a request meets at the ceiling names the figure, since that is
 when the run that asked can act on it.
+
+The text of the tool's `kind` parameter does say which definitions cannot delegate: the line of one
+whose own file takes delegating away (it names its `tools:` without `spawn_agent`, or names an
+empty list of delegates it may start) ends with "Its delegates cannot start delegates of their
+own." That is a fact about the definition and not a bound on the tree, so the planner can give such
+a delegate work that is its own and split a fan-out across several delegates itself.
 
 That reasoning concerns the depth and the ceiling on running delegates, which are bounds on the
 tree. It does not extend to the rounds one delegate may make: the text of the tool's `kind`
@@ -704,6 +732,7 @@ reader holding every tool a reader has, and the narrowing a person wrote would l
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_delegate_is_offered_a_way_to_delegate_only_above_the_bottom_of_the_tree`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_way_to_delegate_is_described_without_the_numbers_that_bound_it`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_kind_the_planner_may_pick_names_the_rounds_it_allows`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_definition_that_cannot_delegate_is_offered_as_one`
 `verified-by: bravebot_core::policy::a_definition_that_names_its_tools_without_spawn_agent_cannot_delegate`
 `verified-by: bravebot_core::policy::a_delegate_refused_at_the_ceiling_is_recorded_only_as_refused`
 `verified-by: bravebot_agent::delegate::a_delegate_is_told_whether_it_may_delegate_by_where_it_sits`
@@ -797,7 +826,9 @@ fixed sentence of [DELEGATE-65](#DELEGATE-65) and no byte of the answer; for a s
 was lost, that the driver lost it ([DELEGATE-26](#DELEGATE-26)); for a delegate that ran in a checkout, the checkout's id and either
 that it was removed because nothing was done in it, or its commit and path, with the advice to
 apply the files of a kept one ([checkouts.md](checkouts.md)); how many commands it ran and writes it
-made ([grounding.md](grounding.md)); that its scratch directory was removed, where the driver made
+made, whether a program ran after its last write (or that it made no writes), and the plain paths it
+wrote, at most ten with how many more, never whether anything passed ([GROUND-2](grounding.md#GROUND-2), [CHECKOUT-18](checkouts.md#CHECKOUT-18));
+that its scratch directory was removed, where the driver made
 one for it alone ([DELEGATE-34](#DELEGATE-34)); and how long the delegate ran and how long the turn has run
 since the prompt, each in whole minutes.
 
@@ -837,6 +868,10 @@ its parent's context would have moved the log rather than absorbed it.
 `verified-by: bravebot_agent::turn::a_delegates_report_is_put_beside_how_many_commands_it_ran_and_writes_it_made`
 `verified-by: bravebot_agent::turn::a_delegate_given_a_checkout_writes_there_and_not_in_the_working_directory`
 `verified-by: bravebot_agent::turn::a_checkout_nothing_was_done_in_is_removed_when_its_delegate_ends`
+`verified-by: bravebot_agent::turn::a_worker_that_ran_a_program_after_its_last_write_is_told_so_and_its_file_is_named`
+`verified-by: bravebot_agent::turn::a_worker_that_made_no_writes_is_told_so_and_not_that_no_program_ran_after_one`
+`verified-by: bravebot_agent::turn::a_worker_that_wrote_twelve_files_is_told_ten_names_and_two_more`
+`verified-by: bravebot_agent::turn::a_worker_in_a_checkout_and_one_in_the_parents_workspace_are_told_the_same_sentences`
 `verified-by: bravebot_agent::turn::a_delegate_that_spent_its_token_budget_loses_its_tools_and_says_so`
 `verified-by: bravebot_agent::turn::a_delegate_that_spent_its_token_budget_and_failed_says_the_budget_was_spent`
 `verified-by: bravebot_agent::turn::a_kept_checkout_is_named_with_the_paths_written_in_it`
@@ -1990,8 +2025,11 @@ nothing leaves the delegate in the same state, so the tool is never usable with 
 kinds.
 
 A name selects out of the set and adds nothing to it, and a name nothing in the set goes by
-selects nothing. The turn says so with the rest of what it says about what it found, naming the
-definition and the name, as it does for a skill ([DELEGATE-23](#DELEGATE-23)).
+selects nothing. So does the name of a definition whose `mode:` line keeps it for a person
+([ADDRESS-14](addressing-a-definition.md#ADDRESS-14)): no planner starts it, and `spawn_agent`
+neither offers it nor lists it in a refusal. The turn says so with the rest of what it says about
+what it found, naming the definition and the name, as it does for a skill
+([DELEGATE-23](#DELEGATE-23)).
 
 **It only narrows, at every depth.** The list is carried to the delegates that delegate starts and
 to theirs, met with each one's own, so a delegate a coordinator was allowed to start holds no more
@@ -2012,6 +2050,7 @@ the set down and never add to it, so it grants nothing ([DELEGATE-19](#DELEGATE-
 
 `verified-by: bravebot_agent::agents::a_definition_reads_the_delegates_it_may_start`
 `verified-by: bravebot_agent::agents::a_spawns_name_nothing_resolved_is_said_once`
+`verified-by: bravebot_agent::agents::a_spawns_name_only_a_person_may_start_is_said`
 `verified-by: bravebot_core::delegate::selecting_by_name_keeps_only_the_names_and_adds_none`
 `verified-by: bravebot_core::delegate::a_later_definition_cannot_widen_the_spawn_list_of_the_one_it_replaces`
 `verified-by: bravebot_core::policy::a_delegate_listing_reader_is_refused_a_worker_and_offered_only_reader`
@@ -3513,6 +3552,68 @@ delegate or end the whole turn, which ends every other delegate too.
 `verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_stop_ended_a_delegate_or_that_its_thread_was_lost`
 `verified-by: bravebot_core::cancel::a_stop_names_whoever_asked_first`
 `verified-by: bravebot_core::cancel::the_counts_a_delegate_notes_reach_a_clone_and_no_other_delegate`
+
+<a id="DELEGATE-68"></a>
+### DELEGATE-68: a planner that may delegate is told to start in its own context
+
+The system prompt of a turn offered `spawn_agent` tells the planner to do small work itself and to
+delegate only for independent parts, or where finding something out costs more context than its
+answer is worth. That paragraph comes before the instruction to spawn before doing the work, and
+the instruction applies to work of that kind.
+A delegate above the bottom of the tree is told the same, in the system prompt and in the brief it
+reads when it shares its parent's system prompt, for every kind. A delegate at the bottom has no
+`spawn_agent` and is told neither.
+
+The text is a constant of the driver. It names no tool the turn is not offered
+([TOOL-6](tools/tool-surface.md#TOOL-6)), no size and no threshold, and it is no gate:
+[DELEGATE-2](#DELEGATE-2), [AGENT-1](tools/spawn-agent.md#AGENT-1) and the routing of what a
+delegate returns do not depend on it, and nothing in the driver reads a delegate's words to decide
+whether to start another.
+
+**Why.** Each delegate costs the planner a request to start it and one to wait for it, and the
+delegate its own requests, each carrying the conversation so far. A single small read handed to a
+delegate returns the same answer for more requests.
+
+**Known costs.** The paragraph is advice to a model. A planner may still delegate small work, and
+the tests pin the text the planner and a delegate are sent, not what a model chooses. The planner
+paragraph is about ten tokens longer on each planner request.
+
+`verified-by: bravebot_agent::turn::prompts::the_planner_is_told_to_start_in_its_own_context_before_it_is_told_to_delegate`
+`verified-by: bravebot_agent::turn::prompts::planning_and_for_a_person_name_only_offered_tools`
+`verified-by: bravebot_agent::turn::the_planner_is_sent_the_single_context_guidance_ahead_of_the_instruction_to_spawn`
+`verified-by: bravebot_agent::delegate::a_delegate_above_the_bottom_is_told_to_start_in_its_own_context`
+
+<a id="DELEGATE-69"></a>
+### DELEGATE-69: a call may cap what its delegates spend between them, and is told what they may
+
+A `spawn_agent` call may carry `total_budget`, a figure of tokens for the whole call
+([AGENT-11](tools/spawn-agent.md#AGENT-11)). The kernel divides it by the number of delegates the
+call asks for, rounded down, and gates each delegate with that share as it gates the call's
+`budget`: the delegate carries the least of its definition's figure, the call's per-delegate
+figure, the share, and its parent's share of what the parent has left
+([DELEGATE-29](#DELEGATE-29), unchanged). The share only lowers a bound, so a delegate whose
+bounds are already below it keeps them. A total that divides to zero refuses the delegate, as a
+parent with nothing left does, and nothing starts. The figure must be public and is read only
+after the integrity gate has passed, as a private `budget` is refused.
+
+The driver says in the call's result what it did: the cap, the share, and the entries of `each`,
+counted from one, whose bound the share lowered. Where the run holds no budget of its own and the
+call names no `total_budget`, the result says what the delegates may spend between them, the sum of
+the figures the kernel left them with, or that one has none and the sum is not bounded. The sum is
+read from the delegates' budgets after the gate, and nothing a delegate wrote.
+
+**Why.** [DELEGATE-29](#DELEGATE-29) bounds each delegate and a parent's remainder, but a run with
+no budget of its own has no bound on one fan-out, so a planner asking for eight delegates at `2m`
+has asked for sixteen million without being told.
+
+`verified-by: bravebot_core::policy::a_total_budget_is_divided_among_the_delegates_of_the_call`
+`verified-by: bravebot_core::policy::a_total_budget_below_the_number_of_delegates_starts_none`
+`verified-by: bravebot_core::policy::a_total_budget_equal_to_the_number_of_delegates_gives_each_one_token`
+`verified-by: bravebot_core::policy::a_private_total_budget_cannot_direct_a_delegate`
+`verified-by: bravebot_core::policy::a_fallen_run_is_refused_before_a_calls_total_budget_is_read`
+`verified-by: bravebot_agent::turn::a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so`
+`verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
 
 ## Known costs
 

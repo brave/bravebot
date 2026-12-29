@@ -1310,9 +1310,10 @@ pub fn failure_words(
         diagnosis.category,
         Category::Refused | Category::Unrecognised
     ) {
-        let next = match no_endpoint {
-            true => t!(failure_gateway_no_endpoint_next),
-            false => t!(failure_refused_next),
+        let next = match (no_endpoint, diagnosis.repeats_an_earlier_turn) {
+            (true, _) => t!(failure_gateway_no_endpoint_next),
+            (false, true) => t!(failure_refused_repeated_next),
+            (false, false) => t!(failure_refused_next),
         };
         said = joined.next(said, next);
     }
@@ -6292,6 +6293,31 @@ mod tests {
             None,
         );
         assert!(!other.contains("in its reply"), "{other}");
+    }
+
+    /// BACKEND-37: a refusal that follows another model's refusal of the same conversation names
+    /// `/compact` or a new session, and a refusal that does not keeps the plain next step.
+    ///
+    /// The regression it rejects: the repeated flag being ignored, so the person is told to choose
+    /// another model, which has just been tried, or the flag being applied to every refusal.
+    #[test]
+    fn a_repeated_refusal_names_compacting_or_a_new_session_and_a_first_refusal_does_not() {
+        use bravebot_agent::{Category, Diagnosis};
+
+        let repeated = failure_reason(
+            Diagnosis::of(Category::Refused)
+                .with_status(400)
+                .with_repeated_refusal(),
+            None,
+        );
+        assert!(repeated.contains("/compact"), "{repeated}");
+        assert!(repeated.contains("new session"), "{repeated}");
+        assert!(repeated.contains("bravebot doctor"), "{repeated}");
+        assert!(!repeated.contains("Choose another model"), "{repeated}");
+
+        let first = failure_reason(Diagnosis::of(Category::Refused).with_status(400), None);
+        assert!(first.contains("Choose another model"), "{first}");
+        assert!(!first.contains("/compact"), "{first}");
     }
 
     /// BACKEND-37: a refused request says which backend it went to and which request fields the

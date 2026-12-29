@@ -570,6 +570,28 @@ pub(super) fn history_note(ran_git: bool, beside: Beside) -> &'static str {
     }
 }
 
+/// What a `fetch_url` result says about its body: it was decoded as text, so a picture, archive or
+/// other binary is altered and is not byte-exact (FETCH-5). The same words for every `fetch_url`
+/// reference, so nothing the body or the server said decides it: no byte, no media type and no
+/// decoding failure. Where the list holds `download_url` the sentence sends the planner to it for
+/// a binary; where the turn holds it back for `load_tool` it names `load_tool` and not
+/// `download_url`; elsewhere it names neither (TOOL-6, TOOL-8). Nothing for another tool.
+pub(super) fn fetched_as_text_note(tool: &str, beside: Beside) -> &'static str {
+    if tool != "fetch_url" {
+        ""
+    } else if beside.holds(Named::DownloadUrl) {
+        "\n\nfetch_url decodes a body as text, so a picture, archive or other binary is altered \
+         and is not byte-exact. Save one with download_url."
+    } else if beside.loadable(Named::DownloadUrl) {
+        "\n\nfetch_url decodes a body as text, so a picture, archive or other binary is altered \
+         and is not byte-exact. Save one with the tool load_tool lists for downloading a URL to \
+         a file."
+    } else {
+        "\n\nfetch_url decodes a body as text, so a picture, archive or other binary is altered \
+         and is not byte-exact."
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -600,6 +622,41 @@ mod tests {
     const ABOUT: &str = "\n\nThis is about the command rather than about what it printed, and it is not the end of the road. To see this one, call read_output with the reference.";
     /// What a list holding `spawn_agent` is told about delegating the run, whatever else it holds.
     const DELEGATE: &str = " A delegate is quarantined exactly as you are, so delegating this run does not make what it printed readable.";
+
+    /// TOOL-6, TOOL-8, FETCH-5. A fetch result names `download_url` where the list holds it, the
+    /// tool `load_tool` lists where the turn holds it back, and neither otherwise, and says the
+    /// body was decoded as text in all three. Only `fetch_url` carries it. The regressions it
+    /// rejects are a sentence naming `download_url` to a list without it, a held-back tool that
+    /// is not reached through `load_tool`, and the sentence added to another tool's result.
+    #[test]
+    fn a_fetch_result_names_download_url_only_as_the_turn_allows() {
+        let decoded = "fetch_url decodes a body as text, so a picture, archive or other binary is \
+                       altered and is not byte-exact.";
+        let held = Beside::every();
+        let direct = fetched_as_text_note("fetch_url", held);
+        assert_eq!(direct, format!("\n\n{decoded} Save one with download_url."));
+
+        let held_back = Beside::every()
+            .without(Named::DownloadUrl)
+            .with_loadable(&["download_url".to_string()]);
+        let through_the_loader = fetched_as_text_note("fetch_url", held_back);
+        assert!(through_the_loader.starts_with(&format!("\n\n{decoded}")));
+        assert!(
+            through_the_loader.contains("load_tool"),
+            "{through_the_loader}"
+        );
+        assert!(
+            !through_the_loader.contains("download_url"),
+            "{through_the_loader}"
+        );
+
+        let neither =
+            fetched_as_text_note("fetch_url", Beside::every().without(Named::DownloadUrl));
+        assert_eq!(neither, format!("\n\n{decoded}"));
+
+        assert_eq!(fetched_as_text_note("search", held), "");
+        assert_eq!(fetched_as_text_note("run", held_back), "");
+    }
 
     #[test]
     fn the_creation_sentence_follows_the_kind_and_whether_a_link_is_held() {

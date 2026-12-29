@@ -348,6 +348,12 @@ pub struct Output {
     /// How many bytes the file `picture` names holds, as the length of what was read. The URI the
     /// slot holds is longer, and the person is told this one.
     pub picture_bytes: usize,
+    /// The workspace key of the name the planner typed to read the picture `picture` names
+    /// (READ-8), which is what tells a read of the same file again from a read of another (COMPACT-20).
+    ///
+    /// Made from the typed name alone, so no byte of the file decides it. Absent for a picture that
+    /// did not come from a `read_file` of a name the planner typed.
+    pub picture_key: Option<String>,
     /// The pictures a server's tool result carried beside its text, in the order the server sent
     /// them, each to be quarantined as a picture of its own (MCP-6). Empty for every other tool.
     pub pictures: Vec<bravebot_mcp::Picture>,
@@ -2208,6 +2214,8 @@ struct Produced {
     picture: Option<String>,
     /// How many bytes the file `picture` names holds, as [`Output::picture_bytes`].
     picture_bytes: usize,
+    /// The workspace key of the name the planner typed for `picture`, as [`Output::picture_key`].
+    picture_key: Option<String>,
     /// The pictures a server's tool result carried beside its text, as [`Output::pictures`].
     pictures: Vec<bravebot_mcp::Picture>,
     /// How many parts of a server's tool result its transport left out, as [`Output::left_out`].
@@ -2306,6 +2314,7 @@ impl Produced {
             read_asked: false,
             picture: None,
             picture_bytes: 0,
+            picture_key: None,
             pictures: Vec::new(),
             left_out: 0,
             respelled: None,
@@ -2445,6 +2454,12 @@ impl Produced {
     fn of_a_picture(mut self, media: &str, bytes: usize) -> Self {
         self.picture = Some(media.to_string());
         self.picture_bytes = bytes;
+        self
+    }
+
+    /// Say which workspace key the planner's typed name of the picture has, as [`Output::picture_key`].
+    fn read_as(mut self, key: String) -> Self {
+        self.picture_key = Some(key);
         self
     }
 
@@ -2739,6 +2754,23 @@ pub(crate) fn loads_a_tool(
     name == "load_tool"
         && (deferred.is_some_and(Deferred::holds_any)
             || mcp.is_some_and(|offer| offer.is_deferred()))
+}
+
+/// The name a call is kept in the conversation under.
+///
+/// What a call is stored under is sent back with every later request, and a wire refuses a name
+/// outside letters, digits, `_` and `-` or one past 64 characters. The name a tool runs under is
+/// kept where it fits, so the group some models put in front of a name (`functions.todo_write`) is
+/// dropped as [`strip_namespace`] drops it to dispatch. Any other name that does not fit is
+/// replaced by [`bravebot_aichat::protocol::UNKNOWN_TOOL`], which no tool answers to. The model's
+/// own text stays in the result of the call, which says `no such tool` with the name it wrote.
+/// The call keeps its id, so its result still answers it.
+///
+/// The one decision is whether the name fits the pattern, and its outcome is the name unchanged,
+/// the name with the group removed, or a fixed word.
+pub(crate) fn stored_name(name: &str) -> String {
+    let stripped = strip_namespace(name);
+    bravebot_aichat::protocol::wire_tool_name(stripped).to_string()
 }
 
 /// A tool name without the group some models put in front of it.
@@ -4312,6 +4344,7 @@ fn output_of(
         read_asked: produced.read_asked,
         picture: produced.picture,
         picture_bytes: produced.picture_bytes,
+        picture_key: produced.picture_key,
         pictures: produced.pictures,
         left_out: produced.left_out,
         respelled: produced.respelled,
@@ -5349,6 +5382,9 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
                 Produced::new(encoded, shown_path, format!("{media}, {bytes} bytes"))
                     .of_content()
                     .of_a_picture(media, bytes)
+                    // From the name typed alone, as the key of a text read is (READ-8), and from
+                    // the working directory for a relative name, which `/cd` changes.
+                    .read_as(workspace.picture_key(&proposed_path))
             }
             Err(e) => read_file_problem(policy, workspace, destination, &typed, &e, &shown_path),
         });
@@ -7976,7 +8012,10 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
         Some(&reach),
     ) {
         Ok(landed) => {
-            workspace.record_write((destination == Destination::Named).then_some(&shown_path));
+            workspace.record_write(
+                (destination == Destination::Named).then_some(&shown_path),
+                &landed,
+            );
             let Reviewed {
                 note,
                 changes,
@@ -8165,7 +8204,7 @@ fn write_a_picture<S: Sink, C: Confirmer>(
     );
     match outcome {
         Ok(landed) => {
-            workspace.record_write(Some(&shown_path));
+            workspace.record_write(Some(&shown_path), &landed);
             let verb = if replaces { "replaced" } else { "created" };
             confirmed(
                 format!(
@@ -9237,7 +9276,10 @@ fn edit_file<S: Sink, C: Confirmer>(
         Ok(landed) => {
             // The spelling recorded is the one opened, which after a respelling is not the one
             // typed and is the one that names the file (as `read_file` records at READ-11).
-            workspace.record_write((destination == Destination::Named).then_some(&proposed_path));
+            workspace.record_write(
+                (destination == Destination::Named).then_some(&proposed_path),
+                &landed,
+            );
             let Reviewed {
                 note,
                 changes,
@@ -14692,7 +14734,9 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             .iter()
             .any(|refused| refused.key == destination.key);
         if !refused && std::fs::symlink_metadata(&destination.resolved).is_ok() {
-            tools.workspace.record_write(Some(&destination.told));
+            tools
+                .workspace
+                .record_write_beyond_own(Some(&destination.told));
         }
     }
     // Spent, on the reading that the line ran. What it exited with does not enter into it, because
@@ -15532,7 +15576,7 @@ fn download_url<S: Sink, C: Confirmer>(
 
     match (outcome, stopped) {
         (Ok(landed), _) => {
-            workspace.record_write(Some(&shown_path));
+            workspace.record_write(Some(&shown_path), &landed);
             // The stream's own count of what it moved: nothing here measured the released chunks.
             let written = stream.handed_back();
             let verb = if replaces { "replaced" } else { "created" };
@@ -16424,7 +16468,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let Some(kind) = argument(arguments, "kind") else {
         return Produced::problem(format!(
             "error: 'kind' is required and must be one of {}",
-            policy.delegates().names().join(", ")
+            policy.delegates().for_a_planner().names().join(", ")
         ));
     };
     let tasks = match tasks_in(arguments) {
@@ -16439,6 +16483,10 @@ fn spawn_agent<S: Sink, R: Reporter>(
         Ok(budget) => budget,
         Err(refusal) => return Produced::problem(refusal),
     };
+    let total_budget = match total_budget_asked(arguments) {
+        Ok(total_budget) => total_budget,
+        Err(refusal) => return Produced::problem(refusal),
+    };
     // One value per delegate, in the order of `tasks` (AGENT-9).
     let models = match model_asked(arguments, tasks.len()) {
         Ok(models) => models,
@@ -16446,6 +16494,10 @@ fn spawn_agent<S: Sink, R: Reporter>(
     };
     let efforts = match effort_asked(arguments, tasks.len()) {
         Ok(efforts) => efforts,
+        Err(refusal) => return Produced::problem(refusal),
+    };
+    let temperatures = match temperature_asked(arguments, tasks.len()) {
+        Ok(temperatures) => temperatures,
         Err(refusal) => return Produced::problem(refusal),
     };
     let wake_after = match wake_after_asked(arguments) {
@@ -16467,6 +16519,11 @@ fn spawn_agent<S: Sink, R: Reporter>(
     );
     produced.wake_after = wake_after;
     let mut started = Vec::new();
+    // What each started delegate was left carrying after the gate, in the order they started, and
+    // the 1-based entries of the call whose bound the share of `total_budget` lowered
+    // (DELEGATE-69).
+    let mut budgets: Vec<Option<u64>> = Vec::new();
+    let mut lowered: Vec<usize> = Vec::new();
     // Each checkout's number, the commit it holds and what was carried into it, in the order they
     // were made.
     let mut checkouts: Vec<(String, String, Option<crate::workspace::Carried>)> = Vec::new();
@@ -16495,6 +16552,8 @@ fn spawn_agent<S: Sink, R: Reporter>(
             keeping.as_ref(),
             bravebot_core::policy::DelegateChoices {
                 budget: budget.as_ref(),
+                total_budget: total_budget.as_ref(),
+                delegates_of_the_call: tasks.len(),
                 model: models
                     .as_ref()
                     .and_then(|models| models.get(n))
@@ -16505,6 +16564,11 @@ fn spawn_agent<S: Sink, R: Reporter>(
                     .and_then(Option::as_ref),
                 models_of_the_call: models.as_deref().unwrap_or_default(),
                 efforts_of_the_call: efforts.as_deref().unwrap_or_default(),
+                temperature: temperatures
+                    .as_ref()
+                    .and_then(|temperatures| temperatures.get(n))
+                    .and_then(Option::as_ref),
+                temperatures_of_the_call: temperatures.as_deref().unwrap_or_default(),
             },
             parent_left,
             // Read for each delegate, not once for the call: a fan-out takes time of its own.
@@ -16624,6 +16688,10 @@ fn spawn_agent<S: Sink, R: Reporter>(
 
         kind_name = spec.definition().to_string();
         started.push(id.to_string());
+        budgets.push(spec.budget());
+        if spec.lowered_by_total() {
+            lowered.push(n + 1);
+        }
         // Every delegate of one call names one kind and starts from this run's one set, so what
         // one was started without is what each was (DELEGATE-33).
         without = spec.without().to_vec();
@@ -16678,6 +16746,16 @@ fn spawn_agent<S: Sink, R: Reporter>(
             started.len(),
             stopping = offered::STOPPING_A_DELEGATE
         )
+    };
+    let body = match budget_sentence(
+        budget_figure(arguments, "total_budget").ok().flatten(),
+        tasks.len(),
+        &lowered,
+        &budgets,
+        tools.budget_left.is_some(),
+    ) {
+        Some(said) => format!("{body} {said}"),
+        None => body,
     };
     let body = match started_without_sentence(&without, started.len()) {
         Some(said) => format!("{body} {said}"),
@@ -16790,6 +16868,60 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
             })
             .collect(),
     )
+}
+
+/// One sentence on what a call's delegates may spend between them, or nothing where there is
+/// nothing to add (DELEGATE-69).
+///
+/// With a `total_budget` it names the cap, the share each delegate got and the 1-based entries of
+/// `each` whose bound the share lowered. With none, and a run that holds no budget of its own to
+/// bound them, it gives the sum of the figures the delegates were left carrying, or says that
+/// some carries none so the sum is not bounded. Built from the figures the kernel left each
+/// delegate with, and from nothing a delegate or a definition file wrote.
+fn budget_sentence(
+    total: Option<u64>,
+    asked: usize,
+    lowered: &[usize],
+    budgets: &[Option<u64>],
+    parent_has_budget: bool,
+) -> Option<String> {
+    match total {
+        Some(total) => {
+            let share = bravebot_core::policy::share_of_total(total, asked);
+            let which = match lowered {
+                [] => "It lowered no delegate's bound.".to_string(),
+                [one] => format!("It lowered the bound of entry {one} of 'each'."),
+                several => format!(
+                    "It lowered the bounds of entries {} of 'each'.",
+                    several
+                        .iter()
+                        .map(usize::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            };
+            Some(format!(
+                "The call's total_budget of {total} tokens was divided equally among its {asked} \
+                 delegates, a share of {share} tokens each, and a delegate's own bound still \
+                 applies where it is lower. {which}"
+            ))
+        }
+        None if parent_has_budget || budgets.is_empty() => None,
+        None => match budgets
+            .iter()
+            .try_fold(0_u64, |sum, each| each.map(|each| sum.saturating_add(each)))
+        {
+            Some(sum) => Some(format!(
+                "Between them these delegates may spend at most {sum} tokens, the sum of their \
+                 budgets. Pass total_budget to cap a call as a whole."
+            )),
+            None => Some(
+                "At least one of these delegates has no token budget, so what they may spend \
+                 between them is not bounded. Pass budget or total_budget to bound a call."
+                    .to_string(),
+            ),
+        },
+    }
 }
 
 /// One sentence naming what the delegates of a call were started without, or nothing where they
@@ -17036,7 +17168,15 @@ fn servers_kept(arguments: &Value) -> Result<Option<Labelled<Vec<String>>>, Stri
 /// `2m`. Only the shape is checked here: the kernel takes the least of this, the definition's and
 /// what the run has left, once the integrity gate has passed.
 fn budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
-    Ok(budget_figure(arguments)?
+    Ok(budget_figure(arguments, "budget")?
+        .map(|figure| Labelled::new(figure, bravebot_core::label::Label::untrusted_public())))
+}
+
+/// The token budget a `spawn_agent` call sets for the whole of the call, where it names one
+/// (DELEGATE-69). Read like `budget`; the kernel divides it equally among the call's delegates
+/// once the integrity gate has passed.
+fn total_budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
+    Ok(budget_figure(arguments, "total_budget")?
         .map(|figure| Labelled::new(figure, bravebot_core::label::Label::untrusted_public())))
 }
 
@@ -17073,6 +17213,44 @@ fn effort_asked(
             "error: 'effort' must be one of {}, or a list of {delegates} of them, one for each \
              delegate in the order of 'each'",
             effort_levels().join(", ")
+        )
+    })
+}
+
+/// The sampling temperature a `spawn_agent` call names for each of its `delegates`, where it
+/// names one (AGENT-10).
+///
+/// A number from 0 to 2, or a list as long as `each` of such numbers. A figure written as a string
+/// is taken too. A figure outside that range, or anything that is not a number, is refused here
+/// before anything starts. The figure is labelled as the planner's argument and goes to the kernel
+/// as `effort` does, written out in its shortest form so the start record names it the way the
+/// request sends it.
+fn temperature_asked(
+    arguments: &Value,
+    delegates: usize,
+) -> Result<Option<Vec<Option<Labelled<String>>>>, String> {
+    let as_word = |given: &Value| match given {
+        Value::Number(figure) => Value::String(figure.to_string()),
+        other => other.clone(),
+    };
+    let words = match arguments.get("temperature") {
+        Some(Value::Array(entries)) => {
+            serde_json::json!({ "temperature": entries.iter().map(as_word).collect::<Vec<_>>() })
+        }
+        Some(given) => serde_json::json!({ "temperature": as_word(given) }),
+        None => serde_json::json!({}),
+    };
+    let figure = |word: &str| {
+        word.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|figure| figure.is_finite() && (0.0..=2.0).contains(figure))
+            .map(|figure| figure.to_string())
+    };
+    chosen_for_each(&words, "temperature", delegates, figure).map_err(|()| {
+        format!(
+            "error: 'temperature' must be a number from 0 to 2, or a list of {delegates} such \
+             numbers, one for each delegate in the order of 'each'"
         )
     })
 }
@@ -17179,18 +17357,19 @@ fn wake_after_asked(arguments: &Value) -> Result<usize, String> {
         })
 }
 
-/// The figure a call's `budget` field names, where it names one.
-fn budget_figure(arguments: &Value) -> Result<Option<u64>, String> {
-    let figure = match arguments.get("budget") {
+/// The figure a call's `field` (`budget` or `total_budget`) names, where it names one.
+fn budget_figure(arguments: &Value, field: &str) -> Result<Option<u64>, String> {
+    let figure = match arguments.get(field) {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::Number(number)) => number.as_u64().filter(|figure| *figure > 0),
         Some(Value::String(written)) => bravebot_config::limit::parse_count(written),
         Some(_) => None,
     };
     figure.map(Some).ok_or_else(|| {
-        "error: 'budget' must be a count of tokens above zero, such as 500000 or \"500k\"; leave \
-         it out to set none"
-            .to_string()
+        format!(
+            "error: '{field}' must be a count of tokens above zero, such as 500000 or \"500k\"; \
+             leave it out to set none"
+        )
     })
 }
 

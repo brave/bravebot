@@ -668,7 +668,7 @@ fn write_generated_image<S: Sink>(
 
     match outcome {
         Ok(landed) => {
-            workspace.record_write(Some(ctx.shown_path));
+            workspace.record_write(Some(ctx.shown_path), &landed);
             let verb = if ctx.replaces { "replaced" } else { "created" };
             confirmed(
                 format!(

@@ -1012,6 +1012,20 @@ mod tests {
         assert_eq!(result["content"][0]["text"], "contents");
     }
 
+    /// A call recorded under a name this API does not take is sent under the fixed word with its
+    /// id, and the result still answers it.
+    #[test]
+    fn a_call_stored_under_a_name_no_wire_takes_is_sent_under_the_fixed_word() {
+        let body = body_of(&request(&[
+            Message::user("go"),
+            Message::assistant_calling("", vec![call("toolu_1", "functions.read_file", "{}")]),
+            Message::tool_result("toolu_1", "no such tool"),
+        ]));
+        assert_eq!(body["messages"][1]["content"][0]["name"], "unknown_tool");
+        assert_eq!(body["messages"][1]["content"][0]["id"], "toolu_1");
+        assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], "toolu_1");
+    }
+
     /// This API refuses an empty text block, and a tool that wrote nothing is a result it takes
     /// with no content.
     #[test]

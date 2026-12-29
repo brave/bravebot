@@ -257,6 +257,16 @@ its own host by [WEBSEARCH-7](web-search.md#WEBSEARCH-7).
 A body that is not valid UTF-8 is decoded lossily rather than refused. Responses are size-capped by
 the egress layer, and a truncated one says so.
 
+The description of `fetch_url` and the result of every fetch say that the body is decoded as text,
+so a picture, archive or other binary that comes back is altered and is not byte-exact. Where the
+turn is offered `download_url` they send the planner to it for such a body. Where the turn holds
+`download_url` back for `load_tool` ([TOOL-8](tool-surface.md#TOOL-8)) they send it to the tool
+`load_tool` lists for downloading a URL to a file and name neither tool, and where the turn has no
+`download_url` they name no tool ([TOOL-6](tool-surface.md#TOOL-6)). The sentence is the same for a
+text page and for a body that is not text. Whether the body decoded cleanly and the media type the
+server named are bytes the server wrote, so no sentence in a result or a description depends on
+them, and the result carries neither.
+
 **Why.** Nothing here reads the body, so a decoding failure protects nobody: a page with one bad
 byte is still the page that was asked for, and refusing it would be a fetch that failed for a reason
 the planner cannot act on. That is the opposite of a file read, where
@@ -264,6 +274,9 @@ the planner cannot act on. That is the opposite of a file read, where
 shown the text.
 
 `verified-by: bravebot_agent::turn::a_fetched_body_that_is_not_text_is_carried_anyway`
+`verified-by: bravebot_agent::turn::a_fetch_result_says_the_body_is_decoded_as_text_for_a_page_and_for_binary_alike`
+`verified-by: bravebot_agent::turn::a_fetched_page_the_planner_is_shown_says_the_body_was_decoded_as_text`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::fetch_url_says_it_decodes_text_and_names_download_url_only_as_the_list_allows`
 `verified-by: bravebot_net::lib::bodies_are_capped`
 `verified-by: bravebot_net::lib::small_bodies_are_not_reported_as_truncated`
 `verified-by: bravebot_agent::turn::a_fetched_body_cut_at_the_cap_is_reported_as_incomplete`

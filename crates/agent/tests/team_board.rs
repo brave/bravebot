@@ -4443,3 +4443,96 @@ fn a_retried_task_of_a_full_pool_starts_when_the_other_holder_gives_the_slot_up(
     assert_eq!(started_tasks(&ran.trail), ["first"]);
     assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
 }
+
+/// ADDRESS-14, TEAMBOARD-4. The `kind` a swarm-on planner may give `team_board` lists the
+/// definitions a planner may start and leaves out one kept for a person (`mode: primary`), though
+/// both are installed. A list naming a kind the planner cannot start would invite a board the
+/// kernel then refuses.
+///
+/// Rejects: a `team_board` list built from every installed definition, and one that leaves out a
+/// definition kept for a planner or for both.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_kinds_team_board_offers_leave_out_a_definition_kept_for_a_person() {
+    let scratch = Scratch::new("team-board-kinds");
+    let home = Scratch::new("team-board-kinds-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    for (name, mode) in [
+        ("for-a-person", "primary"),
+        ("for-a-planner", "subagent"),
+        ("for-either", "all"),
+    ] {
+        std::fs::write(
+            home.path.join("agents").join(format!("{name}.md")),
+            format!(
+                "---\nname: {name}\ndescription: Checks a diff.\nkind: reader\nmode: {mode}\n---\n\nBODY\n"
+            ),
+        )
+        .expect("write the definition");
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![(PLANNER, vec![reply_with("nothing to do")])]);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    let egress = bravebot_net::Egress::new();
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut boards = Boards::default();
+    let mut sink = RecordingSink::new();
+    let completed = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new(PLANNER)
+            .with_home(Some(home.path.clone()))
+            .offering_every_tool_in_full(),
+        &mut Conversation::new(),
+        &mut asked,
+        &mut boards,
+        &mut sink,
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+
+    let bodies: Vec<String> = received.try_iter().collect();
+    let request: serde_json::Value =
+        serde_json::from_str(bodies.first().expect("a request")).expect("the request is JSON");
+    // Every `enum` under a tool's parameters is a list of kinds: neither tool has another.
+    let kinds = |tool: &str| -> Vec<String> {
+        request["tools"]
+            .as_array()
+            .and_then(|tools| tools.iter().find(|entry| entry["function"]["name"] == tool))
+            .map(|entry| {
+                entry["function"]["parameters"]
+                    .to_string()
+                    .split("\"enum\":[")
+                    .skip(1)
+                    .filter_map(|rest| rest.split(']').next().map(str::to_string))
+                    .flat_map(|list| {
+                        list.split(',')
+                            .map(|name| name.trim_matches('"').to_string())
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let board = kinds("team_board");
+    assert!(
+        board.iter().any(|name| name == "for-a-planner")
+            && board.iter().any(|name| name == "for-either"),
+        "team_board did not offer the definitions a planner may start: {board:?}"
+    );
+    assert!(
+        !board.iter().any(|name| name == "for-a-person"),
+        "team_board offered a definition kept for a person: {board:?}"
+    );
+    let spawn = kinds("spawn_agent");
+    assert!(
+        spawn.iter().any(|name| name == "for-a-planner")
+            && !spawn.iter().any(|name| name == "for-a-person"),
+        "the control: spawn_agent did not offer the same set: {spawn:?}"
+    );
+}

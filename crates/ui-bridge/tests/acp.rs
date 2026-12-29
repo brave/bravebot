@@ -3034,6 +3034,108 @@ fn a_command_in_a_later_block_is_text() {
     assert_eq!(made, 1);
 }
 
+/// A text block the editor addressed to the person alone.
+fn for_the_person(words: &str) -> Value {
+    json!({"type": "text", "text": words, "annotations": {"audience": ["user"]}})
+}
+
+/// ACP-1, ACP-13. A first block addressed to the person alone is not a command, and its text is
+/// not in what the model receives, while the typed block after it is.
+///
+/// Rejects: a dispatch that runs the user-only `/compact`, a prompt builder that joins every text
+/// block, and a dispatch that skips the user-only first block and reads the next one as the first.
+#[test]
+fn a_user_only_command_is_neither_run_nor_sent_to_the_model() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("user-only-first");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let mut editor = Editor::on_settings(commands_on(), &config.endpoint, &project);
+    let session = editor.session(&project);
+    let blocks =
+        json!([for_the_person("/compact USERONLYWORDS"), {"type": "text", "text": "/status"}]);
+    let prompt = editor.prompt(&session, blocks);
+    editor.answer_next(selected("allow-once"));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let sent = requests.recv().unwrap();
+    assert!(sent.contains("/status"), "the typed block was not sent");
+    assert!(
+        !sent.contains("USERONLYWORDS"),
+        "user-only text reached the model"
+    );
+    assert!(
+        editor.texts().iter().all(|said| !said.contains("Turns: ")),
+        "{:?}",
+        editor.texts()
+    );
+}
+
+/// ACP-1. A later block addressed to the person alone is left out of the words, and a block whose
+/// audience names the assistant too is kept.
+///
+/// Rejects: a filter that reads the annotation on the first block only, and one that drops any
+/// block that names `user`.
+#[test]
+fn a_later_user_only_block_is_left_out_and_a_shared_one_is_kept() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("user-only-later");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let blocks = json!([
+        {"type": "text", "text": "TYPEDWORDS"},
+        for_the_person("USERONLYWORDS"),
+        {"type": "text", "text": "SHAREDWORDS",
+            "annotations": {"audience": ["user", "assistant"]}}
+    ]);
+    let prompt = editor.prompt(&session, blocks);
+    editor.answer_next(selected("allow-once"));
+    editor.response(prompt);
+    let sent = requests.recv().unwrap();
+    assert!(sent.contains("TYPEDWORDS"), "{sent}");
+    assert!(sent.contains("SHAREDWORDS"), "{sent}");
+    assert!(
+        !sent.contains("USERONLYWORDS"),
+        "user-only text reached the model"
+    );
+}
+
+/// ACP-1, ACP-13. A prompt whose only blocks are addressed to the person is refused with invalid
+/// parameters, as one command or as words, and nothing reaches the model or runs.
+///
+/// Rejects: a prompt that ends `end_turn` with an empty message, and one that runs the command.
+#[test]
+fn a_prompt_of_user_only_blocks_is_refused() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("user-only-all");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let mut editor = Editor::on_settings(commands_on(), &config.endpoint, &project);
+    let session = editor.session(&project);
+    for blocks in [
+        json!([for_the_person("/status")]),
+        json!([for_the_person("first"), for_the_person("second")]),
+    ] {
+        let id = editor.prompt(&session, blocks.clone());
+        let refused = editor.response(id);
+        assert_eq!(refused["error"]["code"], -32602, "{blocks}: {refused}");
+    }
+    assert!(
+        requests.try_recv().is_err(),
+        "a refused prompt reached the model"
+    );
+    assert!(
+        editor.texts().iter().all(|said| !said.contains("Turns: ")),
+        "{:?}",
+        editor.texts()
+    );
+}
+
 /// ACP-13, ACP-1. A command that arrives while a prompt runs is refused as a second prompt is, and
 /// the prompt running goes on to its end.
 ///
