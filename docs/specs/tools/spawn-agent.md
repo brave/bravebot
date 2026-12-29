@@ -185,9 +185,10 @@ entry names is read more loosely than the call's own field would be. A refusal a
 (an entry that is neither a string nor an object, an unknown key, an unknown kind, a model outside
 the set a call may name, a malformed or private budget) names the entry's position, counting from 1,
 and is made before any delegate starts, so a call with one bad entry starts none. The checkout rule
-is read for every entry before the first delegate starts, so a reader entry under `isolation`, or
-under a definition that asks for a checkout, is refused naming the entry and starts none, however
-many entries came before it. The limit of
+is read for every entry before the first delegate starts, so a reader entry under the call's
+`isolation`, or an entry whose definition asks for a checkout where none can be made (the planner
+already works in one, or the sandbox is read-only), is refused naming the entry and starts none,
+however many entries came before it. The limit of
 eight delegates is the same whatever the entries are. Where the entries name different kinds, the
 result lists the kinds, as a comma list with `and` before the last when there are three or more.
 
