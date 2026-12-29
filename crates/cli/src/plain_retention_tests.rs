@@ -656,6 +656,17 @@ fn a_plain_turn_ends_with_the_refused_service_tier_once() {
     let text = r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-east-1", "serviceTier": "flex", "endpoint": "https://127.0.0.1:1"}, "models": {"MODEL": {}}}}}"#
         .replace("MODEL", model);
     config.providers = bravebot_config::Settings::parse(&text).providers().to_vec();
+    // Only `from_lookup` copies the key onto an entry, so the parsed one gets it here; without it the
+    // turn would resolve credentials through the `aws` command.
+    for entry in &mut config.providers {
+        entry.bedrock = entry.bedrock.take().map(|bedrock| {
+            bedrock.with_bearer_token(Some(bravebot_config::Secret::new("a-test-key")))
+        });
+    }
+    assert!(
+        config.providers.iter().any(|entry| entry.bedrock.is_some()),
+        "the block configured no AWS entry"
+    );
     config.default_model = model.to_string();
     bravebot_agent::backend::record_service_tier_refused_for_test(model);
     let notice = bravebot_i18n::t!(session_service_tier_refused).to_string();
