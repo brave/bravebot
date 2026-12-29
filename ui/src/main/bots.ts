@@ -288,6 +288,23 @@ export async function consolidationTurn(
   return prompt
 }
 
+/**
+ * What `consolidate` sends for this kind in this folder, and whether a carry-over stays owed.
+ *
+ * Where the memory is withdrawn for the folder (MEMORY-15) nothing is sent, and a carry-over stays
+ * owed so that a turn that ends once the person has restored it sends it. A turn the agent did not
+ * write is also nothing sent, and owes nothing.
+ */
+export async function consolidationToSend(
+  kind: 'compaction' | 'carry-over',
+  bot: Pick<Bot, 'slug' | 'definition'>,
+  folder: string,
+): Promise<{ prompt: string | null, oweCarryOver: boolean }> {
+  const prompt = await consolidationTurn(kind, bot, folder).catch(() => undefined)
+  if (prompt === undefined) return { prompt: null, oweCarryOver: false }
+  return { prompt, oweCarryOver: prompt === null && kind === 'carry-over' }
+}
+
 /** What every memory file says about itself, at the top. */
 const MEMORY_NOTE =
   'Written by the bot itself, and shown in the transcript each time it changes. Anything here is carried into every conversation it has; anything not here is forgotten when the conversation is compacted.'
