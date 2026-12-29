@@ -3331,8 +3331,8 @@ lines of the person's `~/.ssh/config` ([SANDBOX-16](#SANDBOX-16)). In particular
   directory when a stage starts (replaced, or relinked to a directory that is not refused anyway)
   is dropped from the profile and from the plan, as for a `request_path` grant
   ([SANDBOX-28](#SANDBOX-28)). A directory that the filesystem cannot say the creation time of is
-  refused by `/reach` on Unix. A directory line written without the identity grants
-  nothing on Unix, and the person allows it again. A line that removes a grant carries no identity
+  refused by `/reach`. A directory line written without the identity grants
+  nothing on any platform, and the person allows it again. A line that removes a grant carries no identity
   and removes every grant of the name. On Linux the
   row is opened without following a link in its last component, so a name relinked between that
   check and the sandbox opening the row is not followed; on macOS the profile matches the path a
@@ -3404,6 +3404,7 @@ is not: a directory grant stays on the directory-trust road.
 `verified-by: bravebot_agent::reach::a_directory_replaced_by_a_link_to_the_keys_is_refused_at_use`
 `verified-by: bravebot_agent::reach::a_write_grant_of_a_persistence_location_is_refused_and_a_read_is_not`
 `verified-by: bravebot_agent::reach::a_directory_is_bound_to_the_directory_that_was_allowed`
+`verified-by: bravebot_agent::reach::a_directory_line_without_an_identity_grants_nothing_on_any_platform`
 `verified-by: bravebot_agent::confine::tests::a_remembered_directory_is_given_no_row_once_its_name_leads_to_a_persistence_location`
 `verified-by: bravebot_sandbox::scope::a_written_directory_at_or_inside_a_persistence_location_is_refused`
 `verified-by: bravebot_agent::reach::a_scope_is_never_written_and_an_assignment_is_never_granted`

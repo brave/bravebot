@@ -356,7 +356,7 @@ struct Written {
     session: Option<String>,
     workspace: Option<WrittenWorkspace>,
     /// The identity of `directory` when it was allowed, on an `allow` line only. An `allow` line
-    /// for a directory without one grants nothing on Unix. A revoke and a scope carry none and
+    /// for a directory without one grants nothing. A revoke and a scope carry none and
     /// spell no key, so a binary that predates the field and refuses unknown fields still reads
     /// them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -480,10 +480,9 @@ impl Written {
                 let path = PathBuf::from(path);
                 path.is_absolute().then_some(())?;
                 // A directory line from before the identity was recorded names a directory
-                // nobody can say was the one allowed, so it grants nothing where an inode exists.
+                // nobody can say was the one allowed, so it grants nothing on any platform.
                 // A revoke takes away whatever directory was allowed at the name, so it needs none.
-                (self.action == Action::Revoke || self.identity.is_some() || !cfg!(unix))
-                    .then_some(())?;
+                (self.action == Action::Revoke || self.identity.is_some()).then_some(())?;
                 Reached::Directory(path)
             }
             _ => return None,
@@ -687,7 +686,7 @@ fn grants_for(
             // A directory the filesystem cannot tell from another made at its name is not
             // remembered, since the record would grant nothing for it (`Written::into_grant`).
             let identity = directory_identity(path);
-            (identity.is_some() || !cfg!(unix)).then_some(())?;
+            identity.is_some().then_some(())?;
             identity
         }
         Reached::Scope(_) => None,
@@ -1747,6 +1746,41 @@ mod tests {
         std::fs::write(store.path(), without.join("\n") + "\n").expect("seed");
         assert!(
             store.read(Some("s"), &place.profile).is_empty(),
+            "a directory line with no identity granted a row"
+        );
+    }
+
+    /// On every platform, Windows included, an `allow` line for a directory that holds no identity
+    /// grants nothing, and the same line with its identity grants the row. The regression it
+    /// rejects: a line without an identity read as a grant off Unix, which `Grant::directory` then
+    /// applies to whatever directory is at the name, since it has nothing to compare.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_line_without_an_identity_grants_nothing_on_any_platform() {
+        let place = Place::new("no-identity-line");
+        let named = place.profile.join("shared");
+        std::fs::create_dir(&named).expect("shared");
+        place.say("s", &format!("{} -- ls", named.display()));
+        assert_eq!(
+            place.held("s").len(),
+            1,
+            "the allowed directory has its row"
+        );
+
+        let store = Store::new(&place.home);
+        let text = std::fs::read_to_string(store.path()).expect("record");
+        assert!(text.contains("\"identity\""), "{text}");
+        let without: Vec<String> = text
+            .lines()
+            .map(|line| {
+                let mut value: serde_json::Value = serde_json::from_str(line).expect("json");
+                value.as_object_mut().expect("object").remove("identity");
+                value.to_string()
+            })
+            .collect();
+        std::fs::write(store.path(), without.join("\n") + "\n").expect("seed");
+        assert!(
+            place.held("s").is_empty(),
             "a directory line with no identity granted a row"
         );
     }
