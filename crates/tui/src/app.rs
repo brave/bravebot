@@ -964,10 +964,19 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
         }
         return Action::Redraw;
     }
-    // Nothing the person typed after the word reaches it, and nothing is sent: what answers it is
-    // the map and the filesystem, which the loop owns.
-    if line.trim() == MEMORY_COMMAND {
-        return Action::ListMemories;
+    // The word alone lists. `withdraw <name>` and `restore <name>` change which memory a run is
+    // told of, so each is put to the person before anything is recorded (MEMORY-15). Nothing a
+    // file holds reaches this line, and the name is checked against the listing by the loop.
+    if let Some(argument) = argument_to(line, MEMORY_COMMAND) {
+        return match crate::memory_command::parse(argument) {
+            crate::memory_command::Asked::List => Action::ListMemories,
+            crate::memory_command::Asked::Withdraw(name) => Action::WithdrawMemory(name, true),
+            crate::memory_command::Asked::Restore(name) => Action::WithdrawMemory(name, false),
+            crate::memory_command::Asked::Unreadable => {
+                session.note(t!(memory_command_takes));
+                Action::Redraw
+            }
+        };
     }
     // Opens the view over what commands printed. Said when there is none, since a typed command
     // that does nothing at all reads as one that was not understood.
@@ -3860,6 +3869,9 @@ fn event_loop(
             Action::ListCheckouts => held.list_checkouts(),
             Action::Unfinished => held.session.report_unfinished(held.workspace),
             Action::ListMemories => held.list_memories(),
+            Action::WithdrawMemory(name, withdrawing) => {
+                held.withdraw_memory_command(terminal, &name, withdrawing);
+            }
             Action::RemoveCheckout(id) => held.remove_checkout_command(terminal, &id),
             Action::ApplyCheckout(id, paths) => held.apply_checkout(terminal, config, &id, &paths),
             Action::Compact(focus) => held.compact(terminal, config, &focus)?,

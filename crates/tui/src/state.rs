@@ -4429,6 +4429,7 @@ impl Session {
                     t!(memory_withheld_recorded, name = name, path = path)
                 }
                 (Standing::Withheld, false) => t!(memory_withheld, name = name, path = path),
+                (Standing::Withdrawn, _) => t!(memory_withdrawn, name = name, path = path),
                 (Standing::NotRead, _) => t!(memory_not_read, name = name, path = path),
                 (Standing::Empty, _) => t!(memory_empty, name = name, path = path),
                 (Standing::Kept, _) => t!(memory_kept, name = name, path = path),

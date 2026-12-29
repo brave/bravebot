@@ -45,6 +45,12 @@ const LEGACY: &str = ".bravebot-ui/bots";
 /// The directory the record lives in, inside the state directory, beside the kept answers.
 const UNTRUSTED: &str = "untrusted";
 
+/// The directory the memories a person withdrew are recorded in, beside the record of untrusted
+/// paths ([MEMORY-15]).
+///
+/// [MEMORY-15]: ../../../docs/specs/definition-memory.md
+const WITHDRAWN: &str = "withdrawn";
+
 /// The longest name a memory may be kept under.
 pub(crate) const LONGEST: usize = 64;
 
@@ -354,11 +360,65 @@ pub(crate) fn recorded(workspace: &Workspace, home: Option<&Path>) -> Vec<String
     Record::new(home, &crate::workspace::key_of(workspace.root())).paths()
 }
 
+/// The withdrawal record for the memory `name` under the directory of `workspace`, and the key
+/// the memory is recorded under there.
+fn withdrawal_for(home: &Path, workspace: &Workspace, name: &str) -> (Record, String) {
+    let directory = crate::workspace::key_of(workspace.root());
+    let (_, memory) = recorded_as(home, &directory, name);
+    let directory = crate::workspace::on_disk(&directory).unwrap_or(directory);
+    (Record::withdrawn(home, &directory), memory)
+}
+
+/// Whether the person withdrew the memory of the definition `name` for the working directory of
+/// `workspace` ([MEMORY-15]).
+///
+/// Read from the state directory `home` and by the path alone, so nothing in the checkout can say
+/// it. A line this build cannot read names nothing, and no `home` is no withdrawal.
+///
+/// [MEMORY-15]: ../../../docs/specs/definition-memory.md
+pub fn is_withdrawn(workspace: &Workspace, home: Option<&Path>, name: &str) -> bool {
+    let Some(home) = home.filter(|_| is_a_slug(name)) else {
+        return false;
+    };
+    let (record, memory) = withdrawal_for(home, workspace, name);
+    record.paths().contains(&memory)
+}
+
+/// Record that the person withdrew the memory of the definition `name` ([MEMORY-15]).
+///
+/// Only the path is recorded. The file is not opened and need not exist, and no map rule changes,
+/// so a path the map distrusts stays withheld. An error is a withdrawal that was not recorded.
+///
+/// [MEMORY-15]: ../../../docs/specs/definition-memory.md
+pub fn withdraw(workspace: &Workspace, home: &Path, name: &str) -> std::io::Result<()> {
+    if !is_a_slug(name) {
+        return Err(std::io::Error::other("the name is not a slug"));
+    }
+    let (record, memory) = withdrawal_for(home, workspace, name);
+    record.keep(&memory)
+}
+
+/// Take the withdrawal of the memory of the definition `name` back ([MEMORY-15]).
+///
+/// Only the withdrawal leaves. The map and the record of untrusted paths are not touched, so a
+/// memory a write left untrusted is still withheld.
+///
+/// [MEMORY-15]: ../../../docs/specs/definition-memory.md
+pub fn restore(workspace: &Workspace, home: &Path, name: &str) -> std::io::Result<()> {
+    if !is_a_slug(name) {
+        return Err(std::io::Error::other("the name is not a slug"));
+    }
+    let (record, memory) = withdrawal_for(home, workspace, name);
+    record.forget(&memory)
+}
+
 /// What the map says of a memory's path, which is what the run is told of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Standing {
     /// The map does not trust the path, so whatever is or is not there is withheld.
     Withheld,
+    /// The path is trusted and the person withdrew the memory, so it is not offered as live.
+    Withdrawn,
     /// The path is trusted, and is a link, is reached through one, or is not a file.
     NotRead,
     /// The path is trusted and nothing is there.
@@ -375,6 +435,7 @@ pub enum Standing {
 pub(crate) fn standing<S: Sink>(
     policy: &Policy<'_, S>,
     workspace: &Workspace,
+    home: Option<&Path>,
     name: &str,
 ) -> Standing {
     // Under every name the file has, as a read of it is (TRUST-4): a hard link to it that the map
@@ -388,6 +449,9 @@ pub(crate) fn standing<S: Sink>(
         others.complete,
     ) {
         return Standing::Withheld;
+    }
+    if is_withdrawn(workspace, home, name) {
+        return Standing::Withdrawn;
     }
     let file = format!("{name}.md");
     let mut at = workspace.root().to_path_buf();
@@ -441,7 +505,7 @@ pub fn standing_of(
     let Some(policy) = discovery_for_standing(workspace, trust, &mut sink) else {
         return Standing::Withheld;
     };
-    standing(&policy, workspace, name)
+    standing(&policy, workspace, home, name)
 }
 
 fn discovery_for_standing<'a>(
@@ -467,13 +531,14 @@ fn discovery_for_standing<'a>(
 pub(crate) fn listed<S: Sink>(
     policy: &Policy<'_, S>,
     workspace: &Workspace,
+    home: Option<&Path>,
     name: &str,
     recorded: &[String],
 ) -> Listed {
     Listed {
         name: name.to_string(),
         path: workspace.root().join(MEMORY).join(format!("{name}.md")),
-        standing: standing(policy, workspace, name),
+        standing: standing(policy, workspace, home, name),
         recorded: recorded.contains(
             &policy
                 .file_authority()
@@ -490,10 +555,14 @@ pub(crate) fn listed<S: Sink>(
 pub(crate) fn told<S: Sink>(policy: &Policy<'_, S>, workspace: &Workspace, name: &str) -> String {
     let path = workspace.root().join(MEMORY).join(format!("{name}.md"));
     let path = path.display();
-    let what = match standing(policy, workspace, name) {
+    let what = match standing(policy, workspace, workspace.memories(), name) {
         Standing::Withheld => format!(
             "{path}, which is not trusted, so it is withheld: a read of it is quarantined as a \
              read of any file nobody vouched for is"
+        ),
+        Standing::Withdrawn => format!(
+            "{path}, which the person withdrew, so it is not offered as live: do not read it or \
+             write to it unless the person asks"
         ),
         Standing::NotRead => format!(
             "{path}, which is a link, is reached through one or is not a file, so it is not to \
@@ -522,9 +591,22 @@ pub struct Record {
 impl Record {
     /// The record for the directory whose map key is `directory`, inside `home`.
     pub fn new(home: &Path, directory: &str) -> Self {
-        crate::home::adopt_earlier_key(&home.join(UNTRUSTED), Path::new(directory), ".jsonl");
+        Self::kept_in(UNTRUSTED, home, directory)
+    }
+
+    /// The record of the memories a person withdrew for the directory whose map key is
+    /// `directory`, inside `home` ([MEMORY-15]). It has the lines the record of untrusted paths
+    /// has, and a different meaning: it never changes what the map trusts.
+    ///
+    /// [MEMORY-15]: ../../../docs/specs/definition-memory.md
+    pub fn withdrawn(home: &Path, directory: &str) -> Self {
+        Self::kept_in(WITHDRAWN, home, directory)
+    }
+
+    fn kept_in(kind: &str, home: &Path, directory: &str) -> Self {
+        crate::home::adopt_earlier_key(&home.join(kind), Path::new(directory), ".jsonl");
         Self {
-            path: home.join(UNTRUSTED).join(format!(
+            path: home.join(kind).join(format!(
                 "{}.jsonl",
                 crate::home::key_for(Path::new(directory))
             )),
@@ -1008,7 +1090,7 @@ mod tests {
         rules: impl FnOnce(&mut bravebot_core::trust::TrustStore),
     ) -> Standing {
         asked_in(root, rules, |policy, workspace| {
-            standing(policy, workspace, "notes")
+            standing(policy, workspace, None, "notes")
         })
     }
 
@@ -1026,7 +1108,19 @@ mod tests {
         rules: impl FnOnce(&mut bravebot_core::trust::TrustStore),
         ask: impl FnOnce(&Policy<'_, bravebot_core::event::RecordingSink>, &Workspace) -> R,
     ) -> R {
-        let workspace = Workspace::new(root).expect("a workspace");
+        asked_with(root, None, rules, ask)
+    }
+
+    /// `asked_in` for a session whose state directory is `home`.
+    fn asked_with<R>(
+        root: &Path,
+        home: Option<&Path>,
+        rules: impl FnOnce(&mut bravebot_core::trust::TrustStore),
+        ask: impl FnOnce(&Policy<'_, bravebot_core::event::RecordingSink>, &Workspace) -> R,
+    ) -> R {
+        let workspace = Workspace::new(root)
+            .expect("a workspace")
+            .keeping_memories(home.map(Path::to_path_buf));
         let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
         rules(&mut trust);
         let mut sink = bravebot_core::event::RecordingSink::new();
@@ -1200,6 +1294,134 @@ mod tests {
         std::fs::write(root.join(".bravebot/memory/notes.md"), "a note").unwrap();
         assert_eq!(standing_in(&root, distrusted), Standing::Withheld, "a file");
     }
+
+    /// MEMORY-15: a withdrawal is the person's record for one working directory and one name, it
+    /// is not the record of untrusted paths, and restoring takes it back. A withdrawal read
+    /// across directories or names, or one that landed in the record of untrusted paths, would
+    /// hide another definition's memory or distrust this one's.
+    #[test]
+    fn a_withdrawal_is_recorded_for_one_directory_and_one_name() {
+        let scratch = Scratch::new("memory-withdrawal");
+        let home = scratch.path.join("home");
+        let (here, there) = (scratch.path.join("here"), scratch.path.join("there"));
+        for directory in [&home, &here, &there] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let here = Workspace::new(&here).expect("a workspace");
+        let there = Workspace::new(&there).expect("a workspace");
+        let withdrawn =
+            |workspace: &Workspace, name: &str| is_withdrawn(workspace, Some(&home), name);
+
+        assert!(
+            !withdrawn(&here, "keeper"),
+            "withdrawn before anyone said so"
+        );
+        withdraw(&here, &home, "keeper").unwrap();
+        withdraw(&here, &home, "keeper").unwrap();
+        assert!(withdrawn(&here, "keeper"));
+        assert!(!withdrawn(&here, "other"), "another name was withdrawn");
+        assert!(
+            !withdrawn(&there, "keeper"),
+            "another directory was withdrawn"
+        );
+        assert!(
+            !is_withdrawn(&here, None, "keeper"),
+            "a session with no state directory read a withdrawal"
+        );
+        assert!(
+            recorded(&here, Some(&home)).is_empty(),
+            "a withdrawal distrusted a path"
+        );
+
+        withdraw(&there, &home, "other").unwrap();
+        restore(&here, &home, "keeper").unwrap();
+        assert!(!withdrawn(&here, "keeper"), "restoring left it withdrawn");
+        assert!(
+            withdrawn(&there, "other"),
+            "restoring touched another directory"
+        );
+        restore(&here, &home, "keeper").unwrap();
+        assert!(
+            withdraw(&here, &home, "../keeper").is_err(),
+            "a name that is no slug"
+        );
+    }
+
+    /// MEMORY-15, MEMORY-4: a memory the person withdrew is told as withdrawn once the map trusts
+    /// it, a path the map does not trust stays withheld whether or not it is withdrawn, and
+    /// restoring puts back what the filesystem says. A run told a withdrawn memory is `Kept` would
+    /// read it, and one told `Withdrawn` for a distrusted path would hide that the map withheld it.
+    #[test]
+    fn a_withdrawn_memory_is_told_as_withdrawn_and_a_distrusted_one_stays_withheld() {
+        let scratch = Scratch::new("memory-withdrawn-told");
+        let root = scratch.path.join("work");
+        let home = scratch.path.join("home");
+        std::fs::create_dir_all(root.join(".bravebot/memory")).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(root.join(".bravebot/memory/notes.md"), "a note").unwrap();
+        let trusted = |trust: &mut bravebot_core::trust::TrustStore| trust.trust(".");
+        let distrusted = |trust: &mut bravebot_core::trust::TrustStore| {
+            trust.trust(".");
+            trust.distrust(".bravebot/memory/notes.md");
+        };
+        let stands = |rules: fn(&mut bravebot_core::trust::TrustStore)| {
+            asked_with(&root, Some(&home), rules, |policy, workspace| {
+                standing(policy, workspace, Some(&home), "notes")
+            })
+        };
+        let told = |rules: fn(&mut bravebot_core::trust::TrustStore)| {
+            asked_with(&root, Some(&home), rules, |policy, workspace| {
+                told(policy, workspace, "notes")
+            })
+        };
+        assert_eq!(stands(trusted), Standing::Kept);
+
+        let workspace = Workspace::new(&root).expect("a workspace");
+        withdraw(&workspace, &home, "notes").unwrap();
+        assert_eq!(stands(trusted), Standing::Withdrawn);
+        assert_eq!(stands(distrusted), Standing::Withheld);
+        let said = told(trusted);
+        assert!(
+            said.contains("which the person withdrew") && !said.contains("Its notes are there"),
+            "a withdrawn memory is not told as withdrawn: {said}"
+        );
+        assert!(
+            told(distrusted).contains("which is not trusted, so it is withheld"),
+            "a distrusted memory that is withdrawn is not told as withheld"
+        );
+
+        restore(&workspace, &home, "notes").unwrap();
+        assert_eq!(stands(trusted), Standing::Kept);
+        assert_eq!(stands(distrusted), Standing::Withheld);
+    }
+
+    /// MEMORY-15: a line of the withdrawal record this build cannot read, or one that names another
+    /// directory, withdraws nothing, so a damaged or copied record cannot hide a memory.
+    #[test]
+    fn a_withdrawal_line_this_build_cannot_read_withdraws_nothing() {
+        let scratch = Scratch::new("memory-withdrawal-malformed");
+        let home = scratch.path.join("home");
+        let root = scratch.path.join("work");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let workspace = Workspace::new(&root).expect("a workspace");
+        let (record, memory) = withdrawal_for(&home, &workspace, "keeper");
+        std::fs::create_dir_all(record.path.parent().unwrap()).unwrap();
+        let elsewhere = serde_json::json!({"directory": "/elsewhere", "path": memory});
+        let truncated = r#"{"directory": "/x", "pa"#;
+        std::fs::write(
+            &record.path,
+            format!("not json\n{truncated}\n[1]\n{elsewhere}\n{{\"path\": 4}}\n"),
+        )
+        .unwrap();
+        assert!(
+            !is_withdrawn(&workspace, Some(&home), "keeper"),
+            "a line this build cannot read withdrew the memory"
+        );
+        withdraw(&workspace, &home, "keeper").unwrap();
+        assert!(is_withdrawn(&workspace, Some(&home), "keeper"));
+    }
+
     /// MEMORY-12: what `/memory` lists for a directory holding one definition that keeps a memory
     /// and one that does not.
     fn listed_in(root: &Path, home: &Path, distrusting: bool) -> Vec<Listed> {

@@ -4844,7 +4844,7 @@ command-schedule = List, add, pause, resume, remove or run scheduled entries
 command-plan = Enter plan mode, and start on a task if you give one
 command-manifest = Plan one task in full, show you the plan, then run it with nothing re-planned
 command-agent = Run one of your definitions on a task, by its name
-command-memory = List each definition's memory, where it is kept and whether it is withheld
+command-memory = List each definition's memory, where it is kept and whether it is withheld, or withdraw one or offer it again
 command-init = Have the planner draft an AGENTS.md for this project
 command-review = Have the planner review local changes or a pull request
 command-help = Ask a question about bravebot, answered from its own documentation
@@ -6094,6 +6094,7 @@ memory-none = no definition loaded here keeps a memory
 memory-left-in-home = Definitions that keep no memory because this session's working directory is your home directory, or is ~/.bravebot or inside it: { $names }. Start bravebot in a project directory to give them one
 # The path is where the memory is kept, and is left as it is.
 memory-withheld = { $name }: { $path }, withheld, since the map does not trust that path
+memory-withdrawn = { $name }: { $path }, withdrawn by you, so it is not offered as live. /memory restore { $name } offers it again
 memory-withheld-recorded =
     { $name }: { $path }, withheld, since a write left that path untrusted and the record of it still names the path
 memory-not-read = { $name }: { $path }, not read, since it is a link, is reached through one or is not a file
@@ -6128,6 +6129,32 @@ remove-checkout-explained =
     directory and whatever is in it.
 remove-checkout-yes = remove it
 remove-checkout-no = keep it
+
+withdraw-memory-title = withdraw this memory?
+restore-memory-title = offer this memory again?
+withdraw-memory-which = the memory of { $name } is at
+withdraw-memory-explained =
+    A run under the definition is told the memory is withdrawn and is not to read it or write to it.
+    The file stays where it is and nothing in it changes.
+restore-memory-explained =
+    A run under the definition is told its memory again, as the map and the record of untrusted
+    paths stand for it. A memory they withhold stays withheld.
+withdraw-memory-yes = withdraw it
+withdraw-memory-no = keep it offered
+restore-memory-yes = offer it again
+restore-memory-no = leave it withdrawn
+memory-command-takes =
+    /memory lists each definition's memory, /memory withdraw <name> stops offering the memory of
+    the definition with that name, and /memory restore <name> offers it again
+memory-withdraw-unknown = no definition loaded here keeps a memory named { $name }
+memory-withdraw-done = the memory of { $name } is withdrawn
+memory-withdraw-kept = the memory of { $name } is offered as it was
+memory-restore-not-withdrawn = the memory of { $name } is not withdrawn
+memory-restore-done = the memory of { $name } is offered again
+memory-restore-kept = the memory of { $name } stays withdrawn
+memory-withdraw-failed = could not record the change to the memory of { $name }
+memory-withdraw-no-home = no state directory is kept for this session, so a withdrawal would not last
+memory-withdraw-incognito = an incognito session writes nothing, so a withdrawal would not last
 
 ## Where a line sent while something runs is going, beside the mark under it
 
