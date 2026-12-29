@@ -3950,9 +3950,9 @@ mod tests {
         }
     }
 
-    /// ADDRESS-14: a definition names which uses it allows, and the set a planner selects from and
-    /// the set a person addresses are each the entries allowing that use. A definition naming
-    /// nothing allows both.
+    /// ADDRESS-14: an entry in the wrong set would be offered to a starter its author withheld it
+    /// from, so a person would be shown a definition only a planner may start, or a planner would
+    /// be offered one only a person may address. A definition naming nothing allows both.
     #[test]
     fn the_sets_a_planner_and_a_person_choose_from_hold_only_the_entries_allowing_the_use() {
         let mut definitions = Definitions::default();
