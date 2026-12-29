@@ -108,8 +108,8 @@ fn the_details_line_follows_the_sessions_links_plan_mode_and_quarantine() {
     let direct_of = |said: &str| {
         said.lines()
             .find(|line| line.starts_with("addressed by you, it is offered: "))
-            .unwrap_or_else(|| panic!("no direct line: {said}"))
-            .to_string()
+            .map(ToString::to_string)
+            .unwrap_or_default()
     };
     let mut asking = Session::new("none");
     assert_eq!(
@@ -176,7 +176,7 @@ fn the_details_line_says_a_delegate_writes_only_what_its_writes_lines_cover() {
             .position(|line| line.starts_with(heading))
             .and_then(|at| lines.get(at + 1))
             .copied()
-            .unwrap_or_else(|| panic!("no line after {heading:?}: {said}"))
+            .unwrap_or_default()
     };
 
     assert_eq!(
