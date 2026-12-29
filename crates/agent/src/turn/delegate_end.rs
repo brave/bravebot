@@ -690,11 +690,13 @@ pub(super) fn used_its_bound(ran: Option<(Duration, usize)>, limit: Limit, token
 }
 
 /// Whether a delegate that came back with a report had a goal the judge did not accept: one that
-/// was set and whose outcome is anything but met (DELEGATE-38, DELEGATE-70). Decided from the
+/// was set and did not end as met (DELEGATE-38, DELEGATE-70). That is a goal that ended any other
+/// way, and one that was never judged, because the delegate was stopped or the run was replayed,
+/// so `had_goal` is held apart from the outcome: no outcome is not no goal. Decided from the
 /// outcome the driver reached, never from the report. Such a delegate is not recorded `finished`,
 /// so a task that depends on it does not start on work the judge did not accept.
-pub(super) fn goal_not_met(goal: Option<&crate::goal::DelegateGoalResult>) -> bool {
-    goal.is_some_and(|result| !matches!(result.outcome, crate::goal::GoalOutcome::Met))
+pub(super) fn goal_not_met(had_goal: bool, goal: Option<&crate::goal::DelegateGoalResult>) -> bool {
+    had_goal && !goal.is_some_and(|result| matches!(result.outcome, crate::goal::GoalOutcome::Met))
 }
 
 /// A delegate taken back: how it ended, what it cost, and the checkout it leaves to account for.

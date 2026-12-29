@@ -253,6 +253,14 @@ fn judge<S: Sink>(
         Ok(assessed) => {
             // The judge's request is the delegate's own spend, so its budget counts it.
             charge_the_judge(state, policy, assessed.usage, true);
+            // The stop is a flag nothing signals to the request, so it normally completes. A stop
+            // that landed while it was out is a stop whatever the verdict says: the delegate
+            // finishes with the answer it gave and no goal outcome, and its task is `stopped`
+            // (DELEGATE-70).
+            if stopped(&inputs) {
+                held.recorded = Some(answer);
+                return Ok(Step::Finish);
+            }
             assessed.verdict
         }
         Err(failure) => {

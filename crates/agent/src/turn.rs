@@ -2182,7 +2182,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 conversation.mail().ended(id);
                 match stop.was_honoured()
                     || delegate_end::used_its_bound(ran, limit, tokens)
-                    || delegate_end::goal_not_met(delegated.goal.as_ref())
+                    || delegate_end::goal_not_met(delegated.had_goal, delegated.goal.as_ref())
                 {
                     true => conversation.board_mut().stopped(id),
                     false => {
@@ -4931,6 +4931,7 @@ where
             spent: state.account.tokens,
             rounds: state.steps,
         }),
+        had_goal: state.goal.is_some(),
         goal: state.goal.and_then(|held| held.result),
     })
 }
@@ -7849,6 +7850,7 @@ mod tests {
                         cache_misses: Default::default(),
                         budgeted_tokens: 0,
                         requests: 0,
+                        had_goal: goal.is_some(),
                         goal,
                     }),
                 };
@@ -8441,6 +8443,7 @@ mod tests {
                             cache_misses: Default::default(),
                             budgeted_tokens: 0,
                             requests: 0,
+                            had_goal: false,
                             goal: None,
                         }),
                         vouched: handed,
@@ -8560,6 +8563,7 @@ mod tests {
                                     cache_misses: Default::default(),
                                     budgeted_tokens: 0,
                                     requests: 0,
+                                    had_goal: false,
                                     goal: None,
                                 }),
                             },
@@ -8627,6 +8631,7 @@ mod tests {
         bound: usize,
         budget: Option<u64>,
         tokens: u64,
+        had_goal: bool,
         goal: Option<crate::goal::DelegateGoalResult>,
     ) -> (bravebot_core::board::Status, Option<usize>) {
         type Joined = (
@@ -8680,6 +8685,7 @@ mod tests {
                                 cache_misses: Default::default(),
                                 budgeted_tokens: tokens,
                                 requests: 0,
+                                had_goal,
                                 goal,
                             }),
                             vouched: handed,
@@ -8743,7 +8749,7 @@ mod tests {
     fn a_delegate_that_used_its_whole_bound_leaves_its_task_stopped_and_its_dependent_waiting() {
         use bravebot_core::board::Status;
         let status_after = |rounds_made: usize, bound: usize, budget: Option<u64>, tokens: u64| {
-            board_after_collecting(rounds_made, bound, budget, tokens, None)
+            board_after_collecting(rounds_made, bound, budget, tokens, false, None)
         };
         assert_eq!(
             status_after(3, 5, None, 0),
@@ -8774,11 +8780,14 @@ mod tests {
 
     /// DELEGATE-38, DELEGATE-70. A delegate whose goal the judge did not accept leaves its task
     /// `stopped` and its dependent waiting, whichever way the goal ended short of met; one whose goal
-    /// was met leaves it `finished`, and so does one that had no goal. Decided from the outcome the
-    /// driver reached, and never from the report.
+    /// was met leaves it `finished`, and so does one that had no goal. A delegate that had a goal and
+    /// has no outcome for it, because it was stopped before it was judged or was replayed, did not
+    /// have its goal accepted either, and leaves it `stopped`. Decided from the outcome the driver
+    /// reached and whether there was a goal, and never from the report.
     ///
     /// Rejects: a board that records a delegate whose goal was not met as `finished`, so a task that
-    /// depends on it starts on work the judge did not accept, and one that stops a goal that was met.
+    /// depends on it starts on work the judge did not accept, one that reads no outcome as no goal,
+    /// and one that stops a goal that was met or a delegate that had none.
     #[test]
     fn a_delegate_whose_goal_was_not_met_leaves_its_task_stopped_and_one_that_met_it_finished() {
         use crate::goal::GoalOutcome;
@@ -8793,15 +8802,27 @@ mod tests {
             GoalOutcome::Never,
         ] {
             assert_eq!(
-                board_after_collecting(1, 5, None, 0, goal_ended(outcome.clone())),
+                board_after_collecting(1, 5, None, 0, true, goal_ended(outcome.clone())),
                 (Status::Stopped, None),
                 "{outcome:?} was recorded finished and released its dependent"
             );
         }
         assert_eq!(
-            board_after_collecting(1, 5, None, 0, goal_ended(GoalOutcome::Met)),
+            board_after_collecting(1, 5, None, 0, true, goal_ended(GoalOutcome::Met)),
             (Status::Finished, Some(1)),
             "a goal that was met did not finish its task"
+        );
+        // A goal that was never judged, because its delegate was stopped while it answered or the
+        // run was a replay, has no outcome and is still not a goal the judge accepted.
+        assert_eq!(
+            board_after_collecting(1, 5, None, 0, true, None),
+            (Status::Stopped, None),
+            "a delegate with a goal nobody judged was recorded finished and released its dependent"
+        );
+        assert_eq!(
+            board_after_collecting(1, 5, None, 0, false, None),
+            (Status::Finished, Some(1)),
+            "a delegate with no goal did not finish its task"
         );
     }
 
@@ -8883,6 +8904,7 @@ mod tests {
                                 cache_misses: Default::default(),
                                 budgeted_tokens: 0,
                                 requests: 0,
+                                had_goal: false,
                                 goal: None,
                             }),
                             vouched: handed,
@@ -9017,6 +9039,7 @@ mod tests {
                             cache_misses: Default::default(),
                             budgeted_tokens: 0,
                             requests: 0,
+                            had_goal: false,
                             goal: None,
                         }),
                         false => Err(TurnError::Cancelled { attempts: None }),
@@ -9283,6 +9306,7 @@ mod tests {
                             cache_misses: Default::default(),
                             budgeted_tokens: 1100,
                             requests: 1,
+                            had_goal: false,
                             goal: None,
                         }),
                         vouched: handed,
@@ -9388,6 +9412,7 @@ mod tests {
                                     cache_misses: Default::default(),
                                     budgeted_tokens: 0,
                                     requests: 0,
+                                    had_goal: false,
                                     goal: None,
                                 }),
                                 vouched: handed,
@@ -9512,6 +9537,7 @@ mod tests {
                                         cache_misses: Default::default(),
                                         budgeted_tokens: 0,
                                         requests: 0,
+                                        had_goal: false,
                                         goal: None,
                                     }),
                                     vouched: handed,
@@ -9681,6 +9707,7 @@ mod tests {
                                 cache_misses: Default::default(),
                                 budgeted_tokens: 0,
                                 requests: 0,
+                                had_goal: false,
                                 goal: None,
                             }),
                             vouched: handed,
@@ -9854,6 +9881,7 @@ mod tests {
                                 cache_misses: Default::default(),
                                 budgeted_tokens: 500,
                                 requests: 1,
+                                had_goal: false,
                                 goal: None,
                             }),
                             vouched: handed,
@@ -10011,6 +10039,7 @@ mod tests {
                             cache_misses: Default::default(),
                             budgeted_tokens,
                             requests,
+                            had_goal: false,
                             goal: None,
                         }),
                         vouched: handed,
@@ -13803,6 +13832,7 @@ mod tests {
             );
             assert_eq!(ran.sent, 1, "only the delegate's own request went out");
             assert!(ran.outcome.goal.is_none());
+            assert!(ran.outcome.had_goal, "it had a goal, never judged");
         }
 
         /// A delegate with no goal costs no judge request, so goals add nothing to a delegate that
@@ -14362,6 +14392,7 @@ mod tests {
                 "no request went to a model, the judge's included"
             );
             assert!(ran.outcome.goal.is_none());
+            assert!(ran.outcome.had_goal, "a replayed goal was judged by nobody");
             assert_eq!(ran.outcome.reply_for_display(), "recorded");
         }
 
@@ -14388,6 +14419,7 @@ mod tests {
                 "no request went to a model, the judge's included"
             );
             assert!(ran.outcome.goal.is_none());
+            assert!(ran.outcome.had_goal, "a replayed goal was judged by nobody");
             assert_eq!(ran.outcome.reply_for_display(), "second");
         }
 
@@ -14493,6 +14525,77 @@ mod tests {
                 "{:?}",
                 ended.as_ref().map(|ran| ran.outcome.goal.as_ref()).err()
             );
+        }
+
+        /// DELEGATE-70: a stop that lands while the judge's request is out, where the request then
+        /// succeeds, is a stop all the same: the verdict is not taken, no goal outcome is reported,
+        /// and the delegate is known to have had a goal so its board task is left `stopped`.
+        ///
+        /// Rejects: a judge that reports `MET`, `IMPOSSIBLE` or a give-up for a delegate a person
+        /// stopped while it was being judged.
+        #[test]
+        fn a_stop_during_a_judge_request_that_succeeds_reports_no_goal_outcome() {
+            for verdict in ["MET\nit is", "IMPOSSIBLE\nit cannot", "no verdict at all"] {
+                let ran = try_hooked(
+                    "goal-stop-during-ok",
+                    "reader",
+                    Some("it is done"),
+                    None,
+                    None,
+                    false,
+                    vec![answers("done"), answers(verdict)],
+                    &|task, _| {
+                        let stop = bravebot_core::cancel::DelegateStop::default();
+                        task.stop = Some(stop.clone());
+                        crate::backend::scripted::after_request(2, move || stop.request());
+                    },
+                )
+                .map_err(|error| format!("{verdict:?} ended in {error:?}"))
+                .unwrap();
+                assert!(
+                    ran.outcome.goal.is_none(),
+                    "{verdict:?} reported an outcome for a stopped delegate"
+                );
+                assert!(ran.outcome.had_goal, "{verdict:?}");
+                assert_eq!(ran.sent, 2, "{verdict:?}: the answer and the judge");
+                assert_eq!(ran.outcome.reply_for_display(), "done");
+            }
+        }
+
+        /// DELEGATE-70: a stop that lands while the delegate's own answering request is out is a stop
+        /// before the answer was judged: no judge is asked, no outcome is reported, and the delegate
+        /// is known to have had a goal, so its board task is not recorded `finished`.
+        ///
+        /// Rejects: a delegate with a goal whose stop leaves nothing to tell it from one with no goal.
+        #[test]
+        fn a_stop_during_the_answering_request_is_a_goal_never_judged() {
+            let ran = try_hooked(
+                "goal-stop-answering",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                false,
+                vec![answers("done"), answers("MET\nit is")],
+                &|task, _| {
+                    let stop = bravebot_core::cancel::DelegateStop::default();
+                    task.stop = Some(stop.clone());
+                    crate::backend::scripted::after_request(1, move || stop.request());
+                },
+            )
+            .unwrap();
+            assert_eq!(ran.sent, 1, "no judge was asked");
+            assert!(ran.outcome.goal.is_none());
+            assert!(ran.outcome.had_goal);
+        }
+
+        /// A delegate with no goal has none to be judged, so a stop is no goal that never was.
+        ///
+        /// Rejects: a `had_goal` that is true for every delegate.
+        #[test]
+        fn a_delegate_without_a_goal_did_not_have_one_judged_or_not() {
+            let ran = run("goal-none-had", None, None, &["done"]);
+            assert!(!ran.outcome.had_goal);
         }
     }
 

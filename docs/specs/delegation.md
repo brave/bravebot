@@ -2313,8 +2313,10 @@ on it does not start on work that may be half done.
 
 A delegate that has a goal ([DELEGATE-70](#DELEGATE-70)) whose outcome is anything but met is
 recorded `stopped` as well, and not `finished`, so a task that depends on it does not start on work
-the judge did not accept. A delegate whose goal was met is recorded `finished`. The driver reads the
-outcome it reached and not the report.
+the judge did not accept. So is one that had a goal and has no outcome, because it was stopped
+before its goal was judged or was answered from a replay. A delegate whose goal was met is recorded
+`finished`. The driver reads the outcome it reached and whether there was a goal, and not the
+report.
 
 The order of starts depends on the declared dependencies, the driver's statuses and the bounds. It
 does not depend on what a report or a message says: a report that claims the work succeeded starts no
@@ -3676,7 +3678,9 @@ whether the delegate is sent back and nothing it may do.
   can never be met.
 - A first line that is no verdict, an answer the driver may not read and a request that failed
   each end the goal, as [GOAL-6](goal.md#GOAL-6) says. A stop that lands while the judge request
-  is out is a stop, and reports no goal outcome.
+  is out, whether the request fails or succeeds and whatever verdict it brings, is a stop: the
+  verdict is not taken, the delegate finishes with the answer it gave, and no goal outcome is
+  reported.
 
 No judge is asked once the delegate has no round left to be sent back to: on its limiting round, or
 once its token budget is spent ([DELEGATE-6](#DELEGATE-6), [DELEGATE-29](#DELEGATE-29)). The rounds
@@ -3716,15 +3720,22 @@ is one: no judge is asked and nothing is spent on one. While answers are still r
 delegate it is sent back, with a fixed sentence of the driver's as the user turn and none of a
 model's words, so that its later rounds replay; where none are, it finishes with the last answer
 recorded and reports no goal outcome. The recorded answers are finite, so the sends back end. A
-delegate stopped while the judge request is out likewise reports none.
+delegate stopped while the judge request is out, or before its answer was judged, likewise reports
+none.
 
 **The board.** A delegate that has a goal and whose goal did not end as met (it gave up, with or
 without the judge's reason, the judge could not be reached, it had no tools left, its budget was
 spent, or the judge said the goal can never be met) is recorded `stopped` on the board and not
 `finished`, as one that used its whole bound is ([DELEGATE-38](#DELEGATE-38)), so a task that depends
-on it does not start on work the judge did not accept. One whose goal was met, and one with no goal,
-is recorded as any other delegate that returned is. The driver decides it from the outcome it
-reached and does not read the report.
+on it does not start on work the judge did not accept. So is one that had a goal and has no outcome
+for it, because it was stopped before its answer was judged, while its answer or the judge's
+request was out, or because it was answered from a replay ([DELEGATE-64](#DELEGATE-64)): the driver
+holds whether the delegate had a goal apart from how the goal ended, so that no outcome is not read
+as no goal. A replayed task is recorded `stopped` even where the recorded run met its goal and
+recorded `finished`, since the record holds no verdict and the replay cannot tell the two apart; a
+task that depends on it waits on a replay until the run is made live. One whose goal was met, and
+one with no goal, is recorded as any other delegate that returned is. The driver decides it from the
+outcome it reached and whether there was a goal, and does not read the report.
 
 **The trail.** The trail records, under the delegate's number, one entry at the end of the
 delegate's goal, giving its outcome and the number of rounds it took. It records no entry for each
@@ -3768,6 +3779,8 @@ watching it.
 `verified-by: bravebot_agent::turn::the_judges_request_is_a_goal_line_of_the_record`
 `verified-by: bravebot_agent::turn::a_failed_judge_request_is_a_failed_goal_line_of_the_record`
 `verified-by: bravebot_agent::turn::a_stop_during_the_judge_request_reports_no_goal_outcome`
+`verified-by: bravebot_agent::turn::a_stop_during_a_judge_request_that_succeeds_reports_no_goal_outcome`
+`verified-by: bravebot_agent::turn::a_stop_during_the_answering_request_is_a_goal_never_judged`
 `verified-by: bravebot_agent::turn::a_failed_judge_request_after_a_reason_gives_up_with_that_reason`
 `verified-by: bravebot_agent::turn::an_unreadable_judge_reply_after_a_reason_gives_up_with_that_reason`
 `verified-by: bravebot_agent::turn::a_bare_not_met_is_not_told_as_a_judge_that_could_not_be_reached`
