@@ -79,8 +79,9 @@ only part of a symbol. This is an exception to "any exact unique passage" above.
 edited file is synced before it is renamed over the file, and its directory after, so a crash
 leaves the complete old file or the complete edited one. That holds for an edit through a symbolic
 link as well, which replaces the file the link leads to and leaves the link. A file that is written
-in place for want of its other hard links is synced after the copy and can be left holding part of
-the edit by a failure during it. On other hosts every existing file is written in place, so every
+in place because it has hard links, all of which were found, is synced after the copy and can be
+left holding part of the edit by a failure during it. A file with a hard link that was not found
+is refused before it is truncated. On other hosts every existing file is written in place, so every
 edit has that in-place limit: it is synced after the copy, and a failure during the copy can leave
 part of the edit.
 

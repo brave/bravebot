@@ -2519,8 +2519,12 @@ impl Workspace {
             contents.label(),
             expected,
             false,
-            |resolved, proof, _| {
-                write_beneath(resolved, contents.clone().declassify(proof).as_bytes())
+            |resolved, proof, known_names| {
+                write_beneath(
+                    resolved,
+                    contents.clone().declassify(proof).as_bytes(),
+                    known_names.unwrap_or(1),
+                )
             },
         )
     }
@@ -2589,8 +2593,9 @@ impl Workspace {
     /// void the write. This is the one place any approval of a write is checked.
     ///
     /// `staged` asks for the body to be staged beside the destination (WRITE-10). `put` is told
-    /// whether to write in place instead, which it must do: that is so for a staged write where
-    /// [`may_keep_an_unfound_link`] holds.
+    /// how many names of the file the write accounts for where it must write in place instead,
+    /// and `None` where it stages: that is `Some` for a staged write where
+    /// [`may_keep_an_unfound_link`] holds and for every write that is not staged.
     fn write_released<S: Sink>(
         &self,
         policy: &mut Policy<'_, S>,
@@ -2598,7 +2603,11 @@ impl Workspace {
         label: bravebot_core::label::Label,
         expected: Option<Prepared>,
         staged: bool,
-        put: impl FnOnce(&Path, &bravebot_core::policy::Declassification, bool) -> std::io::Result<()>,
+        put: impl FnOnce(
+            &Path,
+            &bravebot_core::policy::Declassification,
+            Option<u64>,
+        ) -> std::io::Result<()>,
     ) -> Result<PathBuf, WorkspaceError> {
         let resolved = self.resolve(&relative)?;
         let written = policy.file_authority().key(&self.trust_key(&relative));
@@ -2611,6 +2620,13 @@ impl Workspace {
         // the file may have another link, the write goes in place instead, so every hard link gets
         // the new bytes and no name is left holding bytes the write does not account for.
         let in_place = staged && may_keep_an_unfound_link(&resolved, others.complete);
+        // Where the file is written in place, the names the walk finds for it, this one included,
+        // are the names the write accounts for. The file system's link count says whether it has
+        // one more, which may lie outside every open directory or beyond where the walk stopped,
+        // and the write is then refused before anything is written (TRUST-10). Counted from the
+        // walk for the file's own names and not from `others`, whose keys also spell one name
+        // another way.
+        let known_names = (in_place || !staged).then(|| self.names_known_of(&resolved));
         let staged = staged && !in_place;
         // A staged write puts a new file at the name the path lands on, so a hard link to the file
         // it replaces keeps the old bytes. Taken from `others`, the lookup whose completeness
@@ -2685,7 +2701,7 @@ impl Workspace {
 
         #[cfg(test)]
         self.hold_while_descending(&relative);
-        put(&resolved, &proof, in_place).map_err(|e| WorkspaceError::Io {
+        put(&resolved, &proof, known_names).map_err(|e| WorkspaceError::Io {
             path: relative,
             detail: e.to_string(),
         })?;
@@ -3006,8 +3022,10 @@ impl Workspace {
         #[cfg(test)]
         self.hold_while_descending(&self.relative_display(path));
         match was {
-            Before::Bytes(bytes) => bravebot_sandbox::beneath::write_file(&lands, bytes)
-                .map_err(|e| failed(e.to_string())),
+            Before::Bytes(bytes) => {
+                bravebot_sandbox::beneath::write_file(&lands, bytes, self.names_known_of(&lands))
+                    .map_err(|e| failed(e.to_string()))
+            }
             Before::Nothing => match bravebot_sandbox::beneath::remove_file(&lands) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 other => other.map_err(|e| failed(e.to_string())),
@@ -6076,14 +6094,21 @@ impl Workspace {
 /// opened beneath that descriptor without following a link, so a directory on the way, or the
 /// file, replaced by a link since the resolve is refused rather than written through. Elsewhere
 /// the file is written by path, and such a link is followed (TRUST-10, Known costs).
-fn write_beneath(resolved: &Path, contents: &[u8]) -> std::io::Result<()> {
+fn write_beneath(resolved: &Path, contents: &[u8], known_names: u64) -> std::io::Result<()> {
     use std::io::Write as _;
-    open_truncated_beneath(resolved)?.write_all(contents)
+    open_truncated_beneath(resolved, known_names)?.write_all(contents)
 }
 
 /// Open `resolved` for writing, created if it is absent and truncated, as `std::fs::write` does.
 /// Where [`write_beneath`] says a link is refused, this refuses it too.
-fn open_truncated_beneath(resolved: &Path) -> std::io::Result<std::fs::File> {
+///
+/// On Unix the file is opened without `O_TRUNC` and truncated once the descriptor's own metadata
+/// says it is a plain file with no name the caller did not find: `known_names` is how many names
+/// of it the caller found, this one included. A file with more names than that is refused with
+/// nothing written, since the truncation and the bytes would change the file under a name that
+/// may be outside the working directory (TRUST-10). A hard link is a plain file to the walk and
+/// the open follows none, so only the link count of the file opened says so.
+fn open_truncated_beneath(resolved: &Path, known_names: u64) -> std::io::Result<std::fs::File> {
     #[cfg(unix)]
     {
         use rustix::fs::{Mode, OFlags};
@@ -6091,15 +6116,23 @@ fn open_truncated_beneath(resolved: &Path) -> std::io::Result<std::fs::File> {
             return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
         };
         let held = bravebot_sandbox::beneath::directory(parent)?;
-        Ok(std::fs::File::from(rustix::fs::openat(
+        let file = std::fs::File::from(rustix::fs::openat(
             &held,
             name,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::from_raw_mode(0o666),
-        )?))
+        )?);
+        let found = file.metadata()?;
+        // Only a plain file is truncated, and only a plain file is checked for another name.
+        if found.is_file() {
+            bravebot_sandbox::beneath::refuse_a_shared_file(&found, known_names)?;
+            file.set_len(0)?;
+        }
+        Ok(file)
     }
     #[cfg(not(unix))]
     {
+        let _ = known_names;
         std::fs::OpenOptions::new()
             .write(true)
             .create(true)
@@ -6113,12 +6146,14 @@ fn open_truncated_beneath(resolved: &Path) -> std::io::Result<std::fs::File> {
 /// what it held.
 ///
 /// With `in_place`, the stage's bytes are copied into `resolved` itself once `fill` returns `Ok`,
-/// so every hard link of the file holds them. A failure of the copy part way leaves part of them
+/// so every hard link of the file holds them. `in_place` is how many names of the file the write
+/// found, and the copy is refused before anything is written where the file has more
+/// (TRUST-10). A failure of the copy part way leaves part of them
 /// in the file. [`Workspace::write_released`] asks for that where [`may_keep_an_unfound_link`]
 /// holds.
 fn put_staged(
     resolved: &Path,
-    in_place: bool,
+    in_place: Option<u64>,
     fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let parent = resolved
@@ -6129,8 +6164,8 @@ fn put_staged(
     // file's mode, so bytes bound for a private file are not readable by other accounts while
     // they are staged. A stage for a new name gets the mode a write in place gives a new file. A
     // stage copied into the file in place never takes a mode, so it stays private.
-    let replacing =
-        in_place || std::fs::symlink_metadata(resolved).is_ok_and(|found| found.is_file());
+    let replacing = in_place.is_some()
+        || std::fs::symlink_metadata(resolved).is_ok_and(|found| found.is_file());
     // A writable file in a directory that refuses new files cannot be written this way. The
     // error says so, since the file itself is not what refused.
     let mut staged = Staged::create_in(parent, replacing).map_err(|e| {
@@ -6143,8 +6178,8 @@ fn put_staged(
         )
     })?;
     fill(staged.file())?;
-    if in_place {
-        return staged.copy_into(resolved);
+    if let Some(known_names) = in_place {
+        return staged.copy_into(resolved, known_names);
     }
     staged.keep_as(resolved)
 }
@@ -6396,9 +6431,10 @@ impl Staged {
     }
 
     /// Write the staged bytes into the file at `destination`, opened in place and truncated, so
-    /// every hard link of that file holds them. The stage is removed when it is dropped. A copy
+    /// every hard link of that file holds them. A file with more names than `known_names` is
+    /// refused before it is truncated. The stage is removed when it is dropped. A copy
     /// that fails part way leaves part of the bytes in the file.
-    fn copy_into(&mut self, destination: &Path) -> std::io::Result<()> {
+    fn copy_into(&mut self, destination: &Path, known_names: u64) -> std::io::Result<()> {
         use std::io::{Seek as _, Write as _};
         // Not following a link keeps what the rename gives: a link put at the name after it was
         // resolved fails the write and is not written through. The directory holding the name is
@@ -6406,7 +6442,7 @@ impl Staged {
         let staged = self.file();
         staged.flush()?;
         staged.seek(std::io::SeekFrom::Start(0))?;
-        let mut written = open_truncated_beneath(destination)?;
+        let mut written = open_truncated_beneath(destination, known_names)?;
         #[cfg(test)]
         if persistence_point("in-place-copy").is_some() {
             // Four bytes are copied, as a copy that stops part way leaves.
@@ -9305,19 +9341,18 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// TRUST-4 and WRITE-10 where the lookup of the file's names cannot finish. b.txt is a hard
-    /// link of a.txt that the lookup does not find, and the bytes are untrusted under a.txt's own
-    /// rule. The write goes in place, so b.txt holds the new bytes, it is still the same file as
-    /// a.txt, and no stage is left. A staged write here leaves b.txt holding the untrusted old bytes
-    /// under no key the write records, and a later read through b.txt that no longer finds a.txt
-    /// as another name reads those bytes as trusted.
+    /// TRUST-4, WRITE-10 and TRUST-10 where the lookup of the file's names cannot finish. b.txt is
+    /// a hard link of a.txt that the lookup does not find, so the file has more names than the
+    /// write found. It might be outside the working directory, so the write is refused with
+    /// nothing written: a.txt and b.txt hold the old bytes, are still one file, no stage is left,
+    /// and the trust of both names is as it was.
     #[cfg(unix)]
     #[expect(
         clippy::let_underscore_must_use,
         reason = "removing a scratch directory that may not exist is not a failure"
     )]
     #[test]
-    fn a_file_whose_hard_links_cannot_all_be_found_is_written_in_place() {
+    fn a_file_whose_hard_links_cannot_all_be_found_is_not_written() {
         use bravebot_core::file_authority::FileAuthority;
         use bravebot_core::{CapabilitySet, RecordingSink, ReleasePlan, Routing, TrustStore};
         use std::os::unix::fs::MetadataExt;
@@ -9343,40 +9378,47 @@ mod tests {
         .unwrap()
         .with_file_authority(authority.clone());
         workspace.stop_link_walks_after(0);
+        let trusted_before = [
+            authority.snapshot().is_trusted("a.txt"),
+            authority.snapshot().is_trusted("b.txt"),
+        ];
 
-        workspace
-            .write_released(
-                &mut policy,
-                "a.txt".to_string(),
-                Label::trusted_public(),
-                None,
-                true,
-                |resolved, _proof, in_place| {
-                    put_staged(resolved, in_place, |file| {
-                        use std::io::Write;
-                        file.write_all(b"the trusted replacement\n")
-                    })
-                },
-            )
-            .unwrap();
+        let result = workspace.write_released(
+            &mut policy,
+            "a.txt".to_string(),
+            Label::trusted_public(),
+            None,
+            true,
+            |resolved, _proof, in_place| {
+                put_staged(resolved, in_place, |file| {
+                    use std::io::Write;
+                    file.write_all(b"the trusted replacement\n")
+                })
+            },
+        );
 
-        let held = std::fs::read_to_string(root.join("b.txt")).unwrap();
         assert!(
-            !(held == "UNTRUSTED_OLD_BYTES\n" && authority.snapshot().is_trusted("b.txt")),
-            "b.txt holds the untrusted old bytes and was trusted"
+            matches!(&result, Err(WorkspaceError::Io { .. })),
+            "a file with a name the write did not find was written: {result:?}"
         );
+        for name in ["a.txt", "b.txt"] {
+            assert_eq!(
+                std::fs::read_to_string(root.join(name)).unwrap(),
+                "UNTRUSTED_OLD_BYTES\n",
+                "{name} was changed by a write that was refused"
+            );
+        }
         assert_eq!(
-            held, "the trusted replacement\n",
-            "the write was staged although a hard link of the file was not found"
-        );
-        assert_eq!(
-            std::fs::read_to_string(root.join("a.txt")).unwrap(),
-            "the trusted replacement\n"
+            [
+                authority.snapshot().is_trusted("a.txt"),
+                authority.snapshot().is_trusted("b.txt")
+            ],
+            trusted_before,
+            "a write that was refused changed what is trusted"
         );
         assert_eq!(
             std::fs::metadata(root.join("a.txt")).unwrap().ino(),
-            std::fs::metadata(root.join("b.txt")).unwrap().ino(),
-            "a.txt is a new file, so the write was not made in place"
+            std::fs::metadata(root.join("b.txt")).unwrap().ino()
         );
         assert_eq!(names_in(&root), ["a.txt", "b.txt"]);
         std::fs::remove_dir_all(root).unwrap();
@@ -9541,6 +9583,86 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// TRUST-10 and WRITE-10 for a name that is a hard link to a file outside the working
+    /// directory, written by each path that writes in place: a trusted write ([`Workspace::write`]),
+    /// an approved write whose lookup of names could not finish, and a put back of old bytes
+    /// (rewind and `/hunks`). Each is refused, and the file outside keeps its bytes and is not
+    /// truncated. The regression it rejects: an open with `O_TRUNC`, or a `set_len(0)` before the
+    /// link count is looked at, which empties the file outside and writes the new bytes into it.
+    /// The link is made as the test user, so no `protected_hardlinks` setting decides the result.
+    #[cfg(unix)]
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "removing a scratch directory that may not exist is not a failure"
+    )]
+    #[test]
+    fn a_write_in_place_does_not_change_a_file_hard_linked_to_one_outside() {
+        enum By {
+            Trusted,
+            Approved,
+            PutBack,
+        }
+        for (label, by) in [
+            ("trusted", By::Trusted),
+            ("approved", By::Approved),
+            ("put-back", By::PutBack),
+        ] {
+            let base =
+                crate::testutil::scratch_dir(&format!("bravebot-write-outside-link-{label}"));
+            let _ = std::fs::remove_dir_all(&base);
+            let root = base.join("root");
+            let outside = base.join("outside");
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::create_dir_all(&outside).unwrap();
+            let victim = outside.join("victim.txt");
+            std::fs::write(&victim, "the person's own file\n").unwrap();
+            std::fs::hard_link(&victim, root.join("linked.txt")).unwrap();
+            let workspace = Workspace::new(&root).unwrap();
+            let mut sink = bravebot_core::RecordingSink::new();
+            let mut policy = endorsed_write("linked.txt", &mut sink);
+            let name = || Labelled::new("linked.txt".to_string(), Label::untrusted_public());
+
+            let result = match by {
+                By::Trusted => workspace
+                    .write(
+                        &mut policy,
+                        &Labelled::trusted("linked.txt".to_string()),
+                        &Labelled::trusted("OVERWRITTEN\n".to_string()),
+                    )
+                    .map(|_| ()),
+                By::Approved => {
+                    workspace.stop_link_walks_after(0);
+                    workspace
+                        .write_endorsed(
+                            &mut policy,
+                            &name(),
+                            &Labelled::new("OVERWRITTEN\n".to_string(), Label::untrusted_public()),
+                        )
+                        .map(|_| ())
+                }
+                By::PutBack => workspace.put_back_asked(
+                    &workspace.root().join("linked.txt"),
+                    &Before::Bytes(b"OVERWRITTEN\n".to_vec()),
+                ),
+            };
+
+            assert!(result.is_err(), "{label}: the write answered {result:?}");
+            assert_eq!(
+                std::fs::read_to_string(&victim).unwrap(),
+                "the person's own file\n",
+                "{label}: the file outside was changed"
+            );
+            assert_eq!(
+                std::fs::read_to_string(root.join("linked.txt")).unwrap(),
+                "the person's own file\n",
+                "{label}: the name inside was changed"
+            );
+            assert_eq!(names_in(&outside), ["victim.txt"], "{label}");
+            assert_eq!(names_in(&root), ["linked.txt"], "{label}: a stage was left");
+            std::fs::remove_dir_all(base).unwrap();
+        }
+    }
+
     /// A stage that replaces a file is created with mode 0600, so bytes bound for a private file
     /// are not readable by another account while they are staged, and the replaced file then keeps
     /// its own mode. A file made at a new name gets the mode `std::fs::write` gives one. A stage
@@ -9666,17 +9788,18 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// WRITE-10 on the path that writes in place, through `write_endorsed`: a.txt has a hard
-    /// link, b.txt, that the lookup does not find, and the directory is writable. Both names hold
-    /// the new bytes and are still one file, and no stage is left. A write that staged and renamed
-    /// would leave b.txt holding the old bytes.
+    /// WRITE-10 and TRUST-10 on the path that writes in place, through `write_endorsed`: a.txt has
+    /// a hard link, b.txt, that the lookup does not find, so the file has a name the write did not
+    /// find, which may be outside the working directory. The write is refused with nothing
+    /// written, both names hold the old bytes and are still one file, and no stage is left. A
+    /// write that truncated first would leave both names empty or holding the new bytes.
     #[cfg(unix)]
     #[expect(
         clippy::let_underscore_must_use,
         reason = "removing a scratch directory that may not exist is not a failure"
     )]
     #[test]
-    fn an_approved_write_of_a_file_with_an_unfound_hard_link_gives_both_names_the_new_bytes() {
+    fn an_approved_write_of_a_file_with_an_unfound_hard_link_is_refused_and_changes_neither_name() {
         use std::os::unix::fs::MetadataExt;
         let root = crate::testutil::scratch_dir("bravebot-in-place-endorsed-hard-link");
         let _ = std::fs::remove_dir_all(&root);
@@ -9688,25 +9811,26 @@ mod tests {
         let mut sink = bravebot_core::RecordingSink::new();
         let mut policy = endorsed_write("a.txt", &mut sink);
 
-        workspace
-            .write_endorsed(
-                &mut policy,
-                &Labelled::new("a.txt".to_string(), Label::untrusted_public()),
-                &Labelled::new("the replacement\n".to_string(), Label::untrusted_public()),
-            )
-            .unwrap();
+        let result = workspace.write_endorsed(
+            &mut policy,
+            &Labelled::new("a.txt".to_string(), Label::untrusted_public()),
+            &Labelled::new("the replacement\n".to_string(), Label::untrusted_public()),
+        );
 
+        assert!(
+            matches!(&result, Err(WorkspaceError::Io { .. })),
+            "{result:?}"
+        );
         for name in ["a.txt", "b.txt"] {
             assert_eq!(
                 std::fs::read_to_string(root.join(name)).unwrap(),
-                "the replacement\n",
-                "{name} did not get the new bytes"
+                "the original\n",
+                "{name} was changed by a write that was refused"
             );
         }
         assert_eq!(
             std::fs::metadata(root.join("a.txt")).unwrap().ino(),
-            std::fs::metadata(root.join("b.txt")).unwrap().ino(),
-            "the write replaced the file instead of writing it in place"
+            std::fs::metadata(root.join("b.txt")).unwrap().ino()
         );
         assert_eq!(names_in(&root), ["a.txt", "b.txt"]);
         std::fs::remove_dir_all(root).unwrap();
