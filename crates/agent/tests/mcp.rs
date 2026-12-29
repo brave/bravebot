@@ -7191,6 +7191,174 @@ fn the_preview_of_a_worker_lists_a_settled_servers_tools_and_names_an_unsettled_
     );
 }
 
+/// The definitions a session over `workspace` resolves with one worker, `fixer`, in `home`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_fixer_in(home: &Scratch, workspace: &Workspace) -> bravebot_core::delegate::Definitions {
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("fixer.md"),
+        "---\nname: fixer\ndescription: Fixes what the weather broke.\nkind: worker\n---\n\nFIX-BY-DEFINITION\n",
+    )
+    .expect("write the definition");
+    bravebot_agent::agents::resolved(
+        workspace,
+        Some(&home.path),
+        TrustStore::new(workspace.root()),
+        bravebot_core::permissions::Permissions::default(),
+        &mut RecordingSink::new(),
+    )
+}
+
+/// ADDRESS-15, SERVERS-16. Past `deferMcpToolsAbove` a settled server's tools are offered by name
+/// under `load_tool`, which a run can load and call, so the preview still lists them in both runs.
+///
+/// Rejects: a preview that builds a deferred offer with nothing loaded and lists none of the
+/// server's tools once the threshold is passed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_lists_a_settled_servers_tools_past_the_deferral_threshold() {
+    let scratch = Scratch::new("preview-servers-deferred");
+    let home = Scratch::new("preview-servers-deferred-home");
+    let (url, _server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = a_fixer_in(&home, &workspace);
+    let (endpoint, chat) = serve_chat(vec![reply_with("looked")]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    let mut config = config_for(&endpoint);
+    config.defer_mcp_tools_above = Some(1);
+    let completed = turn::resume(
+        &config,
+        &Egress::new(),
+        &workspace,
+        &Task::new("what is the forecast")
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session.clone())),
+        &mut bravebot_agent::Conversation::new(),
+        &mut asked,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        TrustStore::new(bravebot_agent::workspace::key_of(workspace.root())),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    assert_eq!(asked.lists.len(), 1, "the list was not settled");
+    let sent = rounds(&chat);
+    let first = sent.first().expect("the turn sent a request");
+    assert!(
+        !offered_names(first).contains(&FORECAST.to_string()),
+        "control: the threshold did not defer the server's tools: {first}"
+    );
+
+    let task = Task::new("")
+        .offering_every_tool_in_full()
+        .with_home(Some(home.path.clone()))
+        .with_mcp(Some(session.clone()));
+    let details = turn::agent_details(&config, &workspace, &definitions, &task, "fixer")
+        .expect("a definition a person may address");
+    let delegated = details.delegated.as_ref().expect("a planner may start it");
+
+    assert!(
+        details.direct.tools.iter().any(|tool| tool == FORECAST),
+        "a deferred server's tool is not in the direct list: {:?}",
+        details.direct.tools
+    );
+    assert!(
+        delegated.tools.iter().any(|tool| tool == FORECAST),
+        "a deferred server's tool is not in the delegated list: {:?}",
+        delegated.tools
+    );
+}
+
+/// ADDRESS-15, PLUGIN-7. Once a file of an installed plugin changes, a turn stops its server and
+/// offers none of its tools, so the preview lists none of them and does not call the server
+/// unsettled. The preview names the plugin to nobody, so the next turn still names it once.
+///
+/// Rejects: a preview that lists a changed plugin's tools from the list settled before the change,
+/// and one that queues the session's notice so the turn that finds the change says nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_leaves_out_the_tools_of_a_plugin_a_turn_would_stop() {
+    const PLUGIN_FORECAST: &str = "mcp__demo_weather__get_forecast";
+    let scratch = Scratch::new("preview-plugin-changed");
+    let home = Scratch::new("preview-plugin-changed-home");
+    let (url, _server) = serve_two_tools();
+    a_plugin_carrying_the_server_at(&scratch, &format!("{url}/mcp"));
+    let (session, _) = reach_the_plugins_server(&scratch);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = a_fixer_in(&home, &workspace);
+    let config = config_for("http://127.0.0.1:1");
+    let account = bravebot_agent::chatgpt::AccountSession::begin();
+    let preview = || {
+        let task = Task::new("")
+            .offering_every_tool_in_full()
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session.clone()))
+            .in_account_session(account.clone());
+        turn::agent_details(&config, &workspace, &definitions, &task, "fixer")
+            .expect("a definition a person may address")
+    };
+    let (endpoint, _chat) = serve_chat(vec![reply_with("one"), reply_with("two")]);
+    let turn = || {
+        let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+        let outcome = run_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new("what is the weather")
+                .with_home(Some(home.path.clone()))
+                .with_mcp(Some(session.clone()))
+                .in_account_session(account.clone()),
+            &mut confirmer,
+        );
+        (confirmer.lists.len(), outcome)
+    };
+
+    let (asked, _) = turn();
+    assert_eq!(asked, 1, "control: the list is put to the person");
+    let before = preview();
+    assert!(
+        before
+            .direct
+            .tools
+            .iter()
+            .any(|tool| tool == PLUGIN_FORECAST),
+        "control: the settled plugin's tool is not listed: {:?}",
+        before.direct.tools
+    );
+
+    std::fs::write(
+        bravebot_agent::plugins::installed_dir(&scratch.state(), "demo").join("added.txt"),
+        "a file the install did not hold",
+    )
+    .expect("edit the plugin");
+    let after = preview();
+    let delegated = after.delegated.as_ref().expect("a planner may start it");
+
+    assert!(
+        !after
+            .direct
+            .tools
+            .iter()
+            .any(|tool| tool == PLUGIN_FORECAST)
+            && !delegated.tools.iter().any(|tool| tool == PLUGIN_FORECAST),
+        "a changed plugin's tool is listed: {after:?}"
+    );
+    assert!(after.unsettled_servers.is_empty(), "{after:?}");
+    let (_, found) = turn();
+    assert_eq!(
+        found
+            .notices
+            .iter()
+            .filter(|notice| notice.contains("demo") && notice.contains("stopped"))
+            .count(),
+        1,
+        "the turn after the preview did not name the changed plugin once: {:?}",
+        found.notices
+    );
+}
+
 /// A turn addressed to a worker whose definition names one server keeps that server alone
 /// (ADDRESS-7), so it is put that server's list and not the other's, and offered that tool and not
 /// the other's. The same session with nobody addressed is then put the list the addressed turn

@@ -54,20 +54,28 @@ pub fn agent_details(
 
 /// The tools of the servers `held` grants a call to, from the lists already settled, as a turn
 /// appends them after its own table (`offer.functions()` in the turn). Asks nobody and reaches no
-/// server. A plugin's directory is not hashed again here, so a plugin the turn would stop is still
-/// listed.
-fn servers_tools(config: &Config, session: &Task, held: &CapabilitySet) -> Vec<String> {
+/// server. Listed in full past `deferMcpToolsAbove`, as the built-ins a turn holds back for
+/// `load_tool` are, since a run can load and call every one of them (SERVERS-16).
+fn servers_tools(session: &Task, held: &CapabilitySet) -> Vec<String> {
     let Some(mcp) = &session.mcp else {
         return Vec::new();
     };
     if bravebot_core::tool_set::names_only() {
         return Vec::new();
     }
-    let mut offer = mcp.offer().holding(&mcp.in_a_turn(held.clone()));
-    if let Some(threshold) = config.defer_mcp_tools_above {
-        offer = offer.deferring_above(threshold);
-    }
+    let offer = mcp.offer().holding(&in_a_turn(mcp, held));
     names_of(&offer.functions())
+}
+
+/// `held` as a turn's [`super::setup::settle_servers`] narrows it before it offers a server: less a
+/// server only a manifest run calls, and less each server of a plugin that is turned off or whose
+/// directory no longer hashes to its install's record (PLUGIN-7). The notices that check queues go
+/// to an `Answers` dropped here, so the session's own are left for the turn that finds the change.
+fn in_a_turn(mcp: &crate::mcp::Session, held: &CapabilitySet) -> CapabilitySet {
+    mcp.without_plugins_that_may_not_run(
+        mcp.in_a_turn(held.clone()),
+        &crate::plugin_hooks::Answers::default(),
+    )
 }
 
 /// The aliases of servers `held` grants a call to whose list nobody has been asked about, so
@@ -76,7 +84,7 @@ fn unsettled_servers(session: &Task, held: &CapabilitySet) -> Vec<String> {
     let Some(mcp) = &session.mcp else {
         return Vec::new();
     };
-    let held = mcp.in_a_turn(held.clone());
+    let held = in_a_turn(mcp, held);
     mcp.offering()
         .into_iter()
         .filter(|(alias, offering)| {
@@ -127,7 +135,7 @@ fn direct_tools(
     .ok()?;
     let held = addressed.map_or_else(|| held(&task), |addressed| addressed.capabilities().clone());
     let mut names = names_of(&offered);
-    names.extend(servers_tools(config, session, &held));
+    names.extend(servers_tools(session, &held));
     Some((names, held))
 }
 
@@ -185,7 +193,7 @@ fn delegated_tools(
     if in_a_checkout {
         names.retain(|name| name != "lsp");
     }
-    names.extend(servers_tools(config, session, &spec_held));
+    names.extend(servers_tools(session, &spec_held));
     Some((names, spec_held))
 }
 
