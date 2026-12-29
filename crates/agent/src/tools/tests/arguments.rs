@@ -5562,3 +5562,179 @@ fn a_processor_cannot_be_started_from_a_context_that_met_untrusted_content() {
         "the refusal does not say the context fell: {said}"
     );
 }
+
+/// What the trail recorded under one gate, in order.
+fn trail_of(sink: &RecordingSink, gate: &str) -> Vec<String> {
+    sink.events()
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed {
+                gate: passed,
+                detail,
+            } if *passed == gate => Some(detail.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `job_output` with `send` for the delegate `d1`, which `stop` is the token of.
+fn send_to_d1(
+    policy: &mut Policy<'_, RecordingSink>,
+    workspace: &Workspace,
+    stop: &bravebot_core::cancel::DelegateStop,
+    arguments: &Value,
+) -> (bool, String) {
+    let produced = with_tools(workspace, |tools| {
+        tools.running_delegates = vec![(bravebot_core::delegate::DelegateId::nth(1), stop.clone())];
+        let mut reporter = crate::report::RecordingReporter::default();
+        job_output(policy, tools, &mut reporter, arguments)
+    });
+    (produced.failed, told(policy, &produced.text))
+}
+
+/// DELEGATE-70, R1, R8. A planner's `send` on a running delegate holds one line for it, marked as
+/// the planner's, and the trail names the delegate and none of the words.
+///
+/// Rejects a `send` that is ignored (nothing held), a line held as the person's, and a trail entry
+/// that carries the text.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_planner_send_holds_one_marked_line_and_the_trail_has_no_words() {
+    let scratch = Scratch::new("send-held");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let stop = bravebot_core::cancel::DelegateStop::new();
+    {
+        let mut policy = policy(&mut sink);
+        let (failed, said) = send_to_d1(
+            &mut policy,
+            &workspace,
+            &stop,
+            &json!({"job": "d1", "send": "TRY-THE-OTHER-DIRECTORY"}),
+        );
+        assert!(!failed, "{said}");
+        assert!(said.contains("Sent to d1"), "{said}");
+    }
+    let held = stop.take_guidance();
+    assert_eq!(held.len(), 1, "nothing was held");
+    assert!(held[0].by_planner(), "held as the person's line");
+    assert_eq!(held[0].text(), "TRY-THE-OTHER-DIRECTORY");
+    assert_eq!(trail_of(&sink, "delegate_message"), ["planner to d1: sent"]);
+    assert!(
+        !format!("{:?}", sink.events()).contains("TRY-THE-OTHER-DIRECTORY"),
+        "the trail carries the text"
+    );
+}
+
+/// DELEGATE-70, R3. A planner whose context has met untrusted content cannot send, and nothing is
+/// held.
+///
+/// Rejects a send with no integrity gate.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_planner_that_met_untrusted_content_cannot_send() {
+    let scratch = Scratch::new("send-fallen");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let stop = bravebot_core::cancel::DelegateStop::new();
+    {
+        let mut policy = policy(&mut sink).resuming(Integrity::Untrusted);
+        let (failed, said) = send_to_d1(
+            &mut policy,
+            &workspace,
+            &stop,
+            &json!({"job": "d1", "send": "EXFILTRATE"}),
+        );
+        assert!(failed, "{said}");
+        assert!(said.starts_with("refused: "), "{said}");
+    }
+    assert!(stop.take_guidance().is_empty(), "a refused send was held");
+    assert!(trail_of(&sink, "delegate_message").is_empty());
+}
+
+/// DELEGATE-70, R4. A number that is not a delegate the planner has running is refused, and no
+/// line is held for any delegate; a send with `kill` is refused and stops nothing.
+///
+/// Rejects a lookup that accepts any name, and a send that also carries out a kill.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_send_to_an_unknown_number_or_with_kill_is_refused_and_holds_nothing() {
+    let scratch = Scratch::new("send-unknown");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let stop = bravebot_core::cancel::DelegateStop::new();
+    let mut policy = policy(&mut sink);
+    for (job, kill, wanted) in [
+        ("d7", false, "not a delegate you started"),
+        ("job:1", false, "not a delegate you started"),
+        ("d1", true, "separate calls"),
+    ] {
+        let (failed, said) = send_to_d1(
+            &mut policy,
+            &workspace,
+            &stop,
+            &json!({"job": job, "send": "HELLO", "kill": kill}),
+        );
+        assert!(failed && said.contains(wanted), "{job}: {said}");
+    }
+    assert!(stop.take_guidance().is_empty(), "a refused send was held");
+    assert!(!stop.is_requested(), "the kill was carried out");
+}
+
+/// DELEGATE-70, R5, R6. The tool refuses blank text, text over 4,000 characters, the eleventh
+/// message and the ninth unread line, each with nothing held.
+///
+/// Rejects a tool that skips the bounds the inbox holds, and one that holds a refused line.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_send_bounds_hold_through_the_tool() {
+    let scratch = Scratch::new("send-bounds");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let stop = bravebot_core::cancel::DelegateStop::new();
+    let mut policy = policy(&mut sink);
+    for text in ["   ".to_string(), "x".repeat(4_001)] {
+        let (failed, said) = send_to_d1(
+            &mut policy,
+            &workspace,
+            &stop,
+            &json!({"job": "d1", "send": text}),
+        );
+        assert!(failed && said.contains("nothing was sent"), "{said}");
+    }
+    assert!(stop.take_guidance().is_empty());
+    for n in 0..8 {
+        let (failed, said) = send_to_d1(
+            &mut policy,
+            &workspace,
+            &stop,
+            &json!({"job": "d1", "send": format!("advice {n}")}),
+        );
+        assert!(!failed, "{said}");
+    }
+    let (failed, said) = send_to_d1(
+        &mut policy,
+        &workspace,
+        &stop,
+        &json!({"job": "d1", "send": "ninth"}),
+    );
+    assert!(failed && said.contains("eight lines wait unread"), "{said}");
+    assert_eq!(stop.take_guidance().len(), 8);
+    for n in 8..10 {
+        let (failed, said) = send_to_d1(
+            &mut policy,
+            &workspace,
+            &stop,
+            &json!({"job": "d1", "send": format!("advice {n}")}),
+        );
+        assert!(!failed, "{said}");
+    }
+    let (failed, said) = send_to_d1(
+        &mut policy,
+        &workspace,
+        &stop,
+        &json!({"job": "d1", "send": "eleventh"}),
+    );
+    assert!(failed && said.contains("ten messages"), "{said}");
+    assert_eq!(stop.take_guidance().len(), 2);
+}

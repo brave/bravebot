@@ -12788,6 +12788,12 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that the planner sent one running delegate a message, by the delegate's number and
+    /// no word of the text (DELEGATE-70). The number is one the kernel minted.
+    pub fn record_delegate_message_by_planner(&mut self, delegate: crate::delegate::DelegateId) {
+        self.allow("delegate_message", format!("planner to {delegate}: sent"));
+    }
+
     /// The gate a command line passes immediately before anything executes. Returns the label its
     /// output will carry.
     ///

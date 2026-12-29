@@ -781,7 +781,15 @@ impl Drop for EndsItsTask<'_> {
             }
         }
         for length in unread {
-            record_guidance(self.sink, self.id, length, "returned");
+            record_guidance(self.sink, self.id, length, false, "returned");
+        }
+        // The planner's own lines are not given to the person: only how many went unread is
+        // recorded, with no words (DELEGATE-70).
+        for _ in 0..self.stop.planner_messages_unread() {
+            self.sink.emit(bravebot_core::event::Event::GatePassed {
+                gate: "delegate_message",
+                detail: format!("planner to delegate {}: not read by the delegate", self.id),
+            });
         }
     }
 }
@@ -791,13 +799,15 @@ pub(crate) fn record_guidance(
     sink: &mut dyn Sink,
     id: bravebot_core::delegate::DelegateId,
     length: usize,
+    from_planner: bool,
     outcome: &'static str,
 ) {
     let label = bravebot_core::label::Label::trusted_public();
+    let from = if from_planner { "planner" } else { "person" };
     sink.emit(bravebot_core::event::Event::GatePassed {
         gate: "delegate_guidance",
         detail: format!(
-            "person to delegate {id}, {length} character(s), labelled {label}: {outcome}"
+            "{from} to delegate {id}, {length} character(s), labelled {label}: {outcome}"
         ),
     });
 }

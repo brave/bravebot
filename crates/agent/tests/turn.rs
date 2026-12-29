@@ -93478,6 +93478,127 @@ fn a_planner_can_see_how_far_a_delegate_has_got_and_stop_it() {
     );
 }
 
+/// DELEGATE-70, R1, R2, R7, R8 through a real turn. The planner sends advice to its running
+/// delegate: the delegate's next request carries it as a driver-framed user message naming the
+/// planner and not the person, the delegate's tool list and model are the ones it had, and the
+/// trail names the message by delegate number with none of its words.
+///
+/// Rejects a `send` that is dropped, advice framed as the person's words, advice that reaches the
+/// planner's own conversation or another run, a message that changes the delegate's tool list, and
+/// a trail entry that carries the text.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+fn a_planner_can_send_advice_to_a_running_delegate() {
+    let scratch = Scratch::new("job-output-delegate-send");
+    std::fs::write(scratch.path.join("notes.txt"), "a line\n").expect("write the file");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    // The delegate is not answered until the planner's third request, which follows the send.
+    let (endpoint, received, held) = serve_by_marker_in(
+        vec![
+            (
+                "SEND-ADVICE-TO-THE-DELEGATE",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"READ-THE-NOTES-WITH-ADVICE"}"#,
+                    ),
+                    tool_request(
+                        "job_output",
+                        r#"{"job":"d1","send":"TRY-THE-OTHER-FILE-FIRST"}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "READ-THE-NOTES-WITH-ADVICE",
+                vec![
+                    tool_request("read_file", r#"{"path":"notes.txt"}"#),
+                    reply_with("THE-DELEGATES-NOTES"),
+                ],
+            ),
+        ],
+        Order::After {
+            held: "READ-THE-NOTES-WITH-ADVICE",
+            after: "SEND-ADVICE-TO-THE-DELEGATE",
+            asked: 3,
+        },
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("SEND-ADVICE-TO-THE-DELEGATE"),
+        &mut bravebot_agent::confirm::Unattended,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    assert!(
+        held.load(Ordering::SeqCst),
+        "the delegate was answered before the planner had sent, so this proves nothing"
+    );
+
+    let asked = every_request(&received);
+    let delegates: Vec<&String> = asked
+        .iter()
+        .filter(|body| {
+            body.contains("READ-THE-NOTES-WITH-ADVICE")
+                && !body.contains("SEND-ADVICE-TO-THE-DELEGATE")
+        })
+        .collect();
+    let framed = "Advice from the planner that started you, not from the person.";
+    let first = delegates
+        .iter()
+        .find(|body| body.contains("TRY-THE-OTHER-FILE-FIRST"))
+        .expect("the advice never reached the delegate");
+    assert!(first.contains(framed), "the advice was not framed: {first}");
+    assert!(
+        !first.contains("Guidance from the person"),
+        "the advice was framed as the person's: {first}"
+    );
+    let tools_of = |body: &str| {
+        serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|value| value.get("tools").cloned())
+    };
+    let before = delegates.iter().find_map(|body| tools_of(body));
+    assert!(
+        before.is_some(),
+        "the delegate's request holds no tool list"
+    );
+    assert!(
+        delegates.iter().all(|body| tools_of(body) == before),
+        "the advice changed the delegate's tool list"
+    );
+    assert_eq!(
+        details_of(sink.events(), "delegate_message"),
+        ["planner to d1: sent"],
+        "{:?}",
+        sink.events()
+    );
+    assert!(
+        !format!("{:?}", sink.events()).contains("TRY-THE-OTHER-FILE-FIRST"),
+        "the trail carries the advice"
+    );
+    assert!(
+        asked
+            .iter()
+            .filter(|body| body.contains("SEND-ADVICE-TO-THE-DELEGATE"))
+            .all(|body| !body.contains(framed)),
+        "the planner was shown the delegate's framing of the advice"
+    );
+}
+
 /// DELEGATE-67. The figures a planner is told are the ones the delegate's own turn counted: after
 /// the delegate has made one round with one write in it, the planner reads one round, no command
 /// and one write.

@@ -683,7 +683,7 @@ fn a_list_holding_every_tool_gets_the_fetch_job_and_run_texts_it_always_had() {
          wait_seconds, or on an ended job, is held at the third in a row. Naming a delegate that \
          is still working returns the driver's counts of how far it has got (minutes running, \
          rounds, commands, writes and the tool it is in), and with kill stops that delegate, \
-         which then answers with what it has."
+         which then answers with what it has; with send, hands it advice."
     );
     let run = description_of(&everything, "run");
     assert!(
@@ -842,7 +842,7 @@ fn the_job_output_description_names_only_the_tools_the_list_holds() {
     let delegates = " Naming a delegate that is still working returns the driver's counts of how \
                      far it has got (minutes running, rounds, commands, writes and the tool it \
                      is in), and with kill stops that delegate, which then answers with what \
-                     it has.";
+                     it has; with send, hands it advice.";
     assert_eq!(
         description_of(&the_table_without(&["spawn_agent"]), "job_output"),
         full.replace(delegates, ""),

@@ -1379,7 +1379,7 @@ that started a server could never talk to it.
 asked for, before the turn answers ([DELEGATE-17](../delegation.md#DELEGATE-17)). `job_output`
 reads no output of one and stops none of its jobs. A name that is the number of a delegate this run
 started that is still working is answered with the driver's counts of how far it has got, and
-`kill` on it asks it to stop ([DELEGATE-67](../delegation.md#DELEGATE-67)). A name that is no job
+`kill` on it asks it to stop ([DELEGATE-67](../delegation.md#DELEGATE-67)), and send holds advice for it ([DELEGATE-70](../delegation.md#DELEGATE-70)). A name that is no job
 but is the number of a delegate this run
 started whose thread has ended is answered as a delegate and not a job: the planner is told it named a delegate, and that a message saying the
 delegate has finished or did not finish reaches it on its own. It is also told that with only
