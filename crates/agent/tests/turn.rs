@@ -66296,29 +66296,42 @@ fn a_calls_temperature_reaches_that_delegates_compaction_request() {
         }
     });
 
-    turns::run_cancellable(
+    let mut conversation = a_long_conversation();
+    turn::resume(
         &config_with_budget(&endpoint, 1_000),
         &bravebot_net::Egress::new(),
         &workspace,
         &Task::new("DELEGATE-THE-WORK"),
+        &mut conversation,
         &mut bravebot_agent::confirm::ApproveWrites,
         &mut bravebot_agent::report::RecordingReporter::default(),
         &mut RecordingSink::new(),
         trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
         &bravebot_core::cancel::Cancel::new(),
     )
+    .outcome
     .expect("turn runs");
 
+    // The turn's own summary is the one that holds the history it resumed from, and the delegate's
+    // is the one that holds the task the delegate was given.
     let summaries: Vec<String> = received
         .try_iter()
         .filter(|body| body.contains(A_SUMMARY_ASKING))
         .collect();
-    let (turns_own, delegates): (Vec<&String>, Vec<&String>) = summaries
+    let (delegates, turns_own): (Vec<&String>, Vec<&String>) = summaries
         .iter()
-        .partition(|body| body.contains("DELEGATE-THE-WORK"));
+        .partition(|body| body.contains("DO-THE-WORK"));
     assert!(
         !delegates.is_empty(),
         "the delegate never compacted, so this says nothing about its summary request"
+    );
+    assert!(
+        turns_own
+            .iter()
+            .any(|body| body.contains("port the parser to the new lexer")),
+        "the turn never compacted, so this says nothing about its own summary request"
     );
     for body in delegates {
         assert!(

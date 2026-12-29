@@ -1097,6 +1097,49 @@ fn one_call_runs_each_delegate_on_its_own_model_and_effort() {
     );
 }
 
+/// AGENT-10. A call whose `temperature` is a list as long as `each` starts each delegate at its own
+/// entry's figure, in the order of `each`. Rejects: a parser that gives every delegate the first
+/// figure, or one that reverses or drops the order.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn one_call_runs_each_delegate_at_its_own_temperature() {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = Scratch::new("delegate-temperature-each");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "fan a task out");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead]),
+        &mut sink,
+    )
+    .expect("policy");
+    let produced = with_tools(&workspace, |tools| {
+        spawn_agent(
+            &mut policy,
+            tools,
+            &mut crate::report::IgnoreReports,
+            &json!({
+                "kind": "reader",
+                "task": "x",
+                "each": ["a", "b"],
+                "temperature": [0.2, 1.3]
+            }),
+        )
+    });
+    let ran: Vec<Option<f64>> = produced
+        .delegate
+        .iter()
+        .map(|(_, seeded)| seeded.spec.temperature())
+        .collect();
+    assert_eq!(ran, vec![Some(0.2), Some(1.3)]);
+}
+
 /// What each delegate of one `spawn_agent` call runs on, from a fresh policy holding a `migrator`
 /// definition that names `haiku` at `low`.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
