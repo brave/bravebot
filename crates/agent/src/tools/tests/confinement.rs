@@ -1548,7 +1548,7 @@ fn a_credential_directory_named_exactly_is_given_the_credential_remedy_not_nothi
     let place = outside_fixture("credential-directory-itself");
     let credential_dir = place.home.join(".ssh");
     let persistence_dir = place.home.join(".config/autostart");
-    std::fs::create_dir_all(&persistence_dir).expect("a persistence directory");
+    std::fs::create_dir_all(&persistence_dir).unwrap();
 
     for (directory, itself, bare) in [
         (&credential_dir, Remedy::CredentialItself, Remedy::Nothing),
