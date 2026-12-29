@@ -654,3 +654,6 @@ unreviewed saved outputs outside trusted directories unless those outputs have b
   [COMPACT-20](../compaction.md#COMPACT-20) runs for a refusal of this kind (a 400, 422 or 413, or the
   context-full failure) when the request carries more than one picture or PDF. It does not cure a
   password refusal, because the file is still sent.
+- **A picture attached by [`vet_content`](vet-content.md) has no typed name, so a later read does
+  not supersede it.** The request keeps every such picture whole
+  ([COMPACT-20](../compaction.md#COMPACT-20)).

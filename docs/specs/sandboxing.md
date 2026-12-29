@@ -8759,6 +8759,77 @@ apart.
 `verified-by: bravebot_sandbox::macos::sweeping_a_profile_takes_its_marker_with_it_and_an_orphaned_marker_alone`
 `verified-by: bravebot_sandbox::process::try_wait_keeps_a_registered_file_while_running_and_removes_it_once_exited`
 
+<a id="SANDBOX-36"></a>
+### SANDBOX-36: a Seatbelt profile that `sandbox-exec` cannot compile for its size is not written as one row per listed entry, and one that is still refused is an error that names the limit
+
+`sandbox-exec` compiles the rules of one operation into one data object and refuses a profile when
+that object passes 65535 bytes. It prints `data object length N exceeds maximum (65535)` and exits
+65, and the program does not start. The limit is on that object and not on the length of the
+profile text: a profile of 190957 bytes with 3000 write rows compiles, and about 6500 short write
+rows do not. The object grows with the length of the paths in the rows of the operation, and its
+size is not a function of the length of the text.
+
+A policy whose write rows are the entries of a directory that a listing produced
+([`allow_write_listed`](../../crates/sandbox/src/policy.rs)), as `writable_without_a_request`
+produces for `/` and for each directory on the way to a refusal, has one such row for each entry of
+the machine. When the paths of the write rows pass 24000 bytes, the Seatbelt rendering writes the
+rows listed for one directory as one grant of the directory, once the directory has at least 16
+listed rows. It then writes, after that grant:
+
+- a refusal of each entry of the directory that has no row, so a link or a refused entry stays
+  refused;
+- a refusal of the directory as a path;
+- a refusal of making a name directly in the directory, so a stage still makes no new entry of the
+  home directory or of `/`.
+
+A directory is left as rows when it cannot be listed, when an entry of it is not text, when it has
+a row of its own, listed or named by the caller, when a row the caller named is at or above it or
+is a path that does not exist yet beside it, or when a refusal of a write is at or above it. Writing, deleting and renaming within the entries is the
+same as with one row for each entry. A name the directory held when the profile was written and a
+stage removed cannot be made again, and a file cannot be renamed over a direct entry of the
+directory, since both make a name in it. A name another process makes in a merged directory after the profile was written has no row and no refusal, so a stage can write it for as long as the stage runs, except a credential or persistence location of SANDBOX-28, which is refused by path whether or not it exists, unless a row of the policy names it exactly, as the row of a session started in it does. Only
+the Seatbelt rendering changes: the policy, the rows
+Linux and Windows are given and `SandboxPolicy::is_meaningful` are the same.
+
+A merged directory is listed, and a directory beneath it that cannot be listed is not merged and
+is refused again beneath the grant of the directory above it, as any entry with no row is. After
+the merge every entry of a merged directory that had no row, and every path the policy refuses, is
+still refused. `bravebot-sandbox` is not set up for Verus, so no contract states this
+([VER-001](../best-practices/verification.md#VER-001)).
+
+`wrapping` also compiles a profile whose text is longer than 65535 bytes before it returns, by
+running `sandbox-exec` on `/usr/bin/true`, and returns `SetupFailed` for `seatbelt` when that run
+exits 65 with `exceeds maximum` in its standard error. The detail gives the length of the text and the limit, and none of the compiler's output, which
+can hold a name from a listing. The profile file is removed. A text the compiler accepted is not
+compiled again in the same process, and any other outcome of the compile is left to the start of
+the program. The agent reports the error as the reason the stage was not confined
+([SANDBOX-17](#SANDBOX-17)), with the detail intact.
+
+**Why.** Measured on macOS 26: 3000 write rows with 190957 bytes of text compile; 6530
+rows of `/private/tmp/eN` compile and 6545 do not; 2000 write rows with 100-byte random paths do
+not; rows of read, write, create and unlink operations each have their own object; and one allow
+of `/` followed by 20000 refusals does not compile while 20000 refusals under a narrow allow do.
+A check on the length of the text would refuse profiles that run and pass ones that do not, so the
+compiler is asked. The size is not predictable from the rows alone, which is why the merge is a
+budget on the length of the paths and the compile check is kept for what the budget misses.
+
+`verified-by: bravebot_sandbox::macos::listed_rows_over_the_budget_become_one_grant_with_the_unlisted_entries_refused`
+`verified-by: bravebot_sandbox::macos::rows_the_caller_named_are_never_merged_into_a_grant_of_their_directory`
+`verified-by: bravebot_sandbox::macos::a_directory_holding_a_refusal_is_granted_with_the_refusal_after_the_grant`
+`verified-by: bravebot_sandbox::macos::a_candidate_directory_that_cannot_be_listed_is_refused_beneath_the_grant_of_its_parent`
+`verified-by: bravebot_sandbox::macos::a_candidate_directory_that_lists_is_granted_and_not_refused_beneath_its_parent`
+`verified-by: bravebot_agent::confine::tests::under_bypass_on_macos_an_absent_persistence_or_credential_location_is_refused_by_path`
+`verified-by: bravebot_agent::confine::tests::under_bypass_on_macos_a_location_a_write_row_names_is_not_refused_by_path`
+`verified-by: bravebot_sandbox::macos::a_listing_with_a_name_that_is_not_text_is_not_used_and_its_lossy_lookalike_is_text`
+`verified-by: bravebot_sandbox::macos::a_directory_holding_a_name_that_is_not_text_beside_its_lookalike_is_left_as_rows`
+`verified-by: bravebot_sandbox::macos::a_directory_with_too_few_listed_rows_stays_as_rows`
+`verified-by: bravebot_sandbox::macos::a_directory_that_has_a_row_of_its_own_stays_as_rows`
+`verified-by: bravebot_sandbox::macos::a_directory_beneath_a_row_the_caller_named_stays_as_rows`
+`verified-by: bravebot_sandbox::macos::a_directory_beside_a_name_the_caller_gave_that_is_not_there_yet_stays_as_rows`
+`verified-by: bravebot_sandbox::macos::a_directory_at_or_beneath_a_refused_path_stays_as_rows`
+`verified-by: bravebot_sandbox::macos::a_profile_the_compiler_refuses_for_its_size_is_an_error_naming_the_limit`
+`verified-by: bravebot_sandbox::macos::a_policy_with_thousands_of_listed_rows_starts_and_keeps_its_refusals`
+
 ## Programs a person asked for
 
 A program `run` ([tools/run.md](tools/run.md)) starts is confined on Linux, macOS and Windows

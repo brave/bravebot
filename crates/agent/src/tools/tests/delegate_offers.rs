@@ -714,9 +714,10 @@ fn a_wake_after_that_is_not_a_count_of_delegates_is_refused() {
 }
 
 /// AGENT-7. The `budget` description says a figure buys a few dozen requests and not that many
-/// thousand tokens of reading, because every request counts the whole conversation. Rejects: a
-/// description that gives the format and not what a figure buys, which a planner reads as tokens
-/// of reading.
+/// thousand tokens of reading, because every request counts the whole conversation, and that a
+/// delegate pays for the delegates it starts from its own budget. Rejects: a description that gives
+/// the format and not what a figure buys, which a planner reads as tokens of reading, and one that
+/// leaves a delegate to hand out all it has.
 #[test]
 fn the_budget_description_says_a_figure_buys_requests_and_not_tokens_of_reading() {
     let described = available(
@@ -733,7 +734,9 @@ fn the_budget_description_says_a_figure_buys_requests_and_not_tokens_of_reading(
         .to_string();
     assert!(
         described.contains("Each request counts the whole conversation")
-            && described.contains("2m is about thirty requests, not 2m tokens of reading"),
+            && described.contains("2m is about thirty requests, not 2m tokens of reading")
+            && described.contains("pays for them from its own budget")
+            && described.contains("only part of what it has left"),
         "{described}"
     );
 }

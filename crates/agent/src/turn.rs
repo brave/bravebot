@@ -364,6 +364,7 @@ pub fn resume<S: Sink + Send, C: Confirmer + Send, R: Reporter + Send>(
     let mut decisions = Decisions::initial(task, trust.clone(), programs.clone());
     let mut worked = Worked::default();
     let given = conversation.given();
+    let answered = conversation.answers_given();
     let outcome = run_inner(
         config,
         egress,
@@ -383,6 +384,12 @@ pub fn resume<S: Sink + Send, C: Confirmer + Send, R: Reporter + Send>(
             ..Handback::default()
         },
     );
+    let outcome = note_refusals(
+        outcome,
+        conversation,
+        answered,
+        task.model.as_deref().unwrap_or(&config.default_model),
+    );
     // A turn that answered, and one the person stopped, leave the conversation as the turn made
     // it. One that failed leaves its tool results and nothing that says why they stop, so the
     // driver says so before the next prompt arrives. A turn that failed before it put anything in
@@ -397,6 +404,43 @@ pub fn resume<S: Sink + Send, C: Confirmer + Send, R: Reporter + Send>(
         outcome,
         decisions,
         work: worked.work,
+    }
+}
+
+/// Remember a refusal of the request body that came on a turn's first request, and mark one that
+/// repeats an earlier turn's on another model (BACKEND-37).
+///
+/// Decided from the driver's own state: the status class the error was told by
+/// ([`crate::backend::BackendError::refused_the_body`], which reads the status and never a reply),
+/// whether the turn got any answer into the conversation, and the model names the person
+/// configured or chose. A turn that got an answer, or finished, shows the stored conversation was
+/// accepted, so the record is cleared.
+fn note_refusals(
+    outcome: Result<Outcome, TurnError>,
+    conversation: &mut Conversation,
+    answered: usize,
+    model: &str,
+) -> Result<Outcome, TurnError> {
+    match outcome {
+        Err(TurnError::Chat(error))
+            if conversation.answers_given() == answered && error.refused_the_body() =>
+        {
+            let repeated = conversation.refusal_met(model);
+            Err(TurnError::Chat(match repeated {
+                true => crate::backend::BackendError::AfterARefusal(Box::new(error)),
+                false => error,
+            }))
+        }
+        Err(error) => {
+            if conversation.answers_given() > answered {
+                conversation.refusals_forgotten();
+            }
+            Err(error)
+        }
+        Ok(done) => {
+            conversation.refusals_forgotten();
+            Ok(done)
+        }
     }
 }
 
@@ -1525,9 +1569,9 @@ fn record_answer<S: Sink>(
 fn attach_vetted_pictures<S: Sink>(
     policy: &mut Policy<'_, S>,
     conversation: &mut Conversation,
-    attached: &mut Vec<bravebot_core::vetting::Attached>,
+    attached: &mut Vec<(bravebot_core::vetting::Attached, Option<String>)>,
 ) {
-    for picture in attached.drain(..) {
+    for (picture, key) in attached.drain(..) {
         let reference = picture.slot().to_string();
         let media = picture.media().to_string();
         let kind = tools::kind_of_file(&media);
@@ -1558,6 +1602,11 @@ fn attach_vetted_pictures<S: Sink>(
             ]),
             Composed::Vetted { reference, media },
         );
+        // Recorded for a read of a name the planner typed, so a later read of the same name leaves
+        // this one out of the request (COMPACT-20).
+        if let Some(key) = key {
+            conversation.picture_read(key);
+        }
     }
 }
 
@@ -5449,7 +5498,15 @@ where
         // A call with no id cannot be answered by id, so the whole round falls back to prose
         // rather than sending calls nothing can be matched to.
         let replayed: Option<Vec<_>> = match &presented {
-            Presentation::Visible(_) => completion.calls.iter().map(ToolCall::as_request).collect(),
+            Presentation::Visible(_) => completion
+                .calls
+                .iter()
+                .map(|call| {
+                    let mut request = call.as_request()?;
+                    request.function.name = tools::stored_name(&request.function.name);
+                    Some(request)
+                })
+                .collect(),
             Presentation::Quarantined(_) => None,
         };
 
@@ -6465,9 +6522,14 @@ where
                             _ => String::new(),
                         };
                         let respelled = sentences::respelled_note(output.respelled);
+                        // A page the planner is shown is the decoded text alone, so the note
+                        // that the body was decoded is said here as well as beside a reference
+                        // (FETCH-5).
+                        let fetched_as_text =
+                            sentences::fetched_as_text_note(&output.tool, state.beside);
                         let composed = |rest: &str| {
                             format!(
-                                "{TOOL_RESULT_PREFIX}{}:\n\n{ended}{text}{rest}{beside}{respelled}{colours}",
+                                "{TOOL_RESULT_PREFIX}{}:\n\n{ended}{text}{rest}{beside}{respelled}{fetched_as_text}{colours}",
                                 output.tool
                             )
                         };
@@ -6528,7 +6590,7 @@ where
                                 )
                             {
                                 trusted_picture = Some(picture.media().to_string());
-                                attached.push(picture);
+                                attached.push((picture, output.picture_key.clone()));
                             }
                         }
                         // An answer is for one file, however many the processor was given.
@@ -6669,6 +6731,8 @@ where
                             state.beside,
                         );
                         let left_out = sentences::left_out_note(output.left_out);
+                        let fetched_as_text =
+                            sentences::fetched_as_text_note(&output.tool, state.beside);
                         let respelled = sentences::respelled_note(output.respelled);
                         // Which lines of the job's whole output this reference holds and which
                         // references the earlier looks became: counts and names the driver minted.
@@ -6702,7 +6766,7 @@ where
                         );
                         let composed = |described: &str, advice: &str| {
                             format!(
-                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{linked}{shortened}{unmatched}{left_out}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
+                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{linked}{shortened}{unmatched}{left_out}{fetched_as_text}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
                                 output.tool,
                             )
                         };
