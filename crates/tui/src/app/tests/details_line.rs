@@ -99,6 +99,98 @@ fn a_line_that_is_not_a_details_request_falls_through_to_the_address() {
     ));
 }
 
+/// Rejects: a `show` that builds its task without the session's settings: links not kept, so
+/// `set_link` is missing; the permission mode not read, so a planning session's run is not offered
+/// `propose_plan`; quarantine not read, so a quarantine-off session is said to be offered
+/// `vet_content`, `read_output` and `spawn_processor`.
+#[test]
+fn the_details_line_follows_the_sessions_links_plan_mode_and_quarantine() {
+    let direct_of = |said: &str| {
+        said.lines()
+            .find(|line| line.starts_with("addressed by you, it is offered: "))
+            .unwrap_or_else(|| panic!("no direct line: {said}"))
+            .to_string()
+    };
+    let mut asking = Session::new("none");
+    assert_eq!(
+        shown(&mut asking, "rule-reviewer details"),
+        Some(Action::Redraw)
+    );
+    let asking = direct_of(&said_in_the_transcript(&asking).join("\n"));
+    assert!(asking.contains("set_link"), "links are not kept: {asking}");
+    assert!(
+        !asking.contains("propose_plan"),
+        "control: a session that is not planning is offered propose_plan: {asking}"
+    );
+    assert!(
+        asking.contains("vet_content"),
+        "control: a session with quarantine on is not offered vet_content: {asking}"
+    );
+
+    let mut planning = Session::new("none");
+    assert_eq!(
+        dispatch_command(&mut planning, commanded("/plan")),
+        Action::Redraw
+    );
+    planning.adopt_quarantine_off(true);
+    assert_eq!(
+        shown(&mut planning, "rule-reviewer details"),
+        Some(Action::Redraw)
+    );
+    let planning = direct_of(&said_in_the_transcript(&planning).join("\n"));
+    assert!(planning.contains("set_link"), "{planning}");
+    assert!(
+        planning.contains("propose_plan"),
+        "a planning session's run is not said to be offered propose_plan: {planning}"
+    );
+    for tool in ["vet_content", "read_output", "spawn_processor"] {
+        assert!(
+            !planning.contains(tool),
+            "a quarantine-off session is said to be offered {tool}: {planning}"
+        );
+    }
+}
+
+/// Rejects: `write_limited` dropped or hardcoded false, or the `-limited` lines swapped: a worker
+/// with a `writes:` line is said to write only the files it covers when a planner starts it, and its
+/// addressed run, which no `writes:` line limits, is not.
+#[test]
+fn the_details_line_says_a_delegate_writes_only_what_its_writes_lines_cover() {
+    let said = said_for(
+        bravebot_core::delegate::Definition::from_file(
+            "scribe",
+            "Writes docs.",
+            bravebot_core::delegate::Kind::Worker,
+            None,
+            "SCRIBE",
+            "~/.bravebot/agents",
+        )
+        .with_writes(vec!["docs/**".to_string()]),
+        "scribe",
+    );
+    let limited = "it writes in your working directory, only the files its writes lines cover";
+    let lines: Vec<&str> = said.lines().collect();
+    let after = |heading: &str| {
+        lines
+            .iter()
+            .position(|line| line.starts_with(heading))
+            .and_then(|at| lines.get(at + 1))
+            .copied()
+            .unwrap_or_else(|| panic!("no line after {heading:?}: {said}"))
+    };
+
+    assert_eq!(
+        after("addressed by you, it is offered: "),
+        "it writes in your working directory",
+        "{said}"
+    );
+    assert_eq!(
+        after("started by a planner, it is offered: "),
+        limited,
+        "{said}"
+    );
+}
+
 /// Rejects: the write-location arms swapped, or a details line that leaves out where each run
 /// writes: a checkout worker writes in the working directory when addressed and in its own checkout
 /// when a planner starts it.

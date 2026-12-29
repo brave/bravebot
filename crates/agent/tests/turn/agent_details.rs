@@ -336,6 +336,21 @@ fn the_preview_carries_the_settings_a_session_turn_begins_with() {
         without.direct.tools, details.direct.tools,
         "the settings changed nothing in the list, so this test shows nothing"
     );
+    // The delegated run is built from a task of its own, so it carries quarantine separately.
+    let delegated = details.delegated.expect("a planner may start it");
+    let control = without.delegated.expect("a planner may start it");
+    assert!(
+        control.tools.iter().any(|tool| tool == "spawn_processor"),
+        "control: a reader's delegate with quarantine on is not offered spawn_processor: {:?}",
+        control.tools
+    );
+    for tool in ["vet_content", "read_output", "spawn_processor"] {
+        assert!(
+            !delegated.tools.iter().any(|offered| offered == tool),
+            "a quarantine-off session's delegate is said to be offered {tool}: {:?}",
+            delegated.tools
+        );
+    }
 }
 
 /// ADDRESS-15, ADDRESS-14. A definition kept for a person has a direct run and no delegated run,
