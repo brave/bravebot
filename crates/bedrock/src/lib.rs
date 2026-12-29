@@ -2907,20 +2907,20 @@ mod tests {
         let flex = || config_for(model).with_service_tier(Some(ServiceTier::Flex));
 
         let (result, sent) = complete_against(&flex(), &request, vec![whole_reply()]);
-        result.expect("answers");
+        result.unwrap();
         assert_eq!(sent[0]["serviceTier"], json!({"type": "flex"}));
 
         let (result, sent) = stream_against(&flex(), &request, vec![answered()]);
-        result.expect("answers");
+        result.unwrap();
         assert_eq!(sent[0]["serviceTier"], json!({"type": "flex"}));
 
         let model = "a-model-asked-for-no-tier";
         let request = ChatRequest::new(model, vec![Message::user("hello")]);
         let (result, sent) = complete_against(&config_for(model), &request, vec![whole_reply()]);
-        result.expect("answers");
+        result.unwrap();
         assert!(sent[0].get("serviceTier").is_none(), "{}", sent[0]);
         let (result, sent) = stream_against(&config_for(model), &request, vec![answered()]);
-        result.expect("answers");
+        result.unwrap();
         assert!(sent[0].get("serviceTier").is_none(), "{}", sent[0]);
     }
 
@@ -2961,16 +2961,16 @@ mod tests {
             let sent = (0..client.attempts())
                 .map(|_| {
                     serde_json::from_slice::<serde_json::Value>(
-                        &received.recv_timeout(Duration::from_secs(2)).expect("sent"),
+                        &received.recv_timeout(Duration::from_secs(2)).unwrap(),
                     )
-                    .expect("a JSON body")
+                    .unwrap()
                 })
                 .collect::<Vec<_>>();
             (result, sent, client.conceded())
         };
 
         let (result, sent, conceded) = call(vec![refused_with(400), whole_reply()]);
-        result.expect("the request without the tier answers");
+        result.unwrap();
         assert_eq!(sent.len(), 2, "one request more, and no more");
         assert_eq!(sent[0]["serviceTier"], json!({"type": "priority"}));
         assert!(sent[1].get("serviceTier").is_none(), "{}", sent[1]);
@@ -2993,7 +2993,7 @@ mod tests {
         );
 
         let (result, sent, conceded) = call(vec![whole_reply()]);
-        result.expect("answers");
+        result.unwrap();
         assert_eq!(sent.len(), 1, "the refused tier was sent again");
         assert!(sent[0].get("serviceTier").is_none(), "{}", sent[0]);
         assert!(
@@ -3014,7 +3014,7 @@ mod tests {
             &request,
             vec![refused_with(400), answered()],
         );
-        result.expect("the request without the tier answers");
+        result.unwrap();
         assert_eq!(sent.len(), 2);
         assert!(sent[0].get("serviceTier").is_some());
         assert!(sent[1].get("serviceTier").is_none(), "{}", sent[1]);
@@ -3031,7 +3031,7 @@ mod tests {
             &writing_a_file(model),
             vec![refused_with(400), answered()],
         );
-        result.expect("answers");
+        result.unwrap();
         assert_eq!(sent.len(), 2);
         assert!(
             !refusals(model).service_tier,

@@ -642,6 +642,16 @@ fn refused_bedrock_endpoint(fault: bravebot_config::bedrock::EndpointFault) -> S
     .to_string()
 }
 
+/// The line for a Bedrock `serviceTier` that is none of the three words. The text is the person's
+/// own, shown as pictures where it holds a control character.
+fn refused_bedrock_service_tier(fault: &bravebot_config::bedrock::TierFault) -> String {
+    t!(
+        doctor_bedrock_service_tier,
+        tier = progress::printable(&fault.tier)
+    )
+    .to_string()
+}
+
 /// The line for a Bedrock region refused for what it holds. The region is the person's own text,
 /// shown as pictures where it holds a control character; the source is one of five fixed phrases,
 /// and the one that names a settings file prints the path through the same call.
@@ -664,6 +674,27 @@ fn refused_region(refused: &bravebot_config::bedrock::RefusedRegion) -> String {
     )
 }
 
+/// What an `amazon-bedrock` entry asked for and did not get. An entry whose `endpoint` or `baseURL`
+/// breaks a rule is dropped. An entry whose `serviceTier` is not one of the three words is kept
+/// without a tier. A machine-level block replaces the person's entries, and an entry it replaced is
+/// never read, so it is not named.
+fn report_ignored_bedrock(settings: &bravebot_config::Settings, managed: &Managed) {
+    each(
+        t!(doctor_settings_ignored),
+        settings
+            .bedrock_endpoint_refused()
+            .filter(|_| managed.gateways().is_none()),
+        refused_bedrock_endpoint,
+    );
+    each(
+        t!(doctor_settings_ignored),
+        settings
+            .bedrock_tier_refused()
+            .filter(|_| managed.gateways().is_none()),
+        refused_bedrock_service_tier,
+    );
+}
+
 /// Every setting that was read and not obeyed, or not read at all, from the vetting key through the
 /// narrowing keys. The network and filesystem ones follow in their own sections.
 fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Managed) {
@@ -682,31 +713,7 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
         settings.providers_refused(),
         |(id, fault)| refused_provider_port(id, &fault.port),
     );
-    // The `amazon-bedrock` entry whose `endpoint` or `baseURL` breaks a rule is dropped the same
-    // way. A machine-level block replaces the person's entries, and an entry it replaced is never
-    // read, so it is not named.
-    each(
-        t!(doctor_settings_ignored),
-        settings
-            .bedrock_endpoint_refused()
-            .filter(|_| managed.gateways().is_none()),
-        refused_bedrock_endpoint,
-    );
-    // A `serviceTier` that is not one of the three words leaves the entry without a tier. The
-    // entry itself is kept, so the same machine-level rule applies as above.
-    each(
-        t!(doctor_settings_ignored),
-        settings
-            .bedrock_tier_refused()
-            .filter(|_| managed.gateways().is_none()),
-        |fault| {
-            t!(
-                doctor_bedrock_service_tier,
-                tier = progress::printable(&fault.tier)
-            )
-            .to_string()
-        },
-    );
+    report_ignored_bedrock(settings, managed);
     // Every key of the table of keys a checkout may not name, from the table itself, so a row
     // added to it is reported without an edit here.
     for line in home_only_lines(settings) {

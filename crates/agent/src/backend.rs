@@ -6690,7 +6690,7 @@ mod tests {
             Some((ServiceTier::Flex, false)),
             "the refusal was read under another name"
         );
-        let no_bedrock = Config::from_lookup(aichat_only).expect("configured");
+        let no_bedrock = Config::from_lookup(aichat_only).unwrap();
         assert_eq!(service_tier_in_force(&no_bedrock, asking), None);
     }
 
