@@ -3969,6 +3969,9 @@ status-cache-lifetime-service-default = 1 hour for the tools and system prompt, 
 status-cache-given-up = off for this model, which refused it
 # The service tier a Bedrock entry asks for (options.serviceTier), on its own row of /status.
 status-service-tier = Service tier
+# Said once, at the end of the turn that learned the service refused the tier (options.serviceTier).
+# The request without it was answered, so nothing else on the turn says the tier is not in force.
+session-service-tier-refused = the service refused the service tier (options.serviceTier) for this model, so requests carry none until bravebot restarts
 # The same row where the service refused the tier. Requests to the model carry none until bravebot
 # restarts, so the tier named is the one that was asked for and not the one in use.
 status-service-tier-refused = { $tier }, refused by the service, so requests carry none

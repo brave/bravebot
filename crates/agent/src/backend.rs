@@ -1103,6 +1103,14 @@ pub fn service_tier_in_force(
     Some((tier, bravebot_bedrock::service_tier_given_up(model)))
 }
 
+/// Record `model` as refusing the service tier, so a caller above this crate can reach the state
+/// [`service_tier_in_force`] reports without a service that refuses it. Used by tests of the
+/// callers; nothing in the product calls it.
+#[doc(hidden)]
+pub fn record_service_tier_refused_for_test(model: &str) {
+    bravebot_bedrock::record_service_tier_refused_for_test(model);
+}
+
 /// What the Ollama at `host` has pulled, for the import to offer: [`bravebot_aichat::ollama`]'s
 /// answer, reached from here because a front end does not talk to a backend crate itself.
 pub fn installed_on_ollama<S: Sink>(

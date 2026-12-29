@@ -760,9 +760,13 @@ impl<'a> BedrockClient<'a> {
     /// person wrote into a settings file, and it is kept for this process only, so giving it up
     /// wrongly costs the tier until the next start, where giving up the ask to show thinking
     /// wrongly costs it for thirty days ([BACKEND-63]). A request that named no tier is not refused
-    /// for it.
+    /// for it. It is given up first on the strength of one refusal and taken back when the
+    /// request without it is refused too: that refusal was about another field, so the next
+    /// request carries the tier again, and the tier is recorded as refused only where leaving it
+    /// out is what got the answer ([BACKEND-82]).
     ///
     /// [BACKEND-63]: ../../../docs/specs/backends.md#BACKEND-63
+    /// [BACKEND-82]: ../../../docs/specs/backends.md#BACKEND-82
     ///
     /// Then the level, only where the request carried one. The ceiling, only where the one sent was the
     /// assumed one. Then the cache lifetime, ahead of the breakpoints that carry it: a model that
@@ -3037,6 +3041,59 @@ mod tests {
             !refusals(model).service_tier,
             "a tier nobody asked for was recorded as refused"
         );
+    }
+
+    /// BACKEND-82: a model that takes the tier and refuses the level is sent the level-less request
+    /// with the tier, and only the level is recorded as refused. The first 400 gives the tier up,
+    /// the second shows it was not the cause, so the tier goes back and the level goes. The
+    /// regressions rejected: the tier left off the request that was answered, the tier recorded as
+    /// refused, the tier reported among the fields left out, and the level not given up.
+    #[test]
+    fn a_model_that_takes_the_tier_and_refuses_the_level_keeps_the_tier() {
+        use bravebot_config::bedrock::ServiceTier;
+        let model = "a-model-that-takes-the-tier-and-refuses-the-level";
+        let request =
+            ChatRequest::new(model, vec![Message::user("hello")]).with_effort(Some(Effort::High));
+        let config = config_for(model).with_service_tier(Some(ServiceTier::Priority));
+        let (result, sent) = complete_against(
+            &config,
+            &request,
+            vec![refused_with(400), refused_with(400), whole_reply()],
+        );
+        result.unwrap();
+        let tiers = sent
+            .iter()
+            .map(|body| body.get("serviceTier").is_some())
+            .collect::<Vec<_>>();
+        assert_eq!(tiers, [true, false, true], "{sent:?}");
+        let levels = sent
+            .iter()
+            .map(|body| !body["additionalModelRequestFields"]["output_config"].is_null())
+            .collect::<Vec<_>>();
+        assert_eq!(levels, [true, true, false], "{sent:?}");
+        assert_eq!(
+            refusals(model),
+            Refusals {
+                effort: true,
+                ..Refusals::default()
+            },
+            "the tier was recorded as refused, or the level was not"
+        );
+    }
+
+    /// BACKEND-82: a request that asks for a tier and fails with a status that is not a refusal of
+    /// its contents is sent once, and the tier is not recorded as refused.
+    #[test]
+    fn a_missing_model_is_sent_once_and_the_tier_is_not_recorded_as_refused() {
+        use bravebot_config::bedrock::ServiceTier;
+        let model = "a-model-that-is-not-there-asked-for-a-tier";
+        let request = ChatRequest::new(model, vec![Message::user("hello")]);
+        let config = config_for(model).with_service_tier(Some(ServiceTier::Flex));
+        let (result, sent) = complete_against(&config, &request, vec![refused_with(404)]);
+        assert!(result.is_err());
+        assert_eq!(sent.len(), 1, "a 404 is not a refusal of the tier");
+        assert!(sent[0].get("serviceTier").is_some());
+        assert!(!refusals(model).service_tier);
     }
 
     /// The client reports the fields a call left out, which is what the interface says beside

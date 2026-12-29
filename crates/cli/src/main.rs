@@ -2041,7 +2041,14 @@ fn run_and_report(
     // Before the reply is written, so a hook that could not run is said beside it and in the result
     // object. A run that failed carries what the reporter was told, and one that answered carries
     // the outcome's own list, so both are given the sentences.
-    let closed = moments.ended();
+    let mut closed = moments.ended();
+    // The request without the service tier is the one that was answered, so this is the only place
+    // the run says the tier was refused (BACKEND-82).
+    if bravebot_agent::backend::service_tier_in_force(config, model)
+        .is_some_and(|(_, refused)| refused)
+    {
+        closed.push(t!(session_service_tier_refused).to_string());
+    }
     for sentence in &closed {
         bravebot_agent::report::Reporter::notice(&mut reporter, sentence.clone());
     }

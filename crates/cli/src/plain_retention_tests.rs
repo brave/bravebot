@@ -40,6 +40,7 @@ fn running<'a>(config: &'a Config, workspace: &'a Workspace, trust: TrustStore) 
         model: None,
         in_force: config.default_model.clone(),
         reads_effort: false,
+        told_of_the_tier: false,
         effort: None,
         account: bravebot_agent::chatgpt::AccountSession::begin_with(None),
         complained: None,
@@ -570,4 +571,51 @@ fn the_planner_of_a_hosted_session_is_offered_message_session_and_its_call_reach
             sent[loads + 1]
         );
     }
+}
+
+/// BACKEND-82: a plain session says once that the service refused the service tier the entry asks
+/// for, on the first turn that finds the model recorded as refusing it. Nothing is said before the
+/// refusal, for a model whose entry states no tier, or on a later turn.
+///
+/// Rejects a session that never asks, one that says it on every turn, and one that says it for a
+/// model whose entry asks for no tier.
+#[test]
+fn a_plain_session_says_once_that_the_service_tier_was_refused() {
+    let directory = Scratch::new("plain-service-tier-notice");
+    let workspace = Workspace::new(directory.path()).unwrap();
+    let model = "plain-tier-notice-bedrock-arn";
+    let mut config = bravebot_config::Config::from_lookup(|key| match key {
+        bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+        bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+        bravebot_config::env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+        _ => None,
+    })
+    .unwrap();
+    let entry = |options: &str| {
+        let text =
+            r#"{"provider": {"amazon-bedrock": {"options": {OPTIONS}, "models": {"MODEL": {}}}}}"#
+                .replace("OPTIONS", options)
+                .replace("MODEL", model);
+        bravebot_config::Settings::parse(&text).providers().to_vec()
+    };
+    config.default_model = model.to_string();
+
+    config.providers = entry(r#""region": "us-east-1""#);
+    let mut session = running(&config, &workspace, TrustStore::new(workspace.root()));
+    bravebot_agent::backend::record_service_tier_refused_for_test(model);
+    assert_eq!(session.a_service_tier_refused_this_turn(), None);
+
+    config.providers = entry(r#""region": "us-east-1", "serviceTier": "flex""#);
+    assert!(config.bedrock_for(model).is_some());
+    let mut session = running(&config, &workspace, TrustStore::new(workspace.root()));
+    let said = session.a_service_tier_refused_this_turn();
+    assert_eq!(
+        said.as_deref(),
+        Some(
+            bravebot_i18n::t!(session_service_tier_refused)
+                .to_string()
+                .as_str()
+        )
+    );
+    assert_eq!(session.a_service_tier_refused_this_turn(), None);
 }

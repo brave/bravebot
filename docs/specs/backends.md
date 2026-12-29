@@ -5376,7 +5376,9 @@ this API is likeliest to refuse them: without the service tier an entry asked fo
 ([BACKEND-82](#BACKEND-82)), without the level, with the fallback ceiling of
 [BACKEND-41](#BACKEND-41), without the lifetime, without the breakpoints and last without the ask for
 arguments ([BACKEND-44](#BACKEND-44)). What answered is remembered as
-[BACKEND-22](#BACKEND-22) remembers the level, and a request refused with every concession given up
+[BACKEND-22](#BACKEND-22) remembers the level, except that the service tier is put back, and not
+remembered as refused, when a field given up after it is the one the request that answered shows to
+have been refused. A request refused with every concession given up
 settles nothing. The change that holds back the record of the breakpoints, [BACKEND-27](#BACKEND-27),
 is made in the Bedrock client alone: this entry and the gateway remember them on the answer.
 
@@ -7724,8 +7726,7 @@ An `amazon-bedrock` entry under `provider` may state `options.serviceTier` as `d
 account the entry configures then carries `serviceTier` with a `type` of that word. `reserved`, which
 the service also names, is not accepted: it needs a reservation the account holds, and the entry has
 no way to say so. An entry that states no tier, or a value that is blank, sends no `serviceTier`
-member, and the request is the one it was before this clause. The account the tier variables
-configure has no field for a tier and sends none.
+member. The account the tier variables configure has no field for a tier and sends none.
 
 A value that is none of the three words is not used: the entry stays in use and its requests carry
 no tier. `doctor` names the text written, with a fixed sentence, so a person sees why the tier is
@@ -7741,12 +7742,17 @@ the tier.
 The service may refuse the tier, for a model or an account that does not offer it, with the status
 it answers a request it refuses on its contents. The request is then sent once more without the
 tier, before any other field is given up, so a refused tier is not read as a refusal of the level, the
-ceiling or the cache. The refusal is remembered for the model by name for the rest of the process and
-not kept in a file, so a later request in the process does not send the tier and is not refused for
-it, and the next process asks again. The person is told once, on the turn that learned it, that the
-service tier was given up. A request refused with every field given up settles nothing, as
-[BACKEND-22](#BACKEND-22) says of the others. The decision is made from the status and the entry
-alone, never from the body of a reply.
+ceiling or the cache. When that request is refused too, the refusal was about another field, so the
+tier is put back: the next request carries it again, and it is recorded as refused only where leaving
+it out is what got the answer. A request that fails with a status that is not a refusal of its
+contents, such as a model that is not found, is sent once and records nothing about the tier. The
+refusal is remembered for the model by name for the rest of the process and not kept in a file, so a
+later request in the process does not send the tier and is not refused for it, and the next process
+asks again. The terminal client, the plain client and a one-shot run tell the person once, when the
+turn or run that learned it ends, that the service refused the tier and that requests carry none; a
+session that already said so for the model does not say it again. A request refused with every field
+given up settles nothing, as [BACKEND-22](#BACKEND-22) says of the others. The decision is made from
+the status and the entry alone, never from the body of a reply.
 
 The `/status` report draws a `Service tier` row only where the entry states a tier. The row names the
 tier asked for, and says that the service refused it where this process learned so, which is then
@@ -7769,6 +7775,15 @@ record in a file, and a tier given up later would be read as the fault of a fiel
 `verified-by: bravebot_bedrock::lib::a_stated_service_tier_rides_on_a_whole_and_a_streamed_request`
 `verified-by: bravebot_bedrock::lib::a_refused_service_tier_is_sent_again_once_without_it_and_remembered_for_the_process`
 `verified-by: bravebot_bedrock::lib::a_streamed_request_gives_up_the_service_tier_first_and_an_entry_without_one_never_does`
+`verified-by: bravebot_bedrock::lib::a_model_that_takes_the_tier_and_refuses_the_level_keeps_the_tier`
+`verified-by: bravebot_bedrock::lib::a_missing_model_is_sent_once_and_the_tier_is_not_recorded_as_refused`
+`verified-by: bravebot_aichat::call::a_tier_given_up_is_put_back_when_a_later_field_proves_the_cause`
+`verified-by: bravebot_aichat::call::a_tier_that_is_refused_along_with_a_later_field_is_given_up_again`
 `verified-by: bravebot_agent::backend::service_tier_in_force_names_the_entrys_tier_and_whether_it_was_refused`
+`verified-by: bravebot_tui::app::tests::service_tier::a_refused_service_tier_is_said_once_at_the_end_of_a_turn`
+`verified-by: bravebot_tui::app::tests::service_tier::a_refused_service_tier_is_said_at_the_end_of_a_manifest_run`
+`verified-by: bravebot_tui::app::tests::service_tier::the_status_of_a_session_names_the_service_tier_its_entry_states`
+`verified-by: bravebot_cli::plain_retention_tests::a_plain_session_says_once_that_the_service_tier_was_refused`
+`verified-by: bravebot_cli::doctor::a_refused_service_tier_is_named_unless_a_managed_provider_block_replaces_the_entry`
 `verified-by: bravebot_tui::status::the_panel_draws_the_service_tier_only_where_the_entry_states_one`
 `verified-by: bravebot_cli::running::doctor_names_an_unknown_bedrock_service_tier_and_only_that`

@@ -674,6 +674,7 @@ fr:session-preview-lines
 fr:session-preview-too-large
 fr:session-preview-unavailable
 fr:session-quarantine-off
+fr:session-service-tier-refused
 fr:session-startup-input-lost
 fr:sessions-screen-agent-none
 fr:sessions-screen-archive-body
