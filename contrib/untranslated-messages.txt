@@ -126,6 +126,7 @@ fr:cli-usage-trigger-serve
 fr:command-event
 fr:command-layout
 fr:command-lsp
+fr:command-output-incomplete
 fr:command-outputs
 fr:command-plugin
 fr:command-sessions

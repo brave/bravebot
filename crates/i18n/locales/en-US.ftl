@@ -6216,6 +6216,7 @@ gigabytes = { $size } GB
 
 command-thread-stopped = the command's thread stopped unexpectedly
 command-reported-a-failure = the command reported a failure
+command-output-incomplete = reading some of its output failed partway through, so what is shown is not all of it
 
 
 ## Shortening a long conversation

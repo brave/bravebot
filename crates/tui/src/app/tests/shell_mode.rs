@@ -311,6 +311,8 @@ fn a_private_command_that_ended_is_drawn_as_released_and_says_it_was_not_sent() 
         stdout: "SECRET=1\nSECOND=2\n".to_string(),
         stderr: String::new(),
         code: Some(0),
+        stdout_incomplete: false,
+        stderr_incomplete: false,
     };
     let mut conversation = Conversation::new();
 
@@ -331,6 +333,61 @@ fn a_private_command_that_ended_is_drawn_as_released_and_says_it_was_not_sent() 
     );
 }
 
+/// SHELL-7: a command whose output could not be read to its own end still draws and records what
+/// was read before the failure, with an added note saying the output is not complete, and the
+/// exit code it reports is unaffected.
+///
+/// Rejects: a result built with `stdout_incomplete` or `stderr_incomplete` set that is drawn and
+/// recorded exactly as a complete one would be, with nothing saying bytes are missing.
+#[test]
+fn a_command_whose_output_could_not_be_fully_read_says_so() {
+    use crate::state::Speaker;
+    let mut session = Session::new("none");
+    session.begin_command();
+    session.command_printing("before the failure\n");
+    let ran = bravebot_agent::shell::Ran {
+        stdout: "before the failure\n".to_string(),
+        stderr: String::new(),
+        code: Some(0),
+        stdout_incomplete: true,
+        stderr_incomplete: false,
+    };
+    let mut conversation = Conversation::new();
+
+    settle_command(
+        &mut session,
+        "a-command-whose-pipe-failed",
+        Ok(ran),
+        &mut conversation,
+        false,
+    );
+
+    let drawn: Vec<(Speaker, &str)> = session
+        .transcript
+        .iter()
+        .map(|entry| (entry.speaker, entry.text.as_str()))
+        .collect();
+    assert_eq!(drawn.len(), 2, "{drawn:?}");
+    assert_eq!(
+        drawn[0],
+        (Speaker::Output, "before the failure"),
+        "what was read before the failure was not drawn"
+    );
+    assert!(
+        drawn[1].1.contains("partway"),
+        "nothing said the output was incomplete: {drawn:?}"
+    );
+    let said = conversation.messages()[0].message.content.text();
+    assert!(
+        said.contains("before the failure"),
+        "what was read before the failure was not recorded: {said}"
+    );
+    assert!(
+        said.contains("partway"),
+        "the planner was not told the output was incomplete: {said}"
+    );
+}
+
 /// SHELL-7: when a command ends, the entry is the text the gate released and the rows drawn
 /// while it ran are gone, so nothing is drawn twice. The fixture releases a line the rows never
 /// held, which tells an entry built from the released text from one kept from the pieces.
@@ -347,6 +404,8 @@ fn a_command_that_ended_is_drawn_as_the_text_the_gate_released() {
         stdout: "a\nb\n".to_string(),
         stderr: String::new(),
         code: Some(0),
+        stdout_incomplete: false,
+        stderr_incomplete: false,
     };
     let mut conversation = Conversation::new();
 

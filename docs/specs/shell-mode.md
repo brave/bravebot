@@ -90,7 +90,15 @@ line that backgrounds a process with `&`, such as `sleep 10 &`, returns control 
 once, and the shell itself exits as soon as the line after it does; the backgrounded process is
 left running, unstopped and unwaited for. Each of its pipes is then read for
 [`DRAIN_GRACE`](../../crates/agent/src/shell.rs), a short, fixed span, and what had arrived by
-then is what reaches the planner: the same partial result a pipe that failed outright would leave.
+then is what reaches the planner, with no mark that anything is missing: the grace period running
+out is the expected way such a pipe ends, not a failure.
+
+A read on a pipe can instead fail outright, which is different: the system call itself returns an
+error rather than reaching the end of the pipe (`Ok(0)`). What had been read before that failure
+still reaches the planner, but marked incomplete (`Ran::stdout_incomplete`,
+`Ran::stderr_incomplete`), and the sentence put in the conversation and shown on the screen says so
+for whichever stream it happened on. The exit code is read from the shell's own status and is
+unaffected by a pipe's read failing.
 
 This is a first label from provenance, exactly like the label on a program's output or on the
 user's own configuration. It is admissible for the reason a vouched-for command is: a person took
@@ -102,6 +110,9 @@ responsibility, and nothing inspected anything.
 `verified-by: bravebot_agent::shell::a_cancelled_command_records_nothing`
 `verified-by: bravebot_agent::shell::what_is_shown_is_what_the_gate_released`
 `verified-by: bravebot_agent::shell::a_line_that_backgrounds_a_process_returns_once_the_shell_exits`
+`verified-by: bravebot_agent::shell::a_read_failure_is_recorded_as_incomplete_with_what_was_read_and_the_real_exit_code`
+`verified-by: bravebot_agent::shell::a_read_failure_on_a_private_commands_output_is_shown_as_incomplete`
+`verified-by: bravebot_agent::shell::a_pipes_read_failure_marks_its_stream_incomplete_and_keeps_the_exit_code`
 `verified-by: bravebot_tui::shell_mode::output_is_not_drawn_as_quarantined`
 `verified-by: bravebot_tui::shell_mode::output_cannot_draw_its_own_escapes`
 
@@ -145,9 +156,11 @@ the spinner.
 The rows are for the screen alone. They are not labelled, nothing is released for them, and none of
 them reaches the conversation. When the command ends they are replaced by the text
 [SHELL-3](#SHELL-3) releases, so the entry is the released text and nothing is drawn twice. A pipe
-that fails to read part way leaves the result holding what was read, which is what was drawn. The
-removal of colour codes that [RUN-21](tools/run.md#RUN-21) makes in what a `run` or a `job_output`
-result gives the planner is made on another path and does not change what is drawn here.
+that fails to read part way leaves the result holding what was read, which is what was drawn, with
+a note under it saying that stream did not finish reading (SHELL-3); the exit code shown is the
+command's own and is not changed by the failure. The removal of colour codes that
+[RUN-21](tools/run.md#RUN-21) makes in what a `run` or a `job_output` result gives the planner is
+made on another path and does not change what is drawn here.
 
 A command that is stopped, or that runs past [`shell::LIMIT`](../../crates/agent/src/shell.rs),
 releases nothing. What it had printed stays on the screen as an entry above the note saying why it
@@ -171,6 +184,9 @@ after standard output, and the rows put each where it was read.
 `verified-by: bravebot_agent::shell::a_command_runs_on_when_nothing_is_reading_what_it_prints`
 `verified-by: bravebot_agent::shell::a_stopped_command_has_sent_what_it_printed_and_is_still_cancelled`
 `verified-by: bravebot_agent::shell::what_was_read_before_a_pipe_failed_is_kept`
+`verified-by: bravebot_agent::shell::a_failed_read_is_recorded_as_failed_once_the_drain_ends`
+`verified-by: bravebot_agent::shell::a_pipe_that_ends_normally_is_not_recorded_as_failed`
+`verified-by: bravebot_tui::app::tests::shell_mode::a_command_whose_output_could_not_be_fully_read_says_so`
 `verified-by: bravebot_tui::app::tests::shell_mode::a_frame_drawn_while_a_command_runs_shows_what_it_has_printed`
 `verified-by: bravebot_tui::app::tests::shell_mode::a_stopped_command_keeps_what_it_printed_on_the_screen_and_out_of_the_conversation`
 `verified-by: bravebot_tui::app::tests::shell_mode::a_command_that_ended_is_drawn_as_the_text_the_gate_released`

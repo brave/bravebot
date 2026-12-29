@@ -207,6 +207,8 @@ fn an_export_leaves_out_what_a_private_or_stopped_command_printed() {
         stdout: "PRIVATE_ONE=1\nPRIVATE_TWO=2\n".to_string(),
         stderr: String::new(),
         code: Some(0),
+        stdout_incomplete: false,
+        stderr_incomplete: false,
     };
     settle_command(&mut session, "cat .env", Ok(ran), &mut conversation, true);
 
@@ -227,6 +229,8 @@ fn an_export_leaves_out_what_a_private_or_stopped_command_printed() {
         stdout: "SHARED_LINE\n".to_string(),
         stderr: String::new(),
         code: Some(0),
+        stdout_incomplete: false,
+        stderr_incomplete: false,
     };
     settle_command(
         &mut session,

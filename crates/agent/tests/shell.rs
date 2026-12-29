@@ -403,6 +403,66 @@ fn what_is_shown_is_what_the_gate_released() {
     );
 }
 
+/// The issue this pins: a read failure on a pipe must not look, to the planner or the screen, like
+/// the command's output simply ended. `record` is given a `Ran` built with `stdout_incomplete` set,
+/// the shape [`shell::run`] produces when a read on the pipe fails partway through, and this checks
+/// what reaches the conversation from it, without needing a real pipe to fail.
+#[test]
+fn a_read_failure_is_recorded_as_incomplete_with_what_was_read_and_the_real_exit_code() {
+    let mut conversation = Conversation::new();
+    let mut sink = NullSink;
+    let ran = shell::Ran {
+        stdout: "before the failure\n".to_string(),
+        stderr: String::new(),
+        code: Some(0),
+        stdout_incomplete: true,
+        stderr_incomplete: false,
+    };
+
+    let recorded = shell::record(
+        "a-command-whose-pipe-failed",
+        &ran,
+        &mut conversation,
+        &mut sink,
+    )
+    .expect("it is recorded");
+
+    assert!(recorded.incomplete, "the marker did not reach Recorded");
+    assert!(recorded.succeeded, "a read failure changed the exit code");
+    let said = conversation.messages()[0].message.content.text();
+    assert!(
+        said.contains("before the failure"),
+        "what was read before the failure was dropped: {said}"
+    );
+    assert!(
+        said.contains("partway"),
+        "the planner was not told the output is incomplete: {said}"
+    );
+}
+
+/// The private form carries the same marker to the screen.
+#[test]
+fn a_read_failure_on_a_private_commands_output_is_shown_as_incomplete() {
+    let mut sink = NullSink;
+    let ran = shell::Ran {
+        stdout: String::new(),
+        stderr: "before the failure\n".to_string(),
+        code: Some(1),
+        stdout_incomplete: false,
+        stderr_incomplete: true,
+    };
+
+    let shown = shell::show("a-command-whose-pipe-failed", &ran, &mut sink).expect("it is shown");
+
+    assert!(shown.incomplete, "the marker did not reach Recorded");
+    assert!(!shown.succeeded);
+    assert!(
+        shown.text.contains("before the failure"),
+        "what was read before the failure was dropped: {}",
+        shown.text
+    );
+}
+
 /// A loop that waits for the `release` file, and gives up after twenty seconds so a test that
 /// failed before it released the command does not leave a shell waiting for good.
 const UNTIL_RELEASED: &str =
