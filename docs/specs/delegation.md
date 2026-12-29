@@ -3759,9 +3759,9 @@ watching it.
   cannot run a command or open a file, so a condition the transcript can never show ("the code is
   clean") spends the delegate's send-backs and ends as gave up, and nothing tells such a condition
   from one that is only not met yet ([GOAL-9](goal.md#GOAL-9)). The call's description says so.
-  A planner is told the last reason only in the sentence beside the delegate's report, labelled as
-  the judge's text from the delegate's side, and never in the trail or the person's note, so a
-  delegate that gave up leaves the planner the report and the counts.
+  A planner is told the last reason in the sentence beside the delegate's report, labelled as the
+  judge's text from the delegate's side. The trail and the person's note never hold it, so a
+  person is told that a delegate gave up and how many times it was sent back, and not why.
 
 - **A definition is trusted exactly as far as a configuration file somebody pasted is.** That is
   the cost [SKILL-1](skills.md#SKILL-1) already records for skills, and it is larger here: a

@@ -1541,10 +1541,9 @@ fn a_definition_that_cannot_delegate_is_offered_as_one() {
     }
 }
 
-/// What one `spawn_agent` call did against a fresh policy holding a goal-carrying `auditor`, an
-/// answer-shaped `shaper` and a `lister` that may start only `reader`: the goal each started
-/// delegate carries, the text the planner was told, whether the call failed, and how many
-/// delegates the call started.
+/// What one `spawn_agent` call did against a fresh policy holding a goal-carrying `auditor` and an
+/// answer-shaped `shaper`: the goal each started delegate carries, the text the planner was told,
+/// whether the call failed, and how many delegates the call started.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn goals_of(arguments: &Value) -> (Vec<Option<String>>, String, bool) {
     use super::arguments::{Scratch, with_tools};
