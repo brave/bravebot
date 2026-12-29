@@ -850,6 +850,7 @@ invented (MODE-7), so no mode answers it for the person.
 `verified-by: bravebot_agent::tools::tests::questions::approving_a_plan_leaves_plan_mode_for_the_mode_chosen`
 `verified-by: bravebot_agent::tools::tests::questions::a_plan_not_approved_leaves_plan_mode_in_force`
 `verified-by: bravebot_agent::tools::tests::questions::auto_is_offered_only_where_the_client_can_reach_it_and_chosen_by_name`
+`verified-by: bravebot_agent::tools::tests::questions::a_handle_nobody_vouched_for_does_not_offer_auto`
 `verified-by: bravebot_agent::tools::tests::questions::a_plan_from_an_untrusted_context_is_refused_where_auto_is_offered`
 `verified-by: bravebot_agent::plan_approval::auto_is_reached_only_through_the_choice_that_is_drawn_for_it`
 `verified-by: bravebot_ui_bridge::scope_tests::a_session_says_it_reaches_auto_unless_its_bridge_opens_every_session_asking`

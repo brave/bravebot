@@ -654,6 +654,19 @@ fn proposed_where(
     reply: Vec<Answer>,
     auto_reachable: bool,
 ) -> (crate::PermissionMode, String, Vec<Asking>) {
+    proposed_through(
+        crate::LiveMode::new(mode).reaching_auto(auto_reachable),
+        untrusted,
+        reply,
+    )
+}
+
+/// As [`proposed`], through `live` exactly as a client built it.
+fn proposed_through(
+    live: crate::LiveMode,
+    untrusted: bool,
+    reply: Vec<Answer>,
+) -> (crate::PermissionMode, String, Vec<Asking>) {
     let scratch = super::arguments::Scratch::new("propose-plan");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let mut sink = RecordingSink::new();
@@ -672,7 +685,7 @@ fn proposed_where(
         reply,
     };
     let (after, text) = super::arguments::with_tools(&workspace, |tools| {
-        tools.permission_mode = crate::LiveMode::new(mode).reaching_auto(auto_reachable);
+        tools.permission_mode = live;
         let produced = propose_plan(
             &mut policy,
             tools,
@@ -719,6 +732,22 @@ fn auto_is_offered_only_where_the_client_can_reach_it_and_chosen_by_name() {
     assert_eq!(mode, Plan, "keep planning is the last choice");
     let (mode, _, _) = proposed_where(Plan, false, vec![Answer::Typed("auto".into())], true);
     assert_eq!(mode, Plan, "a typed reply never chooses a mode");
+}
+
+/// MODE-14, AUTO-1: a handle nobody vouched for, as the plain client and a background session
+/// build theirs, does not offer auto: the prompt has three rows, and the index that auto would take
+/// keeps planning. The regression it rejects is a default that reaches auto.
+#[test]
+fn a_handle_nobody_vouched_for_does_not_offer_auto() {
+    use crate::PermissionMode::Plan;
+    let live = crate::LiveMode::new(Plan);
+    assert!(!live.auto_reachable());
+    let (mode, told, seen) = proposed_through(live, false, vec![Answer::Chosen(vec![2])]);
+    assert_eq!(mode, Plan);
+    assert!(!told.contains("approved the plan"), "{told}");
+    assert_eq!(seen[0].prompts[0].rows.len(), 3);
+    let live = crate::LiveMode::default();
+    assert!(!live.auto_reachable());
 }
 
 /// MODE-14: a plan from an untrusted context is refused where auto is offered too.
