@@ -584,6 +584,7 @@ fn a_plain_session_says_once_that_the_service_tier_was_refused() {
     let directory = Scratch::new("plain-service-tier-notice");
     let workspace = Workspace::new(directory.path()).unwrap();
     let model = "plain-tier-notice-bedrock-arn";
+    let other = "plain-tier-notice-other-bedrock-arn";
     let mut config = bravebot_config::Config::from_lookup(|key| match key {
         bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
         bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
@@ -592,10 +593,10 @@ fn a_plain_session_says_once_that_the_service_tier_was_refused() {
     })
     .unwrap();
     let entry = |options: &str| {
-        let text =
-            r#"{"provider": {"amazon-bedrock": {"options": {OPTIONS}, "models": {"MODEL": {}}}}}"#
-                .replace("OPTIONS", options)
-                .replace("MODEL", model);
+        let text = r#"{"provider": {"amazon-bedrock": {"options": {OPTIONS}, "models": {"MODEL": {}, "OTHER": {}}}}}"#
+            .replace("OPTIONS", options)
+            .replace("MODEL", model)
+            .replace("OTHER", other);
         bravebot_config::Settings::parse(&text).providers().to_vec()
     };
     config.default_model = model.to_string();
@@ -617,6 +618,20 @@ fn a_plain_session_says_once_that_the_service_tier_was_refused() {
                 .as_str()
         )
     );
+    assert_eq!(session.a_service_tier_refused_this_turn(), None);
+
+    // Once for each model: a second model the entry serves, refused too, is said once more, and
+    // going back to the first says nothing.
+    let notice = bravebot_i18n::t!(session_service_tier_refused).to_string();
+    bravebot_agent::backend::record_service_tier_refused_for_test(other);
+    session.in_force = other.to_string();
+    assert_eq!(
+        session.a_service_tier_refused_this_turn().as_deref(),
+        Some(notice.as_str()),
+        "a second refused model was not said"
+    );
+    assert_eq!(session.a_service_tier_refused_this_turn(), None);
+    session.in_force = model.to_string();
     assert_eq!(session.a_service_tier_refused_this_turn(), None);
 }
 

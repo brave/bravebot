@@ -1709,13 +1709,16 @@ description states of the field.
 a request refused on its contents is sent again once without the level and not again, and a request
 that carried no level is reported as it was refused.
 
-**On Bedrock, four fields are given up in order.** A Bedrock request carries cache breakpoints too, a
+**On Bedrock, five fields are given up in order.** A Bedrock request carries cache breakpoints too, a
 streamed one asks for the model's thinking as it happens ([BACKEND-46](#BACKEND-46)), and a streamed
 one offering a tool asks for its arguments as they are written ([BACKEND-44](#BACKEND-44)). There
 the breakpoints are refused with a status of their own, the one an expired credential also gets, and
-they are given up on that status. The ask to show thinking, the level, the assumed ceiling of
-[BACKEND-41](#BACKEND-41) and the ask for arguments share the status of a rejected field, so they
-are given up in that order, each only where the request is refused again without the one before.
+they are given up on that status. The service tier of [BACKEND-82](#BACKEND-82), the ask to show
+thinking, the level, the assumed ceiling of [BACKEND-41](#BACKEND-41) and the ask for arguments share
+the status of a rejected field, so they are given up in that order, each only where the request is
+refused again without the one before. The tier is put back on the next request when a field after it
+is given up, unless the process already knew the model refuses it, so it is remembered as refused
+only where leaving it out is what got the answer.
 The cache lifetime and then the breakpoints are given up after them for that status too, only by a
 request that carries them, because a model can refuse a cache field with the status of a rejected
 field. Measured on 2026-12-09: a Bedrock-hosted `openai.gpt-6.2-sol` answers 400 to a `ttl` on a
@@ -1732,8 +1735,8 @@ would cost it the field that keeps a long argument from being cut off and still 
 ceiling goes before the ask for arguments because, given up wrongly, it costs a model its replies
 longer than the fallback, where the ask costs it every long argument, written into a silence the
 idle bound cuts. Where the request that answered had given up more than one, all of them are
-remembered, as on a gateway, except that the breakpoints are held back: they are remembered only as
-BACKEND-27 says. A request refused with nothing left to give up settles nothing, and
+remembered, as on a gateway, except that the breakpoints are held back, as BACKEND-27 says, and the
+service tier is not among them where it was put back. A request refused with nothing left to give up settles nothing, and
 what an earlier request settled for that model stands.
 
 **Why.** The judgment is the only description these services offer, and throwing it away leaves the
@@ -3342,11 +3345,11 @@ ChatGPT account says that failure's sentence ([CHATGPT-8](chatgpt-sign-in.md#CHA
 paths do not copy raw backend errors into the conversation.
 
 A refused failure also carries the request fields the attempt driver left out after the service
-refused the request (effort, cache lifetime, cache marks, the assumed reply limit, tool arguments as
-written, shown thinking), in the order it gave them up, and the backend that sent the requests
+refused the request (the service tier, effort, cache lifetime, cache marks, the assumed reply limit,
+tool arguments as written, shown thinking), in the order it gave them up, and the backend that sent the requests
 (the Brave endpoint, AWS Bedrock, a configured gateway, the ChatGPT account or the xAI account). The
 line says them after the status and before the count, names the setting that changes a field where
-one exists (`promptCacheTtl`, `/effort`, `BRAVEBOT_OUTPUT_BUDGET`), and ends with the next step:
+one exists (`options.serviceTier`, `promptCacheTtl`, `/effort`, `BRAVEBOT_OUTPUT_BUDGET`), and ends with the next step:
 another model with `/model`, or `bravebot doctor` for the endpoint and the diagnostic log location.
 The pointer does not claim that either shows the service's error text, which neither holds
 ([DIAG-1](diagnostic-log.md#DIAG-1)). The fields and the backend are chosen by this program from
@@ -3649,6 +3652,7 @@ planner.
 `verified-by: bravebot_cli::main::a_refused_aws_sign_in_is_worded_with_the_command_that_signs_in_again`
 `verified-by: bravebot_session::sessions::a_failure_with_no_account_in_it_keeps_its_category_line_its_status_and_its_count`
 `verified-by: bravebot_session::sessions::a_refused_request_names_its_backend_and_the_fields_the_retries_left_out`
+`verified-by: bravebot_session::sessions::a_refused_request_names_the_service_tier_the_retries_left_out`
 `verified-by: bravebot_session::sessions::a_refused_request_names_the_model_the_turn_ran_on`
 `verified-by: bravebot_session::sessions::a_repeated_refusal_names_compacting_or_a_new_session_and_a_first_refusal_does_not`
 `verified-by: bravebot_session::refused_in_french::a_refused_request_is_said_in_the_chosen_catalog_and_names_the_same_commands`
