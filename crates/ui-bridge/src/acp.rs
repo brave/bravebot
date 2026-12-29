@@ -238,12 +238,12 @@ impl Shared {
 
     /// A request of `run` is waiting to be sent again with `status`, which the editor is told
     /// (ACP-21).
-    fn begin_wait(&mut self, session: &str, run: Option<String>, status: Value) {
+    fn begin_wait(&mut self, session: &str, run: Option<String>, status: &Value) {
         let Some(held) = self.sessions.get_mut(session) else {
             return;
         };
         held.waits.insert(run, status.clone());
-        self.notify(session, retry_update(&status));
+        self.notify(session, retry_update(status));
     }
 
     /// The wait of `run` is over (ACP-21). The editor is told `null` once no run waits, and the
@@ -1600,7 +1600,7 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
         "phase" => {
             let run = data["delegate"].as_str().map(String::from);
             match retry_status(&data["retry"], now()) {
-                Some(status) => shared.begin_wait(&session, run, status),
+                Some(status) => shared.begin_wait(&session, run, &status),
                 None => shared.end_wait(&session, &run),
             }
         }

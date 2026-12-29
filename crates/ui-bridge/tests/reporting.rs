@@ -199,7 +199,9 @@ fn a_delegates_phase_names_the_delegate() {
     reporter.reporting_for(None);
     reporter.phase(Phase::Thinking);
 
-    let events = events.lock().expect("not poisoned");
+    let events = events
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let sent: Vec<&serde_json::Value> = events
         .iter()
         .filter(|e| e.name == "phase")
