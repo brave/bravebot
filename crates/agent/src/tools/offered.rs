@@ -1998,9 +1998,29 @@ fn table(
                         "type": "array",
                         "description": format!(
                             "One delegate per entry, told the task and its entry; at most \
-                             {MAX_FANOUT} delegates per call; a further call starts more."
+                             {MAX_FANOUT} delegates per call; a further call starts more. An \
+                             entry is text or an object setting its own task, kind, model, \
+                             effort, budget, else the call's apply."
                         ),
-                        "items": {"type": "string"}
+                        "items": {
+                            "anyOf": [
+                                {"type": "string"},
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "task": {"type": "string"},
+                                        "kind": {
+                                            "type": "string",
+                                            "enum": ["reader", "checker", "worker"]
+                                        },
+                                        "model": {"type": "string"},
+                                        "effort": {"type": "string", "enum": effort_words()},
+                                        "budget": {"type": "string"}
+                                    },
+                                    "additionalProperties": false
+                                }
+                            ]
+                        }
                     },
                     "isolation": {
                         "type": "string",
@@ -3748,4 +3768,12 @@ fn offer_kinds(tools: &mut [Tool], delegates: &bravebot_core::delegate::Definiti
         .collect::<String>();
     kind["description"] = json!(format!("Which kind, narrowest first.{described}"));
     kind["enum"] = json!(delegates.names());
+    // An entry of `each` names a kind from the same set, so its enum follows the offered kinds.
+    if let Some(entry_kind) = spawn
+        .function
+        .parameters
+        .pointer_mut("/properties/each/items/anyOf/1/properties/kind")
+    {
+        entry_kind["enum"] = json!(delegates.names());
+    }
 }

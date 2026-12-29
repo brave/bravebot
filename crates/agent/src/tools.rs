@@ -17004,15 +17004,28 @@ fn spawn_agent<S: Sink, R: Reporter>(
         Ok(goal) => goal,
         Err(refusal) => return Produced::problem(refusal),
     };
-    // One value per delegate, in the order of `tasks` (AGENT-9).
+    // One value per delegate, in the order of `tasks` (AGENT-9). A value an entry of `each` names
+    // for itself replaces the call's for that delegate (AGENT-5).
     let models = match model_asked(arguments, tasks.len()) {
-        Ok(models) => models,
+        Ok(models) => with_own_choices(models, tasks.iter().map(|entry| &entry.model)),
         Err(refusal) => return Produced::problem(refusal),
     };
     let efforts = match effort_asked(arguments, tasks.len()) {
-        Ok(efforts) => efforts,
+        Ok(efforts) => with_own_choices(efforts, tasks.iter().map(|entry| &entry.effort)),
         Err(refusal) => return Produced::problem(refusal),
     };
+    let entry_budgets: Vec<Option<Labelled<u64>>> = tasks
+        .iter()
+        .map(|entry| entry.budget.clone().or_else(|| budget.clone()))
+        .collect();
+    let kinds: Vec<Option<Labelled<String>>> =
+        tasks.iter().map(|entry| entry.kind.clone()).collect();
+    let own_models: Vec<Option<Labelled<String>>> = tasks
+        .iter()
+        .map(|entry| entry.model.clone().flatten())
+        .collect();
+    let own_budgets: Vec<Option<Labelled<u64>>> =
+        tasks.iter().map(|entry| entry.budget.clone()).collect();
     let temperatures = match temperature_asked(arguments, tasks.len()) {
         Ok(temperatures) => temperatures,
         Err(refusal) => return Produced::problem(refusal),
@@ -17046,14 +17059,17 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let mut checkouts: Vec<(String, String, Option<crate::workspace::Carried>)> = Vec::new();
     // Read once for the call and put into each checkout it makes (CHECKOUT-23).
     let mut plan: Option<crate::workspace::CarryPlan> = None;
-    let mut kind_name = String::new();
-    let mut without: Vec<bravebot_core::capability::Capability> = Vec::new();
+    // The definitions the delegates started under, in the order they were started and each once,
+    // since the entries of one call may name different kinds (AGENT-5).
+    let mut kind_names: Vec<String> = Vec::new();
+    let mut without: Option<Vec<bravebot_core::capability::Capability>> = None;
     // Which delegates were given a reviewer, and which should have one and could not.
     let mut reviewers: Vec<String> = Vec::new();
     let mut unreviewed: Vec<String> = Vec::new();
     let mut rest_refused: Option<String> = None;
 
-    for (n, task) in tasks.iter().enumerate() {
+    for (n, entry) in tasks.iter().enumerate() {
+        let task = &entry.task;
         // Numbered by the kernel, beneath this run's own number in the order this run started
         // them, when it approves the delegate. Everything recorded or reported about this
         // delegate carries the number, which is the only thing saying whose a line is: the
@@ -17067,11 +17083,11 @@ fn spawn_agent<S: Sink, R: Reporter>(
         // Gated once per delegate rather than once per call. A fan-out is several runs, and a
         // gate that saw one of them would be approving the others on the strength of a sibling.
         let spec = match policy.before_delegate_or_wait(
-            &kind,
+            kinds[n].as_ref().unwrap_or(&kind),
             task,
             keeping.as_ref(),
             bravebot_core::policy::DelegateChoices {
-                budget: budget.as_ref(),
+                budget: entry_budgets[n].as_ref(),
                 total_budget: total_budget.as_ref(),
                 delegates_of_the_call: tasks.len(),
                 goal: goal.as_ref(),
@@ -17090,6 +17106,9 @@ fn spawn_agent<S: Sink, R: Reporter>(
                     .and_then(|temperatures| temperatures.get(n))
                     .and_then(Option::as_ref),
                 temperatures_of_the_call: temperatures.as_deref().unwrap_or_default(),
+                kinds_of_the_entries: &kinds,
+                models_of_the_entries: &own_models,
+                budgets_of_the_entries: &own_budgets,
             },
             parent_left,
             // Read for each delegate, not once for the call: a fan-out takes time of its own.
@@ -17117,9 +17136,26 @@ fn spawn_agent<S: Sink, R: Reporter>(
         };
         let id = spec.id();
 
+        // Every entry's checkout rule is settled once the first delegate is approved and before
+        // any starts, so an entry refused for it (a reader asked to be isolated, say) starts
+        // none rather than leaving the entries before it running (AGENT-5, CHECKOUT-1). It is
+        // read after the gate, which has compared every kind an entry names.
+        if n == 0
+            && let Err((cause, refusal)) = checkouts_wanted_by_every_entry(arguments, policy, tools)
+        {
+            policy.withdraw_delegate(spec, &cause, tasks.len());
+            return Produced::problem(refusal);
+        }
+
         // Compared only once the gate above has passed, which is when this run has met nothing a
         // name could be steered by (CHECKOUT-1).
-        let wanted = match wants_checkout(arguments, &spec, tools) {
+        let wanted = match wants_checkout(
+            arguments,
+            spec.definition(),
+            spec.kind(),
+            spec.asks_for_checkout(),
+            tools,
+        ) {
             Ok(wanted) => wanted,
             // Approved by the gate and refused here, so it starts nothing and takes no place
             // under the turn's ceiling (DELEGATE-7).
@@ -17246,15 +17282,25 @@ fn spawn_agent<S: Sink, R: Reporter>(
             task: asked.clone(),
         });
 
-        kind_name = spec.definition().to_string();
+        let definition = spec.definition().to_string();
+        if !kind_names.contains(&definition) {
+            kind_names.push(definition);
+        }
         started.push(id.to_string());
         budgets.push(spec.budget());
         if spec.lowered_by_total() {
             lowered.push(n + 1);
         }
-        // Every delegate of one call names one kind and starts from this run's one set, so what
-        // one was started without is what each was (DELEGATE-33).
-        without = spec.without().to_vec();
+        // What every delegate of the call was started without, since the entries of one call may
+        // name kinds that hold different capabilities. Where they name one kind, what each was
+        // started without is what all were (DELEGATE-33).
+        without = Some(match without {
+            None => spec.without().to_vec(),
+            Some(held) => held
+                .into_iter()
+                .filter(|capability| spec.without().contains(capability))
+                .collect(),
+        });
 
         // Everything the kernel settled, taken off the policy here on the turn's own thread. From
         // this point the delegate needs nothing further from the run that spawned it, which is
@@ -17319,6 +17365,14 @@ fn spawn_agent<S: Sink, R: Reporter>(
     // meantime the planner has its round back: a turn that had to sit still until a delegate
     // answered could only ever have one working.
     let named = started.join(", ");
+    // Two kinds read "a and b", more read "a, b and c".
+    let kind_name = match kind_names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, [one])) => format!("{one} and {last}"),
+        Some((last, first)) => format!("{} and {last}", first.join(", ")),
+        None => String::new(),
+    };
+    let without = without.unwrap_or_default();
     let asked_again = when_asked_again(started.len(), produced.wake_after, !tools.delegated);
     let body = if started.len() == 1 {
         format!(
@@ -17596,7 +17650,9 @@ fn carried_summaries(checkouts: &[(String, String, Option<crate::workspace::Carr
 /// planner cannot start that definition's delegate in the working directory.
 fn wants_checkout<'a>(
     arguments: &Value,
-    spec: &bravebot_core::delegate::DelegateSpec,
+    definition: &str,
+    kind: bravebot_core::delegate::Kind,
+    asks_for_checkout: bool,
     tools: &Tools<'a>,
 ) -> Result<Option<Wanted<'a>>, (CheckoutRefusal, String)> {
     let (called, with_changes) = match arguments.get("isolation") {
@@ -17613,10 +17669,10 @@ fn wants_checkout<'a>(
             ));
         }
     };
-    if !called && !spec.asks_for_checkout() {
+    if !called && !asks_for_checkout {
         return Ok(None);
     }
-    if spec.kind() == bravebot_core::delegate::Kind::Reader {
+    if kind == bravebot_core::delegate::Kind::Reader {
         return Err((
             CheckoutRefusal::Reader,
             "refused: a reader writes nothing, so a checkout separates it from nobody, and a \
@@ -17625,11 +17681,8 @@ fn wants_checkout<'a>(
         ));
     }
     // Said as the definition's, since the call that met the refusal may not have asked.
-    let whose = match spec.asks_for_checkout() {
-        true => format!(
-            "the {} definition asks for a checkout of its own, and ",
-            spec.definition()
-        ),
+    let whose = match asks_for_checkout {
+        true => format!("the {definition} definition asks for a checkout of its own, and "),
         false => String::new(),
     };
     if tools.workspace.checkout().is_some() {
@@ -17664,6 +17717,46 @@ fn wants_checkout<'a>(
     }))
 }
 
+/// Whether the checkout rule of [`wants_checkout`] would refuse any delegate of the call, read
+/// for every entry of `each` before the first delegate starts (AGENT-5, CHECKOUT-1).
+///
+/// An entry names its own kind, so a reader after a worker is refused here and not after the
+/// worker has started. A kind the policy holds no definition for is skipped, because the gate has
+/// refused it by name already. A refusal for a later entry says which entry.
+fn checkouts_wanted_by_every_entry<S: Sink>(
+    arguments: &Value,
+    policy: &Policy<'_, S>,
+    tools: &Tools<'_>,
+) -> Result<(), (CheckoutRefusal, String)> {
+    let entries = arguments
+        .get("each")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let call_kind = arguments.get("kind").and_then(Value::as_str);
+    for (at, entry) in entries.iter().enumerate() {
+        let named = entry
+            .get("kind")
+            .and_then(Value::as_str)
+            .map_or(call_kind, Some);
+        let Some(definition) = named.and_then(|name| policy.delegates().get(name)) else {
+            continue;
+        };
+        wants_checkout(
+            arguments,
+            definition.name(),
+            definition.kind(),
+            definition.asks_for_checkout(),
+            tools,
+        )
+        .map_err(|(cause, said)| match (cause, entry.get("kind")) {
+            (cause, None | Some(Value::Null)) => (cause, said),
+            (CheckoutRefusal::UnknownIsolation, _) => (CheckoutRefusal::UnknownIsolation, said),
+            (cause, Some(_)) => (cause, format!("{said}; this is entry {} of 'each'", at + 1)),
+        })?;
+    }
+    Ok(())
+}
+
 /// A checkout a delegate is to be given.
 struct Wanted<'a> {
     place: CheckoutPlace<'a>,
@@ -17687,28 +17780,56 @@ enum CheckoutPlace<'a> {
 /// and a field that turns one sentence into forty runs is a field worth a ceiling.
 const MAX_FANOUT: usize = 8;
 
-/// The tasks one `spawn_agent` call asks for, one per delegate.
+/// One delegate a `spawn_agent` call asks for: its task and what its entry of `each` names for
+/// itself, each labelled as the planner's argument (AGENT-5).
+///
+/// `model` and `effort` are three-valued: `None` where the entry says nothing and the call's value
+/// applies, `Some(None)` for `inherit`, which keeps the definition's value, and `Some(Some(_))`
+/// for a word. `kind` and `budget` are `None` where the entry says nothing.
+struct Entry {
+    task: Labelled<String>,
+    kind: Option<Labelled<String>>,
+    model: Option<Option<Labelled<String>>>,
+    effort: Option<Option<Labelled<String>>>,
+    budget: Option<Labelled<u64>>,
+}
+
+/// What an entry of `each` may name for itself (AGENT-5). Nothing else is read, so an entry has no
+/// field for a tool, a server, a checkout, a goal or a stop.
+const ENTRY_FIELDS: [&str; 5] = ["task", "kind", "model", "effort", "budget"];
+
+/// The delegates one `spawn_agent` call asks for, one per delegate.
 ///
 /// Without `each` that is the task itself. With it, the task is what they share and each entry is
 /// what one of them is additionally told, composed here before anything is labelled: both halves
 /// are the same model output out of the same call, so joining them settles nothing about either.
-fn tasks_in(arguments: &Value) -> Result<Vec<Labelled<String>>, String> {
+/// An entry is a string, which is its additional text, or an object naming the fields in
+/// [`ENTRY_FIELDS`]. Every entry is read here, before the first delegate is gated, so a malformed
+/// one starts none and is refused with its position.
+fn tasks_in(arguments: &Value) -> Result<Vec<Entry>, String> {
     let Some(task) = arguments.get("task").and_then(Value::as_str) else {
         return Err(
             "error: 'task' is required and must be a string saying what the delegate has to do"
                 .to_string(),
         );
     };
+    let public =
+        |text: String| Labelled::new(text, bravebot_core::label::Label::untrusted_public());
 
     let Some(each) = arguments.get("each") else {
-        return Ok(vec![Labelled::new(
-            task.to_string(),
-            bravebot_core::label::Label::untrusted_public(),
-        )]);
+        return Ok(vec![Entry {
+            task: public(task.to_string()),
+            kind: None,
+            model: None,
+            effort: None,
+            budget: None,
+        }]);
     };
 
     let Some(entries) = each.as_array() else {
-        return Err("error: 'each' must be an array of strings, one per delegate".to_string());
+        return Err(
+            "error: 'each' must be an array with one string or object per delegate".to_string(),
+        );
     };
     if entries.is_empty() {
         return Err(
@@ -17726,20 +17847,111 @@ fn tasks_in(arguments: &Value) -> Result<Vec<Labelled<String>>, String> {
 
     entries
         .iter()
-        .map(|entry| {
-            let Some(entry) = entry.as_str() else {
-                return Err(
-                    "error: every entry in 'each' must be a string saying what that one \
-                     delegate is additionally told"
-                        .to_string(),
-                );
-            };
-            Ok(Labelled::new(
-                format!("{task}\n\n{entry}"),
-                bravebot_core::label::Label::untrusted_public(),
-            ))
-        })
+        .enumerate()
+        .map(|(at, entry)| entry_in(task, at, entry))
         .collect()
+}
+
+/// The delegate one entry of `each` asks for, `at` being its position from zero (AGENT-5). A
+/// refusal names the position as a person counts it.
+fn entry_in(task: &str, at: usize, entry: &Value) -> Result<Entry, String> {
+    let public =
+        |text: String| Labelled::new(text, bravebot_core::label::Label::untrusted_public());
+    let refusal = |said: &str| format!("error: entry {} of 'each' {said}", at + 1);
+    let (own, fields) = match entry {
+        Value::String(own) => (own.as_str(), None),
+        Value::Object(fields) => {
+            if let Some(unknown) = fields
+                .keys()
+                .find(|key| !ENTRY_FIELDS.contains(&key.as_str()))
+            {
+                return Err(refusal(&format!(
+                    "names '{unknown}', which an entry may not set; an entry may set {}",
+                    ENTRY_FIELDS.join(", ")
+                )));
+            }
+            let own = match fields.get("task") {
+                None | Some(Value::Null) => "",
+                Some(Value::String(own)) => own.as_str(),
+                Some(_) => return Err(refusal("must give 'task' as a string")),
+            };
+            (own, Some(fields))
+        }
+        _ => {
+            return Err(refusal(&format!(
+                "must be a string saying what that one delegate is additionally told, or \
+                         an object with {}",
+                ENTRY_FIELDS.join(", ")
+            )));
+        }
+    };
+    let told = match (fields, own.is_empty()) {
+        (Some(_), true) => task.to_string(),
+        _ => format!("{task}\n\n{own}"),
+    };
+    let mut made = Entry {
+        task: public(told),
+        kind: None,
+        model: None,
+        effort: None,
+        budget: None,
+    };
+    let Some(fields) = fields else {
+        return Ok(made);
+    };
+    let field = |key: &str| match fields.get(key) {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(value),
+    };
+    made.kind = match field("kind") {
+        None => None,
+        Some(Value::String(named)) if !named.trim().is_empty() => Some(public(named.clone())),
+        Some(_) => return Err(refusal("must give 'kind' as the name of a kind")),
+    };
+    made.model = match field("model") {
+        None => None,
+        Some(given) => Some(
+            chosen_word(given, model_word)
+                .map_err(|()| refusal("must give 'model' as the name of a model"))?,
+        ),
+    };
+    made.effort = match field("effort") {
+        None => None,
+        Some(given) => Some(chosen_word(given, effort_word).map_err(|()| {
+            refusal(&format!(
+                "must give 'effort' as one of {}",
+                effort_levels().join(", ")
+            ))
+        })?),
+    };
+    made.budget = budget_figure(&Value::Object(fields.clone()), "budget")
+        .map_err(|said| {
+            refusal(&format!(
+                "has a bad 'budget': {}",
+                said.trim_start_matches("error: ")
+            ))
+        })?
+        .map(|figure| Labelled::new(figure, bravebot_core::label::Label::untrusted_public()));
+    Ok(made)
+}
+
+/// A call's `model` or `effort` values with the ones its entries of `each` name for themselves put
+/// in the place of their delegates, in the order of `each` (AGENT-5, AGENT-9). An entry that names
+/// nothing leaves the call's value, and `inherit` leaves none.
+fn with_own_choices<'a>(
+    called: Option<Vec<Option<Labelled<String>>>>,
+    own: impl Iterator<Item = &'a Option<Option<Labelled<String>>>> + Clone,
+) -> Option<Vec<Option<Labelled<String>>>> {
+    if called.is_none() && own.clone().all(Option::is_none) {
+        return None;
+    }
+    let mut chosen = called.unwrap_or_else(|| own.clone().map(|_| None).collect());
+    for (value, own) in chosen.iter_mut().zip(own) {
+        if let Some(own) = own {
+            value.clone_from(own);
+        }
+    }
+    Some(chosen)
 }
 
 /// The MCP servers a `spawn_agent` call's delegates keep, where it names them (AGENT-6).
@@ -17819,12 +18031,24 @@ fn model_asked(
     arguments: &Value,
     delegates: usize,
 ) -> Result<Option<Vec<Option<Labelled<String>>>>, String> {
-    chosen_for_each(arguments, "model", delegates, |word| Some(word.to_string())).map_err(|()| {
+    chosen_for_each(arguments, "model", delegates, model_word).map_err(|()| {
         format!(
             "error: 'model' must be the name of a model, such as \"sonnet\", or a list of \
              {delegates} names, one for each delegate in the order of 'each'"
         )
     })
+}
+
+/// The model a word names, which is the word.
+fn model_word(word: &str) -> Option<String> {
+    Some(word.to_string())
+}
+
+/// The level a word names, or nothing where it names none of the levels. The level's own word is
+/// labelled, not the spelling the planner wrote, so the start record and the end record name it
+/// the same way (DELEGATE-13, TRACE-8).
+fn effort_word(word: &str) -> Option<String> {
+    bravebot_aichat::protocol::Effort::named(word).map(|level| level.as_str().to_string())
 }
 
 /// The effort level a `spawn_agent` call names for each of its `delegates`, where it names one
@@ -17836,12 +18060,8 @@ fn effort_asked(
     // A word that names none of the levels is refused here, before anything starts (AGENT-9). A
     // definition's such word is reported and its file still loads (DELEGATE-27), because the
     // person wrote that file before the turn and is told about it, while the planner is told now
-    // and can call again. The level's own word is labelled, not the spelling the planner wrote, so
-    // the start record and the end record name it the same way (DELEGATE-13, TRACE-8).
-    let level = |word: &str| {
-        bravebot_aichat::protocol::Effort::named(word).map(|level| level.as_str().to_string())
-    };
-    chosen_for_each(arguments, "effort", delegates, level).map_err(|()| {
+    // and can call again.
+    chosen_for_each(arguments, "effort", delegates, effort_word).map_err(|()| {
         format!(
             "error: 'effort' must be one of {}, or a list of {delegates} of them, one for each \
              delegate in the order of 'each'",
@@ -17915,7 +18135,26 @@ fn chosen_for_each(
     delegates: usize,
     value: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<Vec<Option<Labelled<String>>>>, ()> {
-    let named = |given: &Value| match given {
+    match arguments.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(entries)) if entries.len() == delegates => entries
+            .iter()
+            .map(|given| chosen_word(given, &value))
+            .collect::<Result<Vec<_>, ()>>()
+            .map(Some),
+        Some(given @ Value::String(_)) => Ok(Some(vec![chosen_word(given, &value)?; delegates])),
+        Some(_) => Err(()),
+    }
+}
+
+/// The value one string names, labelled as the planner's argument, or `None` for `inherit`, which
+/// names no value for its delegate. A value that is not a non-empty string, or that `value` takes
+/// for no word, is `Err`. Read for a call's `model` and `effort` and for an entry of `each`.
+fn chosen_word(
+    given: &Value,
+    value: impl Fn(&str) -> Option<String>,
+) -> Result<Option<Labelled<String>>, ()> {
+    match given {
         Value::String(named) if named.trim().eq_ignore_ascii_case("inherit") => Ok(None),
         Value::String(named) if !named.trim().is_empty() => match value(named) {
             Some(taken) => Ok(Some(Labelled::new(
@@ -17925,16 +18164,6 @@ fn chosen_for_each(
             None => Err(()),
         },
         _ => Err(()),
-    };
-    match arguments.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Array(entries)) if entries.len() == delegates => entries
-            .iter()
-            .map(named)
-            .collect::<Result<Vec<_>, ()>>()
-            .map(Some),
-        Some(given @ Value::String(_)) => Ok(Some(vec![named(given)?; delegates])),
-        Some(_) => Err(()),
     }
 }
 

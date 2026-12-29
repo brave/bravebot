@@ -174,6 +174,8 @@ is listed. What a kind may call is decided at dispatch from the capabilities the
 not from the list: a call to a tool the kind does not hold, or one that is never delegated, is
 refused before any tool arm runs and before anyone is asked ([DELEGATE-35](#DELEGATE-35)).
 
+A `kind` an `each` entry names ([AGENT-5](tools/spawn-agent.md#AGENT-5)) passes this gate as a separate call naming it would.
+
 A delegate naming a tool that reaches the network anyway is refused the same way. The network
 capability is held, so no capability gate refuses that call, which is why the names a delegate may
 not call are written out as a refusal at dispatch. The planner is told in the `spawn_agent`
@@ -483,7 +485,8 @@ untrusted bytes ([LABEL-5](labels.md#LABEL-5)).
 
 A definition may name a token budget with `budget:`, written as `/limit` takes a figure for tokens
 (`500000`, `500k`, `2m`). The `spawn_agent` call may name one as well
-([AGENT-7](tools/spawn-agent.md#AGENT-7)). A delegate carries the least of the figures that
+([AGENT-7](tools/spawn-agent.md#AGENT-7)), and so may an entry of its `each`, which passes the same
+gate as a separate call and so also only lowers. A delegate carries the least of the figures that
 apply, so a call can lower a definition's budget and cannot raise it. An absent or empty `budget:`
 line names none, as an empty `rounds:` line names no number, and a delegate with no budget is
 bounded by its rounds alone. A value that is not a count of tokens above zero, a count of credits

@@ -22,9 +22,10 @@ use bravebot_core::delegate::Definitions;
 /// fields of `spawn_agent` (AGENT-9), its `temperature` field (AGENT-10), its `total_budget` field
 /// (AGENT-11), its `goal` field (AGENT-12), and, on the platform
 /// whose own sentences of RUN-12 run longest, the client-key passphrase named alongside the other
-/// withheld credentials, and the redirection sentences of RUN-31. #4712's target is under 22,000
+/// withheld credentials, the redirection sentences of RUN-31, and the entries of `each` that may
+/// name a kind, model, effort and budget of their own (AGENT-5). #4712's target is under 22,000
 /// bytes, which this list does not yet meet.
-const MOST_BYTES: usize = 35_950;
+const MOST_BYTES: usize = 36_200;
 
 fn one_shot_list() -> Vec<bravebot_aichat::protocol::Tool> {
     let mut offered = tools::for_planner(

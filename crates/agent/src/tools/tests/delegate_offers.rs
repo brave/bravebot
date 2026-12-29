@@ -2147,7 +2147,7 @@ fn each_delegate_is_told_the_shared_task_followed_by_its_own_entry() {
     let proof = policy.authorise_display_release("what a delegate was asked to do");
     let told: Vec<String> = tasks
         .into_iter()
-        .map(|task| task.declassify(&proof))
+        .map(|entry| entry.task.declassify(&proof))
         .collect();
     assert_eq!(
         told,
@@ -2441,4 +2441,581 @@ fn a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them(
     let said = budget_sentence(None, 2, &[], &one_unbounded, false)
         .expect("no budget of its own is told it is unbounded");
     assert!(said.contains("is not bounded"), "{said}");
+}
+
+/// One delegate a fan-out started, as the spec it was seeded with says.
+#[derive(Debug, PartialEq)]
+struct Started {
+    definition: String,
+    task: String,
+    model: Option<String>,
+    effort: Option<String>,
+    budget: Option<u64>,
+}
+
+/// What one `spawn_agent` call did, from a fresh policy that may delegate to a `migrator`
+/// definition budgeted at a million tokens.
+struct FannedOut {
+    failed: bool,
+    told: String,
+    started: Vec<Started>,
+    shown: usize,
+}
+
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn fan_out(arguments: &Value) -> FannedOut {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = Scratch::new("delegate-each-entries");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "fan a task out");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead, Capability::ShellExec]),
+        &mut sink,
+    )
+    .expect("policy");
+    let mut definitions = Definitions::default();
+    definitions.insert(
+        Definition::from_file(
+            "migrator",
+            "a staged refactor",
+            Kind::Reader,
+            None,
+            "",
+            ".bravebot/agents/migrator.md",
+        )
+        .with_budget(1_000_000),
+    );
+    policy.install_delegates(definitions);
+    policy.install_model_names(tier_words());
+    let mut reporter = crate::report::RecordingReporter::default();
+    let produced = with_tools(&workspace, |tools| {
+        spawn_agent(&mut policy, tools, &mut reporter, arguments, None)
+    });
+    let proof = policy.authorise_display_release("test inspects the tool result");
+    FannedOut {
+        failed: produced.failed,
+        told: produced.text.clone().declassify(&proof),
+        started: produced
+            .delegate
+            .iter()
+            .map(|(_, seeded)| Started {
+                definition: seeded.spec.definition().to_string(),
+                task: seeded.spec.task().to_string(),
+                model: seeded.spec.model().map(str::to_string),
+                effort: seeded.spec.effort().map(str::to_string),
+                budget: seeded.spec.budget(),
+            })
+            .collect(),
+        shown: reporter.delegated.len(),
+    }
+}
+
+/// The call was refused with this sentence at its start and no delegate was started or shown.
+fn assert_refused_starting_none(arguments: &Value, refusal: &str) {
+    let ran = fan_out(arguments);
+    assert!(ran.failed, "{arguments}: {}", ran.told);
+    assert!(
+        ran.told.starts_with(refusal),
+        "{arguments}: wanted {refusal:?}, was told {:?}",
+        ran.told
+    );
+    assert!(
+        ran.started.is_empty(),
+        "{arguments}: a delegate was started: {:?}",
+        ran.started
+    );
+    assert_eq!(ran.shown, 0, "{arguments}: a delegate was shown");
+}
+
+/// AGENT-5. An entry of `each` that is an object names its own `kind` and `task`, so one call starts
+/// delegates of different kinds on different tasks, each told the shared task and then its own.
+/// Rejects: an implementation that reads only the string form of an entry, one that starts every
+/// delegate as the call's kind whatever its entry names, and one that gives every delegate the
+/// first entry's task.
+#[test]
+fn each_entry_object_starts_delegates_of_different_kinds() {
+    let ran = fan_out(&json!({
+        "kind": "reader",
+        "task": "SHARED",
+        "each": [
+            {"kind": "reader", "task": "look at the code"},
+            {"kind": "checker", "task": "run the tests"}
+        ]
+    }));
+    assert!(!ran.failed, "{}", ran.told);
+    assert_eq!(
+        ran.started
+            .iter()
+            .map(|started| (started.definition.as_str(), started.task.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("reader", "SHARED\n\nlook at the code"),
+            ("checker", "SHARED\n\nrun the tests"),
+        ]
+    );
+    assert_eq!(ran.shown, 2, "both delegates were put on the screen");
+}
+
+/// AGENT-5. A field an entry leaves out is the call's: an entry naming only a kind runs on the
+/// call's model, effort and budget, and an entry naming nothing but a task runs as the call's
+/// kind. Rejects: an implementation that gives an object entry no model, effort or budget of the
+/// call's, and one that takes an omitted `kind` for no kind.
+#[test]
+fn each_entry_omitted_fields_take_the_calls_values() {
+    let ran = fan_out(&json!({
+        "kind": "checker",
+        "task": "SHARED",
+        "each": [{"task": "one"}, {"kind": "reader"}],
+        "model": "opus",
+        "effort": "high",
+        "budget": "500k"
+    }));
+    assert!(!ran.failed, "{}", ran.told);
+    let call = (
+        Some("opus".to_string()),
+        Some("high".to_string()),
+        Some(500_000),
+    );
+    assert_eq!(
+        ran.started
+            .iter()
+            .map(|started| (
+                started.model.clone(),
+                started.effort.clone(),
+                started.budget
+            ))
+            .collect::<Vec<_>>(),
+        [call.clone(), call]
+    );
+    assert_eq!(
+        ran.started
+            .iter()
+            .map(|started| (started.definition.as_str(), started.task.as_str()))
+            .collect::<Vec<_>>(),
+        [("checker", "SHARED\n\none"), ("reader", "SHARED")],
+        "an entry naming no task is told the shared task alone, and one naming no kind is the call's"
+    );
+}
+
+/// AGENT-5. An entry that is a string still adds to the shared task, as it did before entries
+/// could be objects, and an object whose only field is the same text is told the same thing.
+/// Rejects: an implementation that stops adding a string entry to the task, or that tells it
+/// instead of the shared task, and one that gives a string entry another kind than the call's.
+#[test]
+fn each_entry_string_still_adds_to_the_task() {
+    let ran = fan_out(&json!({
+        "kind": "reader", "task": "SHARED", "each": ["first", {"task": "second"}, "third"]
+    }));
+    assert!(!ran.failed, "{}", ran.told);
+    assert_eq!(
+        ran.started
+            .iter()
+            .map(|started| (started.definition.as_str(), started.task.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("reader", "SHARED\n\nfirst"),
+            ("reader", "SHARED\n\nsecond"),
+            ("reader", "SHARED\n\nthird"),
+        ]
+    );
+}
+
+/// AGENT-5. An entry naming a key an entry may not set is refused with the key and the entry's
+/// position, 1-based, and no delegate starts, though an entry before it is well formed. Rejects:
+/// an implementation that ignores a key it does not know, one that refuses only after starting
+/// the entries before it, and a refusal that does not say which entry or which key.
+#[test]
+fn each_entry_with_unknown_key_is_refused_naming_it_and_starts_none() {
+    assert_refused_starting_none(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"task": "a"}, {"task": "b", "colour": "red"}]
+        }),
+        "error: entry 2 of 'each' names 'colour', which an entry may not set; \
+         an entry may set task, kind, model, effort, budget",
+    );
+    assert_refused_starting_none(
+        &json!({"kind": "reader", "task": "t", "each": [{"kind": "reader", "colour": 1}, "b"]}),
+        "error: entry 1 of 'each' names 'colour'",
+    );
+}
+
+/// AGENT-5. An entry naming a kind that is not offered is refused naming the entry, the kind and
+/// the kinds there are, and none starts, though the entry before it names a good kind. Rejects: an
+/// implementation that checks an entry's kind only when it reaches that entry's delegate, which
+/// starts the first and refuses the rest, and one that falls back to the call's kind.
+#[test]
+fn each_entry_with_unknown_kind_is_refused_naming_it_and_starts_none() {
+    assert_refused_starting_none(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"task": "a", "kind": "checker"}, {"task": "b", "kind": "nonesuch"}]
+        }),
+        "refused: entry 2 of 'each' names no kind of delegate called 'nonesuch'; the kinds are",
+    );
+    assert_refused_starting_none(
+        &json!({"kind": "reader", "task": "t", "each": [{"task": "a"}, {"kind": 7}]}),
+        "error: entry 2 of 'each' must give 'kind' as the name of a kind",
+    );
+}
+
+/// AGENT-5, AGENT-9. An entry naming a model outside the set a call may name is refused naming the
+/// entry and the model, and none starts, though the entry before it names a good one. Rejects: an
+/// implementation that checks an entry's model only when it reaches that entry's delegate, and one
+/// that lets an entry name any model the call could not.
+#[test]
+fn each_entry_with_model_outside_the_set_is_refused_and_starts_none() {
+    assert_refused_starting_none(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"task": "a", "model": "opus"}, {"task": "b", "model": "gpt-9"}]
+        }),
+        "refused: entry 2 of 'each' names no model that a call may name, 'gpt-9'; the names are",
+    );
+}
+
+/// AGENT-5, DELEGATE-29. An entry's budget replaces the call's for that delegate and can only lower
+/// the definition's figure, as a call's can. Rejects: an entry's figure that raises a definition's,
+/// an entry that ignores its own figure for the call's, and one that lets the call's figure win
+/// over the entry's.
+#[test]
+fn each_entry_budget_above_the_definition_only_lowers() {
+    let ran = fan_out(&json!({
+        "kind": "migrator", "task": "t", "budget": "400k",
+        "each": [
+            {"budget": "9m"},
+            {"budget": "250k"},
+            {"task": "no figure of its own"},
+            {"kind": "reader", "budget": 300000}
+        ]
+    }));
+    assert!(!ran.failed, "{}", ran.told);
+    assert_eq!(
+        ran.started
+            .iter()
+            .map(|started| started.budget)
+            .collect::<Vec<_>>(),
+        [Some(1_000_000), Some(250_000), Some(400_000), Some(300_000)],
+        "above the definition's figure it is the definition's, below it the entry's, none the \
+         call's, and a kind with no figure takes the entry's"
+    );
+}
+
+/// AGENT-5, DELEGATE-29. An entry whose budget is not a count of tokens is refused naming the entry
+/// and the field, and none starts, though the entry before it is well formed. Rejects: an
+/// implementation that reads a bad figure as no budget, one that refuses it at its own delegate
+/// after starting the first, and one that takes the entry's figure from the call's text.
+#[test]
+fn each_entry_with_bad_budget_is_refused_and_starts_none() {
+    for malformed in [json!(0), json!("lots"), json!(true), json!(1.5)] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "reader", "task": "t",
+                "each": [{"task": "a", "budget": "100k"}, {"task": "b", "budget": malformed}]
+            }),
+            "error: entry 2 of 'each' has a bad 'budget': ",
+        );
+    }
+}
+
+/// AGENT-5, AGENT-9. An entry's model replaces the call's at that position only, and `inherit`
+/// leaves the definition's, so the delegates before and after it keep the call's. Rejects: an
+/// implementation that ignores an entry's model, one that applies it to every delegate or to the
+/// wrong position, and one that sends `inherit` as a model.
+#[test]
+fn each_entry_model_replaces_the_calls_model_at_its_position() {
+    assert_eq!(
+        delegates_ran_on(&json!({
+            "kind": "migrator", "task": "x", "model": "opus",
+            "each": [{"task": "a"}, {"model": "sonnet"}, "c", {"model": "inherit"}]
+        })),
+        ran(&[
+            (Some("opus"), Some("low")),
+            (Some("sonnet"), Some("low")),
+            (Some("opus"), Some("low")),
+            (Some("haiku"), Some("low")),
+        ])
+    );
+    let ran_on = fan_out(&json!({
+        "kind": "reader", "task": "x", "each": [{"model": "haiku"}, "b"]
+    }));
+    assert_eq!(
+        ran_on
+            .started
+            .iter()
+            .map(|started| started.model.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("haiku"), None],
+        "a call naming no model leaves an entry that names none on the turn's"
+    );
+}
+
+/// AGENT-5, AGENT-9. An entry's effort replaces the call's at that position only, and an effort
+/// naming no level is refused with the entry's position and starts none. Rejects: an
+/// implementation that ignores an entry's effort, one that applies it to the wrong position, and
+/// one that takes an unknown level for the definition's.
+#[test]
+fn each_entry_effort_replaces_the_calls_effort_at_its_position() {
+    assert_eq!(
+        delegates_ran_on(&json!({
+            "kind": "migrator", "task": "x", "effort": "xhigh",
+            "each": [{"task": "a"}, {"effort": "max"}, "c", {"effort": "inherit"}]
+        })),
+        ran(&[
+            (Some("haiku"), Some("xhigh")),
+            (Some("haiku"), Some("max")),
+            (Some("haiku"), Some("xhigh")),
+            (Some("haiku"), Some("low")),
+        ])
+    );
+    assert_refused_starting_none(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"effort": "high"}, {"effort": "bogus"}]
+        }),
+        "error: entry 2 of 'each' must give 'effort' as one of",
+    );
+}
+
+/// AGENT-5. An entry cannot set a `goal` or a `stop`, which belong to the call as a whole; one that
+/// does is refused with its position and none starts. Rejects: an implementation that reads them
+/// from an entry, and one that drops them silently so the planner thinks they took effect.
+#[test]
+fn each_entry_goal_and_stop_are_refused() {
+    for key in ["goal", "stop"] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "reader", "task": "t",
+                "each": [{"task": "a"}, {"task": "b", key: "until it is done"}]
+            }),
+            &format!("error: entry 2 of 'each' names '{key}', which an entry may not set"),
+        );
+    }
+}
+
+/// AGENT-5, AGENT-6, CHECKOUT-1. An entry cannot name the tools or servers its delegate keeps or
+/// ask for a checkout, so it cannot widen what the call settled; one that does is refused with its
+/// position and none starts. Rejects: an implementation that lets an entry name `tools`,
+/// `mcp_servers`, `servers`, `isolation` or `checkout`, and one that drops the key silently.
+#[test]
+fn each_entry_cannot_name_tools_servers_or_checkout() {
+    for key in ["tools", "mcp_servers", "servers", "isolation", "checkout"] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "reader", "task": "t",
+                "each": [{"task": "a"}, {"task": "b", key: ["x"]}]
+            }),
+            &format!("error: entry 2 of 'each' names '{key}', which an entry may not set"),
+        );
+    }
+}
+
+/// AGENT-5. One call starts at most the fan-out limit, whatever the form of the entries: eight
+/// object entries start eight delegates and nine are refused, starting none. Rejects: a limit that
+/// counts only string entries, one that is lifted for objects, and one that starts the first eight
+/// of nine.
+#[test]
+fn each_still_holds_at_most_the_fan_out_limit_with_objects() {
+    let objects = |count: usize| -> Value {
+        let entries: Vec<Value> = (0..count)
+            .map(|at| {
+                let kind = ["reader", "checker"][at % 2];
+                json!({"task": format!("entry {at}"), "kind": kind})
+            })
+            .collect();
+        json!({"kind": "reader", "task": "t", "each": entries})
+    };
+    assert_refused_starting_none(
+        &objects(MAX_FANOUT + 1),
+        "error: 'each' named 9 delegates and at most 8 may be started by one call",
+    );
+    let eight = fan_out(&objects(MAX_FANOUT));
+    assert!(!eight.failed, "{}", eight.told);
+    assert_eq!(eight.started.len(), MAX_FANOUT, "{}", eight.told);
+}
+
+/// AGENT-5. The text that tells the planner what started names each kind when the entries differ,
+/// in the order they started, and says what it always did when they do not. Rejects: a text that
+/// names only the call's kind though entries started others, one that repeats a kind once per
+/// delegate, and one that changes when the entries agree.
+#[test]
+fn the_result_names_each_kind_when_entries_differ() {
+    let differing = fan_out(&json!({
+        "kind": "reader", "task": "t",
+        "each": [{"kind": "checker"}, {"kind": "reader"}, {"kind": "checker"}]
+    }));
+    assert!(!differing.failed, "{}", differing.told);
+    assert!(
+        differing
+            .told
+            .starts_with("3 checker and reader delegates have started: "),
+        "{}",
+        differing.told
+    );
+
+    let same = fan_out(&json!({
+        "kind": "reader", "task": "t", "each": [{"kind": "reader"}, "b"]
+    }));
+    assert!(
+        same.told.starts_with("2 reader delegates have started: "),
+        "{}",
+        same.told
+    );
+    let one = fan_out(&json!({"kind": "reader", "task": "t"}));
+    assert!(one.told.starts_with("the reader delegate "), "{}", one.told);
+}
+
+/// AGENT-5. Three or more kinds read as a comma list with `and` before the last, as two read
+/// `a and b`. Rejects: the kinds joined by `and` throughout, and a list that drops the comma or
+/// the `and`.
+#[test]
+fn the_result_lists_three_kinds_with_commas() {
+    let three = fan_out(&json!({
+        "kind": "reader", "task": "t",
+        "each": [{"kind": "checker"}, {"kind": "reader"}, {"kind": "migrator"}]
+    }));
+    assert!(!three.failed, "{}", three.told);
+    assert!(
+        three
+            .told
+            .starts_with("3 checker, reader and migrator delegates have started: "),
+        "{}",
+        three.told
+    );
+}
+
+/// AGENT-5, CHECKOUT-1. Every entry is read, the checkout rule included, before the first delegate
+/// starts: a reader named by entry 2 under `isolation` is refused naming the entry, and the checker
+/// of entry 1 is neither started nor shown. Rejects: an implementation that starts the entries
+/// before the refused one and then reports the rest as not started.
+#[test]
+fn a_reader_entry_refused_for_isolation_starts_no_delegate() {
+    for isolation in ["checkout", "checkout_with_changes"] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "checker", "task": "t", "isolation": isolation,
+                "each": [{"kind": "checker"}, {"kind": "reader"}]
+            }),
+            "refused: a reader writes nothing, so a checkout separates it from nobody",
+        );
+    }
+    let told = fan_out(&json!({
+        "kind": "checker", "task": "t", "isolation": "checkout",
+        "each": [{"kind": "checker"}, {"kind": "reader"}]
+    }))
+    .told;
+    assert!(told.ends_with("this is entry 2 of 'each'"), "{told}");
+}
+
+/// AGENT-5. An entry cannot set a `temperature`, which belongs to the call; one that does is
+/// refused with its position and none starts. Rejects: an implementation that reads it from an
+/// entry, and one that drops it silently.
+#[test]
+fn each_entry_temperature_is_refused() {
+    assert_refused_starting_none(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"task": "a"}, {"task": "b", "temperature": 0.5}]
+        }),
+        "error: entry 2 of 'each' names 'temperature', which an entry may not set",
+    );
+}
+
+/// AGENT-5, AGENT-9. The `effort` an entry may name is the same enum the call's takes, so the
+/// planner is not told any string will do. Rejects: an entry schema with a plain string.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn each_entry_effort_schema_matches_the_calls() {
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &bravebot_core::delegate::Definitions::default(),
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    let properties = &spawn.function.parameters["properties"];
+    let entry = &properties["each"]["items"]["anyOf"][1]["properties"];
+    assert_eq!(
+        entry["effort"]["enum"],
+        properties["effort"]["anyOf"][0]["enum"]
+    );
+    assert_eq!(entry["effort"]["type"], "string");
+    assert_eq!(entry["budget"]["type"], properties["budget"]["type"]);
+}
+
+/// AGENT-5. The kinds an entry may name in the schema are the kinds this turn offers, as the call's
+/// own `kind` is, and an entry may be text or an object setting only the fields an entry may set.
+/// Rejects: an entry enum written out by hand that drifts from the offered kinds, an entry schema
+/// that offers a field the parser refuses, and one that offers no object form.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn each_entry_kind_enum_follows_the_offered_kinds() {
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+
+    let mut delegates = Definitions::default();
+    delegates.insert(Definition::from_file(
+        "rule-reviewer",
+        "Checks a diff against the rule.",
+        Kind::Reader,
+        None,
+        "",
+        ".bravebot/agents/rule-reviewer.md",
+    ));
+    for (with, kinds) in [
+        (
+            Definitions::default(),
+            json!(["reader", "checker", "worker"]),
+        ),
+        (
+            delegates,
+            json!(["reader", "checker", "worker", "rule-reviewer"]),
+        ),
+    ] {
+        let tools = for_planner(
+            Scheduling::ArrangingALook,
+            crate::watch::Arming::Unavailable,
+            &with,
+            Deadlines::BUILT_IN,
+            Running::Offered,
+        );
+        let spawn = tools
+            .iter()
+            .find(|tool| tool.function.name == "spawn_agent")
+            .expect("a planner is offered a way to delegate");
+        let properties = &spawn.function.parameters["properties"];
+        let entry = &properties["each"]["items"]["anyOf"][1];
+        assert_eq!(properties["each"]["items"]["anyOf"][0]["type"], "string");
+        assert_eq!(entry["type"], "object");
+        assert_eq!(entry["additionalProperties"], json!(false));
+        assert_eq!(entry["properties"]["kind"]["enum"], kinds);
+        assert_eq!(
+            entry["properties"]["kind"]["enum"], properties["kind"]["enum"],
+            "an entry may name a kind the call may not, or the reverse"
+        );
+        let mut offered: Vec<&str> = entry["properties"]
+            .as_object()
+            .expect("fields")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        offered.sort_unstable();
+        let mut parsed = ENTRY_FIELDS.to_vec();
+        parsed.sort_unstable();
+        assert_eq!(
+            offered, parsed,
+            "the schema and the parser name other fields"
+        );
+    }
 }

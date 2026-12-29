@@ -251,6 +251,18 @@ impl std::error::Error for Denial {}
 /// `temperature` and `temperatures_of_the_call` are the same for the sampling temperature, as the
 /// figure the planner wrote, already checked by the driver to be a number from 0 to 2. A private
 /// one starts none either.
+///
+/// An entry of `each` may name a kind and a model of its own (AGENT-5). `kinds_of_the_entries` and
+/// `models_of_the_entries` are what each entry names for itself, in the order of `each`, with
+/// `None` for an entry that names none; the model an entry names is also in `models_of_the_call`.
+/// The gate compares every kind for each delegate, so an entry naming a kind that is not offered
+/// starts none, and a refusal of what an entry named says which entry.
+///
+/// `budgets_of_the_entries` is the budget each entry names for itself, not the call's figure it
+/// would otherwise carry, in the order of `each`, with `None` for an entry that names none. The
+/// gate checks every one for each delegate, as it does the models, so a private figure in a later
+/// entry starts none and the refusal says which entry; a private figure of the call's own is
+/// refused as `budget`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DelegateChoices<'a> {
     pub budget: Option<&'a Labelled<u64>>,
@@ -269,6 +281,9 @@ pub struct DelegateChoices<'a> {
     pub efforts_of_the_call: &'a [Option<Labelled<String>>],
     pub temperature: Option<&'a Labelled<String>>,
     pub temperatures_of_the_call: &'a [Option<Labelled<String>>],
+    pub kinds_of_the_entries: &'a [Option<Labelled<String>>],
+    pub models_of_the_entries: &'a [Option<Labelled<String>>],
+    pub budgets_of_the_entries: &'a [Option<Labelled<u64>>],
 }
 
 /// The field a `spawn_agent` call chose a private value for, with that value's label.
@@ -8644,6 +8659,9 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             efforts_of_the_call,
             temperature,
             temperatures_of_the_call,
+            kinds_of_the_entries,
+            models_of_the_entries,
+            budgets_of_the_entries,
         } = chosen;
         let Left {
             tokens: parent_left,
@@ -8733,6 +8751,27 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             ));
         }
 
+        // Every figure an entry of `each` names for itself is checked here, not only this
+        // delegate's, so a private one for a later entry refuses the first and nothing starts,
+        // and the refusal says which entry (AGENT-5).
+        for (at, named) in budgets_of_the_entries.iter().enumerate() {
+            if let Some(label) = named
+                .as_ref()
+                .map(Labelled::label)
+                .filter(|label| !label.is_public())
+            {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Confinement,
+                    format!(
+                        "budget of entry {} of 'each' is {label}, and private content must not \
+                         decide how much a delegate may spend; name a figure rather than \
+                         pasting what was read",
+                        at + 1
+                    ),
+                ));
+            }
+        }
         if let Some(label) = budget
             .map(Labelled::label)
             .filter(|label| !label.is_public())
@@ -8833,6 +8872,36 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         // to select anything at all. Comparing it decides nothing an attacker steers, because
         // this run has met nothing an attacker wrote.
         let proof = Declassification::authorise("a delegate kind the planner named");
+        // Every kind an entry names is compared here, not only this delegate's, so an entry that
+        // names a kind that is not offered refuses the first delegate and nothing starts (AGENT-5).
+        for (at, named) in kinds_of_the_entries.iter().enumerate() {
+            let Some(named) = named else { continue };
+            if !named.label().is_public() {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Confinement,
+                    format!(
+                        "kind of entry {} of 'each' is {}, and private content must not decide \
+                         what a delegate holds; name the kind rather than pasting what was read",
+                        at + 1,
+                        named.label()
+                    ),
+                ));
+            }
+            let named = named.clone().declassify(&proof);
+            if self.delegates.get(&named).is_none() {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Capability,
+                    format!(
+                        "entry {} of 'each' names no kind of delegate called '{named}'; the kinds \
+                         are {}",
+                        at + 1,
+                        self.delegates.names().join(", ")
+                    ),
+                ));
+            }
+        }
         let name = kind.clone().declassify(&proof);
         // A definition that is for a person alone is not in the set a planner selects from, so
         // its name is refused as one nothing goes by (ADDRESS-14).
@@ -8944,6 +9013,26 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             named.clone().declassify(&proof).trim().to_string()
         };
         let model = model.map(read);
+        // A model an entry of `each` names is compared first, so the refusal says which entry
+        // named it (AGENT-5).
+        let allowed = self.model_names_a_call_may_name();
+        for (at, named) in models_of_the_entries.iter().enumerate() {
+            let Some(named) = named.as_ref().map(read) else {
+                continue;
+            };
+            if !allowed.contains(&named) {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Capability,
+                    format!(
+                        "entry {} of 'each' names no model that a call may name, '{named}'; the \
+                         names are {}",
+                        at + 1,
+                        allowed.join(", ")
+                    ),
+                ));
+            }
+        }
         let named_by_the_call: Vec<String> = model
             .iter()
             .cloned()
@@ -32661,6 +32750,9 @@ five
                 efforts_of_the_call: &[],
                 temperature: None,
                 temperatures_of_the_call: &[],
+                kinds_of_the_entries: &[],
+                models_of_the_entries: &[],
+                budgets_of_the_entries: &[],
             }
         }
 
@@ -33526,6 +33618,136 @@ five
                 policy.delegates_started().count(),
                 0,
                 "a refused figure took a number"
+            );
+        }
+
+        /// AGENT-5. A figure an entry of `each` names for itself is checked with the first
+        /// delegate, so a private figure in a later entry starts none, and the refusal names the
+        /// entry by its position. Rejects: a gate that reads only the gated delegate's figure, so
+        /// the delegates before the private entry start, and a refusal that does not say which
+        /// entry named it.
+        #[test]
+        fn a_private_budget_in_an_entry_refuses_the_call_naming_the_entry() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let public = Labelled::new(5_000, Label::untrusted_public());
+            let private = Labelled::new(7_000, Label::untrusted_private());
+            let entries = [Some(public.clone()), Some(private)];
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        budgets_of_the_entries: &entries,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| refusal.denial);
+            assert_eq!(
+                refused.as_ref().map(|denial| &denial.principle),
+                Some(&Principle::Confinement),
+                "a private figure in a later entry must refuse the first"
+            );
+            let said = refused
+                .map(|denial| format!("{denial}"))
+                .unwrap_or_default();
+            assert!(said.contains("entry 2 of 'each'"), "{said}");
+            assert!(said.contains("budget"), "{said}");
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refused figure took a number"
+            );
+        }
+
+        /// AGENT-5. An entry of `each` whose kind is private is refused at the gate, even when it
+        /// is a later entry and the delegate asked about names a public kind, and the refusal
+        /// names the entry by its position. Rejects: a gate that reads only the delegate's own
+        /// kind, one that passes a private kind an entry names, and a refusal without the entry.
+        #[test]
+        fn an_entry_whose_kind_is_private_is_refused_naming_the_entry() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let public = Labelled::new("worker".to_string(), Label::untrusted_public());
+            let private = Labelled::new("reader".to_string(), Label::untrusted_private());
+            let kinds = [Some(public), Some(private)];
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        kinds_of_the_entries: &kinds,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| refusal.denial);
+            assert_eq!(
+                refused.as_ref().map(|denial| &denial.principle),
+                Some(&Principle::Confinement),
+                "a private kind in an entry must refuse the call"
+            );
+            let said = refused
+                .map(|denial| format!("{denial}"))
+                .unwrap_or_default();
+            assert!(said.contains("kind of entry 2 of 'each'"), "{said}");
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refused kind took a number"
+            );
+        }
+
+        /// AGENT-5. A model an entry of `each` names that a call may not name is refused at the
+        /// gate, naming the entry by its position and listing the names, and nothing starts.
+        /// Rejects: a gate that passes an entry's model unchecked, and a refusal that does not say
+        /// which entry named it.
+        #[test]
+        fn an_entry_naming_an_unlisted_model_is_refused_naming_the_entry() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_model_names(vec!["opus".to_string()]);
+            let listed = Labelled::new("opus".to_string(), Label::untrusted_public());
+            let unlisted = Labelled::new("gpt-9".to_string(), Label::untrusted_public());
+            let models = [Some(listed), Some(unlisted)];
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        models_of_the_entries: &models,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| refusal.denial);
+            assert_eq!(
+                refused.as_ref().map(|denial| &denial.principle),
+                Some(&Principle::Capability),
+                "an unlisted model in an entry must refuse the call"
+            );
+            let said = refused
+                .map(|denial| format!("{denial}"))
+                .unwrap_or_default();
+            assert!(
+                said.contains("entry 2 of 'each'") && said.contains("'gpt-9'"),
+                "{said}"
+            );
+            assert!(said.contains("opus"), "the names are not listed: {said}");
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refused model took a number"
             );
         }
 
