@@ -1990,6 +1990,17 @@ fn table(
                                         among delegates; each delegate's own budget still \
                                         applies."
                     },
+                    "goal": {
+                        "type": "string",
+                        "description": "Judged against each time the delegate would answer; \
+                                        while not met the delegate is sent back with the \
+                                        reason, at most 5 times. \
+                                        The judge sees only the delegate's own transcript: the \
+                                        commands it ran, the writes it made and its text, so a \
+                                        condition it cannot show, such as \"the code is clean\", \
+                                        will not be met. The judge's tokens count against the \
+                                        budget."
+                    },
                     "model": {
                         "anyOf": [
                             {"type": "string"},

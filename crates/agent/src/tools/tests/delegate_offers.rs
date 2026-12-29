@@ -1594,6 +1594,324 @@ fn a_definition_that_cannot_delegate_is_offered_as_one() {
     }
 }
 
+/// What one `spawn_agent` call did against a fresh policy holding a goal-carrying `auditor` and an
+/// answer-shaped `shaper`: the goal each started delegate carries, the text the planner was told,
+/// whether the call failed, and how many delegates the call started.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn goals_of(arguments: &Value) -> (Vec<Option<String>>, String, bool) {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = Scratch::new("delegate-goal");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "fan a task out");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead]),
+        &mut sink,
+    )
+    .expect("policy");
+    let mut definitions = Definitions::default();
+    definitions.insert(
+        Definition::from_file(
+            "auditor",
+            "checks the work",
+            Kind::Reader,
+            None,
+            "",
+            ".bravebot/agents/auditor.md",
+        )
+        .with_goal("every test passes"),
+    );
+    definitions.insert(
+        Definition::from_file(
+            "shaper",
+            "answers in a shape",
+            Kind::Reader,
+            None,
+            "",
+            ".bravebot/agents/shaper.md",
+        )
+        .with_answer("{ok: boolean}"),
+    );
+    policy.install_delegates(definitions);
+    let produced = with_tools(&workspace, |tools| {
+        spawn_agent(
+            &mut policy,
+            tools,
+            &mut crate::report::IgnoreReports,
+            arguments,
+        )
+    });
+    let proof = policy.authorise_display_release("test inspects the tool result");
+    let told = produced.text.clone().declassify(&proof);
+    let goals = produced
+        .delegate
+        .iter()
+        .map(|(_, seeded)| seeded.spec.goal().map(str::to_string))
+        .collect();
+    (goals, told, produced.failed)
+}
+
+/// DELEGATE-70. The `goal` a call names is the one every delegate of the call carries, `each`
+/// included, in place of the definition's; a call naming none leaves the definition's, and a
+/// definition with none leaves none. Rejects: a handler that drops the field, one that gives it to
+/// the first delegate of a fan-out only, one where the definition's goal wins, and one that
+/// clears the definition's goal when the call names none.
+#[test]
+fn a_calls_goal_reaches_every_delegate_in_place_of_the_definitions() {
+    assert_eq!(
+        goals_of(&json!({"kind": "auditor", "task": "x"})).0,
+        [Some("every test passes".to_string())],
+        "a call naming none leaves the definition's"
+    );
+    assert_eq!(
+        goals_of(&json!({"kind": "auditor", "task": "x", "goal": "  no warnings "})).0,
+        [Some("no warnings".to_string())],
+        "the call's goal replaces the definition's, trimmed"
+    );
+    assert_eq!(
+        goals_of(&json!({
+            "kind": "auditor", "task": "x", "each": ["a", "b", "c"], "goal": "it builds"
+        }))
+        .0,
+        vec![Some("it builds".to_string()); 3],
+        "one goal for every delegate of a fan-out"
+    );
+    assert_eq!(
+        goals_of(&json!({"kind": "reader", "task": "x", "goal": null})).0,
+        [None],
+        "null names none"
+    );
+    assert_eq!(
+        goals_of(&json!({"kind": "reader", "task": "x"})).0,
+        [None],
+        "a delegate with no goal anywhere has none"
+    );
+}
+
+/// DELEGATE-70. A goal that is not a non-empty string of at most the cap is refused with the form
+/// that is accepted, and no delegate starts. Rejects: a parser that reads an empty or padded-blank
+/// goal as none, one that stringifies a number or list, one that cuts a long goal to the cap, and
+/// one that starts the delegate before it has read the field.
+#[test]
+fn a_goal_that_is_not_a_condition_is_refused_and_starts_nothing() {
+    let long = "x".repeat(bravebot_core::delegate::MOST_GOAL_CHARS + 1);
+    for malformed in [
+        json!(""),
+        json!("   "),
+        json!(5),
+        json!(true),
+        json!(["a"]),
+        json!({"a": 1}),
+        json!(long),
+    ] {
+        let (goals, told, failed) =
+            goals_of(&json!({"kind": "auditor", "task": "x", "goal": malformed}));
+        assert!(failed, "{malformed}: {told}");
+        assert!(
+            told.starts_with("error: 'goal' must be a condition")
+                && told.contains(&bravebot_core::delegate::MOST_GOAL_CHARS.to_string()),
+            "{told}"
+        );
+        assert!(goals.is_empty(), "{malformed}: a delegate started");
+    }
+    let exact = "x".repeat(bravebot_core::delegate::MOST_GOAL_CHARS);
+    assert_eq!(
+        goals_of(&json!({"kind": "auditor", "task": "x", "goal": exact}))
+            .0
+            .len(),
+        1,
+        "a goal at the cap was refused"
+    );
+}
+
+/// DELEGATE-66, DELEGATE-70. A goal named for a definition that gives its answer a shape is
+/// refused in words that name the accepted form, and the same call without the goal starts.
+/// Rejects: a handler that carries the goal onto a one-request delegate, and one that refuses the
+/// definition whatever the call says.
+#[test]
+fn a_goal_for_an_answer_shaped_definition_is_refused_in_the_call() {
+    let (goals, told, failed) =
+        goals_of(&json!({"kind": "shaper", "task": "x", "goal": "it is right"}));
+    assert!(failed && goals.is_empty(), "{told}");
+    assert!(
+        told.contains("shaper") && told.contains("leave goal out"),
+        "{told}"
+    );
+    let (goals, told, failed) = goals_of(&json!({"kind": "shaper", "task": "x"}));
+    assert!(!failed && goals == [None], "{told}");
+}
+
+/// DELEGATE-70, DELEGATE-30. A goal for a delegate the parent may not start changes nothing: the
+/// refusal is the one the same call has without the goal, and no delegate starts. Rejects: a
+/// handler that lets a goal select a name the parent's list left out, and one whose refusal
+/// differs once a goal is named.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_goal_for_a_kind_the_parent_may_not_start_is_refused_like_the_same_call_without_one() {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let mut all = Definitions::default();
+    all.insert(
+        Definition::from_file(
+            "lister",
+            "starts the others",
+            Kind::Worker,
+            None,
+            "",
+            ".bravebot/agents/lister.md",
+        )
+        .with_spawns(vec!["reader".to_string()]),
+    );
+    let told_for = |arguments: Value| {
+        let scratch = Scratch::new("delegate-goal-spawns");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "fan a task out");
+        let mut sink = RecordingSink::new();
+        let mut turn = Policy::begin(
+            routing.clone(),
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+            &mut sink,
+        )
+        .expect("policy");
+        turn.install_delegates(all.clone());
+        let spec = turn
+            .before_delegate(
+                &bravebot_core::value::Labelled::new(
+                    "lister".to_string(),
+                    bravebot_core::label::Label::untrusted_public(),
+                ),
+                &bravebot_core::value::Labelled::new(
+                    "list".to_string(),
+                    bravebot_core::label::Label::untrusted_public(),
+                ),
+                None,
+            )
+            .expect("a lister may be started");
+        let mut child_sink = RecordingSink::new();
+        let mut child = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+            &mut child_sink,
+        )
+        .expect("policy")
+        .within(&spec);
+        child.install_delegates(all.clone());
+        let produced = with_tools(&workspace, |tools| {
+            spawn_agent(
+                &mut child,
+                tools,
+                &mut crate::report::IgnoreReports,
+                &arguments,
+            )
+        });
+        let proof = child.authorise_display_release("test inspects the tool result");
+        (
+            produced.text.clone().declassify(&proof),
+            produced.failed,
+            produced.delegate.len(),
+            child.delegates_started().count(),
+        )
+    };
+    let without = told_for(json!({"kind": "worker", "task": "x"}));
+    let with = told_for(json!({"kind": "worker", "task": "x", "goal": "it is done"}));
+    assert!(without.1, "the list was not enforced: {}", without.0);
+    assert_eq!(with, without, "a goal changed the refusal or what started");
+    assert_eq!((with.2, with.3), (0, 0));
+    let allowed = told_for(json!({"kind": "reader", "task": "x", "goal": "it is done"}));
+    assert!(!allowed.1 && allowed.2 == 1, "{}", allowed.0);
+}
+
+/// DELEGATE-70. The planner is offered `goal` as an optional string, and no tool a delegate
+/// holds can write one: the schemas of every other tool carry no `goal` field that sets a
+/// delegate's own. Rejects: a schema without the field, one that requires it, and a second tool
+/// (a board write, a message) that takes a `goal` for the caller's own run.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn only_spawn_agent_offers_a_goal_and_it_is_optional() {
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &bravebot_core::delegate::Definitions::default(),
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    assert_eq!(
+        spawn.function.parameters["properties"]["goal"]["type"],
+        json!("string")
+    );
+    let required = spawn.function.parameters["required"].to_string();
+    assert!(!required.contains("goal"), "goal is required: {required}");
+    // The one other tool that names a goal is the shared-goal launch of a team board, which sets
+    // what its peers share and not the condition any run is judged against.
+    for tool in tools
+        .iter()
+        .filter(|tool| tool.function.name != "spawn_agent")
+    {
+        let named = tool.function.parameters["properties"].get("goal").is_some();
+        assert!(
+            !named || tool.function.name == "team_board",
+            "{} takes a goal",
+            tool.function.name
+        );
+    }
+}
+
+/// DELEGATE-70, AGENT-12 (R23, R24, R29-R33 description half). The description of `goal` warns the
+/// planner of what the judge sees and of what burns the rounds: only the delegate's own transcript
+/// (commands run, writes made, its text), a judgement each time the delegate would answer, at most
+/// five sent-back rounds, the judge's tokens counted against the budget, and that a condition the
+/// transcript cannot show will not be met. Rejects: a bare "a condition" description that leaves
+/// the planner to write "the code is clean", and one that omits that the judge's spend counts.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_goal_description_warns_what_the_judge_can_see_and_what_it_costs() {
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &bravebot_core::delegate::Definitions::default(),
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    let said = spawn.function.parameters["properties"]["goal"]["description"]
+        .as_str()
+        .expect("the goal has a description");
+    for part in [
+        "each time the delegate would answer",
+        "at most 5 times",
+        "only the delegate's own transcript",
+        "the commands it ran",
+        "the writes it made",
+        "will not be met",
+        "tokens count against the budget",
+    ] {
+        assert!(
+            said.to_lowercase().contains(&part.to_lowercase()),
+            "the goal description lacks {part:?}: {said}"
+        );
+    }
+}
+
 /// CHECKOUT-2: the planner is told which definitions work in a checkout, since their report is
 /// about the last commit and not the tree it may have just edited. A reader is given none.
 #[test]

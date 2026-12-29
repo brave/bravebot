@@ -309,7 +309,8 @@ watching. These are the figures with no setting. A person may lower every limit 
 `maxDelegateRounds` ([DELEGATE-59](#DELEGATE-59)), which holds each to the smaller of its own figure
 and the setting. The call sets no round bound at all. On the limiting round the delegate loses its
 tools rather than its run, and answers with what it has. [DELEGATE-29](#DELEGATE-29) adds a bound in
-tokens.
+tokens. A goal ([DELEGATE-70](#DELEGATE-70)) adds no round: the rounds a delegate makes after it is
+sent back for its goal are counted as any round is and come inside this bound, never past it.
 
 A round is one reply of the delegate with its tool calls, however many calls it holds, and the
 limit counts rounds. A delegate is told this in three places, and each is a constant or one of the
@@ -404,6 +405,9 @@ fixed category, said to the planner only for a limit, an outage, a silence or a 
 ([BACKEND-37](backends.md#BACKEND-37)): the bound is two counts this driver holds, not a reason
 read off a service's answer.
 
+A delegate with a goal ([DELEGATE-70](#DELEGATE-70)) has the outcome of its goal said in the same
+place and by the same means, beside the bound sentence where the bound also ended it.
+
 **Why this case and not only the answering one.** It is the common way the bound is reached rather
 than a corner of it. A delegate held to a tight bound loses its tools and is asked to answer; where
 it asks for a tool instead, there is no answer to carry and the run ends as a failure. The planner
@@ -487,15 +491,18 @@ included, is a definition that does not load, and the notice names its file, as 
 and keeps the lower, so a project file can lower a person's own budget and cannot remove it.
 
 The budget is spent when the tokens the delegate's backend reported, those of the delegates it
-collected included, reach it. The tokens of a check over content nobody vouched for and of a
-processor are not counted: what a check or a processor writes depends on the content it read,
+collected included, reach it. The tokens of the judge of the delegate's goal
+([DELEGATE-70](#DELEGATE-70)) are counted in both totals, since the judge reads only what the
+delegate itself read, so a goal cannot spend more than the budget allows. The tokens of a check over
+content nobody vouched for and of a processor are not counted: what a check or a processor writes depends on the content it read,
 which the delegate cannot, so its size must not decide what the delegate is told or when it loses
 its tools. They are still part of what the turn spent ([RUN-22](tools/run.md#RUN-22)). The driver
 keeps a second total. Check and processor usage is never added to it, and the budget is compared
 with that total. A tool decides which usage is a check's or a processor's, and the reply is not
 read to decide it. A processor request that failed after its service reported usage is a
 processor's usage as well. The delegate then loses its tools for its next request and answers
-with what it has, as it does on its limiting round ([DELEGATE-6](#DELEGATE-6)). It is not asked
+with what it has, as it does on its limiting round ([DELEGATE-6](#DELEGATE-6)), and its goal, if it
+has one, ends as budget spent without a judge being asked again ([DELEGATE-70](#DELEGATE-70)). It is not asked
 the session limit's question
 ([TURN-8](turns.md#TURN-8)): that question goes to a person, and a delegate has none. What an
 advisor spends is counted in both totals, because the advisor is asked from the planner's own
@@ -828,7 +835,9 @@ that it was removed because nothing was done in it, or its commit and path, with
 apply the files of a kept one ([checkouts.md](checkouts.md)); how many commands it ran and writes it
 made, whether a program ran after its last write (or that it made no writes), and the plain paths it
 wrote, at most ten with how many more, never whether anything passed ([GROUND-2](grounding.md#GROUND-2), [CHECKOUT-18](checkouts.md#CHECKOUT-18));
-that its scratch directory was removed, where the driver made
+how its goal ended, how many times it was sent back, and for a
+goal it gave up the judge's last reason, quoted and said to be the judge's words and not the
+driver's ([DELEGATE-70](#DELEGATE-70)); that its scratch directory was removed, where the driver made
 one for it alone ([DELEGATE-34](#DELEGATE-34)); and how long the delegate ran and how long the turn has run
 since the prompt, each in whole minutes.
 
@@ -2302,6 +2311,13 @@ recorded `stopped` and not `finished`, because its report says it may not be fin
 compares two counts it holds with the two bounds and does not read the report, so a task that depends
 on it does not start on work that may be half done.
 
+A delegate that has a goal ([DELEGATE-70](#DELEGATE-70)) whose outcome is anything but met is
+recorded `stopped` as well, and not `finished`, so a task that depends on it does not start on work
+the judge did not accept. So is one that had a goal and has no outcome, because it was stopped
+before its goal was judged or was answered from a replay. A delegate whose goal was met is recorded
+`finished`. The driver reads the outcome it reached and whether there was a goal, and not the
+report.
+
 The order of starts depends on the declared dependencies, the driver's statuses and the bounds. It
 does not depend on what a report or a message says: a report that claims the work succeeded starts no
 task, and a report that claims it failed stops none ([LABEL-5](labels.md#LABEL-5)).
@@ -2324,6 +2340,7 @@ turn's bounds. A change of target uses the same checks. The decision reads no re
 `verified-by: bravebot_agent::team_board::a_task_refused_for_good_does_not_hold_back_the_independent_tasks_listed_after_it`
 `verified-by: bravebot_agent::turn::a_delegate_that_used_its_whole_bound_leaves_its_task_stopped_and_its_dependent_waiting`
 `verified-by: bravebot_agent::turn::a_delegate_the_person_stopped_leaves_its_task_stopped_and_its_dependent_waiting`
+`verified-by: bravebot_agent::turn::a_delegate_whose_goal_was_not_met_leaves_its_task_stopped_and_one_that_met_it_finished`
 
 <a id="DELEGATE-39"></a>
 ### DELEGATE-39: a board with a cycle, an unknown id or a repeated id is refused when it is written
@@ -3242,7 +3259,7 @@ next across the whole file. The kinds are:
   stated, so a retried attempt that stated usage added to a final reply that stated none is
   unstated. The planner's requests are not in the file. `purpose` is a fixed
   word: `planner` for a delegate's round reply, and for any other request the delegate's context
-  paid for, `compaction`, `processor`, `check`, `server`, `advisor` or `image`. A line with no
+  paid for, `compaction`, `processor`, `check`, `server`, `advisor`, `image` or `goal` (the judge of a delegate's goal, DELEGATE-70). A line with no
   `purpose` is a round reply. A line is written when the request was counted, so for a delegate
   whose `request` lines all hold counts, the sum of `tokens` over the `request` lines whose `at_ms`
   is no later than a time is the delegate's usage up to it. A delegate with a `request` line that
@@ -3271,7 +3288,7 @@ fails the run.
 
 **Replay.** The environment variable `BRAVEBOT_SWARM_REPLAY`, set to the path of a record, makes
 the delegates of the run take their answers from it. The planner still calls its model. No model
-request is sent for a delegate. Answers are taken in order, for each delegate number. The
+request is sent for a delegate. No judge of a delegate's goal is asked either: a replayed delegate with a goal is sent back, with no judge request, no spend and a fixed sentence of the driver's as the user turn, while answers are still recorded for it, and finishes with its last recorded answer, reporting no goal outcome ([DELEGATE-70](#DELEGATE-70)). Answers are taken in order, for each delegate number. The
 replayed answer is adopted as model output, so the kernel labels it as it labels any reply, and
 the stored label is only an upper bound: the result carries the meet of the two, never a better
 label than either ([LABEL-7](labels.md#LABEL-7)). An untrusted recorded answer has no words in the
@@ -3615,7 +3632,175 @@ has asked for sixteen million without being told.
 `verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
 
+<a id="DELEGATE-70"></a>
+### DELEGATE-70: a delegate may have a goal, a condition its own transcript must show before it is let go
+
+A delegate may be given a goal: one condition, in a sentence or two and at most 4,000 characters,
+that the delegate's own transcript can show. It is set by the `goal` of the `spawn_agent` call
+([AGENT-12](tools/spawn-agent.md#AGENT-12)) or by a `goal:` line in its definition, and the call's
+overrides the definition's. A call without one leaves the definition's in force, and a delegate
+with neither has no goal, is never judged and ends when it answers. In a fan-out one goal applies
+to every delegate the call starts. An empty `goal:` line names none. A `goal:` line longer than a
+goal may be is a definition that does not load, and the notice names its file, as for `budget:`
+([DELEGATE-29](#DELEGATE-29)). The line is read only from a definition a person vouched for
+([DELEGATE-20](#DELEGATE-20)), the same endorsement its body and its model rest on.
+
+**Who may set it.** Only the planner that starts the delegate, in its call, or the definition file.
+A delegate cannot set, change or clear its own goal: nothing it reads, writes or is told by a tool
+can reach it, and a `spawn_agent` call the delegate makes sets only the goal of the delegates it
+starts in turn, under the kinds and `spawns:` it already has ([DELEGATE-4](#DELEGATE-4),
+[DELEGATE-30](#DELEGATE-30)). A goal given to a delegate is never inherited by its children. A goal
+adds no authority: it changes no kind, tool, server, checkout, round bound or token budget except
+as the judging below says, and a call whose goal is refused starts nothing and takes no number. A
+call is refused, as it would be without the goal, when the delegate it names cannot be started. The
+goal is read only after the integrity gate of [DELEGATE-2](#DELEGATE-2) has passed, so a run that
+has met untrusted content cannot set one, and a private goal is refused, as a private task is. A
+goal given to a delegate whose definition declares an answer shape is refused, since such a
+delegate is one request with no rounds to send back to ([DELEGATE-66](#DELEGATE-66)). A definition
+that gives its answer a shape and a goal loads with the shape and no goal, and the notice says so.
+
+**How it is judged.** Each time the delegate would answer, with a reply that asks for no tool, a
+judge reads the delegate's own transcript and no other run's, together with
+the driver's counts of the commands it ran and the writes it made
+([GROUND-4](grounding.md#GROUND-4)). The judge is one request with no tools, on the model
+`summaryModel` names, and its verdict is the first line `MET`, `NOT MET` or `IMPOSSIBLE`
+([GOAL-3](goal.md#GOAL-3), [GOAL-4](goal.md#GOAL-4), [GOAL-19](goal.md#GOAL-19)). It carries the
+integrity of the delegate's own context, so a verdict is read only where a planner could have held
+it ([GOAL-5](goal.md#GOAL-5), [LABEL-5](labels.md#LABEL-5)). A verdict widens nothing: it decides
+whether the delegate is sent back and nothing it may do.
+
+- `MET` lets the delegate go, and its answer is the one it gave.
+- `NOT MET` sends the delegate back, with its context kept, with a sentence the driver wrote that
+  names the condition and quotes the judge's reason ([GOAL-7](goal.md#GOAL-7)). The delegate is
+  sent back at most five times. Where it answers with no tool call three times in a row since it
+  was sent back, the goal ends without sending it back again, as [GOAL-20](goal.md#GOAL-20) does.
+- `IMPOSSIBLE` ends the goal, and the reason is not kept: the planner is told only that the goal
+  can never be met.
+- A first line that is no verdict, an answer the driver may not read and a request that failed
+  each end the goal, as [GOAL-6](goal.md#GOAL-6) says. A stop that lands while the judge request
+  is out, whether the request fails or succeeds and whatever verdict it brings, is a stop: the
+  verdict is not taken, the delegate finishes with the answer it gave, and no goal outcome is
+  reported.
+
+No judge is asked once the delegate has no round left to be sent back to: on its limiting round, or
+once its token budget is spent ([DELEGATE-6](#DELEGATE-6), [DELEGATE-29](#DELEGATE-29)). The rounds
+a delegate makes after it is sent back are rounds of its own bound. They are counted by
+[DELEGATE-6](#DELEGATE-6) as any round is and come inside it, never past it, so a goal does not
+lengthen a delegate and the five is a cap beneath the bound and not an addition to it. The tokens a
+judge request spends are counted toward the delegate's token budget and its spend, as an advisor's
+are, since the judge reads only what the delegate itself read ([DELEGATE-29](#DELEGATE-29)). A
+share of a call's `total_budget` ([DELEGATE-69](#DELEGATE-69)) is a delegate's own token budget, so
+the judge's tokens are counted against the share and a goal cannot spend what the call capped.
+
+**How it ends, and how the report says so.** One of six outcomes, which the driver writes beside
+the report as it writes the bound sentence ([DELEGATE-26](#DELEGATE-26)), so it reaches the
+planner's message and the person's note whether the report is shown or held as a reference
+([AGENT-4](tools/spawn-agent.md#AGENT-4)):
+
+| Outcome | When |
+|---|---|
+| met | the judge said `MET`, after the number of rounds the sentence gives |
+| can never be met | the judge said `IMPOSSIBLE` |
+| gave up | five send-backs were spent, or three answers in a row ran no tool, or no verdict could be read after the judge had given a reason, or the delegate had no tools left after the judge had given a reason; the planner's sentence gives the last reason, as the judge's, and where the judge said `NOT MET` and gave none, says it gave none and does not say it could not be reached |
+| gave up, judge unavailable | the judge request failed, its answer could not be read or was held back, or the goal was ignored, and the judge had given no reason earlier; the sentences say the judge could not be reached or read |
+| gave up, no tools left | the delegate had no tools left, on its limiting round or in the wrap-up before its token limit, and the judge had given no reason yet, so no judge was asked; the sentences say so and do not say the judge could not be reached. Where the judge had given a reason earlier, the outcome is gave up with that reason |
+| budget spent | the delegate's token budget was spent before the goal was met |
+
+The planner's sentence is fixed text and the number of rounds. For a goal that gave up with a
+reason it also quotes the last reason, said in the sentence to be a model's text from the
+delegate's side and not the driver's, and the reason is held to that sentence alone. The person's
+note says the outcome in the catalog's words and holds no reason. Where the round
+limit or the budget also ended the delegate, the sentence of [DELEGATE-26](#DELEGATE-26) is said as
+well, and a delegate that was stopped or failed before its goal was judged met says no outcome of
+its goal. The decision between the outcomes reads the verdict word, which the gate lets the driver
+hold, and counts the driver keeps, and nothing the delegate or the report said.
+
+A delegate answered from a replay ([DELEGATE-64](#DELEGATE-64)) is sent to no model, and the judge
+is one: no judge is asked and nothing is spent on one. While answers are still recorded for the
+delegate it is sent back, with a fixed sentence of the driver's as the user turn and none of a
+model's words, so that its later rounds replay; where none are, it finishes with the last answer
+recorded and reports no goal outcome. The recorded answers are finite, so the sends back end. A
+delegate stopped while the judge request is out, or before its answer was judged, likewise reports
+none.
+
+**The board.** A delegate that has a goal and whose goal did not end as met (it gave up, with or
+without the judge's reason, the judge could not be reached, it had no tools left, its budget was
+spent, or the judge said the goal can never be met) is recorded `stopped` on the board and not
+`finished`, as one that used its whole bound is ([DELEGATE-38](#DELEGATE-38)), so a task that depends
+on it does not start on work the judge did not accept. So is one that had a goal and has no outcome
+for it, because it was stopped before its answer was judged, while its answer or the judge's
+request was out, or because it was answered from a replay ([DELEGATE-64](#DELEGATE-64)): the driver
+holds whether the delegate had a goal apart from how the goal ended, so that no outcome is not read
+as no goal. A replayed task is recorded `stopped` even where the recorded run met its goal and
+recorded `finished`, since the record holds no verdict and the replay cannot tell the two apart; a
+task that depends on it waits on a replay until the run is made live. One whose goal was met, and
+one with no goal, is recorded as any other delegate that returned is. The driver decides it from the
+outcome it reached and whether there was a goal, and does not read the report.
+
+**The trail.** The trail records, under the delegate's number, one entry at the end of the
+delegate's goal, giving its outcome and the number of rounds it took. It records no entry for each
+judgement, no reason and no word of the transcript ([TRACE-8](trace.md#TRACE-8)).
+
+**Why.** A delegate that says it is done is a model claiming to be finished, and the planner
+repeats the claim to the person. The condition is written by whoever endorsed it before the
+delegate ran, and is judged from what the transcript shows, so a delegate that stopped early is
+sent back instead of reported. The caps are why this is safe to offer: ten rounds of a whole
+transcript is the cost [GOAL-9](goal.md#GOAL-9) records for a session, and a delegate has nobody
+watching it.
+
+`verified-by: bravebot_core::policy::a_calls_goal_replaces_the_definitions`
+`verified-by: bravebot_core::policy::a_goal_changes_no_kind_tool_round_or_budget`
+`verified-by: bravebot_core::policy::a_goal_for_a_delegate_that_cannot_be_started_is_refused_and_changes_nothing`
+`verified-by: bravebot_core::policy::a_private_goal_or_one_after_untrusted_content_is_refused`
+`verified-by: bravebot_core::policy::a_goal_for_an_answer_shaped_definition_is_refused`
+`verified-by: bravebot_core::policy::a_delegates_goal_is_its_parents_and_its_own_call_sets_only_its_childs`
+`verified-by: bravebot_agent::agents::a_definition_reads_the_goal_it_names`
+`verified-by: bravebot_agent::agents::a_goal_line_longer_than_a_goal_may_be_is_not_a_definition`
+`verified-by: bravebot_agent::agents::a_goal_beside_an_answer_shape_is_dropped_and_said`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_calls_goal_reaches_every_delegate_in_place_of_the_definitions`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_goal_for_an_answer_shaped_definition_is_refused_in_the_call`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_goal_for_a_kind_the_parent_may_not_start_is_refused_like_the_same_call_without_one`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_goal_description_warns_what_the_judge_can_see_and_what_it_costs`
+`verified-by: bravebot_agent::turn::a_delegate_without_a_goal_is_not_judged`
+`verified-by: bravebot_agent::turn::a_goal_met_the_first_time_finishes_with_the_answer`
+`verified-by: bravebot_agent::turn::a_goal_not_met_sends_the_work_back_and_is_then_met`
+`verified-by: bravebot_agent::turn::a_goal_never_met_gives_up_after_the_cap_with_the_last_reason`
+`verified-by: bravebot_agent::turn::the_work_is_sent_back_with_the_condition_and_the_judges_reason`
+`verified-by: bravebot_agent::turn::a_delegate_that_answers_with_no_tool_call_three_times_in_a_row_gives_up`
+`verified-by: bravebot_agent::turn::a_round_with_a_tool_call_clears_the_idle_count`
+`verified-by: bravebot_agent::turn::no_judge_is_asked_on_the_limiting_round`
+`verified-by: bravebot_agent::turn::a_judge_request_that_fails_still_counts_the_tokens_it_cost`
+`verified-by: bravebot_agent::turn::rounds_sent_back_for_the_goal_come_inside_the_delegates_bound`
+`verified-by: bravebot_agent::turn::the_judge_of_a_delegates_goal_is_given_that_delegates_own_counts`
+`verified-by: bravebot_agent::turn::a_goal_the_judge_calls_impossible_stops_at_once`
+`verified-by: bravebot_agent::turn::the_judges_tokens_count_against_the_delegates_budget`
+`verified-by: bravebot_agent::turn::a_replayed_delegate_with_a_goal_is_not_judged`
+`verified-by: bravebot_agent::turn::a_replayed_delegate_is_sent_back_while_answers_remain`
+`verified-by: bravebot_agent::turn::the_judges_request_is_a_goal_line_of_the_record`
+`verified-by: bravebot_agent::turn::a_failed_judge_request_is_a_failed_goal_line_of_the_record`
+`verified-by: bravebot_agent::turn::a_stop_during_the_judge_request_reports_no_goal_outcome`
+`verified-by: bravebot_agent::turn::a_stop_during_a_judge_request_that_succeeds_reports_no_goal_outcome`
+`verified-by: bravebot_agent::turn::a_stop_during_the_answering_request_is_a_goal_never_judged`
+`verified-by: bravebot_agent::turn::a_failed_judge_request_after_a_reason_gives_up_with_that_reason`
+`verified-by: bravebot_agent::turn::an_unreadable_judge_reply_after_a_reason_gives_up_with_that_reason`
+`verified-by: bravebot_agent::turn::a_bare_not_met_is_not_told_as_a_judge_that_could_not_be_reached`
+`verified-by: bravebot_core::delegate::a_later_definition_naming_no_goal_keeps_the_goal_of_the_one_it_replaces`
+`verified-by: bravebot_core::delegate::a_later_definition_naming_a_goal_replaces_the_goal_of_the_one_it_replaces`
+`verified-by: bravebot_core::delegate::a_later_definition_adding_an_answer_shape_leaves_the_spec_without_a_goal`
+`verified-by: bravebot_agent::turn::delegate_end::each_way_a_goal_ends_is_its_own_sentence_with_its_count`
+`verified-by: bravebot_agent::turn::delegate_end::a_goal_given_up_with_no_reason_is_not_told_with_an_empty_one`
+`verified-by: bravebot_agent::turn::delegate_end::the_kind_the_trail_records_holds_none_of_the_judges_words`
+`verified-by: bravebot_core::policy::a_delegates_goal_record_names_the_outcome_and_the_count_and_no_model_text`
+
 ## Known costs
+
+- **A goal is judged from the delegate's transcript and counts, not from the world.** The judge
+  cannot run a command or open a file, so a condition the transcript can never show ("the code is
+  clean") spends the delegate's send-backs and ends as gave up, and nothing tells such a condition
+  from one that is only not met yet ([GOAL-9](goal.md#GOAL-9)). The call's description says so.
+  A planner is told the last reason in the sentence beside the delegate's report, labelled as the
+  judge's text from the delegate's side. The trail and the person's note never hold it, so a
+  person is told that a delegate gave up and how many times it was sent back, and not why.
 
 - **A definition is trusted exactly as far as a configuration file somebody pasted is.** That is
   the cost [SKILL-1](skills.md#SKILL-1) already records for skills, and it is larger here: a

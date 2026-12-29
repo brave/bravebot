@@ -626,6 +626,11 @@ pub struct Delegated {
     pub budgeted_tokens: u64,
     /// How many model requests made that cost, so the turn counts them with its own.
     pub requests: u64,
+    /// How the delegate's goal ended, where it had one. Never the judge's words in the trail.
+    pub goal: Option<crate::goal::DelegateGoalResult>,
+    /// Whether it had a goal, judged or not, which the board reads where `goal` is `None`
+    /// (DELEGATE-70).
+    pub had_goal: bool,
 }
 
 /// Everything about a delegate that was settled before it existed.
@@ -1350,6 +1355,8 @@ pub fn run(
             cache_misses: outcome.cache_misses,
             budgeted_tokens: outcome.budgeted_tokens,
             requests: outcome.timing.activity.requests,
+            had_goal: outcome.had_goal,
+            goal: outcome.goal,
         }),
         vouched,
         notices,
@@ -1600,6 +1607,8 @@ fn answer_once(
         cache_misses: CacheMissCounts::default(),
         budgeted_tokens,
         requests: 1,
+        had_goal: false,
+        goal: None,
     })
 }
 

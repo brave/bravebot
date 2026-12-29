@@ -44,6 +44,16 @@ command at all, and that only a key press produces one, is [commands.md](command
 
 `bravebot --goal` runs the same loop in a one-shot run, which [cli.md](cli.md) specifies.
 
+**A delegate may have a goal of its own.** It is not this goal: a person's `/goal` is judged after
+each turn of the session, and a delegate's is set by the planner's call or a definition and judged
+each time that delegate would answer ([DELEGATE-70](delegation.md#DELEGATE-70)). It reuses the
+judge, the three verdict words ([GOAL-4](#GOAL-4)), the driver's sentence that sends the work back
+([GOAL-7](#GOAL-7)), the gate on reading a verdict ([GOAL-5](#GOAL-5)), the stop on rounds with no
+tool call ([GOAL-20](#GOAL-20)) and the model of [GOAL-19](#GOAL-19). It differs in who sets it
+(never the person typing, never the delegate), in its cap of five send-backs where the session's is
+ten ([GOAL-9](#GOAL-9)), in that its rounds and its judge's tokens come inside the delegate's own
+round and token bounds, and in that it has no pause and no `/goal` command.
+
 **A goal never gets ahead of the person.** A prompt they queued while a turn ran is sent before the
 judge is asked, so the condition is judged against an exchange holding everything they have said.
 
@@ -567,7 +577,9 @@ model that answered. The judge is still offered no tools and still gets one roun
   sometimes an extra turn spent proving what a person could already see.
 - **A condition the transcript can never show does not converge.** "The code is clean" has no
   observation that satisfies it, so it spends all ten rounds and gives up. Nothing here can tell
-  such a condition from one that is merely not met yet, and nothing warns about it in advance.
+  such a condition from one that is merely not met yet, and nothing warns about it in advance. A
+  delegate's goal is warned about in the description of the call that sets it
+  ([AGENT-12](tools/spawn-agent.md#AGENT-12)), and a person's `/goal` is not.
 - **A wait costs a round of tools every deadline.** A `run` is killed at five minutes, or at ten if
   it asked for the longest deadline it may have, so waiting for something slower than that is
   `sleep` and another look, repeatedly, and each look is

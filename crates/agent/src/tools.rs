@@ -16492,6 +16492,11 @@ fn spawn_agent<S: Sink, R: Reporter>(
         Ok(total_budget) => total_budget,
         Err(refusal) => return Produced::problem(refusal),
     };
+    // One condition for every delegate of the call, as the budget is (DELEGATE-70).
+    let goal = match goal_asked(arguments) {
+        Ok(goal) => goal,
+        Err(refusal) => return Produced::problem(refusal),
+    };
     // One value per delegate, in the order of `tasks` (AGENT-9).
     let models = match model_asked(arguments, tasks.len()) {
         Ok(models) => models,
@@ -16559,6 +16564,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
                 budget: budget.as_ref(),
                 total_budget: total_budget.as_ref(),
                 delegates_of_the_call: tasks.len(),
+                goal: goal.as_ref(),
                 model: models
                     .as_ref()
                     .and_then(|models| models.get(n))
@@ -17183,6 +17189,33 @@ fn budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
 fn total_budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
     Ok(budget_figure(arguments, "total_budget")?
         .map(|figure| Labelled::new(figure, bravebot_core::label::Label::untrusted_public())))
+}
+
+/// The condition a `spawn_agent` call judges each of its delegates against, where it names one
+/// (DELEGATE-70).
+///
+/// A non-empty string of at most [`bravebot_core::delegate::MOST_GOAL_CHARS`] characters once
+/// trimmed, which is the condition's own form: it is never rewritten, and it is labelled as the
+/// planner's argument, so the kernel refuses a private one and reads none until the integrity gate
+/// has passed, as it does `budget` and the task (AGENT-7).
+fn goal_asked(arguments: &Value) -> Result<Option<Labelled<String>>, String> {
+    let refusal = || {
+        format!(
+            "error: 'goal' must be a condition in a sentence or two, at most {} characters, that \
+             the delegate's own transcript can show; leave it out to set none",
+            bravebot_core::delegate::MOST_GOAL_CHARS
+        )
+    };
+    match arguments.get("goal") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(written)) if bravebot_core::delegate::is_a_goal(written) => {
+            Ok(Some(Labelled::new(
+                written.trim().to_string(),
+                bravebot_core::label::Label::untrusted_public(),
+            )))
+        }
+        Some(_) => Err(refusal()),
+    }
 }
 
 /// The model a `spawn_agent` call names for each of its `delegates`, where it names one
