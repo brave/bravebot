@@ -3639,8 +3639,8 @@ line sent from a planner that held private content, what the delegate writes fro
 as it is after a private message from a teammate ([DELEGATE-44](#DELEGATE-44)); a line sent from
 a planner that held nothing private leaves the delegate as it was.
 
-**Why.** A planner that learns a delegate is going the wrong way could only stop it and start
-another, throwing away its work.
+**Why.** Without it, a planner that learns a delegate is going the wrong way can only stop it and
+start another, throwing away its work.
 
 `verified-by: bravebot_agent::turn::a_planner_can_send_advice_to_a_running_delegate`
 `verified-by: bravebot_agent::tools::tests::arguments::a_planner_send_holds_one_marked_line_and_the_trail_has_no_words`

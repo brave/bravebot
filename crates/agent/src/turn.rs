@@ -1765,7 +1765,8 @@ fn take_session_messages<S: Sink, R: Reporter>(
     }
 }
 
-/// Person-typed corrections are neither session prompts nor instructions to the approval classifier.
+/// Lines in a delegate's guidance inbox, the person's corrections and the planner's advice, are
+/// neither session prompts nor instructions to the approval classifier.
 fn take_guidance<S: Sink>(
     task: &Task,
     policy: &mut Policy<'_, S>,

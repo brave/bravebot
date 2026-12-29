@@ -210,7 +210,8 @@ pub struct DelegateProgress {
     pub tool: Option<&'static str>,
 }
 
-/// Text entered one key at a time. No attachment, reference or routing fields.
+/// A line of guidance for a delegate. No attachment, reference or routing fields. The person's
+/// lines are entered one key at a time; the planner's are built whole from a string.
 ///
 /// A line is the person's unless the planner that started the delegate sent it (DELEGATE-71), and
 /// that is a flag the driver sets, never one the text can carry.
