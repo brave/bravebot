@@ -5395,7 +5395,8 @@ file. A new spawn that looks a name up through
   start get this process's environment without this agent's own credentials
   ([CRED-14](credential-protection.md#CRED-14)). Those of a `run` stage, a background job, a hook, a
   language server and `doctor --sandbox-check` are also given none of the names a person's
-  `run.scrubEnv` lists. The credential authority gets the names
+  `run.scrubEnv` lists. A hook a plugin carries is the exception among these: it gets only the names
+  [HOOK-4](hooks.md#HOOK-4) lists. The credential authority gets the names
   [CONNECTOR-2](connectors.md#CONNECTOR-2) lists and nothing else. The editor, the clipboard tools,
   `osascript`, the inhibitor, a line typed at the `!` prompt, the client the host starts, and this
   program started again (the background supervisor and host, `doctor` for a bug report) get all of

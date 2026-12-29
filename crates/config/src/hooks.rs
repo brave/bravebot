@@ -159,6 +159,10 @@ pub struct Hook {
     /// How long this hook may run, in whole seconds, where the entry stated one. `None` is the
     /// bound its moment has for every hook that states none.
     timeout: Option<u64>,
+    /// Whether a plugin carried this entry and not the person's own file. Set only by
+    /// [`Hooks::of_a_plugin`] and read by nothing that parses a file, so no hooks file can say it.
+    /// A plugin's hook is started with only the environment names HOOK-4 lists.
+    from_plugin: bool,
 }
 
 impl Hook {
@@ -185,6 +189,11 @@ impl Hook {
     /// How long this hook may run, where it stated one.
     pub fn timeout(&self) -> Option<std::time::Duration> {
         self.timeout.map(std::time::Duration::from_secs)
+    }
+
+    /// Whether a plugin carried this entry, so it is a program somebody else wrote (HOOK-4).
+    pub fn is_from_a_plugin(&self) -> bool {
+        self.from_plugin
     }
 
     /// This hook with `change` applied to each word of its program and arguments and to nothing
@@ -291,6 +300,24 @@ impl Hooks {
     /// at a moment is a question about a moment.
     pub fn declared(&self) -> &[Hook] {
         &self.hooks
+    }
+
+    /// These hooks, each marked as carried by a plugin (HOOK-4).
+    ///
+    /// The one place the mark is set. A plugin's hooks file is read through this, so a hook that
+    /// reaches a turn from a plugin always has it, whichever moment it fires at.
+    #[must_use]
+    pub fn of_a_plugin(&self) -> Self {
+        Self {
+            hooks: self
+                .hooks
+                .iter()
+                .map(|hook| Hook {
+                    from_plugin: true,
+                    ..hook.clone()
+                })
+                .collect(),
+        }
     }
 
     /// These hooks with `change` applied to each word of every program and its arguments.
@@ -541,6 +568,7 @@ fn entry(value: &serde_json::Value) -> Option<Hook> {
         path,
         run,
         timeout,
+        from_plugin: false,
     })
 }
 
