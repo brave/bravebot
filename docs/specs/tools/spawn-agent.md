@@ -408,3 +408,5 @@ and no cost, so no person approves it.
 `verified-by: bravebot_core::policy::a_calls_temperature_reaches_the_spec_and_a_private_one_starts_none`
 `verified-by: bravebot_aichat::protocol::a_temperature_is_sent_only_where_one_was_asked_for`
 `verified-by: bravebot_agent::turn::a_calls_temperature_reaches_that_delegates_request_alone`
+`verified-by: bravebot_agent::turn::a_calls_temperature_reaches_a_shaped_delegates_one_request`
+`verified-by: bravebot_agent::turn::a_calls_temperature_reaches_that_delegates_compaction_request`

@@ -409,7 +409,7 @@ impl Effort {
 pub const EFFORT_FIELD: &str = "reasoning_effort";
 
 /// The name the sampling temperature goes out under. A test holds it to the name the field
-/// serializes as. Nothing takes the field back out of a refused body.
+/// serializes as.
 pub const TEMPERATURE_FIELD: &str = "temperature";
 
 #[derive(Debug, Clone, Serialize)]
