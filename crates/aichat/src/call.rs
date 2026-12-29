@@ -559,6 +559,21 @@ where
     )
 }
 
+/// Send the service tier again where `concession`, a field after it, is now given up: a refusal
+/// that outlives the tier shows the tier need not have been what was refused. An answer then proves
+/// the tier was accepted, and a refusal gives it up again first. Not where the process already knew
+/// the tier was refused (`recalled`).
+fn put_the_tier_back<C: Driven>(client: &mut C, recalled: bool, concession: Concession) {
+    if concession != Concession::ServiceTier && !recalled && client.state().refusals.service_tier {
+        client.state_mut().refusals.service_tier = false;
+        client
+            .state_mut()
+            .spent
+            .conceded
+            .forget(Concession::ServiceTier);
+    }
+}
+
 fn drive_prepared_with_rate<C, X, P>(
     client: &mut C,
     request: &ChatRequest,
@@ -649,21 +664,7 @@ where
             }
         }
         if let Some(concession) = conceded {
-            // A refusal that outlives the tier shows the tier need not have been what was refused,
-            // so the next request carries it again: an answer then proves the tier was accepted, and
-            // a refusal gives it up again first, as before. Not where the process already knew the
-            // tier was refused.
-            if concession != Concession::ServiceTier
-                && !recalled.service_tier
-                && client.state().refusals.service_tier
-            {
-                client.state_mut().refusals.service_tier = false;
-                client
-                    .state_mut()
-                    .spent
-                    .conceded
-                    .forget(Concession::ServiceTier);
-            }
+            put_the_tier_back(client, recalled.service_tier, concession);
             client.state_mut().refusals.give_up(concession);
             client.state_mut().spent.conceded.push(concession);
             probed = true;

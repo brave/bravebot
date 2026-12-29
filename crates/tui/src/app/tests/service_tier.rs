@@ -114,8 +114,8 @@ fn the_status_of_a_session_names_the_service_tier_its_entry_states() {
     }
     the_profiles_state_directory();
     let root = crate::test_profile::project("bravebot-app-status-service-tier");
-    std::fs::create_dir_all(&root).expect("create");
-    let workspace = Workspace::new(&root).expect("a workspace");
+    std::fs::create_dir_all(&root).unwrap();
+    let workspace = Workspace::new(&root).unwrap();
     let stored = bravebot_session::sessions::Handle::begin(
         &root,
         bravebot_session::sessions::Front::Terminal,

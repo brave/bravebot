@@ -40,7 +40,7 @@ fn running<'a>(config: &'a Config, workspace: &'a Workspace, trust: TrustStore) 
         model: None,
         in_force: config.default_model.clone(),
         reads_effort: false,
-        told_of_the_tier: false,
+        service_tier_told: Vec::new(),
         effort: None,
         account: bravebot_agent::chatgpt::AccountSession::begin_with(None),
         complained: None,

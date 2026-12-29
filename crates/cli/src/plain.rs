@@ -1021,7 +1021,7 @@ fn begin(
         in_force: named,
         agent,
         reads_effort,
-        told_of_the_tier: false,
+        service_tier_told: Vec::new(),
         effort,
         // At the level the session opened with, which is the one the ChatGPT account is sent for all
         // of it. This mode has no command that changes the level, so the two never differ here.
@@ -1301,9 +1301,9 @@ struct Running<'a> {
     /// the rest of its life after the requests carrying one had stopped. A turn carries the
     /// recorded level only where this is true (BACKEND-22).
     reads_effort: bool,
-    /// Whether this session has said the service refused the service tier the entry asks for, which
-    /// it says once (BACKEND-82).
-    told_of_the_tier: bool,
+    /// The models this session has said the service refused the service tier for, so it is said
+    /// once each (BACKEND-82).
+    service_tier_told: Vec<String>,
     /// How hard the turns of this session ask the model to think, where anything asked.
     ///
     /// The pick `/effort` recorded, and otherwise the level a settings file named (BACKEND-43).
@@ -1749,9 +1749,10 @@ impl Running<'_> {
     fn a_service_tier_refused_this_turn(&mut self) -> Option<String> {
         let refused = bravebot_agent::backend::service_tier_in_force(self.config, &self.in_force)
             .is_some_and(|(_, refused)| refused);
-        if !refused || std::mem::replace(&mut self.told_of_the_tier, true) {
+        if !refused || self.service_tier_told.contains(&self.in_force) {
             return None;
         }
+        self.service_tier_told.push(self.in_force.clone());
         Some(t!(session_service_tier_refused).to_string())
     }
 
