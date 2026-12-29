@@ -976,10 +976,7 @@ SESSION_WASM_TARGET := wasm32-unknown-unknown
 SESSION_WASM_OUT ?= dist/session-wasm
 .PHONY: session-wasm
 session-wasm:
-	rustup target add $(SESSION_WASM_TARGET)
-	cargo build --release --locked -p bravebot-session-wasm --target $(SESSION_WASM_TARGET)
-	cargo run --quiet --manifest-path session-wasm-bindgen/Cargo.toml --locked -- \
-		$(or $(CARGO_TARGET_DIR),target)/$(SESSION_WASM_TARGET)/release/bravebot_session_wasm.wasm $(SESSION_WASM_OUT)
+	SESSION_WASM_OUT="$(SESSION_WASM_OUT)" ui/scripts/build-session-wasm.sh
 
 .PHONY: check-session-wasm
 check-session-wasm:
@@ -1039,6 +1036,7 @@ check-android-device:
 UI_INSTALL ?= pnpm --dir ui install --frozen-lockfile
 check-ui-build: check-extension
 	$(UI_INSTALL)
+	ui/scripts/build-session-wasm.sh
 	pnpm --dir ui run typecheck
 	BRAVEBOT_BUILD_UNCONFIGURED=1 pnpm --dir ui run build
 	cd ui && ls scripts/*.test.mjs >/dev/null && node --test scripts/*.test.mjs
@@ -1195,6 +1193,7 @@ all-platforms: darwin-arm64 darwin-amd64 linux-amd64 linux-arm64 windows-amd64 w
 app-bundle:
 	BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=0 cargo build --release --locked \
 		-p bravebot-ui-bridge -p bravebot-ui-files
+	ui/scripts/build-session-wasm.sh
 	cd ui && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm exec electron-vite build && \
 		node scripts/package.mjs --release
 
@@ -1237,6 +1236,21 @@ app-bundles app-bundles-windows: export pnpm_config_offline = true
 app-bundles app-bundles-windows: export ELECTRON_SKIP_BINARY_DOWNLOAD = 1
 endif
 
+# The WebAssembly session client of the desktop, in the one place the build of the desktop's main
+# process reads it: dist/session-wasm/. It is the same module whatever platform's image built it,
+# so the copies for the architectures being packaged have to be the same bytes, and a build that
+# differs between machines is refused here. $(1) is the platform's name in dist/.
+define stage_session_wasm
+	@set -e; first=; for pair in $(APP_ARCHES); do \
+		arch=$${pair%%:*}; copy=dist/session-wasm-$(1)-$$arch; \
+		if [ -z "$$first" ]; then first=$$copy; \
+		else for file in bravebot_session_wasm_bg.wasm bravebot_session_wasm.js bravebot_session_wasm.d.ts bravebot_session_wasm_bg.wasm.d.ts; do \
+			cmp -s "$$first/$$file" "$$copy/$$file" || { echo "$$file in $$copy is not the one in $$first" >&2; exit 1; }; \
+		done; fi; \
+	done; \
+	rm -rf dist/session-wasm; cp -R "$$first" dist/session-wasm
+endef
+
 .PHONY: app-release
 app-release: app-bundles
 	$(MAKE) app-dmg
@@ -1248,13 +1262,15 @@ app-bundles:
 		for name in bravebot-rpc bravebot-ui-files bravebot-acp; do \
 			test -f dist/$$name-darwin-$$arch || lacks="$$lacks $$name-darwin-$$arch"; \
 		done; \
+		test -f dist/session-wasm-darwin-$$arch/bravebot_session_wasm_bg.wasm || lacks="$$lacks session-wasm-darwin-$$arch"; \
 		if [ -n "$$lacks" ]; then missing="$$missing$$lacks"; builds="$$builds darwin-$$arch"; fi; \
 	done; \
 	if [ -n "$$missing" ]; then \
 		echo "missing from dist/:$$missing" >&2; \
 		echo "run \`make$$builds strip\` first" >&2; exit 1; \
 	fi
-	cd ui && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm exec electron-vite build
+	$(call stage_session_wasm,darwin)
+	cd ui && pnpm install --frozen-lockfile && SESSION_WASM_OUT=dist/session-wasm pnpm run typecheck && BRAVEBOT_SESSION_WASM_DIR= SESSION_WASM_OUT=dist/session-wasm pnpm exec electron-vite build
 	@set -e; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
 	for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; electron=$${pair#*:}; \
@@ -1335,13 +1351,15 @@ app-bundles-linux:
 		for name in bravebot-rpc bravebot-ui-files bravebot-acp; do \
 			test -f dist/$$name-linux-$$arch || lacks="$$lacks $$name-linux-$$arch"; \
 		done; \
+		test -f dist/session-wasm-linux-$$arch/bravebot_session_wasm_bg.wasm || lacks="$$lacks session-wasm-linux-$$arch"; \
 		if [ -n "$$lacks" ]; then missing="$$missing$$lacks"; builds="$$builds linux-$$arch"; fi; \
 	done; \
 	if [ -n "$$missing" ]; then \
 		echo "missing from dist/:$$missing" >&2; \
 		echo "run \`make$$builds strip\` first" >&2; exit 1; \
 	fi
-	cd ui && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm exec electron-vite build
+	$(call stage_session_wasm,linux)
+	cd ui && pnpm install --frozen-lockfile && SESSION_WASM_OUT=dist/session-wasm pnpm run typecheck && BRAVEBOT_SESSION_WASM_DIR= SESSION_WASM_OUT=dist/session-wasm pnpm exec electron-vite build
 	@set -e; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
 	for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; electron=$${pair#*:}; \
@@ -1427,14 +1445,16 @@ app-bundles-windows:
 		for name in bravebot-rpc bravebot-ui-files bravebot-acp; do \
 			test -f dist/$$name-windows-$$arch.exe || lacks="$$lacks $$name-windows-$$arch.exe"; \
 		done; \
+		test -f dist/session-wasm-windows-$$arch/bravebot_session_wasm_bg.wasm || lacks="$$lacks session-wasm-windows-$$arch"; \
 		if [ -n "$$lacks" ]; then missing="$$missing$$lacks"; builds="$$builds windows-$$arch"; fi; \
 	done; \
 	if [ -n "$$missing" ]; then \
 		echo "missing from dist/:$$missing" >&2; \
 		echo "run \`make$$builds strip\` first" >&2; exit 1; \
 	fi
+	$(call stage_session_wasm,windows)
 	$(UI_INSTALL)
-	cd ui && pnpm run typecheck && pnpm exec electron-vite build
+	cd ui && SESSION_WASM_OUT=dist/session-wasm pnpm run typecheck && BRAVEBOT_SESSION_WASM_DIR= SESSION_WASM_OUT=dist/session-wasm pnpm exec electron-vite build
 	@set -e; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
 	for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; electron=$${pair#*:}; \
@@ -1833,7 +1853,9 @@ endef
 # runs; the container exists only so the binary can be copied out. Every target's image also
 # holds the desktop application's two executables and its editor server `bravebot-acp`, which
 # land beside the CLI under the names `app-bundles`, `app-bundles-linux` and `app-bundles-windows`
-# read, and are stripped with it.
+# read, and are stripped with it. Every image also holds the WebAssembly session client, the module
+# the desktop's client loads: the same bytes in each, kept as dist/session-wasm-<target>/ and read
+# by the same `app-bundles` targets.
 # Windows adds the installer's setup program and launcher, which `app-tars-windows` reads. The
 # Windows executables get the `.exe` the CLI asset beside them has, since that is the name the
 # bundle carries.
@@ -1846,6 +1868,8 @@ define extract
 		docker cp tmp-$(BINARY)-$(2):/$$helper dist/$$helper-$(2) || exit 1; done)
 	$(if $(findstring windows,$(2)),for helper in bravebot-rpc bravebot-acp bravebot-ui-files bravebot-desktop-setup bravebot-desktop-launcher; do \
 		docker cp tmp-$(BINARY)-$(2):/$$helper dist/$$helper-$(2).exe || exit 1; done)
+	rm -rf dist/session-wasm-$(2)
+	docker cp tmp-$(BINARY)-$(2):/session-wasm dist/session-wasm-$(2)
 	docker rm tmp-$(BINARY)-$(2)
 endef
 

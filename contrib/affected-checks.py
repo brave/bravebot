@@ -70,6 +70,7 @@ READ_BY_THE_SEAM_GUARD = frozenset({
     "ui/package.json",
     "ui/pnpm-lock.yaml",
     "ui/scripts/build-bridge.sh",
+    "ui/scripts/build-session-wasm.sh",
     "ui/src/renderer/App.tsx",
 })
 
@@ -289,7 +290,7 @@ def classify_by_area(path, desktop, fuzz):
         # in the job for the desktop UI, and whose manifest lint table `make check` compares with
         # the root's. Its manifest and lockfile are what the dependency policy reads.
         if path in ("session-wasm-bindgen/Cargo.toml", "session-wasm-bindgen/Cargo.lock"):
-            return frozenset({"rust", "ui", "deps"})
+            return frozenset({"rust", "ui", "build", "deps"})
         return frozenset({"ui"})
     if path.startswith("uniffi-bindgen/"):
         # UniFFI's generator, a workspace of its own that `make check-mobile` checks, in the job
@@ -303,6 +304,9 @@ def classify_by_area(path, desktop, fuzz):
         if path in ("fuzz/Cargo.toml", "fuzz/Cargo.lock"):
             return frozenset({"fuzz", "deps"})
         return frozenset({"fuzz"})
+    if path == "ui/scripts/build-session-wasm.sh":
+        # Run by every cross-build image, so a change to it can fail there and nowhere else.
+        return frozenset({"rust", "ui", "build"})
     if path in READ_BY_RUST or path.startswith(READ_BY_RUST_UNDER):
         return frozenset({"rust"})
     if path in READ_BY_INSTALLER_TESTS:
@@ -559,8 +563,9 @@ CASES = (
     ("crates/tui/Cargo.toml", {"rust", "build", "deps", "sdk"}),
     ("uniffi-bindgen/src/main.rs", {"rust", "android"}),
     ("session-wasm-bindgen/src/main.rs", {"ui"}),
-    ("session-wasm-bindgen/Cargo.toml", {"rust", "ui", "deps"}),
-    ("session-wasm-bindgen/Cargo.lock", {"rust", "ui", "deps"}),
+    ("ui/scripts/build-session-wasm.sh", {"rust", "ui", "build"}),
+    ("session-wasm-bindgen/Cargo.toml", {"rust", "ui", "build", "deps"}),
+    ("session-wasm-bindgen/Cargo.lock", {"rust", "ui", "build", "deps"}),
     ("contrib/check-wasm-graph.py", {"ui"}),
     ("contrib/check-session-wasm.py", {"ui"}),
     ("packages/agent-client/test-fixtures/scenarios/interleaved-sessions.json", {"rust", "ui"}),

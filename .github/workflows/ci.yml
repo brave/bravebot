@@ -894,6 +894,15 @@ jobs:
           docker rm helpers
           make strip
 
+      # The WebAssembly session client the desktop's client loads, which every image builds. It is
+      # the same bytes in each, so its hash is in the log of each job to compare.
+      - name: Keep the session client's module
+        run: |
+          docker create --name module bravebot-${{ matrix.name }} /dev/null
+          docker cp module:/session-wasm "dist/session-wasm-${{ matrix.name }}"
+          docker rm module
+          sha256sum "dist/session-wasm-${{ matrix.name }}/bravebot_session_wasm_bg.wasm"
+
       - if: startsWith(matrix.name, 'windows-')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -904,6 +913,7 @@ jobs:
             dist/bravebot-ui-files-${{ matrix.name }}.exe
             dist/bravebot-desktop-setup-${{ matrix.name }}.exe
             dist/bravebot-desktop-launcher-${{ matrix.name }}.exe
+            dist/session-wasm-${{ matrix.name }}/
           if-no-files-found: error
           retention-days: 1
 
@@ -1178,6 +1188,8 @@ jobs:
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: stable-x86_64-pc-windows-gnu
+          # The desktop's build compiles the WebAssembly session client too.
+          targets: wasm32-unknown-unknown
 
       - name: Cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2

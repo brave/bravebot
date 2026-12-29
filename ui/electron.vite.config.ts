@@ -64,12 +64,40 @@ export function appIcon(): Plugin {
   }
 }
 
+/**
+ * Ship the WebAssembly session client beside the main process's code, inside the app's archive.
+ * The main process loads it by a path from `__dirname`, which names the same place in a build and in
+ * a packaged app, so nothing is read from outside the archive. The module is built by
+ * `ui/scripts/build-session-wasm.sh` (`pnpm run bridge`, `make session-wasm`) into
+ * `dist/session-wasm`, and by the release's container for each platform. `BRAVEBOT_SESSION_WASM_DIR`
+ * names another place, as a test does. A build with no module stops, rather than packaging an app
+ * that cannot start its client.
+ */
+export function sessionWasm(): Plugin {
+  const name = 'bravebot_session_wasm_bg.wasm'
+  const directory = resolve(process.env.BRAVEBOT_SESSION_WASM_DIR || resolve(__dirname, '..', process.env.SESSION_WASM_OUT ?? 'dist/session-wasm'))
+
+  return {
+    name: 'session-wasm',
+    buildStart() {
+      if (!existsSync(resolve(directory, name))) {
+        this.error(`the WebAssembly session client is not in ${directory}: run \`pnpm run bridge\` or \`make session-wasm\``)
+      }
+    },
+    writeBundle(options) {
+      if (!options.dir) return
+      copyFileSync(resolve(directory, name), resolve(options.dir, name))
+    },
+  }
+}
+
 export default defineConfig({
   // The entry decides whether this is the ordinary app or the desktop as a client of the host, and
   // loads the ordinary app only for the first, so a host client runs none of its start-up work.
   // The chunks sit beside the entry, not in a folder of their own: the main process finds the
   // preloads and pages by `__dirname` and a path up from it.
   main: {
+    plugins: [sessionWasm()],
     build: {
       rollupOptions: {
         input: { index: resolve(__dirname, 'src/main/entry.ts') },

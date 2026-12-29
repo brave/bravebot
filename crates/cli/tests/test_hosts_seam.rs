@@ -945,6 +945,7 @@ fn no_build_or_release_command_passes_a_seam_or_all_features_but_the_lint_runs_b
         ".githooks/pre-commit",
         ".githooks/pre-push-checks",
         "ui/scripts/build-bridge.sh",
+        "ui/scripts/build-session-wasm.sh",
         "ui/package.json",
         "ui/README.md",
         "npm/scripts/stage-platform-package.js",

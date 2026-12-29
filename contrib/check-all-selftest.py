@@ -187,9 +187,14 @@ class CheckTargets(unittest.TestCase):
     def test_ui_stops_at_each_failed_build_stage_and_reports_walkthrough_failures(self):
         """An app that cannot build or complete its walkthrough must fail the UI gate, and so must
         the extension's tests, which the UI gate runs first."""
+        root = self.root.resolve()
+        wasm = ["rustup target add wasm32-unknown-unknown",
+                "cargo build --release --locked -p bravebot-session-wasm --target wasm32-unknown-unknown",
+                "cargo run --quiet --manifest-path session-wasm-bindgen/Cargo.toml --locked -- "
+                f"{root}/target/wasm32-unknown-unknown/release/bravebot_session_wasm.wasm {root}/dist/session-wasm"]
         commands = ["node --test --test-timeout=120000 extension/tests/fixture.test.mjs "
                     "extension-trusted/tests/fixture.test.mjs",
-                    "pnpm --dir ui install --frozen-lockfile", "pnpm --dir ui run typecheck",
+                    "pnpm --dir ui install --frozen-lockfile", *wasm, "pnpm --dir ui run typecheck",
                     "pnpm --dir ui run build", "node --test scripts/fixture.test.mjs",
                     "node scripts/drive-manual-walkthrough.mjs", "node scripts/drive-reports.mjs"]
         for failing in ("", *commands):
