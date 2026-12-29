@@ -371,9 +371,10 @@ pub fn requested_reach(
 /// reads ([`readable_state_locations`](crate::base::readable_state_locations)), which is judged like
 /// any other directory; a write there is refused. It must also be a directory that exists, since a
 /// grant of a path nothing is at reads as a grant of whatever is created there later. A grant that
-/// keeps the directory's device and inode ([`Grant::directory`] in `bravebot-agent`) compares them
-/// with the directory this returns, and on Linux the row is opened without following a link in its
-/// last component, so a name relinked after this returns is not followed either.
+/// keeps the directory's creation time and inode ([`Grant::directory`] in `bravebot-agent`)
+/// compares them with the directory this returns, and on Linux the row is opened without
+/// following a link in its last component, so a name relinked after this returns is not followed
+/// either.
 pub fn judged_directory(
     named: &Path,
     home: &Path,
