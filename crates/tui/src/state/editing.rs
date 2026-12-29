@@ -187,7 +187,7 @@ impl Session {
     ///
     /// The steps to undo go too, being copies of a line that is no longer the one in the box. Kept,
     /// `u` after a send would put back the prompt that had just gone.
-    pub(super) fn set_input(&mut self, line: impl Into<String>) {
+    pub(crate) fn set_input(&mut self, line: impl Into<String>) {
         self.handoff = false;
         self.enhanced = None;
         // A line that arrived whole is not the one the link wrote, so its banner goes with it.

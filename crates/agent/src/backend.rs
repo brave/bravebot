@@ -10,7 +10,7 @@
 //! environment and the user's own settings file before any turn starts, and nothing a model says can
 //! reach it.
 
-use crate::outcome::{BackendKind, Category, Diagnosis, RetrySetting};
+use crate::outcome::{BackendKind, Category, Diagnosis, RefusalKind, RetrySetting};
 use bravebot_aichat::anthropic::AnthropicClient;
 use bravebot_aichat::anthropic::protocol::Failure;
 use bravebot_aichat::call::Conceded;
@@ -83,6 +83,11 @@ pub enum BackendError {
     /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)). Added by the caller of the client
     /// from whether the client attached the key, and never from a reply.
     PremiumKey(Box<BackendError>),
+    /// A refusal of the request body that follows an earlier turn's refusal of it, on another
+    /// model, which lets a front end say the stored conversation may be what is refused
+    /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)). Added by `resume` from the
+    /// conversation's own record of the earlier refusal, never from a reply.
+    AfterARefusal(Box<BackendError>),
     /// The failure and the number of requests handed to egress, including probes.
     /// Zero means preparation failed before egress; a policy refusal still counts as an attempt.
     Attempted {
@@ -135,7 +140,7 @@ impl fmt::Display for BackendError {
             )),
             Self::GoogleCloud(e) => write!(f, "{e}"),
             Self::GoogleAccount(failure) => f.write_str(&crate::google::said_of_failure(*failure)),
-            Self::PremiumKey(cause) => write!(f, "{cause}"),
+            Self::PremiumKey(cause) | Self::AfterARefusal(cause) => write!(f, "{cause}"),
             // Counts belong to structured diagnostics; preserve the underlying error's display.
             Self::Attempted { cause, .. } => write!(f, "{cause}"),
         }
@@ -164,7 +169,9 @@ impl BackendError {
     pub fn is_cancelled(&self) -> bool {
         match self {
             Self::Aichat(ChatError::Cancelled) | Self::Bedrock(BedrockError::Cancelled) => true,
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.is_cancelled(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.is_cancelled(),
             _ => false,
         }
     }
@@ -421,6 +428,7 @@ impl BackendError {
                 };
             }
             Self::PremiumKey(cause) => return cause.diagnosis().with_premium_key(),
+            Self::AfterARefusal(cause) => return cause.diagnosis().with_repeated_refusal(),
             Self::NoGatewayToken { .. } | Self::NoGatewayKeyFile { .. } => {
                 return Diagnosis::of(Category::Unconfigured).after(0);
             }
@@ -500,7 +508,7 @@ impl BackendError {
                         .not_sent_again();
                 }
                 BedrockError::Reported { kind } => match kind.as_str() {
-                    "validationException" => Category::Refused,
+                    BEDROCK_INVALID_REQUEST => Category::Refused,
                     "throttlingException" => Category::RateLimited,
                     "internalServerException" | "serviceUnavailableException" => {
                         Category::Unavailable
@@ -526,6 +534,22 @@ impl BackendError {
             },
         };
         match self {
+            // The refusal the service reported in the body of a reply it had already answered, kept
+            // as the closed kind the client compared its code with, since no status came with it
+            // to say which refusal it was (BACKEND-37).
+            Self::Aichat(ChatError::Reported { failure }) if category == Category::Refused => {
+                match refusal_kind(*failure) {
+                    Some(kind) => Diagnosis::of(category).with_refusal(kind),
+                    None => Diagnosis::of(category),
+                }
+            }
+            // The one refusal AWS reports in the event stream of an accepted reply is an invalid
+            // request, so it is kept as that kind for the same reason (BACKEND-37).
+            Self::Bedrock(BedrockError::Reported { kind })
+                if category == Category::Refused && kind == BEDROCK_INVALID_REQUEST =>
+            {
+                Diagnosis::of(category).with_refusal(RefusalKind::InvalidRequest)
+            }
             // Beside the category, which is the class of the failure, for a front end that words
             // it as the account's own sentence (CHATGPT-8). The value was chosen by the step that
             // failed, or by the client that sent the request comparing a code with the closed
@@ -563,7 +587,9 @@ impl BackendError {
             | Self::Bedrock(BedrockError::Egress(bravebot_net::EgressError::Transport {
                 ..
             })) => true,
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.is_unreachable(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.is_unreachable(),
             _ => false,
         }
     }
@@ -576,7 +602,9 @@ impl BackendError {
         match self {
             Self::Bedrock(BedrockError::TooLong(cut_off))
             | Self::Aichat(ChatError::TooLong(cut_off)) => Some(cut_off),
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.cut_off(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.cut_off(),
             _ => None,
         }
     }
@@ -602,7 +630,28 @@ impl BackendError {
             Self::Aichat(ChatError::Reported {
                 failure: Failure::ContextFull,
             }) => true,
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.refused_the_body(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.refused_the_body(),
+            _ => false,
+        }
+    }
+
+    /// Whether the service refused the request in the body of a reply it had already answered with
+    /// a success status, so that no status says which refusal it was (TURN-19).
+    ///
+    /// Decided from the closed failure the client compared the service's code with, never from what
+    /// the reply wrote. The one that filled the model's window is not here: it is a refusal of the
+    /// body and has its own answer, a shorter conversation (COMPACT-14).
+    pub fn refused_in_the_reply(&self) -> bool {
+        match self {
+            Self::Aichat(ChatError::Reported { failure }) => {
+                refusal_kind(*failure).is_some() && *failure != Failure::ContextFull
+            }
+            Self::Bedrock(BedrockError::Reported { kind }) => kind == BEDROCK_INVALID_REQUEST,
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.refused_in_the_reply(),
             _ => false,
         }
     }
@@ -621,7 +670,9 @@ impl BackendError {
             | Self::Bedrock(BedrockError::Egress(EgressError::Status { status, .. })) => {
                 *status == 413
             }
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.refused_as_too_large(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.refused_as_too_large(),
             _ => false,
         }
     }
@@ -635,9 +686,36 @@ impl BackendError {
         match self {
             Self::Aichat(ChatError::NoContent)
             | Self::Bedrock(BedrockError::NoContent | BedrockError::ThoughtOnly) => true,
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.is_empty_reply(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.is_empty_reply(),
             _ => false,
         }
+    }
+}
+
+/// The name AWS gives an invalid request it reports in the event stream of a reply it had already
+/// accepted, the only refusal Bedrock reports that way.
+const BEDROCK_INVALID_REQUEST: &str = "validationException";
+
+/// The refusal a failure the service reported in a reply stands for, where it is one.
+///
+/// One match over the closed set of failures, so a failure added to the set has to be placed here.
+fn refusal_kind(failure: Failure) -> Option<RefusalKind> {
+    match failure {
+        Failure::InvalidRequest => Some(RefusalKind::InvalidRequest),
+        Failure::RequestTooLarge => Some(RefusalKind::RequestTooLarge),
+        Failure::NotFound => Some(RefusalKind::NotFound),
+        Failure::Refusal => Some(RefusalKind::Declined),
+        Failure::ContextFull => Some(RefusalKind::ContextFull),
+        Failure::Authentication
+        | Failure::Permission
+        | Failure::Billing
+        | Failure::RateLimit
+        | Failure::Api
+        | Failure::Overloaded
+        | Failure::Timeout
+        | Failure::Unknown => None,
     }
 }
 
@@ -2570,6 +2648,7 @@ mod tests {
     #[test]
     fn a_failure_keeps_the_counts_of_the_requests_that_completed_through_every_mark() {
         let request = |read| Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,
@@ -5634,6 +5713,86 @@ mod tests {
         ] {
             assert!(!reported(failure).refused_the_body(), "{failure}");
         }
+    }
+
+    /// TURN-19, BACKEND-37: a refusal the service reported in the body of a reply says which of five
+    /// it was, and the four that a second request is not known to be refused again are sent again,
+    /// while the window filling is answered by a shorter conversation and a failure that is not a
+    /// refusal is neither.
+    ///
+    /// Rejects a diagnosis that drops the kind (so the line cannot say which refusal it was), a kind
+    /// given to a failure that is not a refusal, a retry that also takes the window filling (which
+    /// would resend a conversation that cannot fit), and a retry that takes a refusal that came as a
+    /// status, which COMPACT-14 and the client's own rules decide.
+    #[test]
+    fn a_refusal_reported_in_the_reply_is_told_by_its_kind_and_the_window_filling_is_not_asked_again()
+     {
+        use crate::outcome::RefusalKind;
+        let reported = |failure| BackendError::from(ChatError::Reported { failure });
+        for (failure, kind, asked_again) in [
+            (Failure::InvalidRequest, RefusalKind::InvalidRequest, true),
+            (Failure::RequestTooLarge, RefusalKind::RequestTooLarge, true),
+            (Failure::NotFound, RefusalKind::NotFound, true),
+            (Failure::Refusal, RefusalKind::Declined, true),
+            (Failure::ContextFull, RefusalKind::ContextFull, false),
+        ] {
+            let error = reported(failure);
+            assert_eq!(error.diagnosis().in_reply, Some(kind), "{failure}");
+            assert_eq!(error.refused_in_the_reply(), asked_again, "{failure}");
+            // Kept through the wrapper the call driver puts round it, as the category is.
+            let counted = reported(failure).counted(1, None, None);
+            assert_eq!(counted.diagnosis().in_reply, Some(kind), "{failure}");
+            assert_eq!(counted.refused_in_the_reply(), asked_again, "{failure}");
+        }
+        for failure in [
+            Failure::Authentication,
+            Failure::RateLimit,
+            Failure::Overloaded,
+            Failure::Unknown,
+        ] {
+            let error = reported(failure);
+            assert_eq!(error.diagnosis().in_reply, None, "{failure}");
+            assert!(!error.refused_in_the_reply(), "{failure}");
+        }
+        // An invalid request AWS reported in the event stream of an accepted reply is told by its
+        // kind and asked again, through the wrapper the call driver puts round it as well. The
+        // other names AWS reports are not refusals of that kind.
+        let aws = |kind: &str| {
+            BackendError::from(BedrockError::Reported {
+                kind: kind.to_string(),
+            })
+        };
+        let invalid = aws("validationException");
+        assert_eq!(invalid.diagnosis().category, Category::Refused);
+        assert_eq!(
+            invalid.diagnosis().in_reply,
+            Some(RefusalKind::InvalidRequest)
+        );
+        assert!(invalid.refused_in_the_reply());
+        let counted = aws("validationException").counted(1, None, None);
+        assert_eq!(
+            counted.diagnosis().in_reply,
+            Some(RefusalKind::InvalidRequest)
+        );
+        assert!(counted.refused_in_the_reply());
+        for other in [
+            "throttlingException",
+            "internalServerException",
+            "somethingNewException",
+        ] {
+            assert_eq!(aws(other).diagnosis().in_reply, None, "{other}");
+            assert!(!aws(other).refused_in_the_reply(), "{other}");
+        }
+        // A refusal that arrived as a status has its status and no kind, and is not asked again here.
+        let status = BackendError::from(ChatError::Egress(bravebot_net::EgressError::Status {
+            url: "https://api.example.invalid/v1/messages".to_string(),
+            status: 400,
+            retry_after: None,
+            body: None,
+        }));
+        assert_eq!(status.diagnosis().in_reply, None);
+        assert_eq!(status.diagnosis().status, Some(400));
+        assert!(!status.refused_in_the_reply());
     }
 
     /// One request answered with `reply` as `content_type`, with what it carried handed back.

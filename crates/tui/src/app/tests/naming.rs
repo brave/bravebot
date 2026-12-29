@@ -809,6 +809,106 @@ fn a_name_with_no_task_runs_nothing_and_says_a_task_is_needed() {
     );
 }
 
+/// ADDRESS-14. A definition kept for a planner is no name a person can address, so the bare word
+/// does not list it and a line naming it is refused with a list that leaves it out.
+///
+/// Rejects: `/agent` listing every definition that resolves.
+#[test]
+fn a_definition_kept_for_a_planner_is_not_listed_or_addressed_by_agent() {
+    let mut definitions = a_resolved_set(None);
+    definitions.insert(
+        bravebot_core::delegate::Definition::from_file(
+            "planner-helper",
+            "Helps a planner.",
+            bravebot_core::delegate::Kind::Reader,
+            None,
+            "HELP",
+            "~/.bravebot/agents",
+        )
+        .startable_by(false, true),
+    );
+    let mut session = Session::new("none");
+    let mut say = |argument: &str| {
+        address(
+            &mut session,
+            &a_config_needing_no_sign_in(),
+            &definitions,
+            argument,
+            Vec::new(),
+            Vec::new(),
+            crate::state::NamesFrom::nothing(),
+        )
+    };
+
+    assert_eq!(say(""), Action::Redraw);
+    assert_eq!(say("planner-helper review the diff"), Action::Redraw);
+
+    let said = said_in_the_transcript(&session);
+    assert_eq!(
+        said.first().map(String::as_str),
+        Some(
+            "this session resolved reader, checker, worker, rule-reviewer; address one with \
+             /agent <name> <task>"
+        ),
+        "the bare word listed a definition kept for a planner: {said:?}"
+    );
+    assert_eq!(
+        said.last().map(String::as_str),
+        Some(
+            "there is no definition called planner-helper; this session resolved reader, \
+             checker, worker, rule-reviewer"
+        ),
+        "a line naming a definition kept for a planner was not refused as unknown: {said:?}"
+    );
+    assert!(
+        session.take_addressing().is_none(),
+        "a definition kept for a planner started a turn"
+    );
+}
+
+/// ADDRESS-14. The `@` list holds the definitions a person may address and leaves out one kept for
+/// a planner, resolved from the person's own directory as a turn resolves it.
+///
+/// Rejects: an `@` list built from every definition that resolves.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn the_at_list_leaves_out_a_definition_kept_for_a_planner() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let agents = the_profiles_state_directory().join("agents");
+    std::fs::create_dir_all(&agents).expect("the profile's definitions");
+    for (name, fields) in [
+        ("for-anyone", "kind: reader\n"),
+        ("for-a-person", "kind: reader\nmode: primary\n"),
+        ("for-a-planner", "kind: reader\nmode: subagent\n"),
+    ] {
+        std::fs::write(
+            agents.join(format!("{name}.md")),
+            format!("---\nname: {name}\ndescription: Checks a diff.\n{fields}---\n\nBODY\n"),
+        )
+        .expect("write the definition");
+    }
+    let workspace = workspace_for_test();
+
+    let rows = definitions_offered(
+        &workspace,
+        TrustStore::new(workspace.root()),
+        Default::default(),
+    );
+
+    let mut names: Vec<&str> = rows.iter().map(|row| row.path.as_str()).collect();
+    names.sort_unstable();
+    assert!(
+        names.contains(&"for-anyone") && names.contains(&"for-a-person"),
+        "a definition a person may address was left out of the list: {names:?}"
+    );
+    assert!(
+        !names.contains(&"for-a-planner"),
+        "a definition kept for a planner was offered: {names:?}"
+    );
+}
+
 /// ADDRESS-5. Said before anything starts, because a turn refused once it has started is drawn
 /// as a failure whose reason nobody is shown. A name differing only in case is another name.
 #[test]

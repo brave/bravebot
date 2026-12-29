@@ -162,6 +162,13 @@ pub enum Composed {
     /// for the failure note, so a transcript draws no row for it, no fork is cut in front of it and
     /// no cut between exchanges falls in front of it.
     Notice,
+    /// The driver's message naming the model the planner runs on, or saying that it changed
+    /// (INSTR-9).
+    ///
+    /// Drawn as [`Composed::Notice`] is. Unlike one, it is no part of a round or an exchange:
+    /// compaction and the retrieval cut neither cut in front of it nor count its bytes, so saying
+    /// it changes nothing about whether or where they cut, and the record does not number it.
+    ServingModel,
     /// The notice that tells the planner plan mode is on, or that it ended (MODE-8).
     ///
     /// `plan` is whether the notice says plan mode is on. It is set by the driver from the mode it
@@ -255,6 +262,7 @@ impl Composed {
                 | Self::SkillNamed { .. }
                 | Self::SkillKept { .. }
                 | Self::Notice
+                | Self::ServingModel
                 | Self::ModeNotice { .. }
                 | Self::MessageSent { .. }
                 | Self::Retrieved { .. }
@@ -367,9 +375,15 @@ impl Stored {
             (Some(Composed::Attached { path }), _) => Provenance::TrustedFile(path.clone()),
             (Some(Composed::Summary), _) => Provenance::Summary,
             (Some(Composed::Vetted { reference, .. }), _) => Provenance::Vetted(reference.clone()),
-            (Some(Composed::Watch { .. } | Composed::Resumed | Composed::Consolidation), _) => {
-                Provenance::Driver
-            }
+            (
+                Some(
+                    Composed::Watch { .. }
+                    | Composed::Resumed
+                    | Composed::Consolidation
+                    | Composed::ServingModel,
+                ),
+                _,
+            ) => Provenance::Driver,
             (Some(Composed::Retrieved { .. }), _) => Provenance::Trusted(RETRIEVED_PROVENANCE),
             (_, Role::Assistant) => Provenance::Planner,
             _ => Provenance::Unrecorded,
@@ -380,11 +394,17 @@ impl Stored {
     /// it name messages by.
     ///
     /// A summary, a skill sent again after one and a resume's note stand for or about other
-    /// messages, and a resume's note is never written down, so none of them is numbered.
+    /// messages, and a resume's note is never written down, so none of them is numbered. Nor is
+    /// the statement of the model, which is nothing anyone said.
     pub fn holds_an_ordinal(&self) -> bool {
         !matches!(
             self.composed,
-            Some(Composed::Summary | Composed::SkillKept { .. } | Composed::Resumed)
+            Some(
+                Composed::Summary
+                    | Composed::SkillKept { .. }
+                    | Composed::Resumed
+                    | Composed::ServingModel
+            )
         )
     }
 }
@@ -513,6 +533,11 @@ pub struct Conversation {
     /// Carried word for word and put back after the summary (COMPACT-16). Model output the
     /// planner already held, so it comes back at the label of the context it came from.
     carried_task_list: Option<String>,
+    /// The models that refused a turn's request body before the turn got any answer, until a turn
+    /// gets one. Kept in memory only and never recorded in a [`Snapshot`], so a resumed session
+    /// starts with none. The driver's own state: names the person configured or chose, never
+    /// anything a reply held. See [`Conversation::refusal_met`].
+    refused_on: Vec<String>,
     /// Where a delegate's task sits in `messages`, until a compaction takes the message out of the
     /// request.
     ///
@@ -550,6 +575,17 @@ pub struct Conversation {
     /// count covers, so it is sent. Moved where a compaction replaces the messages holding the
     /// media it counted. Not part of a [`Snapshot`], for the reason `masked_before` is not.
     media_dropped: usize,
+    /// Where each picture or PDF a `read_file` of a name the planner typed put in front of it sits in
+    /// `messages`, with the workspace key of that name (COMPACT-20).
+    ///
+    /// The key is made from the typed name alone (READ-8) and compared for equality, so nothing a
+    /// file holds decides which of two reads of one file the request still carries. The messages
+    /// keep every file (COMPACT-6): the request carries [`MEDIA_STUB`] in the place of one whose
+    /// key a later entry repeats. A picture from `vet_content` has no typed name and is not here.
+    /// Positions move where a compaction or an insertion moves the messages. Not part of a
+    /// [`Snapshot`], for the reason `masked_before` is not: a resumed session sends the files
+    /// again until the planner reads one again.
+    read_pictures: Vec<(usize, String)>,
     /// Whether the planner has already been given the count and names of the skills the default
     /// listing leaves out (SKILL-18).
     ///
@@ -571,6 +607,15 @@ pub struct Conversation {
     /// one: the directory is made again for every process, so a resumed session has a new path
     /// and must say it again after the old one in its record.
     scratch_said: bool,
+    /// The model the planner was last told it runs on, as the request name and the name the
+    /// person's configuration gives it, so a later request to another model is announced (INSTR-9).
+    ///
+    /// Not part of a [`Snapshot`]: a resumed session states its model again before its first
+    /// request, and what it cannot say is a change made while no process held the session.
+    model_told: Option<(String, String)>,
+    /// What `model_told` held before the newest statement, for a prompt taken back along with that
+    /// statement ([`Conversation::forget_since`]).
+    model_told_before: Option<(String, String)>,
     /// Where the message naming the session's directory sits in `messages`, until a compaction
     /// takes it out of the request.
     ///
@@ -705,6 +750,7 @@ impl Conversation {
             waiting_tasks: None,
             open_tasks_asked: false,
             carried_task_list: None,
+            refused_on: Vec::new(),
             task_at: None,
             carried_task: None,
             brief_at: None,
@@ -712,9 +758,12 @@ impl Conversation {
             opening_end: None,
             masked_before: 0,
             media_dropped: 0,
+            read_pictures: Vec::new(),
             skills_overview_said: false,
             long_descriptions_said: false,
             scratch_said: false,
+            model_told: None,
+            model_told_before: None,
             scratch_at: None,
             carried_scratch: None,
             retrieval_cut: 0,
@@ -763,6 +812,7 @@ impl Conversation {
                     members: members.clone(),
                 })
                 .collect();
+            first.fields = self.board.message_fields().map(str::to_string);
         }
         rows
     }
@@ -808,6 +858,7 @@ impl Conversation {
             mail.open_work(bravebot_core::work::WorkList::default());
         }
         mail.declare_groups(board.groups().to_vec());
+        mail.declare_fields(board.message_fields());
         mail.declare_shared_goal(board.shared_goal());
         let (per_target, held_unread) = self.mail.bounds();
         mail.bound(per_target, held_unread);
@@ -832,6 +883,39 @@ impl Conversation {
     /// so a caller that reads it before and after a turn learns whether the turn added anything.
     pub fn given(&self) -> usize {
         self.archive.len() + self.messages.len()
+    }
+
+    /// How many messages the assistant wrote in the conversation, the ones a compaction took out
+    /// of the request included.
+    ///
+    /// A caller that reads it before and after a turn learns whether any request of the turn was
+    /// answered. Counted from the roles of the messages the driver recorded, never from a reply.
+    pub fn answers_given(&self) -> usize {
+        self.archive
+            .iter()
+            .chain(&self.messages)
+            .filter(|stored| stored.message.role == Role::Assistant)
+            .count()
+    }
+
+    /// Record that a turn that got no answer was refused as written on `model`, and say whether
+    /// another model refused the conversation in an earlier turn that got none (BACKEND-37).
+    ///
+    /// Two models refusing the same stored conversation point at the conversation. Compared
+    /// from the model names the person configured or chose, which are the driver's own state:
+    /// nothing a reply held is read.
+    pub fn refusal_met(&mut self, model: &str) -> bool {
+        let repeated = self.refused_on.iter().any(|earlier| earlier != model);
+        if !self.refused_on.iter().any(|earlier| earlier == model) {
+            self.refused_on.push(model.to_string());
+        }
+        repeated
+    }
+
+    /// Forget the refusals met, because a turn got an answer, so what was stored is accepted by
+    /// the model that took it.
+    pub fn refusals_forgotten(&mut self) {
+        self.refused_on.clear();
     }
 
     /// The whole exchange with the system prompt in front, as one request's messages.
@@ -916,6 +1000,7 @@ impl Conversation {
             0 => 0,
             _ => exchange.iter().take(from).map(media_in).sum(),
         };
+        let superseded = self.superseded_pictures();
         for (index, stored) in exchange.iter().enumerate().skip(from) {
             let message = &stored.message;
             let stub = if self.excerpts_stubbed(index) {
@@ -929,6 +1014,11 @@ impl Conversation {
                     let mut stubbed = Message::clone(message);
                     stubbed.content = Content::Text(stub);
                     messages.push((Arc::new(stubbed), Provenance::Driver));
+                }
+                None if held > 0 && superseded.contains(&index) => {
+                    let mut stubbed = Message::clone(message);
+                    stubbed.content = with_all_media_left_out(&message.content);
+                    messages.push((Arc::new(stubbed), stored.provenance()));
                 }
                 None if held > 0 && media_before < self.media_dropped => {
                     let mut stubbed = Message::clone(message);
@@ -1084,6 +1174,33 @@ impl Conversation {
         if let Some(last) = self.messages.len().checked_sub(1) {
             self.reads.record(last, window);
         }
+    }
+
+    /// Record that the message just pushed put a picture or PDF in front of the planner that a
+    /// `read_file` of the name with workspace key `key` read (COMPACT-20).
+    ///
+    /// The key is the planner's own typed name, made without opening the file. A later message
+    /// recorded under the same key replaces this one's media with [`MEDIA_STUB`] in the request.
+    pub fn picture_read(&mut self, key: String) {
+        if let Some(last) = self.messages.len().checked_sub(1) {
+            self.read_pictures.push((last, key));
+        }
+    }
+
+    /// The positions of the messages whose pictures and PDFs a later `read_file` of the same name
+    /// supersedes, so the request carries [`MEDIA_STUB`] for them (COMPACT-20).
+    ///
+    /// Decided from the typed name's key and the order of the reads alone. Nothing a file holds is
+    /// looked at, and a file's type does not enter: a picture and a PDF of one name are one file.
+    fn superseded_pictures(&self) -> std::collections::HashSet<usize> {
+        let mut newer = std::collections::HashSet::new();
+        let mut superseded = std::collections::HashSet::new();
+        for (position, key) in self.read_pictures.iter().rev() {
+            if !newer.insert(key.as_str()) {
+                superseded.insert(*position);
+            }
+        }
+        superseded
     }
 
     /// Record that the message just pushed is the planner's task list, accepted.
@@ -1250,7 +1367,25 @@ impl Conversation {
             .media_dropped
             .saturating_sub(before_the_mark)
             .min(removed);
+        // A statement of the model that goes with the opening was never read, so what the planner
+        // was last told is what it was told before. One made after the opening stays, and what it
+        // said stands.
+        let states = |stored: &Stored| stored.composed == Some(Composed::ServingModel);
+        if self.messages[mark.0..end].iter().any(states) && !self.messages[end..].iter().any(states)
+        {
+            self.model_told = self.model_told_before.clone();
+        }
         self.messages.drain(mark.0..end);
+        // The same for the pictures a read recorded: those in the opening are gone, and a later
+        // one moves back with the messages after it.
+        let removed_messages = end - mark.0;
+        self.read_pictures
+            .retain(|(position, _)| *position < mark.0 || *position >= end);
+        for (position, _) in &mut self.read_pictures {
+            if *position >= end {
+                *position -= removed_messages;
+            }
+        }
         // The note is said after the opening, so what the drain removed was in front of it.
         if let Some(at) = &mut self.scratch_at
             && *at >= end
@@ -1314,6 +1449,36 @@ impl Conversation {
         self.scratch_said = true;
         self.scratch_at = self.messages.len().checked_sub(1);
         self.carried_scratch = None;
+    }
+
+    /// The request name and the display name of the model the planner was last told it runs on,
+    /// where it has been told one in this process.
+    pub fn model_told(&self) -> Option<(&str, &str)> {
+        self.model_told
+            .as_ref()
+            .map(|(request, shown)| (request.as_str(), shown.as_str()))
+    }
+
+    /// Put the driver's statement of the model in the conversation and record the model it names,
+    /// so a later request to another model is announced and a repeat of this one is not.
+    pub fn tell_model(&mut self, said: String, request: &str, shown: &str) {
+        self.push_composed_from(
+            Message::user(said),
+            Composed::ServingModel,
+            Provenance::Driver,
+        );
+        self.model_told_before = self
+            .model_told
+            .replace((request.to_string(), shown.to_string()));
+    }
+
+    /// Whether a statement of the model is among the messages a request still sends. False once a
+    /// compaction, a retrieval cut or a prompt taken back has removed every one.
+    pub fn states_the_model(&self) -> bool {
+        self.messages
+            .iter()
+            .skip(self.retrieval_cut)
+            .any(|stored| stored.composed == Some(Composed::ServingModel))
     }
 
     /// See `long_descriptions_said`.
@@ -1582,25 +1747,28 @@ impl Conversation {
     /// which changes nothing, so a conversation with no media goes on to COMPACT-14. The
     /// messages keep their media (COMPACT-6): the request carries [`MEDIA_STUB`] in the place of
     /// each part left out, which the next request assembled from this conversation does as well.
+    ///
+    /// A picture or PDF the request already leaves out because a later `read_file` of the same
+    /// name superseded it is not counted as sent, so the refusal step halves what remains.
     pub fn leave_out_older_media(&mut self) -> Option<usize> {
-        let before_the_request: usize = self.messages
-            [..self.retrieval_cut.min(self.messages.len())]
-            .iter()
-            .map(media_in)
-            .sum();
-        let in_the_request: usize = self.messages[self.retrieval_cut.min(self.messages.len())..]
-            .iter()
-            .map(media_in)
-            .sum();
-        // What the request holds of what is left out already, which is none of what sits in front
-        // of its start.
-        let sent =
-            in_the_request.saturating_sub(self.media_dropped.saturating_sub(before_the_request));
+        let superseded = self.superseded_pictures();
+        let cut = self.retrieval_cut.min(self.messages.len());
+        // The place of each part the request carries whole, oldest first.
+        let mut sent_at = Vec::new();
+        let mut place = 0;
+        for (index, stored) in self.messages.iter().enumerate() {
+            let held = media_in(stored);
+            if index >= cut && !superseded.contains(&index) {
+                sent_at.extend((place..place + held).filter(|at| *at >= self.media_dropped));
+            }
+            place += held;
+        }
+        let sent = sent_at.len();
         if sent < 2 {
             return None;
         }
         let kept = sent.div_ceil(2);
-        self.media_dropped = (before_the_request + in_the_request).saturating_sub(kept);
+        self.media_dropped = sent_at[sent - kept];
         Some(sent - kept)
     }
 
@@ -1616,6 +1784,10 @@ impl Conversation {
 
     /// What the request holds for the message at `index`, in bytes.
     fn sent_bytes(&self, index: usize) -> usize {
+        // Counted as nothing, so stating the model changes no decision about where to cut.
+        if self.messages[index].composed == Some(Composed::ServingModel) {
+            return 0;
+        }
         if self.excerpts_stubbed(index) {
             return RETRIEVED_STUB.len();
         }
@@ -1846,6 +2018,9 @@ impl Conversation {
             self.masked_before += 1;
         }
         for (position, _) in &mut self.reads.shown {
+            after(position);
+        }
+        for (position, _) in &mut self.read_pictures {
             after(position);
         }
         self.messages.insert(
@@ -2157,7 +2332,38 @@ impl Conversation {
         let replaced: Vec<Stored> = self.messages.drain(..boundary).collect();
         self.archive.extend(replaced);
         self.reads.compacted(boundary, 1 + carried.len());
+        // The summary stands for the messages before the boundary, so a picture read in them is
+        // no longer in the request to be superseded.
+        self.read_pictures
+            .retain(|(position, _)| *position >= boundary);
+        for (position, _) in &mut self.read_pictures {
+            *position = *position - boundary + 1 + carried.len();
+        }
 
+        let note = self.compaction_note(summary);
+        self.messages.insert(
+            0,
+            Stored {
+                message: Arc::new(Message::user(note)),
+                composed: Some(Composed::Summary),
+                address: None,
+                source: None,
+            },
+        );
+        for (offset, stored) in carried.into_iter().enumerate() {
+            self.messages.insert(1 + offset, stored);
+        }
+
+        // The figure described a conversation that no longer exists, and nothing has measured
+        // this one. Left alone it would say the context is still full: the gauge would show a
+        // percentage for an exchange that has been shortened underneath it, and the next turn
+        // would open by trying to compact again on the strength of it.
+        self.measured = 0;
+    }
+
+    /// The text of the message that stands in for what `compacted` replaced: the summary, the
+    /// references still live, and what is carried word for word.
+    fn compaction_note(&self, summary: &str) -> String {
         let mut note = format!("{COMPACTED_PREFIX}\n\n{}", summary.trim());
         if let Some(live) = self.live_references() {
             note.push_str("\n\n");
@@ -2179,24 +2385,7 @@ impl Conversation {
             note.push_str("\n\n");
             note.push_str(scratch);
         }
-        self.messages.insert(
-            0,
-            Stored {
-                message: Arc::new(Message::user(note)),
-                composed: Some(Composed::Summary),
-                address: None,
-                source: None,
-            },
-        );
-        for (offset, stored) in carried.into_iter().enumerate() {
-            self.messages.insert(1 + offset, stored);
-        }
-
-        // The figure described a conversation that no longer exists, and nothing has measured
-        // this one. Left alone it would say the context is still full: the gauge would show a
-        // percentage for an exchange that has been shortened underneath it, and the next turn
-        // would open by trying to compact again on the strength of it.
-        self.measured = 0;
+        note
     }
 
     /// What to tell the planner about the references it may still use.
@@ -2465,6 +2654,11 @@ pub struct StoredTask {
     /// checked against the tasks as a written call is, and one that fails restores no group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<StoredGroup>,
+    /// The canonical text of the typed fields the board declared (TEAMBOARD-12), on the first row
+    /// with `board_target`. Left out where it declared none, which is where a record written
+    /// without it reads. A text the shape grammar cannot read restores no field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<String>,
     pub id: String,
     pub title: String,
     pub instruction: String,
@@ -2548,6 +2742,7 @@ impl StoredTask {
             open_work: None,
             shared_goal: false,
             groups: Vec::new(),
+            fields: None,
             id: row.id,
             title: row.title,
             instruction: row.instruction,
@@ -2688,6 +2883,11 @@ fn restored_board(
     let stored_work = rows.first_mut().and_then(|row| row.open_work.take());
     let stored_shared_goal = rows.first().is_some_and(|row| row.shared_goal);
     let stored_groups = take_stored_groups(&mut rows);
+    // The record can be edited, so a text the shape grammar cannot read restores no field.
+    let stored_fields = rows
+        .first_mut()
+        .and_then(|row| row.fields.take())
+        .filter(|text| bravebot_config::shape::Shape::parse_text(text).is_ok());
     // A mid-turn checkpoint writes the revision beside the rows, so it is read from them first.
     let revision = rows
         .first()
@@ -2699,7 +2899,8 @@ fn restored_board(
     )
     .at_revision(revision)
     .with_open_work(stored_work.is_some())
-    .with_shared_goal(stored_shared_goal);
+    .with_shared_goal(stored_shared_goal)
+    .with_message_fields(stored_fields);
     // The record can be edited, so the groups are checked against the tasks as a written call is,
     // and a record whose groups fail restores none: a board with fewer groups sends nothing a group
     // would have allowed.
@@ -2722,6 +2923,7 @@ fn restored_board(
         mail.open_work(restored_work_list(&board, stored_work));
     }
     mail.declare_groups(board.groups().to_vec());
+    mail.declare_fields(board.message_fields());
     mail.declare_shared_goal(board.shared_goal());
     (board, std::sync::Arc::new(mail))
 }
@@ -2898,6 +3100,7 @@ impl Conversation {
             waiting_tasks: None,
             open_tasks_asked: false,
             carried_task_list: None,
+            refused_on: Vec::new(),
             task_at: None,
             carried_task: None,
             brief_at: None,
@@ -2905,9 +3108,12 @@ impl Conversation {
             opening_end: None,
             masked_before: 0,
             media_dropped: 0,
+            read_pictures: Vec::new(),
             skills_overview_said: false,
             long_descriptions_said: false,
             scratch_said: false,
+            model_told: None,
+            model_told_before: None,
             scratch_at: None,
             carried_scratch: None,
             retrieval_cut,
@@ -3150,6 +3356,25 @@ fn with_media_left_out(content: &Content, before: usize, dropped: usize) -> Cont
     )
 }
 
+/// `content` with every picture or PDF replaced by [`MEDIA_STUB`], for a message whose files a
+/// later read of the same name supersedes (COMPACT-20).
+fn with_all_media_left_out(content: &Content) -> Content {
+    let Content::Parts(parts) = content else {
+        return content.clone();
+    };
+    Content::Parts(
+        parts
+            .iter()
+            .map(|part| match part {
+                Part::ImageUrl { .. } => Part::Text {
+                    text: MEDIA_STUB.to_string(),
+                },
+                other => other.clone(),
+            })
+            .collect(),
+    )
+}
+
 /// What a message adds to a request, in bytes: its text and the calls it carries.
 ///
 /// A measure of shape, not of meaning: nothing here reads what the words say.
@@ -3243,6 +3468,7 @@ fn opens_a_round(stored: &Stored) -> bool {
                     | Composed::SkillNamed { .. }
                     | Composed::SkillKept { .. }
                     | Composed::Retrieved { .. }
+                    | Composed::ServingModel
             )
         )
 }
@@ -3263,6 +3489,7 @@ fn opens_an_exchange(stored: &Stored) -> bool {
                     | Composed::SkillNamed { .. }
                     | Composed::SkillKept { .. }
                     | Composed::Notice
+                    | Composed::ServingModel
                     | Composed::ModeNotice { .. }
                     | Composed::Retrieved { .. }
             )
@@ -3321,6 +3548,12 @@ fn failed_turn(diagnosis: Diagnosis) -> String {
         "{FAILED_TURN} Failure category: {}.",
         diagnosis.category.name()
     );
+    // Which refusal the service reported in the body of a reply, in the driver's words for one of a
+    // closed set the client chose, so the planner can tell a request it must change from a refusal
+    // that came from nowhere it can act on (TURN-13).
+    if let Some(kind) = diagnosis.in_reply {
+        note.push_str(&format!(" Refusal: {}.", refusal_in_the_reply(kind)));
+    }
     if caused && let Some(cause) = transport_cause(diagnosis) {
         note.push_str(&format!(" Cause: {cause}."));
     }
@@ -3336,6 +3569,21 @@ fn failed_turn(diagnosis: Diagnosis) -> String {
         note.push_str(" A new message from the person continues from what was already done.");
     }
     note
+}
+
+/// A refusal the service reported in the body of a reply, in the driver's words. One of a closed set
+/// the client chose by comparing the service's code with a list, so nothing the service wrote is in it.
+fn refusal_in_the_reply(kind: crate::outcome::RefusalKind) -> &'static str {
+    use crate::outcome::RefusalKind;
+    match kind {
+        RefusalKind::InvalidRequest => "the service said the request was not valid",
+        RefusalKind::RequestTooLarge => "the service said the request was too large",
+        RefusalKind::NotFound => "the service said what the request named was not found",
+        RefusalKind::Declined => "the service declined to write the reply",
+        RefusalKind::ContextFull => {
+            "the conversation filled the model's window while the reply was being written"
+        }
+    }
 }
 
 /// Which part of the request a transport failure ended, in the driver's words, with the gap in
@@ -4222,6 +4470,78 @@ mod tests {
         assert_eq!(edited.board().tasks().len(), 3);
     }
 
+    /// TEAMBOARD-12. The typed fields a board declared are part of the record: they come back on
+    /// the restored board and in the mailbox, which is where a send's fields are read against them,
+    /// and a record written before fields existed reads as a board that declares none.
+    ///
+    /// Rejects: fields dropped by a save, a restored board whose mailbox declares no fields (so
+    /// every typed send after a resume is refused), and an older record that fails to read.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_typed_fields_survive_a_save_and_an_older_record_has_none() {
+        let declared = |id: &str| bravebot_core::board::Declared {
+            id: id.to_string(),
+            title: "a title".to_string(),
+            instruction: "an instruction".to_string(),
+            dependencies: Vec::new(),
+            kind: "reader".to_string(),
+            isolation: None,
+            pool: None,
+        };
+        let shape: serde_json::Value =
+            serde_json::from_str(r#"{"status":{"type":"enum","values":["found","missing"]}}"#)
+                .expect("json");
+        let canonical = bravebot_config::shape::Shape::parse(&shape)
+            .expect("a shape")
+            .to_value()
+            .to_string();
+        let mut conversation = Conversation::new();
+        conversation.declare_board(
+            bravebot_core::board::Board::declare(vec![declared("peer-1"), declared("peer-2")])
+                .expect("a board")
+                .with_message_fields(Some(canonical.clone())),
+        );
+        let written = serde_json::to_string(&conversation.snapshot()).expect("serialises");
+        let restored = Conversation::restored(serde_json::from_str(&written).expect("reads"));
+        assert_eq!(restored.board().message_fields(), Some(canonical.as_str()));
+        assert_eq!(
+            restored.mail().fields().map(|(text, _)| text),
+            Some(canonical.clone())
+        );
+        assert_eq!(
+            restored.mail().fields().map(|(_, outcomes)| outcomes),
+            Some(2)
+        );
+        assert_eq!(
+            restored.stored_board()[0].fields.as_deref(),
+            Some(canonical.as_str())
+        );
+
+        let mut older = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        older["board"][0]
+            .as_object_mut()
+            .expect("a row")
+            .remove("fields")
+            .expect("the fields are written on the first row");
+        let older: Snapshot = serde_json::from_value(older).expect("an older record reads");
+        let resumed = Conversation::restored(older);
+        assert!(resumed.board().message_fields().is_none());
+        assert!(resumed.mail().fields().is_none());
+        assert_eq!(resumed.board().tasks().len(), 2);
+
+        // The record can be edited: a text the shape grammar cannot read restores no field on the
+        // board or in the mailbox, and a record saved again does not carry it.
+        let mut unreadable = serde_json::to_value(conversation.snapshot()).expect("serialises");
+        unreadable["board"][0]["fields"] = serde_json::json!("not a shape {");
+        let unreadable: Snapshot =
+            serde_json::from_value(unreadable).expect("an edited record reads");
+        let resumed = Conversation::restored(unreadable);
+        assert!(resumed.mail().fields().is_none());
+        assert!(resumed.board().message_fields().is_none());
+        assert!(resumed.stored_board()[0].fields.is_none());
+        assert_eq!(resumed.board().tasks().len(), 2);
+    }
+
     /// DELEGATE-63. A task's pool is part of the record: it comes back on the restored board and on
     /// the rows that board saves again, and a record written before pools existed reads as a task
     /// with none.
@@ -4798,6 +5118,62 @@ mod tests {
             failed_turn(Diagnosis::of(Category::Unauthorized).after(0)),
             "the AWS sign-in mark reached the planner"
         );
+    }
+
+    /// TURN-13, BACKEND-37: a refusal the service reported in the body of a reply is told to the
+    /// planner as the kind it was, in the driver's fixed words, so a planner can tell a request it must
+    /// change from a refusal it cannot act on. A refusal with a status, and every other failure, keep
+    /// the category and the count alone, and the status is still not said.
+    ///
+    /// Rejects a note that says the category alone for a reported refusal (the planner cannot tell
+    /// which it was), one sentence for all five kinds, and a kind said for a failure that has none.
+    #[test]
+    fn the_note_about_a_failed_turn_names_a_refusal_reported_in_the_reply() {
+        use crate::outcome::{Category, RefusalKind};
+        let mut notes = Vec::new();
+        for (kind, said) in [
+            (
+                RefusalKind::InvalidRequest,
+                "the service said the request was not valid",
+            ),
+            (
+                RefusalKind::RequestTooLarge,
+                "the service said the request was too large",
+            ),
+            (
+                RefusalKind::NotFound,
+                "the service said what the request named was not found",
+            ),
+            (
+                RefusalKind::Declined,
+                "the service declined to write the reply",
+            ),
+            (
+                RefusalKind::ContextFull,
+                "the conversation filled the model's window while the reply was being written",
+            ),
+        ] {
+            let note = failed_turn(Diagnosis::of(Category::Refused).with_refusal(kind).after(1));
+            assert!(
+                note.ends_with(&format!(
+                    "Failure category: refused. Refusal: {said}. Requests sent for the failed call: 1."
+                )),
+                "{note}"
+            );
+            notes.push(note);
+        }
+        notes.sort();
+        notes.dedup();
+        assert_eq!(notes.len(), 5);
+
+        let with_a_status = failed_turn(Diagnosis::of(Category::Refused).with_status(400).after(1));
+        assert!(
+            with_a_status
+                .ends_with("Failure category: refused. Requests sent for the failed call: 1."),
+            "{with_a_status}"
+        );
+        let other = failed_turn(Diagnosis::of(Category::Unavailable).after(1));
+        assert!(!other.contains("Refusal:"), "{other}");
     }
 
     /// TURN-13, BACKEND-37: the note about a transport failure says which part of the request it
@@ -6162,6 +6538,78 @@ mod tests {
             conversation.next_reference(),
             handed_out,
             "a name already handed out was handed out again"
+        );
+    }
+
+    /// INSTR-9. A statement of the model made in the opening goes with the prompt, and what the
+    /// planner was last told goes back with it, so the resend states the model or announces the
+    /// change again. A statement left behind, or remembered after it was removed, would have the
+    /// resend say nothing.
+    #[test]
+    fn a_turn_taken_back_takes_the_statement_of_the_model_with_it() {
+        for earlier in [None, Some(("a", "Alpha"))] {
+            let mut conversation = four_exchanges();
+            if let Some((request, shown)) = earlier {
+                conversation.tell_model("on Alpha".to_string(), request, shown);
+            }
+            let held = texts(&conversation);
+            let began = conversation.mark();
+            conversation.tell_model("on Beta".to_string(), "b", "Beta");
+            conversation.push(Message::user("summarise the notes"));
+            conversation.opening_done();
+
+            assert!(conversation.forget_since(began));
+
+            assert_eq!(texts(&conversation), held);
+            assert_eq!(conversation.model_told(), earlier);
+            assert_eq!(conversation.states_the_model(), earlier.is_some());
+        }
+    }
+
+    /// INSTR-9, COMPACT-18. The statement of the model is the driver's, so saying it moves no cut:
+    /// the cut falls in front of the same message, or nowhere, as it does without it. Rejects a
+    /// statement counted as a round or an exchange of its own, or by its size.
+    #[test]
+    fn a_statement_of_the_model_changes_neither_whether_nor_where_a_cut_falls() {
+        let after = |conversation: &Conversation, cut: Option<usize>| {
+            cut.map(|cut| {
+                texts(conversation)[cut..]
+                    .iter()
+                    .filter(|text| !text.starts_with("the model is"))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+        };
+        let kept =
+            |conversation: &Conversation| after(conversation, conversation.compaction_boundary());
+        let mut retrieval_cuts = 0;
+        for exchanges in 1..=5 {
+            let mut plain = Conversation::new();
+            let mut stated = Conversation::new();
+            for n in 0..exchanges {
+                stated.tell_model(format!("the model is {}", "x".repeat(500)), "a", "Alpha");
+                for conversation in [&mut plain, &mut stated] {
+                    conversation.push(Message::user(format!("question {n}")));
+                    conversation.push(Message::assistant(format!("answer {n}")));
+                }
+            }
+            assert_eq!(kept(&stated), kept(&plain), "{exchanges} exchanges");
+            // The retrieval cut moves by size, so it is asked at every step a budget can name.
+            // Under 4 tokens the step is zero, and a cut that passes nothing counts as a move.
+            for budget in 4..200 {
+                let cut = plain.retrieval_boundary(budget);
+                retrieval_cuts += usize::from(cut.is_some());
+                assert_eq!(
+                    after(&stated, stated.retrieval_boundary(budget)),
+                    after(&plain, cut),
+                    "{exchanges} exchanges, budget {budget}"
+                );
+            }
+        }
+        assert!(retrieval_cuts > 0, "no retrieval cut was compared");
+        assert!(
+            kept(&four_exchanges()).is_some(),
+            "no cut was made, so nothing was compared"
         );
     }
 
@@ -7724,6 +8172,151 @@ mod tests {
 
         assert_eq!(conversation.leave_out_older_media(), Some(1));
         assert_eq!(media_sent(&conversation), ["data:p2"]);
+    }
+
+    /// A message of one picture, recorded as read under `key`.
+    fn a_picture_read(conversation: &mut Conversation, words: &str, url: &str, key: &str) {
+        conversation.push(a_message_with_media(words, &[url]));
+        conversation.picture_read(key.to_string());
+    }
+
+    /// COMPACT-20: a picture whose name a later read repeats is the fixed sentence in the request, a
+    /// picture between the two is sent, and the record keeps all of them.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_picture_read_again_is_left_out_whatever_sits_between_the_reads() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "first", "data:p1", "out.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "second", "data:p2", "other.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "third", "data:p3", "out.png");
+        let before = serde_json::to_string(&conversation.snapshot()).expect("a record");
+
+        assert_eq!(media_sent(&conversation), ["data:p2", "data:p3"]);
+        let text = sent_text(&conversation);
+        assert_eq!(text.matches(MEDIA_STUB).count(), 1, "{text}");
+        assert!(
+            text.contains("first"),
+            "the words beside the file went: {text}"
+        );
+        assert_eq!(conversation.media_left_out(), 0);
+        let after = serde_json::to_string(&conversation.snapshot()).expect("a record");
+        assert_eq!(before, after);
+        assert!(
+            after.contains("data:p1") && !after.contains(MEDIA_STUB),
+            "{after}"
+        );
+    }
+
+    /// COMPACT-20: a read of one name and a read of another leave nothing out, and a picture with no
+    /// recorded name, which is how `vet_content` brings one, is never left out.
+    #[test]
+    fn pictures_of_different_names_and_unnamed_pictures_are_all_sent() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "one", "data:p1", "a.png");
+        a_picture_read(&mut conversation, "two", "data:p2", "b.png");
+        conversation.push(a_message_with_media("vetted", &["data:p3"]));
+        conversation.push(a_message_with_media("vetted", &["data:p4"]));
+
+        assert_eq!(
+            media_sent(&conversation),
+            ["data:p1", "data:p2", "data:p3", "data:p4"]
+        );
+    }
+
+    /// COMPACT-20: the step for a refusal does not count a picture already left out as sent. Of the
+    /// three the request carries, one is left out and two are kept, where counting all four would
+    /// leave out two and keep two.
+    #[test]
+    fn a_refusal_halves_only_what_the_request_still_carries() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "one", "data:p1", "out.png");
+        a_picture_read(&mut conversation, "two", "data:p2", "b.png");
+        a_picture_read(&mut conversation, "three", "data:p3", "out.png");
+        a_picture_read(&mut conversation, "four", "data:p4", "c.png");
+        assert_eq!(media_sent(&conversation), ["data:p2", "data:p3", "data:p4"]);
+
+        assert_eq!(conversation.leave_out_older_media(), Some(1));
+
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+        assert_eq!(conversation.leave_out_older_media(), Some(1));
+        assert_eq!(media_sent(&conversation), ["data:p4"]);
+        assert_eq!(conversation.leave_out_older_media(), None);
+    }
+
+    /// COMPACT-20: a summary replaces the reads it covers, so a read it replaced does not leave out a
+    /// later one, and the positions of the rest move with their messages.
+    #[test]
+    fn a_compaction_keeps_the_recorded_reads_with_their_messages() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "one", "data:p1", "out.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "two", "data:p2", "b.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "three", "data:p3", "out.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "four", "data:p4", "b.png");
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+
+        conversation.compacted(2, "they read two pictures");
+
+        assert_eq!(media_sent(&conversation), ["data:p3", "data:p4"]);
+        assert_eq!(sent_text(&conversation).matches(MEDIA_STUB).count(), 1);
+    }
+
+    /// COMPACT-20: a read the summary replaced does not leave out a later read of the same name.
+    #[test]
+    fn a_read_the_summary_replaced_no_longer_leaves_out_a_later_one() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "one", "data:p1", "out.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "two", "data:p2", "out.png");
+        assert_eq!(media_sent(&conversation), ["data:p2"]);
+
+        conversation.compacted(2, "they read a picture");
+
+        assert_eq!(media_sent(&conversation), ["data:p2"]);
+        assert_eq!(sent_text(&conversation).matches(MEDIA_STUB).count(), 0);
+        // A read after the summary supersedes the one before it, which sits at its new position.
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "three", "data:p3", "out.png");
+        assert_eq!(media_sent(&conversation), ["data:p3"]);
+    }
+
+    /// COMPACT-20: a prompt handed back takes the reads it recorded with it.
+    #[test]
+    fn handing_a_prompt_back_forgets_the_reads_it_held() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "old", "data:p1", "out.png");
+        conversation.push(Message::assistant("seen"));
+        let mark = conversation.mark();
+        a_picture_read(&mut conversation, "typed", "data:p2", "out.png");
+        conversation.opening_done();
+        assert_eq!(media_sent(&conversation), ["data:p2"]);
+
+        assert!(conversation.forget_since(mark));
+
+        assert_eq!(media_sent(&conversation), ["data:p1"]);
+    }
+
+    /// COMPACT-20: excerpts inserted ahead of a recorded read move its position with the message.
+    #[test]
+    fn inserting_excerpts_moves_the_recorded_reads() {
+        let mut conversation = Conversation::new();
+        a_picture_read(&mut conversation, "one", "data:p1", "out.png");
+        conversation.push(Message::assistant("seen"));
+        conversation.push(Message::user("the prompt"));
+        conversation.prompt_given();
+        conversation.push(Message::assistant("looking"));
+        a_picture_read(&mut conversation, "two", "data:p2", "out.png");
+        conversation.push(Message::assistant("seen"));
+        a_picture_read(&mut conversation, "three", "data:p3", "out.png");
+
+        conversation.insert_retrieved("EXCERPTS".into(), vec![(0, 0)], "m".into());
+
+        assert_eq!(media_sent(&conversation), ["data:p3"]);
+        assert_eq!(sent_text(&conversation).matches(MEDIA_STUB).count(), 2);
     }
 
     /// COMPACT-18: the result of an old call is a stub in the request and whole in the record, and

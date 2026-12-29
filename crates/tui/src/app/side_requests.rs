@@ -238,6 +238,7 @@ pub(super) fn compact_ended(
         Ok(Some(summary)) => {
             session.end_aside_of(Purpose::Compaction, summary.usage);
             session.compacted(room_won_back(&summary.usage), budget);
+            session.owe_consolidation();
             session.note(t!(
                 compact_done,
                 summarised = summary.summarised,
@@ -635,10 +636,13 @@ pub(super) fn handoff_refusal(goal: &str, turns: usize, recorded: bool) -> Optio
 /// something untrusted the answer is on no screen but a note, and a person reading it is not a
 /// gate. Whether it could have been held is [`bravebot_agent::aside::Answered::kept`] being
 /// present, which the aside's own policy decided from the labels; the brief's bytes are not
-/// looked at here. Apart from [`ask_animated`] so a test can call it without a backend.
+/// looked at here. `snapshot` is the goal's condition and latest reason as they stood when the
+/// request was made (GOAL-7), carried into the prompt and not read. Apart from [`ask_animated`]
+/// so a test can call it without a backend.
 pub(super) fn handoff_answered(
     session: &mut Session,
     goal: &str,
+    snapshot: Option<&bravebot_agent::aside::GoalSnapshot>,
     done: Result<bravebot_agent::aside::Answered, Unanswered>,
 ) {
     match done {
@@ -647,6 +651,7 @@ pub(super) fn handoff_answered(
             session.propose_handoff(&bravebot_agent::aside::handoff_prompt(
                 &answered.shown,
                 goal,
+                snapshot,
             ));
             session.note(t!(handoff_ready));
         }

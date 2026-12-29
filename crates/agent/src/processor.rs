@@ -288,6 +288,9 @@ pub struct Chat<'a> {
     /// Required, so a call a session makes cannot be made without saying which session: a call that
     /// carried an identifier of its own would be a cache the session never hits.
     pub session: crate::chatgpt::AccountSession,
+    /// The sampling temperature the call asks for, where it is made for a delegate whose
+    /// `spawn_agent` call named one (AGENT-10). `None` sends none.
+    pub temperature: Option<f64>,
 }
 
 impl<'a> Chat<'a> {
@@ -307,7 +310,15 @@ impl<'a> Chat<'a> {
             model: None,
             cancel: None,
             session: session.clone(),
+            temperature: None,
         }
+    }
+
+    /// Asks for `temperature` on a request made for a delegate whose call named one (AGENT-10).
+    #[must_use]
+    pub fn sampled_at(mut self, temperature: Option<f64>) -> Self {
+        self.temperature = temperature;
+        self
     }
 
     /// Runs the call on `model`, where the user chose one. `None` keeps the configured default.

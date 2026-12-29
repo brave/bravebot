@@ -592,6 +592,7 @@ fn said(said: &Said) -> Value {
                 | Composed::SkillNamed { .. }
                 | Composed::SkillKept { .. }
                 | Composed::Notice
+                | Composed::ServingModel
                 | Composed::ModeNotice { .. }
                 | Composed::MessageSent { .. }
                 | Composed::Retrieved { .. }

@@ -24,6 +24,7 @@ import uniffi.bravebot_session_bindings.SessionState
 import uniffi.bravebot_session_bindings.Segment
 import uniffi.bravebot_session_bindings.Text
 import uniffi.bravebot_session_bindings.WayOut
+import uniffi.bravebot_session_bindings.Went
 import uniffi.bravebot_session_bindings.actedLastMessage
 import uniffi.bravebot_session_bindings.addedLineMessage
 import uniffi.bravebot_session_bindings.ambientEntryMessage
@@ -57,11 +58,13 @@ import uniffi.bravebot_session_bindings.readyInMessage
 import uniffi.bravebot_session_bindings.remarkMessage
 import uniffi.bravebot_session_bindings.removedLineMessage
 import uniffi.bravebot_session_bindings.sessionStateMessage
+import uniffi.bravebot_session_bindings.stoppedHowMessage
 import uniffi.bravebot_session_bindings.suggestedPromptMessages
 import uniffi.bravebot_session_bindings.unreadableMessage
 import uniffi.bravebot_session_bindings.vettedMessage
 import uniffi.bravebot_session_bindings.watchMessage
 import uniffi.bravebot_session_bindings.wayOutMessage
+import uniffi.bravebot_session_bindings.wentMessage
 
 /**
  * The words of each state the chat screen draws, said by the bindings in the person's language. The
@@ -145,6 +148,12 @@ interface Said {
     fun ownAnswer(header: List<Segment>): Text
 
     fun ambientEntry(authority: List<Segment>, named: List<Segment>): Text
+
+    /** One thing that went past what the person approved for this phone, where the host stopped it. */
+    fun went(went: Went): Text
+
+    /** What the person types on the computer to let this phone go on in [session]. */
+    fun stoppedHow(session: List<Segment>): Text
 }
 
 /** [Said] from the bindings, in the language [language] names each time it is asked. */
@@ -226,4 +235,8 @@ class BindingsSaid(private val language: Language) : Said {
     override fun ownAnswer(header: List<Segment>) = ownAnswerMessage(tag, header)
 
     override fun ambientEntry(authority: List<Segment>, named: List<Segment>) = ambientEntryMessage(tag, authority, named)
+
+    override fun went(went: Went) = wentMessage(tag, went)
+
+    override fun stoppedHow(session: List<Segment>) = stoppedHowMessage(tag, session)
 }

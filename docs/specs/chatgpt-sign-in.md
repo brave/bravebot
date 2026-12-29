@@ -840,8 +840,9 @@ beside its category ([BACKEND-37](backends.md#BACKEND-37)), and the failure the 
 fixed name as `account`, which is `null` for a failure that did not come from the account. The value is a
 step of this clause or the refusal chosen above, and no string from a reply is in it. A refusal's status is
 in the diagnosis and in the desktop's `status`, and the wait it asked for is in the diagnosis. The planner
-is told the category and the request count, as for every failure that is neither a transport failure nor
-an incomplete reply that went quiet past the gap ([TURN-13](turns.md#TURN-13)), and not
+is told the category and the request count, as for every failure that is neither a transport failure, an
+incomplete reply that went quiet past the gap, nor a refusal reported in the body of a reply, which also
+gives its kind ([TURN-13](turns.md#TURN-13)), and not
 which failure of the account it was, nor a status or a wait.
 
 Each sentence is a message of the catalog, in English and in French, chosen from the value alone in

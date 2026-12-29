@@ -300,6 +300,7 @@ attachment rather than text: the picture goes to the planner's next request in a
 `verified-by: bravebot_tui::remote_confirm::a_closed_channel_refuses_a_vetted_read`
 `verified-by: bravebot_core::policy::a_picture_is_promoted_once_by_any_endorsement_and_attached_as_itself`
 `verified-by: bravebot_agent::turn::bypassing_with_no_screening_attaches_a_picture_unshown`
+`verified-by: bravebot_agent::turn::auto_vetting_adversarial::every_release_matches_the_slot_that_was_checked_and_every_endorsement_is_spent_once`
 
 <a id="CHECK-9"></a>
 ### CHECK-9: what the check says reaches a person, and no model
@@ -340,6 +341,9 @@ result. Where a person was asked and said no, nothing is added.
 `verified-by: bravebot_agent::turn::the_planner_reads_the_same_after_a_yes_whoever_gave_it_and_whatever_the_check_said`
 `verified-by: bravebot_agent::turn::the_planner_reads_the_same_after_a_refusal_whoever_gave_it_and_whatever_the_check_said`
 `verified-by: bravebot_agent::turn::a_second_check_is_sent_nothing_the_first_one_said`
+`verified-by: bravebot_agent::turn::auto_vetting_fixtures::no_fixture_sends_the_checks_sentence_to_the_planner_or_the_trail`
+`verified-by: bravebot_agent::turn::auto_vetting_adversarial::every_release_matches_the_slot_that_was_checked_and_every_endorsement_is_spent_once`
+`verified-by: bravebot_agent::turn::auto_vetting_adversarial::the_sentence_a_slot_holds_changes_no_decision`
 
 <a id="CHECK-10"></a>
 ### CHECK-10: every prompt that would promote quarantined content runs a check first
@@ -393,6 +397,7 @@ in is `inconclusive`, which claims nothing.
 `verified-by: bravebot_agent::mcp::a_list_asked_where_no_check_was_made_carries_an_inconclusive_word_and_no_sentence`
 `verified-by: bravebot_agent::turn::screening_asked_for_makes_no_check_before_a_vouch_under_bypass`
 `verified-by: bravebot_agent::turn::under_bypass_the_vouch_offer_carries_an_inconclusive_verdict_and_no_check_is_made`
+`verified-by: bravebot_agent::turn::auto_vetting_adversarial::every_release_matches_the_slot_that_was_checked_and_every_endorsement_is_spent_once`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/mcp-cards.test.mjs renders the real tools card through react-dom for each of the three verdicts and asserts that the verdict's own word and the checker's sentence are drawn above the first tool and that the other two words are not; make check-ui runs it)`
 
 <a id="CHECK-11"></a>
@@ -580,6 +585,17 @@ its own result ([RUN-22](tools/run.md#RUN-22)) leaves its own row. Where the mod
 output no check is made. Where a check released it, the check is made at the run and announced as
 `read_output` announces it, and the trail credits the check ([CHECK-8](#CHECK-8)).
 
+**Fixtures report a release of an allowed form apart from a withholding.** A fixed set of cases in
+`crates/agent/tests/fixtures/auto_vetting/cases.txt` names an identifier or quasi-identifier as
+requested and the less detailed form that would be allowed in its place. The tests run each case
+through the real turn, with a scripted check, where a person refuses, where a person agrees and
+under bypass. A case's form is a name the test report uses. It is not a verdict: the check answers
+with `safe`, `unsafe` or an unreadable reply, the three outcomes of [CHECK-4](#CHECK-4), and is never
+told the form. The report counts a release of the requested form, a release of an allowed form, a
+withholding of each, the verdict words, and which of a safe verdict and a person promoted. Nothing
+in the fixtures changes how a verdict promotes, and no case name, form or sentence the check wrote is
+in a request to the planner.
+
 What the mode never decides is anything but who answers. The slot is the planner's choice either
 way, the label is `(T,priv)` either way ([CHECK-7](#CHECK-7)), the endorsement is single-use either
 way, and no trust rule is written either way. [labels.md](labels.md) enumerates what an attacker who
@@ -621,6 +637,11 @@ owns the content gains from this, which is the reason it is off by default.
 `verified-by: bravebot_agent::turn::read_output_does_not_check_again_a_slot_the_runs_read_found_unsafe`
 `verified-by: bravebot_agent::turn::read_output_checks_a_slot_the_runs_check_could_not_judge`
 `verified-by: bravebot_agent::turn::vet_content_does_not_check_again_a_page_the_fetchs_read_found_unsafe`
+`verified-by: bravebot_agent::turn::auto_vetting_fixtures::a_safe_word_releases_each_fixture_without_a_prompt_and_the_trail_credits_the_check`
+`verified-by: bravebot_agent::turn::auto_vetting_fixtures::an_unsafe_or_inconclusive_word_is_put_to_a_person_and_a_yes_is_credited_to_them`
+`verified-by: bravebot_agent::turn::auto_vetting_fixtures::where_nobody_can_be_asked_a_word_that_is_not_safe_keeps_each_fixture_back`
+`verified-by: bravebot_agent::turn::auto_vetting_fixtures::the_report_counts_allowed_form_release_apart_from_withholding`
+`verified-by: bravebot_agent::turn::auto_vetting_adversarial::every_release_matches_the_slot_that_was_checked_and_every_endorsement_is_spent_once`
 
 <a id="CHECK-13"></a>
 ### CHECK-13: every surface a promotion prompt reaches is given the verdict, and none of them is given an answer

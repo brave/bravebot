@@ -262,6 +262,60 @@ pub struct ToolCallRequest {
     pub extra_content: Option<Value>,
 }
 
+/// The name a call is stored and sent under when the name a model wrote is not one a wire takes.
+///
+/// Not the name of any tool this program offers, so a call stored under it is never dispatched
+/// again, and a result that answers it is matched by id.
+pub const UNKNOWN_TOOL: &str = "unknown_tool";
+
+/// The longest tool name every wire takes (Bedrock and Anthropic stop at 64).
+const MOST_TOOL_NAME: usize = 64;
+
+/// Whether `name` is one every wire here takes as a tool name: 1 to 64 letters, digits, `_` and `-`.
+pub fn is_wire_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MOST_TOOL_NAME
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+/// `name` where a wire takes it, and [`UNKNOWN_TOOL`] where it does not.
+///
+/// The only decision made from the name is whether it fits the pattern. The result is one of two
+/// values, `name` unchanged or a fixed word, and the text of a name that does not fit goes nowhere.
+/// A name is never cut to fit, since a cut name could name another tool.
+pub fn wire_tool_name(name: &str) -> &str {
+    if is_wire_tool_name(name) {
+        name
+    } else {
+        UNKNOWN_TOOL
+    }
+}
+
+/// Put [`wire_tool_name`] on every tool call in a chat completions body.
+///
+/// A conversation read back from a record, or built by an earlier version, may hold a call whose
+/// name no wire takes, and the service refuses the whole request for it.
+pub fn spell_tool_names(body: &mut Value) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for message in messages {
+        let Some(calls) = message.get_mut("tool_calls").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for call in calls {
+            let Some(name) = call.pointer_mut("/function/name") else {
+                continue;
+            };
+            if name.as_str().is_some_and(|n| !is_wire_tool_name(n)) {
+                *name = Value::String(UNKNOWN_TOOL.to_string());
+            }
+        }
+    }
+}
+
 /// Take `extra_content` out of every tool call in a request body.
 ///
 /// For a service that does not take it, which either ignores the member or refuses the request for
@@ -408,6 +462,10 @@ impl Effort {
 /// serializes as and a test holds the two together.
 pub const EFFORT_FIELD: &str = "reasoning_effort";
 
+/// The name the sampling temperature goes out under. A test holds it to the name the field
+/// serializes as.
+pub const TEMPERATURE_FIELD: &str = "temperature";
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatRequest {
     pub model: String,
@@ -425,6 +483,12 @@ pub struct ChatRequest {
     /// sent before and every service keeps its own default.
     #[serde(rename = "reasoning_effort", skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
+    /// The sampling temperature a delegate's spawn call asked for.
+    ///
+    /// Absent unless somebody asked for one, so every other request goes out as it did before and
+    /// every service keeps its own default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
     /// The JSON Schema the reply must match, in the shape this protocol gives structured output.
     ///
     /// Absent unless the person running the task supplied a schema, so every other request goes out
@@ -497,6 +561,7 @@ impl ChatRequest {
             stream_options: None,
             tools: None,
             effort: None,
+            temperature: None,
             response_format: None,
             conversation_is_sent_again: true,
             variant: None,
@@ -535,6 +600,12 @@ impl ChatRequest {
     /// Ask for a particular amount of thinking, or leave the service to its own default.
     pub fn with_effort(mut self, effort: Option<Effort>) -> Self {
         self.effort = effort;
+        self
+    }
+
+    /// Ask for a particular sampling temperature, or leave the service to its own default.
+    pub fn with_temperature(mut self, temperature: Option<f64>) -> Self {
+        self.temperature = temperature;
         self
     }
 
@@ -843,6 +914,16 @@ pub struct Usage {
     ///
     /// [SESSION-43]: ../../../docs/specs/sessions.md#SESSION-43
     pub cost: Costs,
+    /// Whether the service stated the prompt and completion counts above. False for a default,
+    /// for a count taken from a receipt or a tally of the chunks that arrived, for a reply that
+    /// stated only one of the two counts, and for a reply that held no usage at all, so a record
+    /// can tell a figure the service gave from one that is not. Set where each protocol reads a
+    /// usage object, and never from any other text of the reply. A sum is stated only where each
+    /// request in it was: [`Usage::add`] takes an empty side as holding no request, and
+    /// [`Usage::add_request`] sums two requests that were both made.
+    ///
+    /// Not written with the figures, as [`Cached::stated`] is not.
+    pub usage_stated: bool,
 }
 
 /// The units a provider-reported cost is kept in. A closed set the driver names: a reply never
@@ -973,8 +1054,8 @@ impl Costs {
 struct RawUsage {
     #[serde(default, deserialize_with = "when_present")]
     prompt_tokens: Option<u64>,
-    #[serde(default)]
-    completion_tokens: u64,
+    #[serde(default, deserialize_with = "when_present")]
+    completion_tokens: Option<u64>,
     /// `Some(None)` is a details object written as `null`.
     #[serde(default, deserialize_with = "when_present")]
     prompt_tokens_details: Option<Option<RawDetails>>,
@@ -1085,10 +1166,16 @@ impl From<RawUsage> for Usage {
             (Some(hit), Some(miss)) => hit.checked_add(miss).unwrap_or_default(),
             _ => 0,
         });
+        // The counts are figures a reply states or does not. A usage object that holds only one
+        // of the two, or nothing, states no usage. DeepSeek's hit and miss give the prompt count
+        // only, so they need a completion count beside them as the standard prompt count does.
+        let prompt_stated = raw.prompt_tokens.is_some() || (hit.is_some() && miss.is_some());
+        let usage_stated = prompt_stated && raw.completion_tokens.is_some();
         Usage {
             prompt_tokens,
             cost,
-            completion_tokens: raw.completion_tokens,
+            usage_stated,
+            completion_tokens: raw.completion_tokens.unwrap_or_default(),
             cached: Cached {
                 written_1h_tokens: 0,
                 read_tokens: read.or(fallback).unwrap_or_default(),
@@ -1196,13 +1283,64 @@ pub enum CacheMissCategory {
 /// zero. A remainder of zero checked first would call that pair a full hit, and a stated
 /// zero is a miss with a local cause whatever the prompt total is.
 pub fn cache_miss_category(usage: &Usage) -> CacheMissCategory {
+    cache_miss_category_excluding(usage, 0)
+}
+
+/// The most tokens [`instruction_estimate`] returns, so that a long instruction value cannot
+/// stand for a larger part of the prompt than any model reads.
+pub const MAX_INSTRUCTION_ESTIMATE: u64 = 200_000;
+
+/// An estimate of the tokens a top-level instruction value takes, from its length in bytes alone.
+///
+/// One token for every four bytes, rounded up, and never above [`MAX_INSTRUCTION_ESTIMATE`]. The
+/// words are not read, so nothing the instructions say can change it.
+pub fn instruction_estimate(instructions_len: usize) -> u64 {
+    u64::try_from(instructions_len.div_ceil(4))
+        .unwrap_or(MAX_INSTRUCTION_ESTIMATE)
+        .min(MAX_INSTRUCTION_ESTIMATE)
+}
+
+/// Whether the model name declares a GPT release of 6.2 or later, the ones whose Responses
+/// top-level instructions the service never caches.
+///
+/// Reads only the configured name: the digits after `gpt-`, as `major.minor` or `major` alone
+/// (which is minor 0). A prefix up to the last `/` is ignored. A name that does not begin
+/// `gpt-<digits>` is not a release, so `gpt-5.6-luna`, `gpt-6-astra` and `gpt-6.1-sol` are not
+/// and `gpt-6.2-sol`, `gpt-6.10` and `gpt-7` are.
+pub fn instructions_uncached_for(model: &str) -> bool {
+    let name = model.rsplit('/').next().unwrap_or(model);
+    let Some(rest) = name.strip_prefix("gpt-") else {
+        return false;
+    };
+    let mut digits = rest.split(|c: char| !(c.is_ascii_digit() || c == '.'));
+    let release = digits.next().unwrap_or_default();
+    let (major, minor) = release.split_once('.').unwrap_or((release, "0"));
+    let (Ok(major), Ok(minor)) = (major.parse::<u32>(), minor.parse::<u32>()) else {
+        return false;
+    };
+    (major, minor) >= (6, 2)
+}
+
+/// Classify one request whose prompt held `uncacheable` tokens the service never caches.
+///
+/// This is the one place a classification reads a figure other than the request's own `Usage`
+/// ([SESSION-41]). The figure is [`instruction_estimate`] of the top-level instructions of a
+/// GPT-6.2 or later Responses request, which only that client sets from its own request and its
+/// configured model name. It is taken off the prompt before a stated read is compared with it, so
+/// a read that covers the rest is [`CacheMissCategory::NotACause`]. A stated read of zero stays
+/// [`CacheMissCategory::StatedZero`], and a figure of zero is the classification of
+/// [`cache_miss_category`].
+///
+/// [SESSION-41]: ../../../docs/specs/sessions.md#SESSION-41
+pub fn cache_miss_category_excluding(usage: &Usage, uncacheable: u64) -> CacheMissCategory {
     if !usage.cached.stated {
         return CacheMissCategory::Unstated;
     }
     if usage.cached.read_tokens == 0 {
         return CacheMissCategory::StatedZero;
     }
-    if usage.prompt_tokens.saturating_sub(usage.cached.read_tokens) > 0 {
+    let eligible = usage.prompt_tokens.saturating_sub(uncacheable);
+    if eligible.saturating_sub(usage.cached.read_tokens) > 0 {
         return CacheMissCategory::CauseNotDetermined;
     }
     CacheMissCategory::NotACause
@@ -1229,17 +1367,45 @@ pub struct CacheMissCounts {
     /// Uncached prompt tokens of stated-zero misses: prompt minus cache read, saturating.
     #[serde(default)]
     pub stated_zero_uncached: u64,
-    /// Uncached prompt tokens of cause-not-determined misses, the same remainder.
+    /// Uncached prompt tokens of cause-not-determined misses, the same remainder less the
+    /// instruction estimate where one applied.
     #[serde(default)]
     pub cause_not_determined_uncached: u64,
+    /// Requests classified with an instruction estimate taken off the prompt: a GPT-6.2 or later
+    /// Responses request with top-level instructions and a stated read above zero. Not a miss.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub instruction_requests: u64,
+    /// The estimated tokens of those requests' instructions, which the service bills uncached
+    /// and which are in neither uncached figure above.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub instruction_uncached: u64,
 }
 
 impl CacheMissCounts {
     /// Add one request. An unstated figure increments only [`Self::unstated`]. A stated full hit
     /// adds nothing. Each add saturates at `u64::MAX`.
     pub fn record(&mut self, usage: &Usage) {
-        let uncached = usage.prompt_tokens.saturating_sub(usage.cached.read_tokens);
-        match cache_miss_category(usage) {
+        self.record_excluding(usage, 0);
+    }
+
+    /// Add one request whose prompt held an estimated `uncacheable` instruction amount
+    /// ([`cache_miss_category_excluding`]). A request with no such amount, or that stated no read
+    /// above zero, is counted as [`Self::record`] counts it.
+    pub fn record_excluding(&mut self, usage: &Usage, uncacheable: u64) {
+        let applied = if usage.cached.stated && usage.cached.read_tokens > 0 {
+            uncacheable.min(usage.prompt_tokens)
+        } else {
+            0
+        };
+        if applied > 0 {
+            self.instruction_requests = self.instruction_requests.saturating_add(1);
+            self.instruction_uncached = self.instruction_uncached.saturating_add(applied);
+        }
+        let uncached = usage
+            .prompt_tokens
+            .saturating_sub(applied)
+            .saturating_sub(usage.cached.read_tokens);
+        match cache_miss_category_excluding(usage, applied) {
             CacheMissCategory::Unstated => {
                 self.unstated = self.unstated.saturating_add(1);
             }
@@ -1311,6 +1477,12 @@ impl CacheMissCounts {
         self.cause_not_determined_uncached = self
             .cause_not_determined_uncached
             .saturating_add(other.cause_not_determined_uncached);
+        self.instruction_requests = self
+            .instruction_requests
+            .saturating_add(other.instruction_requests);
+        self.instruction_uncached = self
+            .instruction_uncached
+            .saturating_add(other.instruction_uncached);
     }
 
     /// Whether every count is zero, so a record can leave the field out.
@@ -1333,13 +1505,42 @@ impl Usage {
     /// Every sum saturates at `u64::MAX`, since a gateway states the counts and can state the
     /// largest number for any of them. A sum that wrapped would be a small wrong figure, and one
     /// that panicked would end the program over a figure that only feeds accounting.
+    ///
+    /// A sum is stated only where each request in it was. A side that holds no figure of any
+    /// kind, such as the default a total starts from or a check that made no request, holds no
+    /// request, so the other side's flag is kept. A reply that stated nothing and measured
+    /// nothing cannot be told from that, so a total that starts from such a reply and adds a
+    /// stated one is stated. [`Usage::add_request`] sums requests that were both made.
     pub fn add(&mut self, other: Self) {
+        let stated = match (self.holds_no_figure(), other.holds_no_figure()) {
+            (_, true) => self.usage_stated,
+            (true, false) => other.usage_stated,
+            (false, false) => self.usage_stated && other.usage_stated,
+        };
         self.prompt_tokens =
             bravebot_core::saturating_token_sum(self.prompt_tokens, other.prompt_tokens);
         self.completion_tokens =
             bravebot_core::saturating_token_sum(self.completion_tokens, other.completion_tokens);
         self.cached.add(other.cached);
         self.cost.add(other.cost);
+        self.usage_stated = stated;
+    }
+
+    /// Add the usage of another request that was made, which is stated only where this one and
+    /// the other both are. A request whose reply held no usage is a request that stated none, so
+    /// unlike [`Usage::add`] an empty side is not skipped.
+    pub fn add_request(&mut self, other: Self) {
+        let stated = self.usage_stated && other.usage_stated;
+        self.add(other);
+        self.usage_stated = stated;
+    }
+
+    /// Whether no count, cache figure or cost is held, whatever the stated flag says.
+    fn holds_no_figure(&self) -> bool {
+        self.prompt_tokens == 0
+            && self.completion_tokens == 0
+            && self.cached == Cached::default()
+            && self.cost == Costs::default()
     }
 
     /// Everything this request cost, in and out. Saturates at `u64::MAX`, as `add` does.
@@ -1556,7 +1757,11 @@ impl StreamAccumulator {
                         &mut self.calls.last_mut().expect("just pushed").1
                     }
                 };
-                if let Some(id) = fragment.id {
+                // A gateway may repeat the id on a later fragment, and some send it empty. An
+                // empty id names nothing, so it never replaces one already collected.
+                if let Some(id) = fragment.id
+                    && !id.is_empty()
+                {
                     call.id = Some(id);
                 }
                 if fragment.extra_content.is_some() {
@@ -1871,6 +2076,21 @@ mod tests {
         assert_eq!(json[EFFORT_FIELD], "xhigh");
     }
 
+    /// AGENT-10. A temperature goes out as `temperature`, the name [`TEMPERATURE_FIELD`] holds,
+    /// and a request that names none sends no such field, so a service keeps its own default.
+    /// Rejects: a field that is always sent, or sent under another name.
+    #[test]
+    fn a_temperature_is_sent_only_where_one_was_asked_for() {
+        let asked = ChatRequest::new(DEFAULT_MODEL, vec![Message::user("hello")])
+            .with_temperature(Some(1.3));
+        let json = serde_json::to_value(&asked).unwrap();
+        assert_eq!(json[TEMPERATURE_FIELD], 1.3);
+        assert_eq!(TEMPERATURE_FIELD, "temperature");
+        let unasked = ChatRequest::new(DEFAULT_MODEL, vec![Message::user("hello")]);
+        let json = serde_json::to_value(&unasked).unwrap();
+        assert!(json.get(TEMPERATURE_FIELD).is_none(), "{json}");
+    }
+
     #[test]
     fn every_level_has_a_word_that_reads_back_as_itself() {
         for level in Effort::ALL {
@@ -1992,6 +2212,30 @@ mod tests {
             let (_, _, _, usage) = accumulated.finish();
             assert_eq!(usage.prompt_tokens, 11);
             assert_eq!(usage.completion_tokens, 22);
+            assert!(usage.usage_stated);
+        }
+
+        /// A stream that ends with no usage chunk, or with only the backend's receipt, states no
+        /// usage: the receipt count and the chunk estimate are the driver's tally.
+        ///
+        /// Rejects: a fallback built from the receipt or the chunk count that is marked stated.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_stream_with_no_usage_chunk_states_no_usage() {
+            let mut accumulated = StreamAccumulator::new();
+            accumulated.push(
+                serde_json::from_str(r#"{"choices":[{"delta":{"content":"hello"}}]}"#)
+                    .expect("a chunk"),
+            );
+            assert!(!accumulated.usage().usage_stated);
+            accumulated.push(
+                serde_json::from_str(r#"{"total_tokens":4530,"trimmed_tokens":0}"#)
+                    .expect("a receipt"),
+            );
+            assert!(!accumulated.usage().usage_stated);
+            let (_, _, _, usage) = accumulated.finish();
+            assert_eq!(usage.prompt_tokens, 4530);
+            assert!(!usage.usage_stated);
         }
 
         /// The last chunk of a streamed reply states the cache figures in the same object a whole
@@ -2471,6 +2715,42 @@ mod tests {
             assert_eq!(calls[0].arguments().expect("parses")["path"], "a.rs");
         }
 
+        /// A gateway that repeats the id empty on a later fragment must not blank the one it sent
+        /// first, or the finished call cannot be matched with its result. A later non-empty id
+        /// still replaces an earlier one.
+        #[test]
+        fn an_empty_id_on_a_later_fragment_keeps_the_collected_id() {
+            let mut acc = StreamAccumulator::new();
+            acc.push(chunk(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_file","arguments":"{\"pa"}}]}}]}"#,
+            ));
+            acc.push(chunk(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"","function":{"arguments":"th\":\"a.rs\"}"}}]}}]}"#,
+            ));
+
+            let calls = acc.tool_calls();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].id.as_deref(), Some("call_1"));
+            assert!(
+                calls[0]
+                    .arguments()
+                    .is_ok_and(|args| args["path"] == "a.rs")
+            );
+
+            acc.push(chunk(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2"}]}}]}"#,
+            ));
+            assert_eq!(acc.tool_calls()[0].id.as_deref(), Some("call_2"));
+
+            // A call whose only id is empty has no id, rather than an empty one.
+            acc.push(chunk(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"","function":{"name":"read_file","arguments":"{}"}}]}}]}"#,
+            ));
+            let calls = acc.tool_calls();
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls[1].id, None);
+        }
+
         /// Several calls in one round are kept apart by index and come back in that order.
         #[test]
         fn concurrent_tool_calls_are_kept_separate_and_ordered() {
@@ -2760,6 +3040,53 @@ mod tests {
         assert!(calls[0].get("extra_content").is_none());
     }
 
+    /// A call stored under a name no chat completions service takes is sent under the fixed word,
+    /// with its id, and a name that fits is left as it is. The name is never cut to fit.
+    #[test]
+    fn a_tool_name_outside_the_pattern_is_replaced_in_every_call_of_a_body() {
+        let long = "a".repeat(65);
+        let fits = "b".repeat(64);
+        let mut body = serde_json::json!({"messages": [
+            {"role": "assistant", "tool_calls": [
+                {"id": "a", "type": "function", "function": {"name": "check the weather", "arguments": "{}"}},
+                {"id": "b", "type": "function", "function": {"name": "functions.read", "arguments": "{}"}},
+                {"id": "c", "type": "function", "function": {"name": long, "arguments": "{}"}},
+                {"id": "d", "type": "function", "function": {"name": fits, "arguments": "{}"}},
+                {"id": "e", "type": "function", "function": {"name": "read_file-2", "arguments": "{}"}}
+            ]},
+            {"role": "tool", "tool_call_id": "a", "content": "no such tool"}
+        ]});
+        spell_tool_names(&mut body);
+        let calls = &body["messages"][0]["tool_calls"];
+        for (at, id) in ["a", "b", "c"].into_iter().enumerate() {
+            assert_eq!(calls[at]["id"], id);
+            assert_eq!(calls[at]["function"]["name"], UNKNOWN_TOOL, "{id}");
+        }
+        assert_eq!(calls[3]["function"]["name"], fits.as_str());
+        assert_eq!(calls[4]["function"]["name"], "read_file-2");
+        assert_eq!(body["messages"][1]["tool_call_id"], "a");
+    }
+
+    /// A wire refuses the whole request for a tool name outside its pattern, so the fixed word is
+    /// chosen by exactly this check: a boundary that is too wide sends a name the wire refuses, and
+    /// one that is too narrow replaces a name the wire takes. The samples sit on both sides of each
+    /// limit (64 and 65 characters, `.`, `:`, `/` and a non-ASCII letter).
+    #[test]
+    fn a_name_is_taken_by_a_wire_only_as_one_to_sixty_four_letters_digits_underscores_and_hyphens()
+    {
+        for fits in [
+            "a",
+            "read_file",
+            "mcp__weather__get-forecast",
+            "z".repeat(64).as_str(),
+        ] {
+            assert!(is_wire_tool_name(fits), "{fits}");
+        }
+        for refused in ["", "a b", "a.b", "a:b", "é", "a/b", "z".repeat(65).as_str()] {
+            assert!(!is_wire_tool_name(refused), "{refused}");
+        }
+    }
+
     #[test]
     fn a_missing_model_is_tolerated() {
         let raw = r#"{"choices":[{"message":{"content":"x"}}]}"#;
@@ -2775,6 +3102,95 @@ mod tests {
         assert_eq!(parsed.usage().prompt_tokens, 120);
         assert_eq!(parsed.usage().completion_tokens, 34);
         assert_eq!(parsed.usage().total(), 154);
+        assert!(parsed.usage().usage_stated);
+    }
+
+    /// A reply with no usage block states no usage, and one with both counts does. The swarm
+    /// record writes no count for the first.
+    ///
+    /// Rejects: a reply whose absent usage block reads as a stated zero, and one stated from a
+    /// single count.
+    #[test]
+    fn a_response_states_usage_only_where_it_holds_both_counts() {
+        let without = r#"{"model":"m","choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(without).unwrap();
+        assert!(!parsed.usage().usage_stated);
+        let only_output = r#"{"model":"m","usage":{"completion_tokens":4},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(only_output).unwrap();
+        assert!(!parsed.usage().usage_stated);
+        let only_prompt = r#"{"model":"m","usage":{"prompt_tokens":4},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(only_prompt).unwrap();
+        assert!(!parsed.usage().usage_stated);
+        assert_eq!(parsed.usage().prompt_tokens, 4);
+        let only_cache_counts = r#"{"model":"m","usage":{"prompt_cache_hit_tokens":3,
+            "prompt_cache_miss_tokens":1},"choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(only_cache_counts).unwrap();
+        assert!(!parsed.usage().usage_stated);
+        let with = r#"{"model":"m","usage":{"prompt_tokens":0,"completion_tokens":0},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(with).unwrap();
+        assert!(parsed.usage().usage_stated);
+        let deepseek = r#"{"model":"m","usage":{"completion_tokens":2,
+            "prompt_cache_hit_tokens":3,"prompt_cache_miss_tokens":1},
+            "choices":[{"message":{"content":"hi"}}]}"#;
+        let parsed: ChatResponse = serde_json::from_str(deepseek).unwrap();
+        assert!(parsed.usage().usage_stated);
+    }
+
+    fn counted(prompt: u64, completion: u64, usage_stated: bool) -> Usage {
+        Usage {
+            prompt_tokens: prompt,
+            completion_tokens: completion,
+            usage_stated,
+            ..Usage::default()
+        }
+    }
+
+    /// A sum is stated only where every request in it was. An empty tally holds no request, so it
+    /// takes the flag of what is added, and a side that holds no figure adds nothing to the flag.
+    ///
+    /// Rejects: a sum that is stated where either part was.
+    #[test]
+    fn a_sum_is_stated_only_where_each_request_in_it_was() {
+        let mut total = Usage::default();
+        total.add(counted(10, 2, true));
+        assert!(total.usage_stated, "an empty tally takes the flag added");
+        total.add(counted(5, 1, true));
+        assert!(total.usage_stated, "stated and stated stays stated");
+        assert_eq!((total.prompt_tokens, total.completion_tokens), (15, 3));
+        total.add(counted(4, 1, false));
+        assert!(
+            !total.usage_stated,
+            "an unstated reply makes the sum unstated"
+        );
+        total.add(counted(1, 1, true));
+        assert!(!total.usage_stated, "a stated reply does not restore it");
+
+        let mut unstated = counted(10, 2, false);
+        unstated.add(counted(5, 1, true));
+        assert!(!unstated.usage_stated, "unstated and stated is unstated");
+
+        let mut stated = counted(10, 2, true);
+        stated.add(Usage::default());
+        assert!(stated.usage_stated, "a side with no figure adds no request");
+    }
+
+    /// A request that was made and whose reply held no usage is unstated, even where it measured
+    /// nothing, so a sum with it is unstated.
+    ///
+    /// Rejects: `add_request` that skips an empty side as `add` does.
+    #[test]
+    fn a_request_that_stated_nothing_makes_the_sum_of_requests_unstated() {
+        let mut sum = counted(10, 2, true);
+        sum.add_request(Usage::default());
+        assert!(!sum.usage_stated);
+        assert_eq!((sum.prompt_tokens, sum.completion_tokens), (10, 2));
+
+        let mut both = counted(10, 2, true);
+        both.add_request(counted(1, 1, true));
+        assert!(both.usage_stated);
     }
 
     /// Not every server reports usage, and a missing count must read as zero rather than
@@ -3188,6 +3604,140 @@ mod tests {
         );
     }
 
+    /// A GPT-6.2 or later Responses prompt of 1,000 tokens that holds 250 of uncached instructions
+    /// and read the other 750 read all it could. Comparing the read with the whole prompt would
+    /// count that as a partial miss, and a read of 749 is still one, with the instruction amount
+    /// kept apart from both uncached figures.
+    #[test]
+    fn a_full_read_of_the_eligible_prefix_is_not_a_miss_but_a_partial_one_still_is() {
+        let usage = |read: u64| Usage {
+            prompt_tokens: 1000,
+            cached: Cached {
+                read_tokens: read,
+                stated: true,
+                ..Cached::default()
+            },
+            ..Usage::default()
+        };
+        assert_eq!(
+            cache_miss_category(&usage(750)),
+            CacheMissCategory::CauseNotDetermined,
+            "without the estimate the read is partial"
+        );
+        assert_eq!(
+            cache_miss_category_excluding(&usage(750), 250),
+            CacheMissCategory::NotACause
+        );
+        assert_eq!(
+            cache_miss_category_excluding(&usage(749), 250),
+            CacheMissCategory::CauseNotDetermined
+        );
+        assert_eq!(
+            cache_miss_category_excluding(&usage(0), 250),
+            CacheMissCategory::StatedZero,
+            "a read of zero stays a miss whatever the instructions were"
+        );
+        assert_eq!(
+            cache_miss_category_excluding(&Usage::default(), 250),
+            CacheMissCategory::Unstated,
+            "absent usage metadata stays unstated"
+        );
+
+        let mut counts = CacheMissCounts::default();
+        counts.record_excluding(&usage(750), 250);
+        assert_eq!(counts.misses(), 0);
+        assert_eq!(counts.instruction_requests, 1);
+        assert_eq!(counts.instruction_uncached, 250);
+        counts.record_excluding(&usage(700), 250);
+        assert_eq!(counts.cause_not_determined, 1);
+        assert_eq!(
+            counts.cause_not_determined_uncached, 50,
+            "the uncached figure leaves the instruction amount out"
+        );
+        assert_eq!(counts.instruction_uncached, 500);
+    }
+
+    /// An estimate larger than the prompt is cut to the prompt, and a request with no stated read
+    /// records no instruction amount, so a figure the service did not report is not invented.
+    #[test]
+    fn the_instruction_amount_is_kept_only_where_a_read_was_stated_and_within_the_prompt() {
+        let mut counts = CacheMissCounts::default();
+        let stated = Usage {
+            prompt_tokens: 100,
+            cached: Cached {
+                read_tokens: 10,
+                stated: true,
+                ..Cached::default()
+            },
+            ..Usage::default()
+        };
+        counts.record_excluding(&stated, 5_000);
+        assert_eq!(counts.instruction_uncached, 100);
+        let mut unstated = CacheMissCounts::default();
+        unstated.record_excluding(&Usage::default(), 5_000);
+        assert_eq!(unstated.unstated, 1);
+        assert_eq!(unstated.instruction_requests, 0);
+        assert_eq!(unstated.instruction_uncached, 0);
+
+        let mut zero = CacheMissCounts::default();
+        let stated_zero = Usage {
+            prompt_tokens: 100,
+            cached: Cached {
+                read_tokens: 0,
+                stated: true,
+                ..Cached::default()
+            },
+            ..Usage::default()
+        };
+        zero.record_excluding(&stated_zero, 40);
+        assert_eq!(zero.stated_zero, 1);
+        assert_eq!(zero.instruction_requests, 0, "a stated zero kept an amount");
+        assert_eq!(zero.instruction_uncached, 0);
+        assert_eq!(
+            zero.stated_zero_uncached, 100,
+            "the estimate was taken off a stated zero"
+        );
+    }
+
+    /// The estimate is a length, never above the cap, and rounds up.
+    #[test]
+    fn the_instruction_estimate_is_derived_from_a_length_and_bounded() {
+        assert_eq!(instruction_estimate(0), 0);
+        assert_eq!(instruction_estimate(1), 1);
+        assert_eq!(instruction_estimate(4), 1);
+        assert_eq!(instruction_estimate(5), 2);
+        assert_eq!(instruction_estimate(4_000), 1_000);
+        assert_eq!(instruction_estimate(usize::MAX), MAX_INSTRUCTION_ESTIMATE);
+    }
+
+    /// Only a name that declares GPT 6.2 or later, from the configured model alone, has uncached
+    /// top-level instructions.
+    #[test]
+    fn only_a_declared_gpt_6_2_or_later_has_uncached_instructions() {
+        for later in [
+            "gpt-6.2",
+            "gpt-6.2-sol",
+            "gpt-6.10",
+            "gpt-7",
+            "openai/gpt-6.3-terra",
+        ] {
+            assert!(instructions_uncached_for(later), "{later}");
+        }
+        for earlier in [
+            "gpt-6.1-sol",
+            "gpt-6-astra",
+            "gpt-6",
+            "gpt-5.6-luna",
+            "gpt-",
+            "gpt-x",
+            "claude-6.2",
+            "my-gpt-6.2",
+            "",
+        ] {
+            assert!(!instructions_uncached_for(earlier), "{earlier}");
+        }
+    }
+
     /// A stated read equal to the prompt covered it. Classifying every positive read as a miss
     /// without a local cause would count that hit as unexplained.
     #[test]
@@ -3253,6 +3803,7 @@ mod tests {
                 stated,
             },
             cost: Costs::default(),
+            usage_stated: true,
         }
     }
 

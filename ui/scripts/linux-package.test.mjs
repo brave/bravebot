@@ -41,10 +41,12 @@ function bundle(t, extra = {}) {
     mkdirSync(join(dir, name, '..'), { recursive: true })
     writeFileSync(join(dir, name), contents)
   }
-  // The agent the app runs, which `make app-bundles-linux` installs executable and the packager
-  // copies in as it found it.
-  writeFileSync(join(dir, 'resources', 'bravebot-rpc'), 'ELF')
-  chmodSync(join(dir, 'resources', 'bravebot-rpc'), 0o755)
+  // The agent the app runs and the ACP server an editor starts, which `make app-bundles-linux`
+  // installs executable and the packager copies in as it found them.
+  for (const helper of ['bravebot-rpc', 'bravebot-acp']) {
+    writeFileSync(join(dir, 'resources', helper), 'ELF')
+    chmodSync(join(dir, 'resources', helper), 0o755)
+  }
   return { root, dir }
 }
 
@@ -150,10 +152,11 @@ test('the modes a package records are the same whichever umask staged it', (t) =
   for (const [path, mode] of modes.filter(([at]) => statSync(at).isDirectory())) {
     assert.equal(mode, 0o755, `${path} is ${mode.toString(8)}`)
   }
-  // Normalising the modes takes nothing off the two files whose own bits matter: the helper the
-  // app needs setuid, and the agent it has to be able to run.
+  // Normalising the modes takes nothing off the files whose own bits matter: the helper the app
+  // needs setuid, the agent it has to be able to run, and the ACP server an editor runs.
   assert.equal(statSync(join(payload, INSTALL_DIR.slice(1), SANDBOX)).mode & 0o7777, 0o4755)
   assert.equal(statSync(join(payload, INSTALL_DIR.slice(1), 'resources', 'bravebot-rpc')).mode & 0o7777, 0o755)
+  assert.equal(statSync(join(payload, INSTALL_DIR.slice(1), 'resources', 'bravebot-acp')).mode & 0o7777, 0o755)
 })
 
 // Measured on a packaged bundle under Xvfb: the main window carries
@@ -252,6 +255,10 @@ test('the rpm packages every path the staged tree installs', (t) => {
     }
   }
   walk(payload, '')
+  // The ACP server is claimed through the bundle's directory entry, so it has to be staged under
+  // that directory for the rpm to carry it.
+  assert.ok(claimed.has(INSTALL_DIR), `no %files entry claims ${INSTALL_DIR}`)
+  assert.ok(existsSync(join(payload, INSTALL_DIR.slice(1), 'resources', 'bravebot-acp')), `${INSTALL_DIR}/resources/bravebot-acp is not staged`)
 })
 
 test('a bundle with no packaged app in it is refused, rather than packaged around a broken link', (t) => {

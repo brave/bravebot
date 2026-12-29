@@ -1471,6 +1471,52 @@ fn undo_warnings_name_recorded_causes() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// SESSION-44: undoing a session's first turn keeps a record that holds voice lines, because the
+/// lines of a call made after that turn are in it. Rejects a rewind that discards the record.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn undoing_the_first_turn_keeps_a_record_that_holds_voice_lines() {
+    if !in_isolated_profile() {
+        return;
+    }
+    let root = scratch_dir("undo-keeps-voice-lines");
+    std::fs::create_dir_all(&root).unwrap();
+    let workspace = Workspace::new(&root).unwrap();
+    let mut session = Session::new("test");
+    let mut conversation = Conversation::new();
+    let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+    let mut programs = TrustedPrograms::new();
+    let mut stored = sessions::Handle::begin(
+        workspace.root(),
+        sessions::Front::Terminal,
+        bravebot_stamp::BUILD,
+    );
+    session.rewind.open(
+        rewind_point(&session, &conversation, &trust, &programs, &stored),
+        "work".into(),
+    );
+    stored.carry_voice(vec![sessions::VoiceLine::said(
+        sessions::VoiceKind::User,
+        "hello",
+        None,
+    )]);
+    rewind(
+        &mut session,
+        &mut conversation,
+        &mut trust,
+        &mut programs,
+        &mut stored,
+        &workspace,
+        &mut None,
+        &mut bravebot_agent::confirm::Unattended,
+        1,
+    );
+    let record = sessions::load(workspace.root(), stored.id()).expect("the record is kept");
+    assert_eq!(record.voice.len(), 1, "the voice line is in the record");
+    stored.discard_unwritten("");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// Missing gap evidence must warn and keep the record even when no backed-up files need restoring.
 #[test]
 fn resumed_undo_keeps_the_record_when_gap_evidence_is_missing() {
@@ -2716,7 +2762,8 @@ fn a_prompt_stopped_before_any_reply_is_sent_once_when_it_is_sent_again() {
             0,
         );
         conversation = carried;
-        assert_eq!(held, 1, "the stopped turn did not hold its prompt");
+        // The statement of the model is said in front of the prompt, and leaves with it (INSTR-9).
+        assert_eq!(held, 2, "the stopped turn did not hold its prompt");
         assert_eq!(
             session.input(),
             "summarise the readme",
@@ -2802,9 +2849,10 @@ fn a_stopped_prompt_that_stays_sent_stays_in_the_conversation() {
                 && entry.text == "summarise the readme"),
         "the prompt left the transcript"
     );
+    // The statement of the model, then the prompt (INSTR-9).
     assert_eq!(
         conversation.len(),
-        1,
+        2,
         "the prompt stayed in the transcript and left the conversation"
     );
     std::fs::remove_dir_all(root).unwrap();
@@ -2839,8 +2887,9 @@ fn a_prompt_stopped_after_a_round_of_tool_calls_keeps_the_round_in_the_conversat
         1,
     );
 
+    // The statement of the model (INSTR-9), the prompt, the call and its result.
     assert_eq!(
-        held, 3,
+        held, 4,
         "the turn did not get as far as a round of tool calls"
     );
     assert_eq!(
@@ -2849,8 +2898,8 @@ fn a_prompt_stopped_after_a_round_of_tool_calls_keeps_the_round_in_the_conversat
         "the round the planner did was taken out of the conversation"
     );
     assert_eq!(
-        conversation.messages()[0].message.role,
-        bravebot_aichat::protocol::Role::User,
+        conversation.messages()[1].message.content.text(),
+        "summarise the readme",
         "the round no longer follows the prompt that asked for it"
     );
     std::fs::remove_dir_all(root).unwrap();

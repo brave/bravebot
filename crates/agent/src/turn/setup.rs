@@ -191,7 +191,7 @@ pub(super) fn offered_tools<S: Sink>(
     let mut offered = tools::for_delegate(
         spec.capabilities(),
         spec.tools(),
-        delegate_may_delegate(spec, delegates).then_some(delegates),
+        delegate_may_delegate(spec, delegates).then_some(&delegates.for_a_planner()),
         task.deadlines,
     );
     if workspace.checkout().is_some() {
@@ -233,7 +233,7 @@ fn planner_table(
     }
     tools::offer_remember(&mut offered);
     tools::offer_propose_rule(&mut offered);
-    if tools::keeps_links(task.keeps_links) {
+    if tools::keeps_links(task.keeps_links) && task.delegate.is_none() {
         tools::offer_set_link(&mut offered);
     }
     tools::offer_recall(&mut offered);
@@ -246,8 +246,13 @@ fn planner_table(
     // Only with `swarm` on and a kind to start. With it off the list holds no `team_board`, so a
     // planner that cannot use it is not offered it (DELEGATE-36, TEAMBOARD-4). From the person's
     // settings and the definitions, never content.
-    if swarm && !reached.is_empty() {
-        let kinds: Vec<String> = reached.names().into_iter().map(str::to_string).collect();
+    if swarm && !reached.for_a_planner().is_empty() {
+        let kinds: Vec<String> = reached
+            .for_a_planner()
+            .names()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
         tools::offer_team_board(&mut offered, &kinds, pools);
     }
     if task.permission_mode.get() == crate::PermissionMode::Plan {
@@ -280,7 +285,7 @@ pub(super) fn delegate_may_delegate(
     spec: &bravebot_core::delegate::DelegateSpec,
     delegates: &Definitions,
 ) -> bool {
-    spec.may_delegate() && !delegates.is_empty()
+    spec.may_delegate() && !delegates.for_a_planner().is_empty()
 }
 
 /// Who answers a read of what a run printed: nobody in a bypass with no screening, a check's

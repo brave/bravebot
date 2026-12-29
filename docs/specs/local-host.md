@@ -309,7 +309,7 @@ The bridge tells the host of each moment a session can come to reach more, befor
 - when the trust question is answered, with the scope the answer leaves;
 - when the person approves, for the turn, a fetch of a web host or a line run with no sandbox, which no ceiling holds.
 
-A scope that cannot be read is not taken to be inside a ceiling. A write the person approves is inside the session's workspace, and a line run confined is held to the sandbox the scope names, so neither stops a connection.
+A scope that cannot be read is not taken to be inside a ceiling. A write the person approves is inside the session's workspace, and a line run confined is held to the sandbox the scope names, so neither stops a connection. The trust a completed write leaves on the file it wrote ([trust map](trust-map.md#TRUST-4)) is not part of the scope's trusted paths, so the turn that starts after the write stops no connection either, and a session read back from its record keeps that difference. A trust from the person's answer, `/add-dir` or a named file is part of them.
 
 At each of these moments, each attached connection whose ceiling does not cover the session, as `Scope::covers` decides, is stopped for that session:
 
@@ -357,6 +357,8 @@ A person answering on the computer can let each paired device watching the sessi
 `verified-by: bravebot_ui_bridge::scope_tests::the_trust_answer_is_told_to_the_scope_watch_before_anything_it_makes_the_bridge_say`
 `verified-by: bravebot_ui_bridge::scope_tests::a_turn_is_told_to_the_scope_watch_before_anything_of_it_is_sent`
 `verified-by: bravebot_ui_bridge::session_client::a_join_refused_as_stopped_succeeds_once_the_person_approves_it`
+`verified-by: bravebot_ui_bridge::session_client::a_turn_started_after_a_write_the_phone_approved_does_not_stop_the_phone`
+`verified-by: bravebot_session::sessions::a_trust_a_write_left_is_still_the_writes_once_the_record_is_read_back`
 
 <a id="HOST-16"></a>
 ### HOST-16: a connection held to a ceiling is sent a device's view

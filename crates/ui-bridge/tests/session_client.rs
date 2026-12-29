@@ -31,8 +31,8 @@ use bravebot_session_client::pairing::{
     self, EXPORTER_CONTEXT, EXPORTER_LABEL, KeptSend, PairingRecord, PairingRequest, Storage,
 };
 use bravebot_session_client::{
-    Client, ClientError, Decision, JoinRefusal, Keepalive, MessageStatus, Options, Timer,
-    Transport, WeakClient, Workspace,
+    Client, ClientError, Decision, JoinRefusal, Keepalive, MessageStatus, Options, RefusalReason,
+    Timer, Transport, WeakClient, Workspace,
 };
 use std::ffi::OsStr;
 use std::future::Future;
@@ -488,7 +488,8 @@ fn a_phone_that_connects_again_joins_from_the_snapshot_and_settles_a_send_cut_of
     let id = session.id().to_owned();
 
     wire.stop_reading();
-    let mut sending = Box::pin(session.send("are you there"));
+    let sending = session.send("are you there");
+    let mut sending = pin!(sending);
     let mut context = Context::from_waker(Waker::noop());
     assert!(sending.as_mut().poll(&mut context).is_pending());
     // The host's answer is read here, out of the client's sight, so the host has taken the send
@@ -571,6 +572,153 @@ fn a_join_refused_as_stopped_succeeds_once_the_person_approves_it() {
     host.says(&format!("approved phone for {id}"));
     let joined = block_on(again.attach(&id)).unwrap();
     assert!(joined.view().is_some());
+}
+
+/// Whether the host's `devices` command lists the paired phone as stopped in a session. The host
+/// writes a device's `stopped in` line, if it has one, before the line of its ceiling that names the
+/// project directory, so the listing is read to that line with a deadline, and a host that never
+/// says it fails here with what it did say.
+fn listed_as_stopped(host: &mut Host) -> bool {
+    host.command("devices");
+    host.says("phone control");
+    let deadline = Instant::now() + support::PATIENCE;
+    let mut heard = Vec::new();
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match host.said.recv_timeout(left) {
+            Ok(line) if line.contains(THE_PROJECT_LINE) => {
+                return heard
+                    .iter()
+                    .any(|line: &String| line.contains("stopped in"));
+            }
+            Ok(line) => heard.push(line),
+            Err(_) => break,
+        }
+    }
+    panic!("the host never listed the phone's ceiling; it said {heard:?}")
+}
+
+/// The first line of a device's ceiling in the host's `devices` listing, after any `stopped in` line.
+const THE_PROJECT_LINE: &str = "the project directory";
+
+/// A control phone's yes to the startup question widens its session past its ceiling and stops it
+/// there (HOST-15). The client is told what went past, a send is refused with the reason, and the
+/// host's `devices` says where until the person approves the phone, when the host sends the view
+/// again and the stop ends.
+#[test]
+fn a_phones_trust_yes_stops_it_and_the_person_approving_ends_the_stop() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let mut host = host_on(&scratch, &kept, &[], &[("test", "none")], "127.0.0.1:0");
+    let _client = host.client();
+    host.says("listening on");
+    let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
+    let app = app(
+        &Arc::new(phone),
+        &record,
+        Arc::new(Memory::default()),
+        &scratch,
+    );
+    app.link.foreground();
+    let client = app.served();
+    let session = block_on(client.create_session("project")).unwrap();
+    block_on(session.answer_trust(true, &[])).unwrap();
+
+    app.until("told it was stopped", |_| {
+        session.view().is_some_and(|view| view.stopped.is_some())
+    });
+    assert_eq!(
+        session.view().unwrap().stopped,
+        Some(vec!["the trusted paths".to_owned()])
+    );
+    assert!(listed_as_stopped(&mut host));
+    let refused = block_on(session.send("anything")).err().unwrap();
+    assert_eq!(
+        refused.refusal_reason(),
+        Some(RefusalReason::PastCeiling),
+        "{refused:?}"
+    );
+
+    host.command(&format!("approve phone {}", session.id()));
+    host.says("approved phone for");
+    app.until("the stop ended", |_| {
+        session.view().is_some_and(|view| view.stopped.is_none())
+    });
+    assert!(!listed_as_stopped(&mut host));
+}
+
+/// A control phone approves a write on its own session, whose workspace the host holds untrusted.
+/// The write stops no connection, and neither does the turn that starts next: the file the person
+/// approved is trusted because a write left it so, which is not a widening of the session's
+/// trusted paths (HOST-15). A send after the write is accepted and the host's `devices` never
+/// lists the phone as stopped.
+#[test]
+fn a_turn_started_after_a_write_the_phone_approved_does_not_stop_the_phone() {
+    let scratch = Scratch::new();
+    let kept = Kept::default();
+    let endpoint = support::a_model_that_writes(std::path::Path::new("notes.md"));
+    let service = [
+        ("BRAVE_AI_CHAT_ENDPOINT", OsStr::new(&endpoint)),
+        ("BRAVE_AI_CHAT_PREMIUM_ENDPOINT", OsStr::new(&endpoint)),
+        ("BRAVEBOT_DEFAULT_MODEL", OsStr::new("stub-model")),
+    ];
+    let mut host = host_on(
+        &scratch,
+        &kept,
+        &service,
+        &[("test", "none")],
+        "127.0.0.1:0",
+    );
+    let _client = host.client();
+    host.says("listening on");
+    let (phone, record) = paired_through_the_client(&mut host, &scratch, "phone", "control");
+    let app = app(
+        &Arc::new(phone),
+        &record,
+        Arc::new(Memory::default()),
+        &scratch,
+    );
+    app.link.foreground();
+    let client = app.served();
+    let session = block_on(client.create_session("project")).unwrap();
+    block_on(session.answer_trust(false, &[])).unwrap();
+    assert!(!listed_as_stopped(&mut host), "the trust no stopped it");
+
+    block_on(app.link.send(&session, "write the notes")).unwrap();
+    app.until("asked about the write", |_| {
+        session.view().is_some_and(|view| {
+            view.pending
+                .as_ref()
+                .is_some_and(|pending| pending.kind == "confirm")
+        })
+    });
+    let request = session.view().unwrap().pending.as_ref().unwrap().request;
+    block_on(session.decide(request, Decision::Approve, &[])).unwrap();
+    app.until("the turn ended", |_| {
+        session.view().is_some_and(|view| {
+            view.pending.is_none() && format!("{:?}", view.status) == "Completed"
+        })
+    });
+    assert!(scratch.path("project").join("notes.md").exists());
+    assert!(
+        !listed_as_stopped(&mut host),
+        "the approved write stopped the phone"
+    );
+
+    let first_turn = session.view().unwrap().turn;
+    block_on(app.link.send(&session, "write the notes again")).unwrap();
+    // Whether the replace asks or not, the second turn ends and the phone is not stopped for it.
+    app.until("the second turn ended", |_| {
+        session.view().is_some_and(|view| {
+            view.turn > first_turn
+                && view.pending.is_none()
+                && format!("{:?}", view.status) == "Completed"
+        })
+    });
+    assert!(session.view().unwrap().stopped.is_none());
+    assert!(
+        !listed_as_stopped(&mut host),
+        "the turn after the approved write stopped the phone"
+    );
 }
 
 // ---------------------------------------------------------------- the link

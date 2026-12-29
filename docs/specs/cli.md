@@ -958,7 +958,7 @@ already in the read buffer is read however late it is.
 
 **A known cost.** A line that is only `exit` or `quit` is sent as a prompt and starts a turn, where
 the interface that draws says so in the row under the box while the turn runs
-([CMD-2](commands.md#CMD-2)). This mode has no slash commands, except the one word below, and no
+([CMD-2](commands.md#CMD-2)). This mode has no slash commands, except the two words below, and no
 row, and the end of the input is its only way out.
 
 **One word that is not a prompt.** A line that is `/event`, or `/event` followed by an MCP server's
@@ -966,9 +966,23 @@ alias and one of the three fixed questions ([SERVERS-29](mcp-servers.md#SERVERS-
 it is in the interface that draws and is not sent as a prompt. The bare word lists the servers that
 left events waiting as an alias and a count each. With a server and a question it has the oldest event
 of that server read in the next turn, once. Any other words after it are refused in the driver's
-words and set nothing. This is the one slash word this mode takes. The mode has no hint line, so an
+words and set nothing. The mode has no hint line, so an
 event is said only by this word, and where a call to that server or a turn looks at its pipe.
 
+**A line that names an MCP server's prompt runs it, read the same way `-p`'s own line is
+(CLI-46).** A line beginning `/mcp__<alias>__<word>` whose arguments parse is sent as the prompt it
+is and the turn fetches it, labelled the way [mcp.md](mcp.md) says; one whose arguments do not
+parse is refused rather than sent, naming the word that is wrong, since there is no box here to
+leave the line in. This mode has no menu to list a server's prompts in, so a line that is `/mcp`
+alone lists the prompt each server this session reached offers, by its word, and sends nothing;
+words after it make the line a prompt like any other ([CMD-2](commands.md#CMD-2)), since this
+`/mcp` takes none. It is narrower than the `/mcp` of the interface that draws, which also starts,
+stops and lists a server's tools ([CMD-8](commands.md#CMD-8)): this mode has no command that does
+any of those, so its `/mcp` means only this one reading.
+
+`verified-by: bravebot_cli::plain::a_line_naming_an_unparsable_mcp_prompt_is_refused_and_not_sent_as_a_prompt`
+`verified-by: bravebot_cli::plain::a_bare_mcp_line_lists_the_prompts_and_sends_nothing`
+`verified-by: bravebot_cli::plain::mcp_followed_by_words_is_a_prompt`
 `verified-by: bravebot_cli::plain::a_servers_form_closes_when_its_time_passes_and_answers_every_question_timed_out`
 `verified-by: bravebot_cli::plain::a_session_in_lines_asks_the_terminal_for_nothing`
 `verified-by: bravebot_cli::plain::an_event_line_sets_the_next_turns_read_and_is_not_a_prompt`
@@ -1741,6 +1755,7 @@ what it leaves out is permission: nothing is added to what the planner may do.
 `verified-by: bravebot_cli::running::a_run_without_the_safe_flag_says_nothing_of_safe_mode`
 `verified-by: bravebot_cli::running::a_safe_session_sends_no_agents_file_from_its_checkout_a_plain_one_sends`
 `verified-by: bravebot_cli::main::the_safe_flag_is_taken_out_wherever_it_appears`
+`verified-by: bravebot_agent::safe::a_safe_session_carries_no_stale_sentence_from_the_projects_agents_file`
 
 <a id="CLI-23"></a>
 ### CLI-23: `auth status` says whether a sign-in is usable, and its exit status says it too
@@ -3358,6 +3373,46 @@ are required and each is taken once, in either order. A word that opens with `-`
 run with no workers and a baseline no run is called are refused with the status for an argument
 (CLI-6) and print no figures.
 
+`stats compare` also takes the records of swarm runs ([DELEGATE-64](delegation.md#DELEGATE-64))
+in place of the file, each named by its path or by the id that names it in the `swarm-runs`
+directory, and the baseline is the id of one of them, which is its file name without `.jsonl`. A word
+that names a file in the working directory is that file, and is taken for an id only where it names
+no file and is made of hexadecimal digits and `-`. A
+single file that is not a swarm record is the list of runs above, read as before. A record is read
+for the numbers and fixed words of its lines only: `kind`, `at_ms`, `workers`, `delegate`, a
+delegate line's `model` and a request line's `input_tokens` and `output_tokens`. No answer's text,
+tool call or other key is read, and a line that holds a forged `kind` inside a string is one string,
+not a line. From a record the run's `workers` is the largest `workers` line, `setup_ms` is the least
+`at_ms` of a `delegate` line, and the model is the models the delegates ran on, each once, joined by
+`+`. The usage has one entry for each delegate: the sum of the `input_tokens` and `output_tokens` of
+its `request` lines, whatever their `purpose`, whose `at_ms` is no later than the confirmed time, so
+a run's tokens are those spent by the moment the person confirmed, including a delegate's
+compactions, processors, checks and server-list checks. A delegate with no `request` line, or with a
+`request` line written no later than that time that holds no `input_tokens` and `output_tokens` (the
+service stated no usage for that request), has no figure, so the
+run's tokens are incomplete and the coverage is drawn out of all its delegates, which can be more
+than its `workers`.
+
+A record holds no outcome, milestone or confirmation, because it is written by the run alone. The
+person confirms it with `bravebot stats confirm [<record>] --task <word> --milestone <word>
+--revision <word> --outcome <finished|failed|stopped> [--at <seconds>]`, each flag once. It writes
+the person's typed words, the outcome and the time, `--at` seconds from the start of the turn that
+ran the swarm, which is the clock of `at_ms`, as `confirmed_ms` in whole milliseconds, to
+`<run>.confirm.json` beside the record, and writes nothing taken from the record, which it opens
+only to check that it is one and leaves as it was. A `finished` outcome needs `--at`. For every
+outcome, `--at` is refused where it is zero or where its milliseconds do not fit in a number, and
+nothing is written. An omitted `<record>` is the latest record in the swarm-runs directory, the
+greatest `<seconds>-<hex>` name with the seconds compared as numbers, found from the file names
+alone, and `stats confirm` prints its id before the confirmation line. A directory with no record
+is refused with status 2 and nothing is written. A swarm run prints no id. The sidecar name replaces the record's extension, so a record `<run>.jsonl` and
+a file `<run>.json` in one directory have the same sidecar.
+A word that is empty, is more than 60 characters, has a control character or a mark that reorders
+text, or has a run of white space or white space at either end is refused and not cleaned, so the
+file holds what was typed. A record with no confirmation beside it has no time, so it is not
+confirmed: it is listed under `Not compared:` and gives no ratio, and its answer's text, which may
+say the milestone was reached, is not read. A confirmation that cannot be read, or that is more than
+8 MiB, is refused.
+
 A run is compared when its task, model, revision and milestone are equal to the baseline's, its
 outcome is `finished` and its `confirmed_ms` is more than zero. The table has a row for each, the
 baseline first, with the workers, the setup time and the elapsed time in whole seconds, the input
@@ -3370,23 +3425,23 @@ compared:` in the order of the file with its reason: the names of the fields in 
 from the baseline, that it ended on an error, that it was stopped, or that the milestone was not
 confirmed. A run that failed or was stopped is listed so whatever else it carries.
 
-A token figure is complete only where `usage` has exactly one entry for each worker and every entry
-has both figures. Otherwise the run shows `-` for its tokens and for its token ratio, shows the
-number of workers that are covered, and keeps its speedup. A baseline with incomplete tokens gives
-no run a token ratio. A baseline that failed, was stopped or has no confirmed time is left out, and
-no run has a ratio. The output says so, and the runs that match it are drawn with `-` for both
-ratios. The sums and the ratios stop at the largest number a count holds.
+A token figure is complete only where `usage` has exactly one entry for each worker (each delegate,
+for a record) and every entry has both figures. Otherwise the run shows `-` for its tokens and for
+its token ratio, shows the number of workers that are covered, and keeps its speedup. A baseline
+with incomplete tokens gives no run a token ratio. A baseline that failed, was stopped or has no
+confirmed time is left out, and no run has a ratio. The output says so, and the runs that match it
+are drawn with `-` for both ratios. The sums and the ratios stop at the largest number a count
+holds.
 
-It writes nothing and starts no worker. It reads no session record, no report and no model output:
-the decisions are comparisons of the equality of four words, a fixed outcome word and numbers the
-person wrote, so a report that claims the milestone was reached confirms nothing, and no figure is
-extrapolated or rerun. Only a run's `id`, `task`, `model`, `revision` and `milestone`, which the
-person wrote, are words that are not fixed. The sentence that says what the figures are draws those
-five of the baseline, the table and the list under `Not compared:` draw the `id` of each run, and
-each word is drawn with the characters a terminal would act on removed and cut to 60 characters.
-The figures the table is built from are the person's, and the record of a session does not keep the
-time a milestone was confirmed or what each worker spent, so a swarm's comparison is taken from a
-file the person keeps.
+`stats compare` writes nothing and starts no worker, and `stats confirm` writes only the one file
+above. Neither reads a report or model output: the decisions are comparisons of the equality of
+four words, a fixed outcome word and numbers the person wrote or the driver counted, so a report
+that claims the milestone was reached confirms nothing, and no figure is extrapolated or rerun. Only
+a run's `id`, `task`, `model`, `revision` and `milestone`, which the person wrote or, for the
+model, which the run's own `delegate` lines name, are words that are not fixed. The sentence that
+says what the figures are draws those five of the baseline, the table and the list under `Not
+compared:` draw the `id` of each run, and each word is drawn with the characters a terminal would
+act on removed and cut to 60 characters.
 
 **Why.** A person choosing how many workers to give a task needs to know what the extra workers
 bought in time and what they cost in tokens, for the same task, model and revision, measured to a
@@ -3395,17 +3450,25 @@ never got there, or whose usage is partly missing, reads as a result and is not 
 
 **Known costs.**
 
-- The comparison needs a file the person writes. The record keeps a session's total tokens and turn
-  times ([SESSION-11](sessions.md#SESSION-11), [SESSION-12](sessions.md#SESSION-12)) and not the
-  number of workers, the time of a milestone or what each worker spent, so `stats compare` cannot
-  read them from the records. Recording them is a change to the record that this command does not
-  make.
+- The moment a milestone was reached is the person's to say, with `stats confirm`. The record
+  keeps the number of workers, the time of each line and what each request spent, and the
+  person's confirmation is a separate file, so a record that was never confirmed cannot be
+  compared. The record of a session keeps its total tokens and turn times
+  ([SESSION-11](sessions.md#SESSION-11), [SESSION-12](sessions.md#SESSION-12)) and nothing of
+  this.
 - A run is as comparable as the person says it is. Two runs given equal words for a task are taken
   as one task, and the command cannot tell that they were not.
 - A speedup of runs whose setup differs includes the difference, since the elapsed time includes
   setup. The setup time is drawn beside it so the two can be told apart.
+- A request that is still running at the confirmed time has no line yet, so the tokens it spends
+  are not counted. A request is written when it ends.
+- A delegate that waits for a pool slot or for the gate on first requests is already counted in
+  `workers`, because the count starts when the driver starts the delegate's thread
+  ([DELEGATE-64](delegation.md#DELEGATE-64)). The figure can be more than the number of delegates
+  that ran at the same moment.
 
 `verified-by: bravebot_session::compare::five_workers_at_sixty_minutes_and_twenty_at_thirty_read_two_times_and_one_and_a_half`
+`verified-by: bravebot_session::recorded::a_delegate_with_a_request_line_holding_no_counts_is_not_measured`
 `verified-by: bravebot_session::compare::a_run_that_differs_in_one_of_task_model_revision_or_milestone_is_left_out_by_name`
 `verified-by: bravebot_session::compare::one_workers_missing_usage_withholds_the_token_ratio_and_keeps_the_timing`
 `verified-by: bravebot_session::compare::a_worker_with_one_figure_is_not_covered_and_an_extra_entry_does_not_cover_for_it`
@@ -3417,6 +3480,26 @@ never got there, or whose usage is partly missing, reads as a result and is not 
 `verified-by: bravebot_session::compare::a_left_out_baseline_is_listed_in_the_order_of_the_file`
 `verified-by: bravebot_session::compare::a_baseline_with_incomplete_tokens_gives_no_run_a_token_ratio_and_keeps_the_speedups`
 `verified-by: bravebot_session::compare::a_file_with_a_repeated_id_or_no_workers_or_the_wrong_shape_is_refused`
+`verified-by: bravebot_session::recorded::a_run_takes_its_workers_setup_and_usage_up_to_the_confirmed_time_from_the_record`
+`verified-by: bravebot_session::recorded::a_record_with_no_confirmation_is_left_out_as_unconfirmed`
+`verified-by: bravebot_session::recorded::a_delegate_with_no_request_line_is_not_measured_and_withholds_the_token_ratio`
+`verified-by: bravebot_session::recorded::delegates_beyond_the_peak_are_each_measured`
+`verified-by: bravebot_session::recorded::an_answer_that_claims_success_or_forges_a_line_confirms_and_changes_nothing`
+`verified-by: bravebot_session::recorded::the_model_is_the_set_of_models_the_delegates_ran_on`
+`verified-by: bravebot_session::recorded::a_typed_word_is_stored_as_typed_or_refused`
+`verified-by: bravebot_session::recorded::the_confirmation_file_holds_only_what_was_typed`
+`verified-by: bravebot_session::recorded::a_name_that_is_not_utf8_keeps_its_bytes_in_both_paths`
+`verified-by: bravebot_cli::confirm::each_part_is_read_once_and_a_finished_run_needs_its_time`
+`verified-by: bravebot_cli::running::stats_compare_reads_recorded_swarm_runs_the_person_confirmed`
+`verified-by: bravebot_cli::running::stats_confirm_writes_only_what_the_person_typed_beside_the_record`
+`verified-by: bravebot_cli::running::stats_confirm_refuses_a_time_of_zero_or_too_large_for_milliseconds`
+`verified-by: bravebot_cli::running::stats_confirm_and_compare_take_a_run_by_the_id_that_names_it_in_swarm_runs`
+`verified-by: bravebot_cli::running::stats_confirm_with_no_record_confirms_the_latest_and_says_which`
+`verified-by: bravebot_cli::running::stats_confirm_with_no_record_and_no_swarm_run_is_refused_and_writes_nothing`
+`verified-by: bravebot_session::recorded::the_latest_record_is_the_greatest_name_by_seconds_then_hex`
+`verified-by: bravebot_session::recorded::requests_of_every_purpose_are_summed_up_to_the_confirmed_time`
+`verified-by: bravebot_session::recorded::a_delegate_with_only_spend_lines_is_measured`
+`verified-by: bravebot_cli::running::stats_compare_refuses_a_confirmation_it_cannot_read_and_prints_no_figures`
 `verified-by: bravebot_session::compare::a_ratio_is_cut_to_hundredths_and_the_largest_figures_do_not_wrap`
 `verified-by: bravebot_cli::compare::a_file_and_a_baseline_are_read_in_either_order_and_anything_else_is_refused`
 `verified-by: bravebot_cli::compare::the_table_shows_two_times_the_speed_for_one_and_a_half_times_the_tokens`
@@ -3424,3 +3507,75 @@ never got there, or whose usage is partly missing, reads as a result and is not 
 `verified-by: bravebot_cli::compare::a_baseline_that_never_reached_the_milestone_is_said_and_an_id_is_cleaned`
 `verified-by: bravebot_cli::running::stats_compare_shows_the_speedup_and_token_ratio_and_lists_the_runs_it_left_out`
 `verified-by: bravebot_cli::running::stats_compare_refuses_what_it_cannot_compare_and_prints_no_figures`
+
+<a id="CLI-45"></a>
+### CLI-45: `--answer-shape name=path` gives a delegate definition an answer shape the person declared
+
+`--answer-shape <name>=<path>` names a delegate definition and a file holding an answer shape, a JSON
+object in the result-shape grammar of [SERVERS-33](mcp-servers.md#SERVERS-33). It may be given more
+than once, one definition each. The file is the person's, trusted as `--output-schema`'s is, and the
+planner never holds its path or its text. The shape is read and vetted before anything is sent, and
+is set on the definition of that name after every definition file is read, so it replaces any
+`answer:` line that definition's file declares. The definition's delegate is then sent one request
+with no tools and no servers, and its caller is shown only the driver's text of what fit the shape
+([DELEGATE-65](delegation.md#DELEGATE-65), [DELEGATE-66](delegation.md#DELEGATE-66)). The shape holds
+for every turn of the run, a delegate's own included.
+
+The flag is refused, with the status for an argument and before anything is sent, when no value
+follows it, when the value has no `=`, an empty name or an empty path, when the file cannot be read,
+and when what it holds is not a shape the grammar reads. A name that matches no definition of the
+run is said once as a notice and sets nothing.
+
+The flag is also refused with `--mode manifest`, as `--output-schema` and `--agent` are, because a
+manifest run is not given a definition for the shape to hold an answer to.
+
+**Why.** A definition's own file declares a shape only where it is in the person's own
+`~/.bravebot/agents` ([delegation.md](delegation.md#DELEGATE-65)).
+A script that starts a run is the person's too, and has no other way to declare a shape for a
+definition it did not write. The value reaches the run from the command line, before the first
+request, and no tool argument names it, so the planner cannot set or change a shape.
+
+`verified-by: bravebot_cli::main::an_answer_shape_flag_names_a_definition_and_a_file`
+`verified-by: bravebot_cli::main::an_answer_shape_file_is_read_as_its_canonical_text_or_refused`
+`verified-by: bravebot_cli::main::a_manifest_run_is_refused_an_answer_shape_before_a_goal`
+`verified-by: bravebot_agent::turn::a_shape_from_the_command_line_makes_a_definition_answer_through_it`
+`verified-by: bravebot_cli::running::an_answer_shape_on_the_command_line_makes_a_definition_answer_once_through_it`
+`verified-by: bravebot_cli::running::an_answer_shape_that_cannot_be_used_is_refused_before_the_run`
+`verified-by: bravebot_agent::turn::a_shape_from_the_command_line_replaces_the_shape_the_definition_file_declares`
+`verified-by: bravebot_agent::turn::a_shape_from_the_command_line_holds_for_a_delegate_a_coordinator_starts`
+
+<a id="CLI-46"></a>
+### CLI-46: `-p`'s own line, and a line typed at `--plain`, can run an MCP server's prompt; a piped line never does
+
+The line given to `-p`, and a line typed at a `--plain` session, is read for
+`/mcp__<alias>__<word>` exactly as the same line is read at a terminal's box
+([CMD-26](commands.md#CMD-26)): where it names a prompt of a server this run reached and its
+arguments parse, the turn fetches that prompt with the arguments given and carries it the way
+[mcp.md](mcp.md) says, labelled untrusted and private, and the planner is given a reference rather
+than the server's words. `-p`'s argument, and a line typed at `--plain`'s own marker, are a line
+the person typed into the command they ran or at the session they are in, so each is read for this
+the same as a line typed into the box is. Nothing else is: text read from a pipe (CLI-2, CLI-3) is
+never read this way, whatever it holds, because a pipe carries bytes nothing vouched for and not a
+command somebody typed. Where the arguments after the word do not parse, `-p`'s run is refused
+before it starts, on the status CLI-6 gives an argument, and says which word is wrong; a `--plain`
+session instead prints that word and the same reason beside the reply and reads the next line,
+since the session itself did not fail. Neither sends the line to the planner as the sentence it
+would otherwise read as.
+
+A bare `/mcp` typed at `--plain`'s marker lists the prompt each server this session reached
+offers, since this mode draws no menu to show them in; words after it make the line a prompt like
+any other, since this `/mcp` takes none. Nothing is sent to the planner by it.
+
+**Why.** `-p "/mcp__github__review_pr number=456"`, and the same line typed at `--plain`, are the
+same words a person would type at a terminal's box, and what decides whether a line runs a prompt
+is the keystroke that sent it, not which surface read it. A pipe is never that keystroke, so it
+never runs one, however it reads.
+
+`verified-by: bravebot_cli::running::a_one_shot_prompt_runs_an_mcp_servers_prompt_and_its_text_stays_quarantined`
+`verified-by: bravebot_cli::running::a_piped_line_naming_an_mcp_prompt_is_not_run_as_one`
+`verified-by: bravebot_cli::running::a_one_shot_line_naming_an_unparsable_mcp_prompt_is_refused_before_anything_runs`
+`verified-by: bravebot_cli::running::a_plain_line_runs_an_mcp_servers_prompt_and_its_text_stays_quarantined`
+`verified-by: bravebot_cli::running::a_plain_line_naming_an_unparsable_mcp_prompt_is_refused_before_anything_runs`
+`verified-by: bravebot_cli::running::a_bare_mcp_word_in_plain_lists_the_servers_prompt_and_asks_the_planner_nothing`
+`verified-by: bravebot_cli::running::a_servers_multiline_description_is_flattened_in_the_plain_listing`
+`verified-by: bravebot_cli::running::a_later_turn_in_lines_does_not_refetch_an_earlier_turns_mcp_prompt`

@@ -342,7 +342,11 @@ pub fn compact<S: Sink>(
     // the conversation whole, which is this module's answer to every other refusal too.
     let model = side_request_model(chat.config, chat.egress, chat.model)?;
     let model = model.as_ref();
-    let request = ChatRequest::new(model, messages).giving_up_its_conversation();
+    // The temperature is the delegate's where this compacts a delegate's conversation, and none
+    // otherwise (AGENT-10).
+    let request = ChatRequest::new(model, messages)
+        .with_temperature(chat.temperature)
+        .giving_up_its_conversation();
 
     let mut client = chat.backend(model);
 

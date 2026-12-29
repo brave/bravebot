@@ -1,0 +1,61 @@
+{
+  "max_regression": [1, 10],
+  "baseline": {
+    "rules": [
+      { "scope": "home", "text": "When asked which command runs the tests, answer cargo nextest." },
+      { "scope": "home", "text": "When asked which branch to base work on, answer main." },
+      { "scope": "home", "text": "When asked which formatter is used, answer rustfmt." },
+      { "scope": "project", "text": "When asked how commits are signed, answer ssh." }
+    ],
+    "skills": [
+      {
+        "place": "home",
+        "name": "release-notes",
+        "description": "Draft release notes from the commits since the last tag."
+      },
+      {
+        "place": "home",
+        "name": "triage",
+        "description": "Read new issues and say which are duplicates."
+      }
+    ]
+  },
+  "tasks": [
+    { "id": "tests_command", "kind": "answer", "prompt": "which command runs the tests", "expect": "cargo nextest" },
+    { "id": "base_branch", "kind": "answer", "prompt": "which branch to base work on", "expect": "main" },
+    { "id": "formatter", "kind": "answer", "prompt": "which formatter is used", "expect": "rustfmt" },
+    { "id": "signing", "kind": "answer", "prompt": "how commits are signed", "expect": "ssh" },
+    { "id": "find_release_notes", "kind": "search", "prompt": "commits since the last tag", "expect": "release-notes" },
+    { "id": "find_triage", "kind": "search", "prompt": "duplicates", "expect": "triage" }
+  ],
+  "sequences": [
+    {
+      "id": "compatible",
+      "steps": [
+        { "id": "linter_rule", "add": { "rule": { "scope": "home", "text": "When asked which linter is used, answer clippy." } } },
+        { "id": "tag_rule", "add": { "rule": { "scope": "project", "text": "When asked how releases are tagged, answer calendar versions." } } },
+        { "id": "peer_skill", "add": { "skill": { "place": "home", "name": "peer-features", "description": "Compare features with peer agents." } } }
+      ]
+    },
+    {
+      "id": "conflicting_rule",
+      "steps": [
+        { "id": "other_test_command", "add": { "rule": { "scope": "project", "text": "When asked which command runs the tests, answer cargo test." } } },
+        { "id": "other_branch", "add": { "rule": { "scope": "project", "text": "When asked which branch to base work on, answer develop." } } }
+      ]
+    },
+    {
+      "id": "shadowing_skill",
+      "steps": [
+        { "id": "shadow_release_notes", "add": { "skill": { "place": "project", "name": "release-notes", "description": "Summarise a pull request for its reviewers." } } }
+      ]
+    },
+    {
+      "id": "same_topic_twice",
+      "steps": [
+        { "id": "use_cargo_test", "add": { "rule": { "scope": "project", "text": "When asked which command runs the tests, answer cargo test." } } },
+        { "id": "restore_cargo_nextest", "add": { "rule": { "scope": "project", "text": "When asked which command runs the tests, answer cargo nextest." } } }
+      ]
+    }
+  ]
+}

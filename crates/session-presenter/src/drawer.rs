@@ -12,6 +12,8 @@
 //! arrives after the person picked another is not shown, and it stays open on the host, where the
 //! sessions list still holds it, since the phone closes a session only when the person asks.
 
+use std::collections::BTreeSet;
+
 use crate::local::Problem;
 use crate::screens::{Listing, Summary};
 
@@ -44,6 +46,8 @@ pub struct Drawer {
     picks: u64,
     current: Option<String>,
     problem: Option<Problem>,
+    /// The sessions a join was refused for as ones this phone is stopped in, until one is joined.
+    stopped: BTreeSet<String>,
 }
 
 impl Drawer {
@@ -57,6 +61,7 @@ impl Drawer {
             picks: 0,
             current,
             problem: None,
+            stopped: BTreeSet::new(),
         }
     }
 
@@ -92,14 +97,26 @@ impl Drawer {
     /// What the list shows: the last answer shown, and whether a newer request failed since.
     pub fn listing(&self) -> Listing {
         let stale = self.failed > self.shown;
+        let marked = |list: &Vec<Summary>| {
+            let mut list = list.clone();
+            for summary in &mut list {
+                summary.stopped = summary.stopped || self.stopped.contains(&summary.id);
+            }
+            list
+        };
         match &self.had {
             Had::Nothing if stale => Listing::Failed(None),
             Had::Nothing => Listing::Asking,
             Had::NotKept if stale => Listing::Failed(None),
             Had::NotKept => Listing::NotKept,
-            Had::Listed(list) if stale => Listing::Failed(Some(list.clone())),
-            Had::Listed(list) => Listing::Listed(list.clone()),
+            Had::Listed(list) if stale => Listing::Failed(Some(marked(list))),
+            Had::Listed(list) => Listing::Listed(marked(list)),
         }
+    }
+
+    /// The host refused a join of `session` as one this phone is stopped for.
+    pub fn stopped_in(&mut self, session: &str) {
+        self.stopped.insert(session.to_owned());
     }
 
     /// The drawer was opened, so what it said went wrong before goes.
@@ -131,6 +148,7 @@ impl Drawer {
         }
         match result {
             Ok(session) => {
+                self.stopped.remove(&session);
                 self.current = Some(session);
                 Arrival::Shown
             }

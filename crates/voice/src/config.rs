@@ -30,6 +30,130 @@ pub const DEFAULT_OPENAI_VOICE: &str = "alloy";
 /// Default OpenAI input audio transcription model.
 pub const DEFAULT_TRANSCRIPTION_MODEL: &str = "gpt-4o-mini-transcribe";
 
+/// The noise reduction the service applies to the microphone audio before it detects speech and
+/// transcribes it, which keeps the assistant's own voice, played by the speakers and picked up by
+/// the microphone, from being heard as the person speaking.
+///
+/// Self-interruption is handled by two settings. `noiseReduction` is on by default, `near_field`,
+/// and `halfDuplex` is off by default. Half duplex stops sending the microphone while the assistant
+/// speaks, which ends the echo for speakers without headphones and also ends interrupting the
+/// assistant by voice, so a person turns it on in the `voice` block of their settings file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoiseReduction {
+    /// Filtering for a microphone close to the mouth, such as a headset. The default.
+    NearField,
+    /// Filtering for a microphone across a room, such as a laptop's.
+    FarField,
+    /// No filtering.
+    Off,
+}
+
+impl NoiseReduction {
+    /// Every setting, in the order they are listed to a person.
+    pub const ALL: &'static [Self] = &[Self::NearField, Self::FarField, Self::Off];
+
+    /// The setting a person's word names, compared without regard to case and the edges.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|kind| kind.word().eq_ignore_ascii_case(word.trim()))
+    }
+
+    /// The word the setting is written with, which is also the realtime API's `type`.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::NearField => "near_field",
+            Self::FarField => "far_field",
+            Self::Off => "off",
+        }
+    }
+}
+
+/// How the end of a spoken turn is found.
+///
+/// `server` is the default: the service detects speech and silence and answers on its own.
+/// `semantic` is also detected by the service, which judges from what is said whether the person has
+/// finished, rather than from silence alone. `manual` is push to talk and is the mode with no
+/// detection: the session turns server detection off, and the person marks the start and end of a
+/// turn, which commits the audio and asks for a response.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VadMode {
+    /// Server voice activity detection. The default.
+    #[default]
+    Server,
+    /// Semantic voice activity detection: the service decides from the content when a turn ends.
+    Semantic,
+    /// Push to talk, with detection off.
+    Manual,
+}
+
+impl VadMode {
+    /// Every mode, in the order they are listed to a person.
+    pub const ALL: &'static [Self] = &[Self::Server, Self::Semantic, Self::Manual];
+
+    /// The mode a person's word names, compared without regard to case and the edges.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|mode| mode.word().eq_ignore_ascii_case(word.trim()))
+    }
+
+    /// The word the mode is written with.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Semantic => "semantic",
+            Self::Manual => "manual",
+        }
+    }
+}
+
+/// The default speech threshold of server detection.
+pub const DEFAULT_VAD_THRESHOLD: f64 = 0.5;
+
+/// The default audio kept from before speech starts under server detection, in milliseconds.
+pub const DEFAULT_VAD_PREFIX_PADDING_MS: u32 = 300;
+
+/// The default silence that ends a turn under server detection, in milliseconds.
+pub const DEFAULT_VAD_SILENCE_MS: u32 = 500;
+
+/// The largest value the two millisecond settings of server detection take.
+pub const MAX_VAD_MS: u32 = 10_000;
+
+/// What the model answers with. `Audio` is spoken and also transcribed; `Text` is text only and
+/// nothing is played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputModality {
+    /// The model speaks. The default.
+    #[default]
+    Audio,
+    /// The model answers in text and no audio is queued for playback.
+    Text,
+}
+
+impl OutputModality {
+    /// Every modality, in the order they are listed to a person.
+    pub const ALL: &'static [Self] = &[Self::Audio, Self::Text];
+
+    /// The modality a person's word names, compared without regard to case and the edges.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|kind| kind.word().eq_ignore_ascii_case(word.trim()))
+    }
+
+    /// The word the modality is written with, which is also the realtime API's modality name.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Audio => "audio",
+            Self::Text => "text",
+        }
+    }
+}
+
 /// Default system instructions for the voice model.
 ///
 /// The voice model is the conversational front-end; actual file/command/search work is delegated
@@ -45,7 +169,11 @@ then concisely summarize the result aloud when it finishes. \
 Put the user's own words into the task rather than a paraphrase of them. \
 A task keeps running while you talk: if the user asks you to stop, cancel or change it, call the \
 `cancel_task` tool, and then `run_task` again with the new task if there is one. \
-Status sentences from bravebot arrive while a task runs: tell the user what they say.";
+Status sentences from bravebot arrive while a task runs: tell the user what they say. \
+A user message that arrives as written text, not speech, was typed into bravebot, which is already \
+handling it: do not call `run_task` for it and do not ask the user to run it again. \
+What you hear may be your own voice from the speakers, or speech that is not addressed to you. \
+When it needs no reply, call the `remain_silent` tool and say nothing.";
 
 /// Which voice-to-voice backend protocol to speak.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,6 +263,24 @@ pub struct VoiceConfig {
     pub transcription_model: String,
     pub api_key: Secret,
     pub instructions: String,
+    /// The noise reduction the service applies to the microphone audio.
+    pub noise_reduction: NoiseReduction,
+    /// Whether the microphone is not sent while the assistant speaks.
+    pub half_duplex: bool,
+    /// How the end of a spoken turn is found.
+    pub vad_mode: VadMode,
+    /// The speech threshold of server detection, from 0.0 to 1.0. Used by `server` only.
+    pub vad_threshold: f64,
+    /// The audio kept from before speech starts, in milliseconds. Used by `server` only.
+    pub vad_prefix_padding_ms: u32,
+    /// The silence that ends a turn, in milliseconds. Used by `server` only.
+    pub vad_silence_ms: u32,
+    /// What the model answers with.
+    pub output_modality: OutputModality,
+    /// The microphone to open, as the person named it, or `None` for the system default.
+    pub input_device: Option<String>,
+    /// The speaker to open, as the person named it, or `None` for the system default.
+    pub output_device: Option<String>,
 }
 
 impl fmt::Debug for VoiceConfig {
@@ -145,6 +291,15 @@ impl fmt::Debug for VoiceConfig {
             .field("model", &self.model)
             .field("voice", &self.voice)
             .field("transcription_model", &self.transcription_model)
+            .field("noise_reduction", &self.noise_reduction)
+            .field("half_duplex", &self.half_duplex)
+            .field("vad_mode", &self.vad_mode)
+            .field("vad_threshold", &self.vad_threshold)
+            .field("vad_prefix_padding_ms", &self.vad_prefix_padding_ms)
+            .field("vad_silence_ms", &self.vad_silence_ms)
+            .field("output_modality", &self.output_modality)
+            .field("input_device", &self.input_device)
+            .field("output_device", &self.output_device)
             .field("api_key", &"<redacted>")
             .finish()
     }
@@ -162,6 +317,26 @@ pub enum VoiceConfigError {
     UnknownVoice {
         voice: String,
         provider: VoiceProviderKind,
+    },
+    /// The noise reduction is not one the realtime API takes.
+    UnknownNoiseReduction {
+        name: String,
+    },
+    /// The voice activity detection mode is not one a session can use.
+    UnknownVadMode {
+        name: String,
+    },
+    /// The output modality is not `audio` or `text`.
+    UnknownOutputModality {
+        name: String,
+    },
+    /// A server detection number is not a figure in range: the threshold is from 0.0 to 1.0, and
+    /// the padding and silence are whole milliseconds from 0 to 10000.
+    InvalidVadSetting {
+        /// The key, as written in the `voice` block.
+        key: &'static str,
+        /// The figure as it was stated.
+        value: String,
     },
     /// The endpoint is for a host the key may not be sent to. Names the host and why, never a key.
     KeyHostRefused {
@@ -192,6 +367,41 @@ impl fmt::Display for VoiceConfigError {
                 "unknown voice `{voice}` for {provider} (available: {})",
                 provider.voices().join(", ")
             ),
+            Self::UnknownNoiseReduction { name } => {
+                let available: Vec<&str> = NoiseReduction::ALL
+                    .iter()
+                    .map(|setting| setting.word())
+                    .collect();
+                write!(
+                    f,
+                    "unknown voice noise reduction `{name}` (available: {})",
+                    available.join(", ")
+                )
+            }
+            Self::UnknownVadMode { name } => {
+                let available: Vec<&str> = VadMode::ALL.iter().map(|mode| mode.word()).collect();
+                write!(
+                    f,
+                    "unknown voice vad mode `{name}` (available: {})",
+                    available.join(", ")
+                )
+            }
+            Self::UnknownOutputModality { name } => {
+                let available: Vec<&str> = OutputModality::ALL.iter().map(|m| m.word()).collect();
+                write!(
+                    f,
+                    "unknown voice output modality `{name}` (available: {})",
+                    available.join(", ")
+                )
+            }
+            Self::InvalidVadSetting { key, value } => {
+                let expected = if *key == "vadThreshold" {
+                    "a number from 0.0 to 1.0".to_string()
+                } else {
+                    format!("a whole number of milliseconds from 0 to {MAX_VAD_MS}")
+                };
+                write!(f, "invalid voice {key} `{value}` (expected {expected})")
+            }
             Self::KeyHostRefused { host, reason } => {
                 write!(f, "refusing to send an API key to {host}: {reason}")
             }
@@ -277,6 +487,60 @@ pub fn resolve_voice_config_in(
     let voice = pick(&chosen.voice, "BRAVEBOT_VOICE_NAME", &settings.voice)
         .unwrap_or_else(|| provider.default_voice().to_string());
     let voice = provider.voice_named(&voice)?.to_string();
+    let noise_reduction = match chosen
+        .noise_reduction
+        .as_ref()
+        .or(settings.noise_reduction.as_ref())
+    {
+        None => NoiseReduction::NearField,
+        Some(name) => NoiseReduction::parse(name)
+            .ok_or_else(|| VoiceConfigError::UnknownNoiseReduction { name: name.clone() })?,
+    };
+    let half_duplex = chosen.half_duplex.or(settings.half_duplex).unwrap_or(false);
+    let vad_mode = match chosen.vad_mode.as_ref().or(settings.vad_mode.as_ref()) {
+        None => VadMode::Server,
+        Some(name) => VadMode::parse(name)
+            .ok_or_else(|| VoiceConfigError::UnknownVadMode { name: name.clone() })?,
+    };
+    let vad_threshold = vad_threshold_in(
+        chosen
+            .vad_threshold
+            .as_ref()
+            .or(settings.vad_threshold.as_ref()),
+    )?;
+    let vad_prefix_padding_ms = vad_millis(
+        "vadPrefixPaddingMs",
+        chosen
+            .vad_prefix_padding_ms
+            .as_ref()
+            .or(settings.vad_prefix_padding_ms.as_ref()),
+        DEFAULT_VAD_PREFIX_PADDING_MS,
+    )?;
+    let vad_silence_ms = vad_millis(
+        "vadSilenceMs",
+        chosen
+            .vad_silence_ms
+            .as_ref()
+            .or(settings.vad_silence_ms.as_ref()),
+        DEFAULT_VAD_SILENCE_MS,
+    )?;
+    let output_modality = match chosen
+        .output_modality
+        .as_ref()
+        .or(settings.output_modality.as_ref())
+    {
+        None => OutputModality::Audio,
+        Some(name) => OutputModality::parse(name)
+            .ok_or_else(|| VoiceConfigError::UnknownOutputModality { name: name.clone() })?,
+    };
+    let input_device = chosen
+        .input_device
+        .clone()
+        .or_else(|| settings.input_device.clone());
+    let output_device = chosen
+        .output_device
+        .clone()
+        .or_else(|| settings.output_device.clone());
 
     let api_key = resolve_openai_key(config, &lookup, &endpoint)?;
 
@@ -288,7 +552,54 @@ pub fn resolve_voice_config_in(
         transcription_model: DEFAULT_TRANSCRIPTION_MODEL.to_string(),
         api_key,
         instructions: DEFAULT_VOICE_INSTRUCTIONS.to_string(),
+        noise_reduction,
+        half_duplex,
+        vad_mode,
+        vad_threshold,
+        vad_prefix_padding_ms,
+        vad_silence_ms,
+        output_modality,
+        input_device,
+        output_device,
     })
+}
+
+/// The activation threshold of server detection: a number from 0.0 to 1.0, or the default where
+/// nothing states one.
+fn vad_threshold_in(stated: Option<&String>) -> Result<f64, VoiceConfigError> {
+    match stated {
+        None => Ok(DEFAULT_VAD_THRESHOLD),
+        Some(text) => text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|figure| (0.0..=1.0).contains(figure))
+            .ok_or_else(|| VoiceConfigError::InvalidVadSetting {
+                key: "vadThreshold",
+                value: text.clone(),
+            }),
+    }
+}
+
+/// A millisecond setting of server detection: a whole number from 0 to [`MAX_VAD_MS`], or `default`
+/// where nothing states one.
+fn vad_millis(
+    key: &'static str,
+    stated: Option<&String>,
+    default: u32,
+) -> Result<u32, VoiceConfigError> {
+    match stated {
+        None => Ok(default),
+        Some(text) => text
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|millis| *millis <= MAX_VAD_MS)
+            .ok_or_else(|| VoiceConfigError::InvalidVadSetting {
+                key,
+                value: text.clone(),
+            }),
+    }
 }
 
 /// Where a URL connects: lowercased host, port, and whether the scheme is encrypted.
@@ -810,6 +1121,306 @@ mod tests {
         }
         let chosen = resolve_in(&named("OpenAI-Realtime"), &none, &[]).unwrap();
         assert_eq!(chosen.provider, VoiceProviderKind::OpenAiRealtime);
+    }
+
+    /// With no source stating it, the turn mode is server detection. A file or session choice of
+    /// `manual` selects push to talk, a session choice beats the file, and any other word is refused
+    /// by name with the ones there are.
+    ///
+    /// Rejects a default of push to talk, and a misspelling that falls back to server detection.
+    #[test]
+    fn vad_mode_defaults_to_server_and_is_checked() {
+        let none = VoiceSettings::default();
+        assert_eq!(
+            resolve_in(&none, &none, &[]).unwrap().vad_mode,
+            VadMode::Server
+        );
+        let with = |word: &str| VoiceSettings {
+            vad_mode: Some(word.to_string()),
+            ..VoiceSettings::default()
+        };
+        let file = resolve_in(&with(" Manual "), &none, &[]).unwrap();
+        assert_eq!(file.vad_mode, VadMode::Manual);
+        let chosen = resolve_in(&with("manual"), &with("server"), &[]).unwrap();
+        assert_eq!(chosen.vad_mode, VadMode::Server);
+        let err = resolve_in(&with("push"), &none, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            VoiceConfigError::UnknownVadMode {
+                name: "push".to_string()
+            }
+        );
+        assert!(
+            err.to_string().contains("server, semantic, manual"),
+            "{err}"
+        );
+    }
+
+    /// `semantic` is a mode of its own, from a file or a session choice, in any case.
+    ///
+    /// Rejects a parser that lacks the word, which would refuse the mode the issue asks for, and one
+    /// that maps it to server detection, which would ignore what the person chose.
+    #[test]
+    fn semantic_is_a_vad_mode() {
+        let with = |word: &str| VoiceSettings {
+            vad_mode: Some(word.to_string()),
+            ..VoiceSettings::default()
+        };
+        let none = VoiceSettings::default();
+        assert_eq!(
+            resolve_in(&with(" Semantic "), &none, &[])
+                .unwrap()
+                .vad_mode,
+            VadMode::Semantic
+        );
+        assert_eq!(VadMode::parse("semantic"), Some(VadMode::Semantic));
+        assert_eq!(VadMode::Semantic.word(), "semantic");
+    }
+
+    /// With no source stating them, server detection takes the figures the service documents: 0.5,
+    /// 300 ms and 500 ms. A figure in range is kept, from a file or a session choice, and a session
+    /// choice beats the file.
+    ///
+    /// Rejects defaults other than the 0.5, 300 ms and 500 ms the service documents, and a resolver
+    /// that ignores a stated figure.
+    #[test]
+    fn vad_numbers_default_and_a_stated_figure_in_range_is_kept() {
+        let none = VoiceSettings::default();
+        let config = resolve_in(&none, &none, &[]).unwrap();
+        assert_eq!(config.vad_threshold, 0.5);
+        assert_eq!(config.vad_prefix_padding_ms, 300);
+        assert_eq!(config.vad_silence_ms, 500);
+
+        let file = VoiceSettings {
+            vad_threshold: Some("0.8".to_string()),
+            vad_prefix_padding_ms: Some("0".to_string()),
+            vad_silence_ms: Some("10000".to_string()),
+            ..VoiceSettings::default()
+        };
+        let config = resolve_in(&file, &none, &[]).unwrap();
+        assert_eq!(config.vad_threshold, 0.8);
+        assert_eq!(config.vad_prefix_padding_ms, 0);
+        assert_eq!(config.vad_silence_ms, 10_000);
+
+        let chosen = VoiceSettings {
+            vad_threshold: Some("1".to_string()),
+            vad_silence_ms: Some("250".to_string()),
+            ..VoiceSettings::default()
+        };
+        let config = resolve_in(&file, &chosen, &[]).unwrap();
+        assert_eq!(config.vad_threshold, 1.0);
+        assert_eq!(config.vad_prefix_padding_ms, 0);
+        assert_eq!(config.vad_silence_ms, 250);
+    }
+
+    /// A figure out of range or not a whole number of milliseconds is refused before connecting,
+    /// by the key and the figure, and is not replaced by the default.
+    ///
+    /// Rejects a resolver that clamps or falls back to the default, which would run a session with
+    /// a figure the person did not write, and one that accepts a threshold above 1.0 or a negative
+    /// or fractional number of milliseconds, which the service would refuse after connecting.
+    #[test]
+    fn a_vad_number_out_of_range_is_refused_by_key() {
+        let none = VoiceSettings::default();
+        let refused = |settings: VoiceSettings| resolve_in(&settings, &none, &[]).unwrap_err();
+        for threshold in ["1.1", "-0.1", "loud", "NaN"] {
+            let err = refused(VoiceSettings {
+                vad_threshold: Some(threshold.to_string()),
+                ..VoiceSettings::default()
+            });
+            assert_eq!(
+                err,
+                VoiceConfigError::InvalidVadSetting {
+                    key: "vadThreshold",
+                    value: threshold.to_string()
+                }
+            );
+            assert!(err.to_string().contains("0.0 to 1.0"), "{err}");
+        }
+        for figure in ["-1", "10001", "2.5", "300.0"] {
+            let err = refused(VoiceSettings {
+                vad_prefix_padding_ms: Some(figure.to_string()),
+                ..VoiceSettings::default()
+            });
+            assert_eq!(
+                err,
+                VoiceConfigError::InvalidVadSetting {
+                    key: "vadPrefixPaddingMs",
+                    value: figure.to_string()
+                }
+            );
+            let err = refused(VoiceSettings {
+                vad_silence_ms: Some(figure.to_string()),
+                ..VoiceSettings::default()
+            });
+            assert_eq!(
+                err,
+                VoiceConfigError::InvalidVadSetting {
+                    key: "vadSilenceMs",
+                    value: figure.to_string()
+                }
+            );
+            assert!(err.to_string().contains("0 to 10000"), "{err}");
+        }
+    }
+
+    /// The three figures are checked in every detection mode, so an out-of-range one refuses a
+    /// `semantic` or `manual` session as it does a `server` one.
+    ///
+    /// Rejects a resolver that checks the figures only for server detection, which would start a
+    /// session in another mode with a figure the person wrote wrongly and the service would never
+    /// say so.
+    #[test]
+    fn a_vad_number_out_of_range_is_refused_in_every_detection_mode() {
+        let none = VoiceSettings::default();
+        for mode in ["server", "semantic", "manual"] {
+            let in_mode = |settings: VoiceSettings| VoiceSettings {
+                vad_mode: Some(mode.to_string()),
+                ..settings
+            };
+            let cases = [
+                (
+                    "vadThreshold",
+                    "1.1",
+                    VoiceSettings {
+                        vad_threshold: Some("1.1".to_string()),
+                        ..VoiceSettings::default()
+                    },
+                ),
+                (
+                    "vadPrefixPaddingMs",
+                    "-1",
+                    VoiceSettings {
+                        vad_prefix_padding_ms: Some("-1".to_string()),
+                        ..VoiceSettings::default()
+                    },
+                ),
+                (
+                    "vadSilenceMs",
+                    "10001",
+                    VoiceSettings {
+                        vad_silence_ms: Some("10001".to_string()),
+                        ..VoiceSettings::default()
+                    },
+                ),
+            ];
+            for (key, value, settings) in cases {
+                let err = resolve_in(&in_mode(settings), &none, &[]).unwrap_err();
+                assert_eq!(
+                    err,
+                    VoiceConfigError::InvalidVadSetting {
+                        key,
+                        value: value.to_string()
+                    },
+                    "{mode}"
+                );
+            }
+        }
+    }
+
+    /// Output modality defaults to audio, a session choice beats the file, and a word that is not
+    /// a modality is refused by name with the ones there are.
+    ///
+    /// Rejects a default of text (a silent assistant nobody asked for) and a misspelling that falls
+    /// back to audio and so ignores what the person wrote.
+    #[test]
+    fn output_modality_defaults_to_audio_and_a_choice_beats_the_file() {
+        let none = VoiceSettings::default();
+        let modality = |word: &str| VoiceSettings {
+            output_modality: Some(word.to_string()),
+            ..VoiceSettings::default()
+        };
+        assert_eq!(
+            resolve_in(&none, &none, &[]).unwrap().output_modality,
+            OutputModality::Audio
+        );
+        assert_eq!(
+            resolve_in(&modality(" TEXT "), &none, &[])
+                .unwrap()
+                .output_modality,
+            OutputModality::Text
+        );
+        assert_eq!(
+            resolve_in(&modality("text"), &modality("audio"), &[])
+                .unwrap()
+                .output_modality,
+            OutputModality::Audio
+        );
+        let err = resolve_in(&modality("speech"), &none, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            VoiceConfigError::UnknownOutputModality {
+                name: "speech".to_string()
+            }
+        );
+        assert!(err.to_string().contains("audio, text"), "{err}");
+    }
+
+    /// With no source stating them, noise reduction is `near_field` and half duplex is off. A
+    /// session choice beats the environment-free file, and a word that is not a noise reduction is
+    /// refused by name with the ones there are.
+    ///
+    /// Rejects a default that gates the microphone (which ends interrupting by voice without the
+    /// person asking), one that sends no noise reduction, and a misspelling that falls back to a
+    /// default and so ignores what the person wrote.
+    #[test]
+    fn echo_settings_default_to_noise_reduction_on_and_half_duplex_off() {
+        let none = VoiceSettings::default();
+        let defaults = resolve_in(&none, &none, &[]).unwrap();
+        assert_eq!(defaults.noise_reduction, NoiseReduction::NearField);
+        assert!(!defaults.half_duplex);
+
+        let file = VoiceSettings {
+            noise_reduction: Some("far_field".to_string()),
+            half_duplex: Some(true),
+            ..VoiceSettings::default()
+        };
+        let from_file = resolve_in(&file, &none, &[]).unwrap();
+        assert_eq!(from_file.noise_reduction, NoiseReduction::FarField);
+        assert!(from_file.half_duplex);
+
+        let chosen = VoiceSettings {
+            noise_reduction: Some(" OFF ".to_string()),
+            half_duplex: Some(false),
+            ..VoiceSettings::default()
+        };
+        let from_choice = resolve_in(&file, &chosen, &[]).unwrap();
+        assert_eq!(from_choice.noise_reduction, NoiseReduction::Off);
+        assert!(!from_choice.half_duplex);
+
+        let typo = VoiceSettings {
+            noise_reduction: Some("near-field".to_string()),
+            ..VoiceSettings::default()
+        };
+        let err = resolve_in(&typo, &none, &[]).unwrap_err();
+        assert_eq!(
+            err,
+            VoiceConfigError::UnknownNoiseReduction {
+                name: "near-field".to_string()
+            }
+        );
+        assert!(err.to_string().contains("near_field"), "{err}");
+    }
+
+    /// With no source stating them, no device is chosen, so each side uses the system default. A
+    /// name in the file reaches the resolved configuration for its own side.
+    ///
+    /// Rejects a default that names a device, and one that swaps the two sides or drops a name.
+    #[test]
+    fn device_names_reach_the_configuration_for_their_own_side() {
+        let none = VoiceSettings::default();
+        let defaults = resolve_in(&none, &none, &[]).unwrap();
+        assert_eq!(defaults.input_device, None);
+        assert_eq!(defaults.output_device, None);
+
+        let file = VoiceSettings {
+            input_device: Some("USB Mic".to_string()),
+            output_device: Some("Desk Speakers".to_string()),
+            ..VoiceSettings::default()
+        };
+        let named = resolve_in(&file, &none, &[]).unwrap();
+        assert_eq!(named.input_device.as_deref(), Some("USB Mic"));
+        assert_eq!(named.output_device.as_deref(), Some("Desk Speakers"));
     }
 
     #[test]

@@ -35,6 +35,8 @@ pub enum ReplaceError {
     Ambiguous { occurrences: usize },
     /// The old and new text are the same, so there is nothing to do.
     Unchanged,
+    /// The text to replace starts or ends inside an identifier at one of the places it matches.
+    SplitsIdentifier,
     /// The text to replace was empty, which matches everywhere and nowhere usefully.
     EmptyPattern,
 }
@@ -69,6 +71,12 @@ impl fmt::Display for ReplaceError {
             Self::Unchanged => write!(
                 f,
                 "the old and new text are identical, so this edit would change nothing"
+            ),
+            Self::SplitsIdentifier => write!(
+                f,
+                "the text to replace starts or ends inside an identifier, so it would change \
+                 only part of a name. Widen it to whole identifiers or to text delimited by \
+                 punctuation or whitespace"
             ),
             Self::EmptyPattern => write!(
                 f,
@@ -110,6 +118,17 @@ pub fn replace(source: &str, old: &str, new: &str, all: bool) -> Result<Replaced
     }
 
     let occurrences = source.matches(old).count();
+    // Checked after the match count, so a missing or ambiguous passage is reported as such and not
+    // as splitting an identifier, and before anything is replaced. With `all`, every occurrence
+    // is checked.
+    if occurrences > 0
+        && (occurrences == 1 || all)
+        && source
+            .match_indices(old)
+            .any(|(at, found)| splits_an_identifier(source, at, found.len()))
+    {
+        return Err(ReplaceError::SplitsIdentifier);
+    }
     match occurrences {
         0 => Err(ReplaceError::NotFound),
         1 => Ok(Replaced {
@@ -122,6 +141,37 @@ pub fn replace(source: &str, old: &str, new: &str, all: bool) -> Result<Replaced
         }),
         many => Err(ReplaceError::Ambiguous { occurrences: many }),
     }
+}
+
+/// Whether `c` belongs to an identifier: alphanumeric or an underscore, which is what a regular
+/// expression's word character is.
+fn is_identifier_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Whether the span `source[at..at + len]` starts or ends inside an identifier: its first
+/// character and the one before it are both identifier characters, or its last character and the
+/// one after it are.
+///
+/// Each end is judged on its own: an end that is punctuation or whitespace, or that sits at the
+/// start or end of `source`, does not split an identifier, and the other end is still checked.
+#[expect(
+    clippy::string_slice,
+    reason = "`at` and `len` come from `match_indices`, so both ends of the span are character boundaries"
+)]
+fn splits_an_identifier(source: &str, at: usize, len: usize) -> bool {
+    let span = &source[at..at + len];
+    let starts_inside = span.chars().next().is_some_and(is_identifier_char)
+        && source[..at]
+            .chars()
+            .next_back()
+            .is_some_and(is_identifier_char);
+    let ends_inside = span.chars().next_back().is_some_and(is_identifier_char)
+        && source[at + len..]
+            .chars()
+            .next()
+            .is_some_and(is_identifier_char);
+    starts_inside || ends_inside
 }
 
 /// `text` with every bare `\n` written as `\r\n`, leaving a `\r\n` it already has alone.
@@ -1066,6 +1116,102 @@ mod tests {
         assert_eq!(
             replace("a\n", "a", "a", false).expect_err("identical"),
             ReplaceError::Unchanged
+        );
+    }
+
+    /// EDIT-1. A passage whose first character continues an identifier is refused, so an edit
+    /// cannot change the tail of a name. The regression it rejects is plain substring matching.
+    #[test]
+    fn a_passage_that_starts_inside_an_identifier_is_refused() {
+        assert_eq!(
+            replace("let foo_bar = 1;\n", "bar", "baz", false).err(),
+            Some(ReplaceError::SplitsIdentifier)
+        );
+        assert_eq!(
+            replace("let x9 = 1;\n", "9 = 1", "8 = 1", false).err(),
+            Some(ReplaceError::SplitsIdentifier)
+        );
+    }
+
+    /// EDIT-1. A passage whose last character is followed by an identifier character is refused.
+    #[test]
+    fn a_passage_that_ends_inside_an_identifier_is_refused() {
+        assert_eq!(
+            replace("let foo_bar = 1;\n", "foo", "baz", false).err(),
+            Some(ReplaceError::SplitsIdentifier)
+        );
+        assert_eq!(
+            replace("naïve_cache\n", "naïve", "x", false).err(),
+            Some(ReplaceError::SplitsIdentifier)
+        );
+    }
+
+    /// EDIT-1. Whole identifiers, text delimited by punctuation or whitespace, and passages that
+    /// begin or end with such a character themselves are replaced.
+    #[test]
+    fn whole_identifiers_and_punctuation_delimited_text_are_replaced() {
+        let contents = |source: &str, old: &str, new: &str| {
+            replace(source, old, new, false).map(|replaced| replaced.contents)
+        };
+        assert_eq!(
+            contents("let foo_bar = 1;\n", "foo_bar", "baz"),
+            Ok("let baz = 1;\n".to_string())
+        );
+        assert_eq!(
+            contents("a.foo(b)\n", "foo", "bar"),
+            Ok("a.bar(b)\n".to_string())
+        );
+        // The passage itself starts and ends with punctuation, inside a longer word run.
+        assert_eq!(
+            contents("x(foo)y\n", "(foo)", "(bar)"),
+            Ok("x(bar)y\n".to_string())
+        );
+        // The start and the end of the file are not inside an identifier.
+        assert_eq!(contents("foo", "foo", "bar"), Ok("bar".to_string()));
+        assert_eq!(
+            contents("a foo_bar b\n", "foo_bar b", "c"),
+            Ok("a c\n".to_string())
+        );
+    }
+
+    /// EDIT-1. With `replace_all` every occurrence is checked, so one that splits an identifier
+    /// refuses the call although the others are whole words.
+    #[test]
+    fn replace_all_checks_every_occurrence() {
+        assert_eq!(
+            replace("foo foo foo_bar\n", "foo", "x", true).err(),
+            Some(ReplaceError::SplitsIdentifier)
+        );
+        assert_eq!(
+            replace("xfoo foo foo\n", "foo", "x", true).err(),
+            Some(ReplaceError::SplitsIdentifier)
+        );
+        assert_eq!(
+            replace("foo foo (foo)\n", "foo", "x", true)
+                .map(|replaced| (replaced.contents, replaced.occurrences)),
+            Ok(("x x (x)\n".to_string(), 3))
+        );
+    }
+
+    /// A missing or ambiguous passage is reported as such, whatever its neighbours are.
+    #[test]
+    fn a_missing_or_ambiguous_passage_is_not_reported_as_splitting() {
+        assert_eq!(
+            replace("foo_bar\n", "zzz", "y", false).err(),
+            Some(ReplaceError::NotFound)
+        );
+        assert_eq!(
+            replace("foo_bar foo_bar\n", "bar", "y", false).err(),
+            Some(ReplaceError::Ambiguous { occurrences: 2 })
+        );
+    }
+
+    #[test]
+    fn the_splitting_refusal_names_the_remedy() {
+        assert!(
+            ReplaceError::SplitsIdentifier
+                .to_string()
+                .contains("whole identifiers")
         );
     }
 

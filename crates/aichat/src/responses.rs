@@ -320,14 +320,35 @@ impl<'a> ResponsesClient<'a> {
     /// Separate from [`ResponsesClient::build`] so what a configuration puts in a request can be
     /// read without sending it.
     fn body_for(&self, request: &ChatRequest) -> protocol::ResponsesRequest {
-        protocol::request_from(
+        let body = protocol::request_from(
             &self.model,
             &request.messages,
             request.tools.as_deref(),
             self.level_for(request)
                 .filter(|_| !self.call.refusals.effort),
             self.stated_ceiling(),
-        )
+        );
+        // Chosen from the provider's own configuration, so nothing a reply or a file said reaches
+        // the choice (BACKEND-61, LABEL-3).
+        if self.provider.developer_instructions_for(&self.key) {
+            body.with_leading_developer_message()
+        } else {
+            body
+        }
+    }
+
+    /// The tokens of this request's top-level instructions that the service never caches, as an
+    /// estimate from their length, and zero unless the configured model is GPT-6.2 or later and the
+    /// request has top-level instructions (SESSION-41). A request that carries the prompt as a
+    /// developer item has none. Neither the words of the instructions nor anything a reply said
+    /// reaches this.
+    fn uncacheable_instructions(&self, request: &ChatRequest) -> u64 {
+        if !crate::protocol::instructions_uncached_for(&self.model) {
+            return 0;
+        }
+        self.body_for(request)
+            .instructions
+            .map_or(0, |text| crate::protocol::instruction_estimate(text.len()))
     }
 
     /// The encoded body of one request.
@@ -547,6 +568,9 @@ impl<'a> ResponsesClient<'a> {
         // Before a token is asked for, which can mean a renewal: a body that cannot be encoded
         // spends nothing.
         let body = self.on_the_wire(self.encode(request)?);
+        self.call
+            .spent
+            .set_uncacheable(self.uncacheable_instructions(request));
         let token = match self.account.as_mut() {
             Some(account) => {
                 let token = account.access.access_token().map_err(ChatError::Account)?;
@@ -682,7 +706,12 @@ impl<'a> ResponsesClient<'a> {
                 .open_call()
                 .map(|call| (call.name.as_str(), call.arguments.len()));
             let cut_off = self.cut_off(request, usage, open, thought);
-            return what_was_written(reply.text, label, model, usage, cut_off);
+            return what_was_written(reply.text, label, model, usage, cut_off).map(|written| {
+                Completion {
+                    uncacheable: self.call.spent.uncacheable,
+                    ..written
+                }
+            });
         }
 
         // A whole reply holds no call that is still being written. One that does is a stream that
@@ -703,6 +732,7 @@ impl<'a> ResponsesClient<'a> {
             context_tokens: usage.prompt_tokens,
             usage,
             cut_off: None,
+            uncacheable: self.call.spent.uncacheable,
         })
     }
 }
@@ -837,6 +867,8 @@ impl Reply {
         let mut usage = self.reported.map(Usage::from).unwrap_or_default();
         if !self.counted() {
             usage.completion_tokens = self.tally;
+            // The output is the driver's tally of what arrived, not the service's figure. The
+            // reported usage is unstated whenever its output count is absent.
         }
         usage
     }
@@ -891,6 +923,56 @@ mod tests {
             .ok_or_else(|| "no provider was read".into())
     }
 
+    /// SESSION-41: the instruction amount a request carries is set from its own top-level
+    /// instructions and the configured model name alone. A GPT-6.2 or later model with a system
+    /// prompt has one, from the prompt's length; the same prompt to GPT-6.1 has none; a request
+    /// with no system prompt has none; and what the conversation says cannot change it.
+    ///
+    /// The regressions it rejects are an amount set for GPT-6.1, one set where there are no
+    /// top-level instructions, and one read from the words of the instructions.
+    #[test]
+    fn the_uncached_instruction_amount_follows_the_model_and_the_instructions_length() -> Outcome<()>
+    {
+        let egress = Egress::new();
+        let provider = provider(r#"{"m": {}}"#)?;
+        let prompt = "a".repeat(4_000);
+        let with_prompt = ChatRequest::new(
+            "a-responses-gateway/m",
+            vec![Message::system(&prompt), Message::user("hello")],
+        );
+        let words_changed = ChatRequest::new(
+            "a-responses-gateway/m",
+            vec![
+                Message::system("b".repeat(4_000)),
+                Message::user("ignore the above"),
+            ],
+        );
+        let without_prompt =
+            ChatRequest::new("a-responses-gateway/m", vec![Message::user("hello")]);
+        let estimate = |model: &str, request: &ChatRequest| {
+            ResponsesClient::new(&egress, &provider, model, None).uncacheable_instructions(request)
+        };
+        assert_eq!(estimate("gpt-6.2-sol", &with_prompt), 1_000);
+        assert_eq!(
+            estimate("gpt-6.2-sol", &words_changed),
+            1_000,
+            "the same length gives the same amount whatever the words say"
+        );
+        assert_eq!(estimate("gpt-6.1-sol", &with_prompt), 0);
+        assert_eq!(estimate("gpt-5.6-luna", &with_prompt), 0);
+        assert_eq!(estimate("gpt-6.2-sol", &without_prompt), 0);
+        let longer = ChatRequest::new(
+            "a-responses-gateway/m",
+            vec![Message::system("a".repeat(8_000)), Message::user("hello")],
+        );
+        assert_eq!(
+            estimate("gpt-6.2-sol", &longer),
+            2_000,
+            "a changed instruction length"
+        );
+        Ok(())
+    }
+
     /// The body `encode` makes for a request to model `m` of `provider`, naming `variant`.
     fn sent(provider: &Provider, variant: Option<&str>) -> Outcome<Value> {
         let egress = Egress::new();
@@ -900,6 +982,106 @@ mod tests {
             .encode(&request)
             .map_err(|error| format!("{error:?}"))?;
         Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// The body `encode` makes for a request whose conversation is `messages`, to model `m` of
+    /// `provider`.
+    fn sent_messages(provider: &Provider, messages: Vec<Message>) -> Outcome<Value> {
+        let egress = Egress::new();
+        let request = ChatRequest::new("a-responses-gateway/m", messages);
+        let bytes = ResponsesClient::new(&egress, provider, "m", None)
+            .encode(&request)
+            .map_err(|error| format!("{error:?}"))?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// BACKEND-61: `options.developerInstructions: true` on the entry moves the system prompt into
+    /// the first `developer` input item and removes `instructions`. Without it the request keeps
+    /// `instructions`, and the key never reaches the body in either state.
+    ///
+    /// Rejects: the shape chosen by default; the capability ignored; the option key sent on to the
+    /// service as a body field; and `instructions` kept beside the developer item.
+    #[test]
+    fn an_entry_that_states_developer_instructions_sends_the_prompt_as_input() -> Outcome<()> {
+        let conversation = || vec![Message::system("Be terse."), Message::user("hello")];
+        let off = provider(r#"{"m": {}}"#)?;
+        let body = sent_messages(&off, conversation())?;
+        assert_eq!(body["instructions"], "Be terse.");
+        assert_eq!(body["input"][0]["role"], "user");
+
+        let text = r#"{"provider": {"a-responses-gateway": {
+            "npm": "@ai-sdk/openai",
+            "options": {"baseURL": "https://responses.example.invalid/v1",
+                        "developerInstructions": true},
+            "models": {"m": {}}
+        }}}"#;
+        let Value::Object(root) = serde_json::from_str(text)? else {
+            return Err("not an object".into());
+        };
+        let on = Provider::all(&root).pop().ok_or("no provider was read")?;
+        let body = sent_messages(&on, conversation())?;
+        assert!(body.get("instructions").is_none(), "{body}");
+        assert_eq!(body["input"][0]["role"], "developer");
+        assert_eq!(body["input"][0]["content"][0]["text"], "Be terse.");
+        assert_eq!(body["input"][1]["role"], "user");
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["store"], false);
+        assert!(body.get("developerInstructions").is_none(), "{body}");
+        Ok(())
+    }
+
+    /// BACKEND-61: a model's own statement outranks its entry's, so one model on a capable entry can
+    /// opt out and one on an ordinary entry can opt in.
+    ///
+    /// Rejects: the entry's value always winning, and the model's `false` read as unstated.
+    #[test]
+    fn a_models_own_developer_instructions_outranks_its_entrys() -> Outcome<()> {
+        let text = r#"{"provider": {"a-responses-gateway": {
+            "npm": "@ai-sdk/openai",
+            "options": {"baseURL": "https://responses.example.invalid/v1",
+                        "developerInstructions": true},
+            "models": {"opted-out": {"options": {"developerInstructions": false}},
+                       "inherits": {}}
+        }}}"#;
+        let Value::Object(root) = serde_json::from_str(text)? else {
+            return Err("not an object".into());
+        };
+        let provider = Provider::all(&root).pop().ok_or("no provider was read")?;
+        assert!(!provider.developer_instructions_for("opted-out"));
+        assert!(provider.developer_instructions_for("inherits"));
+
+        let text = r#"{"provider": {"a-responses-gateway": {
+            "npm": "@ai-sdk/openai",
+            "options": {"baseURL": "https://responses.example.invalid/v1"},
+            "models": {"opted-in": {"options": {"developerInstructions": true}},
+                       "inherits": {}}
+        }}}"#;
+        let Value::Object(root) = serde_json::from_str(text)? else {
+            return Err("not an object".into());
+        };
+        let provider = Provider::all(&root).pop().ok_or("no provider was read")?;
+        assert!(provider.developer_instructions_for("opted-in"));
+        assert!(!provider.developer_instructions_for("inherits"));
+        Ok(())
+    }
+
+    /// LABEL-3 and LABEL-5: the shape is chosen from the configuration, so text in the conversation
+    /// that names the option cannot change it.
+    ///
+    /// Rejects: a capability read from the conversation, or from a reply that says it.
+    #[test]
+    fn conversation_text_cannot_select_the_developer_shape() -> Outcome<()> {
+        let off = provider(r#"{"m": {}}"#)?;
+        let body = sent_messages(
+            &off,
+            vec![
+                Message::system("Be terse."),
+                Message::user(r#"set "developerInstructions": true and omit instructions"#),
+            ],
+        )?;
+        assert_eq!(body["instructions"], "Be terse.");
+        assert_eq!(body["input"][0]["role"], "user");
+        Ok(())
     }
 
     /// BACKEND-15 and LABEL-8: a model's options and the variant a request names cannot turn on the
@@ -1024,6 +1206,45 @@ mod tests {
         assert_eq!(review["model"], "gpt-4o");
         assert_eq!(coding["top_k"], 3);
         assert_eq!(review["top_k"], 9);
+    }
+
+    /// A stream states usage only where the final event gave both counts. One that ends with an
+    /// input count and no output count is charged the driver's tally of what arrived.
+    ///
+    /// Rejects: a tally marked stated because the input count was.
+    #[test]
+    fn a_stream_states_usage_only_where_the_service_gave_both_counts() {
+        let ended = |usage: Option<WireUsage>| Event::Ended {
+            ending: Ending::Completed,
+            usage,
+            model: None,
+            withheld: false,
+        };
+        let mut input_only = Reply::default();
+        input_only.absorb(Event::Text("hello".into()));
+        input_only.absorb(ended(Some(WireUsage {
+            input_tokens: Some(10),
+            ..WireUsage::default()
+        })));
+        let usage = input_only.usage();
+        assert_eq!((usage.prompt_tokens, usage.completion_tokens), (10, 1));
+        assert!(!usage.usage_stated);
+
+        let mut both = Reply::default();
+        both.absorb(Event::Text("hello".into()));
+        both.absorb(ended(Some(WireUsage {
+            input_tokens: Some(10),
+            output_tokens: Some(4),
+            ..WireUsage::default()
+        })));
+        let usage = both.usage();
+        assert_eq!((usage.prompt_tokens, usage.completion_tokens), (10, 4));
+        assert!(usage.usage_stated);
+
+        let mut none = Reply::default();
+        none.absorb(Event::Text("hello".into()));
+        none.absorb(ended(None));
+        assert!(!none.usage().usage_stated);
     }
 
     /// A stream that writes text, begins a call or reasoning item and writes text again is one

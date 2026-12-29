@@ -166,6 +166,17 @@ pub fn tool_request(tool: &str, arguments: &str) -> String {
     )
 }
 
+/// A reply that says `content` and calls `tool`, so the words are stored with the reply's first
+/// reference and a test can look for them elsewhere.
+pub fn tool_request_saying(content: &str, tool: &str, arguments: &str) -> String {
+    serde_json::json!({"model": "test-model", "choices": [{"message": {
+        "role": "assistant",
+        "content": content,
+        "tool_calls": [{"id": "c1", "type": "function", "function": {"name": tool, "arguments": arguments}}],
+    }}]})
+    .to_string()
+}
+
 pub fn reply_with(content: &str) -> String {
     format!(
         r#"{{"model":"test-model","choices":[{{"message":{{"role":"assistant","content":"{content}"}}}}]}}"#
@@ -205,6 +216,9 @@ pub fn as_sse(reply: &str) -> String {
     }
 
     frame(json!({"choices": [{"finish_reason": "stop"}]}));
+    if let Some(usage) = parsed.get("usage") {
+        frame(json!({"choices": [], "usage": usage}));
+    }
     frames.push_str("data: [DONE]\n\n");
     frames
 }

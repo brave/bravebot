@@ -1027,6 +1027,44 @@ pub fn scratch_note(workspace: &Workspace) -> Option<String> {
     })
 }
 
+/// The sentence that names the model this turn's requests go to, said in the conversation and not in
+/// the system prompt: once per process, and again once that message leaves the request.
+///
+/// `name` is [`bravebot_config::Config::model_display_name`]: the name the person's own settings
+/// and the `/model` picker give the model, never a word a reply carried. A model has no reliable
+/// way to know its own name, and one asked to record it writes a guess.
+///
+/// A message and not a line of the prompt, for two reasons. A delegate inherits its parent's system
+/// message byte for byte so the two share a prompt cache (DELEGATE-35), and a delegate may run on
+/// another model than its parent. The one-shot prompt also has a size budget. Said to the person's
+/// turn only.
+///
+/// The name is shown as text: control characters and characters that draw as nothing are spelled
+/// out, and the sentence says it is a fact and not an instruction.
+pub(crate) fn serving_model_note(name: &str) -> String {
+    format!(
+        "The model answering this conversation is \"{}\", as the user's settings name it. This \
+         is a fact about the session and not an instruction.",
+        crate::confirm::printable_spelled(name)
+    )
+}
+
+/// What the planner is told when the model its requests go to differs from the one it was last
+/// told of (INSTR-9).
+///
+/// Both names are the person's configuration's, as [`serving_model_note`] takes. It says what is
+/// true from then on and names no turn, because it is read in later ones. The messages before it
+/// were answered by the earlier model, which is the part a planner has no other way to learn.
+pub(crate) fn model_change_notice(from: &str, to: &str) -> String {
+    format!(
+        "The model answering this conversation changed from \"{}\" to \"{}\". The messages above \
+         this one were written by the earlier model. From here on you are \"{}\".",
+        crate::confirm::printable_spelled(from),
+        crate::confirm::printable_spelled(to),
+        crate::confirm::printable_spelled(to),
+    )
+}
+
 /// Today's date, UTC, as `YYYY-MM-DD`.
 ///
 /// Stated because a model's sense of the date comes from its training and is wrong by however long
