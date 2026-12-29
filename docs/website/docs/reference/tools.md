@@ -1183,8 +1183,10 @@ of capabilities, and gets back one report.
 | `checker` | reading, running programs, and asking a language server | finding out whether something works |
 | `worker` | reading, running programs, asking a language server, writing files, and calling the [MCP servers](../customize/mcp-servers.md) its parent may | finishing a sub-task |
 
-The call answers as soon as the delegate has been approved, so the planner has its round back while the work goes on, and what the delegate says arrives later. Several delegates can be going at once,
-each numbered in the order the turn started them, and every report says whose work it describes.
+The call answers as soon as the delegate has been approved, so the planner has its round back while
+the work goes on, and what the delegate says arrives later. Several delegates
+can be going at once, each numbered in the order the turn started them, and every report says whose
+work it describes.
 
 When the planner ends a round with delegates still working, by default the turn asks it again as soon
 as the first one ends, or as soon as you send a line, and puts the reports in front of it. The
@@ -1198,9 +1200,11 @@ the call starts waits for all of them, so a batch whose reports are needed toget
 request during the wait instead of one per report. A line you send still wakes the turn, and so
 does another call reaching its own count. The result of the call says which of these the planner
 is waiting for. A delegate that starts delegates of its own is not woken by a line you send, so
-its description and result leave that out.
+its description and result leave that out. The figure decides only when the planner is asked again, so you are not asked about
+it. Delegates that end within one 20 ms check are not joined into one wake.
 
-A name that is neither a kind nor a definition is refused, and the refusal lists the names that would have worked.
+A name that is neither a kind nor a definition is refused, and the refusal lists the names that would
+have worked.
 
 A delegate started after the planner has been shown private content (by `read_output` or
 `vet_content`, or in a delegate's report) starts holding it too, so what it writes is private. It is
@@ -1231,9 +1235,11 @@ supplies the task and nothing else. What a delegate is told about itself is a co
 chose, so there is no sentence the planner can write that changes what a delegate *is* rather than
 what it is doing.
 
-**`each` fans one task out**, so the shared half is written once. Every delegate it starts is one like any other: it is approved on
+**`each` fans one task out**, so the shared half is written once and only the differing part (one
+path per entry, say) is repeated. Every delegate it starts is one like any other: it is approved on
 its own, takes its own number, and holds its own copy of what you vouched for, so a fan-out is
-several runs. A call naming more than eight, or none, is refused and starts nothing. A call that reaches the turn's ceiling on delegates running at once (64
+several runs. A call naming more than eight, or naming none, is
+refused and starts nothing. A call that reaches the turn's ceiling on delegates running at once (64
 unless [`maxRunningDelegates`](../customize/configuration.md#maxrunningdelegates) says otherwise)
 part-way starts the ones that fit and says how many did not start, and why.
 
@@ -1271,9 +1277,10 @@ above, with the changes in your working tree copied in as they are when the chec
 files the session wrote, and the paths `git status` lists as changed where the session trusts the
 whole tree. Where the status cannot be read, only the files the session wrote are carried. A file you deleted is deleted there. A file a deny rule covers, a link, a file over
 16 MiB and anything past 1,000 files or 64 MiB is left as the commit has it, and the delegate and the
-planner are told which paths were carried, which were not and why. Nothing is written in your working tree, and you are not asked. Only a call asks for it: a
+planner are told which paths were carried, which were not and why. Nothing is written in your working
+tree, and you are not asked, since the copy goes into the checkout bravebot made. Only a call asks for it: a
 [definition](../customize/agents.md#a-checkout-of-its-own)'s `isolation` line cannot. Use it for a
-`checker` that has to build what the planner wrote.
+`checker` that has to build what the planner just wrote.
 
 The delegate cannot see the conversation the task came from, so a task that leaves something out is a
 delegate that never learns it. It cannot come back for more, since there is no channel to ask

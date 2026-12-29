@@ -2892,6 +2892,99 @@ fn the_result_lists_three_kinds_with_commas() {
     );
 }
 
+/// DELEGATE-33 and AGENT-5. A call whose entries name a reader and a worker, from a run that cannot
+/// write, tells the planner that the worker was started without writing files and does not say the
+/// reader was, since the reader never asked for it. Rejects: the intersection across delegates,
+/// which leaves out what only the worker lacked, and a sentence worded for every delegate ("Each
+/// was started without ...") that is false for the reader.
+#[test]
+fn a_reader_and_a_worker_from_a_run_that_cannot_write_say_only_the_worker_lacked_writing() {
+    let ran = fan_out(&json!({
+        "kind": "reader", "task": "t",
+        "each": [{"kind": "reader"}, {"kind": "worker"}]
+    }));
+    assert!(!ran.failed, "{}", ran.told);
+    assert!(
+        ran.told
+            .contains("The worker delegate was started without writing files"),
+        "the worker was not said to lack writing: {}",
+        ran.told
+    );
+    let reader = ran
+        .told
+        .split(". ")
+        .find(|said| said.starts_with("The reader delegate was started without"))
+        .map_or("", |said| said);
+    assert!(
+        !reader.contains("writing files"),
+        "the reader was said to lack writing: {}",
+        ran.told
+    );
+    assert!(
+        !ran.told.contains("Each was started without"),
+        "one sentence was worded for every delegate: {}",
+        ran.told
+    );
+}
+
+/// DELEGATE-33. Kinds that lacked the same capabilities are said once for the call as before, and
+/// kinds that lacked different ones are named one sentence each, in the order they started, with a
+/// kind that lacked nothing left out. Rejects: a sentence per kind where the sets agree, a kind
+/// that lacked nothing named, and a count of delegates taken from the wrong kind.
+#[test]
+fn the_start_message_names_each_kind_only_where_what_they_lacked_differs() {
+    use bravebot_core::capability::Capability;
+
+    let lacked = |definition: &str, delegates, without: &[Capability]| StartedWithout {
+        definition: definition.to_string(),
+        delegates,
+        without: without.to_vec(),
+    };
+
+    assert_eq!(started_without_sentences(&[]), None);
+    assert_eq!(
+        started_without_sentences(&[lacked("reader", 2, &[]), lacked("checker", 1, &[])]),
+        None
+    );
+    assert_eq!(
+        started_without_sentences(&[
+            lacked("worker", 1, &[Capability::FileWrite]),
+            lacked("migrator", 1, &[Capability::FileWrite]),
+        ])
+        .as_deref(),
+        Some(
+            "Each was started without writing files, because the run that started it does \
+             not hold it."
+        ),
+        "the same set for two kinds is said once for the call"
+    );
+    assert_eq!(
+        started_without_sentences(&[lacked("worker", 1, &[Capability::FileWrite])]).as_deref(),
+        Some(
+            "It was started without writing files, because the run that started it does \
+             not hold it."
+        ),
+        "one kind keeps the sentence it always had"
+    );
+    assert_eq!(
+        started_without_sentences(&[
+            lacked("reader", 1, &[]),
+            lacked("worker", 2, &[Capability::FileWrite]),
+            lacked(
+                "checker",
+                1,
+                &[Capability::FileWrite, Capability::ShellExec]
+            ),
+        ])
+        .as_deref(),
+        Some(
+            "The worker delegates were started without writing files, because the run that \
+             started them does not hold it. The checker delegate was started without writing \
+             files, running programs, because the run that started it does not hold them."
+        )
+    );
+}
+
 /// AGENT-5, CHECKOUT-1. Every entry is read, the checkout rule included, before the first delegate
 /// starts: a reader named by entry 2 under `isolation` is refused naming the entry, and the checker
 /// of entry 1 is neither started nor shown. Rejects: an implementation that starts the entries

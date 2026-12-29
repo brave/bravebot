@@ -110,7 +110,8 @@ planner is next asked what to do.
 Where the kernel started the delegate without a capability its definition asked for, because the
 run that started it does not hold the capability, the result names what it was started without in
 one sentence of the driver's ([DELEGATE-33](../delegation.md#DELEGATE-33)). In a fan-out the
-sentence is said once for the call.
+sentence is said once for the call where every delegate lacked the same, and names each kind with
+what it lacked where the entries name kinds that lacked different things.
 
 Not as the result of this call. A result answers a call once, and by the time a delegate has
 anything to say the call it came from was answered rounds earlier. A call that waited for the

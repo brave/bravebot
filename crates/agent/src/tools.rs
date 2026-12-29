@@ -17062,7 +17062,9 @@ fn spawn_agent<S: Sink, R: Reporter>(
     // The definitions the delegates started under, in the order they were started and each once,
     // since the entries of one call may name different kinds (AGENT-5).
     let mut kind_names: Vec<String> = Vec::new();
-    let mut without: Option<Vec<bravebot_core::capability::Capability>> = None;
+    // For each definition the call started, how many delegates it started and what each was
+    // started without, in the order the definitions first started (DELEGATE-33).
+    let mut without: Vec<StartedWithout> = Vec::new();
     // Which delegates were given a reviewer, and which should have one and could not.
     let mut reviewers: Vec<String> = Vec::new();
     let mut unreviewed: Vec<String> = Vec::new();
@@ -17291,16 +17293,20 @@ fn spawn_agent<S: Sink, R: Reporter>(
         if spec.lowered_by_total() {
             lowered.push(n + 1);
         }
-        // What every delegate of the call was started without, since the entries of one call may
-        // name kinds that hold different capabilities. Where they name one kind, what each was
-        // started without is what all were (DELEGATE-33).
-        without = Some(match without {
-            None => spec.without().to_vec(),
-            Some(held) => held
-                .into_iter()
-                .filter(|capability| spec.without().contains(capability))
-                .collect(),
-        });
+        // What each kind of delegate in the call was started without, since the entries of one
+        // call may name kinds that hold different capabilities, and the planner is told which
+        // kind lacked what, not what all of them lacked (DELEGATE-33).
+        match without
+            .iter_mut()
+            .find(|started| started.definition == spec.definition())
+        {
+            Some(started) => started.delegates += 1,
+            None => without.push(StartedWithout {
+                definition: spec.definition().to_string(),
+                delegates: 1,
+                without: spec.without().to_vec(),
+            }),
+        }
 
         // Everything the kernel settled, taken off the policy here on the turn's own thread. From
         // this point the delegate needs nothing further from the run that spawned it, which is
@@ -17372,7 +17378,6 @@ fn spawn_agent<S: Sink, R: Reporter>(
         Some((last, first)) => format!("{} and {last}", first.join(", ")),
         None => String::new(),
     };
-    let without = without.unwrap_or_default();
     let asked_again = when_asked_again(started.len(), produced.wake_after, !tools.delegated);
     let body = if started.len() == 1 {
         format!(
@@ -17402,7 +17407,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
         Some(said) => format!("{body} {said}"),
         None => body,
     };
-    let body = match started_without_sentence(&without, started.len()) {
+    let body = match started_without_sentences(&without) {
         Some(said) => format!("{body} {said}"),
         None => body,
     };
@@ -17584,19 +17589,17 @@ fn budget_sentence(
     }
 }
 
-/// One sentence naming what the delegates of a call were started without, or nothing where they
-/// were started with all their definition asked for (DELEGATE-33).
-///
-/// Built from the capabilities the kernel compared when it approved them, and from nothing a
-/// delegate, a definition file or the planner wrote.
-fn started_without_sentence(
-    without: &[bravebot_core::capability::Capability],
-    started: usize,
-) -> Option<String> {
+/// What the delegates of one definition in a `spawn_agent` call were started without, and how many
+/// of them there were (DELEGATE-33).
+struct StartedWithout {
+    definition: String,
+    delegates: usize,
+    without: Vec<bravebot_core::capability::Capability>,
+}
+
+/// The capabilities in the driver's words, and the pronoun the sentence uses for them.
+fn lacked_words(without: &[bravebot_core::capability::Capability]) -> (String, &'static str) {
     use bravebot_core::capability::Capability;
-    if without.is_empty() {
-        return None;
-    }
     let names: Vec<String> = without
         .iter()
         .map(|capability| match capability {
@@ -17606,18 +17609,70 @@ fn started_without_sentence(
             other => other.to_string(),
         })
         .collect();
+    let pronoun = match without.len() {
+        1 => "it",
+        _ => "them",
+    };
+    (names.join(", "), pronoun)
+}
+
+/// One sentence naming what the delegates of a call were started without, or nothing where they
+/// were started with all their definition asked for (DELEGATE-33).
+///
+/// Built from the capabilities the kernel compared when it approved them, and from nothing a
+/// delegate, a definition file or the planner wrote.
+fn started_without_sentence(
+    without: &[bravebot_core::capability::Capability],
+    started: usize,
+) -> Option<String> {
+    if without.is_empty() {
+        return None;
+    }
+    let (names, pronoun) = lacked_words(without);
     let subject = match started {
         1 => "It was",
         _ => "Each was",
     };
     Some(format!(
-        "{subject} started without {}, because the run that started it does not hold {}.",
-        names.join(", "),
-        match without.len() {
-            1 => "it",
-            _ => "them",
-        }
+        "{subject} started without {names}, because the run that started it does not hold \
+         {pronoun}."
     ))
+}
+
+/// What the result of a call says the delegates it started were started without (DELEGATE-33).
+///
+/// Where every delegate lacked the same capabilities, the one sentence of
+/// [`started_without_sentence`], said once for the call. Where the kinds the entries named lacked
+/// different ones, one sentence for each kind that lacked something, naming the kind, so that the
+/// planner is not told a reader was started without writing files because a worker was. A kind
+/// that lacked nothing has no sentence.
+fn started_without_sentences(by_kind: &[StartedWithout]) -> Option<String> {
+    let first = by_kind.first()?;
+    if by_kind.iter().all(|kind| kind.without == first.without) {
+        let started = by_kind.iter().map(|kind| kind.delegates).sum();
+        return started_without_sentence(&first.without, started);
+    }
+    let said: Vec<String> = by_kind
+        .iter()
+        .filter(|kind| !kind.without.is_empty())
+        .map(|kind| {
+            let (names, pronoun) = lacked_words(&kind.without);
+            let (subject, verb) = match kind.delegates {
+                1 => ("delegate", "was"),
+                _ => ("delegates", "were"),
+            };
+            format!(
+                "The {} {subject} {verb} started without {names}, because the run that started \
+                 {} does not hold {pronoun}.",
+                kind.definition,
+                match kind.delegates {
+                    1 => "it",
+                    _ => "them",
+                }
+            )
+        })
+        .collect();
+    Some(said.join(" ")).filter(|said| !said.is_empty())
 }
 
 /// What the planner is told was carried into the checkouts a call made (CHECKOUT-23): one account

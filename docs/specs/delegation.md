@@ -2144,8 +2144,14 @@ When the kernel starts a delegate whose definition asks for a capability the run
 not hold ([DELEGATE-4](#DELEGATE-4)), the message that tells the planner the delegate has started
 carries one sentence of the driver's naming what it was started without and that the run that
 started it does not hold it. Where nothing was taken away the message has no such sentence. In a
-fan-out ([AGENT-5](tools/spawn-agent.md#AGENT-5)) every delegate of a call names one kind and starts
-from one run's set, so the sentence is the same for each and says so once.
+fan-out ([AGENT-5](tools/spawn-agent.md#AGENT-5)) the entries may name different kinds, so what
+each delegate was started without is kept for its kind and not merged across the call. Where every
+delegate started lacked the same set, the sentence is the same for each and says so once. Where the
+kinds lacked different sets, the message names each kind that lacked something and what it lacked,
+one sentence per kind in the order the kinds started ("The worker delegate was started without
+writing files, ..."), and says nothing of a kind that lacked nothing. It never says "Each" of a
+call in which one started delegate lacked less than another, so a reader started beside a worker
+from a run that cannot write is not said to lack writing.
 
 The sentence is built from capability values the kernel compared when it approved the delegate and
 carried to the message on the delegate's spec. The trail records the same narrowing for a
@@ -2165,6 +2171,8 @@ planner to learn it from a refused `write_file` spends a delegate and a round on
 held at the start.
 
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_start_message_names_what_a_delegate_was_started_without`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_start_message_names_each_kind_only_where_what_they_lacked_differs`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_reader_and_a_worker_from_a_run_that_cannot_write_say_only_the_worker_lacked_writing`
 `verified-by: bravebot_core::policy::a_delegate_records_what_it_was_started_without`
 `verified-by: bravebot_core::policy::a_refusal_names_why_a_delegate_was_started_without_the_capability`
 `verified-by: bravebot_agent::turn::a_checker_is_not_offered_the_worker_and_a_worker_it_starts_anyway_is_said_to_lack_writing`
