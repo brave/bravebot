@@ -133,6 +133,7 @@ to it and not only to the selection.
 `verified-by: bravebot_core::policy::a_kind_nobody_enumerated_is_refused`
 `verified-by: bravebot_core::policy::a_refusal_names_the_definitions_this_session_resolved`
 `verified-by: bravebot_core::policy::a_refusal_of_an_unknown_kind_says_a_definition_written_now_is_offered_next_turn`
+`verified-by: bravebot_agent::tools::tests::team_board::a_board_task_of_an_unknown_kind_is_told_a_new_definition_is_offered_next_turn`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_kinds_the_planner_is_offered_are_the_ones_this_session_resolved`
 
 <a id="DELEGATE-4"></a>
