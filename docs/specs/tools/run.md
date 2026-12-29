@@ -2736,6 +2736,8 @@ part, also with no check and no question ([OUTPUT-1](read-output.md#OUTPUT-1)).
 `verified-by: bravebot_agent::turn::read_output_over_a_slot_that_holds_no_bytes_checks_nothing_and_asks_nobody`
 `verified-by: bravebot_agent::tools::tests::incomplete_release::read_output_of_an_empty_incomplete_slot_is_refused_and_not_said_to_have_printed_nothing`
 `verified-by: bravebot_agent::tools::tests::incomplete_release::read_output_of_an_empty_whole_slot_still_says_it_printed_nothing`
+`verified-by: bravebot_agent::turn::a_run_whose_first_read_failed_is_not_said_to_have_printed_nothing`
+`verified-by: bravebot_agent::turn::a_job_whose_first_read_failed_is_not_said_to_have_printed_nothing_at_its_end`
 `verified-by: bravebot_agent::turn::a_look_at_a_job_that_printed_nothing_new_says_so_and_hands_back_no_reference`
 `verified-by: bravebot_agent::turn::an_empty_look_after_earlier_looks_lists_them_and_hands_back_no_reference`
 

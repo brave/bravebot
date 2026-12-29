@@ -1989,27 +1989,34 @@ struct Drain {
     failed: Arc<AtomicBool>,
 }
 
-// Whether the next drain started on this thread is to fail its second read, as a pipe that broke
-// part way through would. See `Armed`.
+// Which read of the next drain started on this thread is to fail, as a pipe that broke would, or 0
+// for none. See `Armed`.
 #[cfg(test)]
 thread_local! {
-    static NEXT_DRAIN_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static NEXT_DRAIN_FAILS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Make the next drain started on this thread fail its second read, for a test outside this module
 /// that drives a run or a job through the real pipes.
 #[cfg(test)]
 pub(crate) fn fail_the_next_drain() {
-    NEXT_DRAIN_FAILS.with(|fails| fails.set(true));
+    NEXT_DRAIN_FAILS.with(|fails| fails.set(2));
 }
 
-/// A source that reads as `inner` does until its second read, which fails where a test asked the
-/// next drain of this thread to. Only the tests of a run built from real pipes use it: they cannot
-/// make a pipe fail, so the failed read is made here, after the first bytes have been delivered.
+/// Make the next drain started on this thread fail its first read, so nothing of the pipe is read,
+/// for a test of a run or a job whose output read failed before any byte arrived (RUN-24).
+#[cfg(test)]
+pub(crate) fn fail_the_first_read_of_the_next_drain() {
+    NEXT_DRAIN_FAILS.with(|fails| fails.set(1));
+}
+
+/// A source that reads as `inner` does until the read numbered `fails`, which fails, and every
+/// read after it, where a test asked the next drain of this thread to. Only the tests of a run
+/// built from real pipes use it: they cannot make a pipe fail, so the failed read is made here.
 #[cfg(test)]
 struct Armed<R> {
     inner: R,
-    fails: bool,
+    fails: usize,
     reads: usize,
 }
 
@@ -2017,7 +2024,7 @@ struct Armed<R> {
 impl<R: Read> Read for Armed<R> {
     fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
         self.reads += 1;
-        if self.fails && self.reads > 1 {
+        if self.fails != 0 && self.reads >= self.fails {
             return Err(std::io::Error::other("test failure reading the pipe"));
         }
         self.inner.read(into)
@@ -3110,7 +3117,7 @@ mod tests {
         assert!(whole.succeeded(), "{whole:?}");
         assert_eq!(whole.stdout, "ran\n");
 
-        super::NEXT_DRAIN_FAILS.with(|fails| fails.set(true));
+        super::NEXT_DRAIN_FAILS.with(|fails| fails.set(2));
         let error = run_a_line(&plan).expect_err("a value cut short by a failed read was used");
 
         match &error {

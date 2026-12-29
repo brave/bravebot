@@ -10903,11 +10903,22 @@ mod tests {
 
         let mut jobs = crate::tools::Jobs::new();
         // The program prints once and then waits, so the drain's second read, the one made to fail,
-        // comes before the stop, and nothing more is written to the pipe the failure closed.
+        // comes before the stop, and nothing more is written to the pipe the failure closed. The
+        // stop waits for that read to have failed, with a deadline.
         crate::exec::fail_the_next_drain();
-        let (_, stop) =
+        let (name, stop) =
             jobs.start_for_a_test("sh -c 'echo first; sleep 30'", Label::untrusted_public());
-        std::thread::sleep(Duration::from_millis(300));
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !jobs
+            .capture_for_a_test(&name)
+            .is_some_and(|(stdout, _)| stdout.failed())
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the armed read of {name} had not failed within 30 seconds"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
         stop.request();
 
         let mut sink = bravebot_core::event::RecordingSink::new();
@@ -15676,6 +15687,18 @@ mod tests {
         name: &str,
         replies: Vec<Result<bravebot_aichat::Completion, crate::backend::BackendError>>,
     ) -> (Vec<String>, bool) {
+        a_turn_whose_first_pipe_is_armed(name, crate::exec::fail_the_next_drain, replies)
+    }
+
+    /// One turn of `replies` in a workspace nobody vouched for, in which `arm` decides how the
+    /// first pipe the driver reads fails, with the requests it sent and whether the trail marked a
+    /// slot as holding only part of what a program printed.
+    #[cfg(unix)]
+    fn a_turn_whose_first_pipe_is_armed(
+        name: &str,
+        arm: fn(),
+        replies: Vec<Result<bravebot_aichat::Completion, crate::backend::BackendError>>,
+    ) -> (Vec<String>, bool) {
         let scratch = crate::testutil::scratch_dir(name);
         std::fs::remove_dir_all(&scratch).ok();
         std::fs::create_dir_all(&scratch).unwrap();
@@ -15689,7 +15712,7 @@ mod tests {
         .unwrap();
         let mut sink = bravebot_core::event::RecordingSink::new();
         crate::backend::scripted::script(replies);
-        crate::exec::fail_the_next_drain();
+        arm();
         let outcome = resume(
             &config,
             &Egress::new(),
@@ -15808,6 +15831,64 @@ mod tests {
         assert!(marked, "the end's slot was not marked incomplete");
         assert_eq!(asked.len(), 4, "the turn did not make four requests");
         assert!(asked[3].contains(&refused_as_part("ref:4")), "{}", asked[3]);
+    }
+
+    /// RUN-24 for a foreground run whose first read of its output failed, so nothing of it was
+    /// read: the result says the output is incomplete and does not say the program printed
+    /// nothing. Without the `is_incomplete` guard on `printed_nothing`, the result says "It printed
+    /// nothing."
+    #[cfg(unix)]
+    #[test]
+    fn a_run_whose_first_read_failed_is_not_said_to_have_printed_nothing() {
+        use ceiling::said;
+        let (asked, _) = a_turn_whose_first_pipe_is_armed(
+            "incomplete-empty-run",
+            crate::exec::fail_the_first_read_of_the_next_drain,
+            vec![
+                said("", &[("run", r#"{"command":"sh -c 'echo first'"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert_eq!(asked.len(), 2, "the turn did not make two requests");
+        assert!(
+            asked[1].contains("The output is incomplete"),
+            "{}",
+            asked[1]
+        );
+        assert!(!asked[1].contains("It printed nothing"), "{}", asked[1]);
+    }
+
+    /// RUN-24 for a job whose first read of its output failed, whose end the turn finds between
+    /// rounds: the account says none of the output was read and does not say the job printed
+    /// nothing. Without the `is_incomplete` choice in the account of an ended job, it says "It
+    /// printed nothing".
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_first_read_failed_is_not_said_to_have_printed_nothing_at_its_end() {
+        use ceiling::said;
+        let (asked, _) = a_turn_whose_first_pipe_is_armed(
+            "incomplete-empty-job-end",
+            crate::exec::fail_the_first_read_of_the_next_drain,
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'echo first'","background":true}"#,
+                    )],
+                    None,
+                ),
+                said(
+                    "",
+                    &[("run", r#"{"command":"sh -c 'sleep 2; echo waited'"}"#)],
+                    None,
+                ),
+                said("done", &[], None),
+            ],
+        );
+        assert_eq!(asked.len(), 3, "the turn did not make three requests");
+        assert!(asked[2].contains("None of it was read"), "{}", asked[2]);
+        assert!(!asked[2].contains("It printed nothing"), "{}", asked[2]);
     }
 
     /// The first request of a second turn handed `loops`, after a first turn that started `job:1`

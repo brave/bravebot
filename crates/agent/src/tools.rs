@@ -1617,6 +1617,16 @@ impl Jobs {
         (name, stop)
     }
 
+    /// How far the output of job `name` has been read, standard output then standard error, for a
+    /// test that waits for a read to have failed before it acts. `None` where no such job is held.
+    #[cfg(test)]
+    pub(crate) fn capture_for_a_test(
+        &self,
+        name: &str,
+    ) -> Option<(crate::exec::Capture, crate::exec::Capture)> {
+        self.running.get(name).map(|job| job.running.capture())
+    }
+
     /// Start `line` as a job whose output carries `label`, for a test that holds jobs without a
     /// turn around them, and hand back its name and the token that stops it.
     #[cfg(test)]
