@@ -238,7 +238,8 @@ Brave Bot stops trying, or `null` where the number of attempts and not a time de
 are worked out from the program's own timers and clock and carry nothing the service wrote. Another
 update follows if the next wait has other figures. When the wait ends, and before the prompt's
 answer if the turn ends first, the update is sent again with `null`, and a client clears the
-status. A turn that never waits sends neither.
+status. Where a sub-agent and the turn wait together, the status shown is that of one that still
+waits, and `null` follows only when none does. A turn that never waits sends neither.
 
 ## Settings that approve for you
 

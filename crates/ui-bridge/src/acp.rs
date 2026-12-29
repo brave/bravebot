@@ -137,9 +137,11 @@ struct Session {
     /// The effort level the editor picked for this session, sent with each turn and recorded
     /// nowhere, as `/effort session` is (ACP-14). `None` is no pick.
     effort: Option<Effort>,
-    /// Whether the editor was last told a request is waiting to be sent again (ACP-21), which is
-    /// whether the end of the wait or of the prompt has a status to clear.
-    retrying: bool,
+    /// The requests of this session that are waiting to be sent again, as the editor was last told
+    /// (ACP-21), keyed by the run that waits: `None` for the turn's own and a delegate's number for
+    /// a delegate's. Several runs can wait at once, so one run's next phase is not the end of
+    /// another's wait.
+    waits: std::collections::BTreeMap<Option<String>, Value>,
 }
 
 /// One model of the roster, as the `model` option offers it.
@@ -223,15 +225,39 @@ impl Shared {
         }));
     }
 
-    /// Clear the retry status the editor was last sent for `session` (ACP-21). Nothing is sent
-    /// where none is showing, so a prompt that never waited is answered with no extra update.
+    /// Clear every retry status the editor was sent for `session` (ACP-21). Nothing is sent where
+    /// none is showing, so a prompt that never waited is answered with no extra update.
     fn clear_retry(&mut self, session: &str) {
         let Some(held) = self.sessions.get_mut(session) else {
             return;
         };
-        if std::mem::take(&mut held.retrying) {
+        if !std::mem::take(&mut held.waits).is_empty() {
             self.notify(session, retry_update(&Value::Null));
         }
+    }
+
+    /// A request of `run` is waiting to be sent again with `status`, which the editor is told
+    /// (ACP-21).
+    fn begin_wait(&mut self, session: &str, run: Option<String>, status: Value) {
+        let Some(held) = self.sessions.get_mut(session) else {
+            return;
+        };
+        held.waits.insert(run, status.clone());
+        self.notify(session, retry_update(&status));
+    }
+
+    /// The wait of `run` is over (ACP-21). The editor is told `null` once no run waits, and the
+    /// status of a run that still does while one does, so the end of one wait does not hide
+    /// another's. Nothing is sent where `run` was not waiting.
+    fn end_wait(&mut self, session: &str, run: &Option<String>) {
+        let Some(held) = self.sessions.get_mut(session) else {
+            return;
+        };
+        if held.waits.remove(run).is_none() {
+            return;
+        }
+        let showing = held.waits.values().next().cloned().unwrap_or(Value::Null);
+        self.notify(session, retry_update(&showing));
     }
 
     /// Record that `session` is now in `mode`, and say so (ACP-14). Nothing is sent where the
@@ -1569,16 +1595,30 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             shared.notify(&session, update);
         }
         // A request waiting to be sent again (ACP-21): the driver's own count and timers, as
-        // wall-clock times, and nothing a service wrote. A phase with no wait clears the status.
-        "phase" => match retry_status(&data["retry"], now()) {
-            Some(status) => {
-                if let Some(held) = shared.sessions.get_mut(&session) {
-                    held.retrying = true;
-                    shared.notify(&session, retry_update(&status));
+        // wall-clock times, and nothing a service wrote. A phase with no wait ends the wait of the
+        // run it names, and a delegate that is no longer working has none.
+        "phase" => {
+            let run = data["delegate"].as_str().map(String::from);
+            match retry_status(&data["retry"], now()) {
+                Some(status) => shared.begin_wait(&session, run, status),
+                None => shared.end_wait(&session, &run),
+            }
+        }
+        "agents" => {
+            let agents = data["agents"].as_array().map_or(&[][..], Vec::as_slice);
+            let working = |id: &str| {
+                agents
+                    .iter()
+                    .any(|agent| agent["id"].as_str() == Some(id) && agent["state"] == "working")
+            };
+            // A number can be used again, so a finished entry ends the wait only where no entry
+            // of that number is still working.
+            for id in agents.iter().filter_map(|agent| agent["id"].as_str()) {
+                if !working(id) {
+                    shared.end_wait(&session, &Some(id.to_string()));
                 }
             }
-            None => shared.clear_retry(&session),
-        },
+        }
         // The session's title, first set from the person's own prompt (SESSION-4) or renamed, with
         // its control characters pictured as any text sent over ACP is (ACP-6).
         "session.title" => {
@@ -3695,11 +3735,52 @@ mod tests {
     }
 
     fn phase_event(retry: &Value) -> Event {
+        delegate_phase_event(retry, &Value::Null)
+    }
+
+    fn delegate_phase_event(retry: &Value, delegate: &Value) -> Event {
         Event::new(
             "phase",
             "s",
-            json!({ "phase": "reconnecting", "retry": retry }),
+            json!({ "phase": "reconnecting", "retry": retry, "delegate": delegate }),
         )
+    }
+
+    fn agents_event(states: &[(&str, &str)]) -> Event {
+        let listed: Vec<Value> = states
+            .iter()
+            .map(|(id, state)| json!({ "id": id, "state": state }))
+            .collect();
+        Event::new("agents", "s", json!({ "agents": listed }))
+    }
+
+    /// ACP-21: one run's phase or finish does not end another run's wait. While the turn and a
+    /// delegate both wait, the turn's next phase leaves the delegate's status showing, and the
+    /// editor is sent `null` only when the last wait ends, whether by a phase or by the delegate
+    /// finishing.
+    #[test]
+    fn one_runs_wait_ending_does_not_clear_another_runs_status() {
+        let wait = json!({ "attempt": 2, "in_ms": 1_000, "gives_up_in_ms": null });
+        let none = Value::Null;
+        let (shared, written) = shared_with(false, false, Session::default());
+        on_event(&shared, phase_event(&wait));
+        on_event(&shared, delegate_phase_event(&wait, &json!("d1")));
+        on_event(&shared, delegate_phase_event(&none, &none));
+        let sent = updates(&written);
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert_eq!(
+            sent[2]["_meta"]["bravebot/retry"]["attempt"], 2,
+            "the turn's next phase hid the delegate's wait: {sent:?}"
+        );
+        // Still working: its entry in the list does not end the wait.
+        on_event(&shared, agents_event(&[("d1", "working")]));
+        assert_eq!(updates(&written).len(), 3);
+        on_event(&shared, agents_event(&[("d1", "finished")]));
+        let sent = updates(&written);
+        assert_eq!(sent.len(), 4, "{sent:?}");
+        assert!(sent[3]["_meta"]["bravebot/retry"].is_null(), "{sent:?}");
+        on_event(&shared, agents_event(&[("d1", "finished")]));
+        assert_eq!(updates(&written).len(), 4, "a second finish sent a clear");
     }
 
     fn updates(written: &Arc<Mutex<Vec<Value>>>) -> Vec<Value> {

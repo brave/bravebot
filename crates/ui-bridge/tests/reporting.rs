@@ -178,13 +178,34 @@ fn a_request_waiting_to_be_sent_again_crosses_with_its_times() {
         sent,
         [
             &serde_json::json!({"phase": "reconnecting",
-                "retry": {"attempt": 4, "in_ms": 38_000, "gives_up_in_ms": 3_130_000}}),
+                "retry": {"attempt": 4, "in_ms": 38_000, "gives_up_in_ms": 3_130_000}, "delegate": null}),
             &serde_json::json!({"phase": "reconnecting",
-                "retry": {"attempt": 2, "in_ms": 1_000, "gives_up_in_ms": null}}),
-            &serde_json::json!({"phase": "reconnecting", "retry": null}),
-            &serde_json::json!({"phase": "thinking", "retry": null}),
+                "retry": {"attempt": 2, "in_ms": 1_000, "gives_up_in_ms": null}, "delegate": null}),
+            &serde_json::json!({"phase": "reconnecting", "retry": null, "delegate": null}),
+            &serde_json::json!({"phase": "thinking", "retry": null, "delegate": null}),
         ]
     );
+}
+
+/// ACP-21: a delegate's phase names the delegate, so a front-end can keep its wait apart from the
+/// turn's own.
+#[test]
+fn a_delegates_phase_names_the_delegate() {
+    use bravebot_core::delegate::DelegateId;
+
+    let (mut reporter, events) = harness();
+    reporter.reporting_for(Some(DelegateId::nth(2)));
+    reporter.phase(Phase::Thinking);
+    reporter.reporting_for(None);
+    reporter.phase(Phase::Thinking);
+
+    let events = events.lock().expect("not poisoned");
+    let sent: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|e| e.name == "phase")
+        .map(|e| &e.data["delegate"])
+        .collect();
+    assert_eq!(sent, [&serde_json::json!("d2"), &serde_json::Value::Null]);
 }
 
 /// A check is a whole model call inside the tool call already reported, and an interface told
