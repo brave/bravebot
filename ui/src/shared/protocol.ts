@@ -1062,6 +1062,11 @@ export interface TurnError {
   failureCause?: string | null
   attempts?: number | null
   status?: number | null
+  /**
+   * How long the service asked the next request to wait, in milliseconds, where it asked for one the
+   * client would not sit through. A number the engine parsed, and `null` otherwise.
+   */
+  retryAfterMs?: number | null
   /** Where the output ceiling ended the turn, and `null` otherwise. */
   cutOff?: CutOff | null
   contextTokens?: number

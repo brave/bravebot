@@ -229,6 +229,18 @@ line behind a bar with its control characters made visible, and a line saying ho
 That holds for a failed command too. A command that printed nothing sends nothing. Nothing is
 sent to the model by this, and no terminal is created in the editor.
 
+## When a request is waiting to be sent again
+
+When the model service refuses or drops a request and Brave Bot waits before sending it again, the
+editor is sent a `session_info_update` whose `_meta["bravebot/retry"]` holds `attempt` (the attempt
+that follows the wait), `nextRetryAt` (the UTC time of that attempt) and `givesUpAt` (the UTC time
+Brave Bot stops trying, or `null` where the number of attempts and not a time decides). The times
+are worked out from the program's own timers and clock and carry nothing the service wrote. Another
+update follows if the next wait has other figures. When the wait ends, and before the prompt's
+answer if the turn ends first, the update is sent again with `null`, and a client clears the
+status. Where a sub-agent and the turn wait together, the status shown is that of one that still
+waits, and `null` follows only when none does. A turn that never waits sends neither.
+
 ## Settings that approve for you
 
 Whether you are asked is partly the editor's setting. If you configure the editor to allow every

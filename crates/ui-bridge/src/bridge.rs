@@ -7623,6 +7623,9 @@ pub(crate) fn failure_fields(error: &TurnError, config: &Config, chosen: &str) -
     });
     json!({ "kind": kind, "message": category.unwrap_or("cancelled"), "category": category,
         "attempts": attempts, "status": diagnosis.and_then(|d| d.status),
+        "retryAfterMs": diagnosis
+            .and_then(|d| d.retry_after)
+            .and_then(|wait| u64::try_from(wait.as_millis()).ok()),
         "account": account.map(AccountFailure::name),
         "accountMessage": said.as_ref().map(|said| &said.sentence),
         "accountCommand": said.as_ref().and_then(|said| said.command),

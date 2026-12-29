@@ -1273,6 +1273,10 @@ fn a_turn_that_failed_on_the_chatgpt_account_tells_the_editor_which_command_sign
         !said.contains("unauthorized"),
         "the category was said in place of the sentence: {said}"
     );
+    // ACP-8: the sign-in that ended has the code that asks the editor to authenticate, and the
+    // category's name in `data`, beside the sentence.
+    assert_eq!(done["error"]["code"], -32000, "{done}");
+    assert_eq!(done["error"]["data"]["kind"], "unauthorized", "{done}");
 
     // A failure of any other service is the name of its category, which quotes nothing a service
     // wrote: a gateway that refuses the request is not the sign-in failing.
@@ -1288,6 +1292,8 @@ fn a_turn_that_failed_on_the_chatgpt_account_tells_the_editor_which_command_sign
         done["error"]["message"], "the turn failed: refused",
         "{done}"
     );
+    assert_eq!(done["error"]["code"], -32603, "{done}");
+    assert_eq!(done["error"]["data"]["kind"], "refused", "{done}");
 }
 
 /// XAI-15: a turn that failed on the xAI account tells the editor which command signs in to xAI, in the

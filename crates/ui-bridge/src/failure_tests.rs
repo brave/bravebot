@@ -609,7 +609,7 @@ fn the_window_is_sent_the_agents_line_for_a_reply_that_reached_its_output_limit(
 
 /// CHATGPT-8: what is sent about a failure is the fixed names and the counts, and nothing a
 /// reply, a request or a settings file held. The keys are `kind`, `message`, `category`,
-/// `attempts` and `status`, the name, the sentence and the command of the account's failure, the
+/// `attempts`, `status` and `retryAfterMs`, the name, the sentence and the command of the account's failure, the
 /// agent's line and the setting names in it, which are `null` for a failure of the account, and,
 /// since this fixture's category is `refused`, the backend, the model and the fields left out
 /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
@@ -643,6 +643,7 @@ fn the_failure_sent_holds_only_fixed_names_and_counts() {
             "leftOutFields",
             "message",
             "model",
+            "retryAfterMs",
             "status"
         ],
         "{sent}"
