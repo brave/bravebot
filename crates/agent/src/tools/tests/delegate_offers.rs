@@ -850,6 +850,52 @@ fn the_planner_is_offered_a_model_and_an_effort_for_its_delegates() {
     assert!(!required.contains(&json!("model")) && !required.contains(&json!("effort")));
 }
 
+/// AGENT-9. `temperature` is offered as a number or a list, optional, and the driver takes a
+/// number, a list as long as `each`, or a figure written as text, and refuses one outside 0 to 2,
+/// a word, or a list of the wrong length. Rejects: a parser that passes on a figure no service
+/// takes, or a schema that makes the field required.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_temperature_is_offered_as_a_number_and_checked_before_anything_starts() {
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &bravebot_core::delegate::Definitions::default(),
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    let property = &spawn.function.parameters["properties"]["temperature"];
+    assert_eq!(property["anyOf"][0]["type"], json!("number"));
+    assert_eq!(property["anyOf"][1]["type"], json!("array"));
+    let required = spawn.function.parameters["required"]
+        .as_array()
+        .expect("a list");
+    assert!(!required.contains(&json!("temperature")));
+
+    assert!(matches!(temperature_asked(&json!({}), 2), Ok(None)));
+    for taken in [json!(1.3), json!([0, "2"])] {
+        let figures = temperature_asked(&json!({ "temperature": taken }), 2)
+            .expect("a figure from 0 to 2")
+            .expect("named");
+        assert_eq!(
+            figures.iter().map(Option::is_some).collect::<Vec<_>>(),
+            [true, true],
+            "{taken}"
+        );
+    }
+    for refused in [json!(2.5), json!(-0.1), json!("hot"), json!([1.0])] {
+        let said = temperature_asked(&json!({ "temperature": refused }), 2)
+            .err()
+            .unwrap_or_else(|| panic!("{refused} was taken for a temperature"));
+        assert!(said.contains("a number from 0 to 2"), "{said}");
+    }
+}
+
 /// AGENT-9. A call's `model` or `effort` string is one value per delegate, labelled as the
 /// planner's argument, and anything but a non-empty string is refused with a sentence naming the
 /// field. Rejects: a parser that hands the kernel a value labelled trusted, one that gives only

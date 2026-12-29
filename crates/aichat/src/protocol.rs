@@ -408,6 +408,10 @@ impl Effort {
 /// serializes as and a test holds the two together.
 pub const EFFORT_FIELD: &str = "reasoning_effort";
 
+/// The name the sampling temperature goes out under, for a caller that has to take it back out of a
+/// body a service refused. A test holds it to the name the field serializes as.
+pub const TEMPERATURE_FIELD: &str = "temperature";
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatRequest {
     pub model: String,
@@ -425,6 +429,12 @@ pub struct ChatRequest {
     /// sent before and every service keeps its own default.
     #[serde(rename = "reasoning_effort", skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
+    /// The sampling temperature a delegate's spawn call asked for.
+    ///
+    /// Absent unless somebody asked for one, so every other request goes out as it did before and
+    /// every service keeps its own default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
     /// The JSON Schema the reply must match, in the shape this protocol gives structured output.
     ///
     /// Absent unless the person running the task supplied a schema, so every other request goes out
@@ -497,6 +507,7 @@ impl ChatRequest {
             stream_options: None,
             tools: None,
             effort: None,
+            temperature: None,
             response_format: None,
             conversation_is_sent_again: true,
             variant: None,
@@ -535,6 +546,12 @@ impl ChatRequest {
     /// Ask for a particular amount of thinking, or leave the service to its own default.
     pub fn with_effort(mut self, effort: Option<Effort>) -> Self {
         self.effort = effort;
+        self
+    }
+
+    /// Ask for a particular sampling temperature, or leave the service to its own default.
+    pub fn with_temperature(mut self, temperature: Option<f64>) -> Self {
+        self.temperature = temperature;
         self
     }
 
@@ -2003,6 +2020,21 @@ mod tests {
             .with_effort(Some(Effort::Xhigh));
         let json = serde_json::to_value(&request).unwrap();
         assert_eq!(json[EFFORT_FIELD], "xhigh");
+    }
+
+    /// AGENT-9. A temperature goes out as `temperature`, the name [`TEMPERATURE_FIELD`] holds,
+    /// and a request that names none sends no such field, so a service keeps its own default.
+    /// Rejects: a field that is always sent, or sent under another name.
+    #[test]
+    fn a_temperature_is_sent_only_where_one_was_asked_for() {
+        let asked = ChatRequest::new(DEFAULT_MODEL, vec![Message::user("hello")])
+            .with_temperature(Some(1.3));
+        let json = serde_json::to_value(&asked).unwrap();
+        assert_eq!(json[TEMPERATURE_FIELD], 1.3);
+        assert_eq!(TEMPERATURE_FIELD, "temperature");
+        let unasked = ChatRequest::new(DEFAULT_MODEL, vec![Message::user("hello")]);
+        let json = serde_json::to_value(&unasked).unwrap();
+        assert!(json.get(TEMPERATURE_FIELD).is_none(), "{json}");
     }
 
     #[test]

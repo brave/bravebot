@@ -1957,6 +1957,14 @@ fn table(
                         "description": "Effort level for every delegate of the call, in \
                                         place of the definition's, or a list as long as each."
                     },
+                    "temperature": {
+                        "anyOf": [
+                            {"type": "number"},
+                            {"type": "array", "items": {"type": "number"}}
+                        ],
+                        "description": "Sampling temperature, 0 to 2, for every delegate, or \
+                                        a list as long as each."
+                    },
                     "wake_after": {
                         "type": "integer",
                         "minimum": 1,

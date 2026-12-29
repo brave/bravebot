@@ -247,6 +247,10 @@ impl std::error::Error for Denial {}
 /// included, in the order of `each`, or empty where the call names none, and `efforts_of_the_call`
 /// is the same for its efforts. The gate compares every one of them for each delegate, so a call
 /// naming any private model or effort, or any model a call may not name, starts none (AGENT-9).
+///
+/// `temperature` and `temperatures_of_the_call` are the same for the sampling temperature, as the
+/// figure the planner wrote, already checked by the driver to be a number from 0 to 2. A private
+/// one starts none either.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DelegateChoices<'a> {
     pub budget: Option<&'a Labelled<u64>>,
@@ -254,6 +258,8 @@ pub struct DelegateChoices<'a> {
     pub effort: Option<&'a Labelled<String>>,
     pub models_of_the_call: &'a [Option<Labelled<String>>],
     pub efforts_of_the_call: &'a [Option<Labelled<String>>],
+    pub temperature: Option<&'a Labelled<String>>,
+    pub temperatures_of_the_call: &'a [Option<Labelled<String>>],
 }
 
 /// The field a `spawn_agent` call chose a private value for, with that value's label.
@@ -8363,6 +8369,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             effort,
             models_of_the_call,
             efforts_of_the_call,
+            temperature,
+            temperatures_of_the_call,
         } = chosen;
         let Left {
             tokens: parent_left,
@@ -8481,6 +8489,22 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 format!(
                     "{field} is {label}, and private content must not decide what a \
                      delegate runs on; name the {field} rather than pasting what was read"
+                ),
+            ));
+        }
+
+        // The temperatures the call names are checked the same way and by the same verified
+        // function, in the place of an effort, so a private one anywhere in the call starts none
+        // (AGENT-9).
+        if let Some(PrivateChoice::Model(label) | PrivateChoice::Effort(label)) =
+            private_delegate_choice(None, temperature, &[], temperatures_of_the_call)
+        {
+            return Err(self.deny(
+                "delegate",
+                Principle::Confinement,
+                format!(
+                    "temperature is {label}, and private content must not decide how a \
+                     delegate samples; name the figure rather than pasting what was read"
                 ),
             ));
         }
@@ -8733,6 +8757,18 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             let proof = Declassification::authorise("the effort level a delegate runs at");
             named.clone().declassify(&proof)
         });
+        // Read only now, after the integrity gate, for the same reason. The driver has checked
+        // the figure; one that does not read as a number from 0 to 2 here asks for none.
+        let temperature = temperature.and_then(|named| {
+            let proof = Declassification::authorise("the sampling temperature a delegate asks for");
+            named
+                .clone()
+                .declassify(&proof)
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|figure| (0.0..=2.0).contains(figure))
+        });
 
         // The limits this run is under come first and stay, so a delegate cannot write where the
         // run that started it may not. The definition's own are read here because reading one
@@ -8770,6 +8806,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             .started_without(without)
             .budgeted_to(asked)
             .chosen_by_call(model, effort)
+            .sampled_at(temperature)
             .spawning_within(self.spawns.as_deref());
 
         let beneath = if spec.may_delegate() {
@@ -31832,6 +31869,8 @@ five
                 effort,
                 models_of_the_call: &[],
                 efforts_of_the_call: &[],
+                temperature: None,
+                temperatures_of_the_call: &[],
             }
         }
 
@@ -32082,6 +32121,54 @@ five
                 said.starts_with(&format!("effort is {}", Label::trusted_private())),
                 "{said}"
             );
+            assert_eq!(policy.delegates_started().count(), 0, "{err}");
+        }
+
+        /// AGENT-9. A temperature the call names reaches the delegate's spec after the gate, and
+        /// a private one anywhere in the call's list starts none. Rejects: a gate that drops the
+        /// figure, or lets private content decide how a delegate samples.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_calls_temperature_reaches_the_spec_and_a_private_one_starts_none() {
+            let public = Labelled::new("1.3".to_string(), Label::untrusted_public());
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let spec = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        temperature: Some(&public),
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .expect("a public temperature is taken");
+            assert_eq!(spec.temperature(), Some(1.3));
+
+            let private = Labelled::new("0.2".to_string(), Label::trusted_private());
+            let list = vec![Some(public.clone()), Some(private)];
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let err = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        temperature: Some(&public),
+                        temperatures_of_the_call: &list,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .expect_err("a private temperature must refuse the call")
+                .denial;
+            assert_eq!(err.principle, Principle::Confinement, "{err}");
+            assert!(format!("{err}").starts_with("temperature is "), "{err}");
             assert_eq!(policy.delegates_started().count(), 0, "{err}");
         }
 

@@ -382,3 +382,28 @@ carries it.
 `verified-by: bravebot_ui_bridge::models::the_window_judges_the_configured_model_as_written_and_not_through_model_names`
 `verified-by: bravebot_config::lib::the_advisor_setting_resolves_a_model_names_key_to_the_model_it_maps_to`
 `verified-by: bravebot_cli::running::a_model_names_key_given_to_the_model_flag_is_sent_as_the_model_it_maps_to`
+
+<a id="AGENT-10"></a>
+### AGENT-10: `temperature` names the sampling temperature each delegate's requests ask for
+
+`temperature` is optional. It is a number from 0 to 2, or a list of such numbers with one element
+per delegate in the order of `each`. A figure written as a string is taken too. In a fan-out a
+number applies to every delegate the call starts, and a list gives each its own. A call without
+the field sends no temperature, so each service keeps its own default. No definition, setting or
+other request names one. A value that is not a number from 0 to 2, and a list of a different
+length or with such an element, are refused with a sentence naming the field and the range, and
+nothing starts. The figure is the planner's own argument, so the check reads no content.
+
+Each figure is labelled as the planner's argument and goes to the kernel with its own delegate, as
+`effort` does under [AGENT-9](#AGENT-9). It must be public. The kernel compares every figure the
+call names, with the function that compares a call's efforts, so a list holding a private one is
+refused at its first delegate and starts none. It is read only after the integrity gate has
+passed, so a figure taken from a processor's output or a file a delegate read never decides how a
+delegate samples. The delegate's spec carries the figure, and every request the delegate makes
+over the chat-completions protocol, which OpenRouter and the other OpenAI-compatible gateways
+speak, sends it as `temperature`. The other protocols send none yet. It selects no destination
+and no cost, so no person approves it.
+
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_temperature_is_offered_as_a_number_and_checked_before_anything_starts`
+`verified-by: bravebot_core::policy::a_calls_temperature_reaches_the_spec_and_a_private_one_starts_none`
+`verified-by: bravebot_aichat::protocol::a_temperature_is_sent_only_where_one_was_asked_for`

@@ -1551,6 +1551,11 @@ pub struct DelegateSpec {
     /// The effort level this delegate was requested to run at, where the call or its definition
     /// named one. The call's wins.
     effort: Option<String>,
+    /// The sampling temperature this delegate's requests ask for, where the call named one
+    /// (AGENT-9). No definition names one, so `None` leaves each service to its own default.
+    ///
+    /// Kept as the figure's shortest text, since the spec compares as equal and a float does not.
+    temperature: Option<String>,
     /// The tools its definition named, where it named any, already without the ones its kind
     /// does not reach.
     tools: Option<Vec<String>>,
@@ -1617,6 +1622,7 @@ impl DelegateSpec {
             definition: definition.name().to_string(),
             model: definition.model().map(str::to_string),
             effort: definition.effort().map(str::to_string),
+            temperature: None,
             tools,
             skills: definition.skills().map(<[String]>::to_vec),
             spawns: definition.spawns().map(<[String]>::to_vec),
@@ -1693,6 +1699,14 @@ impl DelegateSpec {
         self
     }
 
+    /// Ask for the sampling temperature the `spawn_agent` call named, where it named one
+    /// (AGENT-9). Set by the kernel from the call's own field once the integrity gate has passed;
+    /// the caller has already checked the figure is a finite number from 0 to 2.
+    pub(crate) fn sampled_at(mut self, temperature: Option<f64>) -> Self {
+        self.temperature = temperature.map(|figure| figure.to_string());
+        self
+    }
+
     /// Meet the names its definition allowed it to start with those the run that started it may,
     /// so a list further down can shorten what is above it and never lengthen it (DELEGATE-30).
     pub(crate) fn spawning_within(mut self, above: Option<&[String]>) -> Self {
@@ -1756,6 +1770,15 @@ impl DelegateSpec {
     /// `None` is the level the spawning turn runs at.
     pub fn effort(&self) -> Option<&str> {
         self.effort.as_deref()
+    }
+
+    /// The sampling temperature this delegate's requests ask for, where the call named one.
+    ///
+    /// `None` sends no temperature, which leaves each service to its own default.
+    pub fn temperature(&self) -> Option<f64> {
+        self.temperature
+            .as_deref()
+            .and_then(|figure| figure.parse().ok())
     }
 
     /// The tools its definition confined it to, where it named any, and `None` where it named

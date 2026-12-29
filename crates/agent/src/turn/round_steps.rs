@@ -2003,6 +2003,13 @@ pub(super) fn build_request<R: Reporter>(
     let (messages, marks) = conversation.with_system_marked(system_text);
     let request = ChatRequest::new(model, messages)
         .with_effort(effort)
+        // A delegate's spawn call may name a sampling temperature (AGENT-10). Nothing else sets
+        // one, so every other request sends none and each service keeps its own default.
+        .with_temperature(
+            task.delegate
+                .as_ref()
+                .and_then(bravebot_core::delegate::DelegateSpec::temperature),
+        )
         .with_variant(task.variant.clone());
     let request = match &task.output_schema {
         Some(schema) => request.with_response_format(Some(
