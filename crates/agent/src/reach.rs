@@ -348,7 +348,10 @@ struct Written {
     session: Option<String>,
     workspace: Option<WrittenWorkspace>,
     /// The device and inode of `directory` when it was allowed. A line from before this field has
-    /// none, and for a directory on a platform that reports an inode it grants nothing.
+    /// none, and for a directory on a platform that reports an inode it grants nothing. A revoke
+    /// and a scope carry none and spell no key, so a binary that predates the field and refuses
+    /// unknown fields still reads them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     identity: Option<(u64, u64)>,
 }
 
@@ -455,7 +458,10 @@ impl Written {
                 root: WrittenPath::of(&workspace.root),
                 identity: workspace.identity,
             }),
-            identity: grant.identity,
+            identity: match action {
+                Action::Allow => grant.identity,
+                Action::Revoke => None,
+            },
         })
     }
 
@@ -467,7 +473,9 @@ impl Written {
                 path.is_absolute().then_some(())?;
                 // A directory line from before the identity was recorded names a directory
                 // nobody can say was the one allowed, so it grants nothing where an inode exists.
-                (self.identity.is_some() || !cfg!(unix)).then_some(())?;
+                // A revoke takes away whatever directory was allowed at the name, so it needs none.
+                (self.action == Action::Revoke || self.identity.is_some() || !cfg!(unix))
+                    .then_some(())?;
                 Reached::Directory(path)
             }
             _ => return None,
@@ -1725,6 +1733,51 @@ mod tests {
         assert!(
             store.read(Some("s"), &place.profile).is_empty(),
             "a directory line with no identity granted a row"
+        );
+    }
+
+    /// A removal of a directory row writes a line with no `identity` key, which a binary built
+    /// before the field existed parses, and that line removes the row. The regressions they
+    /// reject: a revoke line that the earlier binary refuses as an unknown field and skips, so it
+    /// keeps the grant; and a revoke without an identity read as nothing, so the row stays.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_revoke_is_read_by_a_binary_from_before_the_identity() {
+        /// A line of the record as a binary from before the identity field reads it.
+        #[derive(Debug, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        #[expect(dead_code, reason = "only whether a line parses is checked")]
+        struct Earlier {
+            action: Action,
+            binary: String,
+            operation: Option<String>,
+            scope: Option<String>,
+            directory: Option<String>,
+            write: bool,
+            allowed: String,
+            session: Option<String>,
+            workspace: Option<WrittenWorkspace>,
+        }
+
+        let place = Place::new("revoke-earlier");
+        let named = place.profile.join("shared");
+        std::fs::create_dir(&named).expect("shared");
+        place.say("s", &format!("{} write -- ls", named.display()));
+        assert_eq!(place.held("s").len(), 1);
+        place.say("s", "remove 1");
+
+        let store = Store::new(&place.home);
+        let text = std::fs::read_to_string(store.path()).expect("record");
+        let revoke = text.lines().last().expect("a revoke line");
+        assert!(revoke.contains("\"revoke\""), "{revoke}");
+        let value: serde_json::Value = serde_json::from_str(revoke).expect("json");
+        assert!(value.get("identity").is_none(), "{revoke}");
+        serde_json::from_str::<Earlier>(revoke).expect("an earlier binary reads the revoke");
+        assert!(
+            place.held("s").is_empty(),
+            "a revoke with no identity left the row: {:?}",
+            place.held("s")
         );
     }
 
