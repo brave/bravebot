@@ -298,6 +298,38 @@ fn the_issue_and_pr_commands_show_set_and_clear_their_own_link() {
     );
 }
 
+/// A link to a review comment on a pull request, given with `/pr`, is stored as the pull request's
+/// own address, so the panel draws its shorthand as a link and opens the pull request.
+///
+/// The fault it rejects: storing the address as typed, which the panel then draws as written and
+/// does not link.
+#[test]
+fn a_pull_request_address_with_a_review_comment_anchor_is_drawn_as_its_shorthand() {
+    use bravebot_session::sessions::Link;
+    const PULL: &str = "https://github.com/brave/bravebot/pull/1270";
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut session = Session::new("none");
+    let mut stored = bravebot_session::sessions::Handle::begin(
+        std::path::Path::new("/work"),
+        bravebot_session::sessions::Front::Terminal,
+        bravebot_stamp::BUILD,
+    );
+    linked(
+        &mut session,
+        &mut stored,
+        &format!("/pr {PULL}#discussion_r1234"),
+    );
+    assert_eq!(stored.link(Link::PullRequest), Some(PULL));
+    assert_eq!(
+        crate::panel::reference_address(&session, bravebot_agent::links::LinkKind::PullRequest, 0)
+            .as_deref(),
+        Some(PULL),
+        "a click on the row would open the address with its anchor"
+    );
+}
+
 /// A turn carries the repository of the session's own link, the pull request's before the
 /// issue's, and a link that is not a GitHub address carries none, so a bare number in a command
 /// the planner writes is read against the repository the person said the work is for (PANEL-16).
