@@ -17266,8 +17266,9 @@ fn a_run_refuses_a_definition_only_an_untrusted_checkout_holds_and_says_it_count
 }
 
 /// ADDRESS-14. `--agent` naming a definition kept for a planner (`mode: subagent`) is refused as a
-/// name nothing goes by, with and without `--model`, and the names it lists leave that one out. A
-/// run naming a model never asks for the definition's own model, so only this check refuses it.
+/// name nothing goes by, with and without `--model`, and the names it lists leave that one out.
+/// With `--model`, `definition_named` is skipped, so only this check refuses the name before the
+/// turn starts, as a usage error (exit 2).
 ///
 /// Rejects: a run check that takes any definition that resolves.
 #[test]
@@ -17301,6 +17302,8 @@ fn a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_pers
             1,
             "{extra:?}: the list names a definition kept for a planner: {stdout}"
         );
+        // The refusal comes before any request, and no signal marks the absence of one, so wait a
+        // short fixed time for a request on the channel the gateway sends each POST body to.
         assert!(
             gateway
                 .asked

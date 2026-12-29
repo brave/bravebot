@@ -744,11 +744,6 @@ uses meet as the kind does.
 `verified-by: bravebot_ui_bridge::addressing::the_at_list_leaves_out_a_definition_kept_for_a_planner`
 `verified-by: bravebot_cli::running::a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_person_may_use`
 
-## Open questions
-
-- None open. A definition may exclude itself from what a person addresses or from what a planner
-  selects ([ADDRESS-14](#ADDRESS-14)).
-
 ## Known costs
 
 - **The name is typed in full, every time.** No completion and no history of names, so a person

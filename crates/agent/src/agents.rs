@@ -2834,8 +2834,9 @@ mod tests {
         )
     }
 
-    /// ADDRESS-14: `primary` is for a person, `subagent` for a planner, `all` and no line for
-    /// both, and none of them is reported.
+    /// ADDRESS-14: a swapped or ignored word would offer a definition to the starter its author
+    /// withheld it from, so a person or a planner would run what it was meant never to start.
+    /// `primary` is for a person, `subagent` for a planner, `all` and no line for both.
     #[test]
     fn a_mode_line_names_who_may_start_the_definition() {
         for (line, uses) in [
