@@ -71,6 +71,18 @@ impl DelegateGoal {
             None => GoalOutcome::JudgeUnavailable,
         }
     }
+
+    /// The ending where no judge is asked because no tools are left: the judge's last reason
+    /// where there is one, and the sentence for no tools where there is none, so no sentence says
+    /// a judge was unreachable that was never asked.
+    fn without_tools(&self) -> GoalOutcome {
+        match self.running.last_reason() {
+            Some(reason) => GoalOutcome::GaveUp {
+                reason: reason.to_string(),
+            },
+            None => GoalOutcome::NoToolsLeft,
+        }
+    }
 }
 
 /// Whether the delegate was stopped, by a cancelled turn or by a person's stop of this delegate.
@@ -93,18 +105,29 @@ fn charge_a_failed_judge<S: Sink>(
     if let goal::GoalError::Chat(backend) = failure
         && let Some(usage) = backend.completed_usage()
     {
-        state
-            .account
-            .add_request(crate::outcome::Purpose::Goal, usage);
-        crate::swarm_record::note_spend(
-            state.swarm_record.as_ref(),
-            policy,
-            state.steps,
-            crate::outcome::Purpose::Goal,
-            usage,
-            false,
-        );
+        charge_the_judge(state, policy, usage, false);
     }
+}
+
+/// Count what a judge request cost against the delegate and write its `goal` line of the record,
+/// where the run is recorded, with whether the request ended in a reply that could be read.
+fn charge_the_judge<S: Sink>(
+    state: &mut State<'_>,
+    policy: &mut Policy<'_, S>,
+    usage: bravebot_aichat::protocol::Usage,
+    answered: bool,
+) {
+    state
+        .account
+        .add_request(crate::outcome::Purpose::Goal, usage);
+    crate::swarm_record::note_spend(
+        state.swarm_record.as_ref(),
+        policy,
+        state.steps,
+        crate::outcome::Purpose::Goal,
+        usage,
+        answered,
+    );
 }
 
 /// What to do about an answer.
@@ -179,14 +202,7 @@ fn judge<S: Sink>(
     // gone, on its limiting round or in the wrap-up before its token limit, so another request
     // would be the same answer (DELEGATE-69).
     if !state.may_call_tools {
-        // The judge's last reason is told where there is one, and the sentence for no tools where
-        // there is none, so no sentence says a judge was unreachable that was never asked.
-        let outcome = match held.running.last_reason() {
-            Some(reason) => GoalOutcome::GaveUp {
-                reason: reason.to_string(),
-            },
-            None => GoalOutcome::NoToolsLeft,
-        };
+        let outcome = held.without_tools();
         held.end(outcome);
         held.recorded = Some(answer);
         return Ok(Step::Finish);
@@ -201,17 +217,7 @@ fn judge<S: Sink>(
     let verdict = match judged {
         Ok(assessed) => {
             // The judge's request is the delegate's own spend, so its budget counts it.
-            state
-                .account
-                .add_request(crate::outcome::Purpose::Goal, assessed.usage);
-            crate::swarm_record::note_spend(
-                state.swarm_record.as_ref(),
-                policy,
-                state.steps,
-                crate::outcome::Purpose::Goal,
-                assessed.usage,
-                true,
-            );
+            charge_the_judge(state, policy, assessed.usage, true);
             assessed.verdict
         }
         Err(failure) => {
