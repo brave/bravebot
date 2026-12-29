@@ -2592,3 +2592,191 @@ fn a_turn_that_failed_leaves_the_goal_where_it_was() {
         "one failed request ended the goal"
     );
 }
+
+/// Fold a turn that ended in a failed request into the session through `finish_turn`, with the
+/// work its calls did and the tokens its completed requests reported, and give back the events the
+/// turn left in the trail.
+fn end_a_turn_that_did(
+    session: &mut Session,
+    work: bravebot_agent::Work,
+    tokens: u64,
+) -> Vec<bravebot_session::audit::Stamped> {
+    session.progressed(bravebot_agent::Spent {
+        tokens,
+        ..Default::default()
+    });
+    finish_turn(
+        session,
+        &a_config_needing_no_sign_in(),
+        &workspace_for_test(),
+        Line {
+            text: "check the deploy",
+            addressed: None,
+            offered_a_later_look: false,
+        },
+        FinishedTurn {
+            decisions: None,
+            work,
+            outcome: Err(turn::TurnError::Precommit(
+                "the backend said no".to_string(),
+            )),
+            conversation: Conversation::new(),
+            sink: Trail::new(),
+            servers: None,
+        },
+        RetainedTurn {
+            files: bravebot_core::file_authority::FileAuthority::new(TrustStore::new("/work")),
+            programs: TrustedPrograms::new(),
+            asked: AskedAbout::new(),
+            exposed: bravebot_core::credentials::Exposed::new(),
+            began: Conversation::new().mark(),
+        },
+    )
+    .events
+}
+
+/// LOOP-19: each tick of a loop leaves its own record, numbered by the loop and its tick, with the
+/// edits and tokens of that turn and how its last program ended, and a `loop_evidence` event in the
+/// trail. Rejects: one record for the whole loop, a record that carries the session's running
+/// totals instead of the turn's, and a check read from the turn before.
+#[test]
+fn each_tick_of_a_loop_leaves_its_own_record_of_what_it_did() {
+    use bravebot_agent::saturation::Check;
+    let mut session = Session::new("none");
+    session.start_loop(
+        crate::loops::request("5m check the deploy"),
+        Vec::new(),
+        Vec::new(),
+        crate::state::NamesFrom::nothing(),
+    );
+    let mut edited_then_passed = bravebot_agent::Work::default();
+    edited_then_passed.count(true, false, false);
+    edited_then_passed.count(false, true, false);
+    let first = end_a_turn_that_did(&mut session, edited_then_passed, 700);
+
+    let later = Instant::now() + Duration::from_secs(400);
+    assert!(session.loop_tick_at(later).is_some(), "the second tick");
+    let mut failed = bravebot_agent::Work::default();
+    failed.count(false, true, true);
+    end_a_turn_that_did(&mut session, failed, 300);
+
+    let much_later = Instant::now() + Duration::from_secs(800);
+    assert!(session.loop_tick_at(much_later).is_some(), "the third tick");
+    end_a_turn_that_did(&mut session, bravebot_agent::Work::default(), 100);
+
+    let shown: Vec<_> = session
+        .tick_evidence()
+        .iter()
+        .map(|tick| {
+            (
+                tick.loop_number,
+                tick.tick,
+                tick.tokens,
+                tick.accepted_edits,
+                tick.check,
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (1, 1, 700, 1, Check::Passed),
+            (1, 2, 300, 0, Check::Failed),
+            (1, 3, 100, 0, Check::NotRun),
+        ]
+    );
+    let events: Vec<&str> = first
+        .iter()
+        .filter_map(|stamped| match &stamped.event {
+            bravebot_core::event::Event::GatePassed { gate, detail }
+                if *gate == "loop_evidence" =>
+            {
+                Some(detail.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(
+        events[0].starts_with("loop 1 tick 1: 700 tokens, 1 accepted edits"),
+        "{events:?}"
+    );
+}
+
+/// LOOP-19: ticks that change nothing and spend tokens are recorded and end no loop. The loop is
+/// still live after five of them, on its own interval. Rejects: a stop rule fed by the evidence,
+/// which would end the loop at the first tick with no edit.
+#[test]
+fn ticks_that_change_nothing_are_recorded_and_the_loop_goes_on() {
+    let mut session = Session::new("none");
+    session.start_loop(
+        crate::loops::request("5m check the deploy"),
+        Vec::new(),
+        Vec::new(),
+        crate::state::NamesFrom::nothing(),
+    );
+    let mut edited = bravebot_agent::Work::default();
+    edited.count(true, false, false);
+    end_a_turn_that_did(&mut session, edited, 500);
+    for round in 1..=5u64 {
+        let later = Instant::now() + Duration::from_secs(400 * round);
+        assert!(
+            session.loop_tick_at(later).is_some(),
+            "tick {} was not sent",
+            round + 1
+        );
+        end_a_turn_that_did(&mut session, bravebot_agent::Work::default(), 500);
+    }
+
+    assert_eq!(session.looping().map(|running| running.ticks()), Some(6));
+    let quiet: Vec<_> = session.tick_evidence().iter().skip(1).collect();
+    assert_eq!(quiet.len(), 5);
+    assert!(
+        quiet.iter().all(|tick| tick.accepted_edits == 0),
+        "a quiet tick was recorded with an edit"
+    );
+    assert_eq!(quiet.iter().map(|tick| tick.tokens).sum::<u64>(), 2_500);
+}
+
+/// LOOP-19: a turn that was not a tick of a repeating loop records nothing: a prompt the person
+/// typed in the middle of a loop, a line `/after` sent once, and a tick the person stopped.
+/// Rejects: recording every turn of a session that holds a loop, which would count the person's
+/// own work as the loop's.
+#[test]
+fn only_a_tick_of_a_repeating_loop_is_recorded() {
+    let mut session = Session::new("none");
+    session.start_loop(
+        crate::loops::request("5m check the deploy"),
+        Vec::new(),
+        Vec::new(),
+        crate::state::NamesFrom::nothing(),
+    );
+    end_a_turn_that_did(&mut session, bravebot_agent::Work::default(), 10);
+    assert_eq!(session.tick_evidence().len(), 1, "the tick");
+
+    type_line(&mut session, "something else");
+    session.submit().unwrap();
+    end_a_turn_that_did(&mut session, bravebot_agent::Work::default(), 20);
+    assert_eq!(session.tick_evidence().len(), 1, "the person's own prompt");
+
+    let mut after = Session::new("none");
+    after.start_after(
+        crate::loops::request_after("5m check the deploy"),
+        Instant::now(),
+        crate::state::NamesFrom::nothing(),
+    );
+    let later = Instant::now() + Duration::from_secs(400);
+    assert!(after.loop_tick_at(later).is_some(), "the line was not sent");
+    end_a_turn_that_did(&mut after, bravebot_agent::Work::default(), 30);
+    assert!(after.tick_evidence().is_empty(), "a line sent once");
+
+    let mut stopped = Session::new("none");
+    stopped.start_loop(
+        crate::loops::request("5m check the deploy"),
+        Vec::new(),
+        Vec::new(),
+        crate::state::NamesFrom::nothing(),
+    );
+    stop_through_finish_turn(&mut stopped, "check the deploy");
+    assert!(stopped.tick_evidence().is_empty(), "a stopped tick");
+}

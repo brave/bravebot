@@ -606,7 +606,7 @@ impl Session {
         self.loop_tick_at(Instant::now())
     }
 
-    pub(super) fn loop_tick_at(&mut self, now: Instant) -> Option<String> {
+    pub(crate) fn loop_tick_at(&mut self, now: Instant) -> Option<String> {
         for number in self.looping.age_out(now) {
             self.note(t!(loop_aged_out, number = number));
         }
@@ -617,6 +617,40 @@ impl Session {
         // turn behind it rather than interrupting it.
         let number = self.looping.next_due(now)?;
         self.dispatch_tick_of(number)
+    }
+
+    /// Keep what the tick whose turn has just ended did, and put it in the trail (LOOP-19).
+    ///
+    /// The figures are the driver's own counters for the turn: `work` is what its calls did and
+    /// `tokens` what it spent, where the turn finished and said. A turn that failed says none, so
+    /// what its completed requests reported is taken. Nothing is kept for a turn that was not a
+    /// tick of a repeating loop: a prompt the person typed in the middle of one, or a line `/after`
+    /// sent once.
+    ///
+    /// Takes nothing from the ledger back out. It is called before [`Session::loop_turn_ended`] and
+    /// that method does not read it, so what the evidence holds cannot reach what ends or paces a
+    /// loop.
+    pub fn record_the_tick<S: bravebot_core::event::Sink>(
+        &mut self,
+        work: bravebot_agent::Work,
+        tokens: Option<u64>,
+        sink: &mut S,
+    ) {
+        let Some(running) = self.looping.in_flight().filter(|running| !running.once()) else {
+            return;
+        };
+        let evidence = bravebot_agent::saturation::TickEvidence::of_turn(
+            running.number(),
+            running.ticks(),
+            tokens.unwrap_or(self.progress.tokens),
+            work,
+        );
+        self.saturation.record(sink, evidence);
+    }
+
+    /// What each tick of this session's loops did, in the order the ticks ended (LOOP-19).
+    pub fn tick_evidence(&self) -> &[bravebot_agent::saturation::TickEvidence] {
+        self.saturation.ticks()
     }
 
     /// Arm the next tick from the turn that has just ended.
