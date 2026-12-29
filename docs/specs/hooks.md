@@ -272,13 +272,16 @@ its environment is the one it was started from less this agent's own credentials
 same names taken off a program the planner asked for, a gateway's token variables included
 ([RUN-12](tools/run.md#RUN-12)), and with its `PATH` reduced as described below.
 
-A hook a plugin carries is started with a list of names and no others: `HOME`, `USER`, `LOGNAME`,
+A hook a plugin carries is started with a list of names and, apart from the two directories a
+`checkout-made` hook is given ([HOOK-5](#HOOK-5)), no others: `HOME`, `USER`, `LOGNAME`,
 `SHELL`, `TERM`, `TZ`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES`, and on
 Windows `USERPROFILE`, `SystemRoot`, `ComSpec`, `PATHEXT`, `TEMP`, `TMP` and `APPDATA`, each where
 this process has it set, with its `PATH` reduced as below. It is not handed an agent socket
 (`SSH_AUTH_SOCK`), a daemon's address (`DOCKER_HOST`), the runtime directory (`XDG_RUNTIME_DIR`),
 which holds the sockets of a rootless container daemon, the GPG agent and the SSH agent, a token the
-person exported or any other name not listed. Whether a hook came from a plugin is set where the
+person exported or any other name not listed, except `BRAVEBOT_CHECKOUT` and
+`BRAVEBOT_WORKING_DIRECTORY`, which a `checkout-made` hook is given whatever its source
+([HOOK-5](#HOOK-5)). Whether a hook came from a plugin is set where the
 plugin's hooks file is read and
 nowhere a file can say it, so the person's own hook in `hooks.json` is started as above, at every
 moment, including `file-changed`.

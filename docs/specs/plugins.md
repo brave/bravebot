@@ -393,7 +393,8 @@ in a later session. Where nobody can be asked, the hook does not fire. No permis
 included, answers the question. An incognito session asks it and does not write the yes, which lasts
 until the session ends. [hooks.md](hooks.md#HOOK-11) says which moments fire a plugin's hook and where
 none does. A hook that fires is started with the environment names [HOOK-4](hooks.md#HOOK-4) lists
-and no others.
+and no others, apart from the two directories a `checkout-made` hook is given
+([HOOK-5](hooks.md#HOOK-5)).
 
 Before a hook fires or a server starts, the plugin's directory is hashed again, and for a server also
 before its question. A tree whose digest is not the one recorded at install stops the hook or the

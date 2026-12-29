@@ -72,9 +72,9 @@ Present whether or not an agent ever runs.
 **Some things in that space are not credentials and are listed nowhere above.**
 `~/.ssh/known_hosts` and `authorized_keys` are a recon and persistence surface.
 `/var/run/docker.sock` and `$SSH_AUTH_SOCK` are access paths rather than stored values: nothing is
-handed over and nobody can refuse, which is the case [CRED-5](#CRED-5) takes off the scale. The two
-environment variables that name them are the one part this agent controls: a hook a plugin carries is
-started without them ([HOOK-4](hooks.md#HOOK-4)). The sockets themselves stay reachable by path from
+handed over and nobody can refuse, which is the case [CRED-5](#CRED-5) takes off the scale. A hook
+a plugin carries is started without the two environment variables that name them
+([HOOK-4](hooks.md#HOOK-4)). The sockets themselves stay reachable by path from
 an unconfined hook.
 `/proc/<pid>/environ`, a clipboard manager and a terminal's scrollback are channels a credential
 passes through rather than places one is kept. And a mail store, a notes application, a synchronised
