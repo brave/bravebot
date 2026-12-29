@@ -332,6 +332,20 @@ class CheckTargets(unittest.TestCase):
                 expected = commands[:commands.index(failing) + 1] if failing else commands
                 self.assertEqual(self.log.read_text().splitlines(), expected)
 
+    def test_the_packaged_app_check_packages_the_app_and_runs_under_a_display_only_on_linux(self):
+        """The packaged app is started by a script that needs a display on Linux and nothing more
+        on the other systems, after the app is packaged from the build the install made."""
+        commands = ["pnpm --dir ui install --frozen-lockfile", "pnpm run package"]
+        for platform, check in (("Linux", "xvfb-run -a node scripts/check-packaged-host-client.mjs"),
+                                ("Darwin", "node scripts/check-packaged-host-client.mjs")):
+            for failing in ("", *commands, check):
+                with self.subTest(platform=platform, failing=failing):
+                    result = self.run_make("check-ui-packaged", TEST_PLATFORM=platform, FAIL_COMMAND=failing)
+                    self.assertEqual(result.returncode != 0, bool(failing), result.stderr)
+                    expected = [*commands, check]
+                    expected = expected[:expected.index(failing) + 1] if failing else expected
+                    self.assertEqual(self.log.read_text().splitlines(), expected)
+
     def test_linux_drivers_run_under_a_virtual_display_in_order_and_preserve_their_failure(self):
         """CI has no desktop display, so the two drivers that seed the bridge run under a virtual
         display, from `ui/` where their scripts are. A failed project-actions driver must be reported

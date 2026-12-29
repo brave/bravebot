@@ -1,6 +1,6 @@
 // This checks that a Windows installer does what crates/windows-setup says, on a machine of the
 // architecture it is for: it installs silently, per user and for the machine, the Start menu entry
-// starts the app and the app starts its agent, the ACP server for editors runs, the three ways into a fused Electron are shut, it
+// starts the app and the app starts its agent, the app runs its client of the host, the ACP server for editors runs, the three ways into a fused Electron are shut, it
 // updates an install while the app runs, uninstalling while the app runs changes nothing, and
 // uninstalling leaves the app's data and the agent's where they are.
 //
@@ -22,6 +22,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { probeHostClient } from './host-client-probe.mjs'
 
 if (process.platform !== 'win32') {
   console.error(`RESULT: failed, because this installs the app, which needs Windows, and this is ${process.platform}`)
@@ -262,6 +263,13 @@ function iconCounts(files) {
   )
 }
 
+// That the installed app runs its client of the host, which is the WebAssembly session client in
+// its archive: it is started as the host starts a client and played a host of the probe's own.
+async function checkHostClient(scope, installed) {
+  const { ok, detail } = await probeHostClient(appOf(scope, installed), { env: BASE })
+  check(ok, `the installed app runs its client of the host: ${detail}`)
+}
+
 async function startFromStartMenu(scope, installed) {
   powershell('Start-Process -FilePath $env:SHORTCUT', { SHORTCUT: SCOPES[scope].shortcut })
   const { agent } = await waitForAgent(scope, installed)
@@ -417,6 +425,7 @@ async function main() {
   await install('user', installer)
   checkInstalled('user', bundle)
   checkEditor('user', version)
+  await checkHostClient('user', version)
   const started = await startFromStartMenu('user', version)
   uninstallWhileRunning('user', started, bundle)
   await stop()

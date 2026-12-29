@@ -81,6 +81,7 @@ help:
 	@echo "  make check-msrv            Build against the declared minimum toolchain ($(MSRV))"
 	@echo "  make check-windows         Lint the Windows target that ships, cross-compiled"
 	@echo "  make check-ui              Build the desktop UI, run the tests pinning what it marks, drive it"
+	@echo "  make check-ui-packaged     Package the desktop UI and check the packaged app runs its client of the host, which is the WebAssembly session client"
 	@echo "  make check-extension       Test the two Brave extensions against a fake browser and a fake debugger"
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
 	@echo "  make check-session-wasm    Check the session client for WebAssembly: it builds without its link feature, its tests pass, its graph reaches no link crate, and its module loads and plays a scripted host in Node"
@@ -1049,6 +1050,21 @@ check-ui-walkthrough:
 	else \
 		node scripts/drive-manual-walkthrough.mjs && \
 		node scripts/drive-reports.mjs; \
+	fi
+
+# That the packaged desktop runs its client of the host, which is the Rust session client built for
+# WebAssembly: the app is packaged from this checkout's build, started as the host starts a client,
+# and played a host of the script's own. It needs no credentials and sends nothing to a model. Linux
+# has no display in CI, so it runs under `xvfb-run` there. The Front end job and the Desktop on macOS
+# job run it, and the installed app is checked the same way by the Windows install job.
+.PHONY: check-ui-packaged
+check-ui-packaged:
+	$(UI_INSTALL)
+	cd ui && BRAVEBOT_BUILD_UNCONFIGURED=1 pnpm run package
+	cd ui && if [ "$$(uname -s)" = Linux ]; then \
+		xvfb-run -a node scripts/check-packaged-host-client.mjs; \
+	else \
+		node scripts/check-packaged-host-client.mjs; \
 	fi
 
 # The two drivers that take turns through the built bridge before the window opens, and so share

@@ -267,6 +267,9 @@ Front end job runs `make check-ui-linux-drivers`, which drives `ui/scripts/drive
 and `ui/scripts/drive-open-loops.mjs` under `xvfb-run`. Both use a disposable home and a model
 service of their own, so they need no credentials. `make check-ui` does not run them, because
 they need `xvfb-run`, which exists only on Linux.
+
+`make check-ui-packaged` packages the desktop from the build the checks above leave and starts the packaged app as the host starts a client, with a host of its own on the app's standard input and output (`ui/scripts/host-client-probe.mjs`). The app has to ask the host a question and, having read the answer to it, ask again. That happens only if the main process found the WebAssembly session client in the package's archive and compiled it, so a build that left the module out fails here and nowhere else. It needs no credentials and sends nothing to a model. The Front end job runs it under `xvfb-run`, the Desktop on macOS job runs it on a Mac, and the Windows install job (`ui/scripts/check-windows-install.mjs`) starts the installed app the same way. `ui/scripts/drive-packaged.mjs` makes the same check on a Mac as part of what it drives.
+
 The check build leaves out backend credentials, even when your development build has
 them, so the walkthrough can test the unconfigured app without using your account.
 Run `pnpm --dir ui run build` afterwards to restore a configured development build.

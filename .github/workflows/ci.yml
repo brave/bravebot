@@ -1031,6 +1031,12 @@ jobs:
         timeout-minutes: 10
         run: make check-ui-linux-drivers
 
+      # The desktop packaged and started as a client of a host that this script plays, which only
+      # works if the main process loads the WebAssembly session client from the package.
+      - name: Packaged desktop runs its client of the host
+        timeout-minutes: 10
+        run: make check-ui-packaged
+
       # The TypeScript session client, against the bridge this job has just built. It needs no
       # display and none of the desktop app's dependencies.
       - name: Build and test the session client
@@ -1040,6 +1046,55 @@ jobs:
       # needs only the target's standard library, which the Rust step above installed.
       - name: Check the session client for WebAssembly
         run: make check-session-wasm
+
+  # The desktop as a Mac application: packaged from this checkout's build and started as a client of
+  # a host the script plays (ui/scripts/host-client-probe.mjs). A Mac is where the bundle is built
+  # as the release builds it, with the WebAssembly session client inside the application's archive,
+  # and the Front end job's Linux package and the Windows install job's installed app are the other
+  # two systems this is checked on. It needs no credentials and no model.
+  desktop-macos:
+    name: Desktop on macOS
+    runs-on: macos-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.ui != 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust
+        # Pinned to a full commit SHA; see the note in the `check` job above.
+        # nosemgrep: brave-third-party-action-not-pinned-to-commit-sha
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - name: Cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        # Saved from main only; see the note in the `check` job above.
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+
+      # As in the Front end job.
+      - name: Enable pnpm
+        id: pnpm
+        run: |
+          corepack enable
+          echo "store=$(cd ui && pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: pnpm-store-ui-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-ui-${{ runner.os }}-
+
+      - name: Packaged desktop runs its client of the host
+        timeout-minutes: 20
+        run: make check-ui-packaged
 
   # The crates the phone apps link, checked for the Android and iOS targets. `ring`, which the
   # session client links through bravebot-listener, compiles C for each target, so the job runs

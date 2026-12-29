@@ -1,0 +1,57 @@
+// Copyright (c) 2026 The Brave Authors. All rights reserved.
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this file,
+// You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The probe that the packaged-app checks use: what it says of an app that asks the host, one that
+// stops before it does, and one that never asks. The apps here are scripts that stand in for one.
+import assert from 'node:assert/strict'
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { probeHostClient } from './host-client-probe.mjs'
+
+const app = (body) => {
+  const path = join(mkdtempSync(join(tmpdir(), 'fake-app-')), 'app')
+  writeFileSync(path, `#!${process.execPath}\n${body}\n`)
+  chmodSync(path, 0o755)
+  return path
+}
+
+// A shebang is how these stand in for an executable, and Windows has none.
+const options = { skip: process.platform === 'win32' && 'a script is not an executable on Windows' }
+
+const asks = `
+let id = 0
+const ask = () => process.stdout.write(JSON.stringify({ id: ++id, method: 'instance.info', params: {} }) + '\\n')
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (chunk) => { if (chunk.includes('probe-1')) ask() })
+ask()
+setInterval(() => {}, 1000)
+`
+
+test('an app that asks the host and asks again after reading the answer passes', options, async () => {
+  const result = await probeHostClient(app(asks), { seconds: 20 })
+  assert.equal(result.ok, true, result.detail)
+})
+
+test('an app that stops before it asks fails and says so', options, async () => {
+  const result = await probeHostClient(app('process.stderr.write("could not load\\n"); process.exit(3)'), { seconds: 20 })
+  assert.equal(result.ok, false)
+  assert.match(result.detail, /exited 3 after asking 0 of 2/)
+  assert.match(result.detail, /could not load/)
+})
+
+test('an app that asks once and never reads the answer fails when time runs out', options, async () => {
+  const once = `process.stdout.write(JSON.stringify({ id: 1, method: 'instance.info', params: {} }) + '\\n'); setInterval(() => {}, 1000)`
+  const result = await probeHostClient(app(once), { seconds: 2 })
+  assert.equal(result.ok, false)
+  assert.match(result.detail, /asked 1 of 2 times within 2 seconds/)
+})
+
+test('an app that writes what is not a request fails', options, async () => {
+  const result = await probeHostClient(app('process.stdout.write("hello\\n"); setInterval(() => {}, 1000)'), { seconds: 20 })
+  assert.equal(result.ok, false)
+  assert.match(result.detail, /not JSON/)
+})

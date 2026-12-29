@@ -204,7 +204,7 @@ ALWAYS = (
 )
 HOST = {
     "rust": ("check", "check-mobile"),
-    "ui": ("check-ui", "check-agent-client", "check-session-wasm"),
+    "ui": ("check-ui", "check-agent-client", "check-session-wasm", "check-ui-packaged"),
     "sdk": ("check-sdk",),
     "docs": ("check-docs",),
     "help": ("check-help",),
