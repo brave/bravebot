@@ -760,6 +760,17 @@ class Digest(unittest.TestCase):
         row = self.reasons([vouched, vouched])
         self.assertEqual(row["prompt_reasons"], {"vouched": 2})
 
+    def test_a_fetch_refused_and_asked_again_is_two_prompts(self):
+        asked = "nothing says who SECRET.example is, asking"
+        refused = audit_line(1, "gate_blocked", gate="approval", reason="fetch_url: the fetch was not approved, so nothing was fetched")
+        row = self.counted([
+            audit_line(1, "gate_passed", gate="approval", detail=asked),
+            refused,
+            audit_line(1, "gate_passed", gate="approval", detail=asked),
+        ])
+        self.assertEqual(row["prompt_reasons"], {"fetch_host_unknown": 2, "refused_fetch_url": 1})
+        self.assertEqual(row["prompts_asked"], 2)
+
     def test_one_question_about_several_files_is_one_prompt(self):
         first = "/SECRET/a: the user agreed to the planner being given it despite the scan"
         second = "/SECRET/b: the user agreed to the planner being given it despite the scan"

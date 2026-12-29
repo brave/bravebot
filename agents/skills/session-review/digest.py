@@ -346,6 +346,9 @@ def audit_by_turn(events):
             row["refusals"][gate if isinstance(gate, str) else "unknown"] += 1
             row["same"][(gate, reason if isinstance(reason, str) else "")] += 1
             if gate == "approval":
+                waiting = pending.pop(turn, None)
+                if waiting:
+                    row["reasons"][waiting] += 1
                 row["approvals"]["refused"] += 1
                 row["reasons"][approval_reason(kind, event)[0]] += 1
         elif kind == "declassified":
