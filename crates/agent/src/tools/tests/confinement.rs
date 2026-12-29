@@ -1535,6 +1535,43 @@ fn a_redirection_outside_is_given_the_open_remedy_and_one_into_credentials_the_c
     );
 }
 
+/// TRUST-10: `search`, `list_files` and `read_file` refusing a credential or persistence
+/// location exactly, rather than a path inside one, name the credential or persistence reason,
+/// and `read_file`'s refusal names no drop, since a directory cannot be dropped. The regression
+/// it rejects: `remedy_outside` collapsing the directory-itself case to `Remedy::Nothing`, which
+/// told the planner only that the path resolves outside the workspace, with no way to tell that
+/// refusal from one bypass would lift.
+#[cfg(unix)]
+#[test]
+fn a_credential_directory_named_exactly_is_given_the_credential_remedy_not_nothing() {
+    use crate::workspace::Remedy;
+    let place = outside_fixture("credential-directory-itself");
+    let credential_dir = place.home.join(".ssh");
+    let persistence_dir = place.home.join(".config/autostart");
+    std::fs::create_dir_all(&persistence_dir).unwrap();
+
+    for (directory, itself, bare) in [
+        (&credential_dir, Remedy::CredentialItself, Remedy::Nothing),
+        (&persistence_dir, Remedy::PersistenceItself, Remedy::Nothing),
+    ] {
+        for tool in ["search", "list_files", "read_file"] {
+            let (said, _) = file_tool_refusal(&place.workspace, false, tool, directory);
+            assert!(
+                said.contains(&remedy_sentence(directory, itself)),
+                "{tool}: {directory:?} named exactly was not given its itself remedy: {said}"
+            );
+            assert!(
+                !said.contains(&remedy_sentence(directory, bare)),
+                "{tool}: {directory:?} named exactly was given the bare nothing remedy: {said}"
+            );
+            assert!(
+                !said.contains("drop the file"),
+                "{tool}: {directory:?} named exactly was offered a drop, which cannot take one: {said}"
+            );
+        }
+    }
+}
+
 /// CMDLINE-5, TRUST-10: the remedy is a route that works. Once the ordinary outside
 /// directory is opened, as `/add-dir` opens it, the same redirected `run` line that was
 /// refused writes the file there. The regression it rejects: a redirection confined to the
