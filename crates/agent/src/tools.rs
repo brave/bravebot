@@ -2807,11 +2807,14 @@ pub(crate) fn file_wait_tag(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether `name` matches one of the tools this program dispatches on at all, whether or not this
-/// turn offers it. A name outside this set falls through the match below to the final arm, which
-/// answers it with "no such tool". Checked before `refused_to_delegate` so a name no tool has gets
-/// that answer instead of a DELEGATE-35 refusal, which says a kind may not call a tool and so
-/// implies the name is real.
+/// Whether `name` matches one of the built-in tools this program dispatches on at all, whether or
+/// not this turn offers it. A built-in name outside this set falls through the match below to the
+/// final arm, which answers it with "no such tool". An `mcp__` name is never in this set either,
+/// but is not answered that way: an offered one is dispatched to its server from a match arm of
+/// its own, and the guard beside this call lets the name through to the delegate refusal
+/// separately, by its prefix. Checked before `refused_to_delegate` so a built-in name no tool has
+/// gets "no such tool" instead of a DELEGATE-35 refusal, which says a kind may not call a tool and
+/// so implies the name is real.
 fn is_a_dispatched_tool_name(name: &str) -> bool {
     matches!(
         name,
