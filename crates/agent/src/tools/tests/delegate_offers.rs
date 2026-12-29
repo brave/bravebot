@@ -1121,7 +1121,7 @@ fn an_effort_that_names_no_level_is_refused_before_anything_starts() {
     );
 }
 
-/// ACP-22. Every delegate one `spawn_agent` call starts is reported with the id dispatch gave that
+/// ACP-23. Every delegate one `spawn_agent` call starts is reported with the id dispatch gave that
 /// call and with the capability kind its definition resolved to, for two calls of different kinds.
 /// Rejects: a `Delegation` that carries no spawning call, one that carries the call of a different
 /// spawn, one that carries the definition's name as the kind, and one that holds a fixed kind.
@@ -1176,7 +1176,7 @@ fn every_delegate_a_call_starts_is_reported_with_that_call_and_its_capability_ki
     );
 }
 
-/// ACP-22. A delegate a board's task starts has no spawning call, so it is reported with none.
+/// ACP-23. A delegate a board's task starts has no spawning call, so it is reported with none.
 /// Rejects: `start_task` minting a call id of its own for the delegate.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -1736,6 +1736,7 @@ fn goals_of(arguments: &Value) -> (Vec<Option<String>>, String, bool) {
             tools,
             &mut crate::report::IgnoreReports,
             arguments,
+            None,
         )
     });
     let proof = policy.authorise_display_release("test inspects the tool result");
@@ -1905,6 +1906,7 @@ fn a_goal_for_a_kind_the_parent_may_not_start_is_refused_like_the_same_call_with
                 tools,
                 &mut crate::report::IgnoreReports,
                 &arguments,
+                None,
             )
         });
         let proof = child.authorise_display_release("test inspects the tool result");

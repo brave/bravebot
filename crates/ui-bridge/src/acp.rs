@@ -97,7 +97,7 @@ fn available_commands() -> Value {
 struct Tool {
     call: u64,
     id: String,
-    /// The `_meta` the call's start was sent with (ACP-22), sent again on its finish.
+    /// The `_meta` the call's start was sent with (ACP-23), sent again on its finish.
     meta: Option<Value>,
 }
 
@@ -114,7 +114,7 @@ struct Session {
     tools: Vec<Tool>,
     /// The editor's id for each `spawn_agent` call this turn started, by the call id dispatch gave
     /// it. Kept after the call finishes, because it finishes before its delegates start and they
-    /// make calls after that (ACP-22). Cleared where `tools` is.
+    /// make calls after that (ACP-23). Cleared where `tools` is.
     spawners: Vec<(u64, String)>,
     next_tool: u64,
     /// How many compactions this session has told the editor of, which names the next one's
@@ -2324,7 +2324,7 @@ fn call_text(data: &Value) -> String {
     .join("\n")
 }
 
-/// The `_meta` of a delegate's call (ACP-22): `subagentType`, one of [`Kind::NAMES`], and
+/// The `_meta` of a delegate's call (ACP-23): `subagentType`, one of [`Kind::NAMES`], and
 /// `parentToolCallId`, the editor's id for the `spawn_agent` call that started the delegate.
 ///
 /// `delegate` is the bridge's own record of the delegate that made the call. A kind outside the
@@ -4402,7 +4402,7 @@ mod tests {
         })
     }
 
-    /// ACP-22: a call a delegate made names its kind and the editor's id for the `spawn_agent` call
+    /// ACP-23: a call a delegate made names its kind and the editor's id for the `spawn_agent` call
     /// that started the delegate, after that call finished as it does before its delegates start,
     /// on its start and again on its finish. Rejects: no `_meta`, the
     /// call's own id as the parent, and a finish that drops what the start sent.
@@ -4442,7 +4442,7 @@ mod tests {
         assert_ne!(written[2]["params"]["update"]["toolCallId"], parent);
     }
 
-    /// ACP-22: a spawn call of an earlier turn is not a parent, whether that turn ended as done or
+    /// ACP-23: a spawn call of an earlier turn is not a parent, whether that turn ended as done or
     /// as an error. Rejects: keeping the spawn calls past the end of the turn in `finish` or in
     /// the `turn.error` arm.
     #[test]
@@ -4488,7 +4488,7 @@ mod tests {
         }
     }
 
-    /// ACP-22: two delegates running at once each name their own parent. Rejects: one parent for
+    /// ACP-23: two delegates running at once each name their own parent. Rejects: one parent for
     /// every delegate call, and the latest started call as the parent.
     #[test]
     fn overlapping_delegates_name_their_own_parents() {
@@ -4528,7 +4528,7 @@ mod tests {
         assert_eq!(of(3)["_meta"]["subagentType"], "worker");
     }
 
-    /// ACP-22: the turn's own calls, a delegate with no spawning call, a parent that is not a
+    /// ACP-23: the turn's own calls, a delegate with no spawning call, a parent that is not a
     /// `spawn_agent` call (never started, or another tool's call) and a kind outside `reader`,
     /// `checker` and `worker` send no field for what they lack, and nothing is made up. Rejects:
     /// a null or invented parent, a definition's name forwarded as the kind, and `_meta` on a
@@ -4636,7 +4636,7 @@ mod tests {
         assert_eq!(meta(8), None, "a malformed delegate");
     }
 
-    /// ACP-22: a finish is matched to its start by the call id alone, so a finish that names a
+    /// ACP-23: a finish is matched to its start by the call id alone, so a finish that names a
     /// delegate and a different kind sends the metadata its start was sent with. Rejects: a finish
     /// that reads its own `delegate` and so can forge or change what the start sent.
     #[test]

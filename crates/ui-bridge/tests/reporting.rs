@@ -412,7 +412,7 @@ fn the_call_being_written_is_reported_and_a_delegates_is_not() {
     );
 }
 
-/// ACP-22: a call a delegate makes crosses with the delegate's number, the capability kind it
+/// ACP-23: a call a delegate makes crosses with the delegate's number, the capability kind it
 /// holds and the spawning call dispatch gave, which the driver recorded when the delegate started,
 /// on its start and on its finish alike. The turn's own call carries no `delegate`. Rejects: no
 /// field on a delegate's call, the field on the turn's call, the kind taken from the definition's

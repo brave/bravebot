@@ -1,4 +1,4 @@
-//! ACP-22: the call a delegate is reported as started by is the id its `spawn_agent` call was
+//! ACP-23: the call a delegate is reported as started by is the id its `spawn_agent` call was
 //! reported with, through whole turns.
 
 #[path = "../test-support/mock_model.rs"]
@@ -58,7 +58,7 @@ fn a_turn_that_nests_two_delegates(name: &str) -> RecordingReporter {
     reporter
 }
 
-/// ACP-22: each delegate is reported with the id its own `spawn_agent` call was reported with, and
+/// ACP-23: each delegate is reported with the id its own `spawn_agent` call was reported with, and
 /// the kind its definition resolved to, for a delegate the turn's planner started and for one
 /// that delegate started. Rejects: dispatch giving `spawn_agent` no call id (every delegate then
 /// has no parent), the same id for every delegate, and a nested delegate named for the turn's

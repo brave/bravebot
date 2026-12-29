@@ -356,7 +356,7 @@ pub struct BridgeReporter {
     /// The turn's own requests attributed to a service and model (SESSION-42).
     served: Vec<bravebot_agent::outcome::Served>,
     /// Each delegate this reporter was told started, with the kind of delegate it is and the
-    /// `spawn_agent` call that started it, so the calls it makes can be sent with both (ACP-22).
+    /// `spawn_agent` call that started it, so the calls it makes can be sent with both (ACP-23).
     /// Both are the driver's own: the kind is from the closed set and the call is dispatch's id.
     delegates:
         std::collections::HashMap<DelegateId, (bravebot_core::delegate::Kind, Option<CallId>)>,
@@ -533,7 +533,7 @@ impl BridgeReporter {
         &self.notices
     }
 
-    /// A call's data, with the delegate that made it where one did (ACP-22).
+    /// A call's data, with the delegate that made it where one did (ACP-23).
     ///
     /// `delegate` is `{ id, kind, parentCall }`: the delegate's number, the name of the kind it
     /// holds out of `Kind::NAMES`, and the id dispatch gave the `spawn_agent` call that started it,
