@@ -3780,7 +3780,7 @@ where
             reporter.notice(t!(
                 agent_no_such_definition,
                 name = task.addressing.as_deref().unwrap_or_default(),
-                names = delegates.names().join(", ")
+                names = delegates.names_for_a_person().join(", ")
             ));
             return Err(TurnError::Precommit(denial.to_string()));
         }

@@ -69456,6 +69456,57 @@ fn a_name_this_session_did_not_resolve_sends_nothing_and_lists_what_it_did() {
     );
 }
 
+/// ADDRESS-14. A turn naming a definition kept for a planner (`mode: subagent`) spends nothing,
+/// and the notice the person sees lists the names a person may address, not the planner-only one.
+///
+/// Rejects: a notice built from every definition's name.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_notice_for_a_planner_only_name_lists_no_planner_only_name() {
+    let scratch = Scratch::new("address-planner-only");
+    let home = Scratch::new("address-planner-only-home");
+    define(&home, "rule-reviewer", "kind: reader\n", "REVIEW");
+    define(
+        &home,
+        "planner-helper",
+        "kind: reader\nmode: subagent\n",
+        "HELP",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) =
+        serve_by_marker(vec![("ADDRESSED-TASK", vec![reply_with("helped")])]);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let ran = turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &addressed("ADDRESSED-TASK", &home, "planner-helper"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+
+    assert!(
+        matches!(ran, Err(bravebot_agent::turn::TurnError::Precommit(_))),
+        "a definition kept for a planner ran as a person's turn"
+    );
+    assert_eq!(
+        received.try_iter().count(),
+        0,
+        "a definition kept for a planner spent a request"
+    );
+    let said = "there is no definition called planner-helper; this session resolved reader, \
+                checker, worker, rule-reviewer";
+    assert!(
+        reporter.notices.iter().any(|notice| notice == said),
+        "the person was not told only what they could have typed: {:?}",
+        reporter.notices
+    );
+}
+
 /// ADDRESS-11. A definition's model needing a sign-in is not swapped for the session's, which
 /// would spend past a boundary the definition drew: nothing is sent and the person is told which
 /// definition asked for which model.

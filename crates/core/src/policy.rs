@@ -30081,7 +30081,11 @@ five
         }
 
         /// One task as the tool layer hands it over: every field labelled pessimistically.
-        fn proposed_task(id: &str, dependencies: &[&str], kind: &str) -> crate::board::Proposed {
+        pub(super) fn proposed_task(
+            id: &str,
+            dependencies: &[&str],
+            kind: &str,
+        ) -> crate::board::Proposed {
             crate::board::Proposed {
                 id: argument(id),
                 title: argument("a title"),
@@ -35438,6 +35442,65 @@ five
                 );
                 assert!(!policy.finish());
             }
+        }
+
+        /// ADDRESS-14. A board task naming a definition kept for a person is refused whole, and the
+        /// refusal lists only the kinds a planner may start. One kept for a planner is accepted.
+        ///
+        /// Rejects: a board check that takes every definition, and a refusal that lists the name of
+        /// a definition kept for a person.
+        #[test]
+        fn a_board_task_cannot_name_a_definition_kept_for_a_person() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink).with_swarm(true);
+            let mut definitions = Definitions::default();
+            for (name, by_person, by_planner) in
+                [("person-only", true, false), ("planner-only", false, true)]
+            {
+                definitions.insert(
+                    Definition::from_file(
+                        name,
+                        "d",
+                        Kind::Reader,
+                        None,
+                        "",
+                        format!(".bravebot/agents/{name}.md"),
+                    )
+                    .startable_by(by_person, by_planner),
+                );
+            }
+            policy.install_delegates(definitions);
+
+            assert!(
+                policy
+                    .before_team_board(&[super::delegates::proposed_task(
+                        "one",
+                        &[],
+                        "planner-only"
+                    )])
+                    .is_ok(),
+                "a definition kept for a planner was refused on the board"
+            );
+            let refused = policy.before_team_board(&[super::delegates::proposed_task(
+                "one",
+                &[],
+                "person-only",
+            )]);
+            assert!(
+                refused.is_err(),
+                "a definition kept for a person was accepted"
+            );
+            let said = refused.err().map(|denial| denial.to_string());
+            let listed = said
+                .as_deref()
+                .and_then(|said| said.split_once("the kinds are "))
+                .map(|(_, kinds)| kinds.to_owned());
+            assert!(
+                listed.as_deref().is_some_and(
+                    |kinds| kinds.contains("planner-only") && !kinds.contains("person-only")
+                ),
+                "{said:?}"
+            );
         }
 
         /// ADDRESS-14. A definition for a planner alone is no name a person can address, and the
