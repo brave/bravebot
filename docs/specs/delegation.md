@@ -3799,6 +3799,53 @@ watching it.
 `verified-by: bravebot_agent::turn::delegate_end::the_kind_the_trail_records_holds_none_of_the_judges_words`
 `verified-by: bravebot_core::policy::a_delegates_goal_record_names_the_outcome_and_the_count_and_no_model_text`
 
+<a id="DELEGATE-71"></a>
+### DELEGATE-71: a planner may send advice to a running delegate
+
+`job_output` with a `send` string naming a delegate that is still working holds that text for the
+delegate in the inbox of [DELEGATE-52](#DELEGATE-52), marked as sent by the planner. The delegate
+takes it at the next round boundary, before its next request, as a user-role message the driver
+frames as advice from the planner that started it and not the person's words, and that changes
+none of its tools, servers, limits, checkout or task ([DELEGATE-45](#DELEGATE-45)). The tool is
+the same one with swarm on or off.
+
+The send is refused, and nothing is held, when the planner's context has met untrusted content
+([DELEGATE-43](#DELEGATE-43)), when the name is not a delegate this turn started and has not
+taken back, when the delegate's run has ended, when the text is blank or over 4,000 characters,
+when ten messages were already sent to that delegate over its run, when eight lines wait unread
+(the person's lines count toward the same eight), and when `kill` is asked in the same call.
+Advice unread when the run ends is dropped and counted in the trail as `planner to dN: not read by
+the delegate`; it is never given to the person as their own line. The trail records each message
+as a `delegate_message` entry naming the delegate and no word of the text.
+
+A send holds the confidentiality of the planner's context with the line. When the delegate takes a
+line sent from a planner that held private content, what the delegate writes from here is private,
+as it is after a private message from a teammate ([DELEGATE-44](#DELEGATE-44)); a line sent from
+a planner that held nothing private leaves the delegate as it was.
+
+**Why.** Without it, a planner that learns a delegate is going the wrong way can only stop it and
+start another, throwing away its work.
+
+`verified-by: bravebot_agent::turn::a_planner_can_send_advice_to_a_running_delegate`
+`verified-by: bravebot_agent::tools::tests::arguments::a_planner_send_holds_one_marked_line_and_the_trail_has_no_words`
+`verified-by: bravebot_agent::tools::tests::arguments::a_planner_that_met_untrusted_content_cannot_send`
+`verified-by: bravebot_agent::tools::tests::arguments::a_send_to_an_unknown_number_or_with_kill_is_refused_and_holds_nothing`
+`verified-by: bravebot_agent::tools::tests::arguments::the_send_bounds_hold_through_the_tool`
+`verified-by: bravebot_agent::tools::tests::arguments::a_send_to_a_delegate_that_has_ended_is_refused_and_holds_nothing`
+`verified-by: bravebot_agent::tools::tests::arguments::a_message_leaves_the_delegates_stop_and_progress_as_they_were`
+`verified-by: bravebot_core::cancel::a_blank_or_overlong_message_is_refused_and_holds_nothing`
+`verified-by: bravebot_core::cancel::the_eleventh_message_to_one_delegate_is_refused`
+`verified-by: bravebot_core::cancel::the_ninth_unread_line_is_refused_and_the_person_shares_the_bound`
+`verified-by: bravebot_core::cancel::nothing_is_held_for_an_ended_run_and_unread_advice_is_not_the_persons`
+`verified-by: bravebot_core::cancel::a_planners_line_is_marked_as_the_planners`
+`verified-by: bravebot_core::cancel::a_planners_line_keeps_what_the_planner_held`
+`verified-by: bravebot_core::cancel::each_bound_of_a_planners_line_refuses_at_its_edge`
+`verified-by: bravebot_core::cancel::a_private_planners_line_is_marked_private_and_a_public_ones_is_not`
+`verified-by: bravebot_agent::tools::tests::arguments::a_send_whose_text_is_read_by_a_fallen_planner_is_refused_by_its_own_gate`
+`verified-by: bravebot_agent::tools::tests::arguments::a_send_holds_what_the_planner_held_when_it_sent`
+`verified-by: bravebot_agent::delegate::unread_planner_advice_is_counted_in_the_trail_and_the_persons_line_still_returns`
+`verified-by: bravebot_agent::turn::advice_from_a_private_planner_makes_the_delegate_private_once_read`
+
 ## Known costs
 
 - **A goal is judged from the delegate's transcript and counts, not from the world.** The judge

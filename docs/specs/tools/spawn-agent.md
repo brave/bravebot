@@ -87,8 +87,9 @@ quarantine, but the delegate is handed the same reference ([RUN-14](run.md#RUN-1
 
 The task comes from a context holding nothing an attacker wrote. The delegate cannot see the
 conversation it came from. A person can later type guidance for that delegate
-([DELEGATE-52](../delegation.md#DELEGATE-52)). This gives the spawning planner no further
-input to the delegate. A compaction of the delegate's conversation sends the task
+([DELEGATE-52](../delegation.md#DELEGATE-52)). The spawning planner's only further input to the
+delegate is advice sent with `job_output` and `send`, which the delegate reads as the planner's and
+not the person's ([DELEGATE-71](../delegation.md#DELEGATE-71)). A compaction of the delegate's conversation sends the task
 again after the summary ([COMPACT-19](../compaction.md#COMPACT-19)).
 
 `verified-by: bravebot_core::policy::a_private_task_cannot_direct_a_delegate`

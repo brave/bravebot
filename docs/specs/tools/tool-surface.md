@@ -9,7 +9,7 @@ governs:
 guards:
   - symbol: Produced::problem
     sites:
-      - crates/agent/src/tools.rs: 276
+      - crates/agent/src/tools.rs: 280
       - crates/agent/src/tools/image_generate.rs: 31
       - crates/agent/src/tools/message.rs: 53
       - crates/agent/src/tools/team_board.rs: 12
@@ -56,7 +56,7 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`run`](run.md) | every stage's program and arguments, `directory`, `background`, `deadline_seconds`, `stdin_ref` | standard input | a reference |
 | [`read_output`](read-output.md) | the reference naming the result, `offset`, `pattern` | none | the bytes, if a person allows it |
 | [`vet_content`](vet-content.md) | the reference naming the slot | none | the bytes, if a person allows it |
-| [`job_output`](run.md#RUN-15) | `job`, `kill`, `wait_seconds`, `until_exit`, `read` | none | a slice of what it has printed since the previous look, with the count of lines that begin in it, the number of the first, and the references of the earlier looks |
+| [`job_output`](run.md#RUN-15) | `job`, `kill`, `wait_seconds`, `until_exit`, `read` | `send` | a slice of what it has printed since the previous look, with the count of lines that begin in it, the number of the first, and the references of the earlier looks |
 | [`fetch_url`](fetch-url.md) | `url`, `read` | none | a reference |
 | [`web_search`](web-search.md) | `service`, `country`, `search_lang`, `ui_lang`, `count`, `offset`, `safesearch`, `spellcheck`, `freshness`, `text_decorations`, `result_filter`, `units`, `extra_snippets`, `operators`, `operators_fallback`, `include_fetch_metadata`, `maximum_number_of_urls`, `maximum_number_of_tokens`, `context_threshold_mode`, `maximum_number_of_tokens_per_url`, `latitude`, `longitude`, `radius`, `read` | `q`, `location` | a reference |
 | [`download_url`](download-url.md) | `url`, `path` | none | the path and the byte count |
@@ -112,6 +112,9 @@ vouched for. [LSP-3](lsp.md#LSP-3) is where that is settled.
 `spawn_agent`'s `task` and `each` are the content arguments that may not be untrusted. It decides no
 destination, so it is not routing, but it becomes a second planner's prompt rather than a payload
 something carries, and a planner's context holds nothing untrusted.
+`job_output`'s `send` is content that may not be untrusted for the same reason: it chooses no
+destination, since `job` names the delegate, and it becomes part of a running delegate's prompt
+([DELEGATE-71](../delegation.md#DELEGATE-71)).
 [delegation.md](../delegation.md) is where that is settled.
 
 `verified-by: bravebot_core::policy::routing_refuses_untrusted_values`

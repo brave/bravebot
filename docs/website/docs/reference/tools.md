@@ -34,7 +34,7 @@ full from its next request.
 | [`run`](#run) | the compiled plan, `directory`, `background`, `deadline_seconds`, `stdin_ref`, `read`, `scopes` | stdin | **yes, unless vouched for, remembered, ruled on or proven** |
 | [`read_output`](#read_output) | `ref`, `offset`, `pattern` | none | **yes, unless the planner may already read it** |
 | [`vet_content`](#vet_content) | `ref` | none | **yes, that is what it is for** |
-| [`job_output`](#job_output) | `job`, `kill`, `wait_seconds`, `until_exit`, `read` | none | no |
+| [`job_output`](#job_output) | `job`, `kill`, `wait_seconds`, `until_exit`, `read` | `send` | no |
 | [`fetch_url`](#fetch_url) | `url` | none | **yes, unless a rule names the host** |
 | [`download_url`](#download_url) | `url`, `path` | none | **yes: the host unless a rule names it, and the destination every time** |
 | [`spawn_processor`](#spawn_processor) | `reads`, `about`, `choose_upto` | `instruction` | no |
@@ -821,6 +821,7 @@ Hands back a slice of what a [background job](run-tool.md#leaving-a-pipeline-run
 |---|---|
 | `job` | the job name a `run` handed back |
 | `kill` | stop the pipeline |
+| `send` | for a delegate you started and that is still running: advice it reads before its next request, as the planner's and not the person's words ([below](#job_output)) |
 | `wait_seconds` | sit and watch for up to this long ([below](#a-look-may-wait)) |
 | `until_exit` | with `wait_seconds`, wait for the job to end and not for its output ([below](#a-look-may-wait)) |
 | `read` | ask for the slice as text in this result, where `read_output` would hand it back without asking you |
@@ -846,7 +847,11 @@ marked as such.
 
 A `job` naming a [delegate](#spawn_agent) that is still working is answered with the driver's counts of
 how far it has got: minutes running, rounds begun, commands run, writes made and the tool it is in.
-With `kill` it asks that delegate to stop, and it answers with what it has. A `job` naming a delegate
+With `kill` it asks that delegate to stop, and it answers with what it has. With `send` it holds a
+short text (at most 4,000 characters, ten messages to one delegate, eight unread at once together with
+the person's lines) for the delegate to read before its next request. It carries no file or reference,
+changes nothing of the delegate's tools, servers, budget or bounds, and is refused once the planner has
+met untrusted content or the delegate has ended. A `job` naming a delegate
 whose thread has ended is answered as that: `job_output` neither reads
 nor stops a delegate, and its report reaches the planner on its own when it finishes. The refusal
 tells the planner to end the round with one line saying what is outstanding, and that the turn asks it

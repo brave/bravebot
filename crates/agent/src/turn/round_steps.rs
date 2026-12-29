@@ -678,7 +678,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // Last, after every step above that can end the turn: a line taken here is in the request that
     // follows, and one taken before a stop or a failed summary would be recorded as delivered and
     // be in no request, and not returned to the person either (DELEGATE-52).
-    super::take_guidance(task, conversation, policy.sink());
+    super::take_guidance(task, policy, conversation);
     Ok(())
 }
 

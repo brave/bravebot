@@ -15807,6 +15807,67 @@ fn about_a_running_delegate<S: Sink>(
     )
 }
 
+/// Hand one running delegate a line of advice from the planner that started it (DELEGATE-71).
+///
+/// The text is read through the gate every planner argument passes, so a planner whose context has
+/// met untrusted content is refused. The target is looked up among the delegates this turn started
+/// and has not taken back, by the number the kernel minted. Every refusal holds nothing, and a
+/// message sent with `kill` is refused so one call does one thing.
+fn send_to_a_delegate<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    tools: &Tools<'_>,
+    name: &str,
+    advice: &Labelled<String>,
+    kill: bool,
+) -> Produced {
+    use bravebot_core::cancel::NotHeld;
+    let text = match policy.read_planner_argument("job_output", "send", advice) {
+        Ok(text) => text,
+        Err(denial) => return Produced::problem(format!("refused: {denial}")),
+    };
+    if kill {
+        return Produced::problem(
+            "error: send and kill are separate calls; nothing was sent and nothing was stopped",
+        );
+    }
+    let Some((id, stop)) = tools
+        .running_delegates
+        .iter()
+        .find(|(id, _)| id.to_string() == name)
+    else {
+        let started = policy.delegates_started().any(|id| id.to_string() == name);
+        return Produced::problem(if started {
+            format!("error: {name} is no longer running, so nothing was sent")
+        } else {
+            format!("error: {name} is not a delegate you started, so nothing was sent")
+        });
+    };
+    match stop.send_by_planner(&text, policy.context_confidentiality()) {
+        Ok(()) => {
+            policy.record_delegate_message_by_planner(*id);
+            Produced::new(
+                Labelled::trusted(format!(
+                    "Sent to {id}. It reads the advice at its next request, as advice from you \
+                     and not as the person's words, and it changes none of its tools, limits or \
+                     task."
+                )),
+                String::new(),
+                format!("sent advice to {id}"),
+            )
+        }
+        Err(why) => Produced::problem(format!(
+            "error: nothing was sent to {id}: {}",
+            match why {
+                NotHeld::Blank => "the text is blank",
+                NotHeld::TooLong => "the text is over 4,000 characters",
+                NotHeld::Ended => "it has ended",
+                NotHeld::TooMany => "ten messages were already sent to it",
+                NotHeld::Full => "eight lines wait unread, so wait for it to read them",
+            }
+        )),
+    }
+}
+
 /// What a background pipeline has printed since it was last looked at.
 ///
 /// The job name is routing, and it is the driver's own: a name this module minted and looked up in
@@ -15839,6 +15900,11 @@ fn job_output<S: Sink, R: Reporter>(
         .get("kill")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+
+    // Advice for a delegate is handled before anything is waited for or read (DELEGATE-71).
+    if let Some(advice) = argument(arguments, "send") {
+        return send_to_a_delegate(policy, tools, &name, &advice, kill);
+    }
 
     // Refused before anything happens, so a planner that believed it had asked is not handed a
     // reference instead, and a kill in the same call is not carried out (RUN-22).

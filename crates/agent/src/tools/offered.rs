@@ -531,7 +531,7 @@ fn job_output_description(beside: &dyn Fn(&str) -> bool) -> String {
     let delegate = if beside("spawn_agent") {
         " Naming a delegate that is still working returns the driver's counts of how far it has \
          got (minutes running, rounds, commands, writes and the tool it is in), and with kill \
-         stops that delegate, which then answers with what it has."
+         stops that delegate, which then answers with what it has; with send, hands it advice."
     } else {
         ""
     };
@@ -1860,6 +1860,10 @@ fn table(
                     "kill": {
                         "type": "boolean",
                         "description": "Stop the job, or the delegate, after reading."
+                    },
+                    "send": {
+                        "type": "string",
+                        "description": "Advice for a running delegate."
                     },
                     "wait_seconds": {
                         "type": "integer",

@@ -4482,6 +4482,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Hold what the planner that started this delegate held when it sent its advice
+    /// (DELEGATE-71). Advice from a planner that held private content makes what the delegate
+    /// writes from here private, as a private message from a teammate does.
+    pub fn heard_from_planner(&mut self, planner_held: crate::label::Confidentiality) {
+        self.hold(
+            planner_held,
+            "the delegate was given advice from a planner that held private content",
+        );
+    }
+
     /// Refuse an action a `deny` rule covers, before anything is opened or started.
     ///
     /// Checked first at each gate, so a denied path is never read and a denied program never runs.
@@ -12883,6 +12893,12 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 ran_for.as_secs_f64()
             ),
         );
+    }
+
+    /// Record that the planner sent one running delegate a message, by the delegate's number and
+    /// no word of the text (DELEGATE-71). The number is one the kernel minted.
+    pub fn record_delegate_message_by_planner(&mut self, delegate: crate::delegate::DelegateId) {
+        self.allow("delegate_message", format!("planner to {delegate}: sent"));
     }
 
     /// The gate a command line passes immediately before anything executes. Returns the label its
