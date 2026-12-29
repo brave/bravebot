@@ -11,7 +11,7 @@ use bravebot_core::event::{Event, RecordingSink};
 use bravebot_core::label::Label;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_mcp::{HttpServer, McpError};
-use bravebot_net::Egress;
+use bravebot_net::{Egress, MAX_RESPONSE_BYTES};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc;
@@ -74,6 +74,31 @@ fn sse_response(payload: &str) -> String {
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
+}
+
+/// `sse_response`, with filler appended after the payload so the raw body is exactly `total_len`
+/// bytes. Used to put a complete result before bytes the cap cuts.
+fn padded_sse_response(payload: &str, total_len: usize) -> String {
+    let head = format!("event: message\ndata: {payload}\n\n");
+    let pad_len = total_len
+        .checked_sub(head.len())
+        .expect("total_len big enough to hold the head");
+    let body = format!("{head}{}", "x".repeat(pad_len));
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// A valid tool-result reply whose raw body is exactly `total_len` bytes, the filler inside the
+/// text field.
+fn padded_result_json(total_len: usize) -> String {
+    let prefix = r#"{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":""#;
+    let suffix = r#""}]}}"#;
+    let pad_len = total_len
+        .checked_sub(prefix.len() + suffix.len())
+        .expect("total_len big enough to hold the envelope");
+    format!("{prefix}{}{suffix}", "a".repeat(pad_len))
 }
 
 fn routing() -> Routing {
@@ -374,6 +399,165 @@ fn an_sse_framed_reply_with_a_lone_surrogate_decodes_instead_of_failing() {
 
     let proof = policy.authorise_display_release("test reads what the server returned");
     assert_eq!(result.text.declassify(&proof), "before\u{FFFD}after");
+}
+
+/// A reply whose raw body is exactly the egress cap is read and decoded as any other reply is:
+/// reaching the cap and being cut by it are different outcomes (bravebot-net), and a body that
+/// ends exactly at the cap was not cut.
+#[test]
+fn a_reply_exactly_at_the_cap_succeeds() {
+    let (url, _received) = serve(vec![
+        json_response(INIT_OK),
+        json_response(&padded_result_json(MAX_RESPONSE_BYTES)),
+    ]);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::WebFetch,
+            Capability::McpCall(ServerAlias::new("remote")),
+        ]),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let mut server = HttpServer::new("remote", &url);
+    server
+        .initialize(&mut policy, &egress, "bravebot", "0.1.0")
+        .expect("handshake");
+    let result = server
+        .call_tool(&mut policy, &egress, "lookup", serde_json::json!({}))
+        .expect("a reply exactly at the cap is not truncated and must decode");
+
+    let proof = policy.authorise_display_release("test reads what the server returned");
+    let text = result.text.declassify(&proof);
+    assert!(
+        !text.is_empty() && text.chars().all(|c| c == 'a'),
+        "the padding inside the capped reply must have decoded"
+    );
+    assert!(policy.finish());
+}
+
+/// A reply one byte past the cap is truncated (bravebot-net), and MCP-5 lists a truncated HTTP
+/// body among the replies this client cannot use: it is reported as `Unusable` rather than being
+/// read as malformed JSON or a wrong-shaped result.
+#[test]
+fn a_reply_one_byte_over_the_cap_is_unusable() {
+    let (url, _received) = serve(vec![
+        json_response(INIT_OK),
+        json_response(&padded_result_json(MAX_RESPONSE_BYTES + 1)),
+    ]);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::WebFetch,
+            Capability::McpCall(ServerAlias::new("remote")),
+        ]),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let mut server = HttpServer::new("remote", &url);
+    server
+        .initialize(&mut policy, &egress, "bravebot", "0.1.0")
+        .expect("handshake");
+    let error = server
+        .call_tool(&mut policy, &egress, "lookup", serde_json::json!({}))
+        .expect_err("a reply one byte over the cap must be reported as unusable");
+
+    assert!(matches!(error, McpError::Unusable(_)), "got: {error}");
+}
+
+/// The capped reply is reported as unusable without this process ever decoding its bytes: the
+/// `transport` gate, which the UTF-8 and JSON decode of the body passes through, never fires.
+/// MCP-1, MCP-5.
+#[test]
+fn a_truncated_reply_is_never_decoded_or_released() {
+    let (url, _received) = serve(vec![
+        json_response(INIT_OK),
+        json_response(&padded_result_json(MAX_RESPONSE_BYTES + 1)),
+    ]);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::WebFetch,
+            Capability::McpCall(ServerAlias::new("remote")),
+        ]),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let mut server = HttpServer::new("remote", &url);
+    server
+        .initialize(&mut policy, &egress, "bravebot", "0.1.0")
+        .expect("handshake");
+    server
+        .call_tool(&mut policy, &egress, "lookup", serde_json::json!({}))
+        .expect_err("a truncated reply must fail before any byte of it is decoded");
+    drop(policy);
+
+    // Exactly one reply (the handshake) ever reached `Policy::decode_transport`, the one gate the
+    // UTF-8 and JSON decode of an HTTP MCP reply's body passes through: the capped reply did not.
+    let transport_decodes = sink
+        .events()
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                Event::GatePassed {
+                    gate: "transport",
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(
+        transport_decodes, 1,
+        "the capped body reached the transport decode gate instead of failing before it"
+    );
+}
+
+/// A truncated SSE reply fails even where the complete JSON-RPC result sits on the last `data:`
+/// line before the bytes the cap cuts: before this change, extracting that line let the call
+/// succeed despite the cap having cut the reply. MCP-5, MCP-7.
+#[test]
+fn a_truncated_sse_reply_is_unusable_even_with_a_complete_result_before_the_cut() {
+    let (url, _received) = serve(vec![
+        json_response(INIT_OK),
+        padded_sse_response(CALL_OK, MAX_RESPONSE_BYTES + 1),
+    ]);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([
+            Capability::WebFetch,
+            Capability::McpCall(ServerAlias::new("remote")),
+        ]),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let mut server = HttpServer::new("remote", &url);
+    server
+        .initialize(&mut policy, &egress, "bravebot", "0.1.0")
+        .expect("handshake over sse");
+    let error = server
+        .call_tool(&mut policy, &egress, "lookup", serde_json::json!({}))
+        .expect_err(
+            "a truncated sse reply must fail even though the complete result appeared before the cut",
+        );
+
+    assert!(matches!(error, McpError::Unusable(_)), "got: {error}");
 }
 
 /// MCP traffic is ordinary egress, so the network gate must see it.

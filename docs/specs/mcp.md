@@ -202,12 +202,18 @@ JSON is nothing rather than an empty success.
 A failure says whether a reply arrived, so that a caller can treat every reply alike whatever it
 holds. A tool-level error, a JSON-RPC error and a reply this client cannot use are replies. A reply
 cannot be used when it does not parse, holds neither a result nor an error, comes with an HTTP
-status that is not a success or a redirect this client cannot follow, or is a line past the bound
-([MCP-13](#MCP-13)). A server that could not be started or written to, a connection closed before
-any reply, and a request not answered within its bound are not replies. A call to a stdio server that
-is waiting for its reply ends at once with a transport error when a write to the server has failed,
-whether the server is silent or keeps writing other lines, and not at its bound. A plan run goes on after a
-reply and ends at a call that got none ([MANIFEST-15](manifest.md#MANIFEST-15)).
+status that is not a success or a redirect this client cannot follow, is a line past the bound
+([MCP-13](#MCP-13)), or is an HTTP body the shared egress cap cut before this process read a byte
+of it. The cap's own record of whether it cut the body
+([NET-4](network-egress.md#NET-4), set before any UTF-8 conversion or JSON parsing of the body)
+decides this on its own, checked before either: a capped reply is unusable whatever bytes happen to
+sit before the cut, so a complete JSON-RPC result on an early line of a truncated SSE reply does
+not make the call succeed. A server that could not be
+started or written to, a connection closed before any reply, and a request not answered within its
+bound are not replies. A call to a stdio server that is waiting for its reply ends at once with a
+transport error when a write to the server has failed, whether the server is silent or keeps
+writing other lines, and not at its bound. A plan run goes on after a reply and ends at a call that
+got none ([MANIFEST-15](manifest.md#MANIFEST-15)).
 
 **Why.** An error read as "no results" would have the planner conclude a thing does not exist when
 the truth is that nobody asked successfully.
@@ -224,6 +230,10 @@ the truth is that nobody asked successfully.
 `verified-by: bravebot_mcp::stdio::a_call_not_answered_within_its_bound_is_a_timeout_naming_the_tool_and_the_bound`
 `verified-by: bravebot_mcp::http::a_call_that_was_answered_is_told_from_one_that_was_not`
 `verified-by: bravebot_mcp::stdio::a_result_of_the_wrong_shape_is_a_reply_and_not_a_transport_failure`
+`verified-by: bravebot_mcp::http::a_reply_exactly_at_the_cap_succeeds`
+`verified-by: bravebot_mcp::http::a_reply_one_byte_over_the_cap_is_unusable`
+`verified-by: bravebot_mcp::http::a_truncated_reply_is_never_decoded_or_released`
+`verified-by: bravebot_mcp::http::a_truncated_sse_reply_is_unusable_even_with_a_complete_result_before_the_cut`
 
 <a id="MCP-6"></a>
 ### MCP-6: a tool result's text and pictures are taken, and every other part is left out and counted
@@ -305,7 +315,10 @@ a planner is told when a server replied and the reply is not a result is one of 
 process wrote, chosen by which kind of reply it was (a JSON-RPC rejection, or a reply this client
 cannot use), and it holds the name of the tool the planner called and nothing else. A code a server
 chose, an HTTP status it answered with and a byte count of its reply are numbers the server
-picked, so none of them is in it.
+picked, so none of them is in it. A reply the shared egress cap cut ([MCP-5](#MCP-5)) is one of the
+two sentences for the same reason, and carries no count either: how far past the cap the body went
+is this process's own measurement, read only to decide the reply is unusable, not a number put in
+anything the planner is sent.
 
 A tool that ran and reported failure also carries the server's account of why, as labelled
 content, and reading that account takes the release that puts content on a screen, so it reaches
@@ -351,6 +364,7 @@ call, such as a handshake or a listing.
 `verified-by: bravebot_agent::mcp::a_code_a_server_chose_never_reaches_the_planner_over_stdio`
 `verified-by: bravebot_agent::mcp::a_byte_count_a_server_chose_never_reaches_the_planner_over_http`
 `verified-by: bravebot_agent::mcp::a_line_a_local_server_wrote_that_cannot_be_read_is_told_in_the_fixed_sentence`
+`verified-by: bravebot_agent::mcp::a_truncated_http_reply_is_told_in_the_fixed_sentence_and_not_as_a_byte_count`
 `verified-by: bravebot_mcp::stdio::a_servers_diagnostics_go_where_its_caller_sent_them`
 `verified-by: bravebot_cli::running::a_session_in_lines_shows_nothing_a_servers_stderr_writes`
 `verified-by: bravebot_cli::running::a_one_shot_run_shows_nothing_a_servers_stderr_writes`

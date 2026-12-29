@@ -212,6 +212,16 @@ impl HttpServer {
             other => McpError::Transport(other.to_string()),
         })?;
 
+        // The cap recorded that the body was cut before this process ever looked at a byte of
+        // it (bravebot-net), so a capped reply is an answer that arrived and cannot be used
+        // rather than bytes to decode: reporting it this way needs no read of the body, which
+        // stays undecoded and unreleased. MCP-5.
+        if response.truncated {
+            return Err(McpError::Unusable(format!(
+                "{method} reply exceeded the fixed response limit and was truncated"
+            )));
+        }
+
         // Decoding the envelope needs the bytes; the label is reapplied to extracted
         // content by the caller.
         let label = response.body.label();

@@ -38,7 +38,7 @@ use bravebot_core::event::{Event, RecordingSink};
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_core::trust::TrustStore;
 use bravebot_mcp::HttpServer;
-use bravebot_net::Egress;
+use bravebot_net::{Egress, MAX_RESPONSE_BYTES};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -13357,6 +13357,42 @@ fn a_byte_count_a_server_chose_never_reaches_the_planner_over_http() {
     assert!(
         !long.chars().any(|c| c.is_ascii_digit()) && !long.contains("payload"),
         "the server's reply left a trace in what the planner was told: {long}"
+    );
+}
+
+/// MCP-5, MCP-8: a reply the shared HTTP egress cap cut is told to the planner in the same fixed
+/// sentence as any other reply this client cannot use, and the byte count of the reply, which the
+/// server chose by how much it sent past the cap, does not reach the planner either.
+///
+/// A wrong implementation lets the capped body through to the JSON decoder, where it either fails
+/// as malformed (putting the parser's own words, which quote the server's bytes, in the sentence)
+/// or, for a reply whose complete result sits before the bytes the cap cut, succeeds as though
+/// nothing had been truncated.
+#[test]
+fn a_truncated_http_reply_is_told_in_the_fixed_sentence_and_not_as_a_byte_count() {
+    let told = |extra: usize| {
+        let scratch = Scratch::new("mcp-truncated-http");
+        let (url, _server) = match extra {
+            1 => serve_failing_calls(|_| answering_with_text(MAX_RESPONSE_BYTES + 1)),
+            _ => serve_failing_calls(|_| answering_with_text(MAX_RESPONSE_BYTES + 4096)),
+        };
+        let session = session(&url, &scratch, true);
+        what_the_planner_was_told_of_a_call(session, &scratch)
+    };
+    let one_over = told(1);
+    assert_eq!(
+        one_over,
+        told(4096),
+        "how far past the cap the reply went changed what the planner was told"
+    );
+    assert!(
+        one_over
+            .contains("calling weather:get_forecast failed: the server's reply could not be used"),
+        "{one_over}"
+    );
+    assert!(
+        !one_over.chars().any(|c| c.is_ascii_digit()) && !one_over.contains("payload"),
+        "the server's reply left a trace in what the planner was told: {one_over}"
     );
 }
 
