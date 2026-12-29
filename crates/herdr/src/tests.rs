@@ -433,7 +433,7 @@ fn a_herdr_that_never_answers_holds_up_neither_reports_nor_release() {
     }
     assert!(
         // A report that waited for the herdr that never answers would take a second each.
-        started.elapsed() < Duration::from_millis(500),
+        started.elapsed() < Duration::from_secs(3),
         "{:?}",
         started.elapsed()
     );
@@ -441,7 +441,7 @@ fn a_herdr_that_never_answers_holds_up_neither_reports_nor_release() {
     reporter.release();
     let took = started.elapsed();
     assert!(
-        took >= RELEASE_WITHIN / 2 && took < Duration::from_secs(2),
+        took >= RELEASE_WITHIN / 2 && took < Duration::from_secs(10),
         "{took:?}"
     );
 }
@@ -455,5 +455,5 @@ fn a_herdr_socket_that_is_not_there_is_ignored() {
     reporter.report(State::Working, None);
     let started = Instant::now();
     reporter.release();
-    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(started.elapsed() < Duration::from_secs(10));
 }

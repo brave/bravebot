@@ -2072,7 +2072,11 @@ fn a_line_of_input_that_is_not_text_does_not_stop_the_host() {
     let input = host.commands.as_mut().unwrap();
     input.write_all(b"\xff\xfe\n").unwrap();
     input.flush().unwrap();
-    std::thread::sleep(Duration::from_millis(700));
+    // The host says it skipped the line. A host that took it for the end of the input says so and
+    // then stops, so the proof it is still reading is the answer to a line sent after it.
+    host.says("that line is not text");
+    host.command("not a command");
+    host.says("type `launch NAME` or `quit`");
     assert!(
         host.child.try_wait().unwrap().is_none(),
         "the host stopped at a line that was not text"

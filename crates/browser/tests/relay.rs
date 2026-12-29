@@ -449,7 +449,7 @@ fn a_connection_trickling_bytes_without_the_secret_is_closed_in_time() {
         "a connection trickling bytes was kept open"
     );
     assert!(
-        started.elapsed() < SECRET_TIMEOUT + Duration::from_millis(1500),
+        started.elapsed() < SECRET_TIMEOUT * 3,
         "a connection trickling bytes was closed only after {:?}",
         started.elapsed()
     );

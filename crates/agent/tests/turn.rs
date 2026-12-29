@@ -91593,19 +91593,16 @@ fn a_job_output_call_asking_for_the_exit_says_how_long_it_watched_a_job_still_pr
     );
 }
 
-/// Types `line` into `buffer` a moment after the planner's `job_output` call begins and records
-/// when.
+/// Types `line` into `buffer` as the planner's `job_output` call begins and records when.
 ///
-/// The pause is not a wait for anything. Whenever the line lands it is typed after the model's
-/// reply, so it cannot cut a request in flight, and it ends the wait either on the wait's first
-/// pass or part way through it. A pause that is too short or too long on a slow machine changes
-/// which of those two the test exercises, and either is a correct outcome.
+/// The line is pushed from the callback itself, with no pause, so it is in the queue before the
+/// wait starts. The model has already replied, so it cannot cut a request in flight, and it ends the
+/// wait on the wait's first pass.
 struct TypesWhenAJobIsLookedAt {
     buffer: bravebot_agent::interjections::Interjections,
     line: String,
     typed_at: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
-    /// Whether the buffer took the line, set by the thread that types it so the test can assert
-    /// it: a panic in that thread would not fail the test.
+    /// Whether the buffer took the line, so the test can assert it.
     taken: Arc<std::sync::Mutex<Option<bool>>>,
 }
 
@@ -91616,17 +91613,8 @@ impl bravebot_agent::report::Reporter for TypesWhenAJobIsLookedAt {
         if activity.tool != "job_output" {
             return;
         }
-        let (buffer, line, typed_at, taken) = (
-            self.buffer.clone(),
-            self.line.clone(),
-            Arc::clone(&self.typed_at),
-            Arc::clone(&self.taken),
-        );
-        thread::spawn(move || {
-            thread::sleep(std::time::Duration::from_millis(300));
-            *typed_at.lock().unwrap() = Some(std::time::Instant::now());
-            *taken.lock().unwrap() = Some(buffer.push(line));
-        });
+        *self.typed_at.lock().unwrap() = Some(std::time::Instant::now());
+        *self.taken.lock().unwrap() = Some(self.buffer.push(self.line.clone()));
     }
 }
 
@@ -97366,7 +97354,7 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     assert_eq!(
         carried.matches("AFTER-THE-DEADLINE-HOVEL").count(),
         1,
-        "the line was started again at the deadline: {carried}"
+        "the planner was handed what the line printed more than once: {carried}"
     );
     assert!(
         carried.contains("reached the deadline it was given"),
@@ -100931,7 +100919,8 @@ fn a_process_is_alive(pid: &str) -> bool {
 /// The hook the cancel tests declare: it writes its process number to `hook.pid` in the directory
 /// it runs in and becomes `sleep 8`, so a hook that nothing ends holds the turn for eight seconds.
 #[cfg(unix)]
-const A_LINGERING_HOOK: &str = r#""/bin/sh", "-c", "echo $$ > hook.pid; exec sleep 8""#;
+const A_LINGERING_HOOK: &str =
+    r#""/bin/sh", "-c", "echo $$ > hook.part; mv hook.part hook.pid; exec sleep 8""#;
 
 /// Where a hook run in `dir` writes its process number.
 #[cfg(unix)]
@@ -101011,7 +101000,7 @@ fn a_cancel_stops_a_turn_started_hook_that_is_running() {
     let workspace = Workspace::new(&scratch.path).unwrap();
     let home = a_home_declaring(
         &scratch.path,
-        r#"{"on": "turn-started", "run": ["/bin/sh", "-c", "echo $$ > hook.pid; exec sleep 8"], "timeout": 60}"#,
+        r#"{"on": "turn-started", "run": ["/bin/sh", "-c", "echo $$ > hook.part; mv hook.part hook.pid; exec sleep 8"], "timeout": 60}"#,
     );
 
     let (endpoint, _received) = serve_sequence(vec![reply_with("never reached")]);
@@ -103165,7 +103154,7 @@ fn a_delegate_whose_setup_lingers(tag: &str) -> LingeringSetup {
     let workspace = Workspace::new(&scratch.path).unwrap();
     hooks_in_the_state_directory(
         &home.path,
-        r#"{"on": "checkout-made", "run": ["/bin/sh", "-c", "echo $$ > hook.pid; exec sleep 8"], "timeout": 60}"#,
+        r#"{"on": "checkout-made", "run": ["/bin/sh", "-c", "echo $$ > hook.part; mv hook.part hook.pid; exec sleep 8"], "timeout": 60}"#,
     );
     let (endpoint, received) = serve_by_marker(vec![
         (

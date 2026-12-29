@@ -28,7 +28,7 @@ const NAME: &str = "bravebot";
 const REPORT_WITHIN: Duration = Duration::from_secs(1);
 
 /// How long a release may hold up the program it is called from on the way out.
-const RELEASE_WITHIN: Duration = Duration::from_millis(250);
+pub const RELEASE_WITHIN: Duration = Duration::from_millis(250);
 
 const MOST_ARGUMENTS: usize = 64;
 const MOST_COMMAND_BYTES: usize = 8192;
