@@ -272,6 +272,16 @@ RECORDED = re.compile(r"the user vouched for this command|for fetching for the r
 # `record_answer` writes the mode's name with nothing in front of it. The same words after a prefix
 # are a decision of their own.
 UNPREFIXED_ANSWER = re.compile(r"^(?:answered by \S+ mode|no mode answered, left to the confirmer)")
+# The sentences `fetch_needs_approval_keeping` writes. `fetch_url` used to write one of them twice
+# inside one call, with the classifier's own entries between the two.
+FETCH_REASON = re.compile(
+    r"^(?:nothing says who .+ is, asking"
+    r"|a rule in the settings file says \S+ for "
+    r"|the person kept \S+ for this session"
+    r"|the url carries a value the person registered as private"
+    r"|the url names no host)"
+)
+SCAN = "despite the scan"
 
 
 def audit_by_turn(events):
@@ -283,7 +293,8 @@ def audit_by_turn(events):
     """
     turns = {}
     pending = {}
-    last_reason = {}
+    open_fetch = {}
+    previous_scan = set()
     kinds = Counter()
     for entry in events:
         event = entry["event"]
@@ -292,31 +303,45 @@ def audit_by_turn(events):
         row = turns.setdefault(entry["turn"], {"mode": None, "approvals": Counter(), "reasons": Counter(), "refusals": Counter(), "same": Counter(), "declassified": 0})
         gate, detail = event.get("gate"), event.get("detail")
         detail = detail if isinstance(detail, str) else ""
+        turn = entry["turn"]
         if kind == "gate_passed" and gate == "permission_mode" and MODE.search(detail):
             row["mode"] = MODE.search(detail).group(1)
+            previous_scan.discard(turn)
+        elif kind == "gate_passed" and gate == "provenance" and detail.startswith("fetch_url: body labelled"):
+            open_fetch.pop(turn, None)
+            previous_scan.discard(turn)
         elif kind == "gate_passed" and gate == "approval":
             row["approvals"]["bypass" if BYPASS_ANSWER in detail else "asked" if LEFT_TO_PERSON in detail else "other"] += 1
-            turn = entry["turn"]
             if RECORDED.search(detail):
+                previous_scan.discard(turn)
                 continue
-            # `fetch_url` wrote the same reason twice. A trail that already holds both is one decision.
-            if last_reason.get(turn) == detail:
+            # One read_git question writes this once per file, with nothing between the writes.
+            if SCAN in detail and turn in previous_scan:
+                continue
+            previous_scan.discard(turn)
+            if SCAN in detail:
+                previous_scan.add(turn)
+            # The second copy of the reason one fetch_url call wrote, including a copy the
+            # classifier's own entries sit between.
+            if FETCH_REASON.search(detail) and open_fetch.get(turn) == detail:
                 continue
             word, asked = approval_reason(kind, event)
             waiting = pending.pop(turn, None)
             if word in ANSWER_REASONS and UNPREFIXED_ANSWER.search(detail):
-                # The answer to the reason before it, when that reason asked.
-                last_reason.pop(turn, None)
+                open_fetch.pop(turn, None)
                 row["reasons"][waiting if word == "left_to_confirmer" and waiting else word] += 1
             else:
                 if waiting:
                     row["reasons"][waiting] += 1
-                last_reason[turn] = detail
+                if FETCH_REASON.search(detail):
+                    open_fetch[turn] = detail
                 if asked:
                     pending[turn] = word
                 else:
                     row["reasons"][word] += 1
         elif kind == "gate_blocked":
+            open_fetch.pop(turn, None)
+            previous_scan.discard(turn)
             reason = event.get("reason")
             row["refusals"][gate if isinstance(gate, str) else "unknown"] += 1
             row["same"][(gate, reason if isinstance(reason, str) else "")] += 1
@@ -324,7 +349,10 @@ def audit_by_turn(events):
                 row["approvals"]["refused"] += 1
                 row["reasons"][approval_reason(kind, event)[0]] += 1
         elif kind == "declassified":
+            previous_scan.discard(turn)
             row["declassified"] += 1
+        else:
+            previous_scan.discard(turn)
     # A reason with no answer after it, as a fetch outside auto mode writes.
     for turn, word in pending.items():
         turns[turn]["reasons"][word] += 1

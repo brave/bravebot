@@ -728,11 +728,53 @@ class Digest(unittest.TestCase):
         self.assertEqual(row["prompt_reasons"], {"fetch_host_unknown": 1})
         self.assertEqual(row["prompts_asked"], 1)
 
-    def test_the_same_fetch_reason_written_twice_is_one_prompt(self):
+    def counted(self, events, mode="ask"):
+        trail = [audit_line(1, "gate_passed", gate="permission_mode", detail=f"the turn began in {mode} mode"), *events]
+        return sr.digest.build({"history": [turn_of(1, 0, 0)]}, trail, 0)["rows"][0]
+
+    def test_the_same_fetch_reason_written_twice_inside_one_call_is_one_prompt(self):
         asked = "nothing says who SECRET.example is, asking"
-        row = self.reasons([asked, asked, "no mode answered, left to the confirmer"])
-        self.assertEqual(row["prompt_reasons"], {"fetch_host_unknown": 1})
-        row = self.reasons([asked, asked, "answered by auto mode, nobody was asked"], mode="auto")
+        between = audit_line(1, "gate_passed", gate="classification", detail="the classifier was consulted")
+        row = self.counted([
+            audit_line(1, "gate_passed", gate="approval", detail=asked),
+            between,
+            audit_line(1, "gate_passed", gate="approval", detail=asked),
+            audit_line(1, "gate_passed", gate="approval", detail="answered by auto mode, nobody was asked"),
+        ], mode="auto")
+        self.assertEqual(row["prompt_reasons"], {"auto": 1})
+        self.assertEqual(row["prompts_asked"], 0)
+
+    def test_two_calls_that_write_the_same_sentence_are_two_decisions(self):
+        asked = "nothing says who SECRET.example is, asking"
+        finished = audit_line(1, "gate_passed", gate="provenance", detail="fetch_url: body labelled public, because a server may send anything")
+        row = self.counted([
+            audit_line(1, "gate_passed", gate="approval", detail=asked),
+            finished,
+            audit_line(1, "gate_passed", gate="approval", detail=asked),
+        ])
+        self.assertEqual(row["prompt_reasons"], {"fetch_host_unknown": 2})
+        search = "nothing says a web search is allowed, asking"
+        row = self.reasons([search, search])
+        self.assertEqual(row["prompt_reasons"], {"other_asked": 2})
+        vouched = "every step is a command the user vouched for in this tree this session, no prompt"
+        row = self.reasons([vouched, vouched])
+        self.assertEqual(row["prompt_reasons"], {"vouched": 2})
+
+    def test_one_question_about_several_files_is_one_prompt(self):
+        first = "/SECRET/a: the user agreed to the planner being given it despite the scan"
+        second = "/SECRET/b: the user agreed to the planner being given it despite the scan"
+        row = self.reasons([first, second])
+        self.assertEqual(row["prompt_reasons"], {"read_despite_scan": 1})
+        self.assertEqual(row["prompts_asked"], 1)
+        apart = audit_line(1, "gate_passed", gate="render", detail="the file was shown")
+        row = self.counted([
+            audit_line(1, "gate_passed", gate="approval", detail=first),
+            apart,
+            audit_line(1, "gate_passed", gate="approval", detail=second),
+        ])
+        self.assertEqual(row["prompt_reasons"], {"read_despite_scan": 2})
+        mode = "/SECRET/{path}: answered by auto mode, nobody was asked, the planner may be given it despite the scan"
+        row = self.reasons([mode.format(path="a"), mode.format(path="b")])
         self.assertEqual(row["prompt_reasons"], {"auto": 1})
         self.assertEqual(row["prompts_asked"], 0)
 
