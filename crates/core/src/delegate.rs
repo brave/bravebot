@@ -552,6 +552,18 @@ impl Definition {
         self
     }
 
+    /// Whether its own file takes delegating away: it names its tools and leaves `spawn_agent`
+    /// out, or names an empty list of delegates it may start. A delegate of it cannot start
+    /// delegates of its own at any depth ([`DelegateSpec::may_delegate`], DELEGATE-7).
+    ///
+    /// Read off the definition alone, so it says nothing about the depth a delegate sits at.
+    pub fn takes_delegating_away(&self) -> bool {
+        self.tools
+            .as_ref()
+            .is_some_and(|named| !named.iter().any(|tool| tool == "spawn_agent"))
+            || self.spawns.as_ref().is_some_and(Vec::is_empty)
+    }
+
     /// How many rounds its delegate may make: the number it asked for held to its kind's
     /// ceiling, or its kind's own where it asked for none.
     pub fn rounds(&self) -> usize {

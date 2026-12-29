@@ -1370,6 +1370,92 @@ fn a_list_with_one_name_a_call_may_not_give_starts_no_delegate() {
     }
 }
 
+/// DELEGATE-7: the planner is told which definitions cannot delegate, since a task that fans work
+/// out to sub-delegates is not one such a delegate can do and the planner would otherwise write
+/// it one. A definition that names its tools without `spawn_agent`, or an empty `spawns:` list,
+/// takes delegating away; one that names `spawn_agent`, names no tools, or names some delegates
+/// it may start keeps it.
+///
+/// Rejects: no sentence for a definition that cannot delegate, the sentence on every line, and the
+/// sentence on a definition that names `spawn_agent`, names no tools, or names some delegates.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_definition_that_cannot_delegate_is_offered_as_one() {
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+
+    let tools = |names: &[&str]| Some(names.iter().map(|name| name.to_string()).collect());
+    let mut delegates = Definitions::default();
+    delegates.insert(Definition::from_file(
+        "no-spawn",
+        "Reads.",
+        Kind::Worker,
+        tools(&["read_file", "run"]),
+        "",
+        "a.md",
+    ));
+    delegates.insert(
+        Definition::from_file("no-delegates", "Works.", Kind::Worker, None, "", "a.md")
+            .with_spawns(Vec::new()),
+    );
+    delegates.insert(Definition::from_file(
+        "with-spawn",
+        "Coordinates.",
+        Kind::Worker,
+        tools(&["read_file", "spawn_agent"]),
+        "",
+        "a.md",
+    ));
+    delegates.insert(Definition::from_file(
+        "unnamed-tools",
+        "Does it.",
+        Kind::Worker,
+        None,
+        "",
+        "a.md",
+    ));
+    delegates.insert(
+        Definition::from_file("some-delegates", "Splits.", Kind::Worker, None, "", "a.md")
+            .with_spawns(vec!["reader".to_string()]),
+    );
+
+    let planner_tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &delegates,
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = planner_tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    let described = spawn.function.parameters["properties"]["kind"]["description"]
+        .as_str()
+        .expect("a description");
+    let line = |name: &str| {
+        described
+            .lines()
+            .find(|line| line.starts_with(&format!("- {name}: ")))
+            .unwrap_or_else(|| panic!("{name} was not offered: {described}"))
+    };
+    let sentence = " Its delegates cannot start delegates of their own.";
+    for name in ["no-spawn", "no-delegates"] {
+        assert!(
+            line(name).ends_with(&format!("with its tool calls){sentence}")),
+            "{name}: {}",
+            line(name)
+        );
+    }
+    for name in ["with-spawn", "unnamed-tools", "some-delegates", "reader"] {
+        assert!(
+            !line(name).contains("cannot start delegates"),
+            "{name}: {}",
+            line(name)
+        );
+    }
+}
+
 /// CHECKOUT-2: the planner is told which definitions work in a checkout, since their report is
 /// about the last commit and not the tree it may have just edited. A reader is given none.
 #[test]
