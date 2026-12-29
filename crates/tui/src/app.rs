@@ -1216,7 +1216,7 @@ fn address(
     attached: Vec<crate::state::Attached>,
     names_of_the_line: crate::state::NamesFrom,
 ) -> Action {
-    let names = definitions.names().join(", ");
+    let names = definitions.names_for_a_person().join(", ");
     let (name, task) = argument
         .split_once(char::is_whitespace)
         .map_or((argument, ""), |(name, task)| (name, task.trim()));
@@ -3807,6 +3807,7 @@ fn event_loop(
             Action::ToggleVoice => toggle_voice(held.session, config),
             Action::ToggleVoiceMute => toggle_mute(held.session),
             Action::ToggleVoiceTalk => toggle_talk(held.session),
+            Action::DiscardVoiceTalk => discard_talk(held.session),
             Action::ChooseEditing => choose_editing(terminal, held.session),
             Action::AddDirectory(directory) => held.add_directory_command(&directory),
             Action::CloseDirectory(directory) => held.close_directory_command(&directory),

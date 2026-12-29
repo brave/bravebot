@@ -9,7 +9,7 @@ governs:
 guards:
   - symbol: Produced::problem
     sites:
-      - crates/agent/src/tools.rs: 273
+      - crates/agent/src/tools.rs: 275
       - crates/agent/src/tools/image_generate.rs: 31
       - crates/agent/src/tools/message.rs: 53
       - crates/agent/src/tools/team_board.rs: 12
@@ -149,6 +149,23 @@ A call to a built-in the turn holds back and has not loaded ([TOOL-8](#TOOL-8)) 
 unknown name is, with the sentence to call `load_tool` with its name first. It is refused before
 its arguments are checked, it runs nothing, nobody is asked about it, and it is not read ahead.
 
+A call is kept in the conversation under a name a wire takes. Every backend takes a name of 1 to 64
+letters, digits, `_` and `-`, and refuses the whole request for one outside that, so a name
+the model invented that does not fit (a sentence, a path, `tools:weather/get`) would be refused with
+every later request. The driver therefore stores such a call under the fixed word `unknown_tool`,
+which no tool answers to, and sends that word on every wire. A name that fits is stored as it was
+written, whether or not a tool answers to it, so a call to a tool that is offered but refused (a
+delegate's tool the kind does not hold, one taken away by `--tools`, one not yet loaded) keeps its
+own name. The group some models put in front of a name (`functions.todo_write`) is dropped as
+dispatch drops it, and the name that remains is stored. The call keeps its id, and the result that
+answers it says `no such tool` with the name the model wrote, so the model still reads what it
+asked for. The decision is whether the name fits the pattern, a test of the driver's own on a
+string from outside, and the stored name is the name unchanged, the name without the group, or the
+fixed word. The text of a name that does not fit is not in the stored call, the offered tools, or
+any message but that result. A conversation restored from a record, or written by an earlier
+version, that holds such a name is spelled the same way when its request is built on every wire
+([BACKEND-37](../backends.md#BACKEND-37)).
+
 `verified-by: bravebot_agent::turn::an_unknown_tool_is_reported_to_the_model`
 `verified-by: bravebot_agent::turn::a_refused_call_is_reported_as_one`
 `verified-by: bravebot_agent::turn::each_tool_call_is_announced_before_it_runs_and_summarised_after`
@@ -161,6 +178,10 @@ its arguments are checked, it runs nothing, nobody is asked about it, and it is 
 `verified-by: bravebot_agent::turn::a_call_with_an_undeclared_argument_is_not_read_ahead`
 `verified-by: bravebot_agent::mcp::a_server_tool_is_sent_an_argument_its_schema_does_not_declare`
 `verified-by: bravebot_agent::deferred_tools::a_call_to_a_held_back_tool_is_refused_runs_nothing_and_asks_nobody`
+`verified-by: bravebot_agent::turn::a_call_to_an_invented_tool_name_is_sent_back_under_a_fixed_word`
+`verified-by: bravebot_agent::turn::the_conversation_keeps_an_invented_tool_name_only_in_the_result`
+`verified-by: bravebot_agent::turn::a_namespaced_or_ordinary_tool_name_is_stored_as_it_dispatches`
+`verified-by: bravebot_aichat::protocol::a_name_is_taken_by_a_wire_only_as_one_to_sixty_four_letters_digits_underscores_and_hyphens`
 
 <a id="TOOL-7"></a>
 ### TOOL-7: a call whose arguments are not valid JSON is not run, and its error quotes what was received
@@ -351,7 +372,14 @@ holds it ([AGENT-1](spawn-agent.md#AGENT-1)).
 
 `load_skill` names `search_skills`, in its description and in its `name` argument, and
 `search_skills` names `load_skill`, each only where the list holds it. `download_url` names
-`fetch_url` only where the list holds it, and says "any file that is not text" otherwise. `ask_user`
+`fetch_url` only where the list holds it, and says "any file that is not text" otherwise. `fetch_url`
+and the result of a fetch say that a body that is not text comes back altered, and name `download_url`
+as the tool to save it with only where the list holds it. Where the turn holds `download_url` back
+they send the planner to the tool `load_tool` lists for downloading a URL to a file and name neither
+tool, and where the turn has neither they name no tool ([FETCH-5](fetch-url.md#FETCH-5)). The
+`contents_ref` argument of `write_file` says that a fetched page is written as the text it was
+decoded to, and applies the sentence on writing a file as it is encoded only to a picture or PDF that
+a file read or a tool returned as one ([WRITE-9](write-file.md#WRITE-9)). `ask_user`
 names each of `list_files`, `search`, `read_file` and `run`, as the tools to look with before
 asking, only where the list holds it, and where it holds none of them says to report what could not
 be found out. `watch_file` names `schedule_next`, `remember` names `recall` in its `supersedes`
@@ -458,6 +486,9 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::turn::the_refusal_to_edit_an_untrusted_file_names_only_the_tools_the_turn_is_offered`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::a_list_holding_every_tool_gets_the_fetch_job_and_run_texts_it_always_had`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_fetch_description_names_only_the_tools_the_list_holds`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::fetch_url_says_it_decodes_text_and_names_download_url_only_as_the_list_allows`
+`verified-by: bravebot_agent::turn::a_fetch_result_says_the_body_is_decoded_as_text_for_a_page_and_for_binary_alike`
+`verified-by: bravebot_agent::turn::sentences::a_fetch_result_names_download_url_only_as_the_turn_allows`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_job_output_description_names_only_the_tools_the_list_holds`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_job_output_description_says_a_look_is_a_slice_and_earlier_slices_are_earlier_references`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_run_description_names_only_the_tools_the_list_holds`
@@ -485,6 +516,7 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_file_description_names_only_the_tools_the_list_holds`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_file_description_says_a_picture_in_a_vouched_directory_is_attached`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_write_file_reference_argument_names_spawn_processor_only_where_the_list_holds_it`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::the_write_file_reference_text_does_not_offer_a_processors_answer_as_a_free_write`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_edit_file_description_names_write_file_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::tools::tests::untrusted_refusals::the_notebook_refusal_names_only_the_routes_the_turn_holds`
 `verified-by: bravebot_agent::tools::tests::untrusted_refusals::a_notebook_nobody_vouched_for_is_refused_in_the_helpers_words`

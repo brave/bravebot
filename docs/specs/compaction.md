@@ -356,7 +356,10 @@ made for the refusal that follows.
 
 The inputs are the status and the driver's own measurement of the conversation, which is what
 COMPACT-5 decides on. The reply's body is never read, because it is bytes a remote service wrote and
-the driver does not branch on those. A 400 from the ChatGPT account whose body names a model the account
+the driver does not branch on those. This clause is the turn's own single attempt. When the same
+conversation is refused again in a later turn on another model, the failure line the person reads
+names `/compact` and a new session as next steps ([BACKEND-37](backends.md#BACKEND-37)), which the
+person types and which this clause does not replace. A 400 from the ChatGPT account whose body names a model the account
 does not offer is not answered with a compaction: the client that sent the request compares one field of
 the body with that one code and hands the driver the refusal of the model
 ([CHATGPT-8](chatgpt-sign-in.md#CHATGPT-8)), not a status, so the driver reads no body and no summary is
@@ -643,7 +646,28 @@ given four items goes on with the first and nothing tells it or the person that 
 `verified-by: bravebot_agent::turn::a_manual_compaction_sends_the_recorded_task_again`
 
 <a id="COMPACT-20"></a>
-### COMPACT-20: a request refused for its contents or size is sent again with the older pictures and PDFs left out
+### COMPACT-20: pictures and PDFs a later read supersedes are left out of a request, and so are the older ones of a request refused for its contents or size
+
+A picture or PDF that a `read_file` of a name the planner typed put in front of it is left out of
+every request once a later `read_file` of the same name has done so, without waiting for a refusal.
+The place of each part left out holds the fixed sentence given below, and the newest read of the
+name is sent whole. Reads of other names, and a picture or PDF that [VET-4](tools/vet-content.md#VET-4)
+attached, are not touched by this paragraph: a vetted file has no name the planner typed, and it is
+left to the step below. What decides it is the name the planner typed, as
+[READ-8](tools/read-file.md#READ-8) keys it (`./a.png` and `a.png` are one name, and a picture and a
+PDF of one name are one file), with the working directory in front of a name that is relative to it,
+since the conversation goes on across `/cd` and the same relative name from another directory is
+another file, and the order of the reads. No byte of a file, and no word a file or
+a provider holds, is looked at. The record is not shortened (COMPACT-6): this leave-out is made in
+assembling the request only.
+
+The set of reads is not part of a session record, for the reason the count below is not: a resumed
+session sends every file again until the planner reads one of them again. Where COMPACT-8 or
+COMPACT-14 replaces exchanges with a summary, a read in the messages replaced is dropped from the set,
+so the later read of its name is sent, and the rest move with their messages. A prompt handed back to
+the box takes its reads out in the same way, and excerpts inserted ahead of a read move it along.
+The step below does not count a part already left out for being superseded as sent, so a refusal
+after this leave-out halves what the request still carries.
 
 When a round's request comes back with 400, 422 or 413, or with the context-full failure that
 COMPACT-14 treats as a 400 (a closed value the client reads from a reply), and the request carries
@@ -655,8 +679,9 @@ Once a turn, and not reset: a later refusal in the same turn is answered by COMP
 one, is not changed by this step, so the step is not taken, the turn does not mark it as made, and
 the refusal goes on to COMPACT-14 for 400 and 422 and is the turn's error for 413.
 
-The inputs are the status, the turn's own flag and a count of the picture and PDF parts in the
-conversation the driver holds. The step does not open a part and does not tell a picture from a PDF,
+The inputs of the step for a refusal are the status, the turn's own flag and a count of the picture
+and PDF parts in the conversation the driver holds. The step does not open a part and does not tell a
+picture from a PDF,
 and it does not read the reply's body, for the reason COMPACT-14 gives
 ([BACKEND-37](backends.md#BACKEND-37)). A 413 is classified from the status alone and apart from the
 statuses COMPACT-14 compacts for, because a summary of the conversation is not known to make a body
@@ -672,14 +697,20 @@ summary, the count loses the files in the messages replaced and moves with the r
 [COMPACT-18](#COMPACT-18) does, and a prompt handed back to the box takes its files out of the count
 in the same way.
 
-The sentence is the same every time: it names no file, size, number or provider. It says that an
+The sentence is the same every time, for a part a refusal left out and for a part a later read
+superseded: it names no file, size, number or provider. It says that an
 earlier picture or PDF is no longer in the request and that seeing it again means reading it and
 vetting it again ([VET-4](tools/vet-content.md#VET-4)). A file the planner vetted stays in the record
 but not in the request, and a new `vet_content` and a new yes from the person bring it back. The person
 is told once, in one fixed catalog sentence through the turn's narration, which carries no count and
 no word of the reply.
 
-**Why.** A provider that limits the number or size of pictures and PDFs in a request refuses it with
+**Why.** A model that reads a picture again after changing it, for example one it draws and checks
+in turn, otherwise sends every earlier version in every later request, whether or not the provider
+refuses, and the upload grows by the size of a file each round. The newest read of a name is the one
+the planner is looking at. A count of the newest files that ignored the name would leave out a file
+of another name that the planner still needs, so only a read of the same name supersedes.
+A provider that limits the number or size of pictures and PDFs in a request refuses it with
 a status that does not say which part was too much. Without this step a recent exchange that holds
 the files keeps being refused, and a compaction that summarises older text does not remove them.
 Keeping the newest half keeps the files the person has just attached, which are the ones they are
@@ -703,8 +734,34 @@ asking about. A wrong guess costs one request, bounded by the turn's flag.
 `verified-by: bravebot_agent::conversation::a_compaction_of_part_of_the_left_out_media_keeps_the_rest_of_the_count`
 `verified-by: bravebot_agent::conversation::handing_a_prompt_back_moves_the_media_count`
 `verified-by: bravebot_agent::conversation::a_stub_in_front_of_media_does_not_change_which_are_left_out`
+`verified-by: bravebot_agent::turn::a_picture_read_six_times_is_sent_once_and_recorded_six_times`
+`verified-by: bravebot_agent::turn::pictures_read_by_two_names_are_both_sent`
+`verified-by: bravebot_agent::turn::two_spellings_of_one_name_are_one_picture`
+`verified-by: bravebot_agent::turn::one_relative_name_read_from_two_directories_is_two_pictures`
+`verified-by: bravebot_agent::workspace::a_picture_key_tells_two_directories_apart_that_a_lossy_name_would_join`
+`verified-by: bravebot_agent::turn::a_pdf_read_again_is_left_out_and_a_picture_beside_it_is_not`
+`verified-by: bravebot_agent::conversation::a_picture_read_again_is_left_out_whatever_sits_between_the_reads`
+`verified-by: bravebot_agent::conversation::pictures_of_different_names_and_unnamed_pictures_are_all_sent`
+`verified-by: bravebot_agent::conversation::a_refusal_halves_only_what_the_request_still_carries`
+`verified-by: bravebot_agent::conversation::a_compaction_keeps_the_recorded_reads_with_their_messages`
+`verified-by: bravebot_agent::conversation::a_read_the_summary_replaced_no_longer_leaves_out_a_later_one`
+`verified-by: bravebot_agent::conversation::handing_a_prompt_back_forgets_the_reads_it_held`
+`verified-by: bravebot_agent::conversation::inserting_excerpts_moves_the_recorded_reads`
 
 ## Known costs
+
+- **A superseded picture changes the request from its place on.** The prompt cache
+  ([BACKEND-27](backends.md#BACKEND-27)) matches a request by its start, so each read of a name
+  already read costs one miss from the place of the earlier read. The bytes sent are fewer by the
+  size of the file, which is more than the miss costs for a picture of any size. Image tokens were
+  not measured, so no saving in tokens is claimed.
+- **Pictures of many different names all stay in the request.** Only a later read of the same
+  name supersedes an earlier one, so a session that reads many files of different names sends all
+  of them until a refusal halves them.
+- **A vetted picture is not covered.** `vet_content` names a reference and not a path the planner
+  typed, so a picture it attached is left out only by the step for a refusal.
+- **The size estimate does not see files.** The bytes counted for masking (COMPACT-18) and for a
+  request are the text of a message, so a message of files counts as its words.
 
 - **Nothing is learned from the refusal.** A provider's error text often says how many pictures or PDFs
   it takes, which kind is over a limit, or what size it allows. COMPACT-14 and

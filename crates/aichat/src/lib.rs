@@ -767,6 +767,7 @@ impl<'a> AichatClient<'a> {
         {
             fields.remove(protocol::EFFORT_FIELD);
         }
+        protocol::spell_tool_names(&mut body);
         if !self
             .gateway
             .as_ref()

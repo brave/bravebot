@@ -4747,6 +4747,165 @@ fn an_unknown_tool_is_reported_to_the_model() {
     assert!(second.contains("no such tool"), "got: {second}");
 }
 
+/// A call to a name no wire takes is kept in the conversation under a fixed word, so a session
+/// saved after it and restored does not carry the name, and every backend's later request is built
+/// from a conversation that never held it. The result that answers the call keeps the text.
+///
+/// The regression it rejects: leaving the repair to the request builders, which protects each
+/// request but stores the invented name in the snapshot, where a front end or another version that
+/// builds a request without the repair would send it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_conversation_keeps_an_invented_tool_name_only_in_the_result() {
+    let invented = "check the weather now";
+    let scratch = Scratch::new("invented-tool-name-stored");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request(invented, r#"{}"#),
+        reply_with("that tool does not exist"),
+    ]);
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    take_a_turn_reporting(
+        &config_for(&endpoint),
+        &workspace,
+        &mut conversation,
+        Task::new("check it"),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let stored: Vec<_> = conversation
+        .messages()
+        .iter()
+        .filter_map(|stored| stored.message.tool_calls.as_ref())
+        .flatten()
+        .collect();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert_eq!(stored[0].function.name, "unknown_tool");
+    assert_eq!(stored[0].id, "c1", "the call keeps its id");
+    let results: Vec<String> = conversation
+        .messages()
+        .iter()
+        .filter(|stored| stored.message.tool_call_id.as_deref() == Some("c1"))
+        .map(|stored| format!("{:?}", stored.message.content))
+        .collect();
+    assert!(
+        results.iter().any(|text| text.contains(invented)),
+        "the result lost the model's text: {results:?}"
+    );
+}
+
+/// A call to a name no wire takes is stored under a fixed word, so the next request is not refused
+/// for the name. The model's own text stays in the result that answers the call, and the id keeps
+/// the two together.
+///
+/// This test covers the request that is sent: the replayed call carries the fixed word and the
+/// invented text is only in the result. The client repairs a stored name on the way out too
+/// (`spell_tool_names`), so this test alone does not reject storing the name as the model wrote it;
+/// `the_conversation_keeps_an_invented_tool_name_only_in_the_result` does, by reading the
+/// conversation itself.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_call_to_an_invented_tool_name_is_sent_back_under_a_fixed_word() {
+    for invented in ["check the weather now", "tools:weather/get"] {
+        let scratch = Scratch::new("invented-tool-name");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request(invented, r#"{}"#),
+            reply_with("that tool does not exist"),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+
+        let task = Task::new("check it");
+        turns::run(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut sink,
+        )
+        .expect("turn runs");
+
+        let _first = received.recv().expect("first request");
+        let second = received.recv().expect("second request");
+        let body: serde_json::Value = serde_json::from_str(&second).expect("a json body");
+        let messages = body["messages"].as_array().expect("messages");
+        let calling = messages
+            .iter()
+            .find(|message| message.get("tool_calls").is_some())
+            .expect("the call is replayed");
+        assert_eq!(calling["tool_calls"][0]["id"], "c1");
+        assert_eq!(calling["tool_calls"][0]["function"]["name"], "unknown_tool");
+        let answer = messages
+            .iter()
+            .find(|message| message["role"] == "tool")
+            .expect("the call is answered");
+        assert_eq!(answer["tool_call_id"], "c1");
+        assert!(
+            answer["content"]
+                .as_str()
+                .is_some_and(|text| text.contains(invented)),
+            "the model's own text is in the result: {answer}"
+        );
+        // The result names it twice, in its header and in `no such tool`; nothing else in the body
+        // does, so the name is not in the replayed call, the offered tools or any other message.
+        let holding: Vec<&serde_json::Value> = messages
+            .iter()
+            .filter(|message| message.to_string().contains(invented))
+            .collect();
+        assert_eq!(holding, [answer], "only the result holds the name: {body}");
+        assert!(
+            !body["tools"].to_string().contains(invented),
+            "the offer does not hold the name"
+        );
+    }
+}
+
+/// A name with a namespace the model wrote is stored as the tool dispatch ran it, and a name that
+/// fits the pattern is stored as written.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_namespaced_or_ordinary_tool_name_is_stored_as_it_dispatches() {
+    for (written, stored) in [
+        ("functions.delete_everything", "delete_everything"),
+        ("delete_everything", "delete_everything"),
+    ] {
+        let scratch = Scratch::new("stored-tool-name");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, received) =
+            serve_sequence(vec![tool_request(written, r#"{}"#), reply_with("done")]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        let task = Task::new("go");
+        turns::run(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut sink,
+        )
+        .expect("turn runs");
+        let _first = received.recv().expect("first request");
+        let second = received.recv().expect("second request");
+        let body: serde_json::Value = serde_json::from_str(&second).expect("a json body");
+        let calling = body["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .find(|message| message.get("tool_calls").is_some())
+            .expect("the call is replayed");
+        assert_eq!(calling["tool_calls"][0]["function"]["name"], stored);
+    }
+}
+
 /// A shell the planner asks for by name gets the answer every unknown name gets, and the line it
 /// proposed does not run.
 ///
@@ -29359,6 +29518,42 @@ fn a_worker_that_wrote_in_the_session_directory_is_said_to_have_done_so_and_the_
                     .and_then(|at| body.get(at..(at + 100).min(body.len()))))
                 .collect::<Vec<_>>()
         );
+        let told = asked
+            .iter()
+            .find_map(|body| {
+                body.find(&format!(" It {said}."))
+                    .and_then(|at| body.get(at..))
+            })
+            .unwrap();
+        assert_told_the_order_of_project_writes_alone(name, told, also_in_the_project);
+    }
+}
+
+/// GROUND-2: the session directory's file is neither named nor a last write, so the order is read
+/// from the project's writes alone and the planner is told no path of the session's. `told` is the
+/// planner's message from the work sentence on.
+fn assert_told_the_order_of_project_writes_alone(
+    name: &str,
+    told: &str,
+    also_in_the_project: bool,
+) {
+    let told = told.split(" It ran for ").next().unwrap_or(told);
+    assert!(!told.contains("note.txt"), "{name}: {told}");
+    match also_in_the_project {
+        true => {
+            assert!(
+                told.contains("A program ran after its last write."),
+                "{name}: {told}"
+            );
+            assert!(told.contains("`kept.txt`"), "{name}: {told}");
+        }
+        false => {
+            assert!(
+                told.contains("It made no writes, so no program could run after one."),
+                "{name}: {told}"
+            );
+            assert!(!told.contains("The driver recorded"), "{name}: {told}");
+        }
     }
 }
 
@@ -29458,6 +29653,276 @@ cat \"$BRAVEBOT_SCRATCH_DIR/note.txt\" > \"$BRAVEBOT_SCRATCH_DIR/../copy.txt\"\n
             .collect::<Vec<_>>()
     );
     assert_eq!(completed.work.writes, 0, "{:?}", completed.work);
+}
+
+/// Runs a turn whose planner starts one worker that makes `calls`, in the turn's own workspace or
+/// in a checkout of a one-commit repository, and returns what the planner was told about the
+/// worker: the text of its finished message from the work sentence up to the time sentence.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn what_the_planner_was_told_of_a_worker(
+    test: &str,
+    calls: Vec<String>,
+    in_a_checkout: bool,
+) -> String {
+    let scratch = Scratch::new(test);
+    let home = Scratch::new(&format!("{test}-home"));
+    if in_a_checkout {
+        repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+        repository::check_out(&scratch.path, &[("README", "committed\n")]);
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let spawn = match in_a_checkout {
+        true => r#"{"kind":"worker","task":"MAKE-THE-CALLS","isolation":"checkout"}"#,
+        false => r#"{"kind":"worker","task":"MAKE-THE-CALLS"}"#,
+    };
+    let mut worker = calls;
+    worker.push(reply_with("made them"));
+    let (endpoint, received, held) = serve_a_turn_and_its_delegate(
+        (
+            "PARENT-STARTS-THE-CALLS",
+            writing_then_delegating(tool_request("list_files", r#"{"directory":"."}"#), spawn),
+        ),
+        ("MAKE-THE-CALLS", worker),
+    );
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let completed = turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("PARENT-STARTS-THE-CALLS").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::Conversation::new(),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes(),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trust,
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    completed.outcome.as_ref().expect("the turn finishes");
+    assert!(
+        held.load(Ordering::SeqCst),
+        "the worker was answered before its parent waited for it"
+    );
+    every_request(&received)
+        .iter()
+        .find_map(|body| {
+            let finished = body.find("has finished.")?;
+            let told = body.get(finished..)?;
+            let from = told.find(" It ran ")?;
+            let told = told.get(from..)?;
+            Some(
+                told.split(" It ran for ")
+                    .next()
+                    .unwrap_or(told)
+                    .to_string(),
+            )
+        })
+        .expect("the planner was not told the worker had finished")
+}
+
+/// A `write_file` call for `path`.
+fn writing_a_file(path: &str) -> String {
+    tool_request(
+        "write_file",
+        &serde_json::json!({"path": path, "contents": "x"}).to_string(),
+    )
+}
+
+/// DELEGATE-9, GROUND-2. A worker that wrote a file and then ran a program is told to the planner
+/// as having run one after its last write, and the file it wrote is named in backticks.
+///
+/// Rejects a sentence that is never said, one that says no program ran after the write for a run
+/// that came after it, a record that holds the order backwards (the flag set by the write and
+/// cleared by the run), and a file written that is not named.
+#[test]
+fn a_worker_that_ran_a_program_after_its_last_write_is_told_so_and_its_file_is_named() {
+    let told = what_the_planner_was_told_of_a_worker(
+        "told-ran-after-write",
+        vec![
+            writing_a_file("a.txt"),
+            tool_request("run", r#"{"command":"printf one"}"#),
+        ],
+        false,
+    );
+    assert!(
+        told.contains(
+            " It ran 1 command and made 1 write in the project. A program ran after its last write."
+        ),
+        "{told}"
+    );
+    assert!(!told.contains("No program ran after"), "{told}");
+    assert!(
+        told.contains("The driver recorded writes to `a.txt` (it names at most 10)."),
+        "{told}"
+    );
+}
+
+/// DELEGATE-9, GROUND-2. A worker that ran a program and then wrote a file is told to the planner
+/// as having run no program after its last write, so the planner does not take its build for a
+/// build of what it wrote.
+///
+/// Rejects a flag that is never cleared by a write (the program before it would count), a sentence
+/// that says a program ran whenever any command ran, and one that is never said.
+#[test]
+fn a_worker_that_wrote_after_its_last_program_is_told_no_program_ran_after_the_write() {
+    let told = what_the_planner_was_told_of_a_worker(
+        "told-wrote-after-run",
+        vec![
+            tool_request("run", r#"{"command":"printf one"}"#),
+            writing_a_file("a.txt"),
+        ],
+        false,
+    );
+    assert!(
+        told.contains(" It ran 1 command and made 1 write in the project. No program ran after its last write."),
+        "{told}"
+    );
+    assert!(!told.contains("A program ran after"), "{told}");
+    assert!(told.contains("`a.txt`"), "{told}");
+}
+
+/// GROUND-2, CHECKOUT-18. A worker whose only action is a `run` line that redirects into a file is
+/// not told the file is a write it typed to a file tool: a redirect in the project is counted by
+/// the tree and not named, and one into a directory the tree skips leaves it with no writes at all,
+/// so it is told it made none and is not told the driver recorded any.
+///
+/// Rejects a `run` redirect fed to the record of names, which would name `out.txt` and say the
+/// driver recorded writes to `target/out.txt` of a worker the notice also says made none.
+#[test]
+fn a_worker_whose_run_line_redirects_into_a_file_is_not_told_the_driver_recorded_its_name() {
+    let in_the_project = what_the_planner_was_told_of_a_worker(
+        "told-redirect-in-project",
+        vec![tool_request("run", r#"{"command":"printf x > out.txt"}"#)],
+        false,
+    );
+    assert!(!in_the_project.contains("out.txt"), "{in_the_project}");
+    assert!(
+        !in_the_project.contains("The driver recorded writes to"),
+        "{in_the_project}"
+    );
+    let skipped = what_the_planner_was_told_of_a_worker(
+        "told-redirect-skipped",
+        vec![tool_request(
+            "run",
+            r#"{"command":"mkdir target && printf x > target/out.txt"}"#,
+        )],
+        false,
+    );
+    assert!(
+        skipped.contains("It made no writes, so no program could run after one."),
+        "{skipped}"
+    );
+    assert!(!skipped.contains("out.txt"), "{skipped}");
+    assert!(
+        !skipped.contains("The driver recorded writes to"),
+        "{skipped}"
+    );
+}
+
+/// GROUND-2, CHECKOUT-18. A worker that wrote a file and ran a `run` line redirecting into another
+/// is told only the name it typed to the file tool.
+///
+/// Rejects the redirect's destination named beside the file written.
+#[test]
+fn a_worker_that_wrote_a_file_and_redirected_another_is_told_only_the_file_it_wrote() {
+    let told = what_the_planner_was_told_of_a_worker(
+        "told-write-and-redirect",
+        vec![
+            writing_a_file("a.txt"),
+            tool_request("run", r#"{"command":"printf x > out.txt"}"#),
+        ],
+        false,
+    );
+    assert!(told.contains("`a.txt`"), "{told}");
+    assert!(!told.contains("out.txt"), "{told}");
+}
+
+/// GROUND-2, CHECKOUT-18. A worker that made no writes is told so and is not told that no program
+/// ran after its last write.
+///
+/// Rejects the order read from the flag alone (it is false with no writes, so the sentence would
+/// say that no program ran after a write that was never made), a yes for a run with no write, and
+/// a sentence naming files where there were none.
+#[test]
+fn a_worker_that_made_no_writes_is_told_so_and_not_that_no_program_ran_after_one() {
+    let told = what_the_planner_was_told_of_a_worker(
+        "told-no-writes",
+        vec![tool_request("run", r#"{"command":"printf one"}"#)],
+        false,
+    );
+    assert!(
+        told.contains(
+            " It ran 1 command and made 0 writes in the project. It made no writes, so no program could run after one."
+        ),
+        "{told}"
+    );
+    assert!(!told.contains("program ran after"), "{told}");
+    assert!(!told.contains("The driver recorded"), "{told}");
+}
+
+/// GROUND-2, CHECKOUT-18. The sentences about order and paths are the same for a worker in a
+/// checkout of its own and one in the parent's workspace: the same script told to each gives the
+/// same words, apart from the place its writes are said to be, and the file is named by the same
+/// plain name relative to where it was written.
+///
+/// Rejects the record taken only from the checkout's own record (a worker in the parent's
+/// workspace would have none), names given as absolute paths in the checkout, and the sentence left
+/// out in one of the two places.
+#[test]
+fn a_worker_in_a_checkout_and_one_in_the_parents_workspace_are_told_the_same_sentences() {
+    let script = || {
+        vec![
+            writing_a_file("a.txt"),
+            writing_a_file("sub/b.txt"),
+            tool_request("run", r#"{"command":"printf one"}"#),
+        ]
+    };
+    let in_the_project =
+        what_the_planner_was_told_of_a_worker("told-in-workspace", script(), false);
+    let in_a_checkout = what_the_planner_was_told_of_a_worker("told-in-checkout", script(), true);
+    assert!(
+        in_a_checkout.contains("made 2 writes in its own checkout."),
+        "{in_a_checkout}"
+    );
+    assert!(
+        in_the_project.contains(
+            "A program ran after its last write. The driver recorded writes to `a.txt` and `sub/b.txt` (it names at most 10)."
+        ),
+        "{in_the_project}"
+    );
+    assert_eq!(
+        in_a_checkout.replace("in its own checkout", "in the project"),
+        in_the_project
+    );
+}
+
+/// GROUND-2, CHECKOUT-18. A worker that wrote more than ten files is told to the planner with ten
+/// of them named and how many more there were, and the eleventh is not named.
+///
+/// Rejects a list that names every path, one that cuts at nine or eleven, and one that drops the
+/// count of the rest.
+#[test]
+fn a_worker_that_wrote_twelve_files_is_told_ten_names_and_two_more() {
+    let calls = (0..12)
+        .map(|number| writing_a_file(&format!("f{number:02}.txt")))
+        .collect();
+    let told = what_the_planner_was_told_of_a_worker("told-twelve-writes", calls, false);
+    assert!(told.contains("made 12 writes in the project."), "{told}");
+    assert!(
+        told.contains("The driver recorded writes to `f00.txt`, "),
+        "{told}"
+    );
+    assert!(
+        told.contains("`f09.txt` and 2 more (it names at most 10)."),
+        "{told}"
+    );
+    assert!(
+        !told.contains("f10.txt") && !told.contains("f11.txt"),
+        "{told}"
+    );
+    assert_eq!(told.matches("`f").count(), 10, "{told}");
 }
 
 /// The question waits for a delegate still working in the turn's workspace, so a turn whose checker
@@ -66163,6 +66628,198 @@ fn a_shaped_delegate_of_a_private_planner_answers_private() {
     );
 }
 
+/// AGENT-10. A `spawn_agent` call's `temperature` reaches the one request of a delegate whose
+/// definition declares an `answer:` shape, which does not go through the planner loop's request
+/// builder, and a delegate whose call named none sends no temperature. Rejects: an answer request
+/// built without the figure.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_calls_temperature_reaches_a_shaped_delegates_one_request() {
+    let scratch = Scratch::new("shaped-delegate-temperature");
+    let home = Scratch::new("shaped-delegate-temperature-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("verdict.md"),
+        "---\nname: verdict\ndescription: Says pass or fail.\nkind: reader\nanswer: \
+         {\"verdict\": {\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}\n---\n\n\
+         SAY-PASS-OR-FAIL\n",
+    )
+    .expect("write the definition");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-FOR-VERDICTS-AT-TEMPERATURE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"verdict","task":"VERDICT-AT-TEMPERATURE","temperature":0.7}"#,
+                ),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"verdict","task":"VERDICT-WITHOUT-TEMPERATURE"}"#,
+                ),
+                reply_with("nothing to add while it works"),
+                reply_with("nothing to add while it works"),
+                reply_with("relayed"),
+            ],
+        ),
+        (
+            "VERDICT-AT-TEMPERATURE",
+            vec![reply_with(r#"{"verdict": "pass"}"#)],
+        ),
+        (
+            "VERDICT-WITHOUT-TEMPERATURE",
+            vec![reply_with(r#"{"verdict": "pass"}"#)],
+        ),
+    ]);
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-FOR-VERDICTS-AT-TEMPERATURE").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let requests: Vec<String> = received.try_iter().collect();
+    let of_delegate = |task: &str| -> Vec<&String> {
+        requests
+            .iter()
+            .filter(|body| body.contains(task) && !body.contains("ASK-FOR-VERDICTS-AT-TEMPERATURE"))
+            .collect()
+    };
+    let warm = of_delegate("VERDICT-AT-TEMPERATURE");
+    assert_eq!(
+        warm.len(),
+        1,
+        "the shaped delegate did not send one request"
+    );
+    assert!(
+        warm[0].contains(r#""temperature":0.7"#),
+        "the shaped delegate did not ask for the temperature its call named: {}",
+        warm[0]
+    );
+    let plain = of_delegate("VERDICT-WITHOUT-TEMPERATURE");
+    assert_eq!(
+        plain.len(),
+        1,
+        "the other delegate did not send one request"
+    );
+    assert!(
+        !asks_for_a_temperature(plain[0]),
+        "a shaped delegate whose call named no temperature sent one: {}",
+        plain[0]
+    );
+}
+
+/// AGENT-10. The summary request a delegate's compaction makes carries the temperature its call
+/// named, and a summary of the turn's own conversation carries none. Rejects: a compaction request
+/// built without the delegate's figure.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_calls_temperature_reaches_that_delegates_compaction_request() {
+    let scratch = Scratch::new("compact-delegate-temperature");
+    for n in 1..=15 {
+        std::fs::write(scratch.path.join(format!("f{n}.txt")), format!("value {n}"))
+            .expect("write the file");
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut parent = vec![
+        tool_request(
+            "spawn_agent",
+            r#"{"kind":"reader","task":"DO-THE-WORK","temperature":0.7}"#,
+        ),
+        reply_with("waiting"),
+        reply_with("done"),
+    ]
+    .into_iter();
+    let mut delegate = (1..=15)
+        .map(|n| {
+            tool_request_with_usage(
+                "read_file",
+                &format!(r#"{{"path":"f{n}.txt"}}"#),
+                50_000,
+                10,
+            )
+        })
+        .chain(std::iter::once(reply_with_usage(
+            "read them all",
+            50_000,
+            10,
+        )));
+    let (endpoint, received) = serve_rounds(Vec::new(), false, move |body| {
+        if body.contains(A_SUMMARY_ASKING) {
+            return Some(Some(reply_with("they have been reading f1.txt onwards")));
+        }
+        match body.contains("DELEGATE-THE-WORK") {
+            true => parent.next().map(Some),
+            false => delegate.next().map(Some),
+        }
+    });
+
+    let mut conversation = a_long_conversation();
+    turn::resume(
+        &config_with_budget(&endpoint, 1_000),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("DELEGATE-THE-WORK"),
+        &mut conversation,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("turn runs");
+
+    // The turn's own summary is the one that holds the history it resumed from, and the delegate's
+    // is the one that holds the task the delegate was given.
+    let summaries: Vec<String> = received
+        .try_iter()
+        .filter(|body| body.contains(A_SUMMARY_ASKING))
+        .collect();
+    let (delegates, turns_own): (Vec<&String>, Vec<&String>) = summaries
+        .iter()
+        .partition(|body| body.contains("DO-THE-WORK"));
+    assert!(
+        !delegates.is_empty(),
+        "the delegate never compacted, so this says nothing about its summary request"
+    );
+    assert!(
+        turns_own
+            .iter()
+            .any(|body| body.contains("port the parser to the new lexer")),
+        "the turn never compacted, so this says nothing about its own summary request"
+    );
+    for body in delegates {
+        assert!(
+            body.contains(r#""temperature":0.7"#),
+            "the delegate's summary request lost the temperature its call named: {body}"
+        );
+    }
+    for body in turns_own {
+        assert!(
+            !asks_for_a_temperature(body),
+            "the turn's own summary request sent a temperature: {body}"
+        );
+    }
+}
+
+/// Whether a request body asks for a sampling temperature. The `spawn_agent` schema in the tool
+/// list names the field too, with an object after it, so a figure after the key is what counts.
+fn asks_for_a_temperature(body: &str) -> bool {
+    ["0", "1", "2"]
+        .iter()
+        .any(|digit| body.contains(&format!(r#""temperature":{digit}"#)))
+}
+
 /// DELEGATE-65, DELEGATE-66. An answer that fits reaches the caller as the driver's text from the
 /// shape gate. Rejects handing the caller the delegate's own reply in place of the reader's text.
 #[test]
@@ -67028,6 +67685,105 @@ fn a_calls_effort_reaches_the_delegates_request_over_its_definitions() {
     assert!(
         delegate.contains(r#""reasoning_effort":"high""#),
         "the delegate did not ask for the level its call named: {delegate}"
+    );
+}
+
+/// AGENT-10. A `spawn_agent` call's `temperature` reaches the request body of the delegate it
+/// starts, and neither the turn that made the call nor a delegate whose call named none sends one.
+/// Rejects: a temperature dropped between the call and the request, one sent on every request, and
+/// one that a delegate started without it inherits.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_calls_temperature_reaches_that_delegates_request_alone() {
+    let scratch = Scratch::new("delegate-call-temperature");
+    let home = Scratch::new("delegate-call-temperature-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("plain-reader.md"),
+        "---\nname: plain-reader\ndescription: Reads.\nkind: reader\n---\n\nREAD-PLAIN\n",
+    )
+    .expect("write the definition");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "DELEGATE-AT-CALL-TEMPERATURE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"plain-reader","task":"CHECK-AT-TEMPERATURE","temperature":0.7}"#,
+                ),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"plain-reader","task":"CHECK-WITHOUT-TEMPERATURE"}"#,
+                ),
+                // The planner is asked again at each wake, and the two delegates end in one wake
+                // or in two, so a reply for every possible ask keeps the count out of the test.
+                reply_with("nothing to add while it works"),
+                reply_with("nothing to add while it works"),
+                reply_with("delegates finished"),
+            ],
+        ),
+        ("CHECK-AT-TEMPERATURE", vec![reply_with("warm clear")]),
+        ("CHECK-WITHOUT-TEMPERATURE", vec![reply_with("plain clear")]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("DELEGATE-AT-CALL-TEMPERATURE").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let asks_for_one = asks_for_a_temperature;
+    let requests: Vec<String> = received.try_iter().collect();
+    assert!(
+        requests
+            .iter()
+            .any(|body| body.contains("DELEGATE-AT-CALL-TEMPERATURE")),
+        "the parent's request was not sent"
+    );
+    for body in requests
+        .iter()
+        .filter(|body| body.contains("DELEGATE-AT-CALL-TEMPERATURE"))
+    {
+        assert!(
+            !asks_for_one(body),
+            "the turn that made the call sent a temperature: {body}"
+        );
+    }
+
+    let warm = requests
+        .iter()
+        .find(|body| {
+            body.contains("CHECK-AT-TEMPERATURE") && !body.contains("DELEGATE-AT-CALL-TEMPERATURE")
+        })
+        .expect("the delegate's request was sent");
+    assert!(
+        warm.contains(r#""temperature":0.7"#),
+        "the delegate did not ask for the temperature its call named: {warm}"
+    );
+
+    let plain = requests
+        .iter()
+        .find(|body| {
+            body.contains("CHECK-WITHOUT-TEMPERATURE")
+                && !body.contains("DELEGATE-AT-CALL-TEMPERATURE")
+        })
+        .expect("the other delegate's request was sent");
+    assert!(
+        !asks_for_one(plain),
+        "a delegate whose call named no temperature sent one: {plain}"
     );
 }
 
@@ -68696,6 +69452,57 @@ fn a_name_this_session_did_not_resolve_sends_nothing_and_lists_what_it_did() {
     assert!(
         reporter.notices.iter().any(|notice| notice == said),
         "the person was not told what they could have typed: {:?}",
+        reporter.notices
+    );
+}
+
+/// ADDRESS-14. A turn naming a definition kept for a planner (`mode: subagent`) spends nothing,
+/// and the notice the person sees lists the names a person may address, not the planner-only one.
+///
+/// Rejects: a notice built from every definition's name.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_notice_for_a_planner_only_name_lists_no_planner_only_name() {
+    let scratch = Scratch::new("address-planner-only");
+    let home = Scratch::new("address-planner-only-home");
+    define(&home, "rule-reviewer", "kind: reader\n", "REVIEW");
+    define(
+        &home,
+        "planner-helper",
+        "kind: reader\nmode: subagent\n",
+        "HELP",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) =
+        serve_by_marker(vec![("ADDRESSED-TASK", vec![reply_with("helped")])]);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let ran = turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &addressed("ADDRESSED-TASK", &home, "planner-helper"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+
+    assert!(
+        matches!(ran, Err(bravebot_agent::turn::TurnError::Precommit(_))),
+        "a definition kept for a planner ran as a person's turn"
+    );
+    assert_eq!(
+        received.try_iter().count(),
+        0,
+        "a definition kept for a planner spent a request"
+    );
+    let said = "there is no definition called planner-helper; this session resolved reader, \
+                checker, worker, rule-reviewer";
+    assert!(
+        reporter.notices.iter().any(|notice| notice == said),
+        "the person was not told only what they could have typed: {:?}",
         reporter.notices
     );
 }
@@ -74336,9 +75143,10 @@ fn a_delegate_can_spawn_its_own_delegate_and_the_trail_names_it() {
 /// cannot exceed its budget by handing work down.
 ///
 /// The parent has a budget of 5000 and has reported 4000 when it starts the child, so the child
-/// carries 1000. The child spends 1500, which takes the parent past 5000 and removes the parent's
-/// tools from its next request. A child given the parent's whole figure would carry 5000, and a
-/// parent that did not count the child's spend would still be offered its tools.
+/// carries three quarters of the 1000 left, which is 750. The child spends 1500, which takes the
+/// parent past 5000 and removes the parent's tools from its next request. A child given the
+/// parent's whole figure would carry 5000 or 1000, and a parent that did not count the child's
+/// spend would still be offered its tools.
 #[test]
 fn a_child_carries_what_its_parent_has_left_and_its_spend_counts_against_the_parent() {
     let scratch = Scratch::new("delegate-budget-nested");
@@ -74419,8 +75227,8 @@ fn a_child_carries_what_its_parent_has_left_and_its_spend_counts_against_the_par
     assert!(
         approved
             .iter()
-            .any(|d| d.starts_with("d1.1 ") && d.contains("rounds and 1000 tokens")),
-        "the child was not held to what its parent had left: {approved:?}"
+            .any(|d| d.starts_with("d1.1 ") && d.contains("rounds and 750 tokens")),
+        "the child was not held to three quarters of what its parent had left: {approved:?}"
     );
 
     let parent_offered_tools: Vec<bool> = every_request(&received)
@@ -74440,10 +75248,12 @@ fn a_child_carries_what_its_parent_has_left_and_its_spend_counts_against_the_par
     );
 }
 
-/// DELEGATE-29: the delegates one fan-out starts divide what their parent has left between them.
-/// Each given the whole of it, three of them could spend three times what the parent had.
+/// DELEGATE-29: the delegates one fan-out starts divide three quarters of what their parent has
+/// left between them. Each given the whole of it, three of them could spend three times what the
+/// parent had.
 ///
-/// The parent carries 5000 and has reported 4000 when it starts two, so each carries 500.
+/// The parent carries 5000 and has reported 4000 when it starts two, so 750 of the 1000 left is
+/// shared and each carries 375.
 #[test]
 fn a_fan_out_divides_what_its_parent_has_left_between_its_delegates() {
     let scratch = Scratch::new("delegate-budget-fan-out");
@@ -74506,8 +75316,8 @@ fn a_fan_out_divides_what_its_parent_has_left_between_its_delegates() {
         assert!(
             approved
                 .iter()
-                .any(|d| d.starts_with(id) && d.contains("rounds and 500 tokens")),
-            "{id}was not given half of what its parent had left: {approved:?}"
+                .any(|d| d.starts_with(id) && d.contains("rounds and 375 tokens")),
+            "{id}was not given half of three quarters of what its parent had left: {approved:?}"
         );
     }
 }
@@ -74518,7 +75328,8 @@ fn a_fan_out_divides_what_its_parent_has_left_between_its_delegates() {
 /// two delegates carry twice what the parent had (#5411).
 ///
 /// The parent carries 5000 and has reported 4000 when it asks for two delegates in two calls of one
-/// reply, each naming 600. The first carries 600 and the second what is left, 400.
+/// reply, each naming 600. Three quarters of the 1000 left is 750, so the first carries 600 and
+/// the second what is left of that, 150.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn delegates_started_by_separate_calls_of_one_round_do_not_carry_more_than_their_parent_had() {
@@ -74584,7 +75395,7 @@ fn delegates_started_by_separate_calls_of_one_round_do_not_carry_more_than_their
             _ => None,
         })
         .collect();
-    for (id, tokens) in [("d1.1 ", "600 tokens"), ("d1.2 ", "400 tokens")] {
+    for (id, tokens) in [("d1.1 ", "600 tokens"), ("d1.2 ", "150 tokens")] {
         assert!(
             approved
                 .iter()
@@ -74594,10 +75405,12 @@ fn delegates_started_by_separate_calls_of_one_round_do_not_carry_more_than_their
     }
 }
 
-/// DELEGATE-29: a fan-out of more delegates than its parent has tokens left starts none, since
-/// each of them given a token would carry more between them than the parent had.
+/// DELEGATE-29: a fan-out of more delegates than the tokens its parent may share starts none, since
+/// each of them given a token would carry more between them than the parent may hand out.
 ///
-/// The parent carries 5000 and has reported 4999 when it asks for two, so a share is nothing.
+/// The parent carries 5000 and has reported 4998 when it asks for two. Two tokens are left and
+/// the share of them is one, so each delegate's share is nothing. With no reserve each would carry
+/// one.
 #[test]
 fn a_fan_out_with_fewer_tokens_left_than_delegates_starts_none() {
     let scratch = Scratch::new("delegate-budget-fan-out-short");
@@ -74622,7 +75435,7 @@ fn a_fan_out_with_fewer_tokens_left_than_delegates_starts_none() {
                     "spawn_agent",
                     r#"{"kind":"reader","task":"READ-DEEPER","each":["ONE","TWO"]}"#,
                     3000,
-                    1999,
+                    1998,
                 ),
                 reply_with("gave up"),
             ],
@@ -74672,6 +75485,116 @@ fn a_fan_out_with_fewer_tokens_left_than_delegates_starts_none() {
         parent_requests.last().is_some_and(|body| body
             .contains("this run has spent its token budget, so it may not start a delegate")),
         "the parent was not told the budget refused its fan-out: {parent_requests:?}"
+    );
+}
+
+/// DELEGATE-29: a delegate that fans out to read in parallel keeps a quarter of what it has left, so
+/// after it has collected the reports it still has its tools and can make its edits and write its
+/// own report.
+///
+/// The parent carries 10000 and has reported 1000 when it asks for three delegates, so 6750 of the
+/// 9000 left is shared and each carries 2250. Each reports 2250. The parent is then at 7750 of
+/// 10000, short of the four fifths that bring a warning, and its request carrying the three reports
+/// offers its tools. With the whole of what is left shared, each would carry 3000 and spend it, the
+/// parent would be at 10000 and its request would carry no tools.
+///
+/// Rejects: a share taken from all of what the parent has left, which starts each child on 3000.
+/// The figure each child is started on is what pins the reserve. The tools check covers a parent
+/// that is offered no tools after its children are collected.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_that_fans_out_keeps_its_tools_after_its_children_spend_what_they_carry() {
+    let scratch = Scratch::new("delegate-budget-reserve");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received, held) = serve_by_marker_in(
+        vec![
+            (
+                "DELEGATE-THE-WORK",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"DO-THE-WORK","budget":10000}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "DO-THE-WORK",
+                vec![
+                    tool_request_with_usage(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"READ-DEEPER","each":["ONE","TWO","THREE"]}"#,
+                        700,
+                        300,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("relayed"),
+                ],
+            ),
+            (
+                "READ-DEEPER",
+                vec![
+                    reply_with_usage("FIRST-REPORT", 1500, 750),
+                    reply_with_usage("SECOND-REPORT", 1500, 750),
+                    reply_with_usage("THIRD-REPORT", 1500, 750),
+                ],
+            ),
+        ],
+        Order::StagedAll(&[
+            ("DO-THE-WORK", "DELEGATE-THE-WORK", 2),
+            ("READ-DEEPER", "DO-THE-WORK", 2),
+        ]),
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("DELEGATE-THE-WORK"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+    assert!(
+        held.load(Ordering::SeqCst),
+        "a delegate had ended before the run that started it answered \"waiting\""
+    );
+
+    let parent: Vec<String> = every_request(&received)
+        .into_iter()
+        .filter(|body| body.contains("DO-THE-WORK") && !body.contains("DELEGATE-THE-WORK"))
+        .collect();
+    let last = parent.last().expect("the parent's last request");
+    let approved: Vec<String> = sink
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            Event::GatePassed { gate, detail } if *gate == "delegate" => Some(detail.clone()),
+            _ => None,
+        })
+        .collect();
+    for id in ["d1.1 ", "d1.2 ", "d1.3 "] {
+        assert!(
+            approved
+                .iter()
+                .any(|d| d.starts_with(id) && d.contains("rounds and 2250 tokens")),
+            "{id}was not given a third of three quarters of what its parent had left: {approved:?}"
+        );
+    }
+    for report in ["FIRST-REPORT", "SECOND-REPORT", "THIRD-REPORT"] {
+        assert!(
+            last.contains(report),
+            "the parent's last request does not carry {report}: {last}"
+        );
+    }
+    assert!(
+        carried_tools(last),
+        "the parent had no tools after its children were collected, so it could not edit or write its own report"
     );
 }
 
@@ -81383,6 +82306,136 @@ fn one_call_can_fan_a_task_out_over_several_delegates() {
     }
 }
 
+/// DELEGATE-69: a call's `total_budget` is divided equally among its delegates, and the result the
+/// planner reads names the cap, the share and the entries of `each` the share lowered. Given to each
+/// whole, three delegates under 3000 could spend 9000.
+///
+/// The call carries 3000 for three delegates, so each carries 1000.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so() {
+    let scratch = Scratch::new("delegate-total-budget");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "CAP-THESE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"SHARED","total_budget":3000,"each":["CAP-ALPHA","CAP-BETA","CAP-GAMMA"]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        ("CAP-ALPHA", vec![reply_with("alpha")]),
+        ("CAP-BETA", vec![reply_with("beta")]),
+        ("CAP-GAMMA", vec![reply_with("gamma")]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("CAP-THESE"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+
+    let approved: Vec<String> = sink
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            Event::GatePassed { gate, detail } if *gate == "delegate" => Some(detail.clone()),
+            _ => None,
+        })
+        .collect();
+    for id in ["d1 ", "d2 ", "d3 "] {
+        assert!(
+            approved
+                .iter()
+                .any(|d| d.starts_with(id) && d.contains("rounds and 1000 tokens")),
+            "{id}was not given a third of the call's total: {approved:?}"
+        );
+    }
+    let bodies = every_request(&received);
+    assert!(
+        bodies.iter().any(|body| body.contains(
+            "total_budget of 3000 tokens was divided equally among its 3 delegates, a share of \
+             1000 tokens each"
+        ) && body
+            .contains("lowered the bounds of entries 1, 2, 3 of 'each'")),
+        "the planner was not told the cap, the share and the entries it lowered"
+    );
+}
+
+/// DELEGATE-69: a call that names no `total_budget`, from a run with no budget of its own, is told
+/// the most its delegates may spend between them, and told when it is not bounded. A call left
+/// silent leaves the planner believing a fan-out of eight at 2m is cheap.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them() {
+    let scratch = Scratch::new("delegate-budget-sum");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "SUM-THESE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"SHARED","budget":5000,"each":["SUM-ALPHA","SUM-BETA"]}"#,
+                ),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"SHARED","each":["SUM-GAMMA"]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        ("SUM-ALPHA", vec![reply_with("alpha")]),
+        ("SUM-BETA", vec![reply_with("beta")]),
+        ("SUM-GAMMA", vec![reply_with("gamma")]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("SUM-THESE"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+
+    let bodies = every_request(&received);
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body.contains("may spend at most 10000 tokens")),
+        "the planner was not told the sum of the budgets it asked for"
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body.contains("what they may spend between them is not bounded")),
+        "the planner was not told that a delegate with no budget leaves the sum unbounded"
+    );
+}
+
 /// The first request of each delegate of `call`, with the marker of the entry it was given.
 ///
 /// A delegate's first request is the one whose conversation holds the task and nothing after it:
@@ -86645,6 +87698,140 @@ fn a_fetched_body_that_is_not_text_is_carried_anyway() {
     assert!(written.starts_with("before"), "got {written:?}");
     assert!(written.ends_with("after"), "got {written:?}");
     assert!(written.contains('\u{fffd}'), "got {written:?}");
+}
+
+/// FETCH-5, TOOL-6, TOOL-8. The result of every fetch says the body was decoded as text and is not
+/// byte-exact, whatever the body is, so the planner knows before it writes the reference that a
+/// picture or archive it holds is not the file the server sent. The sentence is the same for a text
+/// page and for bytes that are not text, so nothing the server wrote decides it. The default turn
+/// holds `download_url` back, so the sentence goes through `load_tool` and names no tool the turn
+/// was not offered. The regressions it rejects are a result that says nothing about the decoding
+/// and a sentence only said where the body failed to decode.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the stub server answers on a best-effort basis and a failed write ends the test by its assertions"
+)]
+#[test]
+fn a_fetch_result_says_the_body_is_decoded_as_text_for_a_page_and_for_binary_alike() {
+    for (name, content_type, body) in [
+        ("text", "text/plain", b"plain words".to_vec()),
+        (
+            "binary",
+            "image/jpeg",
+            b"\xff\xd8\xff\xe0 not text".to_vec(),
+        ),
+    ] {
+        let scratch = Scratch::new(&format!("fetch-decoded-{name}"));
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                let mut line = String::new();
+                let _ = reader.read_line(&mut line);
+                loop {
+                    let mut header = String::new();
+                    if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                        break;
+                    }
+                }
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.write_all(&body);
+                let _ = stream.flush();
+            }
+        });
+        let site = format!("http://127.0.0.1:{port}");
+
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/photo"}}"#)),
+            reply_with("done"),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+
+        turns::run_with_trust(
+            &config,
+            &egress,
+            &workspace,
+            &Task::new("fetch the photo"),
+            &mut ApprovesFetchesAndWrites::default(),
+            &mut RecordingSink::new(),
+            trusting_the_workspace(),
+        )
+        .expect("turn runs");
+
+        let _first = received.recv().expect("first request");
+        let second = received.recv().expect("second request");
+        assert!(
+            second.contains(
+                "fetch_url decodes a body as text, so a picture, archive or other binary is \
+                 altered and is not byte-exact."
+            ),
+            "{name}: the result does not say the body was decoded as text: {second}"
+        );
+        assert!(
+            second.contains("load_tool lists for downloading a URL to a file"),
+            "{name}: a held-back download_url is not reached through load_tool: {second}"
+        );
+        assert!(
+            !second.contains("and is not byte-exact. Save one with download_url"),
+            "{name}: the result names download_url, which the turn was not offered: {second}"
+        );
+    }
+}
+
+/// FETCH-5. A fetched page the planner is shown says the body was decoded as text, as one held
+/// behind a reference does: with quarantine off, and where a fetch that asked to read was released
+/// in its own result. A page that is shown is the decoded text alone, so it is where a planner is
+/// most likely to take the text for the server's bytes. Only the tool results are read, because
+/// the description of `fetch_url` in the request carries the same sentence. The regression it
+/// rejects is a note composed only for a result held behind a reference.
+#[test]
+fn a_fetched_page_the_planner_is_shown_says_the_body_was_decoded_as_text() {
+    let said = "fetch_url decodes a body as text, so a picture, archive or other binary is \
+                altered and is not byte-exact.";
+    let shown_with_quarantine_off = fetch_script_turn(
+        Task::new("read the page").with_quarantine_off(true),
+        bravebot_agent::PermissionMode::Ask,
+        false,
+        None,
+        a_text_page("SENTINEL-SHOWN-PAGE"),
+        |site| {
+            vec![
+                tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/docs"}}"#)),
+                reply_with("done"),
+            ]
+        },
+    );
+    let released_in_the_result = fetch_asking_to_read(
+        bravebot_agent::PermissionMode::Bypass,
+        false,
+        Some(a_safe_check()),
+        a_text_page("SENTINEL-SHOWN-PAGE"),
+        r#","read":true"#,
+        None,
+    );
+    for (case, fetched) in [
+        ("quarantine off", &shown_with_quarantine_off),
+        ("released by read: true", &released_in_the_result),
+    ] {
+        let after = fetched.after_the_fetch();
+        let results = each_tool_result(after).join("\n");
+        assert!(
+            results.contains("SENTINEL-SHOWN-PAGE"),
+            "{case}: the page was not shown to the planner, so the case tests nothing: {results}"
+        );
+        assert!(
+            results.contains(said),
+            "{case}: the result of a shown page does not say the body was decoded as text: {results}"
+        );
+    }
 }
 
 /// Nothing leaves the machine on a refusal. The check is the request count at the far end rather
@@ -93560,6 +94747,190 @@ fn a_picture_or_a_pdf_in_a_trusted_directory_is_attached_without_asking() {
     }
 }
 
+/// COMPACT-20. Every request a turn made, and the conversation it ended with, for a planner that
+/// reads each of `names` in turn from a directory the trust map vouches for, one read a round.
+/// `files` are the names written to disk first, with their bytes.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_that_reads_files_in_turn(
+    test: &str,
+    files: &[(&str, Vec<u8>)],
+    names: &[&str],
+) -> (Vec<String>, bravebot_agent::Conversation) {
+    let scratch = Scratch::new(&format!("reads-in-turn-{test}"));
+    for (name, bytes) in files {
+        std::fs::write(scratch.path.join(name), bytes).unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut replies: Vec<String> = names
+        .iter()
+        .map(|name| tool_request("read_file", &format!(r#"{{"path":"{name}"}}"#)))
+        .collect();
+    replies.push(reply_with("done"));
+    let (endpoint, received) = serve_sequence(replies);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("look at the file"),
+        &mut conversation,
+        &mut bravebot_agent::confirm::Unattended,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("turn runs");
+
+    (received.try_iter().collect(), conversation)
+}
+
+/// COMPACT-20. A picture read again by the same name is sent once: the request after the sixth
+/// read of one file carries it whole once and the fixed sentence for the five earlier reads, and the
+/// record keeps all six (COMPACT-6). Nothing is refused first, so the leave-out does not wait for
+/// the service. The two spellings alternate because the same call is refused after twice in a row.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_picture_read_six_times_is_sent_once_and_recorded_six_times() {
+    let (bodies, conversation) = a_turn_that_reads_files_in_turn(
+        "six",
+        &[("shot.png", a_png())],
+        &[
+            "shot.png",
+            "./shot.png",
+            "shot.png",
+            "./shot.png",
+            "shot.png",
+            "./shot.png",
+        ],
+    );
+
+    assert_eq!(bodies.len(), 7, "{bodies:#?}");
+    let last = bodies.last().expect("the last request");
+    assert_eq!(
+        last.matches("data:image/png;base64,").count(),
+        1,
+        "the file was sent more than once: {last}"
+    );
+    assert_eq!(
+        last.matches(MEDIA_LEFT_OUT_STUB).count(),
+        5,
+        "the five earlier reads were not each replaced by the sentence: {last}"
+    );
+    // The request before the sixth read held five files and four sentences.
+    assert_eq!(bodies[5].matches("data:image/png;base64,").count(), 1);
+    assert_eq!(bodies[5].matches(MEDIA_LEFT_OUT_STUB).count(), 4);
+    let record = serde_json::to_string(&conversation.snapshot()).expect("a record");
+    assert_eq!(
+        record.matches("data:image/png;base64,").count(),
+        6,
+        "a read left the record: {record}"
+    );
+    assert!(!record.contains(MEDIA_LEFT_OUT_STUB), "{record}");
+}
+
+/// COMPACT-20. Two files with different names are both sent.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn pictures_read_by_two_names_are_both_sent() {
+    let (bodies, _) = a_turn_that_reads_files_in_turn(
+        "two-names",
+        &[("one.png", a_png()), ("two.png", a_png())],
+        &["one.png", "two.png"],
+    );
+
+    let last = bodies.last().expect("the last request");
+    assert_eq!(last.matches("data:image/png;base64,").count(), 2, "{last}");
+    assert_eq!(last.matches(MEDIA_LEFT_OUT_STUB).count(), 0, "{last}");
+}
+
+/// COMPACT-20. `./shot.png` and `shot.png` are one file, as they are for READ-8.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn two_spellings_of_one_name_are_one_picture() {
+    let (bodies, _) = a_turn_that_reads_files_in_turn(
+        "spellings",
+        &[("shot.png", a_png())],
+        &["shot.png", "./shot.png"],
+    );
+
+    let last = bodies.last().expect("the last request");
+    assert_eq!(last.matches("data:image/png;base64,").count(), 1, "{last}");
+    assert_eq!(last.matches(MEDIA_LEFT_OUT_STUB).count(), 1, "{last}");
+}
+
+/// COMPACT-20. A conversation goes on across `/cd`, and `out.png` read from another directory is
+/// another file. Both pictures are sent, since a later read supersedes only a read of the same
+/// file, and the planner has not read the first again.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn one_relative_name_read_from_two_directories_is_two_pictures() {
+    let first = Scratch::new("picture-directory-first");
+    let second = Scratch::new("picture-directory-second");
+    std::fs::write(first.path.join("out.png"), a_png()).unwrap();
+    std::fs::write(second.path.join("out.png"), a_png()).unwrap();
+    let mut conversation = bravebot_agent::Conversation::new();
+    let mut last = String::new();
+    for directory in [&first, &second] {
+        let workspace = Workspace::new(&directory.path).expect("workspace");
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request("read_file", r#"{"path":"out.png"}"#),
+            reply_with("done"),
+        ]);
+        let config = config_for(&endpoint);
+        let egress = bravebot_net::Egress::new();
+        let mut sink = RecordingSink::new();
+        turn::resume(
+            &config,
+            &egress,
+            &workspace,
+            &Task::new("look at the file"),
+            &mut conversation,
+            &mut bravebot_agent::confirm::Unattended,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut sink,
+            trusting_the_workspace(),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("turn runs");
+        last = received.try_iter().last().expect("a request");
+    }
+
+    assert_eq!(last.matches("data:image/png;base64,").count(), 2, "{last}");
+    assert_eq!(last.matches(MEDIA_LEFT_OUT_STUB).count(), 0, "{last}");
+}
+
+/// COMPACT-20. A PDF is left out as a picture is, and a picture and a PDF with different names
+/// are not taken for one file.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_pdf_read_again_is_left_out_and_a_picture_beside_it_is_not() {
+    let (bodies, _) = a_turn_that_reads_files_in_turn(
+        "pdf",
+        &[("notes.pdf", a_pdf()), ("shot.png", a_png())],
+        &["notes.pdf", "shot.png", "notes.pdf"],
+    );
+
+    let last = bodies.last().expect("the last request");
+    assert_eq!(
+        last.matches("data:application/pdf;base64,").count(),
+        1,
+        "{last}"
+    );
+    assert_eq!(last.matches("data:image/png;base64,").count(), 1, "{last}");
+    assert_eq!(last.matches(MEDIA_LEFT_OUT_STUB).count(), 1, "{last}");
+}
+
 /// READ-5. A PDF read from a directory nobody vouched for stays held and out of the planner's
 /// context: only a trusted label attaches one.
 #[test]
@@ -97735,6 +99106,171 @@ fn a_refusal_counts_the_cache_probe_as_a_second_request() {
         why.attempts,
         Some(requests as u32),
         "the cache probe was not counted: {why:?}"
+    );
+}
+
+/// Take a turn on `model` that the service refuses as written, twice over because the client sends
+/// the request once more without its cache breakpoints, and say what the failure was told as.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_refused_on(
+    model: &str,
+    conversation: &mut bravebot_agent::Conversation,
+    scratch: &Scratch,
+) -> bravebot_agent::Diagnosis {
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_script(vec![Served::Status(400), Served::Status(400)]);
+    // A refusal after turns that were answered sends a request to summarise the conversation,
+    // which the script holds no answer for. The default window sends the dropped connection it
+    // meets again for minutes (BACKEND-55), so this sends each request once.
+    let config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
+        max_retries: Some(0),
+        ..bravebot_config::provider::Patience::default()
+    });
+    let outcome = take_a_turn_reporting(
+        &config,
+        &workspace,
+        conversation,
+        Task::new("go").with_model(Some(model.to_string())),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    why_it_failed(&outcome.expect_err("the service refused the request"))
+}
+
+/// BACKEND-37: a refusal of the request as written that repeats on another model, in a later turn
+/// that got no answer, is marked, so the failure line can name the stored conversation.
+///
+/// The regression it rejects: marking every refusal, which sends a person with a bad model name to
+/// `/compact`; and marking none, which tells a person to change model when the stored conversation
+/// is what is refused.
+#[test]
+fn a_refusal_that_repeats_on_another_model_is_marked_and_the_first_is_not() {
+    let scratch = Scratch::new("refused-on-two-models");
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    let first = a_turn_refused_on("model-a", &mut conversation, &scratch);
+    let second = a_turn_refused_on("model-b", &mut conversation, &scratch);
+
+    assert_eq!(first.status, Some(400), "{first:?}");
+    assert!(
+        !first.repeats_an_earlier_turn,
+        "the first refusal was marked: {first:?}"
+    );
+    assert_eq!(second.status, Some(400), "{second:?}");
+    assert!(
+        second.repeats_an_earlier_turn,
+        "a refusal on a second model was not marked: {second:?}"
+    );
+}
+
+/// Take a turn on `model` that gets an answer, a call to read a file, and is then refused on the
+/// request that follows it, twice over as in [`a_turn_refused_on`], and say what the failure was
+/// told as.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_answered_and_then_refused_on(
+    model: &str,
+    conversation: &mut bravebot_agent::Conversation,
+    scratch: &Scratch,
+) -> bravebot_agent::Diagnosis {
+    std::fs::write(scratch.path.join("input.txt"), "contents").expect("the file is written");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_script(vec![
+        Served::Reply(tool_request("read_file", r#"{"path":"input.txt"}"#)),
+        Served::Status(400),
+        Served::Status(400),
+    ]);
+    let config = config_for(&endpoint).with_patience(three_requests_and_no_more());
+    let outcome = take_a_turn_reporting(
+        &config,
+        &workspace,
+        conversation,
+        Task::new("go").with_model(Some(model.to_string())),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    why_it_failed(&outcome.expect_err("the service refused the request after the call"))
+}
+
+/// BACKEND-37: a turn that got an answer before the service refused it shows the stored
+/// conversation was accepted, so it is not marked as repeating an earlier turn's refusal, and it
+/// clears the refusals met so far: a later turn refused on a model is a first refusal again.
+///
+/// The regression it rejects: marking a refusal that came after an answer, which sends a person to
+/// `/compact` for a conversation the service had just taken; and leaving the earlier refusals
+/// recorded when such a turn fails, which marks the next unrelated refusal.
+#[test]
+fn a_turn_refused_after_it_was_answered_is_not_marked_and_forgets_the_refusals_met() {
+    let scratch = Scratch::new("answered-then-refused");
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    a_turn_refused_on("model-a", &mut conversation, &scratch);
+    let second = a_turn_answered_and_then_refused_on("model-b", &mut conversation, &scratch);
+    let third = a_turn_answered_and_then_refused_on("model-c", &mut conversation, &scratch);
+    let fourth = a_turn_refused_on("model-d", &mut conversation, &scratch);
+
+    assert_eq!(second.status, Some(400), "{second:?}");
+    assert!(
+        !second.repeats_an_earlier_turn,
+        "a refusal after an answer was marked: {second:?}"
+    );
+    assert_eq!(third.status, Some(400), "{third:?}");
+    assert!(
+        !third.repeats_an_earlier_turn,
+        "a refusal after an answer on a third model was marked: {third:?}"
+    );
+    assert!(
+        !fourth.repeats_an_earlier_turn,
+        "a refusal after turns that were answered was marked: {fourth:?}"
+    );
+}
+
+/// BACKEND-37: the same model refusing twice is the model or the request, not evidence about the
+/// stored conversation, so the line stays the one that names `/model`.
+///
+/// The regression it rejects: comparing nothing, so any second refusal is marked.
+#[test]
+fn a_refusal_that_repeats_on_the_same_model_is_not_marked() {
+    let scratch = Scratch::new("refused-on-one-model");
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    a_turn_refused_on("model-a", &mut conversation, &scratch);
+    let second = a_turn_refused_on("model-a", &mut conversation, &scratch);
+
+    assert!(
+        !second.repeats_an_earlier_turn,
+        "a second refusal on the same model was marked: {second:?}"
+    );
+}
+
+/// BACKEND-37: a turn that was answered shows the stored conversation was accepted, so a refusal
+/// after it, on a third model, is a first refusal again.
+///
+/// The regression it rejects: never clearing the record, which marks a refusal that has nothing to
+/// do with the conversation after a long healthy session.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answered_turn_clears_the_refusals_met() {
+    let scratch = Scratch::new("refused-then-answered");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    a_turn_refused_on("model-a", &mut conversation, &scratch);
+
+    let (endpoint, _received) = serve_script(vec![Served::Reply(reply_with("fine"))]);
+    take_a_turn_reporting(
+        &config_for(&endpoint),
+        &workspace,
+        &mut conversation,
+        Task::new("go").with_model(Some("model-b".to_string())),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("the turn is answered");
+
+    let third = a_turn_refused_on("model-c", &mut conversation, &scratch);
+    assert!(
+        !third.repeats_an_earlier_turn,
+        "a refusal after an answered turn was marked: {third:?}"
     );
 }
 
@@ -126318,6 +127854,94 @@ fn a_delegate_whose_spawns_names_resolve_to_nothing_is_not_offered_spawn_agent()
     );
 }
 
+/// ADDRESS-14, DELEGATE-30. A delegate whose `spawns:` line names only a definition kept for a
+/// person (`mode: primary`) has no delegate a planner may start, so it is told it cannot delegate
+/// and is refused a call to `spawn_agent`, as one whose line names nothing is. Through the whole
+/// turn, because the brief and the refusal are built from the same answer as the tool list.
+///
+/// Rejects: a delegate that decides whether it may delegate from a set holding a definition a
+/// planner may not start, which would offer it `spawn_agent` with no kind to start.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_whose_spawns_names_only_person_definitions_is_not_offered_spawn_agent() {
+    let scratch = Scratch::new("delegate-spawns-primary");
+    let home = Scratch::new("delegate-spawns-primary-home");
+    define(
+        &home,
+        "for-a-person",
+        "kind: reader\nmode: primary\n",
+        "PERSON",
+    );
+    define(
+        &home,
+        "coordinator-person",
+        "kind: worker\nspawns: for-a-person\n",
+        "COORDINATE-PERSON",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "PLAN-THE-PERSON-COORDINATOR",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"coordinator-person","task":"PERSON-TASK"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("delegate finished"),
+            ],
+        ),
+        (
+            "PERSON-TASK",
+            vec![
+                tool_request("spawn_agent", r#"{"kind":"reader","task":"NEVER-STARTED"}"#),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("PLAN-THE-PERSON-COORDINATOR").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let requests: Vec<String> = received.try_iter().collect();
+    let delegate = requests
+        .iter()
+        .find(|body| body.contains("PERSON-TASK") && !body.contains("PLAN-THE-PERSON-COORDINATOR"))
+        .expect("the delegate never ran");
+    let brief = serde_json::from_str::<serde_json::Value>(delegate).expect("a request")["messages"]
+        [1]
+    .to_string();
+    assert!(
+        brief.contains("You cannot delegate"),
+        "a delegate with only a definition kept for a person to start was told it may delegate"
+    );
+    assert!(
+        requests.iter().any(|body| body.contains("PERSON-TASK")
+            && body.contains("delegate may not call spawn_agent; it can call the other tools")),
+        "a call to spawn_agent by a delegate with nothing a planner may start was not refused"
+    );
+    assert_eq!(
+        reporter.delegated.len(),
+        1,
+        "only the coordinator should have started"
+    );
+}
+
 /// DELEGATE-30. A definition a person addresses is offered `spawn_agent` with the kinds its
 /// `spawns:` line names and no others, and none at all where the line names no delegate that
 /// resolved, as a delegate in that state is. Through the whole turn, because the planner's list
@@ -126394,6 +128018,73 @@ fn an_addressed_definition_is_offered_spawn_agent_only_with_delegates_it_may_sta
     assert!(
         whole.contains(r#""enum":["reader","checker","worker""#),
         "a definition naming no spawns was not offered the whole set: {whole}"
+    );
+}
+
+/// ADDRESS-14, DELEGATE-30. A definition a person addresses whose `spawns:` line names only
+/// definitions kept for a person (`mode: primary`) has no delegate a planner may start, so it is
+/// offered no `spawn_agent`, as one naming nothing is. A line that also names a delegate a planner
+/// may start still offers that one and not the person's. Through the whole turn, because a count
+/// of the whole set instead of the set a planner may start would offer a tool whose `kind`
+/// enumeration is empty, which some providers reject.
+///
+/// Rejects: a turn that decides whether to offer `spawn_agent` from a set that holds a definition
+/// a planner may not start.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_addressed_definition_spawning_only_person_definitions_is_not_offered_spawn_agent() {
+    let scratch = Scratch::new("address-spawns-primary");
+    let home = Scratch::new("address-spawns-primary-home");
+    define(
+        &home,
+        "for-a-person",
+        "kind: reader\nmode: primary\n",
+        "PERSON",
+    );
+    define(
+        &home,
+        "lists-primary",
+        "kind: worker\nspawns: for-a-person\n",
+        "LISTS-PRIMARY",
+    );
+    define(
+        &home,
+        "lists-primary-and-reader",
+        "kind: worker\nspawns: for-a-person, reader\n",
+        "LISTS-BOTH",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        ("TASK-PRIMARY", vec![reply_with("done")]),
+        ("TASK-BOTH", vec![reply_with("done")]),
+    ]);
+    let offered = |task: &str, name: &str| {
+        addressed_once(
+            &endpoint,
+            &received,
+            &workspace,
+            &addressed(task, &home, name),
+        )
+    };
+
+    let only = offered("TASK-PRIMARY", "lists-primary");
+    assert!(
+        !only.contains(r#""name":"spawn_agent""#),
+        "spawn_agent was offered with only a definition kept for a person to start"
+    );
+    assert!(
+        !only.contains(r#""enum":[]"#),
+        "a tool was offered with an empty enumeration"
+    );
+    assert!(
+        only.contains(r#""name":"read_file""#),
+        "the rest of the turn's tools were not offered"
+    );
+
+    let both = offered("TASK-BOTH", "lists-primary-and-reader");
+    assert!(
+        both.contains(r#""enum":["reader"]"#),
+        "the kinds offered were not the one a planner may start: {both:.300}"
     );
 }
 
@@ -136323,5 +138014,45 @@ fn a_models_display_name_is_the_one_the_configuration_gives_it() {
         config.model_display_name("claude-3-haiku"),
         "claude-3-haiku",
         "a model the configuration does not name is stated by its request name"
+    );
+}
+
+/// The system message of a turn offered `spawn_agent` puts the planner's own context first,
+/// ahead of the instruction to spawn before doing the work.
+///
+/// Rejects: guidance that is built but not sent, and guidance sent after the sentence that tells
+/// the planner to spawn first.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_planner_is_sent_the_single_context_guidance_ahead_of_the_instruction_to_spawn() {
+    let scratch = Scratch::new("single-context-guidance");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve(&reply_with("the answer"));
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("do the work"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    let body = received.recv().expect("request body");
+    let own = body
+        .find("Do small work yourself")
+        .expect("the planner was not told to do small work itself");
+    let spawn = body
+        .find("Spawn before you do the work yourself")
+        .expect("the planner was not told when to spawn first");
+    assert!(
+        own < spawn,
+        "the single-context guidance follows the spawn instruction"
     );
 }

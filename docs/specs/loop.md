@@ -612,10 +612,15 @@ ended when its call returned). Each is a counter the driver kept for the turn
 the record is trusted and public. A record is put in the event trail as a `loop_evidence` gate
 event when it is kept.
 
-The terminal client and the desktop bridge do not call this module yet, so a running loop records
-no tick, puts no `loop_evidence` event in the trail and makes no report, and a person cannot yet ask
-for the report. Recording each tick where it ends and giving a person a way to ask for the report
-are not built.
+The terminal client records a tick where its turn is folded in, before the loop is armed again
+(`Session::record_the_tick`, called from `finish_turn`), so a running loop puts one `loop_evidence`
+event in the trail for each tick and the session keeps the records. A turn that is not a tick of a
+repeating loop records nothing: a prompt the person typed in the middle of a loop, a line `/after`
+sent once, and a turn the person stopped. A turn that failed records the tokens its completed
+requests reported.
+
+The desktop bridge does not call this module, so a loop there records no tick. Making the report,
+and giving a person a way to ask for it, are not built in either client.
 
 A program started in the background, or moved to it, has no exit status where the call that left it
 running ends. The driver may learn how the job ended later in the tick, from `job_output` or from the
@@ -651,7 +656,10 @@ from progress evidence is not built.
 `verified-by: bravebot_agent::turn::a_delegate_whose_last_program_was_left_running_marks_the_turns_last_command`
 `verified-by: bravebot_agent::outcome::the_last_program_left_running_is_the_mark_of_the_record_it_is_added_to`
 `verified-by: bravebot_agent::loop_saturation_benchmark::the_report_is_one_request_with_no_tools_and_quarantined_text`
-`verified-by: by-construction (nothing in the tick path calls crates/agent/src/saturation.rs yet, and that module imports nothing from repeat.rs, so no figure it holds can reach what ends or paces a loop; the day a tick records evidence, a test must drive that path and compare the tick ends with and without it)`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::each_tick_of_a_loop_leaves_its_own_record_of_what_it_did`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::ticks_that_change_nothing_are_recorded_and_the_loop_goes_on`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::only_a_tick_of_a_repeating_loop_is_recorded`
+`verified-by: by-construction (crates/agent/src/saturation.rs imports nothing from repeat.rs, and Loops::tick_ended takes only a turn's wakeup and the time, so no recorded figure is an input to what ends or paces a loop; the desktop bridge does not call the module)`
 
 ## Known costs
 

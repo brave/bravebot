@@ -79,17 +79,38 @@ Your tokens are bounded too. Every request counts the whole conversation so far 
 budget buys a few dozen requests and not a few dozen thousand tokens of reading. You are warned \
 once before it is spent, and after that you have no tools and can only answer.";
 
+/// What a delegate that carries a token budget and may start delegates is told in addition: what
+/// they spend counts against it. Sent only with both, since a delegate that cannot delegate has no
+/// children and a delegate without a budget has none to share (DELEGATE-29). Names no figure for
+/// the share kept back, which the driver fixes.
+const BUDGETED_CHILDREN: &str = "\n\n\
+The tokens of the delegates you start count against your own budget when you collect their \
+reports, and each is given only part of what you have left. Keep enough for your own edits and \
+your report.";
+
+/// The sentences on a delegate's token budget, which are none for a delegate without one.
+fn budget_notice(has_token_budget: bool, may_delegate: bool) -> String {
+    match (has_token_budget, may_delegate) {
+        (false, _) => String::new(),
+        (true, false) => BUDGETED.to_string(),
+        (true, true) => format!("{BUDGETED}{BUDGETED_CHILDREN}"),
+    }
+}
+
 /// What a delegate above the bottom of the tree is told about delegating in turn.
 ///
 /// The ceiling and the floor are said without their numbers. Both are the kernel's to keep, and a
 /// model told it has seven left spends them; one told they run out plans for the work it has.
 const MAY_DELEGATE: &str = "\n\n\
-You can hand parts of the task to delegates of your own with spawn_agent, and it is worth doing \
-where the parts are separate enough to go at once: several files to read, or several things to \
-check. Each sees only the task you write for it, and its report comes back to you rather than to \
-the agent that asked you, so your answer still has to say what they found. Every delegate in this \
-tree counts against one ceiling for the whole turn, and one far enough down cannot delegate \
-again, so start one for work that would take you several calls, not for a single read.";
+You can hand parts of the task to delegates of your own with spawn_agent, but start in your own \
+context: do small, self-contained work yourself, since every delegate adds requests, repeats \
+context and costs time before it reports. Delegate only where the parts are independent and \
+separate enough to go at once, such as several files to read or several things to check, or where \
+it keeps a large reading out of your context. Each sees only the task you write for it, and its \
+report comes back to you rather than to the agent that asked you, so your answer still has to say \
+what they found. Every delegate in this tree counts against one ceiling for the whole turn, and \
+one far enough down cannot delegate again, so start one for work that would take you several \
+calls, not for a single read.";
 
 /// What a delegate at the bottom of the tree is told instead.
 const MAY_NOT_DELEGATE: &str = "\n\n\
@@ -260,10 +281,15 @@ const NAMED: usize = 10;
 /// `paths` as the words of a sentence: the first few plain names, each with what follows it, then
 /// how many more there are. Where none is plain they are counted and not named.
 fn naming(paths: &[(&str, String)]) -> String {
+    naming_up_to(paths, NAMED)
+}
+
+/// [`naming`] with its own bound on how many names it gives.
+pub(crate) fn naming_up_to(paths: &[(&str, String)], named: usize) -> String {
     let mut items: Vec<String> = paths
         .iter()
         .filter(|(path, _)| plain_name(path))
-        .take(NAMED)
+        .take(named)
         .map(|(path, after)| format!("`{path}`{after}"))
         .collect();
     let unnamed = paths.len() - items.len();
@@ -470,7 +496,7 @@ pub fn prompt_for_beside(
     } else {
         MAY_NOT_DELEGATE
     };
-    let budgeted = if has_token_budget { BUDGETED } else { "" };
+    let budgeted = budget_notice(has_token_budget, may_delegate);
     format!(
         "{DELEGATED}{budgeted}{delegating}{NO_FETCH}{}{}{memory}{}",
         turn::planning(beside),
@@ -535,7 +561,7 @@ pub fn brief_for(
     } else {
         MAY_NOT_DELEGATE
     };
-    let budgeted = if has_token_budget { BUDGETED } else { "" };
+    let budgeted = budget_notice(has_token_budget, may_delegate);
     format!(
         "{DELEGATED}{delegating}{budgeted}{NO_FETCH}{NOT_THE_ADDRESSED_ROLE}{}{memory}{}{}",
         standing(standing_instruction),
@@ -1435,7 +1461,9 @@ fn answer_once(
     ];
     // No tools and no servers: `ChatRequest::new` leaves the tool list empty and nothing below
     // adds one, and no server session is passed here (DELEGATE-66).
-    let request = bravebot_aichat::protocol::ChatRequest::new(model, messages).with_effort(effort);
+    let request = bravebot_aichat::protocol::ChatRequest::new(model, messages)
+        .with_effort(effort)
+        .with_temperature(spec.temperature());
     // The delegate's own line and the context line of its one request go in the swarm run's record
     // as a planner loop's do, and a replay supplies the reply in place of the request
     // (DELEGATE-64). Both are decided from the run's record and the delegate's id, never from the
@@ -2146,7 +2174,8 @@ mod tests {
     /// without a budget gets the prompt it always had (DELEGATE-29). No figure is named, since the
     /// definition's and the call's may differ.
     ///
-    /// Rejects: the sentence sent to every delegate, never sent, or naming a number.
+    /// Rejects: the sentence sent to every delegate, never sent, naming a number, or saying that
+    /// children's tokens count to a delegate that cannot start any.
     #[test]
     fn only_a_delegate_with_a_token_budget_is_told_of_it_and_without_a_figure() {
         for (name, may_delegate) in Kind::NAMES
@@ -2180,13 +2209,27 @@ mod tests {
                 "a {name} with a budget was not told of it and of the warning: {with}"
             );
             assert_eq!(
-                with.replace(super::BUDGETED, ""),
+                with.replace(super::BUDGETED, "")
+                    .replace(super::BUDGETED_CHILDREN, ""),
                 without,
                 "the sentence changed more of the {name} prompt than itself"
             );
             assert!(
                 !super::BUDGETED.chars().any(|c| c.is_ascii_digit()),
                 "the budget sentence names a figure"
+            );
+            assert!(
+                !super::BUDGETED_CHILDREN.chars().any(|c| c.is_ascii_digit()),
+                "the sentence on children names a figure"
+            );
+            assert_eq!(
+                with.contains("count against your own budget"),
+                may_delegate,
+                "a {name} was told about its children's tokens wrongly (may delegate: {may_delegate})"
+            );
+            assert!(
+                !without.contains("count against your own budget"),
+                "a {name} with no budget was told its children's tokens count against it"
             );
         }
     }
@@ -2257,6 +2300,44 @@ mod tests {
                 !bottom.contains("spawn_agent"),
                 "a {name} at the bottom was told to use a tool it does not have"
             );
+        }
+    }
+
+    /// A delegate above the bottom is told to keep small self-contained work in its own context
+    /// and to delegate only for independent parts, in the system prompt and in the brief it reads
+    /// when it shares its parent's system prompt, for every kind. A delegate at the bottom has no
+    /// tool to delegate with and is told neither.
+    ///
+    /// Rejects: guidance written for the planner only, so a delegate one level down fans out
+    /// whatever the task; guidance in `prompt_for` only or `brief_for` only; and guidance told to
+    /// a delegate that cannot delegate.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegate_above_the_bottom_is_told_to_start_in_its_own_context() {
+        const SAID: &str = "start in your own context";
+        const ONLY_WHERE: &str = "Delegate only where the parts are independent";
+        for name in Kind::NAMES {
+            let kind = Kind::from_name(name).expect("enumerated");
+            let held = kind.capabilities();
+
+            let prompt = prompt_for(&held, "", "", true, Processors::Offered, false);
+            let brief = brief_for(&held, "", "", true, Processors::Offered, false, &[]);
+            for (said_in, text) in [("prompt_for", &prompt), ("brief_for", &brief)] {
+                assert!(text.contains(SAID), "{said_in} of a {name} lacks {SAID:?}");
+                assert!(
+                    text.contains(ONLY_WHERE),
+                    "{said_in} of a {name} lacks {ONLY_WHERE:?}"
+                );
+            }
+
+            let bottom_prompt = prompt_for(&held, "", "", false, Processors::Offered, false);
+            let bottom_brief = brief_for(&held, "", "", false, Processors::Offered, false, &[]);
+            for (said_in, text) in [("prompt_for", &bottom_prompt), ("brief_for", &bottom_brief)] {
+                assert!(
+                    !text.contains(SAID) && !text.contains(ONLY_WHERE),
+                    "{said_in} of a {name} at the bottom was told how to choose to delegate"
+                );
+            }
         }
     }
 

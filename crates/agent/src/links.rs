@@ -5,6 +5,8 @@
 //! kind and the text of the address, and whoever owns the record reads it as a link again before
 //! keeping it.
 
+use crate::cmdline::{Command, Expansions, Node, parse_with};
+
 /// Which of the session's two links a call is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkKind {
@@ -421,18 +423,238 @@ fn number_after(words: &[&str]) -> Option<u64> {
     None
 }
 
-/// The references a command line holds: those [`references_in_text`] finds, the item of
-/// `gh pr <subcommand> <n>` and `gh issue <subcommand> <n>`, and the item a closing keyword
-/// followed by `#n` or a full address names, as in a commit message.
+/// A program the command readers know by its file name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Gh,
+    PrFix,
+}
+
+/// The tool a word names, by the part after its last `/`.
+fn tool_named(word: &str) -> Option<Tool> {
+    match word.rsplit('/').next() {
+        Some("gh") => Some(Tool::Gh),
+        Some("pr-fix.py") => Some(Tool::PrFix),
+        _ => None,
+    }
+}
+
+/// Whether `word` is `NAME=value` with a name a shell takes for a variable.
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        let mut chars = name.chars();
+        chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// Whether `name` is a Python interpreter: `python`, `python3`, `python3.12`.
+fn is_python(name: &str) -> bool {
+    name.strip_prefix("python")
+        .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
+/// The index of the word a step runs, past the wrappers that start another program: `env` with its
+/// options and `NAME=value` words, `direnv exec <directory>`, `command`, `nohup`, and the wrappers
+/// the permission table reads with their options (`timeout`, `time`, `nice` and `stdbuf`).
+fn past_wrappers(words: &[&str]) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        let word = *words.get(at)?;
+        match word.rsplit('/').next().unwrap_or(word) {
+            "env" => {
+                at += 1;
+                while let Some(next) = words.get(at) {
+                    if matches!(*next, "-u" | "--unset" | "-C" | "--chdir") {
+                        at += 2;
+                    } else if next.starts_with('-') || is_assignment(next) {
+                        at += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "direnv" if words.get(at + 1) == Some(&"exec") => at += 3,
+            "command" | "nohup" => at += 1,
+            program => {
+                // `timeout`, `time`, `nice` and `stdbuf` are read by the table the permission
+                // rules use, so the options and operands each takes are listed in one place.
+                let mut argv: Vec<&str> = words[at..].to_vec();
+                argv[0] = program;
+                match bravebot_core::permissions::wrapped_commands(&argv).first() {
+                    Some(inner) => at = words.len() - inner.len(),
+                    None => return Some(at),
+                }
+            }
+        }
+    }
+}
+
+/// The tool a step of a parsed command runs, and the index of its word: the program of the step
+/// after its wrappers, or the script that is the first operand of a Python interpreter. A word in
+/// any other position, an argument or text inside a quoted argument, is not a program.
+fn program_at(words: &[&str]) -> Option<(usize, Tool)> {
+    let at = past_wrappers(words)?;
+    let word = *words.get(at)?;
+    if let Some(tool) = tool_named(word) {
+        return Some((at, tool));
+    }
+    if !is_python(word.rsplit('/').next().unwrap_or(word)) {
+        return None;
+    }
+    let mut next = at + 1;
+    while let Some(option) = words.get(next).filter(|word| word.starts_with('-')) {
+        if option.starts_with("-c") || option.starts_with("-m") {
+            return None;
+        }
+        next += if matches!(*option, "-W" | "-X") { 2 } else { 1 };
+    }
+    match tool_named(words.get(next)?)? {
+        Tool::PrFix => Some((next, Tool::PrFix)),
+        Tool::Gh => None,
+    }
+}
+
+/// One command of a parsed line as text: the `NAME=value` words in front of the program, then the
+/// program and its operands. A word that is a pattern or a brace expression is empty, since it
+/// stands for text that is worked out later and names no item. An assignment whose value is
+/// computed is `NAME=?`, which names no repository.
+struct Step {
+    assigned: Vec<String>,
+    words: Vec<String>,
+}
+
+impl Step {
+    fn of(command: &Command) -> Self {
+        Self {
+            assigned: command
+                .assignments
+                .iter()
+                .map(|assignment| match assignment.computed {
+                    Some(_) => format!("{}=?", assignment.name),
+                    None => format!("{}={}", assignment.name, assignment.value),
+                })
+                .collect(),
+            words: command
+                .words
+                .iter()
+                .map(|word| word.literal().unwrap_or_default())
+                .collect(),
+        }
+    }
+}
+
+/// The commands of a parsed line in the order written.
+fn steps(node: &Node, out: &mut Vec<Step>) {
+    match node {
+        Node::Command(command) => out.push(Step::of(command)),
+        Node::Pipeline(commands) => out.extend(commands.iter().map(Step::of)),
+        Node::Join { left, right, .. } => {
+            steps(left, out);
+            steps(right, out);
+        }
+        Node::Group(inner) => steps(inner, out),
+    }
+}
+
+/// The line as steps, where it parses. The grammar is the one `run` reads, with the values an
+/// assignment in front of a program may compute admitted, so a line that runs is a line that
+/// parses. A line `run` would refuse gives `None`.
+fn parsed(line: &str) -> Option<Vec<Step>> {
+    let node = parse_with(line, Expansions::Assignments).ok()?;
+    let mut out = Vec::new();
+    steps(&node, &mut out);
+    Some(out)
+}
+
+/// What a command line holds, read from the words of one segment of it.
 ///
-/// The command is cut into segments at `&&`, `||`, `;`, `|` and a new line, and a number takes its
-/// repository from the segment it is in: `--repo`, `--repo=`, `-R` or `GH_REPO=`, else
-/// `default_repository`, else the number names nothing. A prose `#12` with no `gh` word or closing
-/// keyword before it is not read. Quoting is not parsed beyond taking a quote off the ends of a
-/// word, so a quoted `;` cuts a segment short. A `pr-fix.py` or `gh` word is matched on the part
-/// after its last `/`, so the script named by a relative path, an absolute path or an absolute path
-/// quoted for a space (`'/a b/pr-fix.py'`, whose last word ends in the file name once its quote is
-/// taken off) is the same word.
+/// `words` are the words of the segment, which `--repo` and `GH_REPO=` are read from. `programs`
+/// are the places in it that run `gh` or `pr-fix.py`. `said` are the words of the segment taken
+/// one by one, which a closing keyword is read from. `default_repository` is the repository of
+/// a number the segment gives none for.
+fn read_segment(
+    words: &[&str],
+    programs: &[(usize, Tool)],
+    said: &[&str],
+    default_repository: Option<(&str, &str)>,
+) -> Vec<Reference> {
+    let repository = repository_named_in(words).unwrap_or(default_repository);
+    let mut found = Vec::new();
+    for &(at, tool) in programs {
+        match tool {
+            Tool::PrFix => {
+                if words
+                    .get(at + 1)
+                    .is_some_and(|step| PR_FIX_NUMBERED.contains(step))
+                {
+                    let (owner, repo) = PR_FIX_REPOSITORY;
+                    for number in pr_fix_numbers(&words[at + 2..]) {
+                        found.extend(Reference::new(owner, repo, number, LinkKind::PullRequest));
+                    }
+                }
+            }
+            Tool::Gh => {
+                let kind = match words.get(at + 1) {
+                    Some(&"pr") => LinkKind::PullRequest,
+                    Some(&"issue") => LinkKind::Issue,
+                    _ => continue,
+                };
+                if !words
+                    .get(at + 2)
+                    .is_some_and(|subcommand| NUMBERED.contains(subcommand))
+                {
+                    continue;
+                }
+                let number = number_after(&words[at + 3..]);
+                if let (Some(number), Some((owner, repo))) = (number, repository) {
+                    found.extend(Reference::new(owner, repo, number, kind));
+                }
+            }
+        }
+    }
+    for pair in said.windows(2) {
+        let keyword = pair[0].trim_end_matches(':');
+        if !CLOSING
+            .iter()
+            .any(|closing| closing.eq_ignore_ascii_case(keyword))
+        {
+            continue;
+        }
+        let item = pair[1].trim_matches(|c: char| wraps(c) || matches!(c, ':' | '!' | '?'));
+        if let Some(bare) = item.strip_prefix('#') {
+            if let (Some(number), Some((owner, repo))) = (number_of(bare), repository) {
+                found.extend(Reference::new(owner, repo, number, LinkKind::Issue));
+            }
+        } else if let Some(reference) = reference_in(item) {
+            found.push(reference);
+        }
+    }
+    found
+}
+
+/// The references a command line holds: those [`references_in_text`] finds, the item of
+/// `gh pr <subcommand> <n>` and `gh issue <subcommand> <n>`, the item of a `pr-fix.py` step that
+/// works on a pull request, and the item a closing keyword followed by `#n` or a full address
+/// names, as in a commit message.
+///
+/// The line is read as `run` reads it, so quoting is respected. A `gh` or `pr-fix.py` word counts
+/// only as the program of a step, after `NAME=value` words, `env`, `direnv exec <directory>`,
+/// `command` and `nohup`, and a `pr-fix.py` as the script of `python3`. The same words inside a
+/// quoted argument, such as a commit message, or as an argument of another program, name nothing.
+/// A number takes its repository from the step it is in: `--repo`, `--repo=`, `-R` or `GH_REPO=`,
+/// else `default_repository`, else the number names nothing. A prose `#12` with no `gh` word or
+/// closing keyword before it is not read. The text of a quoted argument is still read for a closing
+/// keyword and for an address, so a commit message that says `Closes #12` names issue 12.
+///
+/// A line `run` would refuse (a `$(...)` outside an assignment, a control structure, more than
+/// 8192 bytes) names items the planner wrote though it does not run (PANEL-16), so it is read as
+/// words: it is cut at `&&`, `||`, `;`, `|` and a new line, a quote is taken off the end of each
+/// word, and a `gh` or `pr-fix.py` word counts wherever it stands. A `pr-fix.py` or `gh` word is
+/// matched on the part after its last `/`, so the script named by a relative path, an absolute
+/// path or an absolute path quoted for a space is the same word.
 ///
 /// This reads the string and returns what it found. It decides nothing about the command: whether
 /// it runs, what it is asked about or what the planner is told is settled without it. It reads the
@@ -441,102 +663,83 @@ pub fn references_in_command(
     line: &str,
     default_repository: Option<(&str, &str)>,
 ) -> Vec<Reference> {
+    let line = bounded(line);
     let mut found = Vec::new();
-    for segment in bounded(line).split(['\n', ';', '|', '&']) {
+    if let Some(parsed) = parsed(line) {
+        for step in &parsed {
+            let words: Vec<&str> = step
+                .assigned
+                .iter()
+                .chain(&step.words)
+                .map(String::as_str)
+                .collect();
+            merge(
+                &mut found,
+                &references_in_text(&words.join(" ")),
+                PER_STRING,
+            );
+            let offset = step.assigned.len();
+            let programs: Vec<(usize, Tool)> = program_at(&words[offset..])
+                .map(|(at, tool)| (at + offset, tool))
+                .into_iter()
+                .collect();
+            let said: Vec<&str> = words
+                .iter()
+                .flat_map(|word| word.split_whitespace())
+                .collect();
+            let segment_found = read_segment(&words, &programs, &said, default_repository);
+            merge(&mut found, &segment_found, PER_STRING);
+        }
+        return found;
+    }
+    for segment in line.split(CUTS) {
         merge(&mut found, &references_in_text(segment), PER_STRING);
         let words: Vec<&str> = segment
             .split_whitespace()
             .map(|word| word.trim_matches(['"', '\'']))
             .collect();
-        let repository = match repository_named_in(&words) {
-            Some(named) => named,
-            None => default_repository,
-        };
-        let mut segment_found = Vec::new();
-        for (at, word) in words.iter().enumerate() {
-            if word.rsplit('/').next() == Some("pr-fix.py")
-                && words
-                    .get(at + 1)
-                    .is_some_and(|step| PR_FIX_NUMBERED.contains(step))
-            {
-                let (owner, repo) = PR_FIX_REPOSITORY;
-                for number in pr_fix_numbers(&words[at + 2..]) {
-                    segment_found.extend(Reference::new(
-                        owner,
-                        repo,
-                        number,
-                        LinkKind::PullRequest,
-                    ));
-                }
-            }
-            if word.rsplit('/').next() != Some("gh") {
-                continue;
-            }
-            let kind = match words.get(at + 1) {
-                Some(&"pr") => LinkKind::PullRequest,
-                Some(&"issue") => LinkKind::Issue,
-                _ => continue,
-            };
-            if !words
-                .get(at + 2)
-                .is_some_and(|subcommand| NUMBERED.contains(subcommand))
-            {
-                continue;
-            }
-            let number = number_after(&words[at + 3..]);
-            if let (Some(number), Some((owner, repo))) = (number, repository) {
-                segment_found.extend(Reference::new(owner, repo, number, kind));
-            }
-        }
-        for pair in words.windows(2) {
-            let keyword = pair[0].trim_end_matches(':');
-            if !CLOSING
-                .iter()
-                .any(|closing| closing.eq_ignore_ascii_case(keyword))
-            {
-                continue;
-            }
-            let item = pair[1].trim_matches(|c: char| wraps(c) || matches!(c, ':' | '!' | '?'));
-            if let Some(bare) = item.strip_prefix('#') {
-                if let (Some(number), Some((owner, repo))) = (number_of(bare), repository) {
-                    segment_found.extend(Reference::new(owner, repo, number, LinkKind::Issue));
-                }
-            } else if let Some(reference) = reference_in(item) {
-                segment_found.push(reference);
-            }
-        }
+        let programs: Vec<(usize, Tool)> = words
+            .iter()
+            .enumerate()
+            .filter_map(|(at, word)| Some((at, tool_named(word)?)))
+            .collect();
+        let segment_found = read_segment(&words, &programs, &words, default_repository);
         merge(&mut found, &segment_found, PER_STRING);
     }
     found
 }
 
+/// The characters that cut a line into segments where it cannot be parsed.
+const CUTS: [char; 4] = ['\n', ';', '|', '&'];
+
 /// The kind of item a command line the planner wrote creates: `gh pr create`, `gh issue create`,
 /// or the `open` step of `pr-fix.py`, which opens a pull request (PANEL-18).
 ///
 /// The first creation in the line, read from the words of the command and from nothing a program
-/// printed. It decides nothing about the command: whether it runs is settled without it. A line
-/// that asks for `--help` creates nothing.
+/// printed. The line is read as `run` reads it, so quoting is respected, and `gh` or `pr-fix.py`
+/// counts only as the program of a step, after `NAME=value` words, `env`, `direnv exec
+/// <directory>`, `command` and `nohup`, and `pr-fix.py` as the script of `python3`. A commit
+/// message or an `echo` argument that holds `gh pr create` creates nothing. A line `run` would
+/// refuse creates nothing, since it did not run. It decides nothing about the command: whether it
+/// runs is settled without it. A step that asks for `--help` or `-h` creates nothing.
 pub fn creation_in_command(line: &str) -> Option<LinkKind> {
-    for segment in bounded(line).split(['\n', ';', '|', '&']) {
-        let words: Vec<&str> = segment
-            .split_whitespace()
-            .map(|word| word.trim_matches(['"', '\'']))
-            .collect();
+    for step in parsed(bounded(line))? {
+        let words: Vec<&str> = step.words.iter().map(String::as_str).collect();
         if words.iter().any(|word| matches!(*word, "--help" | "-h")) {
             continue;
         }
-        for (at, word) in words.iter().enumerate() {
-            match word.rsplit('/').next() {
-                Some("gh") if words.get(at + 2) == Some(&"create") => match words.get(at + 1) {
+        match program_at(&words) {
+            Some((at, Tool::Gh)) if words.get(at + 2) == Some(&"create") => {
+                match words.get(at + 1) {
                     Some(&"pr") => return Some(LinkKind::PullRequest),
                     Some(&"issue") => return Some(LinkKind::Issue),
                     _ => {}
-                },
-                Some("pr-fix.py") if words.get(at + 1) == Some(&"open") => {
-                    return Some(LinkKind::PullRequest);
                 }
-                _ => {}
             }
+            Some((at, Tool::PrFix)) if words.get(at + 1) == Some(&"open") => {
+                return Some(LinkKind::PullRequest);
+            }
+            _ => {}
         }
     }
     None
@@ -1087,14 +1290,108 @@ mod tests {
         );
     }
 
-    /// The regression it rejects: a command reader that works from the shell's own parser or its
-    /// result, so a line the shell would refuse is not read. The reader takes a string and
-    /// returns a list, and reads nothing else.
+    /// The regression it rejects: a reader that takes a command line apart without its quoting, so
+    /// a line that runs is read as words and a quoted `;`, `|` or `&` cuts a segment short; and a
+    /// reader that drops the word split for a line `run` refuses (an unterminated quote, or `$TITLE`).
     #[test]
     fn a_line_that_is_not_valid_shell_is_still_read_as_words() {
         assert_eq!(
             command("gh pr view 5 --repo o/r \"unterminated ( ) $(", None),
             ["o/r#5 PullRequest named=true"]
+        );
+        assert_eq!(
+            command("gh pr view 5 --repo o/r --title $TITLE", None),
+            ["o/r#5 PullRequest named=true"]
+        );
+    }
+
+    /// PANEL-16. The regression it rejects: a `gh` or `pr-fix.py` word read at any position, which
+    /// lists the item of a `gh pr view 12` that is only the text of a commit message or the
+    /// argument of another program.
+    #[test]
+    fn a_program_name_in_a_quoted_argument_or_as_an_argument_names_no_item() {
+        let default = Some(("brave", "bravebot"));
+        for line in [
+            "git commit --allow-empty -m 'the test runs a stub of gh pr create then gh pr view 5'",
+            "git commit -m 'see gh pr view 12'",
+            "git commit -m \"see gh issue close 12 --repo o/r\"",
+            "git commit -m 'a; gh pr view 12'",
+            "git commit -m 'a | gh pr view 12'",
+            "echo gh pr view 12",
+            "grep gh pr view 12 docs",
+            "python3 -c 'x' pr-fix.py ci 12",
+            "python3 other.py pr-fix.py ci 12",
+            "git log --grep 'pr-fix.py ci 12'",
+        ] {
+            assert!(command(line, default).is_empty(), "{line}");
+        }
+    }
+
+    /// PANEL-16. The regression it rejects: a reader that looks for `gh` only as the first word of
+    /// the line, or that drops the repository an assignment or a wrapper gives.
+    #[test]
+    fn a_program_behind_assignments_and_wrappers_names_its_item() {
+        for (line, want) in [
+            ("GH_REPO=o/r gh issue close 8", "o/r#8 Issue named=true"),
+            (
+                "env A=1 gh pr view 5 --repo o/r",
+                "o/r#5 PullRequest named=true",
+            ),
+            (
+                "env GH_REPO=o/r gh pr view 5",
+                "o/r#5 PullRequest named=true",
+            ),
+            (
+                "direnv exec . gh pr view 5 --repo o/r",
+                "o/r#5 PullRequest named=true",
+            ),
+            (
+                "git status && git commit -m 'a; b' && gh pr view 5 --repo o/r",
+                "o/r#5 PullRequest named=true",
+            ),
+            (
+                "direnv exec . python3 agents/skills/pr-fix/pr-fix.py ci 4376",
+                "brave/bravebot#4376 PullRequest named=true",
+            ),
+            (
+                "timeout 60 gh pr view 5 --repo o/r",
+                "o/r#5 PullRequest named=true",
+            ),
+            (
+                "nice -n 5 gh pr view 5 --repo o/r",
+                "o/r#5 PullRequest named=true",
+            ),
+            (
+                "time -p gh pr view 5 --repo o/r",
+                "o/r#5 PullRequest named=true",
+            ),
+            (
+                "stdbuf -oL gh pr view 5 --repo o/r",
+                "o/r#5 PullRequest named=true",
+            ),
+            (
+                "timeout -s KILL 60 python3 pr-fix.py ci 4376",
+                "brave/bravebot#4376 PullRequest named=true",
+            ),
+        ] {
+            assert_eq!(command(line, None), [want], "{line}");
+        }
+    }
+
+    /// PANEL-16. The regression it rejects: a reader that stops reading a quoted commit message,
+    /// which loses the issue its `Closes` line names, or reads an address in it as nothing.
+    #[test]
+    fn the_text_of_a_quoted_argument_is_still_read_for_a_closing_keyword_and_an_address() {
+        let default = Some(("brave", "bravebot"));
+        assert_eq!(
+            command(
+                "git commit -m 'runs gh pr create; Closes #12 and https://github.com/o/r/pull/3'",
+                default
+            ),
+            [
+                "o/r#3 PullRequest named=true",
+                "brave/bravebot#12 Issue named=true"
+            ]
         );
     }
 
@@ -1221,7 +1518,7 @@ mod tests {
             Some(LinkKind::PullRequest)
         );
         assert_eq!(
-            creation_in_command("cd x && /usr/bin/gh issue create --title y"),
+            creation_in_command("git status && /usr/bin/gh issue create --title y"),
             Some(LinkKind::Issue)
         );
         assert_eq!(
@@ -1246,6 +1543,85 @@ mod tests {
             "python3 agents/skills/pr-fix/pr-fix.py ci 5",
             "git commit -m 'create'",
             "",
+        ] {
+            assert_eq!(creation_in_command(line), None, "{line:?}");
+        }
+    }
+
+    /// PANEL-18. The regression it rejects: a reader that matches `gh` or `pr-fix.py` at any word
+    /// of the line, which reads a commit message or an `echo` argument that mentions
+    /// `gh pr create` as a creation, and that cuts the line at a quoted `;`, `|` or `&`.
+    #[test]
+    fn a_program_name_in_a_quoted_argument_or_as_an_argument_creates_nothing() {
+        for line in [
+            "git commit --allow-empty -m 'the test runs a stub of gh pr create then gh pr view 5'",
+            "git commit -m \"runs gh pr create now\"",
+            "git commit -m 'runs gh issue create; then pr-fix.py open 3628'",
+            "git commit -m 'a | gh pr create'",
+            "echo gh pr create",
+            "echo 'gh pr create' && git status",
+            "grep -r gh pr create docs",
+            "python3 -c 'import os' pr-fix.py open 1",
+            "python3 -m pr-fix.py open 1",
+            "python3 other.py pr-fix.py open 1",
+            "git log --grep gh pr create",
+            "timeout 60 echo gh pr create",
+            "nice git commit -m 'gh pr create'",
+            "gh pr view 5 --title 'gh pr create'",
+            "gh pr create --help && git commit -m 'gh pr create'",
+        ] {
+            assert_eq!(creation_in_command(line), None, "{line:?}");
+        }
+    }
+
+    /// PANEL-18. The regression it rejects: a reader that takes only the first word of a step as
+    /// its program, so a creation behind `NAME=value`, `env` or `direnv exec` is missed, or one
+    /// that reads a step that follows a quoted `;` as part of the quoted text.
+    #[test]
+    fn a_creation_behind_assignments_and_wrappers_is_still_a_creation() {
+        for (line, kind) in [
+            ("GH_REPO=o/r gh issue create --title x", LinkKind::Issue),
+            ("A=1 B=2 gh pr create", LinkKind::PullRequest),
+            ("env gh pr create", LinkKind::PullRequest),
+            ("env -u X A=1 gh pr create", LinkKind::PullRequest),
+            ("direnv exec . gh pr create", LinkKind::PullRequest),
+            (
+                "env A=1 direnv exec /a/b python3 pr-fix.py open 3628",
+                LinkKind::PullRequest,
+            ),
+            ("echo 'a;b' && gh issue create", LinkKind::Issue),
+            (
+                "git commit -m 'gh pr create' && gh issue create",
+                LinkKind::Issue,
+            ),
+            ("(git status && gh pr create)", LinkKind::PullRequest),
+            ("echo x | tee y; gh pr create", LinkKind::PullRequest),
+            (
+                "python3 -u agents/skills/pr-fix/pr-fix.py open 3628",
+                LinkKind::PullRequest,
+            ),
+            ("GH_TOKEN=\"$(cat t)\" gh pr create", LinkKind::PullRequest),
+            ("timeout 60 gh pr create", LinkKind::PullRequest),
+            ("nice gh issue create --title x", LinkKind::Issue),
+            ("time -p gh pr create", LinkKind::PullRequest),
+            ("stdbuf -oL gh pr create", LinkKind::PullRequest),
+            (
+                "timeout -k 5 60 python3 pr-fix.py open 3628",
+                LinkKind::PullRequest,
+            ),
+        ] {
+            assert_eq!(creation_in_command(line), Some(kind), "{line:?}");
+        }
+    }
+
+    /// PANEL-18. The regression it rejects: a creation read from a line `run` refuses, which
+    /// never ran, by falling back to a split into words.
+    #[test]
+    fn a_line_the_shell_reader_refuses_creates_nothing() {
+        for line in [
+            "gh pr create --title \"unterminated ( ) $(",
+            "gh pr create --title $TITLE",
+            "gh pr create --title $(date)",
         ] {
             assert_eq!(creation_in_command(line), None, "{line:?}");
         }

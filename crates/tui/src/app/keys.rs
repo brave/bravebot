@@ -99,6 +99,8 @@ pub enum Action {
     ToggleVoiceMute,
     /// Start or end a push-to-talk turn while voice mode is active (`F9`).
     ToggleVoiceTalk,
+    /// Discard the open push-to-talk turn without sending it (`F10`).
+    DiscardVoiceTalk,
     /// Ask how the box should edit. Needs the terminal, so the loop runs it.
     ChooseEditing,
     /// Open another directory. Needs the workspace and the trust map, which the loop owns.
@@ -1808,6 +1810,7 @@ fn navigate(session: &mut Session, key: KeyEvent) -> Action {
         KeyCode::F(7) if key.modifiers == KeyModifiers::NONE => Action::ToggleVoice,
         KeyCode::F(8) if key.modifiers == KeyModifiers::NONE => Action::ToggleVoiceMute,
         KeyCode::F(9) if key.modifiers == KeyModifiers::NONE => Action::ToggleVoiceTalk,
+        KeyCode::F(10) if key.modifiers == KeyModifiers::NONE => Action::DiscardVoiceTalk,
         // Before the Tab arm below, since a terminal that has been asked to disambiguate reports
         // this as Tab with a modifier rather than as its own code, and it would otherwise be taken
         // for a completion. Both spellings, because which one arrives is the terminal's choice.

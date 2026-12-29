@@ -1735,11 +1735,24 @@ impl Confinement {
             if let (true, Some(home)) = (refuses_persistence, self.home.as_deref()) {
                 refused.extend(persistence_locations(home));
             }
+            // Under bypass the rows are the entries that exist, so a location that is absent now has
+            // no row above it, and a merged grant of its directory would cover it once another
+            // process made it. It is refused by path then, present or not (SANDBOX-28), unless a
+            // row names it exactly, as the row of a session started in it or an `allowWrite` does
+            // (SANDBOX-28).
+            //
+            // `bravebot-agent` is not read by Verus, so no contract states the property
+            // (VER-001). A contract would state that under bypass on macOS every persistence and
+            // read-refused location that no write row names is in `policy.unwritable`, whether or
+            // not it exists or has a row above it.
+            let without_a_request = !unasked_is_empty && self.prelude == Prelude::MacOs;
             for refused in refused {
-                let inside = policy
-                    .writable
-                    .iter()
-                    .any(|row| refused.starts_with(&row.path) && row.path != refused);
+                let named = policy.writable.iter().any(|row| row.path == refused);
+                let inside = (without_a_request && !named)
+                    || policy
+                        .writable
+                        .iter()
+                        .any(|row| refused.starts_with(&row.path) && row.path != refused);
                 if inside && !policy.unwritable.contains(&refused) {
                     policy = policy.deny_write(refused);
                 }

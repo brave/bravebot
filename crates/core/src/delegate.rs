@@ -324,6 +324,10 @@ fn reachable_by(tool: &str) -> Option<Capability> {
 /// there is no spelling of it that widens anything, so a checked-in file can choose what a
 /// delegate is for and can never choose what it may do.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "memory, checkout and the two uses a definition may be started for are separate facts, each read and met on its own"
+)]
 pub struct Definition {
     name: String,
     description: String,
@@ -394,6 +398,15 @@ pub struct Definition {
     /// take one away. Held to the kind where it is read rather than where it is set, so one met
     /// down to a `reader` has none.
     checkout: bool,
+    /// Whether a person may address it with `/agent`, `--agent`, the `agent` setting or the `@`
+    /// list (ADDRESS-14).
+    ///
+    /// True unless its `mode:` line took the use away. Met with the one it replaced, so a later
+    /// definition can take a use away and cannot give one back.
+    by_person: bool,
+    /// Whether a planner may start it as a delegate with `spawn_agent` or a team board
+    /// (ADDRESS-14). Held and met as `by_person` is.
+    by_planner: bool,
     /// The path patterns its `writes:` lines limited a delegate's file writes to, one list per
     /// line that limited it (DELEGATE-28).
     ///
@@ -437,6 +450,8 @@ impl Definition {
             answer: None,
             memory: false,
             checkout: false,
+            by_person: true,
+            by_planner: true,
             writes: Vec::new(),
             unread: Vec::new(),
             prompt: String::new(),
@@ -468,6 +483,8 @@ impl Definition {
             answer: None,
             memory: false,
             checkout: false,
+            by_person: true,
+            by_planner: true,
             writes: Vec::new(),
             unread: Vec::new(),
             prompt: prompt.into(),
@@ -550,6 +567,18 @@ impl Definition {
     pub fn with_spawns(mut self, spawns: Vec<String>) -> Self {
         self.spawns = Some(spawns);
         self
+    }
+
+    /// Whether its own file takes delegating away: it names its tools and leaves `spawn_agent`
+    /// out, or names an empty list of delegates it may start. A delegate of it cannot start
+    /// delegates of its own at any depth ([`DelegateSpec::may_delegate`], DELEGATE-7).
+    ///
+    /// Read off the definition alone, so it says nothing about the depth a delegate sits at.
+    pub fn takes_delegating_away(&self) -> bool {
+        self.tools
+            .as_ref()
+            .is_some_and(|named| !named.iter().any(|tool| tool == "spawn_agent"))
+            || self.spawns.as_ref().is_some_and(Vec::is_empty)
     }
 
     /// How many rounds its delegate may make: the number it asked for held to its kind's
@@ -635,6 +664,24 @@ impl Definition {
     /// Give a delegate of it a checkout of its own.
     pub fn with_checkout(mut self) -> Self {
         self.checkout = true;
+        self
+    }
+
+    /// Whether a person may address it (ADDRESS-14).
+    pub fn startable_by_person(&self) -> bool {
+        self.by_person
+    }
+
+    /// Whether a planner may start it as a delegate (ADDRESS-14).
+    pub fn startable_by_planner(&self) -> bool {
+        self.by_planner
+    }
+
+    /// Set which uses it allows: a person addressing it, and a planner starting it. Read from the
+    /// file's own `mode:` line, before any replacement meets it with the one it replaced.
+    pub fn startable_by(mut self, by_person: bool, by_planner: bool) -> Self {
+        self.by_person = by_person;
+        self.by_planner = by_planner;
         self
     }
 
@@ -837,6 +884,11 @@ pub struct Narrowing {
     /// Whether its delegate is given a checkout it did not ask for, because the one it replaced
     /// asked. Never where it is loaded as a `reader`, which is given none.
     pub given_a_checkout: bool,
+    /// Whether a person may no longer address it, because the one it replaced was not for a
+    /// person and its own file did not say so (ADDRESS-14).
+    pub no_longer_for_a_person: bool,
+    /// Whether a planner may no longer start it, as above for a planner (ADDRESS-14).
+    pub no_longer_for_a_planner: bool,
     /// The write limits it is held to that its own file did not write, because the one it
     /// replaced did (DELEGATE-28). Empty where its own stand alone.
     pub writes_confined_to: Vec<Vec<String>>,
@@ -965,6 +1017,8 @@ impl Definitions {
         // list was cut down.
         let confined_to = (tools != asked).then(|| tools.clone().unwrap_or_default());
         let given_a_checkout = existing.checkout && !definition.checkout && loaded != Kind::Reader;
+        let no_longer_for_a_person = definition.by_person && !existing.by_person;
+        let no_longer_for_a_planner = definition.by_planner && !existing.by_planner;
         let replaced = existing.origin.clone();
         // The limits of the one replaced come first and are kept whole, so a third definition
         // meets both of the first two. Only those its own lines did not repeat are reported.
@@ -994,12 +1048,18 @@ impl Definitions {
         definition.servers = servers;
         definition.spawns = meet(definition.spawns.as_deref(), existing.spawns.as_deref());
         definition.checkout |= existing.checkout;
+        definition.by_person =
+            crate::policy::a_replacement_keeps_a_use(existing.by_person, definition.by_person);
+        definition.by_planner =
+            crate::policy::a_replacement_keeps_a_use(existing.by_planner, definition.by_planner);
         *existing = definition;
 
         if named == loaded
             && confined_to.is_none()
             && servers_confined_to.is_none()
             && !given_a_checkout
+            && !no_longer_for_a_person
+            && !no_longer_for_a_planner
             && writes_confined_to.is_empty()
         {
             return Admitted::AsWritten;
@@ -1010,6 +1070,8 @@ impl Definitions {
             confined_to,
             servers_confined_to,
             given_a_checkout,
+            no_longer_for_a_person,
+            no_longer_for_a_planner,
             writes_confined_to,
             replaced,
         })
@@ -1030,6 +1092,29 @@ impl Definitions {
                 .cloned()
                 .collect(),
         }
+    }
+
+    /// The set with only the entries a planner may start, in the order the set holds them
+    /// (ADDRESS-14). Only ever a part of the set or the set itself.
+    pub fn for_a_planner(&self) -> Self {
+        Self {
+            rounds_ceiling: self.rounds_ceiling,
+            entries: self
+                .entries
+                .iter()
+                .filter(|entry| entry.by_planner)
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// The names a person may address, in the order the set holds them (ADDRESS-14).
+    pub fn names_for_a_person(&self) -> Vec<&str> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.by_person)
+            .map(|entry| entry.name.as_str())
+            .collect()
     }
 
     /// The entries a run holding `held` is offered to start: those whose kind's capabilities it
@@ -1551,6 +1636,11 @@ pub struct DelegateSpec {
     /// The effort level this delegate was requested to run at, where the call or its definition
     /// named one. The call's wins.
     effort: Option<String>,
+    /// The sampling temperature this delegate's requests ask for, where the call named one
+    /// (AGENT-10). No definition names one, so `None` leaves each service to its own default.
+    ///
+    /// Kept as the figure's shortest text, since the spec compares as equal and a float does not.
+    temperature: Option<String>,
     /// The tools its definition named, where it named any, already without the ones its kind
     /// does not reach.
     tools: Option<Vec<String>>,
@@ -1581,6 +1671,8 @@ pub struct DelegateSpec {
     /// The most tokens it may spend, where one is fixed: the least of its definition's figure,
     /// the call's and what its parent had left.
     budget: Option<u64>,
+    /// Whether its share of the call's `total_budget` lowered `budget` (DELEGATE-69).
+    lowered_by_total: bool,
     /// The place it holds in its tree, and through it the tree, which is the one the delegates it
     /// spawns draw on.
     ///
@@ -1617,6 +1709,7 @@ impl DelegateSpec {
             definition: definition.name().to_string(),
             model: definition.model().map(str::to_string),
             effort: definition.effort().map(str::to_string),
+            temperature: None,
             tools,
             skills: definition.skills().map(<[String]>::to_vec),
             spawns: definition.spawns().map(<[String]>::to_vec),
@@ -1630,6 +1723,7 @@ impl DelegateSpec {
             without: Vec::new(),
             rounds,
             budget: definition.budget(),
+            lowered_by_total: false,
             place: std::sync::Arc::new(place),
             holds: Confidentiality::Public,
         }
@@ -1678,6 +1772,22 @@ impl DelegateSpec {
         self
     }
 
+    /// Lower the budget to this delegate's share of the call's `total_budget`, and remember that
+    /// the share is what lowered it where the bound it carried was above the share or was none
+    /// (DELEGATE-69). Like `budgeted_to` it never raises the budget.
+    pub(crate) fn capped_by_call(mut self, share: Option<u64>) -> Self {
+        let before = self.budget;
+        self.budget = Self::lower_budget(before, share);
+        self.lowered_by_total = self.budget != before;
+        self
+    }
+
+    /// Whether the share of the call's `total_budget` lowered this delegate's bound, as against
+    /// one it already carried at or below the share (DELEGATE-69).
+    pub fn lowered_by_total(&self) -> bool {
+        self.lowered_by_total
+    }
+
     /// Run on the model and at the level the `spawn_agent` call named, in place of its
     /// definition's, where the call named one (AGENT-9). `None` leaves the definition's.
     ///
@@ -1690,6 +1800,14 @@ impl DelegateSpec {
         if effort.is_some() {
             self.effort = effort;
         }
+        self
+    }
+
+    /// Ask for the sampling temperature the `spawn_agent` call named, where it named one
+    /// (AGENT-10). Set by the kernel from the call's own field once the integrity gate has passed;
+    /// the caller has already checked the figure is a finite number from 0 to 2.
+    pub(crate) fn sampled_at(mut self, temperature: Option<f64>) -> Self {
+        self.temperature = temperature.map(|figure| figure.to_string());
         self
     }
 
@@ -1756,6 +1874,15 @@ impl DelegateSpec {
     /// `None` is the level the spawning turn runs at.
     pub fn effort(&self) -> Option<&str> {
         self.effort.as_deref()
+    }
+
+    /// The sampling temperature this delegate's requests ask for, where the call named one.
+    ///
+    /// `None` sends no temperature, which leaves each service to its own default.
+    pub fn temperature(&self) -> Option<f64> {
+        self.temperature
+            .as_deref()
+            .and_then(|figure| figure.parse().ok())
     }
 
     /// The tools its definition confined it to, where it named any, and `None` where it named
@@ -2421,6 +2548,8 @@ mod tests {
                 confined_to: None,
                 servers_confined_to: Some(vec!["notes".to_string()]),
                 given_a_checkout: false,
+                no_longer_for_a_person: false,
+                no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 replaced: "~/a.md".to_string(),
             })
@@ -2450,6 +2579,8 @@ mod tests {
                 confined_to: Some(vec!["read_file".to_string()]),
                 servers_confined_to: Some(Vec::new()),
                 given_a_checkout: false,
+                no_longer_for_a_person: false,
+                no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 replaced: "~/a.md".to_string(),
             })
@@ -2907,6 +3038,8 @@ mod tests {
                 confined_to: None,
                 servers_confined_to: None,
                 given_a_checkout: false,
+                no_longer_for_a_person: false,
+                no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
@@ -3011,6 +3144,8 @@ mod tests {
                 confined_to: Some(vec!["read_file".to_string()]),
                 servers_confined_to: Some(Vec::new()),
                 given_a_checkout: false,
+                no_longer_for_a_person: false,
+                no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
@@ -3059,6 +3194,8 @@ mod tests {
                 confined_to: Some(vec!["read_file".to_string()]),
                 servers_confined_to: None,
                 given_a_checkout: false,
+                no_longer_for_a_person: false,
+                no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
@@ -3102,6 +3239,8 @@ mod tests {
                 confined_to: Some(Vec::new()),
                 servers_confined_to: None,
                 given_a_checkout: false,
+                no_longer_for_a_person: false,
+                no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
@@ -3612,6 +3751,8 @@ mod tests {
                 confined_to: None,
                 servers_confined_to: None,
                 given_a_checkout: false,
+                no_longer_for_a_person: false,
+                no_longer_for_a_planner: false,
                 writes_confined_to: vec![limit(&["docs/**"])],
                 replaced: "~/a.md".to_string(),
             })
@@ -3725,6 +3866,8 @@ mod tests {
                 confined_to: None,
                 servers_confined_to: None,
                 given_a_checkout: true,
+                no_longer_for_a_person: false,
+                no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 replaced: "~/a.md".to_string(),
             })
@@ -3761,6 +3904,79 @@ mod tests {
             )
             .asks_for_checkout()
         );
+    }
+
+    /// ADDRESS-14: a use is met as the kind is. A replacement cannot give a person or a planner
+    /// back the use the definition it replaced lost, and is reported as narrowed. Which uses a
+    /// replacement is left with is the intersection, so one taking a use away from a definition
+    /// that had both is admitted as written.
+    #[test]
+    fn a_later_definition_cannot_restore_a_use_an_earlier_one_took_away() {
+        for (earlier, later, expected, narrowing) in [
+            ((false, true), (true, true), (false, true), (true, false)),
+            ((true, false), (true, true), (true, false), (false, true)),
+            ((false, true), (false, true), (false, true), (false, false)),
+        ] {
+            let mut definitions = Definitions::default();
+            definitions.insert(
+                Definition::from_file("helper", "home", Kind::Reader, None, "", "~/a.md")
+                    .startable_by(earlier.0, earlier.1),
+            );
+            let admitted = definitions.insert(
+                Definition::from_file("helper", "project", Kind::Reader, None, "", ".b.md")
+                    .startable_by(later.0, later.1),
+            );
+            let held = definitions
+                .get("helper")
+                .map(|held| (held.startable_by_person(), held.startable_by_planner()));
+            assert_eq!(held, Some(expected), "earlier {earlier:?}, later {later:?}");
+            match narrowing {
+                (false, false) => assert_eq!(admitted, Admitted::AsWritten),
+                (no_person, no_planner) => assert_eq!(
+                    admitted,
+                    Admitted::Narrowed(Narrowing {
+                        named: Kind::Reader,
+                        loaded: Kind::Reader,
+                        confined_to: None,
+                        servers_confined_to: None,
+                        given_a_checkout: false,
+                        no_longer_for_a_person: no_person,
+                        no_longer_for_a_planner: no_planner,
+                        writes_confined_to: Vec::new(),
+                        replaced: "~/a.md".to_string(),
+                    })
+                ),
+            }
+        }
+    }
+
+    /// ADDRESS-14: an entry in the wrong set would be offered to a starter its author withheld it
+    /// from, so a person would be shown a definition only a planner may start, or a planner would
+    /// be offered one only a person may address. A definition naming nothing allows both.
+    #[test]
+    fn the_sets_a_planner_and_a_person_choose_from_hold_only_the_entries_allowing_the_use() {
+        let mut definitions = Definitions::default();
+        for (name, by_person, by_planner) in [
+            ("both", true, true),
+            ("person-only", true, false),
+            ("planner-only", false, true),
+        ] {
+            definitions.insert(
+                Definition::from_file(name, "d", Kind::Reader, None, "", name)
+                    .startable_by(by_person, by_planner),
+            );
+        }
+        // The three kinds are in every set: they take no `mode:` line.
+        assert_eq!(
+            definitions.for_a_planner().names(),
+            ["reader", "checker", "worker", "both", "planner-only"]
+        );
+        assert_eq!(
+            definitions.names_for_a_person(),
+            ["reader", "checker", "worker", "both", "person-only"]
+        );
+        let unnamed = Definition::from_file("plain", "d", Kind::Reader, None, "", "plain");
+        assert!(unnamed.startable_by_person() && unnamed.startable_by_planner());
     }
 
     /// CHECKOUT-2: a reader is never given a checkout, whether its own file asked for one or it

@@ -19,7 +19,7 @@
 //! Nothing here inspects content to make a decision. Text is moved between shapes and handed on with
 //! whatever label it arrived under.
 
-use crate::protocol::{Content, Message, Part, Role};
+use crate::protocol::{Content, Message, Part, Role, wire_tool_name};
 use serde_json::{Value, json};
 
 /// How a wire names the blocks of a turn.
@@ -42,6 +42,8 @@ pub trait Spelling {
     fn attachment(&self, media_type: &str, data: &str, position: usize) -> Option<Self::Block>;
 
     /// A call the assistant made, with its arguments as the object they are.
+    ///
+    /// `name` is one every wire takes: [`walk`] gives [`wire_tool_name`] of what is stored.
     fn call(&self, id: &str, name: &str, input: Value) -> Self::Block;
 
     /// The result of a call, answering it by id.
@@ -219,7 +221,7 @@ fn assistant_blocks<W: Spelling>(
             .ok()
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({}));
-        blocks.push(spelling.call(&call.id, &call.function.name, input));
+        blocks.push(spelling.call(&call.id, wire_tool_name(&call.function.name), input));
     }
     blocks
 }
@@ -513,6 +515,55 @@ mod tests {
             );
             assert_eq!(walked.turns[0].blocks, ["call:a:f:{}"], "{arguments}");
         }
+    }
+
+    /// A call stored under a name no wire takes is spelled under the fixed word on every wire,
+    /// with its id, so the result that answers it still matches. A name that fits is kept as
+    /// written, and one that is cut or fixed up would name some other tool.
+    #[test]
+    fn a_call_named_outside_the_wire_pattern_is_spelled_under_the_fixed_word_with_its_id() {
+        let too_long = "a".repeat(65);
+        let fits = "a".repeat(64);
+        for name in [
+            "check the weather now",
+            "functions.todo_write",
+            "mcp:weather:get",
+            "",
+            "é",
+            too_long.as_str(),
+        ] {
+            let walked = walked(
+                &[
+                    Message::assistant_calling("", vec![calling("id-1", name, "{}")]),
+                    Message::tool_result("id-1", "error: no such tool"),
+                ],
+                true,
+            );
+            assert_eq!(
+                walked.turns[0].blocks,
+                ["call:id-1:unknown_tool:{}"],
+                "{name:?}"
+            );
+            assert_eq!(
+                walked.turns[1].blocks,
+                ["result:id-1:error: no such tool"],
+                "{name:?}"
+            );
+        }
+        let kept = walked(
+            &[Message::assistant_calling(
+                "",
+                vec![calling("a", &fits, "{}"), calling("b", "read_file-2", "{}")],
+            )],
+            true,
+        );
+        assert_eq!(
+            kept.turns[0].blocks,
+            [
+                format!("call:a:{fits}:{{}}"),
+                "call:b:read_file-2:{}".to_string()
+            ]
+        );
     }
 
     /// Only a `data:` URI with something in it is an attachment, and the wire decides whether it

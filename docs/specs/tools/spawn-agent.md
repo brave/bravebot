@@ -240,15 +240,17 @@ narrowing, so the most a list can do is leave the worker as it would have been
 
 `budget` is optional: a count of tokens above zero, written as a number or in the words `/limit`
 takes (`500k`, `2m`). Each delegate the call starts carries the least of this figure and its
-definition's `budget:` ([DELEGATE-29](../delegation.md#DELEGATE-29)), and of what its parent has
-left under its own, so a call without the field leaves the definition's in force and a figure above
-the definition's changes nothing. In a fan-out the figure applies to each delegate separately, and
+definition's `budget:` ([DELEGATE-29](../delegation.md#DELEGATE-29)), and of what its parent may
+share under its own, which is three quarters of what the parent has not spent, so a call without the
+field leaves the definition's in force and a figure above the definition's changes nothing. In a
+fan-out the figure applies to each delegate separately, and
 one delegate's spend is not another's. A delegate that spends it loses its tools and answers with
 what it has, and the planner is told so beside the report. What the delegate spent on checks of
 content nobody vouched for and on processors is not counted toward it
 ([DELEGATE-29](../delegation.md#DELEGATE-29)).
 Every request counts the whole conversation so far, so a figure buys a few dozen requests and not a
-few dozen thousand tokens of reading, and the field's description says so.
+few dozen thousand tokens of reading. A delegate pays for the delegates it starts from its own
+budget and gives them only part of what it has left, and the field's description says both.
 
 A value that is not a count of tokens above zero is refused with what the field takes, and nothing
 starts. The figure must be public and is read only after the integrity gate has passed, as `kind`
@@ -265,6 +267,7 @@ round bound out of the call because a larger figure would be authority; a smalle
 `verified-by: bravebot_core::policy::a_private_budget_cannot_direct_a_delegate`
 `verified-by: bravebot_core::policy::each_delegate_of_a_fan_out_carries_the_figure`
 `verified-by: bravebot_agent::turn::a_call_budget_stops_a_delegate_and_cannot_raise_the_definitions`
+`verified-by: bravebot_agent::turn::a_delegate_that_fans_out_keeps_its_tools_after_its_children_spend_what_they_carry`
 
 <a id="AGENT-8"></a>
 ### AGENT-8: the text of `kind` names the round limit of each kind it lists
@@ -382,3 +385,66 @@ carries it.
 `verified-by: bravebot_ui_bridge::models::the_window_judges_the_configured_model_as_written_and_not_through_model_names`
 `verified-by: bravebot_config::lib::the_advisor_setting_resolves_a_model_names_key_to_the_model_it_maps_to`
 `verified-by: bravebot_cli::running::a_model_names_key_given_to_the_model_flag_is_sent_as_the_model_it_maps_to`
+
+<a id="AGENT-10"></a>
+### AGENT-10: `temperature` names the sampling temperature each delegate's requests ask for
+
+`temperature` is optional. It is a number from 0 to 2, or a list of such numbers with one element
+per delegate in the order of `each`. A figure written as a string is taken too. In a fan-out a
+number applies to every delegate the call starts, and a list gives each its own. A call without
+the field sends no temperature, so each service keeps its own default. No definition, setting or
+other request names one. A value that is not a number from 0 to 2, and a list of a different
+length or with such an element, are refused with a sentence naming the field and the range, and
+nothing starts. The figure is the planner's own argument, so the check reads no content.
+
+Each figure is labelled as the planner's argument and goes to the kernel with its own delegate, as
+`effort` does under [AGENT-9](#AGENT-9). It must be public. The kernel compares every figure the
+call names, with the function that compares a call's efforts, so a list holding a private one is
+refused at its first delegate and starts none. It is read only after the integrity gate has
+passed, so a figure taken from a processor's output or a file a delegate read never decides how a
+delegate samples. The delegate's spec carries the figure, and every request the delegate makes
+over the chat-completions protocol, which OpenRouter and the other OpenAI-compatible gateways
+speak, sends it as `temperature`. The other protocols send none yet. It selects no destination
+and no cost, so no person approves it.
+
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_temperature_is_offered_as_a_number_and_checked_before_anything_starts`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::one_call_runs_each_delegate_at_its_own_temperature`
+`verified-by: bravebot_core::policy::a_calls_temperature_reaches_the_spec_and_a_private_one_starts_none`
+`verified-by: bravebot_aichat::protocol::a_temperature_is_sent_only_where_one_was_asked_for`
+`verified-by: bravebot_agent::turn::a_calls_temperature_reaches_that_delegates_request_alone`
+`verified-by: bravebot_agent::turn::a_calls_temperature_reaches_a_shaped_delegates_one_request`
+`verified-by: bravebot_agent::turn::a_calls_temperature_reaches_that_delegates_compaction_request`
+
+<a id="AGENT-11"></a>
+### AGENT-11: `total_budget` caps what one call's delegates may spend between them
+
+`total_budget` is optional and takes the figures `budget` takes ([AGENT-7](#AGENT-7)): a count of
+tokens above zero, as a number or in `/limit`'s words. The driver divides it equally among the
+delegates the call asks for, rounded down, and each carries the least of its definition's `budget:`,
+the call's `budget`, its share, and what its parent has left under its own
+([DELEGATE-69](../delegation.md#DELEGATE-69)). The cap only lowers: a call whose bounds add up to
+more than it is not refused but lowered to the shares, and a bound already below the share is kept.
+A total below the number of delegates leaves a share of zero and is refused, and nothing starts.
+
+The call's result names the cap, the share each delegate carries and which entries of `each`, from
+one, had their bound lowered by the share. A call with no `total_budget`, from a run holding no
+budget of its own, is told in the same place the sum of the budgets its delegates were left with,
+or that at least one has none and the sum is not bounded.
+
+A value that is not a count of tokens above zero is refused naming `total_budget`, and nothing
+starts. The figure must be public and is read only after the integrity gate has passed, as `budget`
+is. Credits are not accepted. A delegate's own delegates stay inside what it has left.
+
+**Why.** `budget` is per delegate, so without a cap on the whole call a fan-out of eight at `2m`
+can spend sixteen million.
+
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_total_budget_that_is_not_a_count_of_tokens_is_refused`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_planner_is_offered_a_total_budget_for_a_call`
+`verified-by: bravebot_core::policy::a_total_budget_is_divided_among_the_delegates_of_the_call`
+`verified-by: bravebot_core::policy::a_total_budget_below_the_number_of_delegates_starts_none`
+`verified-by: bravebot_core::policy::a_total_budget_equal_to_the_number_of_delegates_gives_each_one_token`
+`verified-by: bravebot_core::policy::a_private_total_budget_cannot_direct_a_delegate`
+`verified-by: bravebot_core::policy::a_fallen_run_is_refused_before_a_calls_total_budget_is_read`
+`verified-by: bravebot_agent::turn::a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so`
+`verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`

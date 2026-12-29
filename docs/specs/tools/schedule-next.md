@@ -186,9 +186,9 @@ view.
 ### SCHED-8: a loop's measured evidence does not change what this tool decides
 
 The per-tick record and saturation report of [LOOP-19](../loop.md#LOOP-19) read the counters the
-driver kept for a turn. The module that makes them, `crates/agent/src/saturation.rs`, is not called
-from the terminal client or the desktop bridge yet, so a running loop does not record or report
-anything. Nothing they hold is passed to this tool, offered in its description or
+driver kept for a turn. The module that makes them, `crates/agent/src/saturation.rs`, is called from
+the terminal client where a tick's turn ends, and not from the desktop bridge. Nothing they hold is
+passed to this tool, offered in its description or
 used to choose its `delay_seconds`, `noop` or `stop`, and a loop whose ticks stopped changing
 anything is still ended only by a `stop` the turn itself sent ([SCHED-4](#SCHED-4)) or by the
 endings [LOOP-11](../loop.md#LOOP-11) lists.
@@ -197,4 +197,5 @@ endings [LOOP-11](../loop.md#LOOP-11) lists.
 ([SCHED-1](#SCHED-1)). A stop rule fed by the evidence would put test output and patches in that
 decision.
 
-`verified-by: by-construction (nothing in the tick path or in this tool's code calls crates/agent/src/saturation.rs yet, and that module imports nothing from repeat.rs or tools.rs, so no figure it holds reaches this tool; the day a tick records evidence, a test must drive that path and compare the tick ends and this tool's results with and without it)`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::ticks_that_change_nothing_are_recorded_and_the_loop_goes_on`
+`verified-by: by-construction (this tool's code does not call crates/agent/src/saturation.rs, and that module imports nothing from repeat.rs or tools.rs, so no figure it holds reaches this tool's description, arguments or results)`

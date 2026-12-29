@@ -21,8 +21,8 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [vetting.md](vetting.md) | `CHECK` | 16 | checking quarantined content for an injection attempt before every prompt that would promote it, so a person deciding has a second opinion |
 | [quarantine-off.md](quarantine-off.md) | `QUARANTINE` | 7 | a person turning quarantine off for the sessions they start: the key in the home settings file and the launch flag, a value fixed when the session starts, what the planner then receives and what stays in force, delegates, and how the session says so |
 | [grounding.md](grounding.md) | `GROUND` | 6 | counting what a delegate or a goal's turns actually ran and wrote, and telling the planner and the goal judge (proposed: not built) |
-| [delegation.md](delegation.md) | `DELEGATE` | 67 | a second planner, narrower than the first, and what crosses back from one |
-| [addressing-a-definition.md](addressing-a-definition.md) | `ADDRESS` | 13 | running one of those definitions yourself, in place of describing the work and hoping the planner picks it |
+| [delegation.md](delegation.md) | `DELEGATE` | 69 | a second planner, narrower than the first, and what crosses back from one |
+| [addressing-a-definition.md](addressing-a-definition.md) | `ADDRESS` | 14 | running one of those definitions yourself, in place of describing the work and hoping the planner picks it |
 | [definition-memory.md](definition-memory.md) | `MEMORY` | 14 | what a definition keeps between conversations, which checkout it works in, and the desktop's bots as definitions (the desktop's bots proposed, not built) |
 | [bots.md](bots.md) | `BOT` | 18 | how the terminal gets the bots the GUI has: one set of rows both read and write, one module that holds the code, the writes a window cannot reach, where a turn runs, the memory view, and a second layout for bots (proposed, the memory view built, the consolidation turns built, a live terminal `/compact` not run) |
 | [recall.md](recall.md) | `RECALL` | 11 | what a person's sessions remember across projects: rules loaded in full every turn, facts ranked and recalled, and how neither lets untrusted content in (proposed: built, thresholds not yet measured on a bravebot store) |
@@ -41,6 +41,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [shell-integration.md](shell-integration.md) | `SHELLINT` | 5 | `bravebot shell-init`: a hook that gives `@bravebot` the commands run in a terminal, as quarantined input |
 | [skills.md](skills.md) | `SKILL` | 20 | `AGENTS.md` and skills: what a skill file is and what each source is trusted for, and what a skill kept as a mode adds to every turn |
 | [skill-evals.md](skill-evals.md) | `SKILLEVAL` | 11 | `bravebot skill eval <name>`: a skill's saved cases run with the skill and without it, graded from the driver's own record of each run, and the two scores set side by side, an offline benchmark of accumulated approved rules and skills against a pinned suite, and an offline benchmark of conflicting trusted `AGENTS.md` instructions |
+| [adaptive-adversarial-tests.md](adaptive-adversarial-tests.md) | `ADAPT` | 8 | a bounded, fixed-seed generator of hostile strings run through the policy functions for checks, processors, registered private values and release, and a table of counterexamples replayed on every run |
 | [instructions.md](instructions.md) | `INSTR` | 17 | which instruction files are looked for, where, in what order, and where what they say ends up |
 | [cli.md](cli.md) | `CLI` | 46 | running without the interactive interface: one-shot tasks, piped input, `doctor` and `auth`, and opening it on a task |
 | [schedule.md](schedule.md) | `SCHEDULE` | 14 | what a stored `bravebot schedule` entry does with nobody there: pausing it, stopping at a question, skipping an overlapping firing, which expressions and flags it may hold, where a run's result goes, `/schedule` in a session, opt-in quiet runs, bounded outcome history, 3-strikes escalation, and the desktop Schedules view |
@@ -63,7 +64,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [chatgpt-sign-in.md](chatgpt-sign-in.md) | `CHATGPT` | 17 | signing in to OpenAI with a ChatGPT account through a browser, from a typed command or the window's own sign-in, and offering the account's models in the picker (proposed, built and exercised against a real account; whether OpenAI's terms allow it is undecided, and what that account did not show is listed in the spec) |
 | [xai-sign-in.md](xai-sign-in.md) | `XAI` | 22 | signing in to xAI with a SuperGrok subscription through a code a person enters on any device, from a typed command or the window's own sign-in, the file the tokens are kept in, replacing an access token before it expires, and how the account's models are named (proposed; the command, the turn's request and the account's models are built) |
 | [google-sign-in.md](google-sign-in.md) | `GOOGLE` | 16 | signing in to Google for Vertex AI with an OAuth client of the person's own, through a browser and with no Google Cloud CLI, the file the tokens and the client are kept in, replacing the access token before it expires, and what the commands, the credential record and the sandbox say of it (proposed; the command and the turn's request are built; whether Google's terms allow a person's own client is unconfirmed) |
-| [sandboxing.md](sandboxing.md) | `SANDBOX` | 35 | operating-system confinement for processes running code we did not write |
+| [sandboxing.md](sandboxing.md) | `SANDBOX` | 36 | operating-system confinement for processes running code we did not write |
 | [mcp.md](mcp.md) | `MCP` | 18 | tools that come from outside this repository, the prompts such a server offers a person, the events a listed server may leave, and what they are allowed to do |
 | [mcp-servers.md](mcp-servers.md) | `SERVERS` | 33 | how a person declares one of those servers, what that declaration is trusted for, what is asked before a tool from one runs, and how a server an installed plugin carries is read and asked about |
 | [connectors.md](connectors.md) | `CONNECTOR` | 21 | the installed definitions a connector call is made against, and the client that hands a credential authority one request and reads its one reply |
@@ -118,7 +119,7 @@ the routing-versus-content split they share.
 | [tools/write-file.md](tools/write-file.md) | `WRITE` | 10 | `write_file` |
 | [tools/edit-file.md](tools/edit-file.md) | `EDIT` | 9 | `edit_file` |
 | [tools/spawn-processor.md](tools/spawn-processor.md) | `SPAWN` | 6 | `spawn_processor` |
-| [tools/spawn-agent.md](tools/spawn-agent.md) | `AGENT` | 9 | `spawn_agent` |
+| [tools/spawn-agent.md](tools/spawn-agent.md) | `AGENT` | 11 | `spawn_agent` |
 | [tools/run.md](tools/run.md) | `RUN` | 30 | `run` |
 | [tools/command-line.md](tools/command-line.md) | `CMDLINE` | 18 | `run`'s command line, compiled rather than interpreted |
 | [tools/read-output.md](tools/read-output.md) | `OUTPUT` | 6 | `read_output` |

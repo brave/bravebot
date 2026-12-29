@@ -247,13 +247,25 @@ impl std::error::Error for Denial {}
 /// included, in the order of `each`, or empty where the call names none, and `efforts_of_the_call`
 /// is the same for its efforts. The gate compares every one of them for each delegate, so a call
 /// naming any private model or effort, or any model a call may not name, starts none (AGENT-9).
+///
+/// `temperature` and `temperatures_of_the_call` are the same for the sampling temperature, as the
+/// figure the planner wrote, already checked by the driver to be a number from 0 to 2. A private
+/// one starts none either.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DelegateChoices<'a> {
     pub budget: Option<&'a Labelled<u64>>,
+    /// The most tokens the whole call may give its delegates between them, divided equally among
+    /// the `delegates_of_the_call` it starts (DELEGATE-69). Read as `budget` is.
+    pub total_budget: Option<&'a Labelled<u64>>,
+    /// How many delegates the call asks for, this one included; the divisor of `total_budget`.
+    /// Zero is read as one.
+    pub delegates_of_the_call: usize,
     pub model: Option<&'a Labelled<String>>,
     pub effort: Option<&'a Labelled<String>>,
     pub models_of_the_call: &'a [Option<Labelled<String>>],
     pub efforts_of_the_call: &'a [Option<Labelled<String>>],
+    pub temperature: Option<&'a Labelled<String>>,
+    pub temperatures_of_the_call: &'a [Option<Labelled<String>>],
 }
 
 /// The field a `spawn_agent` call chose a private value for, with that value's label.
@@ -349,6 +361,41 @@ fn private_delegate_choice(
         at += 1;
     }
     None
+}
+
+/// What each delegate of a call gets of its `total_budget`: the total divided by the number of
+/// delegates the call asks for, rounded down, counting a call of none as one (DELEGATE-69).
+///
+/// The contract states what the cap is for: every delegate carries the share, so all of them
+/// together carry no more than the total (`share * delegates <= total`), and the share is the
+/// largest figure for which that holds, so none of the total is left unshared beyond the
+/// remainder of the division.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        (r as int) * (if delegates == 0 { 1int } else { delegates as int }) <= total as int,
+        (total as int) < (r as int + 1) * (if delegates == 0 { 1int } else { delegates as int }),
+))]
+pub fn share_of_total(total: u64, delegates: usize) -> u64 {
+    let count = if delegates == 0 { 1 } else { delegates };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let n = count as int;
+        let t = total as int;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(t, n);
+        vstd::arithmetic::div_mod::lemma_mod_bound(t, n);
+        assert((t / n) * n <= t) by (nonlinear_arith)
+            requires
+                t == n * (t / n) + t % n,
+                0 <= t % n,
+        ;
+        assert(t < (t / n + 1) * n) by (nonlinear_arith)
+            requires
+                t == n * (t / n) + t % n,
+                t % n < n,
+        ;
+    }
+    total / count as u64
 }
 
 /// What a run has left to give a delegate, both read from the driver: the tokens under its own
@@ -4101,12 +4148,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
 
     /// Of `delegates`, the ones this run is offered to start: those whose kind's capabilities it
     /// holds itself (DELEGATE-32). Read off the capability set the run holds now, so a turn
-    /// addressed to a definition that narrowed it is offered the narrower list.
+    /// addressed to a definition that narrowed it is offered the narrower list. A definition for a
+    /// person alone is never offered (ADDRESS-14).
     pub fn delegates_reached_from(
         &self,
         delegates: &crate::delegate::Definitions,
     ) -> crate::delegate::Definitions {
-        delegates.offered_to(&self.capabilities)
+        delegates.for_a_planner().offered_to(&self.capabilities)
     }
 
     /// The number of the run this policy belongs to, as a server declared to ask for it is told
@@ -7887,20 +7935,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                     dependency,
                 )?);
             }
-            if self.delegates.get(&kind).is_none() {
-                let kinds = self.delegates.names().join(", ");
-                return Err(self.deny(
-                    "team_board",
-                    Principle::Capability,
-                    format!("task '{id}' names no kind of delegate called '{kind}'; the kinds are {kinds}"),
-                ));
-            }
-            if isolation.is_some()
-                && self
-                    .delegates
-                    .get(&kind)
-                    .is_some_and(|spec| spec.kind() == crate::delegate::Kind::Reader)
-            {
+            let named = self.board_kind(&id, &kind)?;
+            if isolation.is_some() && named == crate::delegate::Kind::Reader {
                 return Err(self.deny(
                     "team_board",
                     Principle::Capability,
@@ -7922,6 +7958,32 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             });
         }
         Ok(declared)
+    }
+
+    /// The kind of the delegate a board task names. A task naming a kind no planner starts, one
+    /// nothing goes by or a definition kept for a person, is refused (ADDRESS-14), and the list the
+    /// refusal gives holds only what a planner may start.
+    fn board_kind(&mut self, id: &str, kind: &str) -> Gated<crate::delegate::Kind> {
+        let named = self
+            .delegates
+            .get(kind)
+            .filter(|spec| {
+                a_definition_may_be_started(
+                    spec.startable_by_person(),
+                    spec.startable_by_planner(),
+                    false,
+                )
+            })
+            .map(|spec| spec.kind());
+        if let Some(named) = named {
+            return Ok(named);
+        }
+        let kinds = self.delegates.for_a_planner().names().join(", ");
+        Err(self.deny(
+            "team_board",
+            Principle::Capability,
+            format!("task '{id}' names no kind of delegate called '{kind}'; the kinds are {kinds}; {NEXT_TURN}"),
+        ))
     }
 
     /// Record a message to another session: who sent it, who it went to, the label, how long it
@@ -8359,10 +8421,14 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     ) -> Gated<crate::delegate::DelegateSpec> {
         let DelegateChoices {
             budget,
+            total_budget,
+            delegates_of_the_call,
             model,
             effort,
             models_of_the_call,
             efforts_of_the_call,
+            temperature,
+            temperatures_of_the_call,
         } = chosen;
         let Left {
             tokens: parent_left,
@@ -8466,6 +8532,40 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             ));
         }
 
+        if let Some(label) = total_budget
+            .map(Labelled::label)
+            .filter(|label| !label.is_public())
+        {
+            return Err(self.deny(
+                "delegate",
+                Principle::Confinement,
+                format!(
+                    "total_budget is {label}, and private content must not decide how much a \
+                     call's delegates may spend; name a figure rather than pasting what was read"
+                ),
+            ));
+        }
+
+        // The call's cap, read only now that the integrity gate and the label checks have passed,
+        // and divided equally among the delegates the call asks for (DELEGATE-69). Fewer tokens
+        // than delegates leaves a share of zero, which is refused like a run with nothing left,
+        // so the delegates never carry more between them than the call was allowed.
+        let share = total_budget.map(|figure| {
+            let proof = Declassification::authorise("a call's total token budget");
+            share_of_total(figure.clone().declassify(&proof), delegates_of_the_call)
+        });
+        if share == Some(0) {
+            return Err(self.deny(
+                "delegate",
+                Principle::Capability,
+                format!(
+                    "total_budget is fewer tokens than the call has delegates ({}), which leaves \
+                     each a share of zero; raise it, or ask for fewer delegates",
+                    delegates_of_the_call.max(1)
+                ),
+            ));
+        }
+
         // Every model and effort the call names is checked here, not only this delegate's, so a
         // private one for a later delegate refuses the first and nothing starts (AGENT-9).
         if let Some(private) =
@@ -8485,13 +8585,42 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             ));
         }
 
+        // The temperatures the call names are checked the same way and by the same verified
+        // function, in the place of an effort, so a private one anywhere in the call starts none
+        // (AGENT-10).
+        if let Some(PrivateChoice::Model(label) | PrivateChoice::Effort(label)) =
+            private_delegate_choice(None, temperature, &[], temperatures_of_the_call)
+        {
+            return Err(self.deny(
+                "delegate",
+                Principle::Confinement,
+                format!(
+                    "temperature is {label}, and private content must not decide how a \
+                     delegate samples; name the figure rather than pasting what was read"
+                ),
+            ));
+        }
+
         // Read, not carried, and only now: a name has to be compared against the enumerated set
         // to select anything at all. Comparing it decides nothing an attacker steers, because
         // this run has met nothing an attacker wrote.
         let proof = Declassification::authorise("a delegate kind the planner named");
         let name = kind.clone().declassify(&proof);
-        let Some(selected) = self.delegates.get(&name).cloned() else {
-            if self.delegates.is_empty() {
+        // A definition that is for a person alone is not in the set a planner selects from, so
+        // its name is refused as one nothing goes by (ADDRESS-14).
+        let Some(selected) = self
+            .delegates
+            .get(&name)
+            .filter(|spec| {
+                a_definition_may_be_started(
+                    spec.startable_by_person(),
+                    spec.startable_by_planner(),
+                    false,
+                )
+            })
+            .cloned()
+        else {
+            if self.delegates.for_a_planner().is_empty() {
                 return Err(self.deny(
                     "delegate",
                     Principle::Capability,
@@ -8504,8 +8633,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 "delegate",
                 Principle::Capability,
                 format!(
-                    "there is no kind of delegate called '{name}'; the kinds are {}",
-                    self.delegates.names().join(", ")
+                    "there is no kind of delegate called '{name}'; the kinds are {}; {NEXT_TURN}",
+                    self.delegates.for_a_planner().names().join(", ")
                 ),
             ));
         };
@@ -8733,6 +8862,18 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             let proof = Declassification::authorise("the effort level a delegate runs at");
             named.clone().declassify(&proof)
         });
+        // Read only now, after the integrity gate, for the same reason. The driver has checked
+        // the figure; one that does not read as a number from 0 to 2 here asks for none.
+        let temperature = temperature.and_then(|named| {
+            let proof = Declassification::authorise("the sampling temperature a delegate asks for");
+            named
+                .clone()
+                .declassify(&proof)
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|figure| (0.0..=2.0).contains(figure))
+        });
 
         // The limits this run is under come first and stay, so a delegate cannot write where the
         // run that started it may not. The definition's own are read here because reading one
@@ -8769,7 +8910,9 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             .limited_to(limits)
             .started_without(without)
             .budgeted_to(asked)
+            .capped_by_call(share)
             .chosen_by_call(model, effort)
+            .sampled_at(temperature)
             .spawning_within(self.spawns.as_deref());
 
         let beneath = if spec.may_delegate() {
@@ -8955,13 +9098,26 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         else {
             return Ok(None);
         };
-        let Some(selected) = self.delegates.get(&name).cloned() else {
+        // A definition for a planner alone is not one a person addresses, and a name nothing
+        // addressable goes by is refused as any other is (ADDRESS-14).
+        let Some(selected) = self
+            .delegates
+            .get(&name)
+            .filter(|spec| {
+                a_definition_may_be_started(
+                    spec.startable_by_person(),
+                    spec.startable_by_planner(),
+                    true,
+                )
+            })
+            .cloned()
+        else {
             return Err(self.deny(
                 "address",
                 Principle::Capability,
                 format!(
                     "there is no definition called '{name}'; this session resolved {}",
-                    self.delegates.names().join(", ")
+                    self.delegates.names_for_a_person().join(", ")
                 ),
             ));
         };
@@ -9033,7 +9189,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         // A turn with no delegate left to start is offered no way to start one, as a delegate in
         // the same state is, so `spawn_agent` is not kept and its `kind` is never an empty
         // enumeration (DELEGATE-30).
-        let may_delegate = !self.delegates.is_empty();
+        let may_delegate = !self.delegates.for_a_planner().is_empty();
         let named = selected.tools();
         let kept: Vec<String> = offered
             .iter()
@@ -13802,6 +13958,51 @@ fn names_a_path(program: &str) -> bool {
 fn a_team_may_act(swarm: bool, integrity: Integrity) -> bool {
     // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
     swarm && integrity == Integrity::Trusted
+}
+
+/// The line a refusal of an unknown delegate kind ends with (DELEGATE-3). The set of kinds is
+/// fixed when a turn starts, so a definition written during a turn is offered from the next one.
+/// Fixed, so it is the same whatever name was refused.
+pub const NEXT_TURN: &str = "a definition file written or changed during \
+    this turn is offered from the next turn, so start the delegate then";
+
+/// Whether a definition that was replaced and the one that replaces it both allow a use, so the
+/// replacement does (ADDRESS-14). A later definition never gives back a use an earlier one took
+/// away, and never takes one the earlier one did not have, so the two are met.
+///
+/// [`Definitions::insert`](crate::delegate::Definitions::insert) asks this once for a person's
+/// use and once for a planner's. It reads two flags and no word of a file.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> earlier,
+        r ==> later,
+        (earlier && later) ==> r,
+))]
+pub(crate) fn a_replacement_keeps_a_use(earlier: bool, later: bool) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    earlier && later
+}
+
+/// Whether a definition may be started by the one asking (ADDRESS-14): a person's start reads the
+/// flag for a person and a planner's start reads the flag for a planner, and neither reads the
+/// other's.
+///
+/// `address`, `before_delegate` and the board check ask this of each definition a name resolves
+/// to, before anything else is read of it, and refuse a name for which it is false.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> (by_a_person ==> for_a_person),
+        r ==> (!by_a_person ==> for_a_planner),
+        (by_a_person && for_a_person) ==> r,
+        (!by_a_person && for_a_planner) ==> r,
+))]
+pub(crate) fn a_definition_may_be_started(
+    for_a_person: bool,
+    for_a_planner: bool,
+    by_a_person: bool,
+) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    (by_a_person && for_a_person) || (!by_a_person && for_a_planner)
 }
 
 /// The sentence a team send is refused with where a typed field is not one the board declares or
@@ -29938,7 +30139,11 @@ five
         }
 
         /// One task as the tool layer hands it over: every field labelled pessimistically.
-        fn proposed_task(id: &str, dependencies: &[&str], kind: &str) -> crate::board::Proposed {
+        pub(super) fn proposed_task(
+            id: &str,
+            dependencies: &[&str],
+            kind: &str,
+        ) -> crate::board::Proposed {
             crate::board::Proposed {
                 id: argument(id),
                 title: argument("a title"),
@@ -31181,6 +31386,38 @@ five
             );
         }
 
+        /// A definition written during a turn is not in the set the turn fixed, so the refusal
+        /// says when it is offered. Without it the planner has to guess the cause of the refusal.
+        #[test]
+        fn a_refusal_of_an_unknown_kind_says_a_definition_written_now_is_offered_next_turn() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(crate::delegate::Definition::from_file(
+                "rule-reviewer",
+                "checks a diff",
+                Kind::Reader,
+                None,
+                "",
+                ".bravebot/agents/rule-reviewer.md",
+            ));
+            policy.install_delegates(definitions);
+
+            let said = policy
+                .before_delegate(&argument("written-this-turn"), &argument("do it"), None)
+                .err()
+                .map(|err| err.to_string())
+                .unwrap_or_default();
+            assert!(
+                said.contains("offered from the next turn"),
+                "the refusal does not say when a new definition is offered: {said}"
+            );
+            assert!(
+                said.contains("rule-reviewer"),
+                "the refusal stopped naming the kinds it holds: {said}"
+            );
+        }
+
         /// A definition selects a kind, and what it is is that kind's: the prompt bracketing and
         /// the capabilities come from the enumerated set rather than from the file, and so does
         /// the bound where the file names none. A file that could say what a delegate holds would
@@ -31828,10 +32065,14 @@ five
         ) -> DelegateChoices<'a> {
             DelegateChoices {
                 budget: None,
+                total_budget: None,
+                delegates_of_the_call: 1,
                 model,
                 effort,
                 models_of_the_call: &[],
                 efforts_of_the_call: &[],
+                temperature: None,
+                temperatures_of_the_call: &[],
             }
         }
 
@@ -32085,6 +32326,54 @@ five
             assert_eq!(policy.delegates_started().count(), 0, "{err}");
         }
 
+        /// AGENT-10. A temperature the call names reaches the delegate's spec after the gate, and
+        /// a private one anywhere in the call's list starts none. Rejects: a gate that drops the
+        /// figure, or lets private content decide how a delegate samples.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_calls_temperature_reaches_the_spec_and_a_private_one_starts_none() {
+            let public = Labelled::new("1.3".to_string(), Label::untrusted_public());
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let spec = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        temperature: Some(&public),
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .expect("a public temperature is taken");
+            assert_eq!(spec.temperature(), Some(1.3));
+
+            let private = Labelled::new("0.2".to_string(), Label::trusted_private());
+            let list = vec![Some(public.clone()), Some(private)];
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let err = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        temperature: Some(&public),
+                        temperatures_of_the_call: &list,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .expect_err("a private temperature must refuse the call")
+                .denial;
+            assert_eq!(err.principle, Principle::Confinement, "{err}");
+            assert!(format!("{err}").starts_with("temperature is "), "{err}");
+            assert_eq!(policy.delegates_started().count(), 0, "{err}");
+        }
+
         /// AGENT-9. A run that has met something untrusted is refused by the integrity gate
         /// before the call's model or level is read, so the refusal names neither. Rejects: a
         /// gate that compares or records the call's model ahead of the integrity check.
@@ -32112,6 +32401,36 @@ five
                 !said.contains("a-model-nobody-has") && !said.contains("xhigh"),
                 "{said}"
             );
+        }
+
+        /// DELEGATE-69. A run that has met something untrusted is refused by the integrity gate
+        /// before the call's `total_budget` is read, so a total that would leave a share of zero
+        /// still gets the gate's refusal, which says nothing of the figure. Rejects: a share
+        /// computed, or a zero-share refusal made, ahead of the integrity check.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_fallen_run_is_refused_before_a_calls_total_budget_is_read() {
+            let mut sink = RecordingSink::new();
+            let mut fallen = open_policy(&mut sink).resuming(crate::label::Integrity::Untrusted);
+            let total = a_public_figure(1);
+            let err = fallen
+                .before_delegate_or_wait(
+                    &argument("reader"),
+                    &argument("read it"),
+                    None,
+                    DelegateChoices {
+                        total_budget: Some(&total),
+                        delegates_of_the_call: 3,
+                        ..DelegateChoices::default()
+                    },
+                    None,
+                    None,
+                )
+                .expect_err("a fallen run cannot delegate")
+                .denial;
+            assert_eq!(err.principle, Principle::IntegrityGate);
+            let said = format!("{err}");
+            assert!(!said.contains("total_budget"), "{said}");
         }
 
         /// DELEGATE-29. A figure the planner wrote from private content is refused, as a private
@@ -32165,6 +32484,156 @@ five
                 })
                 .collect();
             assert_eq!(budgets, [Some(30_000); 3]);
+        }
+
+        /// DELEGATE-69. A call's `total_budget` is divided equally, rounded down, among the
+        /// delegates it asks for, and each carries the least of that share, the call's per-delegate
+        /// figure, its definition's and what its parent has left. The cap only lowers. Rejects:
+        /// giving each delegate the whole total, rounding up, and a cap that raises a smaller
+        /// bound.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_total_budget_is_divided_among_the_delegates_of_the_call() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(a_definition_budgeted_at(Some(900)));
+
+            let budget_of = |policy: &mut Policy<'_, RecordingSink>,
+                             kind: &str,
+                             total: u64,
+                             delegates: usize,
+                             each: Option<u64>,
+                             left: Option<u64>| {
+                let total = a_public_figure(total);
+                let each = each.map(a_public_figure);
+                policy
+                    .before_delegate_or_wait(
+                        &argument(kind),
+                        &argument("do it"),
+                        None,
+                        DelegateChoices {
+                            budget: each.as_ref(),
+                            total_budget: Some(&total),
+                            delegates_of_the_call: delegates,
+                            ..DelegateChoices::default()
+                        },
+                        left,
+                        None,
+                    )
+                    .expect("a delegate may be started")
+            };
+
+            // Three delegates under 1000 get 333 each, not 1000 and not 334.
+            let spec = budget_of(&mut policy, "reader", 1_000, 3, None, None);
+            assert_eq!(spec.budget(), Some(333));
+            assert!(spec.lowered_by_total());
+            // A smaller figure of the call's own is kept, and the share did not lower it.
+            let spec = budget_of(&mut policy, "reader", 1_000, 3, Some(100), None);
+            assert_eq!(spec.budget(), Some(100));
+            assert!(!spec.lowered_by_total());
+            // A cap above the definition's figure leaves the definition's.
+            let spec = budget_of(&mut policy, "migrator", 9_000, 2, None, None);
+            assert_eq!(spec.budget(), Some(900));
+            assert!(!spec.lowered_by_total());
+            // The cap lowers a definition's figure too.
+            let spec = budget_of(&mut policy, "migrator", 1_000, 2, None, None);
+            assert_eq!(spec.budget(), Some(500));
+            assert!(spec.lowered_by_total());
+            // What the parent has left, when lower, is the least.
+            let spec = budget_of(&mut policy, "reader", 1_000, 2, None, Some(200));
+            assert_eq!(spec.budget(), Some(200));
+            assert!(!spec.lowered_by_total());
+        }
+
+        /// DELEGATE-69. A total equal to the number of delegates leaves each a share of one token,
+        /// which starts them, where one fewer leaves zero and starts none. Rejects: a refusal one
+        /// delegate too early.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_total_budget_equal_to_the_number_of_delegates_gives_each_one_token() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let total = a_public_figure(3);
+            let spec = policy
+                .before_delegate_or_wait(
+                    &argument("reader"),
+                    &argument("read it"),
+                    None,
+                    DelegateChoices {
+                        total_budget: Some(&total),
+                        delegates_of_the_call: 3,
+                        ..DelegateChoices::default()
+                    },
+                    None,
+                    None,
+                )
+                .expect("a share of one token may start a delegate");
+            assert_eq!(spec.budget(), Some(1));
+        }
+
+        /// DELEGATE-69. A total below the number of delegates leaves a share of zero and is
+        /// refused, as a parent with nothing left is, and the refusal takes no number. Rejects: a
+        /// zero budget handed to a delegate, which would end at once.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_total_budget_below_the_number_of_delegates_starts_none() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let total = a_public_figure(2);
+
+            let err = policy
+                .before_delegate_or_wait(
+                    &argument("reader"),
+                    &argument("read it"),
+                    None,
+                    DelegateChoices {
+                        total_budget: Some(&total),
+                        delegates_of_the_call: 3,
+                        ..DelegateChoices::default()
+                    },
+                    None,
+                    None,
+                )
+                .expect_err("a share of zero must not start a delegate");
+            assert_eq!(err.denial.principle, Principle::Capability);
+            assert!(
+                format!("{}", err.denial).contains("total_budget"),
+                "{}",
+                err.denial
+            );
+            assert_eq!(policy.delegates_started().count(), 0);
+        }
+
+        /// DELEGATE-69. A total written from private content is refused as a private figure is,
+        /// and one written after the run met something untrusted is refused by the integrity
+        /// gate, which says nothing of the figure. Rejects: reading the figure before the gate
+        /// and a total that private content may set.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_private_total_budget_cannot_direct_a_delegate() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+
+            let private = Labelled::new(5_000, Label::untrusted_private());
+            let err = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        total_budget: Some(&private),
+                        delegates_of_the_call: 2,
+                        ..DelegateChoices::default()
+                    },
+                    None,
+                    None,
+                )
+                .expect_err("a private figure must not steer a delegate");
+            assert_eq!(err.denial.principle, Principle::Confinement);
+            let said = format!("{}", err.denial);
+            assert!(said.contains("total_budget"), "{said}");
+            assert!(!said.contains("5000"), "{said}");
+            assert_eq!(policy.delegates_started().count(), 0);
         }
 
         /// DELEGATE-29. A child is held to what its parent has left, so a parent cannot exceed its
@@ -34713,6 +35182,7 @@ five
             for (spawns, kept) in [
                 (Some(vec![]), false),
                 (Some(vec!["nothing-goes-by-this".to_string()]), false),
+                (Some(vec!["person-only".to_string()]), false),
                 (Some(vec!["checker".to_string()]), true),
                 (None, true),
             ] {
@@ -34723,6 +35193,19 @@ five
                     Policy::begin(routing, ReleasePlan::new(), all_capabilities(), &mut sink)
                         .unwrap();
                 let mut definitions = Definitions::default();
+                // ADDRESS-14: a definition kept for a person is installed and no delegate a
+                // planner may start, so a list naming only it leaves nothing to start.
+                definitions.insert(
+                    Definition::from_file(
+                        "person-only",
+                        "for a person",
+                        Kind::Reader,
+                        None,
+                        "",
+                        ".bravebot/agents/person-only.md",
+                    )
+                    .startable_by(true, false),
+                );
                 let mut definition = Definition::from_file(
                     "coordinator",
                     "starts the others",
@@ -35030,6 +35513,153 @@ five
                     "a refused name narrowed the turn anyway"
                 );
                 assert!(!policy.finish());
+            }
+        }
+
+        /// ADDRESS-14. A board task naming a definition kept for a person is refused whole, and the
+        /// refusal lists only the kinds a planner may start. One kept for a planner is accepted.
+        ///
+        /// Rejects: a board check that takes every definition, and a refusal that lists the name of
+        /// a definition kept for a person.
+        #[test]
+        fn a_board_task_cannot_name_a_definition_kept_for_a_person() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink).with_swarm(true);
+            let mut definitions = Definitions::default();
+            for (name, by_person, by_planner) in
+                [("person-only", true, false), ("planner-only", false, true)]
+            {
+                definitions.insert(
+                    Definition::from_file(
+                        name,
+                        "d",
+                        Kind::Reader,
+                        None,
+                        "",
+                        format!(".bravebot/agents/{name}.md"),
+                    )
+                    .startable_by(by_person, by_planner),
+                );
+            }
+            policy.install_delegates(definitions);
+
+            assert!(
+                policy
+                    .before_team_board(&[super::delegates::proposed_task(
+                        "one",
+                        &[],
+                        "planner-only"
+                    )])
+                    .is_ok(),
+                "a definition kept for a planner was refused on the board"
+            );
+            let refused = policy.before_team_board(&[super::delegates::proposed_task(
+                "one",
+                &[],
+                "person-only",
+            )]);
+            assert!(
+                refused.is_err(),
+                "a definition kept for a person was accepted"
+            );
+            let said = refused.err().map(|denial| denial.to_string());
+            let listed = said
+                .as_deref()
+                .and_then(|said| said.split_once("the kinds are "))
+                .map(|(_, kinds)| kinds.to_owned());
+            assert!(
+                listed.as_deref().is_some_and(
+                    |kinds| kinds.contains("planner-only") && !kinds.contains("person-only")
+                ),
+                "{said:?}"
+            );
+        }
+
+        /// ADDRESS-14. A definition for a planner alone is no name a person can address, and the
+        /// refusal does not list it; one for a person alone is no kind a planner can start, and its
+        /// refusal does not list it either. A definition allowing both is reachable both ways.
+        #[test]
+        fn a_definition_is_addressed_and_started_only_by_the_uses_it_allows() {
+            fn with_uses<'s>(
+                address: &str,
+                sink: &'s mut RecordingSink,
+            ) -> Policy<'s, RecordingSink> {
+                let mut routing = routing_with("task", "look into it");
+                routing.insert_trusted(ADDRESSED, address);
+                let mut policy =
+                    Policy::begin(routing, ReleasePlan::new(), all_capabilities(), sink).unwrap();
+                let mut definitions = Definitions::default();
+                for (name, by_person, by_planner) in [
+                    ("both", true, true),
+                    ("person-only", true, false),
+                    ("planner-only", false, true),
+                ] {
+                    definitions.insert(
+                        Definition::from_file(
+                            name,
+                            "d",
+                            Kind::Reader,
+                            None,
+                            "",
+                            format!(".bravebot/agents/{name}.md"),
+                        )
+                        .startable_by(by_person, by_planner),
+                    );
+                }
+                policy.install_delegates(definitions);
+                policy
+            }
+
+            for (name, reachable) in [
+                ("both", true),
+                ("person-only", true),
+                ("planner-only", false),
+            ] {
+                let mut sink = RecordingSink::new();
+                let mut policy = with_uses(name, &mut sink);
+                let addressed = policy.address(&OFFERED);
+                assert_eq!(addressed.is_ok(), reachable, "addressing {name}");
+                if let Err(refused) = addressed {
+                    let said = refused.to_string();
+                    assert!(
+                        said.contains("both") && said.contains("person-only"),
+                        "the refusal omits what a person may address: {said}"
+                    );
+                    assert!(
+                        said.matches("planner-only").count() == 1,
+                        "the refusal lists the name as one a person may address: {said}"
+                    );
+                }
+            }
+
+            for (name, reachable) in [
+                ("both", true),
+                ("person-only", false),
+                ("planner-only", true),
+            ] {
+                let mut sink = RecordingSink::new();
+                let mut policy = with_uses("both", &mut sink);
+                assert!(
+                    matches!(policy.address(&OFFERED), Ok(Some(_))),
+                    "the line names a definition a person may address"
+                );
+                let started = policy.before_delegate(
+                    &super::delegates::argument(name),
+                    &super::delegates::argument("look"),
+                    None,
+                );
+                assert_eq!(started.is_ok(), reachable, "starting {name}");
+                if let Err(refused) = started {
+                    let said = refused.to_string();
+                    assert!(
+                        said.contains("both") && said.contains("planner-only"),
+                        "the refusal omits what a planner may start: {said}"
+                    );
+                    assert!(
+                        said.matches("person-only").count() == 1,
+                        "the refusal lists the name as one a planner may start: {said}"
+                    );
+                }
             }
         }
 

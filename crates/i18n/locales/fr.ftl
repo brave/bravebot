@@ -3250,7 +3250,7 @@ command-caffeinate = Garder l'ordinateur éveillé tant qu'un tour ou une boucle
 command-voice = Mode vocal (on, off, mute, status) ou choix du fournisseur, du modèle, de la voix
 voice-already-active = Le mode vocal est déjà actif (F8 pour couper le micro, F7 ou /voice off pour arrêter).
 voice-already-off = Le mode vocal est déjà désactivé.
-voice-unknown-option = Option /voice inconnue `{ $option }`. Utilisez : /voice [on | off | mute | talk | status | provider | model | voice | voices | output]
+voice-unknown-option = Option /voice inconnue `{ $option }`. Utilisez : /voice [on | off | mute | talk | discard | status | provider | model | voice | voices | output]
 voice-choice-set = Réglage vocal { $setting } défini sur { $value } pour le prochain démarrage vocal.
 voice-choice-needs-value = Indiquez une valeur après /voice { $setting }.
 voice-choice-refused = Réglage vocal inchangé : { $error }
@@ -3266,6 +3266,8 @@ voice-talk-nothing-sent = Appuyer pour parler : rien n'a été enregistré, donc
 voice-talk-muted = Appuyer pour parler : le microphone est coupé. Appuyez sur F8 pour le réactiver, puis sur F9 pour parler.
 voice-talk-connecting = Appuyer pour parler : connexion vocale en cours. Appuyez de nouveau sur F9 dans un instant.
 voice-talk-not-manual = Appuyer pour parler est désactivé. Réglez voice.vadMode sur manual dans votre fichier de réglages, puis relancez /voice.
+voice-talk-discarded = Appuyer pour parler : abandonné. Rien n'a été envoyé. Appuyez sur F9 pour reparler.
+voice-discard-nothing-open = Appuyer pour parler : aucun tour n'est ouvert, il n'y a donc rien à abandonner. Appuyez sur F9 pour en commencer un.
 voice-started = Mode vocal actif ({ $model }, voix : { $voice }). Parlez naturellement ; F8 coupe le micro, F7 ou /voice off arrête.
 voice-started-push-to-talk = Mode vocal actif ({ $model }, voix : { $voice }). Appuyez sur F9 pour parler puis de nouveau pour envoyer ; F8 coupe le micro, F7 ou /voice off arrête.
 voice-start-failed = Impossible de démarrer le mode vocal : { $error }
@@ -3782,6 +3784,8 @@ failure-with-backend = { $what }, envoyée vers { $backend }
 failure-with-model = { $what }, avec le modèle { $model }
 failure-with-conceded = { $what }, les nouvelles tentatives ayant retiré { $fields }
 failure-refused-next = Choisissez un autre modèle avec `/model`, ou lancez `bravebot doctor` pour voir le point d'accès et l'endroit où le journal de diagnostic est conservé
+# Dit à la place de failure-refused-next quand la requête d'un tour précédent a aussi été refusée telle quelle avec un autre modèle, de sorte que la conversation conservée est peut-être en cause (BACKEND-37). Ne contient rien de ce que le service a écrit.
+failure-refused-repeated-next = Un autre modèle a refusé la même conversation, elle est donc peut-être en cause. Lancez `/compact` pour la remplacer par un résumé ou démarrez une nouvelle session, et lancez `bravebot doctor` pour voir le point d'accès et l'endroit où le journal de diagnostic est conservé
 # Dit pour le 404 d'une passerelle configurée à une requête de conversation, avec le statut après.
 failure-gateway-no-endpoint = la passerelle n'a aucun point d'accès disponible pour ce modèle et ce compte
 failure-gateway-no-endpoint-next = L'identifiant du modèle est peut-être erroné, ou les paramètres de confidentialité ou de politique de données de votre compte sur la passerelle l'excluent peut-être; choisissez un autre modèle avec `/model`, ou consultez les paramètres de compte de la passerelle pour voir ce que le compte autorise
@@ -4699,6 +4703,8 @@ delegate-memory-in-home =
     }
 delegate-isolation-not-read =
     { $definition } est chargé sans copie de travail à part : sa ligne isolation indique { $value }, et seuls checkout et worktree en demandent une
+delegate-mode-not-a-use =
+    { $definition } n'est pas chargé : sa ligne mode doit valoir primary, subagent ou all
 delegate-effort-not-a-level =
     { $definition } demande l'effort { $effort }, qui n'est aucun de { $levels }, donc son délégué garde l'effort du tour qui le lance
 delegate-writes-not-read =

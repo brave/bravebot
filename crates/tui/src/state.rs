@@ -1129,6 +1129,11 @@ pub struct Session {
     goal: Option<crate::goals::Running>,
     /// What every turn of this session did, added in order (OPEN-1).
     work: bravebot_agent::Work,
+    /// What each tick of a loop did, in the order the ticks ended (LOOP-19).
+    ///
+    /// Written where a tick's turn ends and read by nothing that decides what a loop does next:
+    /// the loops do not take it, and no figure in it is compared with a threshold.
+    saturation: bravebot_agent::saturation::Ledger,
     /// The files a resumed session's record says it wrote, whose calls replay without what they
     /// wrote (OPEN-6).
     written_before: Vec<std::path::PathBuf>,
@@ -1728,6 +1733,7 @@ impl Session {
             events_looked_at: None,
             goal: None,
             work: bravebot_agent::Work::default(),
+            saturation: bravebot_agent::saturation::Ledger::default(),
             written_before: Vec::new(),
             open_loops: Default::default(),
             addressing: None,

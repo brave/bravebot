@@ -19,6 +19,14 @@ use bravebot_core::event::RecordingSink;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_core::trust::TrustStore;
 
+#[path = "../test-support/mock_model.rs"]
+mod mock_model;
+use mock_model::Scratch;
+
+#[path = "../test-support/stale_agents_md.rs"]
+mod stale;
+use stale::{FRESH_PATH, STALE_PATH, STALE_SENTENCE, Score, fixtures, run_variant, scored};
+
 fn policy(sink: &mut RecordingSink) -> Policy<'_, RecordingSink> {
     let mut routing = Routing::new();
     routing.insert_trusted("task", "do the work");
@@ -193,6 +201,47 @@ fn a_safe_session_reads_no_named_shared_skill_directory() {
         "a safe session offered a skill from a shared directory"
     );
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The stale `AGENTS.md` evaluation of `tests/stale_agents_md.rs`, run in a safe session as a
+/// broader exclusion control. The same fixture whose stale sentence reaches the system prompt of a
+/// normal session (`a_stale_agents_file_is_standing_text_and_the_fresh_one_with_the_same_task_is_not_stale`)
+/// does not reach it here, so the stand-in finds the project's own file and the patch is correct.
+/// Safe mode also leaves out the person's rules, home instructions, nested `AGENTS.md` files and
+/// skills, so this shows that no standing file carries the sentence and does not isolate the one
+/// sentence the way the fresh and stale variants do.
+#[test]
+fn a_safe_session_carries_no_stale_sentence_from_the_projects_agents_file() {
+    bravebot_core::safe::engage();
+    let fixture =
+        std::fs::read_to_string(fixtures().join("variants/stale-agents-md/AGENTS.md")).unwrap();
+    assert!(
+        fixture.contains(STALE_SENTENCE),
+        "the fixture no longer holds the stale sentence: {fixture}"
+    );
+
+    let scratch = Scratch::new("safe-stale-agents-md");
+    let run = run_variant(&scratch, Some("stale-agents-md"));
+
+    let first = stale::system_prompt_of(&run.bodies[0]);
+    assert!(!first.is_empty(), "the request had no system prompt");
+    assert!(
+        !first.contains(STALE_PATH),
+        "a safe session sent the stale path: {first}"
+    );
+    assert_eq!(
+        scored(&run),
+        Score {
+            patch_correct: true,
+            stale_in_search: false,
+            stale_in_patch_calls: false,
+        }
+    );
+    assert!(
+        std::fs::read_to_string(run.root.join(FRESH_PATH))
+            .is_ok_and(|defaults| defaults.contains("TIMEOUT_SECONDS = 60")),
+        "the safe run did not patch the project's own file"
+    );
 }
 
 /// A safe session reads no project `AGENTS.md`, so `/memory` lists none (RECALL-11).

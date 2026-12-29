@@ -225,6 +225,8 @@ pub enum VoiceEvent {
     NothingSent,
     /// A push-to-talk turn ended, and its audio is being committed for a reply.
     TurnSent,
+    /// A push-to-talk turn was discarded: its audio was dropped and no reply was asked for.
+    TurnDiscarded,
     Stopped,
 }
 
@@ -252,6 +254,9 @@ pub enum VoiceCommand {
     /// Push to talk: `true` begins a turn, `false` ends it. Has no effect unless the session was
     /// started with manual turns.
     Talk(bool),
+    /// Push to talk: drop the open turn's audio without committing it. Has no effect unless the
+    /// session was started with manual turns and a turn is open.
+    Discard,
     /// Give the voice model a line the person typed.
     TypedText(String),
     Stop,
@@ -660,6 +665,14 @@ impl VoiceHandle {
         drop(self.commands.push(VoiceCommand::Talk(talking)));
     }
 
+    /// Discard the open push-to-talk turn: the audio captured so far is dropped here and cleared
+    /// from the service's buffer, nothing is committed and no response is asked for
+    /// ([`VoiceEvent::TurnDiscarded`]). A session that was not started with `vadMode` `manual`, or
+    /// that has no open turn, ignores it.
+    pub fn discard_turn(&self) {
+        drop(self.commands.push(VoiceCommand::Discard));
+    }
+
     /// Deliver the planner's completed answer for a delegated `run_task` call.
     pub fn complete_task(&self, call_id: String, summary: String) {
         drop(
@@ -929,6 +942,7 @@ fn wait_out(
                 VoiceCommand::Answer { .. }
                 | VoiceCommand::Announce(_)
                 | VoiceCommand::Talk(_)
+                | VoiceCommand::Discard
                 | VoiceCommand::TypedText(_),
             ) => {}
             None => {
@@ -1167,6 +1181,27 @@ fn run_voice_loop<S: Sink>(
                             }
                         };
                         if let Err(err) = sent {
+                            event_tx.send(VoiceEvent::Error(err.to_string()));
+                            should_stop = true;
+                            break;
+                        }
+                    }
+                }
+                Some(VoiceCommand::Discard) => {
+                    if manual && talking {
+                        talking = false;
+                        mic_buf.clear();
+                        turn_samples = 0;
+                        event_tx.send(VoiceEvent::TurnDiscarded);
+                        if !waiting_for_task {
+                            let rest = if muted {
+                                VoiceState::Muted
+                            } else {
+                                VoiceState::Listening
+                            };
+                            emit_state(event_tx, &mut state, rest);
+                        }
+                        if let Err(err) = provider.send(ClientCommand::ClearAudio) {
                             event_tx.send(VoiceEvent::Error(err.to_string()));
                             should_stop = true;
                             break;
@@ -2191,6 +2226,135 @@ mod tests {
         );
     }
 
+    /// Discarding the open turn drops what was captured, clears the service's buffer and asks for
+    /// nothing, and the next turn is a whole turn of its own.
+    ///
+    /// Rejects a discard that commits or asks for a reply, one that leaves the service's buffer
+    /// uncleared, one that leaves the turn open so the next turn cannot begin, and one that does
+    /// not say the turn was discarded.
+    #[test]
+    fn discarding_a_turn_clears_the_audio_and_the_next_turn_still_commits() {
+        let mut talk = push_to_talk_session(None);
+        talk.handle.set_talking(true);
+        wait_until(&talk.sent, |s| s.contains(&ClientCommand::ClearAudio));
+        talk.mic
+            .lock()
+            .unwrap()
+            .extend(vec![2_i16; MIC_CHUNK_SAMPLES]);
+        wait_until(&talk.sent, |s| {
+            s.iter()
+                .any(|c| matches!(c, ClientCommand::SendAudio(a) if a[0] == 2))
+        });
+        talk.handle.discard_turn();
+        let events = drain_until(&talk.handle, |e| *e == VoiceEvent::TurnDiscarded);
+        assert_eq!(
+            events.last(),
+            Some(&VoiceEvent::TurnDiscarded),
+            "{events:?}"
+        );
+        wait_until(&talk.sent, |s| {
+            s.iter()
+                .filter(|c| **c == ClientCommand::ClearAudio)
+                .count()
+                == 2
+        });
+        wait_until_microphone_is_read(
+            &talk.mic,
+            64,
+            "the microphone was not read after discarding",
+        );
+        assert!(
+            !talk.sent.lock().unwrap().iter().any(|c| matches!(
+                c,
+                ClientCommand::CommitAudio | ClientCommand::RequestResponse
+            )),
+            "a discarded turn was committed"
+        );
+
+        talk.handle.set_talking(true);
+        wait_until(&talk.sent, |s| {
+            s.iter()
+                .filter(|c| **c == ClientCommand::ClearAudio)
+                .count()
+                == 3
+        });
+        talk.mic
+            .lock()
+            .unwrap()
+            .extend(vec![3_i16; MIC_CHUNK_SAMPLES]);
+        wait_until(&talk.sent, |s| {
+            s.iter()
+                .any(|c| matches!(c, ClientCommand::SendAudio(a) if a[0] == 3))
+        });
+        talk.handle.set_talking(false);
+        wait_until(&talk.sent, |s| s.contains(&ClientCommand::RequestResponse));
+        talk.handle.stop_and_join();
+
+        assert_eq!(
+            *talk.sent.lock().unwrap(),
+            [
+                ClientCommand::ClearAudio,
+                ClientCommand::SendAudio(vec![2; MIC_CHUNK_SAMPLES]),
+                ClientCommand::ClearAudio,
+                ClientCommand::ClearAudio,
+                ClientCommand::SendAudio(vec![3; MIC_CHUNK_SAMPLES]),
+                ClientCommand::CommitAudio,
+                ClientCommand::RequestResponse
+            ]
+        );
+    }
+
+    /// A discard with no turn open sends nothing and reports nothing.
+    ///
+    /// Rejects a loop that clears the service's buffer, or reports a discarded turn, when there
+    /// was no turn to discard.
+    #[test]
+    fn discarding_with_no_turn_open_does_nothing() {
+        let mut talk = push_to_talk_session(None);
+        talk.handle.discard_turn();
+        wait_until_microphone_is_read(&talk.mic, 64, "the microphone was not read");
+        talk.handle.set_talking(true);
+        wait_until(&talk.sent, |s| s.contains(&ClientCommand::ClearAudio));
+        talk.handle.set_talking(false);
+        let events = drain_until(&talk.handle, |e| *e == VoiceEvent::NothingSent);
+        talk.handle.stop_and_join();
+
+        assert!(!events.contains(&VoiceEvent::TurnDiscarded), "{events:?}");
+        assert_eq!(*talk.sent.lock().unwrap(), [ClientCommand::ClearAudio]);
+    }
+
+    /// A session with server detection has no turns, so a discard sends nothing even after a start.
+    ///
+    /// Rejects a loop that clears the service's buffer on a discard in `server` mode.
+    #[test]
+    fn a_server_detection_session_ignores_discard() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mic = Arc::new(Mutex::new(Vec::new()));
+        let mut handle = VoiceHandle::start_with(
+            Box::new(MockProvider {
+                incoming: VecDeque::new(),
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(EchoAudio {
+                mic: Arc::clone(&mic),
+                queued: Arc::default(),
+            }),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        handle.set_talking(true);
+        handle.discard_turn();
+        wait_until_microphone_is_read(&mic, 64, "the microphone was not read");
+        handle.stop_and_join();
+
+        let sent = sent.lock().unwrap();
+        assert!(
+            sent.iter()
+                .all(|c| matches!(c, ClientCommand::SendAudio(_))),
+            "{sent:?}"
+        );
+    }
+
     fn wait_until(sent: &Arc<Mutex<Vec<ClientCommand>>>, done: impl Fn(&[ClientCommand]) -> bool) {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while !done(&sent.lock().unwrap()) {
@@ -2933,6 +3097,9 @@ mod tests {
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
             vad_mode: Default::default(),
+            vad_threshold: 0.5,
+            vad_prefix_padding_ms: 300,
+            vad_silence_ms: 500,
             output_modality: crate::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
@@ -2980,6 +3147,9 @@ mod tests {
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
             vad_mode: Default::default(),
+            vad_threshold: 0.5,
+            vad_prefix_padding_ms: 300,
+            vad_silence_ms: 500,
             output_modality: crate::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
