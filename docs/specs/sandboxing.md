@@ -3323,12 +3323,17 @@ lines of the person's `~/.ssh/config` ([SANDBOX-16](#SANDBOX-16)). In particular
   refuses it; the same directory read is allowed, and the refusal at `/reach` is the one sentence a
   credential directory gets. A directory later replaced by a link to `~/.ssh`, or for a write to a
   persistence location, is dropped from the profile and from the plan.
-- A directory is held to the one allowed. The record keeps the device and inode of the directory
-  at the name, read without following a link, when it is allowed, and a name that leads to another
+- A directory is held to the one allowed. The record keeps the identity of the directory at the
+  name, its creation time and inode as the record keeps the workspace root's, read where the name
+  is a directory and not a link, when it is allowed. Linux gives a freed inode to the next
+  directory made, so there the creation time is what tells a directory made again at the name
+  apart. A name that leads to another
   directory when a stage starts (replaced, or relinked to a directory that is not refused anyway)
   is dropped from the profile and from the plan, as for a `request_path` grant
-  ([SANDBOX-28](#SANDBOX-28)). A directory line written before the identity was kept grants
-  nothing on a platform that reports an inode, and the person allows it again. On Linux the
+  ([SANDBOX-28](#SANDBOX-28)). A directory that the filesystem cannot say the creation time of is
+  refused by `/reach` on Unix. A directory line written without the identity grants
+  nothing on Unix, and the person allows it again. A line that removes a grant carries no identity
+  and removes every grant of the name. On Linux the
   row is opened without following a link in its last component, so a name relinked between that
   check and the sandbox opening the row is not followed; on macOS the profile matches the path a
   process ends up opening, so a name relinked gives the target nothing, and no row names an inode
@@ -4367,7 +4372,7 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   follows, so a name that became a link after the policy was built and before the entry is written
   is given the entry at its new target. The judgement made as each stage's policy is built is the
   only check there, and a test of this on Windows does not exist. This is the same judgement a directory given by
-  `/reach` receives ([SANDBOX-23](#SANDBOX-23)), including the device and inode it was allowed for. The session holds the grant only, so a `git
+  `/reach` receives ([SANDBOX-23](#SANDBOX-23)), including a check of the directory it was allowed for, which a `/reach` grant makes by creation time and inode. The session holds the grant only, so a `git
   switch` that changes what is at the path leaves the grant in place and the row follows the
   directory approved.
   The comparison with the credential and persistence locations folds case where the platform's

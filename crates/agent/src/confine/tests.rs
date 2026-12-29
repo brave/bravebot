@@ -6578,7 +6578,7 @@ fn a_session_with_no_home_lends_no_agent_socket() {
 fn remembered(binary: &str, operation: Option<&str>, reached: Reached, write: bool) -> Grant {
     // A directory is pinned to the one at its name now, as `/reach` pins it.
     let identity = match &reached {
-        Reached::Directory(path) => crate::workspace::PathReach::identity_at(path),
+        Reached::Directory(path) => crate::reach::directory_identity(path),
         Reached::Scope(_) => None,
     };
     Grant {

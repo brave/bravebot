@@ -34,7 +34,6 @@
 
 use crate::granted::WrittenPath;
 use crate::trusted::Identity;
-use crate::workspace::PathReach;
 use bravebot_core::command::Step;
 use bravebot_i18n::t;
 use bravebot_sandbox::scope::{Address, Scope, judged_directory};
@@ -141,12 +140,12 @@ pub struct Grant {
     /// checkout's own files decide the behaviour of (`make`, `npm run`, `sh script.sh`), so an
     /// answer about one checkout's `make check` is not one about the next checkout's.
     pub workspace: Option<Workspace>,
-    /// The device and inode of the directory a person allowed, read without following a link where
-    /// the grant was made, for a [`Reached::Directory`] (SANDBOX-23). `None` for a scope, and for a
-    /// directory on a platform that reports none. A grant with none is not pinned, as a
-    /// [`crate::workspace::PathReach`] with none is not; the record never holds one for a
-    /// directory on a platform that reports an inode ([`Written::into_grant`]).
-    pub identity: Option<(u64, u64)>,
+    /// The identity of the directory a person allowed, its creation time and inode as the
+    /// checkout's is kept, read where the name was a directory and not a link when the grant was
+    /// made, for a [`Reached::Directory`] (SANDBOX-23). `None` for a scope. On Unix the record
+    /// holds no directory grant without one ([`Written::into_grant`]), and `/reach` makes none
+    /// ([`grants_for`]). Elsewhere a grant with none is not pinned.
+    pub identity: Option<Identity>,
 }
 
 /// The operation word of an argument vector: its first argument, unless that is an option.
@@ -278,14 +277,14 @@ impl Grant {
     /// The directory to open, judged again against `home` now, or `None` where it is refused. A
     /// link that has since been pointed at `~/.ssh`, or for a write at a persistence location, is
     /// refused here whatever it was when it was allowed, as is a name that now leads to another
-    /// directory than the one allowed, by its device and inode (SANDBOX-23).
+    /// directory than the one allowed, by its creation time and inode (SANDBOX-23).
     pub fn directory(&self, home: &Path, state: Option<&Path>) -> Option<PathBuf> {
         match &self.reached {
             Reached::Directory(path) => {
                 let judged = judged_directory(path, home, state, self.write)?;
                 match self.identity {
                     Some(approved) => {
-                        (PathReach::identity_at(&judged) == Some(approved)).then_some(judged)
+                        (directory_identity(&judged) == Some(approved)).then_some(judged)
                     }
                     None => Some(judged),
                 }
@@ -315,6 +314,15 @@ impl Grant {
             ),
         }
     }
+}
+
+/// The identity of the directory at `path`, or `None` where `path` is a link, is not a directory,
+/// or is on a filesystem that cannot say when it was made.
+pub fn directory_identity(path: &Path) -> Option<Identity> {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|found| found.is_dir())
+        .then(|| Identity::of(path))
+        .flatten()
 }
 
 /// Whether this session may add to the record, which is whether it may add to the state directory.
@@ -347,12 +355,12 @@ struct Written {
     allowed: String,
     session: Option<String>,
     workspace: Option<WrittenWorkspace>,
-    /// The device and inode of `directory` when it was allowed. A line from before this field has
-    /// none, and for a directory on a platform that reports an inode it grants nothing. A revoke
-    /// and a scope carry none and spell no key, so a binary that predates the field and refuses
-    /// unknown fields still reads them.
+    /// The identity of `directory` when it was allowed, on an `allow` line only. An `allow` line
+    /// for a directory without one grants nothing on Unix. A revoke and a scope carry none and
+    /// spell no key, so a binary that predates the field and refuses unknown fields still reads
+    /// them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    identity: Option<(u64, u64)>,
+    identity: Option<Identity>,
 }
 
 /// The key a person chose at a run prompt for the repositories of one owner on one host, which a
@@ -675,7 +683,13 @@ fn grants_for(
     here: Option<Workspace>,
 ) -> Option<Vec<Grant>> {
     let identity = match reached {
-        Reached::Directory(path) => PathReach::identity_at(path),
+        Reached::Directory(path) => {
+            // A directory the filesystem cannot tell from another made at its name is not
+            // remembered, since the record would grant nothing for it (`Written::into_grant`).
+            let identity = directory_identity(path);
+            (identity.is_some() || !cfg!(unix)).then_some(())?;
+            identity
+        }
         Reached::Scope(_) => None,
     };
     let mut made: Vec<Grant> = Vec::new();
@@ -1175,7 +1189,7 @@ mod tests {
     /// A grant of `reached` to `binary` bound to the checkout at `root`.
     fn bound_grant(binary: &str, reached: Reached, lifetime: Lifetime, root: &Path) -> Grant {
         let identity = match &reached {
-            Reached::Directory(path) => PathReach::identity_at(path),
+            Reached::Directory(path) => directory_identity(path),
             Reached::Scope(_) => None,
         };
         Grant {
@@ -1687,9 +1701,10 @@ mod tests {
         );
     }
 
-    /// A directory that was allowed is bound to the device and inode it had then: a name replaced
-    /// by another directory, or relinked to one that is not refused anyway, gets no row, the same
-    /// name untouched keeps it, and a line written before the identity was kept grants nothing.
+    /// A directory that was allowed is bound to the creation time and inode it had then: a name
+    /// replaced by another directory, or relinked to one that is not refused anyway, gets no row,
+    /// the same name untouched keeps it, and a line written before the identity was kept grants
+    /// nothing.
     /// The regressions they reject: a grant that keeps the name alone, which hands a program
     /// whatever directory is later put at it, and a line without an identity read as a grant.
     #[cfg(unix)]
@@ -1706,9 +1721,8 @@ mod tests {
         assert_eq!(held.len(), 1);
         assert_eq!(held[0].directory(&place.profile, None), Some(named.clone()));
 
-        // The original is moved aside and kept, not removed: a filesystem may give a directory
-        // made right after one was removed the inode that one had, which is the same directory
-        // to an identity of device and inode.
+        // The original is moved aside and kept, not removed, so the directory made at the name is
+        // told apart by its inode on every filesystem. A reused inode is the next test's case.
         std::fs::rename(&named, place.profile.join("moved-aside")).expect("move aside");
         std::fs::create_dir(&named).expect("another directory");
         assert_eq!(held[0].directory(&place.profile, None), None, "replaced");
@@ -1780,6 +1794,48 @@ mod tests {
             "a revoke with no identity left the row: {:?}",
             place.held("s")
         );
+    }
+
+    /// A directory grant whose recorded inode is the inode at the name now, and whose recorded
+    /// creation time is not, gives no row. Linux gives a freed inode to the next directory made, so
+    /// a directory removed and made again at the name can have the inode the grant recorded, and the
+    /// creation time is what tells it apart. The regression it rejects: a grant pinned by inode
+    /// alone, which an `always` grant keeps for whatever directory is made at the name later.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_grant_is_refused_where_only_the_inode_matches() {
+        let place = Place::new("same-inode");
+        let named = place.profile.join("shared");
+        std::fs::create_dir(&named).expect("shared");
+        place.say("s", &format!("{} always -- ls", named.display()));
+        let store = Store::new(&place.home);
+        let written = std::fs::read_to_string(store.path()).expect("record");
+        assert_eq!(
+            place.held("s")[0].directory(&place.profile, None),
+            Some(named.clone()),
+            "the fixture grants nothing"
+        );
+
+        for field in ["made", "made_nanos"] {
+            let mut line: serde_json::Value = serde_json::from_str(written.trim()).expect("json");
+            let time = &mut line["identity"][field];
+            let number = time.as_u64().expect("a recorded creation time");
+            *time = (number + 1).into();
+            assert!(
+                line["identity"]["inode"].as_u64().is_some(),
+                "the record keeps no inode: {line}"
+            );
+            std::fs::write(store.path(), format!("{line}\n")).expect("rewrite");
+
+            let held = place.held("s");
+            assert_eq!(held.len(), 1, "{field}: {held:?}");
+            assert_eq!(
+                held[0].directory(&place.profile, None),
+                None,
+                "{field} differs and the inode matches, and the grant still gave a row"
+            );
+        }
     }
 
     /// Write is a directory's alone, and a line with an assignment in front of a stage is refused.

@@ -1119,7 +1119,7 @@ fn a_status_report_reads_the_state_directory_of_its_profile_only() {
         allowed: "2026-01-02".to_string(),
         lifetime: Lifetime::Always,
         workspace: bravebot_agent::reach::Workspace::of(workspace.root()),
-        identity: bravebot_agent::workspace::PathReach::identity_at(&granted),
+        identity: bravebot_agent::reach::directory_identity(&granted),
     };
     // Every record a person's own directory holds about this checkout, planted in `home`.
     let plant = |home: &std::path::Path, id: &str| {

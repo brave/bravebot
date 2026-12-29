@@ -272,7 +272,7 @@ fn a_program_in_a_directory_a_remembered_grant_lets_a_stage_write_is_asked_about
         allowed: "2026-10-07".to_string(),
         lifetime: Lifetime::Session(SESSION.to_string()),
         workspace: Some(here),
-        identity: bravebot_agent::workspace::PathReach::identity_at(&venv),
+        identity: bravebot_agent::reach::directory_identity(&venv),
     };
     assert!(
         Store::new(&state).allow(&grant),
