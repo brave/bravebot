@@ -3526,9 +3526,9 @@ reads when it shares its parent's system prompt, for every kind. A delegate at t
 `spawn_agent` and is told neither.
 
 The text is a constant of the driver. It names no tool the turn is not offered
-([TOOL-6](tools/tool-surface.md#TOOL-6)), no size and no threshold, and it changes no gate:
+([TOOL-6](tools/tool-surface.md#TOOL-6)), no size and no threshold, and it is no gate:
 [DELEGATE-2](#DELEGATE-2), [AGENT-1](tools/spawn-agent.md#AGENT-1) and the routing of what a
-delegate returns are as they were, and nothing in the driver reads a delegate's words to decide
+delegate returns do not depend on it, and nothing in the driver reads a delegate's words to decide
 whether to start another.
 
 **Why.** Each delegate costs the planner a request to start it and one to wait for it, and the
@@ -3536,14 +3536,12 @@ delegate its own requests, each carrying the conversation so far. A single small
 delegate returns the same answer for more requests.
 
 **Known costs.** The paragraph is advice to a model. A planner may still delegate small work, and
-the test that compares an inline read with a fan-out scripts both shapes, so it pins the request
-counts of each and the prompt sent, not what a model chooses. Each planner request carries about
-ninety more tokens of trusted instruction.
+the tests pin the text the planner and a delegate are sent, not what a model chooses. The planner
+paragraph is about ten tokens longer on each planner request.
 
 `verified-by: bravebot_agent::turn::prompts::the_planner_is_told_to_start_in_its_own_context_before_it_is_told_to_delegate`
 `verified-by: bravebot_agent::turn::prompts::planning_and_for_a_person_name_only_offered_tools`
 `verified-by: bravebot_agent::turn::the_planner_is_sent_the_single_context_guidance_ahead_of_the_instruction_to_spawn`
-`verified-by: bravebot_agent::turn::a_single_small_read_costs_fewer_requests_inline_than_through_a_delegate_for_the_same_answer`
 `verified-by: bravebot_agent::delegate::a_delegate_above_the_bottom_is_told_to_start_in_its_own_context`
 
 ## Known costs

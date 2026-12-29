@@ -678,16 +678,24 @@ mod tests {
     /// told how to delegate, and the sentence that says when to delegate names independent parts,
     /// context cost and another clear benefit.
     ///
-    /// Rejects: the old paragraph that opened on delegating, guidance placed after the instruction
-    /// to spawn first so the planner reads "spawn before you do the work yourself" unqualified, and
-    /// a rewrite that drops the independent-parts or context-isolation condition.
+    /// Rejects: a paragraph that opens on delegating before the planner is told to do small work
+    /// itself, guidance placed after the instruction to spawn first so the planner reads "spawn
+    /// before you do the work yourself" unqualified, a rewrite that drops the independent-parts or
+    /// context-isolation condition, and a copy of the paragraph, whole or gated on the offered
+    /// tools, that loses any of these.
     #[test]
     #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn the_planner_is_told_to_start_in_its_own_context_before_it_is_told_to_delegate() {
         use super::{FOR_A_PERSON, for_a_person};
-        use crate::tools::Beside;
+        use crate::tools::{Beside, Named};
 
-        for person in [for_a_person(Beside::every()), FOR_A_PERSON.to_string()] {
+        // `for_a_person(Beside::every())` is `FOR_A_PERSON`; a subset that keeps `SpawnAgent`
+        // builds the paragraph from its own copy.
+        for person in [
+            for_a_person(Beside::every().without(Named::Run)),
+            for_a_person(Beside::every().without(Named::AskUser)),
+            FOR_A_PERSON.to_string(),
+        ] {
             let own = person
                 .find("Do small work yourself")
                 .unwrap_or_else(|| panic!("the guidance is gone: {person}"));
