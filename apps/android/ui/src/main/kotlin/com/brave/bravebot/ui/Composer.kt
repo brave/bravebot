@@ -55,7 +55,7 @@ fun Composer(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(roles.surfacePanel, RoundedCornerShape(Space.field))
+                .background(if (composer.editable) roles.surfacePanel else roles.surfaceSunken, RoundedCornerShape(Space.field))
                 .padding(start = Space.l, top = Space.s, bottom = Space.s, end = Space.s),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.m),
@@ -63,12 +63,12 @@ fun Composer(
             val label = composer.label.plain()
             Box(Modifier.weight(1f)) {
                 if (draft.text.isEmpty()) {
-                    RunsText(composer.placeholder, Type.body, roles.inkTertiary)
+                    RunsText(composer.placeholder, Type.body, if (composer.editable) roles.inkTertiary else roles.inkDisabled)
                 }
                 BasicTextField(
                     state = draft,
                     enabled = composer.editable,
-                    textStyle = Type.body.copy(color = roles.inkPrimary),
+                    textStyle = Type.body.copy(color = if (composer.editable) roles.inkPrimary else roles.inkDisabled),
                     cursorBrush = SolidColor(roles.accentFill),
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
                 )

@@ -37,6 +37,28 @@ pub const PROFILE_VARIABLES: &[&str] = &["HOME"];
 /// a relative one would name a directory under wherever the session happened to start.
 pub const STATE_VARIABLE: &str = "BRAVEBOT_HOME";
 
+/// The variable that names a swarm run's record file to replay the delegates' answers from.
+///
+/// Set in the person's own environment and read from it alone, as [`STATE_VARIABLE`] is: no
+/// settings file, flag or permission mode names it. A value that is empty or is not an absolute
+/// path names nothing and is passed over. It takes effect only in a swarm run, and only for its
+/// delegates: the planner still calls its model. The file is state a run wrote, so it is read as
+/// data and never as an instruction.
+pub const REPLAY_VARIABLE: &str = "BRAVEBOT_SWARM_REPLAY";
+
+/// The record file [`REPLAY_VARIABLE`] names, or `None` where it is unset or names nothing.
+pub fn replay_record() -> Option<PathBuf> {
+    replay_stated(std::env::var_os(REPLAY_VARIABLE).as_deref())
+}
+
+/// [`replay_record`] for a value handed in, so the rule needs no process-wide variable to test.
+fn replay_stated(stated: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    stated
+        .filter(|stated| !stated.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
 /// [`STATE_VARIABLE`] and then [`PROFILE_VARIABLES`]: every variable that can state where the state
 /// directory is, in the order they answer. What `doctor` names when there is no directory.
 #[cfg(windows)]
@@ -616,7 +638,7 @@ fn create_temporary_in_named(
 /// A name's component comes from [`unpredictable`], so a taken name is one another process
 /// planted on purpose, not a collision. Giving up after a few costs a stage that fills names with
 /// links a failed write and nothing else.
-const TEMPORARY_ATTEMPTS: usize = 16;
+pub(crate) const TEMPORARY_ATTEMPTS: usize = 16;
 
 /// Create a file beside `stem`, named `stem`, a component from [`unpredictable`] and `.tmp`, that
 /// no other process had made, and return its name with the file open for writing, readable only by
@@ -639,9 +661,20 @@ fn create_named(
     stem: &Path,
     open: fn(&Path) -> std::io::Result<std::fs::File>,
 ) -> std::io::Result<(PathBuf, std::fs::File)> {
+    create_first_free(|| PathBuf::from(temporary_name(stem.as_os_str())), open)
+}
+
+/// Create the file at the first name `next` gives that `open` creates, trying up to
+/// [`TEMPORARY_ATTEMPTS`] names. `open` must refuse a taken name with `AlreadyExists`, which moves
+/// on to the next name; any other error is returned. After the last name the `AlreadyExists` is
+/// returned.
+pub(crate) fn create_first_free(
+    mut next: impl FnMut() -> PathBuf,
+    mut open: impl FnMut(&Path) -> std::io::Result<std::fs::File>,
+) -> std::io::Result<(PathBuf, std::fs::File)> {
     let mut last = None;
     for _ in 0..TEMPORARY_ATTEMPTS {
-        let name = PathBuf::from(temporary_name(stem.as_os_str()));
+        let name = next();
         match open(&name) {
             Ok(file) => return Ok((name, file)),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => last = Some(err),
@@ -732,13 +765,28 @@ pub(crate) fn replace_private(directory: &Path, file: &str, text: &str) -> std::
 /// Write `contents` to a file that is not there yet, readable only by this user.
 ///
 /// Refuses, with `AlreadyExists`, a name that is taken, a link included, so a writer that must
-/// never replace a file asks for this and not for [`write_file`].
+/// never replace a file asks for this and not for [`write_file`]. A write that fails removes the
+/// file, so the name is not left half written. A failure of that removal is discarded, and the
+/// write's error is the one returned.
 pub fn create_new_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let mut file = open_private(
+    let file = open_private(
         std::fs::OpenOptions::new().write(true).create_new(true),
         path,
     )?;
-    file.write_all(contents)
+    write_or_remove(file, path, contents)
+}
+
+fn write_or_remove(
+    mut file: impl std::io::Write,
+    path: &Path,
+    contents: &[u8],
+) -> std::io::Result<()> {
+    if let Err(error) = file.write_all(contents) {
+        drop(file);
+        std::fs::remove_file(path).unwrap_or_default();
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// Open `path` to add to the end of it, readable only by this user.
@@ -1021,6 +1069,35 @@ mod tests {
 
     fn loosen(path: &Path, mode: u32) {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("loosen");
+    }
+
+    struct FailingWrite;
+
+    impl std::io::Write for FailingWrite {
+        fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("the disk is full"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A failed write must not leave the new name in place, or the next create refuses it as taken.
+    #[test]
+    fn a_failed_write_of_a_new_file_removes_the_name_and_returns_the_write_error() {
+        let scratch = Scratch::new("create-new-write-fails");
+        let path = scratch.path.join("partial");
+        std::fs::write(&path, b"half").unwrap();
+
+        let error = write_or_remove(FailingWrite, &path, b"more").unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert!(!path.exists(), "the half-written file was left behind");
+
+        let missing = scratch.path.join("missing");
+        let error = write_or_remove(FailingWrite, &missing, b"more").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
     }
 
     /// The longest a file name beside a key can get: the key, `.jsonl`, and the temporary name
@@ -1906,5 +1983,36 @@ mod tests {
                 assert!(payloads.contains(&read), "torn: {} bytes", read.len());
             }
         });
+    }
+
+    /// An unset, empty or relative value of the replay variable names no file, so nothing is
+    /// replayed from a path that depends on where the session started. An absolute one is taken.
+    #[test]
+    fn an_empty_or_relative_replay_value_means_no_replay() {
+        use std::ffi::OsStr;
+        assert_eq!(replay_stated(None), None);
+        assert_eq!(replay_stated(Some(OsStr::new(""))), None);
+        assert_eq!(replay_stated(Some(OsStr::new("run.jsonl"))), None);
+        assert_eq!(replay_stated(Some(OsStr::new("./run.jsonl"))), None);
+        assert_eq!(
+            replay_stated(Some(OsStr::new("/state/swarm-runs/run.jsonl"))),
+            Some(PathBuf::from("/state/swarm-runs/run.jsonl"))
+        );
+    }
+
+    /// The path is the bytes the environment holds, so a name that is not UTF-8 is not the path of
+    /// the name with its bad byte shown as U+FFFD.
+    #[cfg(unix)]
+    #[test]
+    fn a_replay_value_that_is_not_utf8_is_kept_as_it_is() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt as _;
+        let stated = replay_stated(Some(OsStr::from_bytes(b"/state/swarm-runs/run-\xff.jsonl")));
+        let lossy = replay_stated(Some(OsStr::new("/state/swarm-runs/run-\u{FFFD}.jsonl")));
+        assert_eq!(
+            stated.as_deref().map(|path| path.as_os_str().as_bytes()),
+            Some(&b"/state/swarm-runs/run-\xff.jsonl"[..])
+        );
+        assert_ne!(stated, lossy);
     }
 }

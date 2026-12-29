@@ -570,6 +570,81 @@ fn a_completion_round_trips() {
     );
 }
 
+/// BACKEND-37: a conversation restored from a record can hold a call stored under a name no
+/// backend takes, and the service refuses the whole request for it. The chat completions request
+/// sends such a call under the fixed word and keeps its id, so the result that answers it still
+/// matches, and sends a name that fits as written.
+///
+/// The regression it rejects: sending the stored name, which leaves the session refused on every
+/// model until a compaction drops the call.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_restored_call_with_a_name_no_backend_takes_is_sent_under_the_fixed_word() {
+    let (endpoint, received) = serve(REPLY);
+    let config = config_for(&endpoint);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::WebFetch]),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let call = |id: &str, name: &str| bravebot_aichat::protocol::ToolCallRequest {
+        id: id.into(),
+        kind: "function".into(),
+        function: bravebot_aichat::protocol::ToolCallRequestFunction {
+            name: name.into(),
+            arguments: "{}".into(),
+        },
+        extra_content: None,
+    };
+    let request = ChatRequest::new(
+        DEFAULT_MODEL,
+        vec![
+            Message::user("go"),
+            Message::assistant_calling(
+                "",
+                vec![
+                    call("call_prefixed", "functions.read_file"),
+                    call("call_spaced", "read file"),
+                    call("call_fits", "read_file"),
+                ],
+            ),
+            Message::tool_result("call_prefixed", "no such tool"),
+            Message::tool_result("call_spaced", "no such tool"),
+            Message::tool_result("call_fits", "contents"),
+        ],
+    )
+    .with_tools(reading_tool());
+
+    AichatClient::new(&config, &egress)
+        .complete(&mut policy, &request)
+        .expect("completion succeeds");
+
+    let sent = json_of(&received.recv().expect("request captured"));
+    let calls = &sent["messages"][1]["tool_calls"];
+    let sent_as: Vec<_> = (0..3)
+        .map(|i| {
+            (
+                calls[i]["id"].as_str().unwrap_or_default(),
+                calls[i]["function"]["name"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sent_as,
+        [
+            ("call_prefixed", "unknown_tool"),
+            ("call_spaced", "unknown_tool"),
+            ("call_fits", "read_file"),
+        ],
+        "a call was sent under a name its stored name did not decide: {sent}"
+    );
+}
+
 /// The server rejects anything without a matching signature, so the headers must be
 /// present and in the exact form it verifies.
 #[test]
@@ -9485,6 +9560,41 @@ fn a_responses_refusal_part_is_a_refusal_and_its_words_reach_nothing() {
         let billed = client.completed_usage().expect("the bill was kept");
         assert_eq!(billed.prompt_tokens, 9, "announcement {shape}");
         assert_eq!(billed.completion_tokens, 3, "announcement {shape}");
+    }
+}
+
+/// SESSION-41: a completed Responses reply carries the instruction amount of the request it
+/// answers, from the length of the system prompt and the configured model name alone. A model that
+/// declares GPT 6.2 or later gets one, GPT-6.1 gets none, and a request with no system prompt gets
+/// none. The regression it rejects is an amount that reached only a failed call, so a successful
+/// request was classified from its own usage.
+#[test]
+fn a_completed_responses_reply_carries_the_instruction_amount_of_its_request() {
+    let long = "a".repeat(4_000);
+    for (model, system, expected) in [
+        ("gpt-6.2", Some(long.as_str()), 1_000),
+        ("gpt-6.1", Some(long.as_str()), 0),
+        ("gpt-6.2", None, 0),
+    ] {
+        let (endpoint, _) = serve_attempts(vec![Attempt::Frames(text_reply(&["ok"]))]);
+        let provider = responses_at(&endpoint);
+        let egress = Egress::new();
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let mut messages = vec![Message::user("hi")];
+        if let Some(text) = system {
+            messages.insert(0, Message::system(text));
+        }
+
+        let uncacheable = responses_client(&egress, &provider, model)
+            .complete(
+                &mut policy,
+                &ChatRequest::new(format!("a-responses-gateway/{model}"), messages),
+            )
+            .map(|completion| completion.uncacheable)
+            .ok();
+
+        assert_eq!(uncacheable, Some(expected), "{model} {}", system.is_some());
     }
 }
 

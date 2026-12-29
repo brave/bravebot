@@ -49,6 +49,12 @@ Windows clippy runs, which each compile different blocks. Place the comment dire
 `crates/sandbox/src/alloc_probe.rs`, a test harness that ends a forked child on a call to the
 allocator ([SANDBOX-34](../specs/sandboxing.md#SANDBOX-34), [LAYER-4](../specs/layering.md#LAYER-4)).
 
+`bravebot-voice` has one audio module per platform, and clippy compiles only the host's, so the lint
+would not read the Windows module on a Linux or macOS host. `every_unsafe_site_in_the_voice_crate_says_why_it_is_sound`
+in `crates/cli/tests/unsafe_code.rs` reads every file under `crates/voice/src` as text and requires a
+`// SAFETY:` comment above each `unsafe` block, `unsafe impl` and `unsafe extern` block, and a
+`# Safety` doc section on each named `unsafe fn`.
+
 Lints the tree has hundreds of sites of are held to the base instead: `make check-lint-increase`
 runs clippy over every target at the merge base and at the branch, and fails when a lint
 reports more sites in a crate than it did. Mark a site that is right with

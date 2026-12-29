@@ -23,6 +23,7 @@ import uniffi.bravebot_session_bindings.SessionState
 import uniffi.bravebot_session_bindings.Segment
 import uniffi.bravebot_session_bindings.Text
 import uniffi.bravebot_session_bindings.WayOut
+import uniffi.bravebot_session_bindings.Went
 
 /** Words for tests: each state says the name of the function that said it and the state's own name. */
 class FakeSaid : Said {
@@ -105,6 +106,10 @@ class FakeSaid : Said {
     override fun ownAnswer(header: List<Segment>) = said("own:", header)
 
     override fun ambientEntry(authority: List<Segment>, named: List<Segment>) = said("ambient:", authority, named)
+
+    override fun went(went: Went) = said("went:$went")
+
+    override fun stoppedHow(session: List<Segment>) = said("stoppedHow:", session)
 }
 
 /** Content that came from outside, unmarked. */

@@ -531,6 +531,56 @@ fn the_kinds_the_planner_is_offered_are_the_ones_this_session_resolved() {
     );
 }
 
+/// ADDRESS-14. A definition kept for a person is in neither the enumeration `spawn_agent` takes
+/// nor the descriptions beside it, for a planner or for a delegate that may delegate.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_definition_kept_for_a_person_is_not_offered_to_a_planner() {
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+
+    let mut delegates = Definitions::default();
+    for (name, by_person, by_planner) in [
+        ("both-ways", true, true),
+        ("person-only", true, false),
+        ("planner-only", false, true),
+    ] {
+        delegates.insert(
+            Definition::from_file(name, "does a part", Kind::Reader, None, "", name)
+                .startable_by(by_person, by_planner),
+        );
+    }
+    let expected = json!(["reader", "checker", "worker", "both-ways", "planner-only"]);
+
+    let planner = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &delegates,
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let delegate = for_delegate(
+        &Kind::Worker.capabilities(),
+        None,
+        Some(&delegates),
+        Deadlines::BUILT_IN,
+    );
+    for (who, tools) in [("planner", planner), ("delegate", delegate)] {
+        let spawn = tools
+            .iter()
+            .find(|tool| tool.function.name == "spawn_agent")
+            .expect("offered a way to delegate");
+        let kind = &spawn.function.parameters["properties"]["kind"];
+        assert_eq!(kind["enum"], expected, "{who}");
+        assert!(
+            !kind["description"]
+                .as_str()
+                .expect("a description")
+                .contains("person-only"),
+            "{who} was told of a definition kept for a person"
+        );
+    }
+}
+
 /// AGENT-6. A list of names is handed on as one, and anything else is refused with what the
 /// field takes, so a malformed list never reaches the kernel as "keep every server".
 #[test]
@@ -599,7 +649,7 @@ fn the_start_message_says_when_the_planner_is_asked_again_from_the_calls_count()
 /// The sentence is the driver's own and the same for every delegate, so it carries no content.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn the_planner_is_told_a_person_can_stop_one_delegate() {
+fn the_planner_is_told_it_and_a_person_can_stop_one_delegate() {
     let tools = for_planner(
         Scheduling::ArrangingALook,
         crate::watch::Arming::Unavailable,
@@ -614,8 +664,8 @@ fn the_planner_is_told_a_person_can_stop_one_delegate() {
         .function
         .description;
     for said in [
-        "You cannot stop a delegate.",
-        "A person can stop just one with x in its view",
+        "You can stop a delegate with job_output and kill",
+        "a person can stop just one with x in its view",
         "do not suggest ending the session",
     ] {
         assert!(
@@ -628,7 +678,9 @@ fn the_planner_is_told_a_person_can_stop_one_delegate() {
         "the description named a key that ends the whole turn: {described}"
     );
     assert_eq!(
-        described.matches("You cannot stop a delegate.").count(),
+        described
+            .matches("You can stop a delegate with job_output and kill")
+            .count(),
         1,
         "the sentence was said more than once: {described}"
     );
@@ -712,9 +764,10 @@ fn a_wake_after_that_is_not_a_count_of_delegates_is_refused() {
 }
 
 /// AGENT-7. The `budget` description says a figure buys a few dozen requests and not that many
-/// thousand tokens of reading, because every request counts the whole conversation. Rejects: a
-/// description that gives the format and not what a figure buys, which a planner reads as tokens
-/// of reading.
+/// thousand tokens of reading, because every request counts the whole conversation, and that a
+/// delegate pays for the delegates it starts from its own budget. Rejects: a description that gives
+/// the format and not what a figure buys, which a planner reads as tokens of reading, and one that
+/// leaves a delegate to hand out all it has.
 #[test]
 fn the_budget_description_says_a_figure_buys_requests_and_not_tokens_of_reading() {
     let described = available(
@@ -731,7 +784,9 @@ fn the_budget_description_says_a_figure_buys_requests_and_not_tokens_of_reading(
         .to_string();
     assert!(
         described.contains("Each request counts the whole conversation")
-            && described.contains("2m is about thirty requests, not 2m tokens of reading"),
+            && described.contains("2m is about thirty requests, not 2m tokens of reading")
+            && described.contains("pays for them from its own budget")
+            && described.contains("only part of what it has left"),
         "{described}"
     );
 }
@@ -750,7 +805,7 @@ fn a_budget_that_is_not_a_count_of_tokens_is_refused() {
         (json!("750000"), 750_000),
     ] {
         assert_eq!(
-            budget_figure(&json!({ "budget": written })),
+            budget_figure(&json!({ "budget": written }), "budget"),
             Ok(Some(tokens)),
             "{written}"
         );
@@ -779,6 +834,91 @@ fn a_budget_that_is_not_a_count_of_tokens_is_refused() {
             .unwrap_or_else(|| panic!("{malformed} was taken for a budget"));
         assert!(refused.contains("must be a count of tokens"), "{refused}");
     }
+}
+
+/// DELEGATE-69. The call's `total_budget` takes the figures `budget` does, and anything else is
+/// refused naming `total_budget` rather than `budget`, so a malformed cap never reaches the
+/// kernel as "no cap". Rejects: a parser that ignores the field, one that reads `budget`'s value
+/// in its place, and a refusal that names the wrong field.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_total_budget_that_is_not_a_count_of_tokens_is_refused() {
+    assert!(matches!(
+        total_budget_asked(&json!({"task": "t"})),
+        Ok(None)
+    ));
+    assert!(matches!(
+        total_budget_asked(&json!({"total_budget": null})),
+        Ok(None)
+    ));
+    assert!(
+        matches!(total_budget_asked(&json!({"budget": "2m"})), Ok(None)),
+        "a per-delegate budget was read as the call's cap"
+    );
+    for (written, tokens) in [
+        (json!(40_000), 40_000),
+        (json!("500k"), 500_000),
+        (json!("2m"), 2_000_000),
+    ] {
+        let labelled = total_budget_asked(&json!({ "total_budget": written }))
+            .expect("a count")
+            .expect("named");
+        assert_eq!(
+            budget_figure(&json!({ "total_budget": written }), "total_budget"),
+            Ok(Some(tokens)),
+            "{written}"
+        );
+        assert_eq!(
+            labelled.label(),
+            bravebot_core::label::Label::untrusted_public(),
+            "labelled other than as a planner's argument"
+        );
+    }
+    for malformed in [
+        json!(0),
+        json!(-5),
+        json!(1.5),
+        json!("0"),
+        json!("lots"),
+        json!("3 credits"),
+        json!([5]),
+        json!(true),
+    ] {
+        let refused = total_budget_asked(&json!({ "total_budget": malformed }))
+            .err()
+            .unwrap_or_else(|| panic!("{malformed} was taken for a total budget"));
+        assert!(
+            refused.contains("'total_budget' must be a count of tokens"),
+            "{refused}"
+        );
+    }
+}
+
+/// DELEGATE-69. The planner reads a `total_budget` property that says it is for the whole call,
+/// divided equally, and that each delegate's own budget still applies. Rejects: a schema without
+/// the property, which no planner writes, and one that does not say the cap only lowers.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_planner_is_offered_a_total_budget_for_a_call() {
+    let described = available(
+        Scheduling::ArrangingALook,
+        Arming::Unavailable,
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    )
+    .into_iter()
+    .find(|t| t.function.name == "spawn_agent")
+    .expect("spawn_agent is offered")
+    .function
+    .parameters["properties"]["total_budget"]["description"]
+        .to_string();
+    assert!(
+        described.contains("Most tokens for the call")
+            && described.contains("split equally among delegates")
+            && described.contains("own budget still applies"),
+        "{described}"
+    );
 }
 
 /// AGENT-9. The planner is offered `model` and `effort`, neither required, each as one string or
@@ -846,6 +986,52 @@ fn the_planner_is_offered_a_model_and_an_effort_for_its_delegates() {
         .as_array()
         .expect("a list");
     assert!(!required.contains(&json!("model")) && !required.contains(&json!("effort")));
+}
+
+/// AGENT-10. `temperature` is offered as a number or a list, optional, and the driver takes a
+/// number, a list as long as `each`, or a figure written as text, and refuses one outside 0 to 2,
+/// a word, or a list of the wrong length. Rejects: a parser that passes on a figure no service
+/// takes, or a schema that makes the field required.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_temperature_is_offered_as_a_number_and_checked_before_anything_starts() {
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &bravebot_core::delegate::Definitions::default(),
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    let property = &spawn.function.parameters["properties"]["temperature"];
+    assert_eq!(property["anyOf"][0]["type"], json!("number"));
+    assert_eq!(property["anyOf"][1]["type"], json!("array"));
+    let required = spawn.function.parameters["required"]
+        .as_array()
+        .expect("a list");
+    assert!(!required.contains(&json!("temperature")));
+
+    assert!(matches!(temperature_asked(&json!({}), 2), Ok(None)));
+    for taken in [json!(1.3), json!([0, "2"])] {
+        let figures = temperature_asked(&json!({ "temperature": taken }), 2)
+            .expect("a figure from 0 to 2")
+            .expect("named");
+        assert_eq!(
+            figures.iter().map(Option::is_some).collect::<Vec<_>>(),
+            [true, true],
+            "{taken}"
+        );
+    }
+    for refused in [json!(2.5), json!(-0.1), json!("hot"), json!([1.0])] {
+        let said = temperature_asked(&json!({ "temperature": refused }), 2)
+            .err()
+            .unwrap_or_else(|| panic!("{refused} was taken for a temperature"));
+        assert!(said.contains("a number from 0 to 2"), "{said}");
+    }
 }
 
 /// AGENT-9. A call's `model` or `effort` string is one value per delegate, labelled as the
@@ -1047,6 +1233,49 @@ fn one_call_runs_each_delegate_on_its_own_model_and_effort() {
             (Some("haiku".to_string()), Some("max".to_string())),
         ]
     );
+}
+
+/// AGENT-10. A call whose `temperature` is a list as long as `each` starts each delegate at its own
+/// entry's figure, in the order of `each`. Rejects: a parser that gives every delegate the first
+/// figure, or one that reverses or drops the order.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn one_call_runs_each_delegate_at_its_own_temperature() {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = Scratch::new("delegate-temperature-each");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "fan a task out");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead]),
+        &mut sink,
+    )
+    .expect("policy");
+    let produced = with_tools(&workspace, |tools| {
+        spawn_agent(
+            &mut policy,
+            tools,
+            &mut crate::report::IgnoreReports,
+            &json!({
+                "kind": "reader",
+                "task": "x",
+                "each": ["a", "b"],
+                "temperature": [0.2, 1.3]
+            }),
+        )
+    });
+    let ran: Vec<Option<f64>> = produced
+        .delegate
+        .iter()
+        .map(|(_, seeded)| seeded.spec.temperature())
+        .collect();
+    assert_eq!(ran, vec![Some(0.2), Some(1.3)]);
 }
 
 /// What each delegate of one `spawn_agent` call runs on, from a fresh policy holding a `migrator`
@@ -1276,6 +1505,92 @@ fn a_list_with_one_name_a_call_may_not_give_starts_no_delegate() {
             "{arguments}: a delegate started"
         );
         assert!(reporter.delegated.is_empty(), "{arguments}: one was shown");
+    }
+}
+
+/// DELEGATE-7: the planner is told which definitions cannot delegate, since a task that fans work
+/// out to sub-delegates is not one such a delegate can do and the planner would otherwise write
+/// it one. A definition that names its tools without `spawn_agent`, or an empty `spawns:` list,
+/// takes delegating away; one that names `spawn_agent`, names no tools, or names some delegates
+/// it may start keeps it.
+///
+/// Rejects: no sentence for a definition that cannot delegate, the sentence on every line, and the
+/// sentence on a definition that names `spawn_agent`, names no tools, or names some delegates.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_definition_that_cannot_delegate_is_offered_as_one() {
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+
+    let tools = |names: &[&str]| Some(names.iter().map(|name| name.to_string()).collect());
+    let mut delegates = Definitions::default();
+    delegates.insert(Definition::from_file(
+        "no-spawn",
+        "Reads.",
+        Kind::Worker,
+        tools(&["read_file", "run"]),
+        "",
+        "a.md",
+    ));
+    delegates.insert(
+        Definition::from_file("no-delegates", "Works.", Kind::Worker, None, "", "a.md")
+            .with_spawns(Vec::new()),
+    );
+    delegates.insert(Definition::from_file(
+        "with-spawn",
+        "Coordinates.",
+        Kind::Worker,
+        tools(&["read_file", "spawn_agent"]),
+        "",
+        "a.md",
+    ));
+    delegates.insert(Definition::from_file(
+        "unnamed-tools",
+        "Does it.",
+        Kind::Worker,
+        None,
+        "",
+        "a.md",
+    ));
+    delegates.insert(
+        Definition::from_file("some-delegates", "Splits.", Kind::Worker, None, "", "a.md")
+            .with_spawns(vec!["reader".to_string()]),
+    );
+
+    let planner_tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &delegates,
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = planner_tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    let described = spawn.function.parameters["properties"]["kind"]["description"]
+        .as_str()
+        .expect("a description");
+    let line = |name: &str| {
+        described
+            .lines()
+            .find(|line| line.starts_with(&format!("- {name}: ")))
+            .unwrap_or_else(|| panic!("{name} was not offered: {described}"))
+    };
+    let sentence = " Its delegates cannot start delegates of their own.";
+    for name in ["no-spawn", "no-delegates"] {
+        assert!(
+            line(name).ends_with(&format!("with its tool calls){sentence}")),
+            "{name}: {}",
+            line(name)
+        );
+    }
+    for name in ["with-spawn", "unnamed-tools", "some-delegates", "reader"] {
+        assert!(
+            !line(name).contains("cannot start delegates"),
+            "{name}: {}",
+            line(name)
+        );
     }
 }
 
@@ -1696,4 +2011,23 @@ fn the_names_a_delegate_is_told_it_cannot_call_are_the_names_dispatch_refuses() 
             );
         }
     }
+}
+
+/// DELEGATE-69, AGENT-11. A run that holds a budget of its own is told nothing of what its
+/// delegates may spend between them, whether their bounds add up or one has none, because its own
+/// budget bounds them. The same fan-out from a run with no budget is told both. Rejects: a
+/// sentence given to a run holding a budget, and one withheld from a run holding none.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them() {
+    let bounded = [Some(2_000_000), Some(2_000_000)];
+    let one_unbounded = [Some(2_000_000), None];
+    assert_eq!(budget_sentence(None, 2, &[], &bounded, true), None);
+    assert_eq!(budget_sentence(None, 2, &[], &one_unbounded, true), None);
+    let said = budget_sentence(None, 2, &[], &bounded, false)
+        .expect("no budget of its own is told the sum");
+    assert!(said.contains("may spend at most 4000000 tokens"), "{said}");
+    let said = budget_sentence(None, 2, &[], &one_unbounded, false)
+        .expect("no budget of its own is told it is unbounded");
+    assert!(said.contains("is not bounded"), "{said}");
 }

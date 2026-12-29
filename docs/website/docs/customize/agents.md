@@ -121,6 +121,7 @@ note counts the rest. A fork does not list the turns it copied.
 | `budget` | no | the most tokens this delegate may spend before it has to answer, as `500000`, `500k` or `2m`; absent or empty means none, and only its rounds bound it |
 | `memory` | no | `project` or `local` keeps [a memory](#memory), a file its runs read and write themselves; absent or empty means none |
 | `isolation` | no | `checkout` or `worktree` gives each of its delegates [a checkout of its own](#a-checkout-of-its-own) to work in; absent or empty means none |
+| `mode` | no | who may start it: `primary` for you only (`/agent`, `--agent`, the `agent` setting, `@`), `subagent` for a planner only (`spawn_agent`), or `all`; absent means `all`. Any other word means the file is not loaded, and a project's file cannot restore a use your own file of the same name took away |
 | body | no | the standing instruction |
 
 Keys other than these are ignored rather than refused, so a definition written for another agent
@@ -263,7 +264,9 @@ number of rounds when it starts a delegate: only the definition can.
 **`budget` stops a delegate at a spend.** Rounds are a poor measure of cost, since one round can
 send a large context. `budget` is a number of tokens, and a delegate that has spent it loses its
 tools and answers with what it has. The planner and you are told the budget was spent and the work
-may not be finished. The planner can lower a definition's budget for one call with the `budget`
+may not be finished. A delegate that starts delegates of its own pays for them from its own budget:
+the tokens its delegates spend count against it, and it gives them at most three quarters of what it
+has not spent, so it keeps the rest for its own edits and report. The planner can lower a definition's budget for one call with the `budget`
 field of [`spawn_agent`](../reference/tools.md#spawn_agent) and cannot raise it. The value is a count
 of tokens above zero, so `0`, `lots` or `3 credits` means the file does not load and the turn names
 it. A project definition of a name you defined keeps the lower of the two budgets.

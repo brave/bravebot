@@ -17,17 +17,24 @@ pub enum ClientCommand {
     ClearAudio,
     /// Cancel the active assistant response (barge-in). Sent only while a response is active.
     CancelResponse,
+    /// Ask for a response to the audio committed so far (used when manual turn-taking is active).
+    RequestResponse,
     /// Tell the provider how much of an assistant audio item the person heard, so the
     /// conversation it keeps holds the audio they heard and not the audio generated (barge-in).
     TruncateItem { item_id: String, audio_end_ms: u64 },
     /// Return the result of a delegated `run_task` call so the voice model can speak it.
     SendToolResult { call_id: String, output: String },
+    /// Answer a `remain_silent` call. The call gets its output and no reply is requested, so the
+    /// voice model says nothing until the person speaks or a later request asks for a reply.
+    AnswerSilently { call_id: String },
     /// Put what was already said into a new realtime session, so the conversation goes on after a
     /// reconnect. Sends no request for a reply.
     ReplayContext(Vec<ContextItem>),
     /// Give the voice model a status sentence the program wrote and have it said aloud. The text
     /// is never derived from content a task read.
     Announce(String),
+    /// Give the voice model a line the person typed, as a user message, and have it answer.
+    TypedText(String),
 }
 
 /// Who said a line of the conversation that is replayed into a new session.
@@ -73,6 +80,9 @@ pub enum ProviderEvent {
     TaskRequested { call_id: String, task: String },
     /// The voice model asked to stop the running task, with the `cancel_task` tool.
     CancelRequested { call_id: String },
+    /// The voice model asked to say nothing, with the `remain_silent` tool: what it heard needs no
+    /// spoken reply, for instance its own voice picked up by the microphone.
+    SilenceRequested { call_id: String },
     /// A model response ended: it finished, or it was cancelled.
     ResponseDone { response_id: String },
     /// A protocol or server-reported error.

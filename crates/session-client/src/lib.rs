@@ -52,7 +52,7 @@ pub use client::{
     Keepalive, MAX_PENDING, MAX_REQUEST, MessageStatus, Options, Pairing, Refusal, SendResult,
     Session, TargetInfo, Timer, Transport, WeakClient, Workspace, WorkspaceName,
 };
-pub use error::{ClientError, JoinRefusal, Outcome};
+pub use error::{ClientError, JoinRefusal, Outcome, RefusalReason};
 pub use framing::MAX_LINE;
 pub use view::{EndReason, ViewEnd, ViewState};
 pub use wire::{Pending, SessionViewCapability};

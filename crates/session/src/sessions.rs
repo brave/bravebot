@@ -96,6 +96,100 @@ pub struct Note {
     pub text: String,
 }
 
+/// What a line of a voice session's record is ([SESSION-44](sessions.md#SESSION-44)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceKind {
+    /// The voice session opened.
+    Start,
+    /// The voice session closed.
+    Stop,
+    /// What the person said, as the provider transcribed it.
+    User,
+    /// What the voice model said.
+    Assistant,
+}
+
+/// One line of a voice session: its start or stop, or a spoken line
+/// ([SESSION-44](sessions.md#SESSION-44)).
+///
+/// Kept in the record apart from the conversation, so no path leads from a line into a request.
+/// The text is the provider's, and is data for a reader and never an instruction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceLine {
+    pub kind: VoiceKind,
+    /// What was said. Empty for a start or stop.
+    #[serde(default)]
+    pub text: String,
+    /// The provider's id for the spoken item, where it gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
+    /// The voice model, on a start or stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The voice, on a start or stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    /// The provider's session id, on a start or stop where it was known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// How the session ended, on a stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+}
+
+impl VoiceLine {
+    /// A spoken line.
+    pub fn said(kind: VoiceKind, text: &str, item_id: Option<&str>) -> Self {
+        Self {
+            kind,
+            text: text.to_string(),
+            item_id: item_id.map(str::to_string),
+            model: None,
+            voice: None,
+            session_id: None,
+            outcome: None,
+        }
+    }
+
+    /// The program's own sentence for a start or stop line, and `None` for a spoken line, whose
+    /// words are the provider's and are drawn as they are. The terminal and the desktop both use
+    /// this wording ([SESSION-44](sessions.md#SESSION-44)).
+    pub fn sentence(&self) -> Option<String> {
+        match self.kind {
+            VoiceKind::Start => Some(
+                t!(
+                    voice_started,
+                    model = self.model.as_deref().unwrap_or_default(),
+                    voice = self.voice.as_deref().unwrap_or_default()
+                )
+                .to_string(),
+            ),
+            VoiceKind::Stop => Some(t!(voice_stopped).to_string()),
+            VoiceKind::User | VoiceKind::Assistant => None,
+        }
+    }
+
+    /// A start or stop line.
+    pub fn boundary(
+        kind: VoiceKind,
+        model: &str,
+        voice: &str,
+        session_id: Option<&str>,
+        outcome: Option<&str>,
+    ) -> Self {
+        Self {
+            kind,
+            text: String::new(),
+            item_id: None,
+            model: Some(model.to_string()),
+            voice: Some(voice.to_string()),
+            session_id: session_id.map(str::to_string),
+            outcome: outcome.map(str::to_string),
+        }
+    }
+}
+
 /// A question asked beside the work, and the answer it came back with.
 ///
 /// Never in the conversation. The question forked the exchange, was answered over the copy, and
@@ -658,6 +752,12 @@ pub struct Record {
     /// notes were kept.
     #[serde(default)]
     pub notes: Vec<Note>,
+    /// The voice sessions' starts, stops and spoken lines, oldest first
+    /// ([SESSION-44](sessions.md#SESSION-44)).
+    ///
+    /// Beside the conversation and never in it. Empty for a record written before voice was kept.
+    #[serde(default)]
+    pub voice: Vec<VoiceLine>,
     /// The keys of the kept facts already put in front of the planner on this session, so a fact
     /// is injected once per session, across resume ([RECALL-9](recall.md#RECALL-9)).
     ///
@@ -670,6 +770,13 @@ pub struct Record {
     /// Empty for a record written before the loads were kept.
     #[serde(default)]
     pub loaded_tools: Vec<String>,
+    /// The kind of item a command of the session created that no later call has named yet
+    /// (`issue` or `pull_request`), so the first call of any later turn that names one sets the
+    /// session's link ([PANEL-18](info-panel.md#PANEL-18)).
+    ///
+    /// Absent for a record written before it was kept, and for a word this build does not know.
+    #[serde(default)]
+    pub awaited_link: Option<String>,
     /// What every turn of the session did, added in order, from which a resume works out what was
     /// left open ([OPEN-6](open-loops.md#OPEN-6)). Nothing done in a record that does not say.
     #[serde(default)]
@@ -792,6 +899,25 @@ fn read_stored_references<'de, D: serde::Deserializer<'de>>(
             .collect(),
         _ => Vec::new(),
     })
+}
+
+/// The word a record keeps for the kind of item a session is waiting to learn the number of
+/// (PANEL-18), the same word [`StoredReference`] writes for a kind.
+fn awaited_word(kind: LinkKind) -> String {
+    match kind {
+        LinkKind::Issue => "issue",
+        LinkKind::PullRequest => "pull_request",
+    }
+    .to_string()
+}
+
+/// The kind a record's word names, or `None` for a word this build does not know.
+fn awaited_kind(word: &str) -> Option<LinkKind> {
+    match word {
+        "issue" => Some(LinkKind::Issue),
+        "pull_request" => Some(LinkKind::PullRequest),
+        _ => None,
+    }
 }
 
 /// An issue or pull request the session met, as it is written down.
@@ -1128,7 +1254,10 @@ pub fn failure_words(
         // sentence says both, chosen from the status the network layer parsed and the backend
         // variant that sent the request (BACKEND-37).
         Category::Refused if no_endpoint => t!(failure_gateway_no_endpoint).into(),
-        Category::Refused => t!(failure_refused).into(),
+        Category::Refused => match diagnosis.in_reply {
+            Some(kind) => refusal_in_the_reply_words(kind).into(),
+            None => t!(failure_refused).into(),
+        },
         Category::Transport => transport_words(diagnosis),
         // A reply that began and then went quiet past the gap says the gap, as a transport
         // failure does, since the gap and its setting are what a person can change (BACKEND-37).
@@ -1181,9 +1310,10 @@ pub fn failure_words(
         diagnosis.category,
         Category::Refused | Category::Unrecognised
     ) {
-        let next = match no_endpoint {
-            true => t!(failure_gateway_no_endpoint_next),
-            false => t!(failure_refused_next),
+        let next = match (no_endpoint, diagnosis.repeats_an_earlier_turn) {
+            (true, _) => t!(failure_gateway_no_endpoint_next),
+            (false, true) => t!(failure_refused_repeated_next),
+            (false, false) => t!(failure_refused_next),
         };
         said = joined.next(said, next);
     }
@@ -1258,6 +1388,21 @@ pub fn failure_words(
         said = joined.next(said, t!(failure_billing_next));
     }
     said
+}
+
+/// The sentence for a refusal the service reported in the body of a reply it had already answered
+/// with a success status. Each says that no HTTP status came with it, since the line would otherwise
+/// leave the missing status unexplained, and which refusal it was, one of a closed set the client
+/// chose by comparing the service's code with a list ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
+fn refusal_in_the_reply_words(kind: bravebot_agent::outcome::RefusalKind) -> &'static str {
+    use bravebot_agent::outcome::RefusalKind;
+    match kind {
+        RefusalKind::InvalidRequest => t!(failure_refused_in_reply_invalid_request),
+        RefusalKind::RequestTooLarge => t!(failure_refused_in_reply_too_large),
+        RefusalKind::NotFound => t!(failure_refused_in_reply_not_found),
+        RefusalKind::Declined => t!(failure_refused_in_reply_declined),
+        RefusalKind::ContextFull => t!(failure_refused_in_reply_context_full),
+    }
 }
 
 /// The request fields the call left out after the service refused the request, in the order it
@@ -1913,13 +2058,22 @@ fn restored_rules_with(root: &Path, rules: &[StoredRule], backslash_separates: b
     for rule in rules.iter().filter(|rule| rule.integrity == TRUSTED) {
         trust.trust(&replayed(&rule.path, backslash_separates));
     }
+    // A trust a completed write left stays one the scope leaves out once the record is read back
+    // (HOST-15).
+    for rule in rules
+        .iter()
+        .filter(|rule| rule.integrity == TRUSTED_BY_A_WRITE)
+    {
+        trust.trust_written(&replayed(&rule.path, backslash_separates));
+    }
     for rule in rules.iter().filter(|rule| rule.integrity == "undecided") {
         trust.undecide(&replayed(&rule.path, backslash_separates));
     }
-    for rule in rules
-        .iter()
-        .filter(|rule| rule.integrity != TRUSTED && rule.integrity != "undecided")
-    {
+    for rule in rules.iter().filter(|rule| {
+        rule.integrity != TRUSTED
+            && rule.integrity != TRUSTED_BY_A_WRITE
+            && rule.integrity != "undecided"
+    }) {
         trust.distrust(&replayed(&rule.path, backslash_separates));
     }
     trust
@@ -1928,10 +2082,11 @@ fn restored_rules_with(root: &Path, rules: &[StoredRule], backslash_separates: b
 /// A trust map as it is written down.
 fn stored_rules(trust: &TrustStore) -> Vec<StoredRule> {
     trust
-        .rules()
-        .map(|(path, integrity)| StoredRule {
+        .rules_with_origin()
+        .map(|(path, integrity, written)| StoredRule {
             path: path.to_string(),
             integrity: match integrity {
+                Some(Integrity::Trusted) if written => TRUSTED_BY_A_WRITE,
                 Some(Integrity::Trusted) => TRUSTED,
                 Some(Integrity::Untrusted) => UNTRUSTED,
                 None => "undecided",
@@ -2211,8 +2366,12 @@ fn replayed(path: &str, backslash_separates: bool) -> String {
     bravebot_core::spelling::to_key(path, backslash_separates).into_owned()
 }
 
-/// The word for a trusted rule. Anything else reads as untrusted.
+/// The word for a trusted rule. `restored_rules_with` reads `trusted-by-a-write` as trusted too
+/// and `undecided` as undecided; any other word reads as untrusted.
 const TRUSTED: &str = "trusted";
+/// The word for a trust a completed write left. A reader that does not know it reads it as
+/// untrusted, which is the safe direction.
+const TRUSTED_BY_A_WRITE: &str = "trusted-by-a-write";
 const UNTRUSTED: &str = "untrusted";
 
 /// One vouched-for command as it is written down.
@@ -2785,10 +2944,14 @@ pub struct Handle {
     handed_off_from: Option<String>,
     /// The notes the person has typed on this session, oldest first.
     notes: Vec<Note>,
+    /// The voice lines of this session, oldest first.
+    voice: Vec<VoiceLine>,
     /// The keys of the kept facts already injected into a prompt on this session (RECALL-9).
     injected_facts: std::collections::BTreeSet<String>,
     /// The tools loaded with `load_tool` on this session, in the order they were loaded (TOOL-8).
     loaded_tools: Vec<String>,
+    /// The kind of item a command created that no later call has named yet (PANEL-18).
+    awaited_link: Option<LinkKind>,
     /// What every turn of the session did (OPEN-6).
     work: bravebot_agent::Work,
     /// The files the session wrote (OPEN-6).
@@ -3004,8 +3167,10 @@ impl Handle {
             pull_request: None,
             handed_off_from: None,
             notes: Vec::new(),
+            voice: Vec::new(),
             injected_facts: std::collections::BTreeSet::new(),
             loaded_tools: Vec::new(),
+            awaited_link: None,
             work: bravebot_agent::Work::default(),
             written: Vec::new(),
             agent: None,
@@ -3080,13 +3245,20 @@ impl Handle {
             project: project.to_path_buf(),
             started: record.started,
             branch: branch_of(project),
-            title: record.title.clone(),
+            // The placeholder a record with no prompt is titled with does not name the session,
+            // so the first prompt typed after a resume still does (SESSION-4).
+            title: match record.turns == 0 && record.title == title_from("") {
+                true => String::new(),
+                false => record.title.clone(),
+            },
             issue: record.issue.clone(),
             pull_request: record.pull_request.clone(),
             handed_off_from: record.handed_off_from.clone(),
             notes: record.notes.clone(),
+            voice: record.voice.clone(),
             injected_facts: record.injected_facts.clone(),
             loaded_tools: record.loaded_tools.clone(),
+            awaited_link: record.awaited_link.as_deref().and_then(awaited_kind),
             work: record.work,
             written: record.written.clone(),
             agent: record.agent.clone(),
@@ -3380,6 +3552,18 @@ impl Handle {
         self.loaded_tools = loaded;
     }
 
+    /// The kind of item a command created that no later call has named yet, which the next turn
+    /// begins by waiting for (PANEL-18).
+    pub fn awaited_link(&self) -> Option<LinkKind> {
+        self.awaited_link
+    }
+
+    /// Take the kind a turn ended still waiting for, or `None` where it ended waiting for none.
+    /// Written with the record at the turn's save.
+    pub fn set_awaited_link(&mut self, awaited: Option<LinkKind>) {
+        self.awaited_link = awaited;
+    }
+
     /// What every turn of the session did (OPEN-6).
     pub fn work(&self) -> bravebot_agent::Work {
         self.work
@@ -3443,6 +3627,40 @@ impl Handle {
         } else {
             Noted::Unwritable
         }
+    }
+
+    /// Add voice lines to this session and write them at once ([SESSION-44](sessions.md#SESSION-44)).
+    ///
+    /// The lines reach the record and never the conversation. A session with no record yet gets a
+    /// first one holding the lines, so a call with no typed turn is kept. Where no record can be
+    /// written they are held by the handle only.
+    pub fn add_voice(&mut self, lines: Vec<VoiceLine>) {
+        if lines.is_empty() {
+            return;
+        }
+        self.voice.extend(lines);
+        if !self.wrote {
+            self.save_first_record(Vec::new());
+            // Nothing was answered for this record, and a trust map with no rules reads on resume
+            // as an answer that trusts nothing, so the project's trust question would never be
+            // asked. Without the field, a resume asks as it does for a session with no record.
+            self.rewrite(|record| record.trust = None);
+            return;
+        }
+        let voice = self.voice.clone();
+        self.rewrite(|record| record.voice = voice);
+    }
+
+    /// Hold voice lines on a session that has no record yet, as a fork does for its parent's
+    /// ([SESSION-44](sessions.md#SESSION-44)). Nothing is written: the first record the session
+    /// saves carries them.
+    pub fn carry_voice(&mut self, lines: Vec<VoiceLine>) {
+        self.voice = lines;
+    }
+
+    /// The voice lines held for this session, oldest first.
+    pub fn voice(&self) -> &[VoiceLine] {
+        &self.voice
     }
 
     /// Amend the record on disk, if the session has one yet.
@@ -3527,8 +3745,10 @@ impl Handle {
             pull_request: self.pull_request.clone(),
             handed_off_from: self.handed_off_from.clone(),
             notes: self.notes.clone(),
+            voice: self.voice.clone(),
             injected_facts: self.injected_facts.clone(),
             loaded_tools: self.loaded_tools.clone(),
+            awaited_link: self.awaited_link.map(awaited_word),
             work: self.work,
             written: self.written.clone(),
             references: self.references.iter().map(StoredReference::of).collect(),
@@ -3615,6 +3835,12 @@ impl Handle {
             }
             return;
         }
+        self.save_first_record(board);
+    }
+
+    /// Write a first record that holds no completed turn, only what the handle holds beside the
+    /// conversation: the board given, the notes and the voice lines.
+    fn save_first_record(&mut self, board: Vec<bravebot_agent::conversation::StoredTask>) {
         // A first turn has no completed exchange to restore yet.
         let mut snapshot = bravebot_agent::Conversation::new().snapshot();
         snapshot.board = board;
@@ -3738,8 +3964,10 @@ impl Handle {
         // The handle holds every note typed on this session, including ones added after the record
         // this continuation was read from.
         record.notes = self.notes.clone();
+        record.voice = self.voice.clone();
         record.injected_facts = self.injected_facts.clone();
         record.loaded_tools = self.loaded_tools.clone();
+        record.awaited_link = self.awaited_link.map(awaited_word);
         record.work = self.work;
         record.written = self.written.clone();
         record.references = self.references.iter().map(StoredReference::of).collect();
@@ -3837,6 +4065,13 @@ impl Handle {
     /// This session's own directory, resolved the way every writer resolves one.
     fn directory(&self) -> Option<PathBuf> {
         writable_project_directory(&self.project)
+    }
+
+    /// Whether a record of this session can be written, which an incognito session or a session
+    /// directory that cannot be made never allows. A caller that would change the session before
+    /// a command that needs a record asks this first, so a refusal leaves the session as it was.
+    pub fn can_write_record(&self) -> bool {
+        self.directory().is_some()
     }
 }
 
@@ -4415,6 +4650,8 @@ pub struct Recalled {
     /// When the session began, in seconds since the epoch, for telling its prompts from the
     /// identical ones other sessions stored. `None` where there is no record to say.
     pub started: Option<u64>,
+    /// The voice lines of the session, oldest first, for the transcript only.
+    pub voice: Vec<VoiceLine>,
 }
 
 /// Everything a resumed transcript needs beyond the conversation itself.
@@ -4431,6 +4668,7 @@ pub fn recall(project: &Path, record: &Record) -> Recalled {
             .map(StoredAside::into_aside)
             .collect(),
         started: Some(record.started),
+        voice: record.voice.clone(),
     }
 }
 
@@ -5001,6 +5239,7 @@ mod tests {
         spent.add_request(
             bravebot_agent::outcome::Purpose::Planner,
             bravebot_aichat::protocol::Usage {
+                usage_stated: true,
                 cost: Default::default(),
                 prompt_tokens: 0,
                 completion_tokens: 0,
@@ -5976,6 +6215,109 @@ mod tests {
             "error: the request did not get through. A new message continues from what was already \
              done"
         );
+    }
+
+    /// BACKEND-37, TURN-19: a refusal the service reported in the body of a reply says which of the
+    /// five it was and that no HTTP status came with it, so the missing status is explained, and still
+    /// ends with the next step of a refused request. One that came as a status says the status and
+    /// not the kind, and a failure that is not a refusal says neither.
+    ///
+    /// Rejects the one sentence for every refusal (the person cannot tell an invalid request from the
+    /// window filling), a line that drops the next step, a kind said for a refusal that has a status,
+    /// and a kind said for another category.
+    #[test]
+    fn a_refusal_reported_in_the_reply_says_which_one_and_that_no_status_came() {
+        use bravebot_agent::outcome::RefusalKind;
+        use bravebot_agent::{Category, Diagnosis};
+
+        let next = "Choose another model with `/model`, or run `bravebot doctor` to see the endpoint \
+                    and where the diagnostic log is kept";
+        let mut lines = Vec::new();
+        for (kind, said) in [
+            (
+                RefusalKind::InvalidRequest,
+                "the service said in its reply, with no HTTP status, that the request was not valid",
+            ),
+            (
+                RefusalKind::RequestTooLarge,
+                "the service said in its reply, with no HTTP status, that the request was too large",
+            ),
+            (
+                RefusalKind::NotFound,
+                "the service said in its reply, with no HTTP status, that what the request named was \
+                 not found",
+            ),
+            (
+                RefusalKind::Declined,
+                "the service declined, in its reply and with no HTTP status, to write the reply",
+            ),
+            (
+                RefusalKind::ContextFull,
+                "the conversation filled the model's window while the reply was being written, which \
+                 the service said in its reply with no HTTP status",
+            ),
+        ] {
+            let line = failure_reason(Diagnosis::of(Category::Refused).with_refusal(kind), None);
+            assert_eq!(line, format!("error: {said}. {next}"), "{kind:?}");
+            lines.push(line);
+        }
+        // Five kinds, five lines.
+        lines.sort();
+        lines.dedup();
+        assert_eq!(lines.len(), 5);
+
+        // The model and the count still follow, as for any refused request.
+        let long = failure_reason_with_model(
+            Diagnosis::of(Category::Refused)
+                .with_refusal(RefusalKind::Declined)
+                .after(2),
+            None,
+            Some("m"),
+        );
+        assert!(
+            long.contains(
+                "with no HTTP status, to write the reply, using the model m, after 2 attempts."
+            ),
+            "{long}"
+        );
+
+        // A refusal with a status says the status and none of the kinds.
+        let status = failure_reason(Diagnosis::of(Category::Refused).with_status(400), None);
+        assert!(
+            status.contains("(HTTP 400)") && !status.contains("in its reply"),
+            "{status}"
+        );
+        // Another category says no kind.
+        let other = failure_reason(
+            Diagnosis::of(Category::Unavailable).with_refusal(RefusalKind::NotFound),
+            None,
+        );
+        assert!(!other.contains("in its reply"), "{other}");
+    }
+
+    /// BACKEND-37: a refusal that follows another model's refusal of the same conversation names
+    /// `/compact` or a new session, and a refusal that does not keeps the plain next step.
+    ///
+    /// The regression it rejects: the repeated flag being ignored, so the person is told to choose
+    /// another model, which has just been tried, or the flag being applied to every refusal.
+    #[test]
+    fn a_repeated_refusal_names_compacting_or_a_new_session_and_a_first_refusal_does_not() {
+        use bravebot_agent::{Category, Diagnosis};
+
+        let repeated = failure_reason(
+            Diagnosis::of(Category::Refused)
+                .with_status(400)
+                .with_repeated_refusal(),
+            None,
+        );
+        assert!(repeated.contains("/compact"), "{repeated}");
+        assert!(repeated.contains("new session"), "{repeated}");
+        assert!(repeated.contains("bravebot doctor"), "{repeated}");
+        assert!(!repeated.contains("Choose another model"), "{repeated}");
+
+        let first = failure_reason(Diagnosis::of(Category::Refused).with_status(400), None);
+        assert!(first.contains("Choose another model"), "{first}");
+        assert!(!first.contains("/compact"), "{first}");
     }
 
     /// BACKEND-37: a refused request says which backend it went to and which request fields the
@@ -7767,6 +8109,31 @@ mod tests {
             None,
             "a rule about a file name was read as one about a directory on a drive"
         );
+    }
+
+    /// A trust a completed write left keeps its origin through the record, so a resumed session's
+    /// scope still leaves it out (HOST-15), while a trust a person gave reads back as a decision.
+    /// Rejects a record that saves only path and integrity.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_trust_a_write_left_is_still_the_writes_once_the_record_is_read_back() {
+        let root = tempfile::tempdir().expect("a directory to stand for the project");
+        let mut trust = bravebot_agent::workspace::trust_store(root.path());
+        trust.trust("decided.md");
+        trust.trust_written("written.md");
+        let stored = stored_rules(&trust);
+        let read_back = restored_rules_with(root.path(), &stored, true);
+        let origin = |name: &str| {
+            read_back
+                .rules_with_origin()
+                .find(|(path, _, _)| *path == name)
+                .map(|(_, integrity, written)| (integrity, written))
+        };
+        assert_eq!(
+            origin("decided.md"),
+            Some((Some(Integrity::Trusted), false))
+        );
+        assert_eq!(origin("written.md"), Some((Some(Integrity::Trusted), true)));
     }
 
     /// A legacy rule for a relative name that was recorded with the host's backslashes replays as
@@ -9924,8 +10291,10 @@ mod tests {
             front: None,
             asides: Vec::new(),
             notes: Vec::new(),
+            voice: Vec::new(),
             injected_facts: Default::default(),
             loaded_tools: Vec::new(),
+            awaited_link: None,
             served: Vec::new(),
             work: Default::default(),
             written: Vec::new(),
@@ -12167,6 +12536,187 @@ mod tests {
         assert!(record.notes.is_empty());
     }
 
+    /// SESSION-44: a start and a stop have one wording for every client, built from the stored line,
+    /// and a spoken line has none because its words are the provider's. `carry_voice` holds lines
+    /// without writing a record. Rejects a wrong boundary sentence, a sentence for a spoken line and
+    /// a carry that writes.
+    #[test]
+    fn a_voice_line_words_its_start_and_stop_once_for_every_client() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let start = VoiceLine::boundary(VoiceKind::Start, "gpt-rt", "alloy", None, None);
+        let stop = VoiceLine::boundary(VoiceKind::Stop, "gpt-rt", "alloy", None, Some("stopped"));
+        assert_eq!(
+            start.sentence(),
+            Some(t!(voice_started, model = "gpt-rt", voice = "alloy").to_string())
+        );
+        assert_eq!(stop.sentence(), Some(t!(voice_stopped).to_string()));
+        assert_eq!(
+            VoiceLine::said(VoiceKind::User, "hi", None).sentence(),
+            None
+        );
+        assert_eq!(
+            VoiceLine::said(VoiceKind::Assistant, "hello", None).sentence(),
+            None
+        );
+
+        let root = an_empty_project("bravebot-session-voice-carry");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.carry_voice(vec![start.clone(), stop.clone()]);
+        assert_eq!(handle.voice(), [start, stop].as_slice());
+        assert!(
+            load(&root, handle.id()).is_none(),
+            "carrying wrote a record"
+        );
+    }
+
+    /// SESSION-44: voice lines are written at once, in a field of their own, and a resume restores
+    /// them. A continuation save that rebuilt the record without them would drop them.
+    #[test]
+    fn voice_lines_are_written_at_once_and_survive_resume_and_a_continuation_save()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if !in_isolated_profile() {
+            return Ok(());
+        }
+        let root = an_empty_project("bravebot-session-voice-resume");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        save_a_turn_session(&mut handle);
+        handle.add_voice(vec![
+            VoiceLine::boundary(VoiceKind::Start, "gpt-rt", "alloy", Some("sess_1"), None),
+            VoiceLine::said(VoiceKind::User, "list the crates", Some("item_1")),
+            VoiceLine::said(VoiceKind::Assistant, "there are 38", Some("item_2")),
+        ]);
+
+        let record = load(&root, handle.id()).ok_or("the record")?;
+        assert_eq!(record.voice.len(), 3);
+        assert_eq!(record.voice[0].session_id.as_deref(), Some("sess_1"));
+        assert_eq!(record.voice[1].text, "list the crates");
+        assert_eq!(record.voice[1].item_id.as_deref(), Some("item_1"));
+        let written = serde_json::to_value(&record)?;
+        assert_eq!(written["voice"][2]["kind"], "assistant");
+        assert!(
+            !written["conversation"]
+                .to_string()
+                .contains("list the crates"),
+            "a voice line reached the conversation"
+        );
+
+        let id = handle.id().to_string();
+        drop(handle);
+        let mut resumed = Handle::resuming(&root, &record, Front::Terminal, A_BUILD)
+            .map_err(|_| "the record is free")?;
+        assert_eq!(resumed.voice(), record.voice.as_slice());
+        resumed.add_voice(vec![VoiceLine::boundary(
+            VoiceKind::Stop,
+            "gpt-rt",
+            "alloy",
+            None,
+            Some("stopped"),
+        )]);
+        // The record the turn was started from, read before the stop line was added.
+        assert!(continue_with_a_turn(&mut resumed, record));
+
+        let after = load(&root, &id).ok_or("the record")?;
+        assert_eq!(after.voice.len(), 4);
+        assert_eq!(after.voice[3].kind, VoiceKind::Stop);
+        assert_eq!(recall(&root, &after).voice, after.voice);
+        Ok(())
+    }
+
+    /// SESSION-44: a call in a session with no typed turn still reaches a record, so a session
+    /// killed after only talking resumes with what was said. Rejects an `add_voice` that amends
+    /// only a record that already exists.
+    #[test]
+    fn voice_lines_of_a_session_with_no_record_yet_write_a_first_record()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if !in_isolated_profile() {
+            return Ok(());
+        }
+        let root = an_empty_project("bravebot-session-voice-first");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        assert!(load(&root, handle.id()).is_none());
+
+        handle.add_voice(vec![
+            VoiceLine::boundary(VoiceKind::Start, "gpt-rt", "alloy", None, None),
+            VoiceLine::said(VoiceKind::User, "hello", Some("item_1")),
+        ]);
+        handle.add_voice(vec![VoiceLine::said(VoiceKind::Assistant, "hi", None)]);
+
+        let record = load(&root, handle.id()).ok_or("a record with the lines")?;
+        assert_eq!(record.voice.len(), 3);
+        assert_eq!(record.voice[2].text, "hi");
+        assert!(
+            record.trust.is_none() && record.trust_map(&root).is_none(),
+            "a record nobody answered for holds no trust map, so a resume asks"
+        );
+        Ok(())
+    }
+
+    /// SESSION-4, SESSION-44: a session that only talked is titled with a placeholder in its
+    /// record, and the placeholder does not name it once it is resumed, so the first prompt typed
+    /// afterwards does. Rejects a resumed handle that loads the placeholder as its title.
+    #[test]
+    fn a_resumed_voice_only_session_is_named_by_its_first_prompt()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if !in_isolated_profile() {
+            return Ok(());
+        }
+        let root = an_empty_project("bravebot-session-voice-title");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.add_voice(vec![VoiceLine::said(VoiceKind::User, "hello", None)]);
+        let record = load(&root, handle.id()).ok_or("a record with the lines")?;
+        assert_eq!(record.title, "untitled");
+        drop(handle);
+
+        let mut resumed = Handle::resuming(&root, &record, Front::Terminal, A_BUILD)
+            .ok()
+            .ok_or("the record is free")?;
+        assert!(resumed.title().is_empty());
+        save_a_turn_session(&mut resumed);
+
+        assert_eq!(resumed.title(), "what do the specs say");
+        let after = load(&root, resumed.id()).ok_or("the saved record")?;
+        assert_eq!(after.title, "what do the specs say");
+        Ok(())
+    }
+
+    /// SESSION-44: a fork is a copy of the record, so it carries the voice lines.
+    #[test]
+    fn a_fork_carries_the_voice_lines() -> Result<(), Box<dyn std::error::Error>> {
+        if !in_isolated_profile() {
+            return Ok(());
+        }
+        let root = an_empty_project("bravebot-session-voice-fork");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        save_a_turn_session(&mut handle);
+        handle.add_voice(vec![VoiceLine::said(VoiceKind::User, "carry me", None)]);
+
+        let copy = fork(&root, handle.id()).ok_or("a fork")?;
+
+        assert_eq!(copy.voice.len(), 1);
+        assert_eq!(copy.voice[0].text, "carry me");
+        Ok(())
+    }
+
+    /// SESSION-44: a record written before voice lines were kept has no field for them, and reads
+    /// as having none.
+    #[test]
+    fn a_record_from_before_voice_lines_reads_as_having_none()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut written = serde_json::to_value(a_record())?;
+        written
+            .as_object_mut()
+            .ok_or("an object")?
+            .remove("voice")
+            .ok_or("the voice lines are written")?;
+
+        let record: Record = serde_json::from_value(written)?;
+
+        assert!(record.voice.is_empty());
+        Ok(())
+    }
+
     /// A touched record with one of each kind of name.
     fn a_touched_record() -> bravebot_agent::workspace::TouchedRecord {
         bravebot_agent::workspace::TouchedRecord {
@@ -12922,6 +13472,59 @@ mod tests {
         assert_eq!(resumed.loaded_tools(), ["repo_map", "lsp"]);
     }
 
+    /// PANEL-18: the kind of item a command created and no call has named yet is kept in the record,
+    /// so a resumed session still waits for it, and a turn that ends waiting for nothing clears it.
+    ///
+    /// The faults it rejects: a record that does not keep it (a resumed session never links the
+    /// item), one that keeps the wrong kind, and one that keeps it after a turn took the link.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_kind_a_session_awaits_survives_resume_and_is_cleared_by_a_turn_that_took_it() {
+        use bravebot_agent::links::LinkKind;
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-awaited-resume");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        handle.set_awaited_link(Some(LinkKind::PullRequest));
+        save_a_turn_session(&mut handle);
+
+        let record = load(&root, handle.id()).expect("the record");
+        assert_eq!(record.awaited_link.as_deref(), Some("pull_request"));
+        drop(handle);
+        let mut resumed =
+            Handle::resuming(&root, &record, Front::Terminal, A_BUILD).expect("the record is free");
+        assert_eq!(resumed.awaited_link(), Some(LinkKind::PullRequest));
+
+        resumed.set_awaited_link(None);
+        save_a_turn_session(&mut resumed);
+        let cleared = load(&root, resumed.id()).expect("the record");
+        assert_eq!(cleared.awaited_link, None);
+    }
+
+    /// PANEL-18: a record written before the wait was kept, or one that holds a word this build does
+    /// not know, reads as waiting for nothing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_old_record_and_an_unknown_word_read_as_awaiting_no_link() {
+        let mut written = serde_json::to_value(a_record()).expect("serialises");
+        let object = written.as_object_mut().expect("an object");
+        object.remove("awaited_link").expect("the field is written");
+        let record: Record =
+            serde_json::from_value(written.clone()).expect("an older record reads");
+        assert_eq!(record.awaited_link, None);
+
+        written["awaited_link"] = serde_json::json!("discussion");
+        let strange: Record = serde_json::from_value(written).expect("the record reads");
+        assert_eq!(
+            strange
+                .awaited_link
+                .as_deref()
+                .and_then(super::awaited_kind),
+            None
+        );
+    }
+
     /// TOOL-8: a record written before the loads were kept reads as having loaded none.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -12952,6 +13555,7 @@ mod tests {
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: true,
+            last_command_not_ended: false,
         };
         handle.set_work(work);
         // A name that is not UTF-8 is kept as its bytes, not its lossy spelling (PATH-001).
@@ -13009,6 +13613,29 @@ mod tests {
         assert!(record.injected_facts.is_empty());
     }
 
+    /// SESSION-41: a record written before the instruction counts existed still loads its split
+    /// with the counts at zero, and counts that are set survive a save and a read. A split that
+    /// failed to parse would be replaced by a default and an older session would lose its figures.
+    #[test]
+    fn the_instruction_counts_read_as_zeros_in_an_old_record_and_round_trip_when_set() {
+        let old = serde_json::from_str::<Split>(
+            r#"{"read":10,"written":2,"cache_misses":{"stated_zero":1,"stated_zero_uncached":40}}"#,
+        )
+        .unwrap_or_default();
+        assert_eq!(old.cache_misses.stated_zero, 1, "the split was defaulted");
+        assert_eq!(old.cache_misses.instruction_requests, 0);
+        assert_eq!(old.cache_misses.instruction_uncached, 0);
+        let written = serde_json::to_string(&old.cache_misses).unwrap_or_default();
+        assert!(!written.contains("instruction"), "{written}");
+
+        let mut split = Split::default();
+        split.cache_misses.instruction_requests = 2;
+        split.cache_misses.instruction_uncached = 700;
+        let text = serde_json::to_string(&split).unwrap_or_default();
+        let back = serde_json::from_str::<Split>(&text).unwrap_or_default();
+        assert_eq!(back.cache_misses, split.cache_misses);
+    }
+
     #[test]
     fn an_old_split_without_cache_miss_counts_reads_as_zeros() {
         let split = serde_json::from_str::<Split>(
@@ -13024,6 +13651,7 @@ mod tests {
     #[test]
     fn of_usage_records_one_partial_miss_and_of_spent_copies_counts() {
         let partial = bravebot_aichat::protocol::Usage {
+            usage_stated: true,
             cost: Default::default(),
             prompt_tokens: 1000,
             completion_tokens: 0,

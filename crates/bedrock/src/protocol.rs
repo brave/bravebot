@@ -850,6 +850,8 @@ impl From<BedrockUsage> for bravebot_aichat::protocol::Usage {
             },
             // This API states no cost (SESSION-43).
             cost: Costs::default(),
+            // The counts are required fields of this API's usage object.
+            usage_stated: true,
         }
     }
 }
@@ -944,6 +946,34 @@ mod tests {
         for block in assistant {
             assert_eq!(block["toolUse"]["input"], json!({}), "{block}");
         }
+    }
+
+    /// A call recorded under a name this API does not take, which a model can write and an earlier
+    /// version stored, is sent under the fixed word with its id, so the result still answers it.
+    #[test]
+    fn a_call_stored_under_a_name_no_wire_takes_is_sent_under_the_fixed_word() {
+        let tools = offered();
+        let request = request_from(
+            &[
+                Message::user("go"),
+                Message::assistant_calling("", vec![call("a", "functions.read", "{}")]),
+                Message::tool_result("a", "no such tool"),
+            ],
+            Some(&tools),
+        );
+        let json = body_of(&request);
+        assert_eq!(
+            json["messages"][1]["content"][0]["toolUse"]["name"],
+            "unknown_tool"
+        );
+        assert_eq!(
+            json["messages"][1]["content"][0]["toolUse"]["toolUseId"],
+            "a"
+        );
+        assert_eq!(
+            json["messages"][2]["content"][0]["toolResult"]["toolUseId"],
+            "a"
+        );
     }
 
     /// A build nobody has asked for a level must send the body it always sent, or adding the

@@ -219,6 +219,9 @@ const CARDS = {
   error: { entry: () => t.errored(FORGED_CHROME), marks: null, why: 'a diagnostic from the service the agent spoke to' },
   'session-message': { entry: () => ({ kind: 'session-message', id: 'm1', direction: 'from', heading: 'message from session 11111111 (planner)', kept: null, session: '11111111-aaaa', name: 'planner', label: '(T,pub)', text: FORGED_CHROME }), marks: '<blockquote>' },
   'replayed-tool': { entry: () => ({ kind: 'replayed-tool', id: 'r1', text: FORGED_CHROME, why: FORGED_CHROME }), marks: null, why: 'the line a record kept of a call and the planner’s reason for it, with no result in it' },
+  // SESSION-44: a voice line is the provider's words, drawn as plain text in a row of its own. It is
+  // escaped like any text and is not released content, so it has no container to mark.
+  'voice-line': { entry: () => ({ kind: 'voice-line', id: 'v1', role: 'user', text: FORGED_CHROME }), marks: null, why: 'what a voice call said as the provider transcribed it, drawn as escaped plain text beside the typed turns and never as the interface’s own row' },
   tool: {
     // `Activity.changes` and `Activity.untrusted` are on the wire already and this card draws
     // neither. The day it does it needs a `marks`, which is the case this table exists for.

@@ -259,6 +259,9 @@ pub(super) fn rewind(
         && refused.is_empty()
         && gaps.is_empty()
         && *trust == snapshot.trust
+        // A voice call made after the first turn wrote its lines to this record (SESSION-44), so
+        // the record holds more than the turn undone.
+        && stored.voice().is_empty()
     {
         stored.discard_unwritten(&snapshot.title);
     } else {

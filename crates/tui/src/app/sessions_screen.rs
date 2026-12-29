@@ -449,6 +449,7 @@ impl Held<'_> {
             if !self.reachable(&task.directory) {
                 return None;
             }
+            super::voice::end_voice_into(self.session, self.stored);
             return Some(Ended::Open(Elsewhere {
                 directory: task.directory.clone(),
                 how: How::Attach(task.id.clone()),
@@ -466,12 +467,14 @@ impl Held<'_> {
             if !self.reachable(&task.directory) {
                 return None;
             }
+            super::voice::end_voice_into(self.session, self.stored);
             return Some(Ended::Open(Elsewhere {
                 directory: task.directory.clone(),
                 how: How::Resume(task.id.clone()),
             }));
         }
         self.session.close_sessions_screen();
+        super::voice::end_voice_into(self.session, self.stored);
         *switch = Some(switch_session(
             self.session,
             self.workspace,
@@ -496,14 +499,21 @@ impl Held<'_> {
             if !self.reachable(&task.directory) {
                 return None;
             }
+            super::voice::end_voice_into(self.session, self.stored);
             return Some(Ended::Open(Elsewhere {
                 directory: task.directory.clone(),
                 how: How::Fork(task.id.clone()),
             }));
         }
+        if task.current {
+            // The copy is read from disk, so the call's last lines and its stop line have to be in
+            // the record before it is copied.
+            super::voice::end_voice_into(self.session, self.stored);
+        }
         match sessions::fork(Path::new(&task.directory), &task.id) {
             Some(record) => {
                 self.session.close_sessions_screen();
+                super::voice::end_voice_into(self.session, self.stored);
                 *switch = Some(switch_session(
                     self.session,
                     self.workspace,
@@ -532,6 +542,7 @@ impl Held<'_> {
         if !self.reachable(&directory) {
             return Some(None);
         }
+        super::voice::end_voice_into(self.session, self.stored);
         Some(Some(Ended::Open(Elsewhere {
             directory,
             how: How::Fresh,

@@ -36,6 +36,8 @@ struct Held {
     /// The first prompt seen in the view, kept after the view evicts the row that held it.
     prompt: screens::FirstPrompt,
     workspace: Option<String>,
+    /// The session's id, which a person types on the computer to approve a stopped phone.
+    session: String,
     /// The rows of the last screen worked out, so the next is told as changes to them.
     rows: Vec<RowModel>,
 }
@@ -49,6 +51,7 @@ impl Held {
             trust,
             first_prompt: self.prompt.title(self.first_prompt.as_deref()),
             workspace: self.workspace.as_deref(),
+            session: Some(&self.session),
         }
     }
 }
@@ -178,11 +181,33 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What a request was about, which decides how a refusal for going past the ceiling reads.
+#[derive(Clone, Copy)]
+pub(crate) enum About<'a> {
+    /// A request, or a join, of this session.
+    Session(&'a str),
+    /// A session not yet opened.
+    NewSession,
+}
+
 /// How a request ended, as the app's own state holds it.
-pub(crate) fn ended<T>(result: &Result<T, core::ClientError>) -> Ended {
+pub(crate) fn ended<T>(result: &Result<T, core::ClientError>, about: About<'_>) -> Ended {
     let Err(error) = result else {
         return Ended::Done;
     };
+    match (error.refusal_reason(), about) {
+        (Some(core::RefusalReason::PastCeiling), About::Session(session)) => {
+            return Ended::Refused(Problem::stopped(session));
+        }
+        (Some(core::RefusalReason::PastCeiling), About::NewSession) => {
+            return Ended::Refused(Problem::PastCeilingAtStart);
+        }
+        // The host gives a grant's reason only for a join, never for a session not yet opened.
+        (Some(core::RefusalReason::OneTurnGrant), About::Session(_)) => {
+            return Ended::Refused(Problem::KeptOut);
+        }
+        (Some(core::RefusalReason::OneTurnGrant), About::NewSession) | (None, _) => {}
+    }
     match BindingError::from(error.clone()) {
         BindingError::StaleAction { .. } => Ended::Refused(Problem::NotWaiting),
         BindingError::Unsupported { detail } => Ended::Refused(Problem::not_sent(&detail)),
@@ -233,10 +258,15 @@ pub(crate) fn view_of<'a>(
         omitted: view.omitted,
         actor: view.actor.as_deref(),
         ended: view.ended.as_ref().map(|end| end_reason(end.reason)),
+        stopped: view.stopped.as_deref(),
     }
 }
 
 impl ChatPresenter {
+    fn about(&self) -> About<'_> {
+        About::Session(self.session.session.id())
+    }
+
     fn view(&self) -> Option<Arc<core::ViewState>> {
         self.session.session.view()
     }
@@ -283,6 +313,7 @@ impl ChatPresenter {
             {
                 held.local.let_go();
             }
+            held.local.set_stopped(view.stopped.is_some());
             let read = view_of(&view, pending.as_ref());
             held.prompt.observe(&read);
             let context = held.context(trust.as_ref());
@@ -454,7 +485,7 @@ impl ChatPresenter {
         };
         unfinished.ended();
         let still_waiting = self.still_waiting(row);
-        let ended = ended(&result);
+        let ended = ended(&result, self.about());
         self.update(|local| {
             if let (Ended::Done, true, Some(row)) = (&ended, declining, row) {
                 local.declined(row, questions);
@@ -489,6 +520,7 @@ impl ChatPresenter {
     ) -> Arc<Self> {
         let mut local = Local::new();
         local.set_foreground(foreground);
+        let session_id = session.session.id().to_owned();
         let presenter = Arc::new(Self {
             session,
             link,
@@ -499,6 +531,7 @@ impl ChatPresenter {
                 first_prompt,
                 prompt: screens::FirstPrompt::default(),
                 workspace,
+                session: session_id,
                 rows: Vec::new(),
             }),
             telling: Mutex::new(Telling::default()),
@@ -550,7 +583,7 @@ impl ChatPresenter {
         let unfinished = Unfinished::new(self, Action::Send);
         let result = self.link.link.send(&self.session.session, &text).await;
         unfinished.ended();
-        let ended = ended(&result);
+        let ended = ended(&result, self.about());
         let accepted = ended == Ended::Done;
         self.update(|local| {
             local.end_send(ended);
@@ -583,7 +616,7 @@ impl ChatPresenter {
         unfinished.ended();
         let still_waiting = self.still_waiting(row);
         self.update(|local| {
-            local.end_reply(row, ended(&result), still_waiting);
+            local.end_reply(row, ended(&result, self.about()), still_waiting);
             true
         });
     }
@@ -653,7 +686,7 @@ impl ChatPresenter {
         let result = self.session.session.answer_trust(trusted, &[]).await;
         unfinished.ended();
         self.update(|local| {
-            local.end_reply(None, ended(&result), false);
+            local.end_reply(None, ended(&result, self.about()), false);
             true
         });
     }
@@ -676,7 +709,7 @@ impl ChatPresenter {
             // Only the host's word that the turn had ended says nothing was stopped: a cancel that
             // named no turn is not told it.
             Ok(cancelled) => Ok(cancelled.cancelled != Some(false)),
-            Err(_) => Err(ended(&result)),
+            Err(_) => Err(ended(&result, self.about())),
         };
         self.update(|local| {
             local.end_cancel(waiting_row, stopped);
@@ -690,7 +723,7 @@ impl ChatPresenter {
         let result = self.session.session.close().await;
         let detached = matches!(&result, Ok(outcome) if outcome.view_detached);
         if let Err(error) = &result {
-            let problem = match ended(&Err::<(), _>(error.clone())) {
+            let problem = match ended(&Err::<(), _>(error.clone()), self.about()) {
                 Ended::Refused(problem) | Ended::Unknown(problem) => problem,
                 Ended::Done => Problem::Failed,
             };

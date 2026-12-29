@@ -1,0 +1,2 @@
+max_items=10
+min_items=1

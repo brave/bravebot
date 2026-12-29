@@ -72,6 +72,7 @@ use directories::*;
 mod keys;
 // The glob for what this file and its tests call. The four `pub` ones stay public as
 // `bravebot_tui::app::..`, the path `tests/references.rs` names them by.
+pub(crate) use keys::holds_ctrl_without_alt;
 use keys::*;
 pub use keys::{Action, handle_key, handle_key_while_working};
 
@@ -93,6 +94,13 @@ use opening::*;
 mod records;
 pub(crate) use records::coverage_causes;
 use records::*;
+
+mod bots_screen;
+
+mod bot;
+
+mod phase;
+use phase::{Phase, Screen};
 
 mod session_commands;
 use session_commands::*;
@@ -563,9 +571,19 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     };
     let line = line.as_str();
 
+    if session.without_a_session() {
+        return dispatch_without_a_session(session, line);
+    }
+    if let Some(refused) = session.interface_layout().refuses(line) {
+        session.note(refused);
+        return Action::Redraw;
+    }
     if line.trim() == EXIT_COMMAND {
         session.quit();
         return Action::Quit;
+    }
+    if let Some(name) = argument_to(line, LAYOUT_COMMAND) {
+        return layout_command(session, name);
     }
     if let Some(argument) = argument_to(line, MODEL_COMMAND)
         && let Some(ask) = crate::command_table::model_request(argument)
@@ -1081,6 +1099,63 @@ fn open_outputs(session: &mut Session) -> Action {
     Action::Redraw
 }
 
+fn dispatch_without_a_session(session: &mut Session, line: &str) -> Action {
+    if line.trim() == EXIT_COMMAND {
+        session.quit();
+        return Action::Quit;
+    }
+    if let Some(name) = argument_to(line, LAYOUT_COMMAND) {
+        return layout_command(session, name);
+    }
+    session.note(t!(bots_choose_a_bot_first));
+    Action::Redraw
+}
+
+fn layout_command(session: &mut Session, name: &str) -> Action {
+    let Some(layout) = crate::layout::Layout::from_name(name) else {
+        let names = crate::layout::Layout::names();
+        session.note(match name.is_empty() {
+            true => t!(layout_needs_a_name, names = names),
+            false => t!(layout_unknown, name = name, names = names),
+        });
+        return Action::Redraw;
+    };
+    if let Some(refused) = layout_refusal(session, bravebot_core::incognito::engaged()) {
+        session.note(refused);
+        return Action::Redraw;
+    }
+    if layout == session.interface_layout() {
+        session.note(t!(layout_already_open, name = layout.name()));
+        return Action::Redraw;
+    }
+    Action::Layout(layout)
+}
+
+fn layout_refusal(session: &Session, incognito: bool) -> Option<String> {
+    if session.status != Status::Idle {
+        return Some(t!(layout_refused_running).to_string());
+    }
+    if !session.queued.is_empty() {
+        return Some(t!(layout_refused_queued).to_string());
+    }
+    if session.bots().form_open() || session.bots().confirmation_open() {
+        return Some(t!(layout_refused_form).to_string());
+    }
+    if !session.loops().is_empty() || session.goal().is_some() {
+        return Some(t!(layout_refused_pending).to_string());
+    }
+    if incognito {
+        return Some(t!(layout_refused_incognito).to_string());
+    }
+    if session.bot_slug().is_none()
+        && session.standing_definition().is_some()
+        && !session.standing_is_by_setting()
+    {
+        return Some(t!(layout_refused_agent).to_string());
+    }
+    None
+}
+
 /// The next thing the queue is holding for the loop, if the session is free to take it.
 ///
 /// A command somebody queued while a turn ran is carried out here rather than anywhere in the key
@@ -1141,7 +1216,7 @@ fn address(
     attached: Vec<crate::state::Attached>,
     names_of_the_line: crate::state::NamesFrom,
 ) -> Action {
-    let names = definitions.names().join(", ");
+    let names = definitions.names_for_a_person().join(", ");
     let (name, task) = argument
         .split_once(char::is_whitespace)
         .map_or((argument, ""), |(name, task)| (name, task.trim()));
@@ -1420,6 +1495,14 @@ pub fn handle_paste(session: &mut Session, text: &str) -> Action {
     {
         return Action::None;
     }
+    match paste_for_an_open_form(session, text) {
+        FormPaste::Ignored => return Action::None,
+        FormPaste::Inserted | FormPaste::Noted => return Action::Redraw,
+        FormPaste::NotOurs => {}
+    }
+    if session.panes_have_the_keys() {
+        return Action::None;
+    }
     // A picture copied to the clipboard reaches a terminal as a paste of nothing at all, since the
     // terminal hands over text and there is none. Said before anything else looks at the text,
     // because an empty paste is no more a drop than it is a prompt, and left to `paste_text` it
@@ -1438,6 +1521,35 @@ pub fn handle_paste(session: &mut Session, text: &str) -> Action {
     Action::Redraw
 }
 
+enum FormPaste {
+    NotOurs,
+    Ignored,
+    Noted,
+    Inserted,
+}
+
+fn paste_for_an_open_form(session: &mut Session, text: &str) -> FormPaste {
+    if session.bots().confirmation_open() {
+        return FormPaste::Ignored;
+    }
+    if !session.bots().form_open() {
+        return FormPaste::NotOurs;
+    }
+    if !session.panes_are_drawn() {
+        return FormPaste::Ignored;
+    }
+    if !session.panes_have_the_keys() {
+        return FormPaste::NotOurs;
+    }
+    if text.is_empty() {
+        let chord = session.bindings().paste_name();
+        session.note_once(t!(paste_arrived_empty, chord = chord));
+        return FormPaste::Noted;
+    }
+    session.bots_mut().paste_into_form(text);
+    FormPaste::Inserted
+}
+
 /// Bring what is on the clipboard into the prompt.
 ///
 /// Separated from the loop so it can be tested without a terminal, and taking the read as an
@@ -1445,6 +1557,27 @@ pub fn handle_paste(session: &mut Session, text: &str) -> Action {
 fn take_from_clipboard(session: &mut Session, pasted: crate::clipboard::Pasted) {
     use crate::clipboard::Pasted;
     use bravebot_agent::turn::MAX_PASTED_IMAGE_BYTES;
+
+    match &pasted {
+        Pasted::Text(text) => match paste_for_an_open_form(session, text) {
+            FormPaste::NotOurs => {}
+            FormPaste::Ignored | FormPaste::Noted | FormPaste::Inserted => return,
+        },
+        Pasted::Image(_) if session.bots().form_open() && session.panes_have_the_keys() => {
+            let chord = session.bindings().paste_name();
+            session.note_once(t!(paste_arrived_empty, chord = chord));
+            return;
+        }
+        _ if session.bots().confirmation_open()
+            || (session.bots().form_open() && session.panes_have_the_keys()) =>
+        {
+            return;
+        }
+        _ => {}
+    }
+    if session.panes_have_the_keys() {
+        return;
+    }
 
     // Whatever the answer was, it is the current one, so the hint has served its purpose. It comes
     // back at the next focus change if the picture is still there and still wanted.
@@ -1622,6 +1755,12 @@ pub enum Start {
     Prefilling(String, Option<String>),
     /// A new session with the Sessions screen open over it, to pick one up (`--resume`).
     Choose,
+    Layout(crate::layout::Layout),
+    /// A session started as the bot `slug`, continuing `conversation` when one was chosen.
+    Bot {
+        slug: String,
+        conversation: Option<crate::state::ConversationAt>,
+    },
     /// The same, opened for the sessions linked to one pull request, given by number or address.
     ChooseFromPr(String),
     /// A session read back off disk, continuing where it left off.
@@ -1633,6 +1772,9 @@ pub enum Start {
 pub enum Ended {
     /// The person left, with the session left behind where there is one to pick up again.
     Left(Option<bravebot_session::sessions::Resumable>),
+    /// A bot's startup question was left, the open bot was archived, or the bot could not be
+    /// opened. The bots list is shown again. `notice` is a line under that list.
+    ToTheList { notice: Option<String> },
     /// The person handed the session to a background process (BG-2). Its record is written, and
     /// the caller starts the process in `mode` once the terminal is handed back.
     Background {
@@ -1687,6 +1829,7 @@ struct Startup {
     confinement: String,
     sockets_with_a_path_reachable: bool,
     sandbox: crate::sandbox_command::Sandboxed,
+    layout: crate::layout::Layout,
     start: Start,
     named: Option<String>,
     links: Links,
@@ -1694,6 +1837,13 @@ struct Startup {
     /// Whether the command line asked for auto with `--auto` (AUTO-1).
     asked_for_auto: bool,
     prompts: bravebot_agent::turn::SystemPrompts,
+    confirmed_cd: std::rc::Rc<std::cell::RefCell<Vec<std::path::PathBuf>>>,
+}
+
+struct LayoutChange {
+    layout: crate::layout::Layout,
+    workspace: Workspace,
+    sandbox: crate::sandbox_command::Sandboxed,
 }
 
 /// Run the interface until the user leaves.
@@ -1750,58 +1900,79 @@ pub fn run(
         }
     };
 
-    let result = match start {
-        // The Sessions screen refuses Enter on one of these, and `--resume` refuses it too. If a
-        // record still arrives here, loading its empty conversation as a turn would continue a run
-        // that cannot be continued.
-        Start::Resuming(record) if record.manifest.is_some() => Ok(Ended::Left(None)),
-        // `--resume` and `--from-pr` open the Sessions screen over an ordinary new session, once it
-        // has begun, so leaving the screen is an ordinary session rather than nothing.
-        mut start => {
-            // A `/resume` ends the loop with the record it chose, and the next one begins from it
-            // exactly as a session started with `--resume` does, so what comes back is what that
-            // flag restores and nothing a second path decided. The servers outlive the switch:
-            // they were started for this process, not for one conversation.
-            let mut workspace = workspace.clone();
-            // Only the first session is the one the command line named a definition for. A
-            // session `/resume` switches to works under the definition its own record names.
-            let mut named = agent;
-            // Likewise: a link the command line gave belongs to the session it opened.
-            let mut links = links;
-            // What start-up chose, until `/sandbox` moves it. Carried across a `/resume` so the
-            // command lasts until the process ends.
-            let mut sandbox = crate::sandbox_command::Sandboxed::at_start();
-            loop {
-                let mut switch = None;
-                let ended = event_loop(
+    // What start-up chose, until `/sandbox` moves it. Carried across a `/resume` so the command
+    // lasts until the process ends. The servers outlive a switch: they were started for this
+    // process, not for one conversation.
+    let mut sandbox = crate::sandbox_command::Sandboxed::at_start();
+    let mut workspace = workspace.clone();
+    // Only the first session is the one the command line named a definition for. A session
+    // `/resume` switches to works under the definition its own record names.
+    let mut named = agent;
+    // Likewise: a link the command line gave belongs to the session it opened.
+    let mut links = links;
+    let confirmed_cd = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+
+    // `--resume` and `--from-pr` begin a session. The Sessions screen opens over it once it has
+    // begun, so leaving the screen is that session rather than nothing. A manifest record begins
+    // none: loading its empty conversation as a turn would continue a run that cannot be continued.
+    let mut phase = Phase::starting_with(start);
+    let result = loop {
+        phase = match phase {
+            Phase::NoSession(Screen::Bots {
+                left,
+                carrying,
+                notice,
+            }) => {
+                if let Some(carried) = carrying {
+                    workspace = carried.workspace;
+                    sandbox = carried.sandbox;
+                }
+                let exit = bots_screen::run(
                     &mut terminal,
-                    config,
-                    &workspace,
-                    &mut servers,
-                    Startup {
-                        confinement: confinement.clone(),
-                        sockets_with_a_path_reachable,
-                        sandbox: sandbox.clone(),
-                        start,
-                        named: named.take(),
-                        links: std::mem::take(&mut links),
-                        skip_permissions,
-                        asked_for_auto,
-                        prompts: prompts.clone(),
-                    },
-                    moments,
-                    &mut switch,
+                    confinement.clone(),
+                    sockets_with_a_path_reachable,
+                    sandbox.clone(),
+                    notice,
                 );
-                match (ended, switch) {
-                    (Ok(_), Some(next)) => {
-                        workspace = next.workspace;
-                        sandbox = next.sandbox;
-                        start = Start::Resuming(next.record);
-                    }
-                    (ended, _) => break ended,
+                match exit {
+                    bots_screen::Exit::Bot { slug, conversation } => Phase::Session {
+                        start: Start::Bot { slug, conversation },
+                        layout: crate::layout::Layout::Bots,
+                        carrying: Some(Box::new(phase::Carrying {
+                            workspace: workspace.clone(),
+                            sandbox: sandbox.clone(),
+                        })),
+                    },
+                    other => Phase::after_the_bots_screen(other, left),
                 }
             }
-        }
+            Phase::Session {
+                start,
+                layout,
+                carrying,
+            } => phase_after_a_session(
+                &mut SessionStep {
+                    terminal: &mut terminal,
+                    config,
+                    workspace: &mut workspace,
+                    sandbox: &mut sandbox,
+                    servers: &mut servers,
+                    confinement: &confinement,
+                    sockets_with_a_path_reachable,
+                    named: &mut named,
+                    links: &mut links,
+                    skip_permissions,
+                    asked_for_auto,
+                    prompts: &prompts,
+                    moments,
+                    confirmed_cd: &confirmed_cd,
+                },
+                start,
+                layout,
+                carrying,
+            ),
+            Phase::Over(ended) => break ended,
+        };
     };
 
     // Restore the terminal even if the loop failed: leaving a user in raw mode on an
@@ -1832,6 +2003,103 @@ fn finish_run<W: Write, T>(
 ) -> io::Result<T> {
     end_the_run(terminal, hand_back, hung_up)?;
     result
+}
+
+struct SessionStep<'a> {
+    terminal: &'a mut Terminal<CrosstermBackend<io::Stdout>>,
+    config: &'a mut Config,
+    workspace: &'a mut Workspace,
+    sandbox: &'a mut crate::sandbox_command::Sandboxed,
+    servers: &'a mut crate::state::Servers,
+    confinement: &'a str,
+    sockets_with_a_path_reachable: bool,
+    named: &'a mut Option<String>,
+    links: &'a mut Links,
+    skip_permissions: bool,
+    asked_for_auto: bool,
+    prompts: &'a bravebot_agent::turn::SystemPrompts,
+    moments: &'a mut bravebot_agent::hooks::SessionMoments,
+    confirmed_cd: &'a std::rc::Rc<std::cell::RefCell<Vec<std::path::PathBuf>>>,
+}
+
+fn phase_after_a_session(
+    step: &mut SessionStep<'_>,
+    start: Start,
+    layout: crate::layout::Layout,
+    carrying: Option<Box<phase::Carrying>>,
+) -> Phase {
+    if let Some(carried) = carrying {
+        *step.workspace = carried.workspace;
+        *step.sandbox = carried.sandbox;
+    }
+    let mut switch = None;
+    let mut layout_change = None;
+    let mut departure = None;
+    let ended = event_loop(
+        step.terminal,
+        step.config,
+        step.workspace,
+        step.servers,
+        Startup {
+            confinement: step.confinement.to_string(),
+            sockets_with_a_path_reachable: step.sockets_with_a_path_reachable,
+            sandbox: step.sandbox.clone(),
+            layout,
+            start,
+            named: step.named.take(),
+            links: std::mem::take(step.links),
+            skip_permissions: step.skip_permissions,
+            asked_for_auto: step.asked_for_auto,
+            prompts: step.prompts.clone(),
+            confirmed_cd: std::rc::Rc::clone(step.confirmed_cd),
+        },
+        step.moments,
+        &mut switch,
+        &mut layout_change,
+        &mut departure,
+    );
+    if let Some(left) = departure {
+        match left {
+            bot::Departure::Bot {
+                slug,
+                conversation,
+                workspace: next_workspace,
+                sandbox: next_sandbox,
+            } => {
+                *step.workspace = next_workspace;
+                *step.sandbox = next_sandbox;
+                Phase::Session {
+                    start: Start::Bot { slug, conversation },
+                    layout: crate::layout::Layout::Bots,
+                    carrying: Some(Box::new(phase::Carrying {
+                        workspace: step.workspace.clone(),
+                        sandbox: step.sandbox.clone(),
+                    })),
+                }
+            }
+            bot::Departure::List {
+                workspace: next_workspace,
+                sandbox: next_sandbox,
+                notice,
+            } => {
+                *step.workspace = next_workspace;
+                *step.sandbox = next_sandbox;
+                Phase::NoSession(Screen::Bots {
+                    left: None,
+                    carrying: Some(Box::new(phase::Carrying {
+                        workspace: step.workspace.clone(),
+                        sandbox: step.sandbox.clone(),
+                    })),
+                    notice,
+                })
+            }
+        }
+    } else {
+        match layout_change {
+            Some(change) => Phase::after_a_session_chose_a_layout(ended, change),
+            None => Phase::after_a_session(ended, switch),
+        }
+    }
 }
 
 /// Give the terminal back for good at the end of [`run`], cursor and all. However the run ended, it
@@ -1968,6 +2236,9 @@ fn handed_to_the_background(
         && !decided.is_err_and(Refusal::precedes_the_options)
     {
         return Err(t!(session_bg_option_lost, flag = flag));
+    }
+    if session.bot_slug().is_some() && !decided.is_err_and(Refusal::precedes_the_options) {
+        return Err(t!(bots_bg_refused).to_string());
     }
     let mode = decided.map_err(|refusal| match refusal {
         Refusal::Unsupported => t!(bg_unsupported).to_string(),
@@ -2111,11 +2382,23 @@ fn ask_which_effort(session: &mut Session, scope: crate::model_prompt::Scope) ->
 
 /// What the idle loop does with one event it has read.
 fn idle_action(session: &mut Session, taken: TermEvent) -> Action {
+    idle_with_the_sessions_map(session, taken, None)
+}
+
+/// [`idle_action`] when the caller holds the map the open turn is using.
+///
+/// The memory pane asks that map, and a key is when it asks. The event loop passes the map a
+/// turn wrote back. A caller that has none leaves the copy already on the session.
+fn idle_with_the_sessions_map(
+    session: &mut Session,
+    taken: TermEvent,
+    sessions_map: Option<&bravebot_core::trust::TrustStore>,
+) -> Action {
     match taken {
         // Presses only. Asking for disambiguated keys asks for releases as well, and a
         // release handled as a press types every character twice.
         TermEvent::Key(key) if key.kind == KeyEventKind::Release => Action::None,
-        TermEvent::Key(key) => handle_key(session, key),
+        TermEvent::Key(key) => handle_key_with_the_sessions_map(session, key, sessions_map),
         TermEvent::Mouse(mouse) => handle_mouse(session, mouse),
         TermEvent::Paste(text) => handle_paste(session, &text),
         // Coming back from copying something is the moment a picture appears on the
@@ -2140,7 +2423,7 @@ fn idle_action(session: &mut Session, taken: TermEvent) -> Action {
 /// What the settings say a run of anything may spend or do, read once where the settings are and
 /// kept beside them. A turn and a manifest run build the same base [`Task`] out of it, so the two
 /// cannot drift apart on which layer named a cap.
-struct RunSettings {
+pub(crate) struct RunSettings {
     attribution: Attribution,
     /// What a command's output may spend of the conversation, where the settings said anything.
     output_cap: Option<usize>,
@@ -2151,7 +2434,7 @@ struct RunSettings {
 }
 
 impl RunSettings {
-    fn from_settings(settings: &bravebot_config::Settings) -> Self {
+    pub(crate) fn from_settings(settings: &bravebot_config::Settings) -> Self {
         Self {
             attribution: settings.attribution().clone(),
             output_cap: settings.run_output_cap(),
@@ -2463,12 +2746,14 @@ struct SessionBasis {
     confinement: String,
     sockets_with_a_path_reachable: bool,
     sandbox: crate::sandbox_command::Sandboxed,
+    layout: crate::layout::Layout,
     skip_permissions: bool,
     asked_for_auto: bool,
     /// Whether a `bravebot://open` link started the session, which then never reads
     /// `permissions.startInAuto` (LINK-2).
     from_link: bool,
     prompts: bravebot_agent::turn::SystemPrompts,
+    confirmed_cd: std::rc::Rc<std::cell::RefCell<Vec<std::path::PathBuf>>>,
 }
 
 /// Settle the mode a new session opens in and where the key can reach from there (MODE-1, MODE-5,
@@ -2522,15 +2807,18 @@ fn new_session(
         confinement,
         sockets_with_a_path_reachable,
         sandbox,
+        layout,
         skip_permissions,
         asked_for_auto,
         from_link,
         prompts,
+        confirmed_cd,
     } = basis;
     // The one place persistence is turned on: history in ~/.bravebot outlives the session.
     let mut session = Session::new(confinement)
         .with_sockets_with_a_path_reachable(sockets_with_a_path_reachable)
         .with_sandbox(sandbox)
+        .in_layout(layout)
         .with_stored_history()
         .in_workspace(workspace.root())
         .on_tier(config)
@@ -2559,6 +2847,10 @@ fn new_session(
     // Before the first turn, and kept until the session ends: a resumed record stores none, so
     // these are the words of the turns this process sends (CLI-19).
     session = session.with_system_prompts(prompts);
+    session.use_confirmed_directories(confirmed_cd);
+    if matches!(layout, crate::layout::Layout::Bots) {
+        session = session.with_bots(crate::bots_pane::State::read());
+    }
 
     // The model outlived the session that chose it, so the window that came with it has to be asked
     // for again: it is reported by the listing and nowhere else, and nothing on disk remembers it.
@@ -2619,6 +2911,10 @@ fn say_dropped_keys(session: &mut Session, settings: &bravebot_config::Settings)
 
 /// The notes said once the trust answer is in: a newer release, the crash report notice, why a
 /// server the checkout asked for is absent, and the keys of the settings that nothing read.
+///
+/// Not the scheduled-retirement notice (BACKEND-80): a standing definition settled after this
+/// point can still name the model a turn actually asks for ([`settle_under`]), so that notice is
+/// said once the session's model is final, not here.
 fn say_startup_notes(
     session: &mut Session,
     config: &Config,
@@ -2655,6 +2951,23 @@ fn say_startup_notes(
         session.note(note);
     }
     say_dropped_keys(session, settings);
+}
+
+/// The note said once, in the transcript, when the model a turn would ask for has a row in the
+/// shipped retirement schedule ([BACKEND-80](../../../docs/specs/backends.md#BACKEND-80)). Nothing
+/// where `config` holds no row for the model in force.
+///
+/// Called once the session's model is final, after [`settle_under`] has had its chance to make a
+/// standing definition's own model the one a turn actually asks for: called any earlier, a
+/// definition naming a model gets the notice for the saved pick it replaces, not its own.
+fn say_scheduled_retirement(session: &mut Session, config: &Config) {
+    let model = session
+        .model()
+        .unwrap_or(config.default_model.as_str())
+        .to_string();
+    if let Some(row) = config.scheduled_retirement(&model) {
+        session.note(bravebot_agent::report::scheduled_retirement_notice(&row));
+    }
 }
 
 /// Put the directories the settings name to the person or open them, by how the trust map was
@@ -2714,26 +3027,46 @@ fn begin_session(
         confinement,
         sockets_with_a_path_reachable,
         sandbox,
-        start,
+        layout,
+        mut start,
         named,
         links,
         skip_permissions,
         asked_for_auto,
         prompts,
+        confirmed_cd,
     } = startup;
-    let basis = SessionBasis {
-        confinement,
-        sockets_with_a_path_reachable,
-        sandbox,
-        skip_permissions,
-        asked_for_auto,
-        from_link: matches!(start, Start::Prefilling(..)),
-        prompts,
-    };
     // Owned rather than borrowed, because `/add-dir` opens another directory partway through and
     // the turns after it must see one. The primary root never changes, so nothing keyed on it
     // (the session record, where AGENTS.md is looked for) moves underneath.
     let mut workspace = workspace.clone();
+    let mut opened_bot = None;
+    if let Start::Bot { slug, conversation } = start {
+        let mut opened = match bot::open(&mut workspace, &slug, conversation.as_ref()) {
+            Ok(opened) => opened,
+            Err(notice) => {
+                return Err(Ended::ToTheList {
+                    notice: Some(notice),
+                });
+            }
+        };
+        start = match opened.resume.take() {
+            Some(record) => Start::Resuming(record),
+            None => Start::Fresh,
+        };
+        opened_bot = Some(opened);
+    }
+    let basis = SessionBasis {
+        confinement,
+        sockets_with_a_path_reachable,
+        sandbox,
+        layout,
+        skip_permissions,
+        asked_for_auto,
+        from_link: matches!(start, Start::Prefilling(..)),
+        prompts,
+        confirmed_cd,
+    };
 
     // The rules the user wrote in advance, read once for the workspace: a person editing the file
     // mid-session is describing the next one, and rules that changed halfway through a turn would
@@ -2751,13 +3084,28 @@ fn begin_session(
     let mut mcp_servers = std::mem::take(servers);
     let absent = std::mem::take(&mut mcp_servers.notes);
     let mut session = new_session(config, &settings, &workspace, &asked, mcp_servers, basis);
+    if let Some(opened) = &opened_bot {
+        session.as_bot(opened.slug.clone());
+        if let Some(before) = opened.before_move.clone() {
+            session.remember_workspace_before_the_bot(before);
+        }
+        if opened.moved {
+            session.note(t!(bots_working_in, directory = opened.folder.as_str()));
+        }
+    }
     // The same answer decides whether a chord on Escape can arrive at all, and the session is given
     // it here because the chords are read further down, out of the settings (INPUT-32).
     session.adopt_keys_disambiguated(session.ctrl_enter_arrives);
 
     // What the session begins holding, which is what decides whether the startup question is put
     // to its user at all. Read off `start` before the match below consumes it.
-    let beginning = beginning_of(&start, workspace.root());
+    let beginning = match &opened_bot {
+        Some(opened) => match &opened.map {
+            Some(map) => Beginning::Resumed(Some(map.clone())),
+            None => Beginning::New,
+        },
+        None => beginning_of(&start, workspace.root()),
+    };
     // Read off `start` for the same reason, and matched only after the question below is answered,
     // because the set includes the checkout's definitions only when the person vouched for them.
     // The name the record carries is the person's own earlier `--agent`; `named` is the one typed
@@ -2773,13 +3121,15 @@ fn begin_session(
     // than with nothing, so the user can say "try that again" and be understood. A resumed
     // session begins with an exchange that outlived the process it happened in.
     let (conversation, mut stored, programs) = match start {
-        // These five begin a new record. `Choose` and `ChooseFromPr` open the Sessions screen over
-        // it, in `apply_the_command_line`.
+        // These begin a new record. `Choose` and `ChooseFromPr` open the Sessions screen over
+        // it, in `apply_the_command_line`. `Layout` is the session `/layout default` begins.
         Start::Fresh
         | Start::Sending(..)
         | Start::Prefilling(..)
         | Start::Choose
-        | Start::ChooseFromPr(_) => (
+        | Start::ChooseFromPr(_)
+        | Start::Layout(_)
+        | Start::Bot { .. } => (
             Conversation::new(),
             bravebot_session::sessions::Handle::begin(
                 workspace.root(),
@@ -2816,6 +3166,10 @@ fn begin_session(
         beginning,
         stored.id(),
     ) else {
+        if opened_bot.is_some() {
+            hand_the_session_back(&mut session, &mut workspace, servers);
+            return Err(Ended::ToTheList { notice: None });
+        }
         return Err(left_behind(&stored));
     };
 
@@ -2898,7 +3252,46 @@ fn begin_session(
     // Matched after every startup question, because the set holds the checkout's definitions only
     // when the answer vouched for them. A name matching nothing starts no session, because a
     // planner's session in its place would look the same on screen and have more tools (CLI-17).
-    if let Err(refused) = settle_under(
+    if let Some(opened) = opened_bot.as_mut() {
+        if opened.needs_migration {
+            let owed = bot::owes_carry_over(&opened.slug, &opened.folder).unwrap_or(false);
+            match bot::migrate_now(&opened.slug) {
+                Ok(definition) => {
+                    opened.definition = definition;
+                    if owed {
+                        session.owe_carry_over();
+                    }
+                }
+                Err(notice) => {
+                    hand_the_session_back(&mut session, &mut workspace, servers);
+                    return Err(Ended::ToTheList {
+                        notice: Some(notice),
+                    });
+                }
+            }
+        }
+        stored.set_agent(None);
+        match &opened.definition {
+            Some(name) => {
+                if let Err(why) = bot::address_the_row(
+                    &mut session,
+                    config,
+                    &workspace,
+                    &answers.trust,
+                    &answers.rules.permissions,
+                    name,
+                ) {
+                    session.note(why);
+                }
+            }
+            None => {
+                session.note(t!(
+                    bots_definition_missing,
+                    definition = opened.slug.as_str()
+                ));
+            }
+        }
+    } else if let Err(refused) = settle_under(
         &mut session,
         config,
         &workspace,
@@ -2912,6 +3305,10 @@ fn begin_session(
     ) {
         return Err(Ended::Refused(refused));
     }
+
+    // After `settle_under`, so a standing definition's own model, not the saved pick it replaces,
+    // is the one checked against the shipped schedule (BACKEND-80).
+    say_scheduled_retirement(&mut session, config);
 
     // After the record is open, so a link the command line gave replaces one a resumed record held,
     // as `/issue` and `/pr` would (PANEL-12).
@@ -3083,10 +3480,23 @@ fn may_put_a_question(session: &Session) -> bool {
     session.input().is_empty() && !session.showing_sessions()
 }
 
+fn hand_the_session_back(
+    session: &mut Session,
+    workspace: &mut Workspace,
+    servers: &mut crate::state::Servers,
+) {
+    workspace.end_session();
+    *servers = std::mem::take(&mut session.servers);
+}
+
 /// Concrete in the backend rather than generic: the loop is only ever driven by a real
 /// terminal, and a generic backend's error type carries no bounds to convert from.
 ///
 /// Returns the session left behind, where there is one to pick up again.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the loop is called once from run, and layout_change is how /layout leaves the session"
+)]
 fn event_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     config: &mut Config,
@@ -3095,8 +3505,12 @@ fn event_loop(
     startup: Startup,
     moments: &mut bravebot_agent::hooks::SessionMoments,
     switch: &mut Option<Switch>,
+    layout_change: &mut Option<LayoutChange>,
+    departure: &mut Option<bot::Departure>,
 ) -> io::Result<Ended> {
     let skip_permissions = startup.skip_permissions;
+    let startup_sandbox = startup.sandbox.clone();
+    let list_workspace = workspace.clone();
     let Begun {
         mut workspace,
         settings,
@@ -3108,6 +3522,14 @@ fn event_loop(
         mut answers,
     } = match begin_session(terminal, config, workspace, servers, startup) {
         Ok(begun) => begun,
+        Err(Ended::ToTheList { notice }) => {
+            *departure = Some(bot::Departure::List {
+                workspace: list_workspace,
+                sandbox: startup_sandbox,
+                notice,
+            });
+            return Ok(Ended::ToTheList { notice: None });
+        }
         Err(ended) => return Ok(ended),
     };
 
@@ -3156,6 +3578,9 @@ fn event_loop(
         if let Some(delegated) =
             voice::voice_task_to_ask(&mut session, &mut voice_task, &mut needs_draw)
         {
+            // What was said up to the request is written before the question blocks on the person,
+            // so a session killed while the turn runs keeps it (SESSION-44).
+            voice::flush_voice_lines(&mut session, &mut stored);
             if needs_draw {
                 redraw(terminal, &mut session)?;
                 drawn_at = Instant::now();
@@ -3231,6 +3656,7 @@ fn event_loop(
         crate::pointer::show(terminal.backend_mut(), session.pointer_shape())?;
 
         if session.is_quitting() {
+            voice::end_voice_into(&mut session, &mut stored);
             return Ok(left_behind(&stored));
         }
 
@@ -3255,6 +3681,27 @@ fn event_loop(
         else {
             continue;
         };
+        if let Some(open) = session.take_bot_open() {
+            voice::end_voice_into(&mut session, &mut stored);
+            hand_the_session_back(&mut session, &mut workspace, servers);
+            *departure = Some(bot::Departure::Bot {
+                slug: open.slug,
+                conversation: open.conversation,
+                workspace: session.workspace_to_leave_with(workspace.clone()),
+                sandbox: session.sandbox().clone(),
+            });
+            return Ok(left_behind(&stored));
+        }
+        if session.take_return_to_the_list() {
+            voice::end_voice_into(&mut session, &mut stored);
+            hand_the_session_back(&mut session, &mut workspace, servers);
+            *departure = Some(bot::Departure::List {
+                workspace: session.workspace_to_leave_with(workspace.clone()),
+                sandbox: session.sandbox().clone(),
+                notice: None,
+            });
+            return Ok(Ended::ToTheList { notice: None });
+        }
 
         needs_draw |= !matches!(action, Action::None);
 
@@ -3297,7 +3744,10 @@ fn event_loop(
             run_settings: &run_settings,
         };
         match action {
-            Action::Quit => return Ok(left_behind(held.stored)),
+            Action::Quit => {
+                voice::end_voice_into(held.session, held.stored);
+                return Ok(left_behind(held.stored));
+            }
             Action::Copy => copy_selection(terminal, held.session, crate::clipboard::copy)?,
             Action::CopyReply(text) => copy_reply(held.session, &text, crate::clipboard::copy),
             Action::OpenUrl(address) => open_link(held.session, &address, false),
@@ -3305,6 +3755,7 @@ fn event_loop(
             Action::EditFile(path) => held.edit_file(terminal, &path)?,
             Action::Paste => take_from_clipboard(held.session, crate::clipboard::paste()),
             Action::Edit => edit_prompt(terminal, held.session)?,
+            Action::EditMemory(shown) => edit_memory(terminal, &mut held, &shown)?,
             #[cfg(unix)]
             Action::Suspend => suspend_session(terminal, held.session)?,
             Action::Export(path) => {
@@ -3355,12 +3806,18 @@ fn event_loop(
             }
             Action::ToggleVoice => toggle_voice(held.session, config),
             Action::ToggleVoiceMute => toggle_mute(held.session),
+            Action::ToggleVoiceTalk => toggle_talk(held.session),
+            Action::DiscardVoiceTalk => discard_talk(held.session),
             Action::ChooseEditing => choose_editing(terminal, held.session),
             Action::AddDirectory(directory) => held.add_directory_command(&directory),
             Action::CloseDirectory(directory) => held.close_directory_command(&directory),
             Action::Note(text) => note_session(held.session, held.stored, &text),
             Action::ChangeDirectory(directory) => {
-                if let Some(ended) = held.change_directory_command(terminal, config, &directory) {
+                if let Some(ended) =
+                    held.change_directory_command(config, &directory, |asking, carried| {
+                        crate::trust_prompt::ask_granted(terminal, asking, carried)
+                    })
+                {
                     return Ok(ended);
                 }
             }
@@ -3382,6 +3839,11 @@ fn event_loop(
                 {
                     return Ok(ended);
                 }
+            }
+            Action::Layout(layout) => {
+                let (change, ended) = held.leave_for_layout(servers, layout);
+                *layout_change = Some(change);
+                return Ok(ended);
             }
             Action::Link(kind, argument) => {
                 link_session(held.session, held.stored, kind, &argument)
@@ -3519,6 +3981,12 @@ fn settle_between_frames(
     // answered is taken, before the frame so it is drawn on this pass (INPUT-43).
     session.settle_suggestion();
     *needs_draw |= take_suggestion(session, stored, suggesting);
+    // Voice lines are written to the record on the pass they arrive, so a session killed mid-call
+    // resumes with what was said (SESSION-44).
+    let voice_lines = session.take_voice_lines();
+    if !voice_lines.is_empty() {
+        stored.add_voice(voice_lines);
+    }
     // A question asked beside a turn that has ended since, answered on the pass it arrives. Its
     // row is in the record, so a session left after it resumes with the answer (CMD-8).
     if settle_aside_between_turns(session) {
@@ -3639,7 +4107,11 @@ fn next_idle_action(
     }
     let taken = input::read()?;
     took_input(session, &taken);
-    Ok(Some(idle_action(session, taken)))
+    Ok(Some(idle_with_the_sessions_map(
+        session,
+        taken,
+        Some(trust),
+    )))
 }
 
 /// How long the loop at rest waits for a key before it goes round again.
@@ -4226,6 +4698,9 @@ fn drain_worker_until_stopped(
         handle(message);
     })
 }
+
+#[cfg(test)]
+mod layout_tests;
 
 #[cfg(test)]
 mod tests;

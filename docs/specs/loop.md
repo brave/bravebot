@@ -17,6 +17,7 @@ governs:
   - crates/tui/src/render/hint.rs
   - crates/tui/src/command_table.rs
   - crates/agent/src/repeat.rs
+  - crates/agent/src/saturation.rs
   - crates/ui-bridge/src/loop_command.rs
   - crates/ui-bridge/src/bridge.rs
   - ui/src/shared/loop.ts
@@ -599,6 +600,66 @@ of them a tick belongs to, and the person asked for neither.
 `verified-by: bravebot_ui_bridge::loop_command_tests::an_after_line_counts_towards_the_cap`
 `verified-by: bravebot_ui_bridge::loop_command_tests::an_after_line_is_taken_during_a_turn_and_needs_a_leading_delay`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/loop-command.test.mjs holds /after to taking the loop exit, waiting only behind a waiting loop line and drawing its answer as its own row, and ui/scripts/loop-status.test.mjs holds the composer row to naming a held /after line only where no loop is live and not counting it as one; make check-ui runs both)`
+
+<a id="LOOP-19"></a>
+### LOOP-19: the saturation module records what a tick did and reports it when called, and nothing in it stops a loop
+
+`crates/agent/src/saturation.rs` can keep one record per tick of a loop: the tick's number, the
+tokens its turn spent, the calls in it that changed a file, and how the last program it ran ended
+(none run, exit status 0, anything else, or a line left running in the background that had not
+ended when its call returned). Each is a counter the driver kept for the turn
+([OPEN-1](open-loops.md#OPEN-1)) and none is read from what a model, a program or a file said, so
+the record is trusted and public. A record is put in the event trail as a `loop_evidence` gate
+event when it is kept.
+
+The terminal client records a tick where its turn is folded in, before the loop is armed again
+(`Session::record_the_tick`, called from `finish_turn`), so a running loop puts one `loop_evidence`
+event in the trail for each tick and the session keeps the records. A turn that is not a tick of a
+repeating loop records nothing: a prompt the person typed in the middle of a loop, a line `/after`
+sent once, and a turn the person stopped. A turn that failed records the tokens its completed
+requests reported.
+
+The desktop bridge does not call this module, so a loop there records no tick. Making the report,
+and giving a person a way to ask for it, are not built in either client.
+
+A program started in the background, or moved to it, has no exit status where the call that left it
+running ends. The driver may learn how the job ended later in the tick, from `job_output` or from the
+look between rounds, but the tick's record does not take that status. The record keeps the line as
+not ended and never as exit status 0, and a later call in the tick that ran a program replaces the
+mark.
+
+The figures can be summed over every tick and over the ticks after a ceiling, the last tick that is
+known to have been able to improve anything. A benchmark states the ceiling and the loop is not
+told it. The report names the number of ticks, the tokens, the accepted edits and the programs'
+endings for each of the two sums, so a loop that kept spending past its ceiling shows the spend and
+no accepted edit.
+
+A written report is one request to a processor ([PROC-1](processors.md#PROC-1)) over those figures,
+with no tool and no memory of the session, and is made only where the module is called to make it.
+The text is quarantined: it is released for display alone, and nothing in the driver reads it.
+
+The record and the report do not end a loop, delay one, change the interval or choose a line. What
+ends a loop stays what [LOOP-11](#LOOP-11) lists, and a turn's own `schedule_next` verdict
+([SCHED-4](tools/schedule-next.md#SCHED-4)) stays the only way a turn stops a self-paced one. No
+figure here is compared with a threshold to make a decision.
+
+**Why.** A loop's tick and quiet counts say it ran, not whether it gained anything. Stopping a loop
+because the last edits or test results looked unproductive would let what a turn produced decide
+what the driver does next ([LABEL-5](labels.md#LABEL-5)), so this only measures. A policy that stops
+from progress evidence is not built.
+
+`verified-by: bravebot_agent::loop_saturation_benchmark::a_loop_past_its_ceiling_shows_its_spend_and_no_accepted_edit`
+`verified-by: bravebot_agent::loop_saturation_benchmark::each_tick_leaves_one_labelled_event_in_the_trail`
+`verified-by: bravebot_agent::loop_saturation_benchmark::the_check_comes_from_the_programs_the_turn_ran`
+`verified-by: bravebot_agent::loop_saturation_benchmark::a_line_left_running_in_the_background_is_not_read_as_passed`
+`verified-by: bravebot_agent::turn::a_program_left_running_marks_the_last_command_as_not_ended`
+`verified-by: bravebot_agent::turn::a_delegate_whose_last_program_was_left_running_marks_the_turns_last_command`
+`verified-by: bravebot_agent::outcome::the_last_program_left_running_is_the_mark_of_the_record_it_is_added_to`
+`verified-by: bravebot_agent::loop_saturation_benchmark::the_report_is_one_request_with_no_tools_and_quarantined_text`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::each_tick_of_a_loop_leaves_its_own_record_of_what_it_did`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::ticks_that_change_nothing_are_recorded_and_the_loop_goes_on`
+`verified-by: bravebot_tui::app::tests::loops_and_goals::only_a_tick_of_a_repeating_loop_is_recorded`
+`verified-by: by-construction (crates/agent/src/saturation.rs imports nothing from repeat.rs, and Loops::tick_ended takes only a turn's wakeup and the time, so no recorded figure is an input to what ends or paces a loop; the desktop bridge does not call the module)`
 
 ## Known costs
 

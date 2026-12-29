@@ -10,11 +10,13 @@
 //! is given and holds no words of its own.
 
 use bravebot_i18n::said::{Arg, Phone};
-use bravebot_session_presenter::{local, messages as said, questions, rows, screens, text};
+use bravebot_session_presenter::{
+    local, messages as said, questions, rows, screens, stopped, text,
+};
 
 use super::screens::{
     ApprovalState, AskedKind, CallState, ComposerControl, ComposerNote, Intent, ListStatus,
-    NotHereReason, PairingNote, Problem, Reach, Segment, SessionState, WayOut, runs,
+    NotHereReason, PairingNote, Problem, Reach, Segment, SessionState, WayOut, Went, runs,
 };
 use super::{EndReason, LinkState, NotAccepted, RowKind};
 
@@ -91,12 +93,42 @@ phones!(
     NoteAnswerTrust,
     NoteTrustOnComputer,
     NoteWatchOnly,
+    NoteStopped,
     ProblemNotWaiting,
     ProblemTurnRunning,
     ProblemRefused,
     ProblemNotSent,
     ProblemNothingStopped,
+    ProblemStopped,
+    ProblemKeptOut,
+    ProblemPastCeilingAtStart,
     ProblemFailed,
+    StoppedTitle,
+    StoppedPast,
+    StoppedHow,
+    SessionStopped,
+    WentProjectDirectory,
+    WentOpenDirectories,
+    WentTrustedPaths,
+    WentDistrustedPaths,
+    WentUndecidedPaths,
+    WentPrograms,
+    WentExposedFiles,
+    WentMcpServers,
+    WentReferences,
+    WentSkillDirectories,
+    WentCheckouts,
+    WentLanguageServers,
+    WentStandingAnswers,
+    WentAllowRules,
+    WentAskRules,
+    WentDenyRules,
+    WentSandboxMode,
+    WentPermissionMode,
+    WentReadsOutside,
+    WentAutomaticVetting,
+    WentConfinedLines,
+    WentUnknown,
     ChatNewSession,
     ChatWorking,
     ChatOmitted,
@@ -342,11 +374,17 @@ reverse!(CallState => screens::CallState { Running, Unfinished, Done, Failed });
 reverse!(Reach => rows::Reach { NotThePlanner, NoModel });
 reverse!(RowKind => bravebot_session_client::RowKind { Prompt, Narration, Quarantined, Approval, Reply, Error, Activity });
 reverse!(SessionState => screens::SessionState {
-    NeedsSetup, Ready, Working, NeedsYourAnswer, Done, Failed, Cancelled, Closed
+    NeedsSetup, Ready, Working, NeedsYourAnswer, Done, Failed, Cancelled, Closed, Stopped
 });
 reverse!(ListStatus => screens::ListStatus { Asking, NotKept, Empty, Listed, Failed, Stale });
 reverse!(Intent => questions::Intent { Create, Overwrite, Edit });
 reverse!(NotHereReason => screens::NotHere { Unreadable, TrustUnreadable, NotThisDevice, OnTheComputer });
+reverse!(Went => stopped::Went {
+    ProjectDirectory, OpenDirectories, TrustedPaths, DistrustedPaths, UndecidedPaths, Programs,
+    ExposedFiles, McpServers, References, SkillDirectories, Checkouts, LanguageServers,
+    StandingAnswers, AllowRules, AskRules, DenyRules, SandboxMode, PermissionMode,
+    ReadsOutsideTheWorkspace, AutomaticVetting, ConfinedLines, Unknown
+});
 reverse!(WayOut => screens::WayOut { CancelTheTurn, NewSession, AnotherDevice });
 reverse!(PairingNote => screens::PairingNote {
     InvitationLabel, InvitationHint, InvitationUnreadable, HostAddress, HostKey, Pair, CodeInstruction, Waiting, Paired, Refused, KeyDiffers, NoSecureLock, NoRoute, NotAccepted, ClosedBeforeHandshake, WorkspaceLabel, WorkspaceHint, LocalNetworkDenied, KeyUnavailable, Failed, ReplaceQuestion, ReplaceConfirm, ReplaceCancel
@@ -364,6 +402,11 @@ impl From<Problem> for local::Problem {
                 detail: segments(detail),
             },
             Problem::NothingStopped => Self::NothingStopped,
+            Problem::Stopped { session } => Self::Stopped {
+                session: segments(session),
+            },
+            Problem::KeptOut => Self::KeptOut,
+            Problem::PastCeilingAtStart => Self::PastCeilingAtStart,
             Problem::Failed => Self::Failed,
         }
     }
@@ -376,6 +419,7 @@ impl From<ComposerNote> for screens::Note {
             ComposerNote::AnswerTrust => Self::AnswerTrust,
             ComposerNote::TrustOnTheComputer => Self::TrustOnTheComputer,
             ComposerNote::WatchOnly => Self::WatchOnly,
+            ComposerNote::Stopped => Self::Stopped,
             ComposerNote::Problem { problem } => Self::Problem(problem.into()),
         }
     }
@@ -477,6 +521,8 @@ pub enum Label {
     TrustNoExplained,
     TrustNo,
     TrustYes,
+    StoppedTitle,
+    StoppedPast,
 }
 
 macro_rules! labels {
@@ -583,6 +629,8 @@ labels!(
     TrustNoExplained,
     TrustNo,
     TrustYes,
+    StoppedTitle,
+    StoppedPast,
 );
 
 /// Each function below gives the presenter's message for a state, with the values for its holes,
@@ -592,10 +640,10 @@ pub(crate) mod given {
     use super::{Label, Message, link_of, segments};
     use crate::ffi::screens::{
         ApprovalState, AskedKind, CallState, ComposerControl, ComposerNote, Intent, ListStatus,
-        NotHereReason, PairingNote, Problem, Reach, Segment, SessionState, WayOut,
+        NotHereReason, PairingNote, Problem, Reach, Segment, SessionState, WayOut, Went,
     };
     use crate::ffi::{EndReason, LinkState, RowKind};
-    use bravebot_session_presenter::{local, messages as said, questions, rows, screens};
+    use bravebot_session_presenter::{local, messages as said, questions, rows, screens, stopped};
 
     pub(crate) fn end_reason_message(reason: EndReason) -> Message {
         screens::EndReason::from(reason).message().into()
@@ -657,6 +705,14 @@ pub(crate) mod given {
 
     pub(crate) fn not_here_message(reason: NotHereReason) -> Message {
         screens::NotHere::from(reason).message().into()
+    }
+
+    pub(crate) fn went_message(went: Went) -> Message {
+        stopped::Went::from(went).message().into()
+    }
+
+    pub(crate) fn stopped_how_message(session: Vec<Segment>) -> Message {
+        said::stopped_how(segments(session)).into()
     }
 
     pub(crate) fn way_out_message(way: WayOut) -> Message {
@@ -847,6 +903,18 @@ pub fn link_message(locale: &str, state: LinkState) -> Text {
 #[uniffi::export]
 pub fn not_here_message(locale: &str, reason: NotHereReason) -> Text {
     say(locale, &given::not_here_message(reason))
+}
+
+/// What went past what the person approved for this phone, in plain words.
+#[uniffi::export]
+pub fn went_message(locale: &str, went: Went) -> Text {
+    say(locale, &given::went_message(went))
+}
+
+/// What the person types on the computer to let the phone go on in `session`.
+#[uniffi::export]
+pub fn stopped_how_message(locale: &str, session: Vec<Segment>) -> Text {
+    say(locale, &given::stopped_how_message(session))
 }
 
 #[uniffi::export]

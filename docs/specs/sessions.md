@@ -127,9 +127,16 @@ go back rather than putting it back.
 The one record that holds words this session's planner did not hold is a copy of another program's
 session, which [SESSION-32](#SESSION-32) keeps out of every request.
 
+The one other text in a record that the planner did not hold is a voice session's lines, which are
+the person's speech as the provider transcribed it and the words the voice model said
+([SESSION-44](#SESSION-44)). They are kept in a field of their own, apart from the conversation.
+No path leads from that field into a request, and a resume shows them as display-only transcript
+entries, so this text is stored and never read into the planner's context.
+
 **Why.** A record is read back into a later turn's context. Anything written that the planner could
 not have held would enter that context on the next resume, which is the laundering route the whole
-design exists to close.
+design exists to close. The voice lines are not read back into a context, so they do not open that
+route; [SESSION-44](#SESSION-44) pins that no path leads from the field into a request.
 
 `verified-by: bravebot_tui::sessions::what_a_file_nobody_vouched_for_held_is_not_written_down`
 `verified-by: bravebot_tui::sessions::a_path_vouched_for_inside_the_turn_keeps_what_it_held_out_of_the_record`
@@ -1017,7 +1024,7 @@ prompt written over it would cost them that line.
 `verified-by: bravebot_cli::running::a_continued_task_adds_a_rewind_point_behind_the_ones_its_record_held`
 
 A complete rewind that goes back past the session's first turn removes its record rather than
-leaving one with nothing in it. A rewind with incomplete coverage, failed restorations or changed file decisions saves its state even there, and a name the user gave the session before that turn stays with
+leaving one with nothing in it, unless the record holds voice lines ([SESSION-44](#SESSION-44)): a call made after that turn wrote them, so the rewind saves the record and keeps them. A rewind with incomplete coverage, failed restorations or changed file decisions saves its state even there, and a name the user gave the session before that turn stays with
 it: the name was not the turn's to give, so it is not the rewind's to take. The directory the
 session was given of its own is not in the project: what a turn wrote there is neither put back nor
 counted against the budget below, for the reasons [trust-map.md](trust-map.md) gives.
@@ -1752,7 +1759,9 @@ transcript, spend history and audit trail of the session. The start time is rese
 marked, or is the name where one is given. It moves the running session onto the copy, so the next
 turn is written to the copy, and it says in the transcript where the original is: its id, the
 directory it is in, and `bravebot --resume` as [SESSION-8](#SESSION-8) prints it. The original's
-record and audit trail are left byte for byte as the last turn wrote them. The copy is written
+record and audit trail are left byte for byte as the last turn wrote them, except that a voice call
+running is stopped first and its remaining lines and stop line are written to the original
+([SESSION-44](#SESSION-44)), so the copy begins with no call. The copy is written
 again from what the session holds, so it is not older than the session it was made from.
 
 A loop, a goal and the live watches are not written down ([LOOP-11](loop.md#LOOP-11),
@@ -1784,6 +1793,7 @@ into a conversation it was not started in.
 `verified-by: bravebot_session::sessions::branching_before_anything_is_written_refuses_and_stays_put`
 `verified-by: bravebot_session::sessions::branching_where_records_cannot_be_written_refuses_and_writes_no_copy`
 `verified-by: bravebot_session::sessions::branching_a_manifest_run_is_refused`
+`verified-by: bravebot_tui::app::tests::sessions_records::branching_with_a_call_running_and_no_turn_is_refused_and_leaves_the_call_running`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::branching_a_session_moves_onto_the_copy_and_leaves_the_original`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::branching_a_session_with_no_turn_says_so_and_stays_put`
 `verified-by: bravebot_tui::app::tests::commands_behind_a_waiting_line::the_branch_command_waits_for_the_turn_in_flight`
@@ -1867,7 +1877,9 @@ The Sessions screen narrows its list by what a session's record says as well as 
 and links ([SESSION-3](#SESSION-3)). The words searched are the ones a resumed transcript draws: the
 prompts a person typed, the planner's replies, and the line announcing each call the planner made,
 which names the path, command, address or pattern it was about. A note a person typed on the
-session ([SESSION-36](#SESSION-36)) is searched too, and is shown on a row the same way. A tool
+session ([SESSION-36](#SESSION-36)) is searched too, and is shown on a row the same way, and so are
+the words of a voice call, the person's and the voice model's ([SESSION-44](#SESSION-44)); a call's
+start and stop have no words. A tool
 result, a file a prompt attached, a note the agent composed and a reference the quarantine holds are
 not drawn, so they are not searched ([SESSION-2](#SESSION-2)). A line announcing a call is the one
 the transcript draws, so a command the transcript hides is not searchable either. The trail holds no
@@ -1926,6 +1938,8 @@ same reason: the driver may carry text it did not write but does not decide from
 `verified-by: bravebot_session::search::a_note_is_cleaned_like_any_other_line_before_it_is_compared_or_shown`
 `verified-by: bravebot_session::search::a_note_in_an_imported_session_is_not_searched`
 `verified-by: bravebot_session::search::an_entry_built_before_notes_were_searched_is_rebuilt_to_include_them`
+`verified-by: bravebot_session::search::what_was_said_on_a_voice_call_is_searched`
+`verified-by: bravebot_session::search::an_entry_built_before_voice_was_searched_is_rebuilt_to_include_it`
 `verified-by: bravebot_session::search::a_plain_query_keeps_a_since_word_as_text`
 `verified-by: bravebot_session::search::the_corpus_reads_a_projects_records_and_nothing_else_in_its_directory`
 `verified-by: bravebot_session::search::a_session_saved_before_the_index_is_found_and_indexed`
@@ -1957,8 +1971,19 @@ edits it. Enter then starts a new session, as `/clear` does, whose first prompt 
 then; Escape, or emptying the box, drops it, and a prompt typed afterwards is an ordinary prompt.
 The prompt is sent as a line the person typed, because they read and approved it.
 
+Where the session has a goal ([GOAL-7](goal.md#GOAL-7)) that the judge has given a reason for, the
+driver adds a snapshot of it between that sentence and the goal: a sentence saying the goal was
+copied and is not set in the new session, the condition exactly as typed and the latest reason
+exactly as kept. Both are copied before the request is made, and the goal's state (paused, stalled,
+rounds, idle count) is not changed. The snapshot is added whenever a reason exists, including an
+empty one, and is omitted with no goal and before the judge's first reason. A paused or stalled
+goal keeps both values and is snapshotted. A goal that spent its rounds is no longer set, so there
+is nothing to snapshot. The snapshot is prompt text the person reads and edits. It arms no goal in
+the new session, and the driver does not read the brief or the reason to decide whether to add it.
+
 The new record holds the id of the session it came from, which the Sessions screen shows in the
-details; the source's record is not touched and is still resumable. Only the brief crosses. File
+details; the source's record is not touched and is still resumable. Only the brief, and the goal
+snapshot above where there is one, cross. File
 decisions, standing permissions, the trust map, the directories opened and the quarantine are not
 carried, so the new session asks again as after `/clear`. The command is refused, with a line
 saying why and nothing requested, with no goal, and before a turn has ended, because there is no
@@ -1983,6 +2008,12 @@ stay behind because they were given for work that the brief describes only in wo
 
 `verified-by: bravebot_agent::aside::a_handoff_asks_for_a_brief_for_the_goal_over_the_exchange`
 `verified-by: bravebot_agent::aside::the_handed_off_prompt_holds_the_brief_the_notice_and_the_goal_in_that_order`
+`verified-by: bravebot_agent::aside::the_condition_and_latest_reason_cross_exactly_and_before_the_next_goal`
+`verified-by: bravebot_agent::aside::no_snapshot_is_made_without_a_goal_or_without_a_reason_and_the_prompt_is_unchanged`
+`verified-by: bravebot_agent::aside::an_empty_reason_is_carried_as_the_reason`
+`verified-by: bravebot_agent::aside::a_paused_or_stalled_goal_is_snapshotted_and_left_as_it_was`
+`verified-by: bravebot_tui::app::tests::sessions_rewinding::a_brief_offered_with_a_goal_snapshot_carries_its_condition_and_reason`
+`verified-by: bravebot_ui_bridge::handoff::the_window_gets_the_snapshot_only_with_a_brief_that_is_offered`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::the_handoff_command_carries_its_goal_and_is_not_sent_as_a_prompt`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::enter_on_a_proposed_brief_starts_a_session_from_the_edited_text`
 `verified-by: bravebot_tui::app::tests::sessions_rewinding::a_prompt_typed_after_the_brief_was_wiped_out_is_sent_as_a_prompt`
@@ -2477,16 +2508,45 @@ still calls a missing figure silence, and this clause does not change that prese
 read of zero is a miss with a local cause. A stated read above zero that leaves uncached prompt
 tokens is a miss whose cause is not determined. A stated read that covers the prompt is not a miss.
 
+One amount besides the request's own `Usage` is taken off the prompt, for one kind of request. A
+Responses request to a model whose configured name declares GPT release 6.2 or later, and that
+carries top-level `instructions`, has instructions the service never caches. The client sets an
+estimate of them, one token for each four bytes of their length rounded up and never above 200,000,
+from the length alone, and `cache_miss_category_excluding` takes it, cut to the prompt, off the
+prompt before it compares the stated read above zero with what is left. A read that covers the rest
+is not a miss and a read short of it is a miss whose cause is not determined, with the remainder
+after the estimate as its uncached tokens. The estimate is kept apart from both uncached figures, as
+`instruction_requests` and `instruction_uncached` of the counts, and is set for a request that
+stated a read above zero only. A stated read of zero stays a miss with a local cause, an unstated
+figure stays unstated, and every request to another route, to GPT-6.1 or earlier, in the shape that
+sends the prompt as a developer message ([BACKEND-61](backends.md#BACKEND-61)), or with no
+instructions has no estimate and is classified from its own `Usage` as before. The release and the
+route come from the configuration and the client, never from a reply, and ordinary totals are not
+changed. The exception to [LABEL-5](labels.md#LABEL-5) is written there.
+
 The miss denominator is stated-zero misses plus cause-not-determined misses. The token denominator
-is the uncached prompt tokens of those misses, prompt minus cache read, saturating. The unexplained
-share is the cause-not-determined category over each denominator, truncated the way the hit rate is,
-to a tenth of a percent. A zero denominator is not divided. `bravebot stats` and `session.stats`
+is the uncached prompt tokens of those misses, prompt minus cache read, saturating. For a
+cause-not-determined miss with an instruction estimate it is prompt minus the estimate minus cache
+read, saturating. The unexplained share is the cause-not-determined category over each denominator,
+truncated the way the hit rate is, to a tenth of a percent. A zero denominator is not divided.
+`bravebot stats` and `session.stats`
 show the sentence when the miss count is above zero and omit it otherwise
 ([CLI-37](cli.md#CLI-37)). The status panel does not read these counts.
 
 A record written before the field was kept reads as zeros, and a record whose counts are all zero
-leaves the field out. The counts are undone, cleared, and carried by a resume with the split.
+leaves the field out. The two instruction fields read as zero in a record written before they were
+kept, and are left out while zero. The counts are undone, cleared, and carried by a resume with the
+split.
 
+`verified-by: bravebot_aichat::protocol::a_full_read_of_the_eligible_prefix_is_not_a_miss_but_a_partial_one_still_is`
+`verified-by: bravebot_aichat::protocol::the_instruction_amount_is_kept_only_where_a_read_was_stated_and_within_the_prompt`
+`verified-by: bravebot_aichat::protocol::the_instruction_estimate_is_derived_from_a_length_and_bounded`
+`verified-by: bravebot_aichat::protocol::only_a_declared_gpt_6_2_or_later_has_uncached_instructions`
+`verified-by: bravebot_aichat::responses::the_uncached_instruction_amount_follows_the_model_and_the_instructions_length`
+`verified-by: bravebot_aichat::call::an_attempts_instruction_amount_is_taken_off_its_own_prompt_and_no_other`
+`verified-by: bravebot_aichat::call::billing_earlier_attempts_onto_a_reply_clears_its_uncacheable_amount`
+`verified-by: bravebot_aichat::client::a_completed_responses_reply_carries_the_instruction_amount_of_its_request`
+`verified-by: bravebot_agent::outcome::a_completed_request_takes_its_instruction_amount_off_its_prompt_and_a_plain_one_takes_none`
 `verified-by: bravebot_aichat::protocol::an_unstated_usage_is_outside_both_denominators`
 `verified-by: bravebot_aichat::protocol::mixed_misses_exclude_unstated_requests_from_both_shares`
 `verified-by: bravebot_aichat::protocol::an_unexplained_share_truncates_toward_zero`
@@ -2504,6 +2564,7 @@ leaves the field out. The counts are undone, cleared, and carried by a resume wi
 `verified-by: bravebot_agent::manifest_server_calls::the_checks_of_two_lists_before_a_plan_reach_its_outcome_as_one_request_each`
 `verified-by: bravebot_session::sessions::a_failed_turn_with_no_tokens_keeps_the_misses_its_requests_counted`
 `verified-by: bravebot_session::sessions::an_old_split_without_cache_miss_counts_reads_as_zeros`
+`verified-by: bravebot_session::sessions::the_instruction_counts_read_as_zeros_in_an_old_record_and_round_trip_when_set`
 `verified-by: bravebot_session::sessions::of_usage_records_one_partial_miss_and_of_spent_copies_counts`
 `verified-by: bravebot_session::stats::merging_spent_rows_adds_cache_miss_counts`
 `verified-by: bravebot_session::stats::an_unexplained_note_is_absent_when_there_are_no_misses`
@@ -2624,3 +2685,40 @@ Where a reply states what it cost, the figure is read from its usage object as a
 `verified-by: bravebot_tui::state::tests::cost_says_what_the_services_stated_beside_the_tokens`
 `verified-by: bravebot_ui_bridge::reports_tests::the_cost_answer_carries_the_purposes_and_the_stated_cost`
 `verified-by: bravebot_ui_bridge::stats::session_stats_carries_the_stated_cost_or_null`
+
+<a id="SESSION-44"></a>
+### SESSION-44: a voice session's start, stop and spoken lines are kept in the record apart from the conversation
+
+A voice session writes its start and its stop to the record, each with the voice model, the voice, the provider's session id where the provider gave one, and for a stop the outcome. The words the person spoke, as the provider transcribed them, and the words the voice model said are written as lines in the same field, each with the provider's item id where there is one, in the order they reached the session. Lines are written to the record on the next pass of the loop after they arrive, including a pass while a turn runs and before a task the voice model asked for is put to the person, and a call with no typed turn gets a first record, so a session killed during a call keeps what was said. A call still running when its session is left, by quitting, `/resume`, `/clear`, a layout change or a departure for a bot or the list, is stopped first: the words the worker still sends, such as the heard part of a reply that was playing, and the stop line are written to the record being left. A line with nothing in it is not kept.
+
+The field is not the conversation. A line is not a message: no path leads from the field into a request ([SESSION-2](#SESSION-2)), and the text, which is the provider's and the person's voice and not the planner's, is data that never decides anything ([LABEL-5](labels.md#LABEL-5)). A resume restores the lines as display-only transcript entries marked as voice's, under the note that the session was resumed, and adds nothing to the conversation. A continuation save and a fork keep the lines. Undoing a session's first turn keeps the record when it holds voice lines, because a call made after that turn wrote them to it ([SESSION-19](#SESSION-19)).
+
+The content-free audit ([TRACE-1](trace.md#TRACE-1)) is not used for this text: it takes only stamped gate decisions, and no spoken line is written to it.
+
+**Why.** A voice conversation is a session's history like a typed one. Held only in memory, it would be gone when the session ends, and a resumed session would show a gap where the call had been.
+
+`verified-by: bravebot_session::sessions::voice_lines_are_written_at_once_and_survive_resume_and_a_continuation_save`
+`verified-by: bravebot_session::sessions::voice_lines_of_a_session_with_no_record_yet_write_a_first_record`
+`verified-by: bravebot_session::sessions::a_fork_carries_the_voice_lines`
+`verified-by: bravebot_session::sessions::a_resumed_voice_only_session_is_named_by_its_first_prompt`
+`verified-by: bravebot_session::sessions::a_record_from_before_voice_lines_reads_as_having_none`
+`verified-by: bravebot_tui::state::voice::replay_shows_stored_voice_lines_as_voice_entries_and_not_as_conversation`
+`verified-by: bravebot_tui::state::voice::queued_voice_lines_are_taken_once_in_arrival_order`
+`verified-by: bravebot_tui::app::voice::starting_voice_and_the_worker_ending_queue_a_start_and_a_stop_line`
+`verified-by: bravebot_tui::app::voice::stopping_voice_queues_a_stop_line_with_the_provider_session_id`
+`verified-by: bravebot_tui::app::tests::commands_other::resuming_with_a_call_running_writes_the_call_to_the_record_left`
+`verified-by: bravebot_tui::app::tests::commands_other::leaving_for_another_layout_with_a_call_running_writes_the_call_to_the_record_left`
+`verified-by: bravebot_tui::app::tests::commands_other::a_refused_resume_or_background_with_a_call_running_leaves_the_call_running`
+`verified-by: bravebot_tui::sessions_screen_tests::a_refused_exit_to_a_directory_that_is_gone_leaves_a_running_call_running`
+`verified-by: bravebot_tui::sessions_screen_tests::forking_the_current_session_with_a_call_running_copies_the_whole_call`
+`verified-by: bravebot_tui::sessions_screen_tests::leaving_for_a_task_of_another_directory_writes_the_running_call_to_this_record`
+`verified-by: bravebot_tui::app::tests::instructions::voice_lines_queued_before_a_turn_are_written_to_the_record_by_the_turn_loop`
+`verified-by: bravebot_tui::app::tests::sessions_records::branching_with_a_call_running_ends_the_call_in_the_original_and_leaves_the_copy_with_none`
+`verified-by: bravebot_tui::app::tests::sessions_records::a_refused_branch_with_a_call_running_leaves_the_call_running`
+`verified-by: bravebot_tui::app::voice::stopping_voice_writes_the_reply_still_arriving_and_then_one_stop_line`
+`verified-by: bravebot_session::sessions::a_voice_line_words_its_start_and_stop_once_for_every_client`
+`verified-by: bravebot_ui_bridge::bridge::a_desktop_open_returns_the_stored_voice_lines_apart_from_the_conversation`
+`verified-by: bravebot_ui_bridge::bridge::a_desktop_fork_carries_the_parents_voice_lines`
+`verified-by: bravebot_tui::undo_tests::undoing_the_first_turn_keeps_a_record_that_holds_voice_lines`
+`verified-by: bravebot_ui_bridge::bridge::undoing_the_first_turn_keeps_a_record_that_holds_voice_lines`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/voice.test.mjs holds fromVoice to one voice-line entry per line in order, an unknown kind to a spoken line of the person, a reply with no voice field to nothing, and the open and fork paths of App.tsx to placing the voice entries ahead of the typed turns; make check-ui runs it)`

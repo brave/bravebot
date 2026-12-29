@@ -312,6 +312,16 @@
 .loop-turn-prompt { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-secondary); }
 .loop-turn-quiet { flex: none; }
 
+/* A line of a voice call the record kept: the call's start or stop, or what was said in it. */
+.voice-line {
+  min-width: 0;
+  padding-inline: var(--leo-spacing-s);
+  font: var(--type-caption);
+  color: var(--ink-tertiary);
+  overflow-wrap: anywhere;
+}
+.voice-line strong { font: var(--type-caption-strong); color: var(--ink-secondary); }
+
 /* A message between two background sessions: a heading, then the words quoted. Line breaks are kept. */
 .session-message {
   display: flex;

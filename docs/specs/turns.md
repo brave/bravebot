@@ -832,9 +832,18 @@ asked at the end.
 
 **Conditional in its wording, not in its firing.** The driver cannot tell a list the planner
 finished from one it left open on purpose, and must not try. It knows how many tasks are open, and
-the planner knows whether that is wrong, as with [TURN-3](#TURN-3). The line also asks the planner
-to give its answer again in full, since the answer after the list is the one shown as the reply and
-the first is drawn between the calls.
+the planner knows whether that is wrong, as with [TURN-3](#TURN-3).
+
+**The answer is not written twice.** The driver holds the answer the planner gave and does not draw
+it between the calls. The line tells the planner the answer is kept and shown to the person as the
+start of its reply, so it is not to be written again, and asks for one short closing line after the
+list, such as what is left. The reply the person is shown is the held answer, a blank line, and the
+planner's next answer. Both are released for display only, and joined with no test of either. A
+turn that ends with no next answer, because it failed or was stopped, draws the held answer between
+the calls as an answer given then is drawn. A run whose reply is held to an output schema, or
+checked against the quiet marker of [SCHEDULE-9](schedule.md#SCHEDULE-9), is shown the last answer
+alone, so there the line asks for the answer again in full and the first is drawn between the
+calls. The session record and the conversation keep each answer as it was given.
 
 **Read only where the list is trusted.** Whether to ask is a decision. The kernel counts the open
 tasks where it can read the statuses and labels the count as the list is labelled, and the driver
@@ -878,6 +887,8 @@ carries a list forward only from the next `todo_write`.
 `verified-by: bravebot_agent::turn::a_trusted_count_of_open_tasks_is_acted_on`
 `verified-by: bravebot_agent::turn::the_question_about_open_tasks_says_how_many_are_waiting`
 `verified-by: bravebot_agent::turn::a_list_whose_open_tasks_are_all_waiting_is_not_asked_about`
+`verified-by: bravebot_agent::turn::the_planner_is_not_asked_to_write_its_answer_again_and_the_answer_is_drawn_once`
+`verified-by: bravebot_agent::turn::a_run_held_to_a_schema_or_the_quiet_marker_is_asked_for_its_answer_in_full`
 `verified-by: bravebot_agent::turn::trusted_counts_saying_every_open_task_is_waiting_are_acted_on`
 `verified-by: bravebot_agent::turn::an_untrusted_count_of_waiting_tasks_is_refused_by_the_gate`
 `verified-by: bravebot_agent::turn::a_list_the_planner_was_not_shown_ends_the_question_about_the_list_before_it`
@@ -888,6 +899,7 @@ carries a list forward only from the next `todo_write`.
 `verified-by: bravebot_agent::turn::a_session_that_has_met_something_untrusted_is_not_asked_about_the_list`
 `verified-by: bravebot_agent::turn::a_turn_not_offered_the_task_list_tool_is_not_asked_about_the_list`
 `verified-by: bravebot_agent::turn::a_turn_stopped_as_it_answers_is_not_asked_about_open_tasks`
+`verified-by: bravebot_agent::turn::a_turn_that_fails_after_the_question_about_open_tasks_draws_the_held_answer`
 `verified-by: bravebot_agent::tools::tests::todos::an_accepted_list_carries_the_count_of_its_open_tasks_at_its_own_label`
 `verified-by: bravebot_agent::tools::tests::todos::the_count_of_open_tasks_in_an_untrusted_list_is_refused_to_the_driver`
 `verified-by: bravebot_agent::tools::tests::todos::a_refused_call_carries_no_count_of_open_tasks`
@@ -909,7 +921,10 @@ gives the same cause, gap and settings. A request the client does not send again
 count says is given no retry count among the settings. The note and the person's failure line take
 the settings from one choice, so they name the same ones. The backend, the model and the request fields a refused call left out ([BACKEND-37](backends.md#BACKEND-37))
 are for the person alone and are not in the note, and neither is the next step that ends a rate-limited,
-billing or refused failure. A turn that answered, a turn that failed before it added anything to the conversation, and
+billing or refused failure. A refusal the service reported in the body of a reply, with no status, is given
+in the note as the kind it was, in a fixed sentence of the driver's for each of the five kinds
+([BACKEND-37](backends.md#BACKEND-37)), so the planner can tell a request it has to change from one it
+cannot. A turn that answered, a turn that failed before it added anything to the conversation, and
 a turn the person stopped add no note. A stop is the person's own pause, and the next prompt usually
 continues the turn ([TURN-3](#TURN-3)).
 
@@ -961,6 +976,7 @@ a transport failure's note about a hundred.
 `verified-by: bravebot_agent::conversation::the_note_about_a_failed_turn_is_sent_and_kept_and_is_not_drawn`
 `verified-by: bravebot_agent::conversation::the_note_about_a_failed_turn_holds_the_category_and_request_count_and_nothing_else`
 `verified-by: bravebot_agent::conversation::the_note_about_a_failed_turn_says_why_the_transport_failed_and_what_changes_it`
+`verified-by: bravebot_agent::conversation::the_note_about_a_failed_turn_names_a_refusal_reported_in_the_reply`
 `verified-by: bravebot_agent::conversation::the_note_names_exactly_the_settings_of_the_remedy`
 `verified-by: bravebot_agent::turn::the_request_after_a_failed_connection_carries_the_cause_in_the_note`
 `verified-by: bravebot_agent::backend::a_reply_gone_quiet_past_a_stated_gap_is_diagnosed_with_that_gap`
@@ -1203,3 +1219,31 @@ learns a file's length only by reading it, searching it or listing it, and may s
 whole when it has not looked first.
 
 `verified-by: bravebot_agent::turn::prompts::the_planner_is_told_to_read_a_long_file_or_a_growing_log_by_range`
+
+<a id="TURN-19"></a>
+### TURN-19: a refusal the service reported in its reply is asked for again once before it ends a turn
+
+When a request fails because the service, having answered it with a success status, reported in the
+body of the reply that it refused the request (it was not valid, too large, or named something not
+found, or the service declined to write the reply), the driver sends the same request again once.
+The person is told nothing. An answered request in between starts the count again, so a long turn
+can come back from more than one, and a second refusal with none answered between is the turn's
+failure.
+
+**Why asked again.** The refusal says nothing about whether a second request would be refused: it
+is one code of a closed list in a stream the service had already accepted. A turn that has run for
+hours should not end on the first one, since the same conversation can be answered on the next
+request. The cost of a wrong guess is one more request, as for [TURN-6](#TURN-6).
+
+**Not the one that filled the window.** A reply that filled the model's window part way through is
+answered by a shorter conversation ([COMPACT-14](compaction.md#COMPACT-14)) and is not sent again
+unchanged. A refusal that came as a status is a refusal of the body, or not, by its status
+([COMPACT-14](compaction.md#COMPACT-14)), and a failure that a second request could get past is sent
+again by the client ([BACKEND-37](backends.md#BACKEND-37)).
+
+**Deciding on it reads nothing untrusted.** The failure is one of a closed set the client chose by
+comparing the service's code with a list, so nothing the reply wrote reaches the decision.
+
+`verified-by: bravebot_agent::turn::round_steps::a_refusal_reported_in_the_reply_is_asked_again_once_until_a_request_is_answered`
+`verified-by: bravebot_agent::turn::a_refusal_reported_in_the_reply_is_asked_again_and_a_later_one_after_an_answer_is_too`
+`verified-by: bravebot_agent::backend::a_refusal_reported_in_the_reply_is_told_by_its_kind_and_the_window_filling_is_not_asked_again`
