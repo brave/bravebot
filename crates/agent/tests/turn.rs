@@ -4801,8 +4801,11 @@ fn the_conversation_keeps_an_invented_tool_name_only_in_the_result() {
 /// for the name. The model's own text stays in the result that answers the call, and the id keeps
 /// the two together.
 ///
-/// The regression it rejects: storing the name as the model wrote it. Every later request of the
-/// conversation then carries a name the service refuses with a 400, and the session cannot go on.
+/// This test covers the request that is sent: the replayed call carries the fixed word and the
+/// invented text is only in the result. The client repairs a stored name on the way out too
+/// (`spell_tool_names`), so this test alone does not reject storing the name as the model wrote it;
+/// `the_conversation_keeps_an_invented_tool_name_only_in_the_result` does, by reading the
+/// conversation itself.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_call_to_an_invented_tool_name_is_sent_back_under_a_fixed_word() {
