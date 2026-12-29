@@ -3514,6 +3514,38 @@ delegate or end the whole turn, which ends every other delegate too.
 `verified-by: bravebot_core::cancel::a_stop_names_whoever_asked_first`
 `verified-by: bravebot_core::cancel::the_counts_a_delegate_notes_reach_a_clone_and_no_other_delegate`
 
+<a id="DELEGATE-68"></a>
+### DELEGATE-68: a planner that may delegate is told to start in its own context
+
+The system prompt of a turn offered `spawn_agent` tells the planner to do small work itself and to
+delegate only for independent parts, or where finding something out costs more context than its
+answer is worth. That paragraph comes before the instruction to spawn before doing the work, and
+the instruction applies to work of that kind.
+A delegate above the bottom of the tree is told the same, in the system prompt and in the brief it
+reads when it shares its parent's system prompt, for every kind. A delegate at the bottom has no
+`spawn_agent` and is told neither.
+
+The text is a constant of the driver. It names no tool the turn is not offered
+([TOOL-6](tools/tool-surface.md#TOOL-6)), no size and no threshold, and it changes no gate:
+[DELEGATE-2](#DELEGATE-2), [AGENT-1](tools/spawn-agent.md#AGENT-1) and the routing of what a
+delegate returns are as they were, and nothing in the driver reads a delegate's words to decide
+whether to start another.
+
+**Why.** Each delegate costs the planner a request to start it and one to wait for it, and the
+delegate its own requests, each carrying the conversation so far. A single small read handed to a
+delegate returns the same answer for more requests.
+
+**Known costs.** The paragraph is advice to a model. A planner may still delegate small work, and
+the test that compares an inline read with a fan-out scripts both shapes, so it pins the request
+counts of each and the prompt sent, not what a model chooses. Each planner request carries about
+ninety more tokens of trusted instruction.
+
+`verified-by: bravebot_agent::turn::prompts::the_planner_is_told_to_start_in_its_own_context_before_it_is_told_to_delegate`
+`verified-by: bravebot_agent::turn::prompts::planning_and_for_a_person_name_only_offered_tools`
+`verified-by: bravebot_agent::turn::the_planner_is_sent_the_single_context_guidance_ahead_of_the_instruction_to_spawn`
+`verified-by: bravebot_agent::turn::a_single_small_read_costs_fewer_requests_inline_than_through_a_delegate_for_the_same_answer`
+`verified-by: bravebot_agent::delegate::a_delegate_above_the_bottom_is_told_to_start_in_its_own_context`
+
 ## Known costs
 
 - **A definition is trusted exactly as far as a configuration file somebody pasted is.** That is

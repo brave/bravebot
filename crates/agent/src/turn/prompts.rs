@@ -150,11 +150,11 @@ call it again as each finishes.
 Before each round of tool calls, write one short line saying why. One line, not a plan. Each \
 call's own why says what that call is for, so the line is about the step.
 
-Hand work to a delegate with spawn_agent where finding something out costs more context than the \
-answer is worth, such as a build and its log. Spawn before you do the work yourself, since \
-nothing you read reaches it, and state the whole task, the paths, the commands and what the report \
-must contain. Check what the kind holds against what the task needs: a reader cannot run a \
-program. While a delegate works, do other work or answer with nothing and wait.";
+Do small work yourself. Hand work to a delegate with spawn_agent only for independent parts, or \
+where finding something out costs more context than its answer is worth, like a build log. Spawn \
+before you do the work yourself, since nothing you read reaches it, and state the whole task, the paths, the commands and what \
+the report must contain. Check what the kind holds against what the task needs: a reader cannot \
+run a program. While a delegate works, do other work or answer with nothing and wait.";
 
 /// What the turn a person is watching is told when the session kept no memory for `definitions`
 /// agent definitions, which happens where the working directory is the home directory, is
@@ -389,12 +389,13 @@ pub(super) fn for_a_person(beside: crate::tools::Beside) -> String {
 
     if beside.holds(Named::SpawnAgent) {
         paragraphs.push(
-            "Hand work to a delegate with spawn_agent where finding something out costs more \
-             context than the answer is worth, such as a build and its log. Spawn before you do \
-             the work yourself, since nothing you read reaches it, and state the whole task, the \
-             paths, the commands and what the report must contain. Check what the kind holds \
-             against what the task needs: a reader cannot run a program. While a delegate works, \
-             do other work or answer with nothing and wait."
+            "Do small work yourself. Hand work to a delegate with spawn_agent only for independent \
+             parts, or where finding something out costs more context than its answer is worth, \
+             like a build log. Spawn before you do the work yourself, since nothing you read \
+             reaches it, and state the whole task, the paths, the commands and what the \
+             report must contain. Check what the kind holds against what the task needs: a \
+             reader cannot run a program. While a delegate works, do other work or answer with \
+             nothing and wait."
                 .to_string(),
         );
     }
@@ -639,6 +640,7 @@ mod tests {
             "ask_user",
             "todo_write",
             "spawn_agent",
+            "Do small work yourself",
             "Where the task is to change something",
         ] {
             assert!(
@@ -669,6 +671,44 @@ mod tests {
             Beside::every().without(Named::Run).without(Named::EditFile),
         ] {
             assert!(for_a_person(only_one).contains("Where the task is to change something"));
+        }
+    }
+
+    /// DELEGATE-68: a planner offered `spawn_agent` is told to start in its own context before it is
+    /// told how to delegate, and the sentence that says when to delegate names independent parts,
+    /// context cost and another clear benefit.
+    ///
+    /// Rejects: the old paragraph that opened on delegating, guidance placed after the instruction
+    /// to spawn first so the planner reads "spawn before you do the work yourself" unqualified, and
+    /// a rewrite that drops the independent-parts or context-isolation condition.
+    #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn the_planner_is_told_to_start_in_its_own_context_before_it_is_told_to_delegate() {
+        use super::{FOR_A_PERSON, for_a_person};
+        use crate::tools::Beside;
+
+        for person in [for_a_person(Beside::every()), FOR_A_PERSON.to_string()] {
+            let own = person
+                .find("Do small work yourself")
+                .unwrap_or_else(|| panic!("the guidance is gone: {person}"));
+            let delegate = person
+                .find("Hand work to a delegate with spawn_agent only for independent parts")
+                .unwrap_or_else(|| panic!("the condition on delegating is gone: {person}"));
+            let spawn_first = person
+                .find("Spawn before you do the work yourself")
+                .unwrap_or_else(|| panic!("spawn-first is no longer qualified: {person}"));
+            assert!(
+                own < delegate && delegate < spawn_first,
+                "the paragraph is not in the order own context, when to delegate, spawn first: \
+                 {person}"
+            );
+            for said in [
+                "Do small work yourself",
+                "only for independent parts",
+                "finding something out costs more context than its answer is worth",
+            ] {
+                assert!(person.contains(said), "`{said}` is gone: {person}");
+            }
         }
     }
 
