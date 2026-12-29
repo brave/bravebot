@@ -242,6 +242,14 @@ impl Open {
         self
     }
 
+    /// Say whether the client behind this session can take it into auto and out of it again, which
+    /// the prompt of `propose_plan` offers auto by (MODE-14). The bridge of an editor's ACP server and
+    /// the local host cannot, and the window can (AUTO-1).
+    fn reaching_auto(mut self, reachable: bool) -> Self {
+        self.permission_mode = self.permission_mode.reaching_auto(reachable);
+        self
+    }
+
     /// Whether the session can take a turn or a manifest run now: the trust question and the
     /// questions after it are answered, and nothing is running.
     fn ready_for_work(&self) -> Result<(), Failure> {
@@ -1071,7 +1079,8 @@ impl Bridge {
                 opening.keeping,
                 auto_vetting,
             )
-            .starting_in(self.opening_mode(&directory)),
+            .starting_in(self.opening_mode(&directory))
+            .reaching_auto(!self.opening_in_ask),
         );
         self.ask_about_trust(&handle);
         let rules = self.open_under_rules(&handle, None);
@@ -1167,6 +1176,7 @@ impl Bridge {
             self.auto_vetting(project),
         )
         .starting_in(self.opening_mode(project))
+        .reaching_auto(!self.opening_in_ask)
     }
 
     /// The scope a session `session.new` opened on `directory` now would hold before anything is
@@ -1995,7 +2005,8 @@ impl Bridge {
                 // and the notice at its top says what the parent opened under.
                 auto_vetting,
             )
-            .starting_in(opening_mode),
+            .starting_in(opening_mode)
+            .reaching_auto(!self.opening_in_ask),
         );
         self.ask_about_trust(&child);
         // The parent's, not read again, for the reason auto-vetting is: a fork carries on the
@@ -8870,6 +8881,97 @@ mod coverage_tests {
             "forking took the parent's answers away"
         );
         assert!(parent_state.answers.servers.is_some());
+    }
+
+    /// MODE-14, AUTO-1: a session opened from a record says it reaches auto as `session.new` does:
+    /// on a window bridge, and not on one built with `opening_in_ask`. The faults it rejects are an
+    /// opened session whose handle never says it reaches auto, and one that always does.
+    #[test]
+    fn a_reopened_session_says_it_reaches_auto_unless_its_bridge_opens_every_session_asking() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        for asking in [false, true] {
+            let directory = test_profile::project(&format!("open-reaches-auto-{asking}"));
+            std::fs::create_dir_all(&directory).unwrap();
+            let store = bravebot_session::sessions::project_directory(&directory).unwrap();
+            std::fs::create_dir_all(&store).unwrap();
+            let mut conversation = bravebot_agent::Conversation::new();
+            conversation.push(bravebot_aichat::protocol::Message::user("work"));
+            let record = json!({
+                "id": "20260101T000000-aaaa", "directory": directory, "title": "work",
+                "started": 1, "updated": 2, "turns": 1,
+                "conversation": conversation.snapshot()
+            });
+            std::fs::write(store.join("20260101T000000-aaaa.json"), record.to_string()).unwrap();
+            let mut bridge = Bridge::new(Box::new(|_| {}));
+            if asking {
+                bridge = bridge.opening_in_ask();
+            }
+            let request = Request::parse(
+                &json!({"id": 1, "method": "session.open", "params": {
+                    "directory": directory, "id": "20260101T000000-aaaa"
+                }})
+                .to_string(),
+            )
+            .unwrap();
+            let opened = bridge.dispatch(&request).unwrap();
+            let handle = opened["session"].as_str().unwrap();
+            assert_eq!(
+                bridge.open[handle].permission_mode.auto_reachable(),
+                !asking,
+                "asking {asking}"
+            );
+        }
+    }
+
+    /// MODE-14, AUTO-1: a fork is an opened session, so it says it reaches auto as `session.new`
+    /// does: on a window bridge, and not on one built with `opening_in_ask`. The faults it rejects
+    /// are a fork whose handle never says it reaches auto, and one that always does.
+    #[test]
+    fn a_desktop_fork_says_it_reaches_auto_unless_its_bridge_opens_every_session_asking() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        for asking in [false, true] {
+            let directory = test_profile::project(&format!("fork-reaches-auto-{asking}"));
+            std::fs::create_dir_all(&directory).unwrap();
+            let root = directory.as_path();
+            let mut conversation = bravebot_agent::Conversation::new();
+            conversation.push(bravebot_aichat::protocol::Message::user("work"));
+            let record: Record = serde_json::from_value(json!({
+                "id": "auto-parent", "directory": root, "title": "work",
+                "started": 1, "updated": 1,
+                "conversation": conversation.snapshot()
+            }))
+            .unwrap();
+            let parent_state = State::resumed(root, &record, TrustStore::new(root)).unwrap();
+            let mut bridge = Bridge::new(Box::new(|_| {}));
+            if asking {
+                bridge = bridge.opening_in_ask();
+            }
+            let parent = bridge.mint(Open::opened(
+                root.to_path_buf(),
+                parent_state,
+                true,
+                None,
+                false,
+            ));
+            let request = Request::parse(
+                &json!({"id": 1, "method": "session.fork", "params": {
+                    "session": parent, "prompt": 0, "text": "work"
+                }})
+                .to_string(),
+            )
+            .unwrap();
+            let forked = bridge.dispatch(&request).unwrap();
+            let child = &bridge.open[forked["session"].as_str().unwrap()];
+            assert_eq!(
+                child.permission_mode.auto_reachable(),
+                !asking,
+                "asking {asking}"
+            );
+        }
     }
 
     /// MODE-4, TRUST-6: a desktop fork copies its parent's map, so it also carries the mark that
