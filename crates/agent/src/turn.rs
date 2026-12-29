@@ -2607,7 +2607,7 @@ fn collect_jobs<S: Sink, R: Reporter>(
     // Every finish is told before any is presented. A presentation that fails ends the turn, and a
     // job it never reached is marked reported already, so it would read as stopped with the turn.
     for ended in &finished {
-        if let crate::report::Outcome::StoppedByTheUser(after) = ended.outcome {
+        if let Some(after) = ended.outcome.stopped_by_the_user() {
             policy.record_job_stop(&ended.name, after);
         }
         reporter.job(crate::report::JobEvent::Ended {
@@ -10890,6 +10890,73 @@ mod tests {
             matches!(stopped.as_slice(), [detail] if detail.starts_with("job:2 stopped by the user")),
             "the person's stop was not recorded before the failure: {stopped:?}"
         );
+    }
+
+    /// RUN-27. A job the person stopped is recorded in the trail as stopped by them when the read
+    /// of its output also failed, so its outcome is the stop wrapped as incomplete. Matching only
+    /// the bare stop leaves that stop out of the trail.
+    #[test]
+    fn a_stop_of_a_job_whose_output_read_failed_is_recorded_in_the_trail() {
+        use crate::report::{JobEvent, Outcome};
+        use bravebot_core::event::Event;
+        use bravebot_core::label::Label;
+
+        let mut jobs = crate::tools::Jobs::new();
+        // The program prints once and then waits, so the drain's second read, the one made to fail,
+        // comes before the stop, and nothing more is written to the pipe the failure closed.
+        crate::exec::fail_the_next_drain();
+        let (_, stop) =
+            jobs.start_for_a_test("sh -c 'echo first; sleep 30'", Label::untrusted_public());
+        std::thread::sleep(Duration::from_millis(300));
+        stop.request();
+
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "collect a stopped job");
+        let mut conversation = Conversation::new();
+        let mut reporter = crate::report::RecordingReporter::default();
+        {
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::default(),
+                &mut sink,
+            )
+            .unwrap();
+            collect_jobs(
+                &mut jobs,
+                tools::OUTPUT_CAP,
+                true,
+                ReadOutputIs::Asked,
+                tools::Beside::every(),
+                &mut policy,
+                &mut conversation,
+                &mut reporter,
+                &mut Worked::default(),
+                0,
+                &mut |_, _, _, _| None,
+            )
+            .unwrap();
+        }
+
+        assert!(
+            matches!(
+                reporter.jobs.as_slice(),
+                [JobEvent::Ended { name, outcome: Outcome::Incomplete { ended, .. } }]
+                    if name == "job:1" && matches!(**ended, Outcome::StoppedByTheUser(_))
+            ),
+            "{:?}",
+            reporter.jobs
+        );
+        let stopped = sink
+            .events()
+            .iter()
+            .filter(|event| {
+                matches!(event, Event::GatePassed { gate: "job_stop", detail }
+                    if detail.starts_with("job:1 stopped by the user"))
+            })
+            .count();
+        assert_eq!(stopped, 1, "{:?}", sink.events());
     }
 
     /// RUN-15. A delegate never borrows the session's jobs, even from a task that was handed

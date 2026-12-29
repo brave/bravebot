@@ -971,6 +971,16 @@ impl Outcome {
         matches!(self, Self::Incomplete { .. })
     }
 
+    /// What the job had run for when the person stopped it, where they did, whether or not its
+    /// output was read to the end.
+    pub fn stopped_by_the_user(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::StoppedByTheUser(after) => Some(*after),
+            Self::Incomplete { ended, .. } => ended.stopped_by_the_user(),
+            _ => None,
+        }
+    }
+
     /// How the caller is told it ended.
     ///
     /// A whole sentence rather than the few words a row has room for, and said beside output the
@@ -2134,6 +2144,30 @@ mod tests {
             2,
             "both of the durations should read as one second: {said}"
         );
+    }
+
+    /// RUN-27. A person's stop is found in an outcome that also says the output was not read to
+    /// the end, so the stop is recorded whichever way the pipes were read.
+    #[test]
+    fn a_stop_by_the_person_is_found_through_an_incomplete_outcome() {
+        let after = std::time::Duration::from_secs(7);
+        let failed = crate::exec::Capture::Failed { read: 3 };
+        let complete = crate::exec::Capture::Complete;
+
+        let wrapped = Outcome::StoppedByTheUser(after).with_capture(failed, complete);
+        assert!(wrapped.is_incomplete(), "{wrapped:?}");
+        assert_eq!(wrapped.stopped_by_the_user(), Some(after));
+        assert_eq!(
+            Outcome::StoppedByTheUser(after).stopped_by_the_user(),
+            Some(after)
+        );
+        assert_eq!(
+            Outcome::Stopped(after)
+                .with_capture(failed, complete)
+                .stopped_by_the_user(),
+            None
+        );
+        assert_eq!(Outcome::Succeeded.stopped_by_the_user(), None);
     }
 
     /// A planner told only that a run was stopped treats the repository as it was before the run,

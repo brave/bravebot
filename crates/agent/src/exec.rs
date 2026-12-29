@@ -1996,6 +1996,13 @@ thread_local! {
     static NEXT_DRAIN_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Make the next drain started on this thread fail its second read, for a test outside this module
+/// that drives a run or a job through the real pipes.
+#[cfg(test)]
+pub(crate) fn fail_the_next_drain() {
+    NEXT_DRAIN_FAILS.with(|fails| fails.set(true));
+}
+
 /// A source that reads as `inner` does until its second read, which fails where a test asked the
 /// next drain of this thread to. Only the tests of a run built from real pipes use it: they cannot
 /// make a pipe fail, so the failed read is made here, after the first bytes have been delivered.
