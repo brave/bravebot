@@ -10377,6 +10377,23 @@ mod tests {
                 take_guidance(&target, &mut policy, &mut conversation);
                 assert_eq!(policy.context_confidentiality(), becomes, "{held:?}");
                 assert_eq!(conversation.holds(), becomes, "{held:?}");
+                let (from, length) = match held {
+                    Some(_) => ("planner", "use the staging key".len()),
+                    None => ("person", 1),
+                };
+                let delivered = format!(
+                    "{from} to delegate d1, {length} character(s), labelled (T,pub): delivered"
+                );
+                assert!(
+                    trail.events().iter().any(|event| matches!(
+                        event,
+                        bravebot_core::event::Event::GatePassed {
+                            gate: "delegate_guidance",
+                            detail,
+                        } if *detail == delivered
+                    )),
+                    "no `{delivered}` entry for {held:?}"
+                );
             }
         }
 
