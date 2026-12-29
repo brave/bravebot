@@ -411,8 +411,9 @@ struct ModeLog {
 /// answers under it, the tools that refuse under it and a delegate's turn all read what the person
 /// chose last (MODE-8). A value made from a [`PermissionMode`] is a handle nobody else holds.
 ///
-/// It also says whether anybody is there to ask. That is a fact about the run and not a choice the
-/// person makes while it goes, so it is fixed when the handle is made and no key reaches it.
+/// It also says whether anybody is there to ask, and whether the client can take the session into
+/// auto. Those are facts about the run and not choices the person makes while it goes, so each is
+/// fixed when the handle is made and no key reaches it.
 #[derive(Debug, Clone)]
 pub struct LiveMode {
     mode: std::sync::Arc<std::sync::atomic::AtomicU8>,
@@ -423,9 +424,12 @@ pub struct LiveMode {
     /// of them (TRACE-12).
     log: std::sync::Arc<std::sync::Mutex<ModeLog>>,
     nobody_to_ask: bool,
+    auto_reachable: bool,
 }
 
 impl LiveMode {
+    /// A handle on `mode`. It is not one a client that can reach auto has said so for
+    /// ([`LiveMode::reaching_auto`]), so a handle nobody vouched for never offers auto (MODE-14).
     pub fn new(mode: PermissionMode) -> Self {
         Self {
             mode: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(mode as u8)),
@@ -437,7 +441,22 @@ impl LiveMode {
                 changes: Vec::new(),
             })),
             nobody_to_ask: false,
+            auto_reachable: false,
         }
+    }
+
+    /// Say whether the client holding this handle can take the session into auto and out of it again:
+    /// the terminal client and the desktop window, and not a background session, an editor's ACP
+    /// server, the local host or a one-shot run (AUTO-1, BG-7). The prompt of `propose_plan` offers
+    /// auto only where this is true (MODE-14).
+    pub fn reaching_auto(mut self, reachable: bool) -> Self {
+        self.auto_reachable = reachable;
+        self
+    }
+
+    /// Whether the client holding this handle can take the session into auto.
+    pub fn auto_reachable(&self) -> bool {
+        self.auto_reachable
     }
 
     fn locked(&self) -> std::sync::MutexGuard<'_, ModeLog> {
