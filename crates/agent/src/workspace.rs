@@ -11019,6 +11019,7 @@ mod tests {
     /// different file.
     #[cfg(target_os = "linux")]
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_picture_key_tells_two_directories_apart_that_a_lossy_name_would_join() {
         use std::os::unix::ffi::OsStringExt;
         let parent = crate::testutil::scratch_dir("picture-key-bytes");
