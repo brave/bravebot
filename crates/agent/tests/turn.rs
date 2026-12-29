@@ -81674,7 +81674,7 @@ fn one_call_can_fan_a_task_out_over_several_delegates() {
     }
 }
 
-/// DELEGATE-68: a call's `total_budget` is divided equally among its delegates, and the result the
+/// DELEGATE-69: a call's `total_budget` is divided equally among its delegates, and the result the
 /// planner reads names the cap, the share and the entries of `each` the share lowered. Given to each
 /// whole, three delegates under 3000 could spend 9000.
 ///
@@ -81744,7 +81744,7 @@ fn a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so() 
     );
 }
 
-/// DELEGATE-68: a call that names no `total_budget`, from a run with no budget of its own, is told
+/// DELEGATE-69: a call that names no `total_budget`, from a run with no budget of its own, is told
 /// the most its delegates may spend between them, and told when it is not bounded. A call left
 /// silent leaves the planner believing a fan-out of eight at 2m is cheap.
 #[test]

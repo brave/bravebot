@@ -783,7 +783,7 @@ fn a_budget_that_is_not_a_count_of_tokens_is_refused() {
     }
 }
 
-/// DELEGATE-68. The call's `total_budget` takes the figures `budget` does, and anything else is
+/// DELEGATE-69. The call's `total_budget` takes the figures `budget` does, and anything else is
 /// refused naming `total_budget` rather than `budget`, so a malformed cap never reaches the
 /// kernel as "no cap". Rejects: a parser that ignores the field, one that reads `budget`'s value
 /// in its place, and a refusal that names the wrong field.
@@ -842,7 +842,7 @@ fn a_total_budget_that_is_not_a_count_of_tokens_is_refused() {
     }
 }
 
-/// DELEGATE-68. The planner reads a `total_budget` property that says it is for the whole call,
+/// DELEGATE-69. The planner reads a `total_budget` property that says it is for the whole call,
 /// divided equally, and that each delegate's own budget still applies. Rejects: a schema without
 /// the property, which no planner writes, and one that does not say the cap only lowers.
 #[test]
@@ -1960,7 +1960,7 @@ fn the_names_a_delegate_is_told_it_cannot_call_are_the_names_dispatch_refuses() 
     }
 }
 
-/// DELEGATE-68, AGENT-11. A run that holds a budget of its own is told nothing of what its
+/// DELEGATE-69, AGENT-11. A run that holds a budget of its own is told nothing of what its
 /// delegates may spend between them, whether their bounds add up or one has none, because its own
 /// budget bounds them. The same fan-out from a run with no budget is told both. Rejects: a
 /// sentence given to a run holding a budget, and one withheld from a run holding none.

@@ -3552,7 +3552,7 @@ paragraph is about ten tokens longer on each planner request.
 `verified-by: bravebot_agent::delegate::a_delegate_above_the_bottom_is_told_to_start_in_its_own_context`
 
 <a id="DELEGATE-69"></a>
-### DELEGATE-68: a call may cap what its delegates spend between them, and is told what they may
+### DELEGATE-69: a call may cap what its delegates spend between them, and is told what they may
 
 A `spawn_agent` call may carry `total_budget`, a figure of tokens for the whole call
 ([AGENT-11](tools/spawn-agent.md#AGENT-11)). The kernel divides it by the number of delegates the

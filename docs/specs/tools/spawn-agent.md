@@ -419,7 +419,7 @@ and no cost, so no person approves it.
 tokens above zero, as a number or in `/limit`'s words. The driver divides it equally among the
 delegates the call asks for, rounded down, and each carries the least of its definition's `budget:`,
 the call's `budget`, its share, and what its parent has left under its own
-([DELEGATE-68](../delegation.md#DELEGATE-68)). The cap only lowers: a call whose bounds add up to
+([DELEGATE-69](../delegation.md#DELEGATE-69)). The cap only lowers: a call whose bounds add up to
 more than it is not refused but lowered to the shares, and a bound already below the share is kept.
 A total below the number of delegates leaves a share of zero and is refused, and nothing starts.
 

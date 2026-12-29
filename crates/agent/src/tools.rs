@@ -16477,7 +16477,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let mut started = Vec::new();
     // What each started delegate was left carrying after the gate, in the order they started, and
     // the 1-based entries of the call whose bound the share of `total_budget` lowered
-    // (DELEGATE-68).
+    // (DELEGATE-69).
     let mut budgets: Vec<Option<u64>> = Vec::new();
     let mut lowered: Vec<usize> = Vec::new();
     // Each checkout's number, the commit it holds and what was carried into it, in the order they
@@ -16827,7 +16827,7 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
 }
 
 /// One sentence on what a call's delegates may spend between them, or nothing where there is
-/// nothing to add (DELEGATE-68).
+/// nothing to add (DELEGATE-69).
 ///
 /// With a `total_budget` it names the cap, the share each delegate got and the 1-based entries of
 /// `each` whose bound the share lowered. With none, and a run that holds no budget of its own to
@@ -17129,7 +17129,7 @@ fn budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
 }
 
 /// The token budget a `spawn_agent` call sets for the whole of the call, where it names one
-/// (DELEGATE-68). Read like `budget`; the kernel divides it equally among the call's delegates
+/// (DELEGATE-69). Read like `budget`; the kernel divides it equally among the call's delegates
 /// once the integrity gate has passed.
 fn total_budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
     Ok(budget_figure(arguments, "total_budget")?

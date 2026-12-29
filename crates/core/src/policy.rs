@@ -255,7 +255,7 @@ impl std::error::Error for Denial {}
 pub struct DelegateChoices<'a> {
     pub budget: Option<&'a Labelled<u64>>,
     /// The most tokens the whole call may give its delegates between them, divided equally among
-    /// the `delegates_of_the_call` it starts (DELEGATE-68). Read as `budget` is.
+    /// the `delegates_of_the_call` it starts (DELEGATE-69). Read as `budget` is.
     pub total_budget: Option<&'a Labelled<u64>>,
     /// How many delegates the call asks for, this one included; the divisor of `total_budget`.
     /// Zero is read as one.
@@ -364,7 +364,7 @@ fn private_delegate_choice(
 }
 
 /// What each delegate of a call gets of its `total_budget`: the total divided by the number of
-/// delegates the call asks for, rounded down, counting a call of none as one (DELEGATE-68).
+/// delegates the call asks for, rounded down, counting a call of none as one (DELEGATE-69).
 ///
 /// The contract states what the cap is for: every delegate carries the share, so all of them
 /// together carry no more than the total (`share * delegates <= total`), and the share is the
@@ -8532,7 +8532,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         }
 
         // The call's cap, read only now that the integrity gate and the label checks have passed,
-        // and divided equally among the delegates the call asks for (DELEGATE-68). Fewer tokens
+        // and divided equally among the delegates the call asks for (DELEGATE-69). Fewer tokens
         // than delegates leaves a share of zero, which is refused like a run with nothing left,
         // so the delegates never carry more between them than the call was allowed.
         let share = total_budget.map(|figure| {
@@ -32281,7 +32281,7 @@ five
             );
         }
 
-        /// DELEGATE-68. A run that has met something untrusted is refused by the integrity gate
+        /// DELEGATE-69. A run that has met something untrusted is refused by the integrity gate
         /// before the call's `total_budget` is read, so a total that would leave a share of zero
         /// still gets the gate's refusal, which says nothing of the figure. Rejects: a share
         /// computed, or a zero-share refusal made, ahead of the integrity check.
@@ -32364,7 +32364,7 @@ five
             assert_eq!(budgets, [Some(30_000); 3]);
         }
 
-        /// DELEGATE-68. A call's `total_budget` is divided equally, rounded down, among the
+        /// DELEGATE-69. A call's `total_budget` is divided equally, rounded down, among the
         /// delegates it asks for, and each carries the least of that share, the call's per-delegate
         /// figure, its definition's and what its parent has left. The cap only lowers. Rejects:
         /// giving each delegate the whole total, rounding up, and a cap that raises a smaller
@@ -32423,7 +32423,7 @@ five
             assert!(!spec.lowered_by_total());
         }
 
-        /// DELEGATE-68. A total equal to the number of delegates leaves each a share of one token,
+        /// DELEGATE-69. A total equal to the number of delegates leaves each a share of one token,
         /// which starts them, where one fewer leaves zero and starts none. Rejects: a refusal one
         /// delegate too early.
         #[test]
@@ -32449,7 +32449,7 @@ five
             assert_eq!(spec.budget(), Some(1));
         }
 
-        /// DELEGATE-68. A total below the number of delegates leaves a share of zero and is
+        /// DELEGATE-69. A total below the number of delegates leaves a share of zero and is
         /// refused, as a parent with nothing left is, and the refusal takes no number. Rejects: a
         /// zero budget handed to a delegate, which would end at once.
         #[test]
@@ -32482,7 +32482,7 @@ five
             assert_eq!(policy.delegates_started().count(), 0);
         }
 
-        /// DELEGATE-68. A total written from private content is refused as a private figure is,
+        /// DELEGATE-69. A total written from private content is refused as a private figure is,
         /// and one written after the run met something untrusted is refused by the integrity
         /// gate, which says nothing of the figure. Rejects: reading the figure before the gate
         /// and a total that private content may set.

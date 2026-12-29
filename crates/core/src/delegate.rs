@@ -1598,7 +1598,7 @@ pub struct DelegateSpec {
     /// The most tokens it may spend, where one is fixed: the least of its definition's figure,
     /// the call's and what its parent had left.
     budget: Option<u64>,
-    /// Whether its share of the call's `total_budget` lowered `budget` (DELEGATE-68).
+    /// Whether its share of the call's `total_budget` lowered `budget` (DELEGATE-69).
     lowered_by_total: bool,
     /// The place it holds in its tree, and through it the tree, which is the one the delegates it
     /// spawns draw on.
@@ -1701,7 +1701,7 @@ impl DelegateSpec {
 
     /// Lower the budget to this delegate's share of the call's `total_budget`, and remember that
     /// the share is what lowered it where the bound it carried was above the share or was none
-    /// (DELEGATE-68). Like `budgeted_to` it never raises the budget.
+    /// (DELEGATE-69). Like `budgeted_to` it never raises the budget.
     pub(crate) fn capped_by_call(mut self, share: Option<u64>) -> Self {
         let before = self.budget;
         self.budget = Self::lower_budget(before, share);
@@ -1710,7 +1710,7 @@ impl DelegateSpec {
     }
 
     /// Whether the share of the call's `total_budget` lowered this delegate's bound, as against
-    /// one it already carried at or below the share (DELEGATE-68).
+    /// one it already carried at or below the share (DELEGATE-69).
     pub fn lowered_by_total(&self) -> bool {
         self.lowered_by_total
     }
