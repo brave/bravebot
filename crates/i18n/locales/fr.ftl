@@ -4509,6 +4509,25 @@ changelog-none = Aucune note de version n'est incluse dans ce programme
 # mais n'est jamais proposé en complétion.
 agent-needs-a-task = /agent { $name } prend la tâche à faire, comme /agent { $name } relis le diff
 agent-resolved = cette session a résolu { $names } ; désignez-en une avec /agent <nom> <tâche>
+# Ce que `/agent <nom> details` dit d'une définition : les deux exécutions côte à côte. Rien ne
+# démarre et rien n'est envoyé. Les noms d'outils sont ceux du programme.
+agent-details-heading = { $name } ({ $kind }, depuis { $origin })
+agent-details-direct = désignée par vous, elle reçoit : { $tools }
+agent-details-delegated = démarrée par un planificateur, elle reçoit : { $tools }
+agent-details-no-delegated-run = un planificateur ne la démarre pas : il n'y a pas d'exécution déléguée à comparer
+agent-details-no-tools = aucun outil
+agent-details-writes-nowhere = elle n'écrit nulle part
+agent-details-writes-working-directory = elle écrit dans votre répertoire de travail
+agent-details-writes-working-directory-limited = elle écrit dans votre répertoire de travail, seulement les fichiers que couvrent ses lignes writes
+agent-details-writes-own-checkout = elle écrit dans une copie de travail qui lui est propre
+agent-details-writes-own-checkout-limited = elle écrit dans une copie de travail qui lui est propre, seulement les fichiers que couvrent ses lignes writes
+agent-details-difference-direct = { $tool } est proposé quand vous la désignez et pas à un délégué : { $why }
+agent-details-difference-delegated = { $tool } est proposé à un délégué et pas quand vous la désignez
+agent-details-why-session-only = il agit sur votre session : aucun délégué ne le reçoit
+agent-details-why-capability = un délégué de son genre ne détient pas { $capability }
+agent-details-why-beyond-its-kind = sa ligne tools le nomme, et un délégué de son genre ne le reçoit pas
+agent-details-why-other = la liste d'outils d'un délégué l'écarte
+agent-details-unavailable = { $name } ne peut pas être montrée : rien n'a pu être établi sur ce qu'elle recevrait
 agent-no-such-definition = aucune définition ne s'appelle { $name } ; cette session a résolu { $names }
 # Affiché au-dessus d'une réponse d'un tour désigné. Le nom est celui que le pilote a trouvé, jamais
 # ce que la réponse dit d'elle-même.

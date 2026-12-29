@@ -117421,6 +117421,9 @@ fn a_private_context_is_put_to_the_classifier_and_its_word_answers() {
     }
 }
 
+#[path = "turn/agent_details.rs"]
+mod agent_details;
+
 #[path = "turn/retention.rs"]
 mod retention;
 

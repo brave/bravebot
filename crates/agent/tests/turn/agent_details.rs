@@ -1,0 +1,292 @@
+//! ADDRESS-15: what `/agent <name> details` says is what the two runs of a definition are given.
+//!
+//! The preview is compared with the request a real run sent, so a preview that kept its own copy
+//! of the rules would fail where the run and the copy part.
+
+use super::*;
+use bravebot_core::delegate::{Definitions, Details, Why, WritesTo};
+
+/// The definitions a session over `workspace` resolves, under `trust`.
+fn resolved_under(
+    workspace: &Workspace,
+    home: &Scratch,
+    trust: bravebot_core::trust::TrustStore,
+) -> Definitions {
+    bravebot_agent::agents::resolved(
+        workspace,
+        Some(&home.path),
+        trust,
+        bravebot_core::permissions::Permissions::default(),
+        &mut RecordingSink::new(),
+    )
+}
+
+/// The preview of `name`, built as the terminal builds it from the session's own task.
+fn preview(workspace: &Workspace, home: &Scratch, name: &str) -> Option<Details> {
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let definitions = resolved_under(workspace, home, trust);
+    let session = Task::new("")
+        .offering_every_tool_in_full()
+        .with_home(Some(home.path.clone()));
+    bravebot_agent::turn::agent_details(
+        &config_for("http://127.0.0.1:1"),
+        workspace,
+        &definitions,
+        &session,
+        name,
+    )
+}
+
+/// The tools the first request of a turn addressed to `name` offered.
+fn offered_to_an_addressed_turn(workspace: &Workspace, home: &Scratch, name: &str) -> Vec<String> {
+    let (endpoint, received) = serve_by_marker(vec![("ADDRESSED-TASK", vec![reply_with("ok")])]);
+    let (requests, _) = run_addressed(workspace, home, &endpoint, &received, name);
+    let [request] = requests.as_slice() else {
+        panic!("one request, for one round: {requests:?}");
+    };
+    tools_offered_in(request)
+}
+
+fn run_addressed(
+    workspace: &Workspace,
+    home: &Scratch,
+    endpoint: &str,
+    received: &MockRequests,
+    name: &str,
+) -> (Vec<String>, RecordingSink) {
+    let mut sink = RecordingSink::new();
+    turns::run_cancellable(
+        &config_for(endpoint),
+        &bravebot_net::Egress::new(),
+        workspace,
+        &addressed("ADDRESSED-TASK", home, name),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_all_of(workspace),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    (every_request(received), sink)
+}
+
+/// The tools the delegate a planner started under `name` was offered, from the request it sent.
+/// `body_marker` is a word of the definition's body, which only the delegate's own requests hold.
+fn offered_to_a_delegate(workspace: &Workspace, home: &Scratch, name: &str) -> Vec<String> {
+    let kind = format!(r#"{{"kind":"{name}","task":"DELEGATED-TASK"}}"#);
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "START-THE-DEFINITION",
+            vec![
+                tool_request("spawn_agent", &kind),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        ("DEFINITION-BODY", vec![reply_with("did it")]),
+    ]);
+    let (requests, _) = run_in_a_repository(
+        workspace,
+        &home.path,
+        &endpoint,
+        &received,
+        "START-THE-DEFINITION",
+    );
+    let delegate = requests
+        .iter()
+        .find(|body| body.contains("DEFINITION-BODY") && !body.contains("START-THE-DEFINITION"))
+        .unwrap_or_else(|| panic!("no request came from the delegate: {requests:?}"));
+    callable_in(delegate)
+}
+
+/// The tools a delegate's request offers that its first message does not say it cannot call. A
+/// delegate shares its parent's list and is told which of those it may not call.
+fn callable_in(body: &str) -> Vec<String> {
+    const LEAD: &str = "you cannot call them. A call to one is refused: ";
+    let told = body
+        .split_once(LEAD)
+        .map(|(_, after)| after.split_once('.').map_or(after, |(names, _)| names))
+        .unwrap_or_default()
+        .replace(" and ", ", ");
+    let refused: Vec<&str> = told.split(", ").collect();
+    tools_offered_in(body)
+        .into_iter()
+        .filter(|tool| !refused.contains(&tool.as_str()))
+        .collect()
+}
+
+/// ADDRESS-15. For a reader, a worker that names its tools and a worker that names none, the
+/// preview's two lists are the lists the real runs were offered.
+///
+/// Rejects: a preview that builds the lists from a copy of the rules, or from the definition's
+/// `tools:` line alone, so it parts from a run once a capability, the session or the kind narrows
+/// them.
+#[test]
+fn the_preview_lists_what_a_real_addressed_run_and_a_real_delegate_were_offered() {
+    for (name, fields) in [
+        ("looker", "kind: reader\ntools: read_file, ask_user\n"),
+        (
+            "builder",
+            "kind: worker\ntools: read_file, write_file, run\n",
+        ),
+        ("everything", "kind: worker\n"),
+    ] {
+        let scratch = Scratch::new(&format!("details-agree-{name}"));
+        let home = Scratch::new(&format!("details-agree-{name}-home"));
+        define(&home, name, fields, "DEFINITION-BODY");
+        repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+        let details = preview(&workspace, &home, name).expect("a definition a person may address");
+
+        assert_eq!(
+            details.direct.tools,
+            offered_to_an_addressed_turn(&workspace, &home, name),
+            "{name}: the preview's direct list is not the list an addressed run was offered"
+        );
+        let delegated = details
+            .delegated
+            .expect("a planner may start the definition");
+        assert_eq!(
+            delegated.tools,
+            offered_to_a_delegate(&workspace, &home, name),
+            "{name}: the preview's delegated list is not the list a delegate was offered"
+        );
+    }
+}
+
+/// ADDRESS-15. A worker that names `ask_user` and asks for a checkout is offered `ask_user` when
+/// the person addresses it and not when a planner starts it, the preview says so with the reason,
+/// the delegate writes in its own checkout and the person's run in the working directory.
+///
+/// Rejects: a delegated list that is the definition's `tools:` line, which would offer `ask_user`
+/// to a delegate; a preview that says a delegate writes in the working directory; and one that
+/// says the person's addressed run is given the checkout (ADDRESS-8).
+#[test]
+fn a_worker_naming_ask_user_with_a_checkout_is_asked_about_only_when_addressed() {
+    let scratch = Scratch::new("details-checkout-worker");
+    let home = Scratch::new("details-checkout-worker-home");
+    define(
+        &home,
+        "migrator",
+        "kind: worker\ntools: ask_user, read_file, write_file\nisolation: checkout\n",
+        "DEFINITION-BODY",
+    );
+    repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let details =
+        preview(&workspace, &home, "migrator").expect("a definition a person may address");
+    let delegated = details.delegated.expect("a planner may start it");
+
+    assert!(
+        details.direct.tools.iter().any(|tool| tool == "ask_user"),
+        "the person's own run was not offered ask_user: {:?}",
+        details.direct.tools
+    );
+    assert!(
+        !delegated.tools.iter().any(|tool| tool == "ask_user"),
+        "the delegated run was offered ask_user: {:?}",
+        delegated.tools
+    );
+    assert!(
+        details
+            .differences
+            .iter()
+            .any(|difference| difference.tool == "ask_user"
+                && difference.direct_only
+                && difference.why == Some(Why::SessionOnly)),
+        "the difference was not explained: {:?}",
+        details.differences
+    );
+    assert_eq!(details.direct.writes, WritesTo::WorkingDirectory);
+    assert_eq!(delegated.writes, WritesTo::OwnCheckout);
+
+    // The same lists the runs were given, and the write lands where the preview says.
+    assert_eq!(
+        delegated.tools,
+        offered_to_a_delegate(&workspace, &home, "migrator")
+    );
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "HAVE-THE-MIGRATOR-WRITE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"migrator","task":"WRITE-OUT-MIGRATED"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("the delegate wrote it"),
+            ],
+        ),
+        (
+            "WRITE-OUT-MIGRATED",
+            vec![
+                tool_request(
+                    "write_file",
+                    r#"{"path":"out.txt","contents":"from the migrator"}"#,
+                ),
+                reply_with("wrote it"),
+            ],
+        ),
+    ]);
+    run_in_a_repository(
+        &workspace,
+        &home.path,
+        &endpoint,
+        &received,
+        "HAVE-THE-MIGRATOR-WRITE",
+    );
+    assert!(
+        !scratch.path.join("out.txt").exists(),
+        "the delegate wrote in the working directory, which the preview said it would not"
+    );
+    let made = checkouts_under(&home.path);
+    assert!(
+        made.iter()
+            .any(|checkout| checkout.join("out.txt").exists()),
+        "the delegate wrote in no checkout: {made:?}"
+    );
+}
+
+/// ADDRESS-15, ADDRESS-5. A definition in a project directory nobody vouched for contributes no
+/// name, so the preview of it is nothing, and with the directory vouched for the same name has one.
+///
+/// Rejects: a preview that reads definition files itself, or from a set resolved without the
+/// trust map, so an untrusted `.bravebot/agents` is shown as if it could be addressed.
+#[test]
+fn an_untrusted_agents_directory_contributes_no_names_to_the_preview() {
+    let scratch = Scratch::new("details-untrusted");
+    let home = Scratch::new("details-untrusted-home");
+    let project = scratch.path.join(".bravebot").join("agents");
+    std::fs::create_dir_all(&project).expect("create the project's definitions");
+    std::fs::write(
+        project.join("auditor.md"),
+        "---\nname: auditor\ndescription: Audits.\nkind: worker\n---\n\nAUDIT\n",
+    )
+    .expect("write the project's definition");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let session = Task::new("").offering_every_tool_in_full();
+    let config = config_for("http://127.0.0.1:1");
+
+    let untrusted = resolved_under(
+        &workspace,
+        &home,
+        bravebot_core::trust::TrustStore::new(workspace.root()),
+    );
+    assert!(
+        bravebot_agent::turn::agent_details(&config, &workspace, &untrusted, &session, "auditor")
+            .is_none(),
+        "an untrusted directory's definition has details"
+    );
+
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let vouched = resolved_under(&workspace, &home, trust);
+    assert!(
+        bravebot_agent::turn::agent_details(&config, &workspace, &vouched, &session, "auditor")
+            .is_some(),
+        "the control, a vouched directory's definition, has no details"
+    );
+}

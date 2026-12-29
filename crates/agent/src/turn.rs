@@ -39,6 +39,7 @@ mod cutting;
 mod delegate_end;
 mod delegate_goal;
 mod delegate_validation;
+mod details;
 mod hooked;
 mod prompts;
 mod result;
@@ -47,6 +48,7 @@ mod sentences;
 mod setup;
 mod task;
 
+pub use details::agent_details;
 pub use hooked::Hooked;
 pub(crate) use hooked::trouble_sentences;
 use hooked::{

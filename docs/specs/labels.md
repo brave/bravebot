@@ -125,6 +125,7 @@ guards:
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
       - crates/session/src/audit.rs: 2
       - crates/agent/src/turn.rs: 20
+      - crates/agent/src/turn/details.rs: 2
       - crates/agent/src/workspace.rs: 51
       - crates/core/src/board.rs: 8
       - crates/tui/src/app/tests/board.rs: 1

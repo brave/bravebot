@@ -1,0 +1,127 @@
+//! `/agent <name> details`: what each run of a definition is offered and where it writes
+//! (ADDRESS-15).
+//!
+//! Read-only. Nothing starts, no request is sent and no checkout is made, so the line is answered
+//! here and never becomes a turn (ADDRESS-6, ADDRESS-8).
+
+use bravebot_agent::Workspace;
+use bravebot_agent::turn::{Task, agent_details};
+use bravebot_config::Config;
+use bravebot_core::delegate::{Definitions, Details, Why, WritesTo};
+use bravebot_i18n::t;
+
+use super::Action;
+use super::turns::{with_session_advisor, with_session_image_model};
+use crate::state::Session;
+
+/// The definition a `/agent` argument asks the details of: `<name> details`, and nothing else.
+pub(super) fn details_request(argument: &str) -> Option<&str> {
+    let (name, rest) = argument.split_once(char::is_whitespace)?;
+    (rest.trim() == "details" && !name.is_empty()).then_some(name)
+}
+
+/// Say what `name` is offered under each run, as notes. `None` where `argument` is not a details
+/// request, so the caller treats the line as any other `/agent` line.
+pub(super) fn show(
+    session: &mut Session,
+    config: &Config,
+    workspace: &Workspace,
+    definitions: &Definitions,
+    argument: &str,
+) -> Option<Action> {
+    let name = details_request(argument)?;
+    let task = with_session_image_model(
+        with_session_advisor(Task::new(""), session).with_mcp(session.servers.session.clone()),
+        session,
+    );
+    match agent_details(config, workspace, definitions, &task, name) {
+        Some(details) => {
+            for line in lines_of(&details) {
+                session.note(line);
+            }
+        }
+        None if definitions
+            .get(name)
+            .is_some_and(bravebot_core::delegate::Definition::startable_by_person) =>
+        {
+            session.note(t!(agent_details_unavailable, name = name));
+        }
+        None => session.note(t!(
+            agent_no_such_definition,
+            name = name,
+            names = definitions.names_for_a_person().join(", ")
+        )),
+    }
+    Some(Action::Redraw)
+}
+
+fn lines_of(details: &Details) -> Vec<String> {
+    let mut lines = vec![t!(
+        agent_details_heading,
+        name = details.name.as_str(),
+        kind = details.kind.to_string(),
+        origin = details.origin.as_str()
+    )];
+    lines.push(t!(
+        agent_details_direct,
+        tools = tools_of(&details.direct.tools)
+    ));
+    lines.push(writes_of(true, details.direct.writes, false));
+    match &details.delegated {
+        Some(delegated) => {
+            lines.push(t!(
+                agent_details_delegated,
+                tools = tools_of(&delegated.tools)
+            ));
+            lines.push(writes_of(false, delegated.writes, delegated.write_limited));
+        }
+        None => lines.push(t!(agent_details_no_delegated_run).to_string()),
+    }
+    for difference in &details.differences {
+        lines.push(match difference.direct_only {
+            true => t!(
+                agent_details_difference_direct,
+                tool = difference.tool.as_str(),
+                why = why_of(difference.why.as_ref())
+            ),
+            false => t!(
+                agent_details_difference_delegated,
+                tool = difference.tool.as_str()
+            ),
+        });
+    }
+    lines
+}
+
+fn tools_of(tools: &[String]) -> String {
+    match tools.is_empty() {
+        true => t!(agent_details_no_tools).to_string(),
+        false => tools.join(", "),
+    }
+}
+
+fn writes_of(direct: bool, writes: WritesTo, limited: bool) -> String {
+    match (direct, writes) {
+        (_, WritesTo::Nowhere) => t!(agent_details_writes_nowhere).to_string(),
+        (true, _) | (false, WritesTo::WorkingDirectory) => match limited {
+            true => t!(agent_details_writes_working_directory_limited).to_string(),
+            false => t!(agent_details_writes_working_directory).to_string(),
+        },
+        (false, WritesTo::OwnCheckout) => match limited {
+            true => t!(agent_details_writes_own_checkout_limited).to_string(),
+            false => t!(agent_details_writes_own_checkout).to_string(),
+        },
+    }
+}
+
+fn why_of(why: Option<&Why>) -> String {
+    match why {
+        Some(Why::SessionOnly) => t!(agent_details_why_session_only).to_string(),
+        Some(Why::CapabilityNotHeld(capability)) => t!(
+            agent_details_why_capability,
+            capability = capability.to_string()
+        ),
+        Some(Why::BeyondItsKind) => t!(agent_details_why_beyond_its_kind).to_string(),
+        Some(Why::NotOfferedToADelegate) | None => t!(agent_details_why_other).to_string(),
+    }
+}

@@ -946,6 +946,181 @@ impl Definition {
             .map(String::as_str)
             .collect()
     }
+
+    /// The tools of `offered` that a run holding `held` keeps when this definition names its
+    /// tools: the ones whose gating capability is held, that the definition wrote (all of them
+    /// where it wrote none), and `spawn_agent` only where `may_delegate`.
+    ///
+    /// The one place this filter is written. [`crate::policy::Policy::address`] applies it to a
+    /// turn a person addressed, and the preview of a definition's tools reads it too, so what the
+    /// preview says is what the run keeps.
+    pub fn kept_of(
+        &self,
+        held: &CapabilitySet,
+        offered: &[&str],
+        may_delegate: bool,
+    ) -> Vec<String> {
+        offered
+            .iter()
+            .filter(|tool| {
+                gating_capability(tool).is_none_or(|needs| held.contains(&needs))
+                    && self
+                        .tools
+                        .as_deref()
+                        .is_none_or(|named| named.iter().any(|written| written == *tool))
+                    && (may_delegate || **tool != "spawn_agent")
+            })
+            .map(|tool| (*tool).to_string())
+            .collect()
+    }
+}
+
+/// Where a run under a definition writes (ADDRESS-15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WritesTo {
+    /// It holds no capability to write.
+    Nowhere,
+    /// The person's working directory.
+    WorkingDirectory,
+    /// A checkout of its own, which only a delegate is given.
+    OwnCheckout,
+}
+
+/// What one of the two runs of a definition is offered, and where it writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunPreview {
+    /// The tool names the run is offered, in the order of the list the run is given.
+    pub tools: Vec<String>,
+    pub writes: WritesTo,
+    /// Whether the run may write only the files its definition's `writes:` lines cover.
+    pub write_limited: bool,
+}
+
+/// Why a tool is offered to one run of a definition and not to the other (ADDRESS-15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// The tool acts on the person's session, so no delegate is given it ([`NEVER_DELEGATED`]).
+    SessionOnly,
+    /// The delegate's capabilities do not reach the tool.
+    CapabilityNotHeld(Capability),
+    /// The definition's `tools:` line names the tool, and a delegate of its kind does not get it.
+    BeyondItsKind,
+    /// Some other rule of the delegate's tool list leaves it out.
+    NotOfferedToADelegate,
+}
+
+/// A tool one run is offered and the other is not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Difference {
+    pub tool: String,
+    /// Whether the person's direct run is offered it, which the delegated run is not. A tool only
+    /// the delegated run is offered has no reason and is `false`.
+    pub direct_only: bool,
+    pub why: Option<Why>,
+}
+
+/// What `/agent <name> details` says: the two runs of one definition side by side (ADDRESS-15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Details {
+    pub name: String,
+    pub kind: Kind,
+    pub origin: String,
+    pub direct: RunPreview,
+    /// `None` where the definition is for a person alone, so a planner cannot start it.
+    pub delegated: Option<RunPreview>,
+    pub differences: Vec<Difference>,
+}
+
+impl Definitions {
+    /// What a definition's direct and delegated runs are offered, under the session `held`.
+    ///
+    /// The two name lists are the lists the runs themselves are given, computed by the caller from
+    /// the same functions a run uses, so this holds no copy of what a run is offered. What it adds
+    /// is the reason for each difference, read from [`NEVER_DELEGATED`], the definition's own
+    /// [`Definition::capabilities`], [`Definition::held_out_of`] and
+    /// [`Definition::tools_beyond_its_kind`], and where each run writes.
+    ///
+    /// Reads names and sets only. It starts nothing, contacts nothing and grants nothing
+    /// (ADDRESS-6, ADDRESS-15). `None` where no definition a person may address goes by `name`.
+    pub fn details(
+        &self,
+        name: &str,
+        session_held: &CapabilitySet,
+        direct_tools: Vec<String>,
+        delegated_tools: Option<Vec<String>>,
+    ) -> Option<Details> {
+        let definition = self
+            .get(name)
+            .filter(|definition| definition.startable_by_person())?;
+        let held = definition.held_out_of(session_held);
+        let writes_of = |capabilities: &CapabilitySet, own_checkout: bool| match (
+            capabilities.contains(&Capability::FileWrite),
+            own_checkout,
+        ) {
+            (false, _) => WritesTo::Nowhere,
+            (true, true) => WritesTo::OwnCheckout,
+            (true, false) => WritesTo::WorkingDirectory,
+        };
+        let direct = RunPreview {
+            tools: direct_tools,
+            // The person's own turn takes no checkout and no `writes:` limit (ADDRESS-8).
+            writes: writes_of(&held, false),
+            write_limited: false,
+        };
+        let delegated = delegated_tools.map(|tools| RunPreview {
+            tools,
+            writes: writes_of(&held, definition.asks_for_checkout()),
+            write_limited: !definition.write_limits().is_empty(),
+        });
+        let beyond = definition.tools_beyond_its_kind();
+        let delegate_holds = definition.capabilities();
+        let reason = |tool: &str| {
+            if NEVER_DELEGATED.contains(&tool) {
+                Why::SessionOnly
+            } else if let Some(needs) =
+                gating_capability(tool).filter(|needs| !delegate_holds.contains(needs))
+            {
+                Why::CapabilityNotHeld(needs)
+            } else if beyond.contains(&tool) {
+                Why::BeyondItsKind
+            } else {
+                Why::NotOfferedToADelegate
+            }
+        };
+        let mut differences = Vec::new();
+        if let Some(delegated) = &delegated {
+            for tool in direct
+                .tools
+                .iter()
+                .filter(|tool| !delegated.tools.contains(tool))
+            {
+                differences.push(Difference {
+                    tool: tool.clone(),
+                    direct_only: true,
+                    why: Some(reason(tool)),
+                });
+            }
+            for tool in delegated
+                .tools
+                .iter()
+                .filter(|tool| !direct.tools.contains(tool))
+            {
+                differences.push(Difference {
+                    tool: tool.clone(),
+                    direct_only: false,
+                    why: None,
+                });
+            }
+        }
+        Some(Details {
+            name: definition.name().to_string(),
+            kind: definition.kind(),
+            origin: definition.origin().to_string(),
+            direct,
+            delegated,
+            differences,
+        })
+    }
 }
 
 /// What [`Definitions::insert`] did with a definition.

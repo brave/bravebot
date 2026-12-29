@@ -749,6 +749,32 @@ uses meet as the kind does.
 `verified-by: bravebot_ui_bridge::addressing::the_at_list_leaves_out_a_definition_kept_for_a_planner`
 `verified-by: bravebot_cli::running::a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_person_may_use`
 
+<a id="ADDRESS-15"></a>
+### ADDRESS-15: `/agent <name> details` shows what each run of a definition is offered, and starts nothing
+
+`/agent <name> details` answers in the transcript with the definition's name, kind and origin, then
+the tools a turn the person addresses to it is offered and the tools a delegate a planner starts
+under its name is offered, side by side. For each tool present in one list and absent from the other
+it says why, and for each run it says where the run would write: nowhere, the working directory, or
+a checkout of its own where the definition asks for one. A definition no planner may start
+([ADDRESS-14](#ADDRESS-14)) shows the direct run only and says so.
+
+Both lists come from the functions a turn builds its own list with, run under the session's own
+restrictions, so the preview and a run cannot disagree. The line is read-only: no turn is sent, no
+tool or server is reached, no checkout is made and nothing is granted. It is not a dispatch, so
+[ADDRESS-6](#ADDRESS-6) and [ADDRESS-8](#ADDRESS-8) are unchanged, and a later `/agent <name> <task>`
+resolves the definition again. A name outside the set this session resolved, which includes every
+definition in a directory nobody vouched for, matches nothing and says so as an address does
+([ADDRESS-5](#ADDRESS-5)), so such a directory contributes no names.
+
+`verified-by: bravebot_agent::turn::agent_details::the_preview_lists_what_a_real_addressed_run_and_a_real_delegate_were_offered`
+`verified-by: bravebot_agent::turn::agent_details::a_worker_naming_ask_user_with_a_checkout_is_asked_about_only_when_addressed`
+`verified-by: bravebot_agent::turn::agent_details::an_untrusted_agents_directory_contributes_no_names_to_the_preview`
+`verified-by: bravebot_tui::app::tests::details_line::only_a_name_followed_by_the_word_details_is_a_request`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_is_answered_in_the_transcript_and_starts_no_turn`
+`verified-by: bravebot_tui::app::tests::details_line::details_of_a_name_that_matches_nothing_say_so_and_list_the_names`
+`verified-by: bravebot_tui::app::tests::details_line::a_line_that_is_not_a_details_request_falls_through_to_the_address`
+
 ## Known costs
 
 - **The name is typed in full, every time.** No completion and no history of names, so a person
