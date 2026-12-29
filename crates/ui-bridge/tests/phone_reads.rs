@@ -519,6 +519,7 @@ fn every_row_the_bridge_writes_reads_on_the_phone() {
 /// and finished, though its event carries the delegate an editor is sent (ACP-23). Rejects: either
 /// arm of the view keeping the `delegate` key in the row.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_delegates_call_reads_on_the_phone_as_the_view_writes_it() {
     use bravebot_agent::report::{CallId, Delegation, Reporter};
     use bravebot_core::delegate::{DelegateId, Kind};
