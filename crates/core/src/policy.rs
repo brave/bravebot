@@ -4421,7 +4421,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     }
 
     /// Hold what the planner's answer to this delegate's question held, once the delegate has been
-    /// given its words (DELEGATE-71). The answer carries the planner's context label, so a planner
+    /// given its words (DELEGATE-72). The answer carries the planner's context label, so a planner
     /// holding private content hands the delegate words it then holds as private too.
     pub fn heard_from_the_planner(&mut self, answer: Label) {
         self.hold(

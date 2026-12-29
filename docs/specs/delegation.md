@@ -1326,7 +1326,7 @@ no tool list and not the parent's system message, and its own prefix is the same
 its definition ([DELEGATE-66](#DELEGATE-66)).
 
 A delegate whose definition's `tools:` line names `need_input` is the other exception. Its tool
-list is the parent's with `need_input` appended ([DELEGATE-71](#DELEGATE-71)), so its prefix matches
+list is the parent's with `need_input` appended ([DELEGATE-72](#DELEGATE-72)), so its prefix matches
 the parent's only up to the end of the parent's tools: the cache cost is that the system message and
 messages after the tool list are not shared with the parent or with delegates of other
 definitions. A delegate of a definition that does not name it is sent the parent's list unchanged.
@@ -4030,7 +4030,7 @@ the delegate's words.
 
 - **A delegate's task is a guess about what it will need.** A delegate whose definition names
   `need_input` can put the planner one question and be continued with the answer
-  ([DELEGATE-71](#DELEGATE-71)). Every other delegate cannot come back for more and cannot ask, so
+  ([DELEGATE-72](#DELEGATE-72)). Every other delegate cannot come back for more and cannot ask, so
   a task missing a detail is a delegate that reports having been unable to finish, and the round
   it spent is spent. A wider channel back to the planner is a conversation, and a conversation is
   the context this exists to avoid, which is why a delegate asks one question at a time and at

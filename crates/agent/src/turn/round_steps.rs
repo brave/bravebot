@@ -892,7 +892,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
                 state.answering(&completion.calls),
             )?;
             // A question the planner was shown and left unanswered is declined, so its delegate
-            // goes on rather than waiting on a wake that cannot come (DELEGATE-71).
+            // goes on rather than waiting on a wake that cannot come (DELEGATE-72).
             super::decline_seen_questions(delegates);
             // Asked again when the first delegate ends or a line is typed, while the others
             // keep working (DELEGATE-17). A stop falls back to joining every delegate, so the

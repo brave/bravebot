@@ -2080,7 +2080,7 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     false
 }
 
-/// Whether a running delegate has put the planner a question it has not been shown (DELEGATE-71).
+/// Whether a running delegate has put the planner a question it has not been shown (DELEGATE-72).
 /// A flag the driver holds, set by the delegate's `need_input` call; no text is read.
 fn a_delegate_is_asking(delegates: &[Working<'_>]) -> bool {
     delegates
@@ -2089,7 +2089,7 @@ fn a_delegate_is_asking(delegates: &[Working<'_>]) -> bool {
 }
 
 /// Decline each question the planner was shown and has not answered, so its delegate goes on
-/// rather than waiting on a wake that cannot come (DELEGATE-71). A planner reply that makes no call
+/// rather than waiting on a wake that cannot come (DELEGATE-72). A planner reply that makes no call
 /// calls this, and a run that takes no planner reply calls [`settle_questions_without_a_reply`].
 fn decline_seen_questions(delegates: &[Working<'_>]) {
     for working in delegates {
@@ -2099,7 +2099,7 @@ fn decline_seen_questions(delegates: &[Working<'_>]) {
 
 /// In a run that takes no planner reply, such as a board retry or release, a question is told and
 /// then declined at once, so the delegate goes on after the wake its question caused. Declining
-/// first would leave the question unseen and declined by nothing (DELEGATE-71).
+/// first would leave the question unseen and declined by nothing (DELEGATE-72).
 fn settle_questions_without_a_reply<R: Reporter>(
     delegates: &[Working<'_>],
     conversation: &mut Conversation,
@@ -2110,7 +2110,7 @@ fn settle_questions_without_a_reply<R: Reporter>(
 }
 
 /// Tell the planner, in the driver's own words, of each delegate that stopped to ask it a question,
-/// and say so to the person. A question is told once, and it ends no delegate (DELEGATE-71).
+/// and say so to the person. A question is told once, and it ends no delegate (DELEGATE-72).
 fn tell_of_questions<R: Reporter>(
     delegates: &[Working<'_>],
     conversation: &mut Conversation,
@@ -2215,7 +2215,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
 ) -> Result<usize, TurnError> {
     tell_of_questions(delegates, conversation, reporter);
     // Joining every delegate means the turn answers no more, so a delegate parked on a question
-    // is released rather than waited for (DELEGATE-71).
+    // is released rather than waited for (DELEGATE-72).
     if wait {
         for working in delegates.iter() {
             working.stop.close_questions();
@@ -5263,7 +5263,7 @@ where
                     &|| state.team_pools.granted_since_start_pass(),
                 );
                 // No planner reply comes in this run, so a question a delegate put is told and
-                // declined, and the delegate goes on (DELEGATE-71).
+                // declined, and the delegate goes on (DELEGATE-72).
                 settle_questions_without_a_reply(delegates, conversation, reporter);
                 continue;
             }
@@ -7131,7 +7131,7 @@ mod tests {
         (working, go_tx, parked_rx)
     }
 
-    /// DELEGATE-71: a delegate parked in `need_input` is told to the planner once, in the driver's
+    /// DELEGATE-72: a delegate parked in `need_input` is told to the planner once, in the driver's
     /// own sentence built from the kind, the number and the question count, and it is not one of
     /// the delegates that have ended.
     ///
@@ -7185,7 +7185,7 @@ mod tests {
         });
     }
 
-    /// DELEGATE-71: in a run that takes no planner reply (a board retry or release), the wake a
+    /// DELEGATE-72: in a run that takes no planner reply (a board retry or release), the wake a
     /// question causes is followed by the board branch's own step, which tells the question and
     /// declines it, so the delegate goes on. The test follows the branch's order: the wake, then
     /// that step, with nothing told before it.
@@ -7233,7 +7233,7 @@ mod tests {
         });
     }
 
-    /// DELEGATE-71: the turn's wait for a wake returns when a delegate puts a question, though no
+    /// DELEGATE-72: the turn's wait for a wake returns when a delegate puts a question, though no
     /// delegate has ended and nothing was typed.
     ///
     /// Rejects: a wait that leaves out `a_delegate_is_asking`, which would hold the turn until the
@@ -7270,7 +7270,7 @@ mod tests {
         });
     }
 
-    /// DELEGATE-71: joining every delegate (`wait` set) releases one parked on a question, so the
+    /// DELEGATE-72: joining every delegate (`wait` set) releases one parked on a question, so the
     /// join ends and the delegate is collected; the planner is told the question first.
     ///
     /// Rejects: a join that leaves out `close_questions`, which would wait on the asker until its
@@ -7330,7 +7330,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-71: each delegate's own stop holds its own question, and a list of `Working` reads
+    /// DELEGATE-72: each delegate's own stop holds its own question, and a list of `Working` reads
     /// only the stops of the delegates in it. A grandchild's question is on the grandchild's stop,
     /// seen by the list that holds the grandchild and not by a list that holds only the child.
     /// This builds its own stops, so it does not show how the driver wires a tree of delegates.
@@ -17505,7 +17505,7 @@ mod tests {
 
     /// A delegate started with its parent's inherited list is offered `need_input` only when its
     /// definition names it and its parent was offered `job_output`. A parent's own `need_input`
-    /// on the inherited list is taken out for a definition that does not name it (DELEGATE-71).
+    /// on the inherited list is taken out for a definition that does not name it (DELEGATE-72).
     ///
     /// Rejects: an offer that ignores the parent's list (a reader parent cannot answer), and one
     /// that keeps a `need_input` the parent was offered for a child not named for it.

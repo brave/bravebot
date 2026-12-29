@@ -199,7 +199,7 @@ pub struct Inherited {
     pub system: crate::request_view::Prompt,
     /// Whether the turn that started the delegate was offered `job_output`, the one tool that
     /// answers a delegate's question. Read from that turn's own list, so a delegate of a reader or
-    /// of a `--no-shell` planner is not offered `need_input` (DELEGATE-71).
+    /// of a `--no-shell` planner is not offered `need_input` (DELEGATE-72).
     pub parent_may_answer: bool,
 }
 

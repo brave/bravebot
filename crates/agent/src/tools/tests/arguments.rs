@@ -4845,7 +4845,7 @@ fn a_job_name_is_read_from_a_trusted_context() {
     );
 }
 
-/// DELEGATE-71: the planner's answer reaches the one delegate that is parked, as the result of its
+/// DELEGATE-72: the planner's answer reaches the one delegate that is parked, as the result of its
 /// own `need_input` call, and starts nothing. The planner is told the driver's fixed sentence, the
 /// delegate's own handle is the one that was answered, and the answer's text is in no trail event.
 ///
@@ -4911,7 +4911,7 @@ fn a_planner_answer_continues_the_same_delegate_and_widens_nothing() {
     );
 }
 
-/// DELEGATE-71: an answer and a kill given together are refused whole: the delegate is neither
+/// DELEGATE-72: an answer and a kill given together are refused whole: the delegate is neither
 /// answered nor stopped, and its question stays open for a later call.
 ///
 /// Rejects: dropping the `kill` check, so the answer is delivered and the kill silently ignored (or
@@ -4970,7 +4970,7 @@ fn an_answer_given_together_with_kill_is_refused_and_does_neither() {
     );
 }
 
-/// DELEGATE-71: an answer that cannot be delivered is refused in the driver's words and nothing is
+/// DELEGATE-72: an answer that cannot be delivered is refused in the driver's words and nothing is
 /// sent: none open, empty, past the limit, or addressed to a name that is not a running delegate.
 ///
 /// Rejects: a stray answer stored for a question asked later, an empty answer accepted, an

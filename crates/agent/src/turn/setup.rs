@@ -189,7 +189,7 @@ pub(super) fn offered_tools<S: Sink>(
         let mut offered = inherited.tools.clone();
         // The inherited list is the parent's own, so it may hold `need_input` where the parent was
         // offered it. It is taken out, and given back only to a definition that names it and whose
-        // parent can answer with `job_output` (DELEGATE-71).
+        // parent can answer with `job_output` (DELEGATE-72).
         let names_need_input = spec
             .tools()
             .is_some_and(|named| named.iter().any(|tool| tool == "need_input"));

@@ -183,7 +183,7 @@ fn take_the_question(stop: &DelegateStop) -> (usize, String) {
     panic!("the delegate never put its question");
 }
 
-/// DELEGATE-71: a blank question, an over-long one, and one from a delegate already asked to stop
+/// DELEGATE-72: a blank question, an over-long one, and one from a delegate already asked to stop
 /// are each refused in the driver's words and open nothing; a fourth question is refused as past
 /// the limit.
 ///

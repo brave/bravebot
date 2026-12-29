@@ -1199,7 +1199,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-71. A turn that is cancelled releases a parked question too.
+    /// DELEGATE-72. A turn that is cancelled releases a parked question too.
     #[test]
     fn an_unanswered_question_is_released_by_a_cancel() {
         let stop = DelegateStop::new();
@@ -1226,7 +1226,7 @@ mod tests {
         assert_eq!(asking.join().unwrap(), Asked::Released);
     }
 
-    /// DELEGATE-71. A delegate that has already been asked to stop, or whose turn is already
+    /// DELEGATE-72. A delegate that has already been asked to stop, or whose turn is already
     /// cancelled, opens no question: the planner is never woken for one that is released at once.
     ///
     /// Rejects a slot opened and `parked` called before the stop or cancel is looked at.
@@ -1252,7 +1252,7 @@ mod tests {
         assert_eq!(stop.open_question(), None);
     }
 
-    /// DELEGATE-71. A fourth question is refused and puts nothing to the planner.
+    /// DELEGATE-72. A fourth question is refused and puts nothing to the planner.
     ///
     /// Rejects a bound that counts answered questions only, and one that opens the slot anyway.
     #[test]
@@ -1281,7 +1281,7 @@ mod tests {
         assert_eq!(planner.open_question(), None);
     }
 
-    /// DELEGATE-71. An answer where no question is open is refused, as are an empty one and one past
+    /// DELEGATE-72. An answer where no question is open is refused, as are an empty one and one past
     /// the bound.
     ///
     /// Rejects an answer stored for a question not yet asked, which a later question would read.

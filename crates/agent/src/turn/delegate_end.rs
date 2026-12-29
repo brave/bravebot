@@ -157,7 +157,7 @@ pub(super) fn answered_sentences(
     (note, stopped, bound_text)
 }
 
-/// What the planner is told when a running delegate has stopped to put it a question (DELEGATE-71).
+/// What the planner is told when a running delegate has stopped to put it a question (DELEGATE-72).
 ///
 /// The sentences are the driver's own and stay in the source. `question` is the delegate's text and
 /// is quoted verbatim as the delegate's words; a delegate holding private or untrusted content may

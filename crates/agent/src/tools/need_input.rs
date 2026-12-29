@@ -68,7 +68,7 @@ pub(super) fn need_input<S: Sink>(
     match asked {
         Asked::Answered(text, label) => {
             policy.record_delegate_answer(id, asked_number.get(), true);
-            // The words reach this context, so it holds what they held (DELEGATE-71).
+            // The words reach this context, so it holds what they held (DELEGATE-72).
             policy.heard_from_the_planner(label);
             Produced::new(
                 bravebot_core::value::Labelled::new(text, label),
