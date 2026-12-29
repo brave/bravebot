@@ -10037,6 +10037,32 @@ fn under_bypass_on_macos_an_absent_persistence_or_credential_location_is_refused
     std::fs::remove_dir_all(home.parent().expect("a parent")).ok();
 }
 
+/// SANDBOX-28: a session started in a credential location has a row on it, and the refusal by
+/// path under bypass on macOS leaves that row standing. The regression it rejects: refusing every
+/// location, which withdraws the row of the directory the person started in.
+#[test]
+fn under_bypass_on_macos_a_location_a_write_row_names_is_not_refused_by_path() {
+    let (home, _beside) = unasked_places("named-location");
+    let root = home.join(".aws");
+    std::fs::create_dir_all(root.join(".git"))
+        .expect("a session directory in a credential location");
+    let confinement = bypass_confinement(Prelude::MacOs, &home, &root);
+    let policy = confinement.policy(&step("/bin/cat", &["f"]), &root, &[]);
+    assert!(
+        policy.writable.iter().any(|row| row.path == root),
+        "the session directory has no row: {:?}",
+        policy.writable
+    );
+    assert!(
+        !policy.unwritable.contains(&root),
+        "the row of the session directory is refused: {:?}",
+        policy.unwritable
+    );
+    // The control: a location no row names is still refused.
+    assert!(policy.unwritable.contains(&home.join(".zshenv")));
+    std::fs::remove_dir_all(home.parent().expect("a parent")).ok();
+}
+
 /// SANDBOX-15, SANDBOX-18: a toolchain cache that was moved aside and replaced by a link to
 /// the directory holding the person's keys, or the file that starts their shell, is given no
 /// row, and no row of the stage leads to either. The stage still starts. The same home with

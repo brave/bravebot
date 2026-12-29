@@ -8787,7 +8787,7 @@ a row of its own, listed or named by the caller, when a row the caller named is 
 is a path that does not exist yet beside it, or when a refusal of a write is at or above it. Writing, deleting and renaming within the entries is the
 same as with one row for each entry. A name the directory held when the profile was written and a
 stage removed cannot be made again, and a file cannot be renamed over a direct entry of the
-directory, since both make a name in it. A name another process makes in a merged directory after the profile was written has no row and no refusal, so a stage can write it for as long as the stage runs, except a credential or persistence location of SANDBOX-28, which is refused by path whether or not it exists. Only
+directory, since both make a name in it. A name another process makes in a merged directory after the profile was written has no row and no refusal, so a stage can write it for as long as the stage runs, except a credential or persistence location of SANDBOX-28, which is refused by path whether or not it exists, unless a row of the policy names it exactly, as the row of a session started in it does. Only
 the Seatbelt rendering changes: the policy, the rows
 Linux and Windows are given and `SandboxPolicy::is_meaningful` are the same.
 
@@ -8819,6 +8819,7 @@ budget on the length of the paths and the compile check is kept for what the bud
 `verified-by: bravebot_sandbox::macos::a_candidate_directory_that_cannot_be_listed_is_refused_beneath_the_grant_of_its_parent`
 `verified-by: bravebot_sandbox::macos::a_candidate_directory_that_lists_is_granted_and_not_refused_beneath_its_parent`
 `verified-by: bravebot_agent::confine::tests::under_bypass_on_macos_an_absent_persistence_or_credential_location_is_refused_by_path`
+`verified-by: bravebot_agent::confine::tests::under_bypass_on_macos_a_location_a_write_row_names_is_not_refused_by_path`
 `verified-by: bravebot_sandbox::macos::a_listing_with_a_name_that_is_not_text_is_not_used_and_its_lossy_lookalike_is_text`
 `verified-by: bravebot_sandbox::macos::a_directory_holding_a_name_that_is_not_text_beside_its_lookalike_is_left_as_rows`
 `verified-by: bravebot_sandbox::macos::a_directory_with_too_few_listed_rows_stays_as_rows`
