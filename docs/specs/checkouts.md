@@ -1494,8 +1494,10 @@ Built.
   [TRUST-4](trust-map.md#TRUST-4)'s lookup for the other names of a file. A file reached through a
   link in the working directory is not carried at all, since the carry opens each name in the
   directory opened before it and refuses a link in its place or on the way to it
-  ([CHECKOUT-23](#CHECKOUT-23)), and a file with more than one hard link is not carried either, so
-  the lookup would only matter for a file with one link, whose other names are none. The carry
+  ([CHECKOUT-23](#CHECKOUT-23)), and on Unix a file with more than one hard link is not carried
+  either, so there the lookup would only matter for a file with one link, whose other names are
+  none. On Windows a file with more than one hard link is carried, as the cost above says, and its
+  other names are not looked up either. The carry
   therefore labels a file under its own name alone, and in the checkout it reads as the rules the
   map holds for that name say. The other names are not looked up there, as a rewind and a `/hunks`
   put back look them up for the file they write ([TRUST-4](trust-map.md#TRUST-4)).
