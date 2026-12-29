@@ -8,6 +8,7 @@ use bravebot_core::event::RecordingSink;
 use bravebot_core::label::Label;
 
 /// Writes `text` to `ref:1` as what a command printed, marked incomplete or not.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn printed(
     slots: &mut SlotStore,
     policy: &mut Policy<'_, RecordingSink>,
@@ -28,6 +29,7 @@ fn printed(
 }
 
 /// What `read_output` answers for `ref:1` holding `text`, and whether it failed.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn read_output_of(text: &str, incomplete: bool) -> (String, bool) {
     let scratch = Scratch::new("incomplete-read-output");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -49,6 +51,7 @@ fn read_output_of(text: &str, incomplete: bool) -> (String, bool) {
 
 /// What `vet_content` answers for `ref:1` holding `text`, bypassing permissions with no screening,
 /// so no check is made and the read is put to a confirmer that approves it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn vet_content_of(text: &str, incomplete: bool) -> String {
     let scratch = Scratch::new("incomplete-vet-content");
     let workspace = Workspace::new(&scratch.path).expect("workspace");

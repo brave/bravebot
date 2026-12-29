@@ -422,6 +422,7 @@ fn a_session_that_never_reported_releases_nothing() {
 /// Reporting is off the session's threads and a release on the way out is bounded, so a herdr
 /// that accepts and never answers holds up neither.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_herdr_that_never_answers_holds_up_neither_reports_nor_release() {
     let directory = tempfile::tempdir().unwrap();
     let socket = directory.path().join("herdr.sock");

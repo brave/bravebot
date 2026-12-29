@@ -26238,6 +26238,7 @@ five
     /// `promote_vetted`, the release `vet_content` reaches, refuses a slot the driver could only
     /// partly read, with a person's approval in hand, and hands out no bytes (OUTPUT-1, VET-2).
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn vetting_refuses_output_the_driver_could_only_partly_read() {
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink);
@@ -26262,6 +26263,7 @@ five
     /// The same release over a slot read to its end still promotes it, so the refusal above is the
     /// mark's.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn vetting_still_releases_output_read_to_its_end() {
         let mut sink = RecordingSink::new();
         let mut policy = open_policy(&mut sink);
