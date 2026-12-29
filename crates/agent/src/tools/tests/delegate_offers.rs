@@ -861,9 +861,9 @@ fn the_planner_is_offered_a_total_budget_for_a_call() {
     .parameters["properties"]["total_budget"]["description"]
         .to_string();
     assert!(
-        described.contains("Most tokens for the whole call")
-            && described.contains("divided equally among its delegates")
-            && described.contains("this only lowers it"),
+        described.contains("Most tokens for the call")
+            && described.contains("split equally among delegates")
+            && described.contains("own budget still applies"),
         "{described}"
     );
 }

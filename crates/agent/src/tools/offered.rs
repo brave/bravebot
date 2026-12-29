@@ -1943,9 +1943,9 @@ fn table(
                     },
                     "total_budget": {
                         "type": "string",
-                        "description": "Most tokens for the whole call, e.g. \"2m\", divided \
-                                        equally among its delegates. Each delegate's own budget \
-                                        still applies; this only lowers it."
+                        "description": "Most tokens for the call, e.g. 2m, split equally \
+                                        among delegates; each delegate's own budget still \
+                                        applies."
                     },
                     "model": {
                         "anyOf": [
