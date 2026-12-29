@@ -192,7 +192,11 @@ pub(super) fn offered_tools<S: Sink>(
         let names_need_input = spec
             .tools()
             .is_some_and(|named| named.iter().any(|tool| tool == "need_input"));
-        if names_need_input && !offered.iter().any(|tool| tool.function.name == "need_input") {
+        if names_need_input
+            && !offered
+                .iter()
+                .any(|tool| tool.function.name == "need_input")
+        {
             tools::offer_need_input(&mut offered);
         }
         return Ok((None, offered));

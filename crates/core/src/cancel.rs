@@ -178,8 +178,8 @@ pub const MOST_ANSWER_CHARACTERS: usize = 4_000;
 /// How a delegate's question ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asked {
-    /// The planner answered, with this text.
-    Answered(String),
+    /// The planner answered, with this text and the label of the planner's context.
+    Answered(String, crate::label::Label),
     /// The delegate was stopped or its turn was cancelled before an answer came, so the question
     /// is closed.
     Released,
@@ -204,7 +204,7 @@ struct QuestionSlot {
     asked: usize,
     /// The open question's text and whether the planner has been shown it.
     open: Option<(String, bool)>,
-    answer: Option<String>,
+    answer: Option<(String, crate::label::Label)>,
     /// Set where the planner declined the open question; the delegate's wait reads and clears it.
     released: bool,
     /// Set when the turn will not answer any more, so every question is closed at once.
@@ -512,9 +512,9 @@ impl DelegateStop {
         parked(number);
         let mut slot = self.question_slot();
         loop {
-            if let Some(answer) = slot.answer.take() {
+            if let Some((answer, label)) = slot.answer.take() {
                 slot.open = None;
-                return Asked::Answered(answer);
+                return Asked::Answered(answer, label);
             }
             if cancelled() || self.is_requested() || slot.closed || slot.released {
                 slot.open = None;
@@ -574,8 +574,9 @@ impl DelegateStop {
     }
 
     /// Planner side: answer the open question. Refused when the text is empty or past
-    /// [`MOST_ANSWER_CHARACTERS`], and when no question is open.
-    pub fn answer(&self, text: &str) -> Result<(), AnswerRefused> {
+    /// [`MOST_ANSWER_CHARACTERS`], and when no question is open. `label` is the planner's context
+    /// label, which the answer carries to the delegate.
+    pub fn answer(&self, text: &str, label: crate::label::Label) -> Result<(), AnswerRefused> {
         if text.trim().is_empty() {
             return Err(AnswerRefused::Empty);
         }
@@ -586,7 +587,7 @@ impl DelegateStop {
         if slot.open.is_none() || slot.answer.is_some() {
             return Err(AnswerRefused::NoOpenQuestion);
         }
-        slot.answer = Some(text.to_string());
+        slot.answer = Some((text.to_string(), label));
         self.questions.changed.notify_all();
         Ok(())
     }
@@ -687,6 +688,7 @@ impl Eq for DelegateStop {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::label::Label;
     use std::thread;
 
     #[test]
@@ -1172,7 +1174,10 @@ mod tests {
         assert_eq!(planner.open_question(), None, "a question was shown twice");
         planner.request_by_planner();
         assert_eq!(asking.join().unwrap(), Asked::Released);
-        assert_eq!(planner.answer("late"), Err(AnswerRefused::NoOpenQuestion));
+        assert_eq!(
+            planner.answer("late", Label::trusted_public()),
+            Err(AnswerRefused::NoOpenQuestion)
+        );
     }
 
     /// DELEGATE-70. A turn that is cancelled releases a parked question too.
@@ -1234,8 +1239,11 @@ mod tests {
                 std::thread::yield_now();
             };
             assert_eq!(seen.0, turn);
-            assert_eq!(planner.answer("a"), Ok(()));
-            assert_eq!(asking.join().unwrap(), Asked::Answered("a".to_string()));
+            assert_eq!(planner.answer("a", Label::trusted_public()), Ok(()));
+            assert_eq!(
+                asking.join().unwrap(),
+                Asked::Answered("a".to_string(), Label::trusted_public())
+            );
         }
         assert_eq!(
             stop.ask("one more".to_string(), || false, |_| ()),
@@ -1251,10 +1259,19 @@ mod tests {
     #[test]
     fn an_answer_with_no_open_question_is_refused() {
         let stop = DelegateStop::new();
-        assert_eq!(stop.answer("hello"), Err(AnswerRefused::NoOpenQuestion));
-        assert_eq!(stop.answer("  "), Err(AnswerRefused::Empty));
+        assert_eq!(
+            stop.answer("hello", Label::trusted_public()),
+            Err(AnswerRefused::NoOpenQuestion)
+        );
+        assert_eq!(
+            stop.answer("  ", Label::trusted_public()),
+            Err(AnswerRefused::Empty)
+        );
         let long = "x".repeat(MOST_ANSWER_CHARACTERS + 1);
-        assert_eq!(stop.answer(&long), Err(AnswerRefused::TooLong));
+        assert_eq!(
+            stop.answer(&long, Label::trusted_public()),
+            Err(AnswerRefused::TooLong)
+        );
         let asking = {
             let stop = stop.clone();
             std::thread::spawn(move || stop.ask("q".to_string(), || false, |_| ()))
@@ -1262,7 +1279,10 @@ mod tests {
         while stop.open_question().is_none() {
             std::thread::yield_now();
         }
-        assert_eq!(stop.answer("yes"), Ok(()));
-        assert_eq!(asking.join().unwrap(), Asked::Answered("yes".to_string()));
+        assert_eq!(stop.answer("yes", Label::trusted_private()), Ok(()));
+        assert_eq!(
+            asking.join().unwrap(),
+            Asked::Answered("yes".to_string(), Label::trusted_private())
+        );
     }
 }

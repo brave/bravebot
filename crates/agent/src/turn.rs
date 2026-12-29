@@ -7165,7 +7165,11 @@ mod tests {
                 !a_call_has_enough_ended(&delegates),
                 "a delegate parked on a question has not ended"
             );
-            stop.answer("the first one").unwrap();
+            stop.answer(
+                "the first one",
+                bravebot_core::label::Label::trusted_public(),
+            )
+            .unwrap();
         });
     }
 
@@ -7245,8 +7249,12 @@ mod tests {
                 grandchild_stop.open_question(),
                 Some((1, "grandchild question".to_string()))
             );
-            child_stop.answer("ok").unwrap();
-            grandchild_stop.answer("ok").unwrap();
+            child_stop
+                .answer("ok", bravebot_core::label::Label::trusted_public())
+                .unwrap();
+            grandchild_stop
+                .answer("ok", bravebot_core::label::Label::trusted_public())
+                .unwrap();
         });
     }
 

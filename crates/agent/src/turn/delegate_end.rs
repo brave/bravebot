@@ -159,8 +159,9 @@ pub(super) fn answered_sentences(
 
 /// What the planner is told when a running delegate has stopped to put it a question (DELEGATE-70).
 ///
-/// The sentences are the driver's own and stay in the source. `question` is the delegate's text,
-/// already presented under the label its context earned (DELEGATE-8), and `n` is the number of the
+/// The sentences are the driver's own and stay in the source. `question` is the delegate's text;
+/// a delegate holding private or untrusted content may not ask, so it is public, and the sentence
+/// quotes it as the delegate's words (DELEGATE-70). `n` is the number of the
 /// question the driver counted. Nothing here reads the question, and the sentence is built from
 /// the kind the delegate was started as, its number and that count alone.
 pub(super) fn asked_account(kind: &str, id: DelegateId, n: usize, question: &str) -> String {

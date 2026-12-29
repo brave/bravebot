@@ -3858,19 +3858,22 @@ exist. Calling it parks that delegate inside the call with its conversation inta
 records that the delegate is waiting from the call itself, and no word of a report is read for it.
 
 The planner is woken and told, in the driver's own fixed words, that delegate N stopped to ask it
-one question and what the question was. The question is shown under the label of the context that
-produced it ([DELEGATE-8](#DELEGATE-8)). The planner may first put the question to the person with
+one question and what the question was. A delegate whose context holds anything private or untrusted
+is refused (below), so the question is public, and the sentence quotes it as the delegate's words
+("It asked:"). The planner may first put the question to the person with
 `ask_user`, since only the parent may ask a person. It answers with `job_output` naming the
 delegate and an `answer`, which is not empty and is at most 4,000 characters. An answer is refused
 when that delegate has no open question and when it has ended.
 
-The answer is the result of the delegate's call, labelled as the planner's context, so the delegate
-carries on with the same conversation. It changes none of the delegate's kind, tools, servers,
+The answer is the result of the delegate's call, carrying the confidentiality of the planner's
+context at the moment it answers (its own words, so trusted), so a planner holding private content
+does not hand it to the delegate as public. The delegate carries on with the same conversation. It changes none of the delegate's kind, tools, servers,
 budget or checkout: delegation creates no authority ([DELEGATE-2](#DELEGATE-2)). Rounds and tokens
 keep counting through the wait and after it, against the bounds the delegate began with.
 
-A delegate whose context has met untrusted content is refused with a fixed sentence and no question
-reaches the planner, as it is for a send to a team ([DELEGATE-43](#DELEGATE-43)). A delegate asks at
+A delegate whose context has met untrusted content, or holds private content, is refused with a
+fixed sentence and no question reaches the planner, as it is for a send to a team
+([DELEGATE-43](#DELEGATE-43)). A delegate asks at
 most three questions, and a fourth is refused with a fixed sentence. A wait nobody answers is
 released by the delegate's stop, by a cancel or by the end of the turn, and the call then returns a
 fixed sentence saying the planner did not answer. The delegate still asks no person, and `ask_user`
@@ -3888,8 +3891,10 @@ which can reach the person, supplies the fact.
 
 **Known costs.** Parking holds the delegate's thread while the planner is slow to answer. The
 delegate is lost if the session ends, which is not a resume: a delegate that exited stays exited
-(issue #3433 is not built). A question from a clean context is model text, shown to the planner
-under its label and not as the driver's own words.
+(issue #3433 is not built). A question is always from a public, trusted context, so it is quoted as
+the delegate's words. `job_output` needs the shell capability, and the offer of `need_input` does
+not know its parent's: a delegate started by a reader or by a `--no-shell` planner may be told to
+answer with a tool that parent cannot call, and its question then waits for its stop.
 
 `verified-by: bravebot_core::cancel::an_unanswered_question_is_released_by_the_stop`
 `verified-by: bravebot_core::cancel::an_unanswered_question_is_released_by_a_cancel`
@@ -3901,6 +3906,8 @@ under its label and not as the driver's own words.
 `verified-by: bravebot_agent::tools::tests::need_input::a_delegate_waiting_on_an_answer_still_has_ask_user_refused`
 `verified-by: bravebot_agent::tools::tests::need_input::an_answer_from_the_planner_is_the_result_of_the_call_under_its_label`
 `verified-by: bravebot_agent::tools::tests::need_input::a_question_and_its_answer_are_recorded_by_delegate_number_without_words`
+`verified-by: bravebot_agent::tools::tests::need_input::a_question_from_a_context_holding_private_content_is_refused_and_opens_nothing`
+`verified-by: bravebot_agent::tools::tests::need_input::an_answer_from_a_private_planner_context_is_private_to_the_delegate`
 `verified-by: bravebot_agent::turn::an_inherited_list_gains_need_input_only_for_a_definition_that_names_it`
 `verified-by: bravebot_agent::turn::a_question_shown_in_a_run_with_no_planner_reply_is_declined_so_the_delegate_goes_on`
 `verified-by: bravebot_agent::turn::the_planner_is_told_in_the_drivers_words_that_a_delegate_stopped_to_ask`

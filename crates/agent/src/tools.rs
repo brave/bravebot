@@ -15801,15 +15801,16 @@ fn answer_a_delegate<S: Sink>(
     answer: &str,
 ) -> Produced {
     use bravebot_core::cancel::AnswerRefused;
-    match stop.answer(answer) {
-        Ok(()) => {
-            let _ = &policy;
-            Produced::new(
-                Labelled::trusted(format!("{id} has your answer and continues.")),
-                String::new(),
-                format!("answered {id}"),
-            )
-        }
+    let label = bravebot_core::label::Label::new(
+        bravebot_core::label::Integrity::Trusted,
+        policy.context_confidentiality(),
+    );
+    match stop.answer(answer, label) {
+        Ok(()) => Produced::new(
+            Labelled::trusted(format!("{id} has your answer and continues.")),
+            String::new(),
+            format!("answered {id}"),
+        ),
         Err(AnswerRefused::NoOpenQuestion) => {
             Produced::problem(format!("refused: {id} has no open question to answer."))
         }

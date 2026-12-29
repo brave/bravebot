@@ -15,7 +15,7 @@
 use super::{Produced, Tools};
 use bravebot_core::cancel::{Asked, MOST_QUESTION_CHARACTERS};
 use bravebot_core::event::Sink;
-use bravebot_core::label::Integrity;
+use bravebot_core::label::{Confidentiality, Integrity};
 use bravebot_core::policy::Policy;
 use serde_json::Value;
 
@@ -29,6 +29,12 @@ pub(super) fn need_input<S: Sink>(
         return Produced::problem(
             "You have read content that is not trusted, so you may not put a question to the \
              planner. Continue with what you have or report what you could not settle.",
+        );
+    }
+    if policy.context_confidentiality() != Confidentiality::Public {
+        return Produced::problem(
+            "You hold private content, so you may not put a question to the planner. Continue \
+             with what you have or report what you could not settle.",
         );
     }
     let question = arguments
@@ -58,10 +64,10 @@ pub(super) fn need_input<S: Sink>(
         },
     );
     match asked {
-        Asked::Answered(text) => {
+        Asked::Answered(text, label) => {
             policy.record_delegate_answer(id, asked_number.get(), true);
             Produced::new(
-                bravebot_core::value::Labelled::trusted(text),
+                bravebot_core::value::Labelled::new(text, label),
                 "the planner's answer",
                 "the planner answered",
             )

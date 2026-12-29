@@ -4889,7 +4889,10 @@ fn a_planner_answer_continues_the_same_delegate_and_widens_nothing() {
         let said = told(&mut policy, &produced.text);
         assert_eq!(
             delegate.join().unwrap(),
-            Asked::Answered(ANSWER.to_string()),
+            Asked::Answered(
+                ANSWER.to_string(),
+                bravebot_core::label::Label::trusted_public()
+            ),
             "the parked call did not return the planner's words"
         );
         (said, policy.delegates_started().count())

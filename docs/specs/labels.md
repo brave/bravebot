@@ -25,6 +25,7 @@ guards:
       - crates/agent/src/swarm_record.rs: 1
       - crates/agent/src/tools.rs: 38
       - crates/agent/src/tools/image_generate.rs: 1
+      - crates/agent/src/tools/need_input.rs: 1
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/work_items.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
@@ -103,7 +104,6 @@ guards:
       - crates/agent/src/connectors.rs: 1
       - crates/agent/src/saturation.rs: 1
       - crates/agent/src/tools/message.rs: 4
-      - crates/agent/src/tools/need_input.rs: 1
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/wait_for_message.rs: 1
       - crates/agent/src/tools/work_items.rs: 3

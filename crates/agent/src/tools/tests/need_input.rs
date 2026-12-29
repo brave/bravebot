@@ -7,7 +7,7 @@ use bravebot_core::cancel::DelegateStop;
 use bravebot_core::capability::{Capability, CapabilitySet};
 use bravebot_core::delegate::{DelegateId, Kind};
 use bravebot_core::event::{Event, RecordingSink};
-use bravebot_core::label::Integrity;
+use bravebot_core::label::{Confidentiality, Integrity, Label};
 use bravebot_core::policy::{ReleasePlan, Routing};
 
 /// What a call made by a reader delegate came to: the words it was told, whether they were
@@ -15,6 +15,7 @@ use bravebot_core::policy::{ReleasePlan, Routing};
 struct Called {
     said: String,
     trusted: bool,
+    private: bool,
     confirmer_questions: usize,
     gates: Vec<(String, String)>,
 }
@@ -32,6 +33,30 @@ fn called(
     stop: Option<DelegateStop>,
     confined_to: Option<&[&str]>,
     integrity: Integrity,
+) -> Called {
+    called_holding(
+        name,
+        arguments,
+        stop,
+        confined_to,
+        integrity,
+        Confidentiality::Public,
+    )
+}
+
+/// [`called`] from a context that already holds `held`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the call's arguments are built for it and owned by it"
+)]
+fn called_holding(
+    name: &str,
+    arguments: serde_json::Value,
+    stop: Option<DelegateStop>,
+    confined_to: Option<&[&str]>,
+    integrity: Integrity,
+    held_private: Confidentiality,
 ) -> Called {
     let scratch = Scratch::new("need-input");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -57,7 +82,8 @@ fn called(
         &mut sink,
     )
     .expect("policy")
-    .resuming(integrity);
+    .resuming(integrity)
+    .holding(held_private);
     let mut confirmer = CountsQuestions::default();
     let output = with_tools(&workspace, |tools| {
         tools.delegated = true;
@@ -80,6 +106,7 @@ fn called(
     });
     let said = told(&mut policy, &output.text);
     let trusted = output.text.label().integrity == Integrity::Trusted;
+    let private = output.text.label().confidentiality != Confidentiality::Public;
     drop(policy);
     let gates = sink
         .events()
@@ -92,6 +119,7 @@ fn called(
     Called {
         said,
         trusted,
+        private,
         confirmer_questions: confirmer.asked,
         gates,
     }
@@ -240,7 +268,8 @@ fn a_delegate_waiting_on_an_answer_still_has_ask_user_refused() {
             Some(&["need_input"]),
             Integrity::Trusted,
         ));
-        stop.answer("the first one").expect("answered");
+        stop.answer("the first one", Label::trusted_public())
+            .expect("answered");
     });
     let refusal = refusal.expect("ask_user was dispatched");
     assert!(
@@ -263,7 +292,8 @@ fn an_answer_from_the_planner_is_the_result_of_the_call_under_its_label() {
     let mut seen = None;
     let asked = asked_while("which file should I edit?", |stop| {
         seen = Some(take_the_question(stop));
-        stop.answer("edit b.txt").expect("answered");
+        stop.answer("edit b.txt", Label::trusted_public())
+            .expect("answered");
     });
     assert_eq!(
         seen,
@@ -272,6 +302,49 @@ fn an_answer_from_the_planner_is_the_result_of_the_call_under_its_label() {
     );
     assert_eq!(asked.said, "edit b.txt");
     assert!(asked.trusted, "the answer was not under the trusted label");
+    assert!(!asked.private, "a public planner's answer was private");
+}
+
+/// A planner whose context holds private content answers: the delegate's call result carries that
+/// confidentiality, so the private words are not handed over as public.
+///
+/// Rejects: a result built as trusted public whatever the planner's context held.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answer_from_a_private_planner_context_is_private_to_the_delegate() {
+    let asked = asked_while("which file?", |stop| {
+        take_the_question(stop);
+        stop.answer("edit b.txt", Label::trusted_private())
+            .expect("answered");
+    });
+    assert_eq!(asked.said, "edit b.txt");
+    assert!(
+        asked.private,
+        "the answer lost the planner's confidentiality"
+    );
+}
+
+/// A delegate whose context holds private content may not put a question, because the question
+/// reaches the planner as the delegate's words with no label of their own. Nothing is opened.
+///
+/// Rejects: a check after `ask`, or none, so private content can be quoted to the planner.
+#[test]
+fn a_question_from_a_context_holding_private_content_is_refused_and_opens_nothing() {
+    let stop = DelegateStop::new();
+    let asked = called_holding(
+        "need_input",
+        serde_json::json!({"question": "what is in the file?", "why": "test"}),
+        Some(stop.clone()),
+        Some(&["need_input"]),
+        Integrity::Trusted,
+        Confidentiality::Private,
+    );
+    assert_eq!(
+        asked.said,
+        "You hold private content, so you may not put a question to the planner. Continue \
+         with what you have or report what you could not settle."
+    );
+    assert_eq!(stop.open_question(), None, "the refusal opened a question");
 }
 
 /// The trail names the delegate and the question's number and the way it ended, and holds no word
@@ -284,7 +357,8 @@ fn an_answer_from_the_planner_is_the_result_of_the_call_under_its_label() {
 fn a_question_and_its_answer_are_recorded_by_delegate_number_without_words() {
     let asked = asked_while("the-secret-question-words", |stop| {
         take_the_question(stop);
-        stop.answer("the-secret-answer-words").expect("answered");
+        stop.answer("the-secret-answer-words", Label::trusted_public())
+            .expect("answered");
     });
     let id = DelegateId::nth(1);
     let trail: Vec<String> = asked
