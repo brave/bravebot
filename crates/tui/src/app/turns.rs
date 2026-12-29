@@ -972,12 +972,21 @@ pub(super) fn finish_turn(
         work,
         outcome,
         mut conversation,
-        sink,
+        mut sink,
         servers,
     } = finished;
     // Before anything judges the goal, and however the turn ended: a stopped turn's writes are on
     // disk all the same (GROUND-4).
     session.worked(work);
+    // Where the turn was a tick of a loop, what it did, before the loop is armed again. A stop
+    // ends the loop and has no next tick to measure (LOOP-19).
+    if !matches!(outcome, Err(turn::TurnError::Cancelled { .. })) {
+        session.record_the_tick(
+            work,
+            outcome.as_ref().ok().map(|done| done.tokens),
+            &mut sink,
+        );
+    }
     let carried = match decisions {
         Some(turn::Decisions {
             trust,
