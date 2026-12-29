@@ -481,6 +481,10 @@ mutation: endorsed_for_reading hands a slot to the planner without an endorsemen
 file: crates/core/src/policy.rs
 replace: self.consume_grant(tool, "ref", slot.as_str()) => Ok(())
 
+mutation: refused_if_incomplete releases output the driver could only partly read
+file: crates/core/src/policy.rs
+replace: if incomplete { => if false {
+
 mutation: release_reference_image releases a reference image without an endorsement
 file: crates/core/src/policy.rs
 replace: self.consume_grant(tool, field, path)?; => ();

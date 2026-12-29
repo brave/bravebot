@@ -187,6 +187,7 @@ crates/core/src/policy.rs::may_read_an_event: r => ensures r is Err <==> (spec_r
 crates/core/src/policy.rs::trusted_label_of_picture: r => ensures r is Ok <==> label.integrity == Integrity::Trusted, r is Ok ==> r->Ok_0 == label,
 crates/core/src/policy.rs::declassify_into_workspace: r => ensures crate::value::spec_label_of(&r) == crate::spec::released( crate::value::spec_label_of(&value), ),
 crates/core/src/policy.rs::endorsed_for_reading: r => ensures r is Ok <==> (right_kind && spec_granted( *old(self), tool@, "ref"@, spec_slot_name(*slot), )),
+crates/core/src/policy.rs::refused_if_incomplete: r => ensures r is Ok <==> !incomplete,
 crates/core/src/policy.rs::declassify_into_place: r => ensures r is Ok <==> spec_precommitted_into(*old(self), *slot, destination@),
 crates/core/src/policy.rs::declassify_written_into_workspace: r => ensures crate::value::spec_label_of(&r) == crate::spec::released( crate::value::spec_label_of(&value), ),
 crates/core/src/policy.rs::declassify_checkout_into_workspace: r => ensures crate::value::spec_label_of(&r) == crate::spec::released( crate::value::spec_label_of(&value), ),
