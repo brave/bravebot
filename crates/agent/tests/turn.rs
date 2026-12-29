@@ -128031,6 +128031,7 @@ fn an_addressed_definition_is_offered_spawn_agent_only_with_delegates_it_may_sta
 /// Rejects: a turn that decides whether to offer `spawn_agent` from a set that holds a definition
 /// a planner may not start.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_addressed_definition_spawning_only_person_definitions_is_not_offered_spawn_agent() {
     let scratch = Scratch::new("address-spawns-primary");
     let home = Scratch::new("address-spawns-primary-home");

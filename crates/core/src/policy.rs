@@ -7935,20 +7935,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                     dependency,
                 )?);
             }
-            let Some(named) = self
-                .delegates
-                .get(&kind)
-                .filter(|spec| {
-                    a_definition_may_be_started(
-                        spec.startable_by_person(),
-                        spec.startable_by_planner(),
-                        false,
-                    )
-                })
-                .map(|spec| spec.kind())
-            else {
-                return Err(self.no_such_board_kind(&id, &kind));
-            };
+            let named = self.board_kind(&id, &kind)?;
             if isolation.is_some() && named == crate::delegate::Kind::Reader {
                 return Err(self.deny(
                     "team_board",
@@ -7973,16 +7960,30 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         Ok(declared)
     }
 
-    /// The refusal of a board task naming a kind no planner starts: one nothing goes by, or a
-    /// definition kept for a person (ADDRESS-14). The list it gives holds only what a planner may
-    /// start.
-    fn no_such_board_kind(&mut self, id: &str, kind: &str) -> Denial {
+    /// The kind of the delegate a board task names. A task naming a kind no planner starts, one
+    /// nothing goes by or a definition kept for a person, is refused (ADDRESS-14), and the list the
+    /// refusal gives holds only what a planner may start.
+    fn board_kind(&mut self, id: &str, kind: &str) -> Gated<crate::delegate::Kind> {
+        let named = self
+            .delegates
+            .get(kind)
+            .filter(|spec| {
+                a_definition_may_be_started(
+                    spec.startable_by_person(),
+                    spec.startable_by_planner(),
+                    false,
+                )
+            })
+            .map(|spec| spec.kind());
+        if let Some(named) = named {
+            return Ok(named);
+        }
         let kinds = self.delegates.for_a_planner().names().join(", ");
-        self.deny(
+        Err(self.deny(
             "team_board",
             Principle::Capability,
             format!("task '{id}' names no kind of delegate called '{kind}'; the kinds are {kinds}; {NEXT_TURN}"),
-        )
+        ))
     }
 
     /// Record a message to another session: who sent it, who it went to, the label, how long it
