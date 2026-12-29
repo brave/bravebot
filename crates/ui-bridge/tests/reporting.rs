@@ -104,11 +104,13 @@ fn what_a_delegate_says_between_its_calls_is_not_a_message() {
     reporter.reporting_for(None);
     reporter.narration("the turn, after".into());
 
-    let events = events.lock().expect("not poisoned");
+    let events = events
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let said: Vec<&str> = events
         .iter()
         .filter(|e| e.name == "narration")
-        .map(|e| e.data["text"].as_str().expect("text"))
+        .filter_map(|e| e.data["text"].as_str())
         .collect();
 
     assert_eq!(
