@@ -7107,6 +7107,90 @@ fn an_addressed_worker_is_put_the_list_and_calls_the_servers_tool() {
     assert_eq!(methods(&server), ["tools/call"]);
 }
 
+/// ADDRESS-15. The preview of a worker lists a server's tools once the session has settled that
+/// server's list, as a turn adds them after its own table, and says the server is unsettled while
+/// nobody has been asked about its list, without asking anybody or reaching the server.
+///
+/// Rejects: a preview that leaves a settled server's tools out of both lists, one that lists them
+/// before the list is settled, and one that does not say which server is unsettled.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_of_a_worker_lists_a_settled_servers_tools_and_names_an_unsettled_server() {
+    let scratch = Scratch::new("preview-servers");
+    let home = Scratch::new("preview-servers-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("fixer.md"),
+        "---\nname: fixer\ndescription: Fixes what the weather broke.\nkind: worker\n---\n\nFIX-BY-DEFINITION\n",
+    )
+    .expect("write the definition");
+    let (url, server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let _ = methods(&server);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = bravebot_agent::agents::resolved(
+        &workspace,
+        Some(&home.path),
+        TrustStore::new(workspace.root()),
+        bravebot_core::permissions::Permissions::default(),
+        &mut RecordingSink::new(),
+    );
+    let config = config_for("http://127.0.0.1:1");
+    let preview = || {
+        let task = Task::new("")
+            .offering_every_tool_in_full()
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session.clone()));
+        turn::agent_details(&config, &workspace, &definitions, &task, "fixer")
+            .expect("a definition a person may address")
+    };
+
+    let before = preview();
+    let delegated = before.delegated.as_ref().expect("a planner may start it");
+    assert_eq!(before.unsettled_servers, ["weather"]);
+    assert!(
+        !before.direct.tools.iter().any(|tool| tool == FORECAST)
+            && !delegated.tools.iter().any(|tool| tool == FORECAST),
+        "a tool of a list nobody was asked about is listed: {before:?}"
+    );
+    assert!(
+        methods(&server).is_empty(),
+        "the preview reached the server"
+    );
+
+    let (endpoint, _chat) = serve_chat(vec![reply_with("looked")]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("what is the forecast")
+            .with_home(Some(home.path.clone()))
+            .addressing(Some("fixer".to_string()))
+            .with_mcp(Some(session.clone())),
+        &mut asked,
+    );
+    assert_eq!(asked.lists.len(), 1, "the list was not settled");
+    let _ = methods(&server);
+
+    let after = preview();
+    let delegated = after.delegated.as_ref().expect("a planner may start it");
+    assert!(after.unsettled_servers.is_empty(), "{after:?}");
+    assert!(
+        after.direct.tools.iter().any(|tool| tool == FORECAST),
+        "the settled server's tool is not in the direct list: {:?}",
+        after.direct.tools
+    );
+    assert!(
+        delegated.tools.iter().any(|tool| tool == FORECAST),
+        "the settled server's tool is not in the delegated list: {:?}",
+        delegated.tools
+    );
+    assert!(
+        methods(&server).is_empty(),
+        "the preview reached the server"
+    );
+}
+
 /// A turn addressed to a worker whose definition names one server keeps that server alone
 /// (ADDRESS-7), so it is put that server's list and not the other's, and offered that tool and not
 /// the other's. The same session with nobody addressed is then put the list the addressed turn

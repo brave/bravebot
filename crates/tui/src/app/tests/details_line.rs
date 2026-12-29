@@ -140,3 +140,124 @@ fn the_details_line_says_where_each_run_writes() {
         "{said}"
     );
 }
+
+/// The transcript lines of `/agent <name> details` for the one definition `definition`.
+fn said_for(definition: bravebot_core::delegate::Definition, name: &str) -> String {
+    let mut definitions = bravebot_core::delegate::Definitions::default();
+    definitions.insert(definition);
+    let mut session = Session::new("none");
+    assert_eq!(
+        show(
+            &mut session,
+            &a_config_needing_no_sign_in(),
+            &a_workspace(),
+            &definitions,
+            &format!("{name} details"),
+        ),
+        Some(Action::Redraw)
+    );
+    said_in_the_transcript(&session).join("\n")
+}
+
+/// A reader named `name` with the uses `by_person` and `by_planner` allow.
+fn a_reader_for(
+    name: &str,
+    by_person: bool,
+    by_planner: bool,
+) -> bravebot_core::delegate::Definition {
+    bravebot_core::delegate::Definition::from_file(
+        name,
+        "A reader.",
+        bravebot_core::delegate::Kind::Reader,
+        None,
+        "BODY",
+        "~/.bravebot/agents",
+    )
+    .startable_by(by_person, by_planner)
+}
+
+/// Rejects: a definition kept for a person that is shown a delegated run, or one that says nothing
+/// about why there is none.
+#[test]
+fn a_definition_no_planner_starts_says_so_and_shows_no_delegated_run() {
+    let said = said_for(a_reader_for("personal", true, false), "personal");
+
+    assert!(said.contains("addressed by you"), "{said}");
+    assert!(
+        said.contains("a planner does not start it"),
+        "the line that says no planner starts it is missing: {said}"
+    );
+    assert!(
+        !said.contains("started by a planner"),
+        "a delegated run is shown for a definition no planner starts: {said}"
+    );
+}
+
+/// Rejects: a definition kept for a planner that a person is shown tools for, as if they could
+/// address it, instead of the answer for a name nobody may address.
+#[test]
+fn a_definition_kept_for_a_planner_has_no_details_for_a_person() {
+    let said = said_for(a_reader_for("plannered", false, true), "plannered");
+
+    assert!(
+        said.contains("there is no definition called plannered"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("offered:") && !said.contains("read_file"),
+        "tools were listed for a definition a person may not address: {said}"
+    );
+}
+
+/// Rejects: difference lines left out of the details line, a difference said for the wrong run,
+/// and a reason that is not the one the kernel gave.
+#[test]
+fn the_details_line_says_why_a_tool_is_not_offered_to_a_delegate() {
+    let said = said_for(
+        bravebot_core::delegate::Definition::from_file(
+            "migrator",
+            "Migrates.",
+            bravebot_core::delegate::Kind::Worker,
+            Some(vec![
+                "ask_user".to_string(),
+                "read_file".to_string(),
+                "write_file".to_string(),
+            ]),
+            "MIGRATE",
+            "~/.bravebot/agents",
+        )
+        .with_checkout(),
+        "migrator",
+    );
+
+    assert!(
+        said.contains(
+            "ask_user is offered when you address it and not to a delegate: \
+             it acts on your session, so no delegate is given it"
+        ),
+        "{said}"
+    );
+}
+
+/// Rejects: an answer-shape definition shown as a delegate that holds tools and writes, and one
+/// whose reason is not the answer shape.
+#[test]
+fn the_details_line_says_a_definition_with_an_answer_shape_is_given_no_tools() {
+    let said = said_for(
+        a_reader_for("verdict", true, true)
+            .with_answer(r#"{"verdict": {"type": "enum", "values": ["pass", "fail"]}}"#),
+        "verdict",
+    );
+
+    assert!(
+        said.contains("started by a planner, it is offered: no tools"),
+        "{said}"
+    );
+    assert!(said.contains("it writes nowhere"), "{said}");
+    assert!(
+        said.contains(
+            "its definition declares an answer shape, so a delegate of it is asked once and is given no tools"
+        ),
+        "{said}"
+    );
+}

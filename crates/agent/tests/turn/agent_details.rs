@@ -3,6 +3,9 @@
 //! The preview is compared with the request a real run sent, so a preview that kept its own copy
 //! of the rules would fail where the run and the copy part.
 
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+#![expect(clippy::panic, reason = "a test fails by panicking")]
+
 use super::*;
 use bravebot_core::delegate::{Definitions, Details, Why, WritesTo};
 
@@ -52,7 +55,7 @@ fn preview_from(
 fn offered_to_an_addressed_turn(workspace: &Workspace, home: &Scratch, name: &str) -> Vec<String> {
     let (endpoint, received) = serve_by_marker(vec![("ADDRESSED-TASK", vec![reply_with("ok")])]);
     let task = addressed("ADDRESSED-TASK", home, name);
-    let (requests, _) = run_addressed(workspace, &endpoint, &received, task);
+    let (requests, _) = run_addressed(workspace, &endpoint, &received, &task);
     let [request] = requests.as_slice() else {
         panic!("one request, for one round: {requests:?}");
     };
@@ -63,14 +66,14 @@ fn run_addressed(
     workspace: &Workspace,
     endpoint: &str,
     received: &MockRequests,
-    task: Task,
+    task: &Task,
 ) -> (Vec<String>, RecordingSink) {
     let mut sink = RecordingSink::new();
     turns::run_cancellable(
         &config_for(endpoint),
         &bravebot_net::Egress::new(),
         workspace,
-        &task,
+        task,
         &mut bravebot_agent::confirm::ApproveWrites,
         &mut bravebot_agent::report::RecordingReporter::default(),
         &mut sink,
@@ -322,7 +325,7 @@ fn the_preview_carries_the_settings_a_session_turn_begins_with() {
         .expect("a definition a person may address");
     let (endpoint, received) = serve_by_marker(vec![("ADDRESSED-TASK", vec![reply_with("ok")])]);
     let task = settings(addressed("ADDRESSED-TASK", &home, "looker"));
-    let (requests, _) = run_addressed(&workspace, &endpoint, &received, task);
+    let (requests, _) = run_addressed(&workspace, &endpoint, &received, &task);
     let [request] = requests.as_slice() else {
         panic!("one request, for one round: {requests:?}");
     };

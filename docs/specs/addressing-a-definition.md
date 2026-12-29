@@ -757,10 +757,14 @@ the tools a turn the person addresses to it is offered and the tools a delegate 
 under its name is offered, side by side. For each tool present in one list and absent from the other
 it says why, and for each run it says where the run would write: nowhere, the working directory, or
 a checkout of its own where the definition asks for one. A definition no planner may start
-([ADDRESS-14](#ADDRESS-14)) shows the direct run only and says so.
+([ADDRESS-14](#ADDRESS-14)) shows the direct run only and says so. A definition with an `answer:`
+shape is asked once with no tools and no servers ([DELEGATE-66](delegation.md#DELEGATE-66)), so its
+delegated run lists no tools, writes nowhere, and the difference lines give the shape as the reason.
 
 Both lists come from the functions a turn builds its own list with, run under the session's own
-restrictions, so the preview and a run cannot disagree. The line is read-only: no turn is sent, no
+restrictions, so the preview and a run cannot disagree. The tools of an MCP server are added as a
+turn adds them, for each server whose list the session has already settled; a server held by a run
+whose list nobody has been asked about is named as unsettled, and its tools are not listed. The line is read-only: no turn is sent, no
 tool or server is reached, no checkout is made and nothing is granted. It is not a dispatch, so
 [ADDRESS-6](#ADDRESS-6) and [ADDRESS-8](#ADDRESS-8) are unchanged, and a later `/agent <name> <task>`
 resolves the definition again. A name outside the set this session resolved, which includes every
@@ -778,6 +782,11 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 `verified-by: bravebot_agent::turn::agent_details::a_definition_for_a_person_has_no_delegated_run_and_one_for_a_planner_has_no_details`
 `verified-by: bravebot_agent::turn::agent_details::a_definition_with_an_answer_shape_is_previewed_as_given_no_tools`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_where_each_run_writes`
+`verified-by: bravebot_agent::mcp::the_preview_of_a_worker_lists_a_settled_servers_tools_and_names_an_unsettled_server`
+`verified-by: bravebot_tui::app::tests::details_line::a_definition_no_planner_starts_says_so_and_shows_no_delegated_run`
+`verified-by: bravebot_tui::app::tests::details_line::a_definition_kept_for_a_planner_has_no_details_for_a_person`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_why_a_tool_is_not_offered_to_a_delegate`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_definition_with_an_answer_shape_is_given_no_tools`
 
 ## Known costs
 
