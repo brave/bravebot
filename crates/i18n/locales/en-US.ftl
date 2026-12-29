@@ -7369,7 +7369,7 @@ agent-plan-approval-accept-edits-detail = Leave plan mode and carry the plan out
 agent-plan-approval-ask = Yes, ask before each edit
 agent-plan-approval-ask-detail = Leave plan mode and carry the plan out, asking before every write and command.
 agent-plan-approval-auto = Yes, and use auto mode
-agent-plan-approval-auto-detail = Leave plan mode and carry the plan out. A model answers the questions about commands and fetches that it can; writes and the other questions are still asked.
+agent-plan-approval-auto-detail = Leave plan mode and carry the plan out. A model answers the questions about commands and fetches that it can; writes go through unasked, and the other questions are still asked.
 agent-plan-approval-keep-planning = No, keep planning
 
 ## The prompt that asks a person to accept a producer and its reviewer before selected tasks of a team board start

@@ -8941,6 +8941,14 @@ fn a_session_starts_by_asking_about_everything() {
     );
 }
 
+/// MODE-14, AUTO-1: the terminal client can take a session into auto and out of it, so the handle
+/// its session gives `propose_plan` says it reaches auto and the plan prompt offers it. The fault it
+/// rejects is a session built with a handle that never says so.
+#[test]
+fn a_terminal_session_says_it_reaches_auto() {
+    assert!(session().permission_mode.auto_reachable());
+}
+
 /// A mode belongs to the sitting somebody chose it in, so cycling one is not a change to the
 /// session's saved state. What a resume restores is the record, and the mode is not part of it.
 #[test]

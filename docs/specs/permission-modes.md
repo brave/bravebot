@@ -853,6 +853,9 @@ invented (MODE-7), so no mode answers it for the person.
 `verified-by: bravebot_agent::tools::tests::questions::a_plan_from_an_untrusted_context_is_refused_where_auto_is_offered`
 `verified-by: bravebot_agent::plan_approval::auto_is_reached_only_through_the_choice_that_is_drawn_for_it`
 `verified-by: bravebot_ui_bridge::scope_tests::a_session_says_it_reaches_auto_unless_its_bridge_opens_every_session_asking`
+`verified-by: bravebot_ui_bridge::bridge::a_reopened_session_says_it_reaches_auto_unless_its_bridge_opens_every_session_asking`
+`verified-by: bravebot_ui_bridge::bridge::a_desktop_fork_says_it_reaches_auto_unless_its_bridge_opens_every_session_asking`
+`verified-by: bravebot_tui::state::tests::a_terminal_session_says_it_reaches_auto`
 `verified-by: bravebot_agent::tools::tests::questions::the_same_plan_proposed_again_is_put_under_a_new_key`
 `verified-by: bravebot_agent::tools::tests::questions::a_plan_proposed_outside_plan_mode_asks_nobody`
 `verified-by: bravebot_agent::tools::tests::questions::a_plan_from_an_untrusted_context_is_refused_and_changes_no_mode`

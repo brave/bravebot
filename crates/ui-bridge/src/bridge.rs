@@ -8880,6 +8880,98 @@ mod coverage_tests {
         assert!(parent_state.answers.servers.is_some());
     }
 
+    /// MODE-14, AUTO-1: a session opened from a record says it reaches auto as `session.new` does:
+    /// on a window bridge, and not on one built with `opening_in_ask`. The faults it rejects are an
+    /// opened session whose handle never says it reaches auto, and one that always does.
+    #[test]
+    fn a_reopened_session_says_it_reaches_auto_unless_its_bridge_opens_every_session_asking() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        for asking in [false, true] {
+            let directory = test_profile::project(&format!("open-reaches-auto-{asking}"));
+            std::fs::create_dir_all(&directory).unwrap();
+            let store = bravebot_session::sessions::project_directory(&directory).unwrap();
+            std::fs::create_dir_all(&store).unwrap();
+            let mut conversation = bravebot_agent::Conversation::new();
+            conversation.push(bravebot_aichat::protocol::Message::user("work"));
+            let record = json!({
+                "id": "20260101T000000-aaaa", "directory": directory, "title": "work",
+                "started": 1, "updated": 2, "turns": 1,
+                "conversation": conversation.snapshot()
+            });
+            std::fs::write(store.join("20260101T000000-aaaa.json"), record.to_string()).unwrap();
+            let mut bridge = Bridge::new(Box::new(|_| {}));
+            if asking {
+                bridge = bridge.opening_in_ask();
+            }
+            let request = Request::parse(
+                &json!({"id": 1, "method": "session.open", "params": {
+                    "directory": directory, "id": "20260101T000000-aaaa"
+                }})
+                .to_string(),
+            )
+            .unwrap();
+            let opened = bridge.dispatch(&request).unwrap();
+            let handle = opened["session"].as_str().unwrap();
+            assert_eq!(
+                bridge.open[handle].permission_mode.auto_reachable(),
+                !asking,
+                "asking {asking}"
+            );
+        }
+    }
+
+    /// MODE-14, AUTO-1: a fork is an opened session, so it says it reaches auto as `session.new`
+    /// does: on a window bridge, and not on one built with `opening_in_ask`. The faults it rejects
+    /// are a fork whose handle never says it reaches auto, and one that always does.
+    #[test]
+    fn a_desktop_fork_says_it_reaches_auto_unless_its_bridge_opens_every_session_asking() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        for asking in [false, true] {
+            let directory = test_profile::project(&format!("fork-reaches-auto-{asking}"));
+            std::fs::create_dir_all(&directory).unwrap();
+            let root = directory.as_path();
+            let mut conversation = bravebot_agent::Conversation::new();
+            conversation.push(bravebot_aichat::protocol::Message::user("work"));
+            let record: Record = serde_json::from_value(json!({
+                "id": "auto-parent", "directory": root, "title": "work",
+                "started": 1, "updated": 1,
+                "conversation": conversation.snapshot()
+            }))
+            .unwrap();
+            let parent_state =
+                State::resumed(root, &record, TrustStore::new(root)).expect("the record is free");
+            let mut bridge = Bridge::new(Box::new(|_| {}));
+            if asking {
+                bridge = bridge.opening_in_ask();
+            }
+            let parent = bridge.mint(Open::opened(
+                root.to_path_buf(),
+                parent_state,
+                true,
+                None,
+                false,
+            ));
+            let request = Request::parse(
+                &json!({"id": 1, "method": "session.fork", "params": {
+                    "session": parent, "prompt": 0, "text": "work"
+                }})
+                .to_string(),
+            )
+            .unwrap();
+            let forked = bridge.dispatch(&request).unwrap();
+            let child = &bridge.open[forked["session"].as_str().unwrap()];
+            assert_eq!(
+                child.permission_mode.auto_reachable(),
+                !asking,
+                "asking {asking}"
+            );
+        }
+    }
+
     /// MODE-4, TRUST-6: a desktop fork copies its parent's map, so it also carries the mark that
     /// bypass answered in it, and a parent that never bypassed gives the child no mark. The faults
     /// this rejects: a fork that drops the mark, so the child's record restores a map bypass opened
