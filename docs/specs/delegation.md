@@ -3223,7 +3223,7 @@ next across the whole file. The kinds are:
   stated, so a retried attempt that stated usage added to a final reply that stated none is
   unstated. The planner's requests are not in the file. `purpose` is a fixed
   word: `planner` for a delegate's round reply, and for any other request the delegate's context
-  paid for, `compaction`, `processor`, `check`, `server`, `advisor` or `image`. A line with no
+  paid for, `compaction`, `processor`, `check`, `server`, `advisor`, `image` or `goal` (the judge of a delegate's goal, DELEGATE-69). A line with no
   `purpose` is a round reply. A line is written when the request was counted, so for a delegate
   whose `request` lines all hold counts, the sum of `tokens` over the `request` lines whose `at_ms`
   is no later than a time is the delegate's usage up to it. A delegate with a `request` line that
@@ -3252,7 +3252,7 @@ fails the run.
 
 **Replay.** The environment variable `BRAVEBOT_SWARM_REPLAY`, set to the path of a record, makes
 the delegates of the run take their answers from it. The planner still calls its model. No model
-request is sent for a delegate. Answers are taken in order, for each delegate number. The
+request is sent for a delegate. No judge of a delegate's goal is asked either: a replayed delegate finishes with its recorded answer and its goal reports no outcome ([DELEGATE-69](#DELEGATE-69)). Answers are taken in order, for each delegate number. The
 replayed answer is adopted as model output, so the kernel labels it as it labels any reply, and
 the stored label is only an upper bound: the result carries the meet of the two, never a better
 label than either ([LABEL-7](labels.md#LABEL-7)). An untrusted recorded answer has no words in the
@@ -3661,7 +3661,7 @@ planner's message and the person's note whether the report is shown or held as a
 |---|---|
 | met | the judge said `MET`, after the number of rounds the sentence gives |
 | can never be met | the judge said `IMPOSSIBLE` |
-| gave up | five send-backs were spent, or three answers in a row ran no tool, or no verdict could be read after the judge had given a reason; the planner's sentence gives the last reason, as the judge's, and where the judge said `NOT MET` and gave none, says it gave none and does not say it could not be reached |
+| gave up | five send-backs were spent, or three answers in a row ran no tool, or no verdict could be read after the judge had given a reason, or the delegate had no tools left after the judge had given a reason; the planner's sentence gives the last reason, as the judge's, and where the judge said `NOT MET` and gave none, says it gave none and does not say it could not be reached |
 | gave up, judge unavailable | the judge request failed, its answer could not be read or was held back, or the goal was ignored, and the judge had given no reason earlier; the sentences say the judge could not be reached or read |
 | gave up, no tools left | the delegate had no tools left, on its limiting round or in the wrap-up before its token limit, and the judge had given no reason yet, so no judge was asked; the sentences say so and do not say the judge could not be reached. Where the judge had given a reason earlier, the outcome is gave up with that reason |
 | budget spent | the delegate's token budget was spent before the goal was met |
@@ -3674,6 +3674,10 @@ limit or the budget also ended the delegate, the sentence of [DELEGATE-26](#DELE
 well, and a delegate that was stopped or failed before its goal was judged met says no outcome of
 its goal. The decision between the outcomes reads the verdict word, which the gate lets the driver
 hold, and counts the driver keeps, and nothing the delegate or the report said.
+
+A delegate answered from a replay ([DELEGATE-64](#DELEGATE-64)) is sent to no model, and the judge
+is one: no judge is asked, the delegate finishes with its recorded answer and reports no goal
+outcome. A delegate stopped while the judge request is out likewise reports none.
 
 **The trail.** The trail records, under the delegate's number, one entry at the end of the
 delegate's goal, giving its outcome and the number of rounds it took. It records no entry for each
@@ -3712,6 +3716,16 @@ watching it.
 `verified-by: bravebot_agent::turn::the_judge_of_a_delegates_goal_is_given_that_delegates_own_counts`
 `verified-by: bravebot_agent::turn::a_goal_the_judge_calls_impossible_stops_at_once`
 `verified-by: bravebot_agent::turn::the_judges_tokens_count_against_the_delegates_budget`
+`verified-by: bravebot_agent::turn::a_replayed_delegate_with_a_goal_is_not_judged`
+`verified-by: bravebot_agent::turn::the_judges_request_is_a_goal_line_of_the_record`
+`verified-by: bravebot_agent::turn::a_failed_judge_request_is_a_failed_goal_line_of_the_record`
+`verified-by: bravebot_agent::turn::a_stop_during_the_judge_request_reports_no_goal_outcome`
+`verified-by: bravebot_agent::turn::a_failed_judge_request_after_a_reason_gives_up_with_that_reason`
+`verified-by: bravebot_agent::turn::an_unreadable_judge_reply_after_a_reason_gives_up_with_that_reason`
+`verified-by: bravebot_agent::turn::a_bare_not_met_is_not_told_as_a_judge_that_could_not_be_reached`
+`verified-by: bravebot_core::delegate::a_later_definition_naming_no_goal_keeps_the_goal_of_the_one_it_replaces`
+`verified-by: bravebot_core::delegate::a_later_definition_naming_a_goal_replaces_the_goal_of_the_one_it_replaces`
+`verified-by: bravebot_core::delegate::a_later_definition_adding_an_answer_shape_leaves_the_spec_without_a_goal`
 `verified-by: bravebot_agent::turn::delegate_end::each_way_a_goal_ends_is_its_own_sentence_with_its_count`
 `verified-by: bravebot_agent::turn::delegate_end::a_goal_given_up_with_no_reason_is_not_told_with_an_empty_one`
 `verified-by: bravebot_agent::turn::delegate_end::the_kind_the_trail_records_holds_none_of_the_judges_words`

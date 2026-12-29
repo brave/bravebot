@@ -58,8 +58,8 @@ pub enum GoalOutcome {
     /// more with and the judge had said why it was not met.
     ///
     /// `reason` is the judge's last words, or empty where the judge said not met and gave none. It
-    /// is quoted to the planner alone: the person's note is from the catalog and holds no reason,
-    /// and it goes to no audit trail.
+    /// is quoted to the planner's sentence alone, never shown to a person: the person's note is built
+    /// from the catalog and holds no reason, and it goes to no audit trail.
     GaveUp { reason: String },
     /// The judge could not be reached, or its answer could not be read or was held back, and it
     /// had given no reason earlier, so there is none to tell. It is the same kind on the trail as

@@ -13532,6 +13532,52 @@ mod tests {
             stopped: bool,
             replies: Replies,
         ) -> Ran {
+            run_hooked(
+                name,
+                kind,
+                goal,
+                budget,
+                rounds,
+                stopped,
+                replies,
+                &|_, _| {},
+            )
+        }
+
+        /// [`run_maybe_stopped`], with `hook` given the task and the turn's cancel once the replies
+        /// are scripted, so a test can record the run, replay it or stop it during a request.
+        #[expect(
+            clippy::too_many_arguments,
+            reason = "one helper builds every delegate these tests run, and each argument is a choice they make"
+        )]
+        fn run_hooked(
+            name: &str,
+            kind: &str,
+            goal: Option<&str>,
+            budget: Option<u64>,
+            rounds: Option<usize>,
+            stopped: bool,
+            replies: Replies,
+            hook: &dyn Fn(&mut Task, &Cancel),
+        ) -> Ran {
+            try_hooked(name, kind, goal, budget, rounds, stopped, replies, hook).unwrap()
+        }
+
+        /// [`run_hooked`], giving the turn's error where it ended in one.
+        #[expect(
+            clippy::too_many_arguments,
+            reason = "one helper builds every delegate these tests run, and each argument is a choice they make"
+        )]
+        fn try_hooked(
+            name: &str,
+            kind: &str,
+            goal: Option<&str>,
+            budget: Option<u64>,
+            rounds: Option<usize>,
+            stopped: bool,
+            replies: Replies,
+            hook: &dyn Fn(&mut Task, &Cancel),
+        ) -> Result<Ran, TurnError> {
             let mut sink = bravebot_core::event::RecordingSink::new();
             let mut routing = Routing::new();
             routing.insert_trusted("task", "look it up");
@@ -13574,6 +13620,8 @@ mod tests {
                 stop.request();
                 task.stop = Some(stop);
             }
+            let cancel = Cancel::new();
+            hook(&mut task, &cancel);
             let outcome = super::delegated(
                 &configured(None),
                 &Egress::new(),
@@ -13585,7 +13633,7 @@ mod tests {
                 &mut bravebot_core::event::RecordingSink::new(),
                 trust,
                 TrustedPrograms::new(),
-                &Cancel::new(),
+                &cancel,
                 &mut Vouched {
                     trust: TrustStore::new("/work"),
                     programs: TrustedPrograms::new(),
@@ -13596,15 +13644,14 @@ mod tests {
                 None,
                 None,
             );
-            let outcome = outcome.unwrap();
             let asked = scripted::asked();
             let sent = asked.len();
             scripted::clear();
-            Ran {
+            outcome.map(|outcome| Ran {
                 outcome,
                 sent,
                 asked,
-            }
+            })
         }
 
         /// A reply that calls `list_files`, so a round of the delegate's own is made.
@@ -14101,6 +14148,199 @@ mod tests {
             );
             assert_eq!(result(&ran).outcome, GoalOutcome::BudgetSpent);
             assert_eq!(ran.sent, 2);
+        }
+
+        /// The record a swarm delegate writes: a task that writes to a record in `directory`, which
+        /// the test reads back through the returned handle.
+        fn recorded_in(
+            directory: &str,
+            replay: Option<&str>,
+        ) -> (
+            crate::swarm_record::SwarmRecord,
+            impl Fn(&mut Task, &Cancel) + 'static,
+        ) {
+            use crate::swarm_record::{Replay, SwarmRecord};
+            let state = crate::testutil::scratch_dir(directory);
+            std::fs::remove_dir_all(&state).ok();
+            std::fs::create_dir_all(&state).unwrap();
+            let record = SwarmRecord::begin(&state).unwrap();
+            let held = record.clone();
+            let text = replay.map(str::to_string);
+            let attach = move |task: &mut Task, _: &Cancel| {
+                let delegate = task.delegate.as_ref().unwrap().id().to_string();
+                let replay = text.as_ref().map(|text| {
+                    Replay::from_lines(&bravebot_core::swarm_record::answer_line(
+                        0,
+                        &delegate,
+                        0,
+                        bravebot_core::label::Label::trusted_public(),
+                        Some(text),
+                        None,
+                        &[],
+                    ))
+                });
+                task.swarm_record = Some(held.clone().with_replay(replay));
+            };
+            (record, attach)
+        }
+
+        /// A reply whose service stated its usage, so a line of the record holds its count.
+        fn answers_stating(
+            text: &str,
+        ) -> Result<bravebot_aichat::Completion, crate::backend::BackendError> {
+            let mut reply = said(text, &[], None)?;
+            reply.usage.usage_stated = true;
+            Ok(reply)
+        }
+
+        /// The `request` lines of a record, as (purpose, outcome, tokens) in order, with the tokens
+        /// `None` where the line holds no count.
+        fn requests_of(
+            record: &crate::swarm_record::SwarmRecord,
+        ) -> Vec<(String, String, Option<u64>)> {
+            std::fs::read_to_string(record.path())
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .filter(|line| line["kind"] == "request")
+                .map(|line| {
+                    (
+                        line["purpose"].as_str().unwrap().to_string(),
+                        line["outcome"].as_str().unwrap().to_string(),
+                        line["tokens"].as_u64(),
+                    )
+                })
+                .collect()
+        }
+
+        /// DELEGATE-64, DELEGATE-69: a delegate answered from a replay is sent to no model, and the
+        /// judge of its goal is one, so no judge request goes out and the goal reports no outcome.
+        ///
+        /// Rejects: a replayed delegate whose goal is judged by a live request, and one that reports
+        /// an outcome for a goal nobody judged.
+        #[test]
+        fn a_replayed_delegate_with_a_goal_is_not_judged() {
+            let (_record, attach) = recorded_in("goal-replayed", Some("recorded"));
+            let ran = run_hooked(
+                "goal-replayed-run",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                false,
+                vec![answers("live"), answers("MET\nnever asked")],
+                &attach,
+            );
+            assert_eq!(
+                ran.sent, 0,
+                "no request went to a model, the judge's included"
+            );
+            assert!(ran.outcome.goal.is_none());
+            assert_eq!(ran.outcome.reply_for_display(), "recorded");
+        }
+
+        /// DELEGATE-64: the judge's request is a line of the record with the word `goal`, so the sum
+        /// of the `request` lines is the delegate's usage.
+        ///
+        /// Rejects: a judge whose tokens reach the delegate's total and no line.
+        #[test]
+        fn the_judges_request_is_a_goal_line_of_the_record() {
+            let (record, attach) = recorded_in("goal-recorded", None);
+            let ran = run_hooked(
+                "goal-recorded-run",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                false,
+                vec![answers_stating("done"), answers_stating("MET\nthere")],
+                &attach,
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::Met);
+            let lines = requests_of(&record);
+            assert_eq!(
+                lines
+                    .iter()
+                    .map(|(purpose, outcome, _)| (purpose.as_str(), outcome.as_str()))
+                    .collect::<Vec<_>>(),
+                vec![("planner", "answered"), ("goal", "answered")]
+            );
+            let goal = ran.outcome.purposes.of(crate::outcome::Purpose::Goal);
+            assert_eq!(goal, 110);
+            assert_eq!(lines[1].2, Some(goal));
+            let summed: u64 = lines.iter().filter_map(|(_, _, tokens)| *tokens).sum();
+            assert_eq!(summed, ran.outcome.tokens);
+        }
+
+        /// DELEGATE-64, DELEGATE-69: a judge request that failed after its service reported usage
+        /// is a `goal` line that says it failed and holds what it cost.
+        ///
+        /// Rejects: a failed judge request counted in the total and absent from the record.
+        #[test]
+        fn a_failed_judge_request_is_a_failed_goal_line_of_the_record() {
+            let usage = bravebot_aichat::protocol::Usage {
+                prompt_tokens: 40,
+                completion_tokens: 2,
+                usage_stated: true,
+                ..Default::default()
+            };
+            let (record, attach) = recorded_in("goal-recorded-fails", None);
+            let ran = run_hooked(
+                "goal-recorded-fails-run",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                false,
+                vec![
+                    answers_stating("done"),
+                    Err(
+                        crate::backend::BackendError::from(bravebot_aichat::ChatError::NoContent)
+                            .counted(1, Some(usage), None),
+                    ),
+                ],
+                &attach,
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::JudgeUnavailable);
+            let lines = requests_of(&record);
+            assert_eq!(
+                lines[1],
+                ("goal".to_string(), "failed".to_string(), Some(42))
+            );
+            let summed: u64 = lines.iter().filter_map(|(_, _, tokens)| *tokens).sum();
+            assert_eq!(summed, ran.outcome.tokens);
+        }
+
+        /// DELEGATE-69: a stop that lands while the judge's request is out ends the delegate as
+        /// stopped, with no goal outcome, and not as a judge that could not be reached.
+        ///
+        /// Rejects: a failed judge request that gives up the goal when the delegate was stopped.
+        #[test]
+        fn a_stop_during_the_judge_request_reports_no_goal_outcome() {
+            let ended = try_hooked(
+                "goal-stop-during",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                false,
+                vec![
+                    answers("done"),
+                    Err(crate::backend::BackendError::from(
+                        bravebot_aichat::ChatError::NoContent,
+                    )),
+                ],
+                &|task, _| {
+                    let stop = bravebot_core::cancel::DelegateStop::default();
+                    task.stop = Some(stop.clone());
+                    crate::backend::scripted::after_request(2, move || stop.request());
+                },
+            );
+            assert!(
+                matches!(ended, Err(TurnError::Cancelled { .. })),
+                "{:?}",
+                ended.as_ref().map(|ran| ran.outcome.goal.as_ref()).err()
+            );
         }
     }
 

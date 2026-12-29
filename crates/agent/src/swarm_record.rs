@@ -345,16 +345,16 @@ fn spending_of(purpose: crate::outcome::Purpose) -> Option<bravebot_core::swarm_
         crate::outcome::Purpose::Server => Some(Spending::Server),
         crate::outcome::Purpose::Advisor => Some(Spending::Advisor),
         crate::outcome::Purpose::Image => Some(Spending::Image),
+        crate::outcome::Purpose::Goal => Some(Spending::Goal),
         crate::outcome::Purpose::Planner
         | crate::outcome::Purpose::Delegate
         | crate::outcome::Purpose::Manifest
-        | crate::outcome::Purpose::Goal
         | crate::outcome::Purpose::Side => None,
     }
 }
 
 /// Write the line for tokens a delegate's context spent on a request that is not one of its round
-/// replies: a compaction, a processor, a check, an advisor or an image. The line holds the driver's
+/// replies: a compaction, a processor, a check, an advisor, an image or a goal's judge. The line holds the driver's
 /// counts and a fixed word and nothing the model wrote.
 ///
 /// Nothing is written for a call that made no request and spent nothing, and nothing for a purpose
@@ -654,6 +654,17 @@ pub(crate) enum Replayed {
     Unusable,
     /// A replay with nothing recorded left for this delegate: refuse it, and send nothing.
     Exhausted,
+}
+
+/// Whether the delegate this policy belongs to is answered from a replay (BRAVEBOT_SWARM_REPLAY),
+/// so that a request other than a round reply, such as the judge of its goal, is not sent either.
+///
+/// Decided from the run's own switch and the delegate's id, never from what an answer says.
+pub(crate) fn replays<S: bravebot_core::event::Sink>(
+    record: Option<&SwarmRecord>,
+    policy: &bravebot_core::policy::Policy<'_, S>,
+) -> bool {
+    of_a_delegate(record, policy).is_some_and(|record| record.replay.is_some())
 }
 
 /// The next recorded answer for the delegate this policy belongs to, where the run is a replay.

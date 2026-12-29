@@ -5,7 +5,8 @@
 //! Where the condition holds the delegate finishes. Where it does not, the judge's reason goes
 //! back as a user turn and the delegate runs another round, up to
 //! [`crate::goal::DELEGATE_GOAL_MAX_ROUNDS`] times. The judge's tokens count against the
-//! delegate's own budget.
+//! delegate's own budget. Where the run is a replay (BRAVEBOT_SWARM_REPLAY) no judge is asked and
+//! the goal reports no outcome.
 //!
 //! Which of the six endings happened is the driver's decision from the verdict and the budget.
 //! The judge's reason goes to the planner's sentence alone: it is never in the person's note and
@@ -83,14 +84,26 @@ fn stopped(inputs: &Inputs<'_>) -> bool {
 }
 
 /// Count what the attempts of a failed judge request that completed cost, which is spent whether or
-/// not the reply was usable.
-fn charge_a_failed_judge(state: &mut State<'_>, failure: &goal::GoalError) {
+/// not the reply was usable, and write the line for it where the run is recorded.
+fn charge_a_failed_judge<S: Sink>(
+    state: &mut State<'_>,
+    policy: &mut Policy<'_, S>,
+    failure: &goal::GoalError,
+) {
     if let goal::GoalError::Chat(backend) = failure
         && let Some(usage) = backend.completed_usage()
     {
         state
             .account
             .add_request(crate::outcome::Purpose::Goal, usage);
+        crate::swarm_record::note_spend(
+            state.swarm_record.as_ref(),
+            policy,
+            state.steps,
+            crate::outcome::Purpose::Goal,
+            usage,
+            false,
+        );
     }
 }
 
@@ -139,6 +152,12 @@ fn judge<S: Sink>(
     if stopped(&inputs) {
         return Ok(Step::Finish);
     }
+    // A delegate answered from a replay is sent to no model, and the judge is one: its recorded
+    // answer is its report and its goal reports no outcome, as one that was never judged does
+    // (DELEGATE-64, DELEGATE-69). The end of the turn records the answer.
+    if crate::swarm_record::replays(state.swarm_record.as_ref(), policy) {
+        return Ok(Step::Finish);
+    }
     let budget = task.delegate.as_ref().and_then(|spec| spec.budget());
     let spent =
         |state: &State<'_>| budget.is_some_and(|most| state.account.budgeted_tokens >= most);
@@ -185,10 +204,18 @@ fn judge<S: Sink>(
             state
                 .account
                 .add_request(crate::outcome::Purpose::Goal, assessed.usage);
+            crate::swarm_record::note_spend(
+                state.swarm_record.as_ref(),
+                policy,
+                state.steps,
+                crate::outcome::Purpose::Goal,
+                assessed.usage,
+                true,
+            );
             assessed.verdict
         }
         Err(failure) => {
-            charge_a_failed_judge(state, &failure);
+            charge_a_failed_judge(state, policy, &failure);
             // A stop that landed while the request was out is a stop, which reports no goal
             // outcome (DELEGATE-69), and not a judge that could not be reached.
             if stopped(&inputs) {
