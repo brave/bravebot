@@ -298,6 +298,16 @@ without, and a move to the fallback model after the account failed are told as l
 window's sentences, as the window narrates them, and not in the terminal's, unless the client
 advertised `session.notices`, which tells them as a `notice` each instead ([ACP-17](#ACP-17)).
 
+The error also carries `data` of `{ "kind": <category> }`, where the category is the closed name the window is
+sent as `category` and nothing a service wrote. `data.status` is the HTTP status of the refusal and
+`data.retryAfterMs` is the wait the service asked for, in milliseconds, where it asked for one longer than the
+client waits itself, each as the number the engine parsed and
+left out where there is none. A failure of the unauthorized category, which includes an account whose sign-in
+has ended, has the code `-32000`, the one ACP gives an error that asks for authentication
+([ACP-15](#ACP-15)); any other failure has `-32603`. The code is chosen from the category's name and not from
+the status or the sentence. A failure with no category has `-32603` and no `data`. A stopped turn is not an
+error and is unchanged.
+
 **Why.** The name of a category says an editor's user nothing they can act on where a sign-in has ended or an
 account has reached its usage limit, and the sentence is chosen from a closed value and quotes nothing a
 service wrote, as the category's name does not.
@@ -306,6 +316,8 @@ service wrote, as the category's name does not.
 `verified-by: bravebot_ui_bridge::acp::a_turn_that_failed_on_the_xai_account_tells_the_editor_which_command_signs_in`
 `verified-by: bravebot_ui_bridge::acp::a_summary_that_failed_on_the_chatgpt_account_is_told_to_the_editor_in_the_windows_words`
 `verified-by: bravebot_ui_bridge::acp::an_editor_is_told_the_wait_a_refusal_asked_for_and_no_status`
+`verified-by: bravebot_ui_bridge::acp::a_failed_prompt_carries_its_category_and_the_sign_in_failure_has_the_auth_required_code`
+`verified-by: bravebot_ui_bridge::acp::a_failed_prompt_with_no_category_has_no_data_and_a_cancelled_one_is_not_an_error`
 `verified-by: bravebot_agent::sign_in::the_login_command_is_the_auth_login_command_and_the_way`
 
 <a id="ACP-10"></a>
@@ -775,3 +787,31 @@ could approve, and never from anything the call returned.
 `verified-by: bravebot_ui_bridge::acp::a_call_whose_tool_names_no_file_sends_no_locations`
 `verified-by: bravebot_ui_bridge::acp::a_call_with_namesafile_true_and_an_empty_target_sends_no_locations`
 `verified-by: bravebot_ui_bridge::wire::a_call_naming_a_file_sends_its_tool_and_names_a_file_under_those_names`
+
+<a id="ACP-21"></a>
+### ACP-21: a request waiting to be sent again sends the editor its attempt and the times of the next try and of giving up, and the status is cleared when the wait or the prompt ends
+
+When a `phase` event carries a wait to send a request again, the session is sent a
+`session_info_update` whose `_meta` holds `bravebot/retry`: the `attempt` that follows the wait, `nextRetryAt`
+and `givesUpAt`. Both are UTC times (`2026-10-28T09:30:00Z`) found by adding the milliseconds the
+bridge sent to the bridge's own clock and rounding up to the second. `givesUpAt` is `null` where a count
+and not a window decides how long the request goes on. A wait whose figures differ from the last
+one sent is sent again, though the phase has not changed. A `phase` event names the delegate it
+belongs to, or null for the turn's own, and each run's wait is kept apart, so the end of one run's
+wait, by its next phase or by its delegate finishing, does not clear another's: the status shown is
+that of a run that still waits. Nothing the service wrote is sent, and the update has no error
+object.
+
+The status is cleared by an update whose `bravebot/retry` is `null`, sent once, when no run waits
+any longer, and before the prompt is answered whether the turn ended well, ended in an error
+or was stopped, so a turn that fails while it waits does not leave the status showing. A session
+that was not told a wait is sent no such update.
+
+The figures are counts and timers the driver kept ([BACKEND-54](backends.md#BACKEND-54)) and are
+read as numbers, so none is cut ([ACP-6](#ACP-6)) and nothing is decided from a reply.
+
+`verified-by: bravebot_ui_bridge::acp::a_retry_status_is_the_attempt_and_the_two_times_worked_out_from_the_clock`
+`verified-by: bravebot_ui_bridge::acp::each_retry_is_sent_and_the_next_phase_clears_the_status_once`
+`verified-by: bravebot_ui_bridge::acp::a_turn_that_never_waited_sends_no_retry_update`
+`verified-by: bravebot_ui_bridge::acp::a_turn_that_ends_while_waiting_clears_the_status_before_the_prompt_answers`
+`verified-by: bravebot_ui_bridge::acp::one_runs_wait_ending_does_not_clear_another_runs_status`

@@ -1519,8 +1519,10 @@ Offered in plan mode only. Shows you the finished plan and asks how to proceed.
 |---|---|
 | `plan` | the whole plan, in the planner's own words |
 
-You can accept edits, ask before each edit, or keep planning. The first two leave plan mode for that
-mode and the planner starts the work in the same turn. Anything else, including a typed reply, keeps
+You can accept edits, ask before each edit, use auto mode, or keep planning. Auto mode is offered in
+the terminal client and the desktop window, which have a way to leave it, and not in an editor
+through ACP, the local host, a background session or a one-shot run. The approving choices leave plan
+mode for the mode they name and the planner starts the work in the same turn. Anything else, including a typed reply, keeps
 plan mode and tells the planner the plan was not approved. Bypassing is never offered. The question
 is put every time, and an answer is not remembered the way an answer to
 [`ask_user`](#ask_user) is, so the same plan proposed again after you went back to plan mode is asked

@@ -137,6 +137,11 @@ struct Session {
     /// The effort level the editor picked for this session, sent with each turn and recorded
     /// nowhere, as `/effort session` is (ACP-14). `None` is no pick.
     effort: Option<Effort>,
+    /// The requests of this session that are waiting to be sent again, as the editor was last told
+    /// (ACP-21), keyed by the run that waits: `None` for the turn's own and a delegate's number for
+    /// a delegate's. Several runs can wait at once, so one run's next phase is not the end of
+    /// another's wait.
+    waits: std::collections::BTreeMap<Option<String>, Value>,
 }
 
 /// One model of the roster, as the `model` option offers it.
@@ -220,6 +225,41 @@ impl Shared {
         }));
     }
 
+    /// Clear every retry status the editor was sent for `session` (ACP-21). Nothing is sent where
+    /// none is showing, so a prompt that never waited is answered with no extra update.
+    fn clear_retry(&mut self, session: &str) {
+        let Some(held) = self.sessions.get_mut(session) else {
+            return;
+        };
+        if !std::mem::take(&mut held.waits).is_empty() {
+            self.notify(session, retry_update(&Value::Null));
+        }
+    }
+
+    /// A request of `run` is waiting to be sent again with `status`, which the editor is told
+    /// (ACP-21).
+    fn begin_wait(&mut self, session: &str, run: Option<String>, status: &Value) {
+        let Some(held) = self.sessions.get_mut(session) else {
+            return;
+        };
+        held.waits.insert(run, status.clone());
+        self.notify(session, retry_update(status));
+    }
+
+    /// The wait of `run` is over (ACP-21). The editor is told `null` once no run waits, and the
+    /// status of a run that still does while one does, so the end of one wait does not hide
+    /// another's. Nothing is sent where `run` was not waiting.
+    fn end_wait(&mut self, session: &str, run: &Option<String>) {
+        let Some(held) = self.sessions.get_mut(session) else {
+            return;
+        };
+        if held.waits.remove(run).is_none() {
+            return;
+        }
+        let showing = held.waits.values().next().cloned().unwrap_or(Value::Null);
+        self.notify(session, retry_update(&showing));
+    }
+
     /// Record that `session` is now in `mode`, and say so (ACP-14). Nothing is sent where the
     /// session is not held or was already in that mode, so a change the editor asked for and the
     /// bridge's own report of it are told once.
@@ -249,12 +289,23 @@ impl Shared {
     }
 
     fn reply(&mut self, id: Value, outcome: Result<Value, (i64, String)>) {
-        self.send(match outcome {
-            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-            Err((code, message)) => {
-                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
-            }
-        });
+        match outcome {
+            Ok(result) => self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
+            Err((code, message)) => self.reply_error(id, code, message, None),
+        }
+    }
+
+    /// An error reply, with the `data` member where there is one to send.
+    fn reply_error(&mut self, id: Value, code: i64, message: String, data: Option<Value>) {
+        let mut error = json!({ "code": code });
+        error["message"] = Value::String(message);
+        if let Some(data) = data {
+            error["data"] = data;
+        }
+        let mut line = json!({ "jsonrpc": "2.0" });
+        line["id"] = id;
+        line["error"] = error;
+        self.send(line);
     }
 
     /// Put a form to the editor with `elicitation/create` and remember what its answer is for.
@@ -1155,6 +1206,38 @@ pub(crate) fn plain(text: &str) -> String {
     without_loading(&pictured(text))
 }
 
+/// The `session_info_update` that sets the retry status to `status`, or clears it where that is
+/// null (ACP-21). The key is this program's own, in the update's `_meta`, where the protocol lets
+/// an agent put what it alone defines.
+fn retry_update(status: &Value) -> Value {
+    json!({ "sessionUpdate": "session_info_update", "_meta": { "bravebot/retry": status } })
+}
+
+/// The time since the epoch, as the bridge's clock reads it.
+fn now() -> std::time::Duration {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
+/// The retry status of a `phase` event's `retry`: the attempt, and the UTC times of the next
+/// attempt and of giving up, found by adding the milliseconds the bridge sent to `now`, rounded up
+/// to the second. `givesUpAt` is null where the bridge sent no window. `None` where `retry` is not
+/// a wait, so there is nothing to show (ACP-21).
+fn retry_status(retry: &Value, now: std::time::Duration) -> Option<Value> {
+    let attempt = retry["attempt"].as_u64()?;
+    let in_ms = retry["in_ms"].as_u64()?;
+    let at = |after: u64| {
+        let millis = now.as_millis().saturating_add(u128::from(after));
+        crate::update_status::timestamp(u64::try_from(millis.div_ceil(1000)).unwrap_or(u64::MAX))
+    };
+    Some(json!({
+        "attempt": attempt,
+        "nextRetryAt": at(in_ms),
+        "givesUpAt": retry["gives_up_in_ms"].as_u64().map(at),
+    }))
+}
+
 /// The trust question for a session in `directory`: its title, the answer that grants it and what a
 /// yes does.
 ///
@@ -1488,6 +1571,9 @@ fn path_of(uri: &str) -> Option<String> {
 // ---------------------------------------------------------------- events
 
 fn finish(shared: &mut Shared, session: &str, reason: &str) {
+    // A status that says a request is waiting is moot once the prompt is answered (ACP-21), and is
+    // cleared before the answer so the editor does not keep it past the turn.
+    shared.clear_retry(session);
     // What the editor was still asked is moot with the turn, and an answer to it later has
     // nothing to answer.
     shared.asked.retain(|_, asked| match asked {
@@ -1546,6 +1632,31 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 update["cost"] = cost.clone();
             }
             shared.notify(&session, update);
+        }
+        // A request waiting to be sent again (ACP-21): the driver's own count and timers, as
+        // wall-clock times, and nothing a service wrote. A phase with no wait ends the wait of the
+        // run it names, and a delegate that is no longer working has none.
+        "phase" => {
+            let run = data["delegate"].as_str().map(String::from);
+            match retry_status(&data["retry"], now()) {
+                Some(status) => shared.begin_wait(&session, run, &status),
+                None => shared.end_wait(&session, &run),
+            }
+        }
+        "agents" => {
+            let agents = data["agents"].as_array().map_or(&[][..], Vec::as_slice);
+            let working = |id: &str| {
+                agents
+                    .iter()
+                    .any(|agent| agent["id"].as_str() == Some(id) && agent["state"] == "working")
+            };
+            // A number can be used again, so a finished entry ends the wait only where no entry
+            // of that number is still working.
+            for id in agents.iter().filter_map(|agent| agent["id"].as_str()) {
+                if !working(id) {
+                    shared.end_wait(&session, &Some(id.to_string()));
+                }
+            }
         }
         // The session's title, first set from the person's own prompt (SESSION-4) or renamed, with
         // its control characters pictured as any text sent over ACP is (ACP-6).
@@ -1779,17 +1890,47 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 | Asked::Trust { session: of, .. }
                 | Asked::Form { session: of, .. } => *of != session,
             });
+            // This branch answers the prompt without `finish`, and a turn can fail while the wait
+            // is still showing (ACP-21).
+            shared.clear_retry(&session);
             let Some(held) = shared.sessions.get_mut(&session) else {
                 return;
             };
             held.tools.clear();
             if let Some(id) = held.prompt.take() {
-                shared.reply(id, Err((INTERNAL, message)));
+                let (code, data) = failure_error(data);
+                shared.reply_error(id, code, message, data);
             }
         }
         name if name.ends_with(".request") => question(&mut shared, &session, name, data),
         _ => {}
     }
+}
+
+/// The code and `data` of the error a failed prompt ends with (ACP-8).
+///
+/// `kind` is the failure's category, a closed name the bridge chose and no service wrote. A
+/// failure of the unauthorized category has the code ACP gives an error that asks the person to
+/// authenticate, and any other failure has the internal error code. `status` and `retryAfterMs`
+/// are the numbers the engine parsed from the reply, copied as they are, and each is left out
+/// where the engine had none. No text a service sent is in `data`, and a failure with no category
+/// has no `data`.
+fn failure_error(failed: &Value) -> (i64, Option<Value>) {
+    let Some(category) = failed["category"].as_str() else {
+        return (INTERNAL, None);
+    };
+    let code = if category == bravebot_agent::Category::Unauthorized.name() {
+        AUTH_REQUIRED
+    } else {
+        INTERNAL
+    };
+    let mut data = json!({ "kind": category });
+    for field in ["status", "retryAfterMs"] {
+        if let Some(number) = failed[field].as_u64() {
+            data[field] = json!(number);
+        }
+    }
+    (code, Some(data))
 }
 
 fn say(shared: &mut Shared, session: &str, text: &str) {
@@ -3627,6 +3768,181 @@ mod tests {
         );
     }
 
+    /// ACP-21: the times come from the milliseconds the bridge sent added to the clock and
+    /// rounded up to the second, `givesUpAt` is null where a count decides, and a `retry` that is
+    /// not a wait has no status.
+    #[test]
+    fn a_retry_status_is_the_attempt_and_the_two_times_worked_out_from_the_clock() {
+        let now = std::time::Duration::from_millis(1_700_000_000_500);
+        assert_eq!(
+            retry_status(
+                &json!({ "attempt": 4, "in_ms": 38_000, "gives_up_in_ms": 3_130_000 }),
+                now,
+            ),
+            Some(json!({
+                "attempt": 4,
+                "nextRetryAt": "2023-11-14T22:13:59Z",
+                "givesUpAt": "2023-11-14T23:05:31Z",
+            }))
+        );
+        assert_eq!(
+            retry_status(
+                &json!({ "attempt": 2, "in_ms": 1_000, "gives_up_in_ms": null }),
+                now,
+            ),
+            Some(json!({
+                "attempt": 2,
+                "nextRetryAt": "2023-11-14T22:13:22Z",
+                "givesUpAt": null,
+            }))
+        );
+        assert_eq!(retry_status(&Value::Null, now), None);
+        assert_eq!(retry_status(&json!({ "attempt": 2 }), now), None);
+    }
+
+    fn phase_event(retry: &Value) -> Event {
+        delegate_phase_event(retry, &Value::Null)
+    }
+
+    fn delegate_phase_event(retry: &Value, delegate: &Value) -> Event {
+        Event::new(
+            "phase",
+            "s",
+            json!({ "phase": "reconnecting", "retry": retry, "delegate": delegate }),
+        )
+    }
+
+    fn agents_event(states: &[(&str, &str)]) -> Event {
+        let listed: Vec<Value> = states
+            .iter()
+            .map(|(id, state)| json!({ "id": id, "state": state }))
+            .collect();
+        Event::new("agents", "s", json!({ "agents": listed }))
+    }
+
+    /// ACP-21: one run's phase or finish does not end another run's wait. While the turn and a
+    /// delegate both wait, the turn's next phase leaves the delegate's status showing, and the
+    /// editor is sent `null` only when the last wait ends, whether by a phase or by the delegate
+    /// finishing.
+    #[test]
+    fn one_runs_wait_ending_does_not_clear_another_runs_status() {
+        let wait = json!({ "attempt": 2, "in_ms": 1_000, "gives_up_in_ms": null });
+        let none = Value::Null;
+        let (shared, written) = shared_with(false, false, Session::default());
+        on_event(&shared, phase_event(&wait));
+        on_event(&shared, delegate_phase_event(&wait, &json!("d1")));
+        on_event(&shared, delegate_phase_event(&none, &none));
+        let sent = updates(&written);
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert_eq!(
+            sent[2]["_meta"]["bravebot/retry"]["attempt"], 2,
+            "the turn's next phase hid the delegate's wait: {sent:?}"
+        );
+        // Still working: its entry in the list does not end the wait.
+        on_event(&shared, agents_event(&[("d1", "working")]));
+        assert_eq!(updates(&written).len(), 3);
+        on_event(&shared, agents_event(&[("d1", "finished")]));
+        let sent = updates(&written);
+        assert_eq!(sent.len(), 4, "{sent:?}");
+        assert!(sent[3]["_meta"]["bravebot/retry"].is_null(), "{sent:?}");
+        on_event(&shared, agents_event(&[("d1", "finished")]));
+        assert_eq!(updates(&written).len(), 4, "a second finish sent a clear");
+    }
+
+    fn updates(written: &Arc<Mutex<Vec<Value>>>) -> Vec<Value> {
+        written
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|message| message["params"]["update"].clone())
+            .collect()
+    }
+
+    /// ACP-21: a wait sends one update for each retry the bridge reports, so a retry whose times
+    /// change while the phase stays `reconnecting` is sent again, and the first phase that is not a
+    /// wait clears the status once.
+    #[test]
+    fn each_retry_is_sent_and_the_next_phase_clears_the_status_once() {
+        let (shared, written) = shared_with(false, false, Session::default());
+        on_event(
+            &shared,
+            phase_event(&json!({ "attempt": 2, "in_ms": 1_000, "gives_up_in_ms": null })),
+        );
+        on_event(
+            &shared,
+            phase_event(&json!({ "attempt": 3, "in_ms": 2_000, "gives_up_in_ms": 60_000 })),
+        );
+        for phase in ["reconnecting", "thinking", "thinking"] {
+            on_event(
+                &shared,
+                Event::new("phase", "s", json!({ "phase": phase, "retry": null })),
+            );
+        }
+        let sent = updates(&written);
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert_eq!(sent[0]["sessionUpdate"], "session_info_update");
+        assert_eq!(sent[0]["_meta"]["bravebot/retry"]["attempt"], 2);
+        assert!(sent[0]["_meta"]["bravebot/retry"]["givesUpAt"].is_null());
+        assert_eq!(sent[1]["_meta"]["bravebot/retry"]["attempt"], 3);
+        let next = sent[1]["_meta"]["bravebot/retry"]["nextRetryAt"]
+            .as_str()
+            .unwrap();
+        let gives_up = sent[1]["_meta"]["bravebot/retry"]["givesUpAt"]
+            .as_str()
+            .unwrap();
+        assert!(next.ends_with('Z') && next < gives_up, "{next} {gives_up}");
+        assert_eq!(
+            sent[2],
+            json!({ "sessionUpdate": "session_info_update", "_meta": { "bravebot/retry": null } })
+        );
+    }
+
+    /// ACP-21: a turn with no wait sends no retry update, so the clear is not sent with every phase.
+    #[test]
+    fn a_turn_that_never_waited_sends_no_retry_update() {
+        let (shared, written) = shared_with(false, false, Session::default());
+        for phase in ["planning", "thinking"] {
+            on_event(
+                &shared,
+                Event::new("phase", "s", json!({ "phase": phase, "retry": null })),
+            );
+        }
+        assert!(written.lock().unwrap().is_empty());
+    }
+
+    /// ACP-21: a turn that ends while it waits clears the status before the prompt is answered,
+    /// whether it ends well or with an error, which does not go through `finish`.
+    #[test]
+    fn a_turn_that_ends_while_waiting_clears_the_status_before_the_prompt_answers() {
+        for (ending, data) in [
+            ("turn.done", json!({ "reply": "" })),
+            ("turn.error", json!({ "message": "gave up" })),
+        ] {
+            let (shared, written) = shared_with(
+                false,
+                false,
+                Session {
+                    prompt: Some(json!(7)),
+                    ..Session::default()
+                },
+            );
+            on_event(
+                &shared,
+                phase_event(&json!({ "attempt": 2, "in_ms": 1_000, "gives_up_in_ms": null })),
+            );
+            on_event(&shared, Event::new(ending, "s", data));
+            let written = written.lock().unwrap();
+            assert_eq!(written.len(), 3, "{ending}: {written:?}");
+            let (cleared, answer) = (&written[1], &written[2]);
+            assert_eq!(
+                cleared["params"]["update"]["_meta"]["bravebot/retry"],
+                Value::Null,
+                "{ending}"
+            );
+            assert_eq!(answer["id"], 7, "{ending}");
+        }
+    }
+
     /// ACP-6: the session's title has its control characters pictured like any other text sent
     /// over ACP, so an escape sequence in the person's first line cannot move the editor's cursor.
     #[test]
@@ -4967,6 +5283,154 @@ mod tests {
             !not_permitted.contains("HTTP") && !not_permitted.contains("429"),
             "{not_permitted}"
         );
+    }
+
+    /// The error a prompt ends with where `error` ended its turn: what the bridge sends for the
+    /// failed turn, run through the adapter.
+    fn prompt_error_for(error: &bravebot_agent::turn::TurnError) -> Value {
+        let config = bravebot_config::Config::from_lookup(|key| match key {
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://example.invalid".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("a-key-id".into()),
+            "SERVICES_KEY_AICHAT" => Some("a-signing-key".into()),
+            _ => None,
+        })
+        .unwrap();
+        let data = crate::bridge::failure_fields(error, &config, "chatgpt/gpt-test");
+        let (shared, written) = shared_with(
+            false,
+            false,
+            Session {
+                prompt: Some(json!(7)),
+                ..Session::default()
+            },
+        );
+        on_event(&shared, Event::new("turn.error", "s", data));
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 1, "{written:?}");
+        written[0]["error"].clone()
+    }
+
+    fn egress_status(
+        status: u16,
+        retry_after: Option<std::time::Duration>,
+    ) -> bravebot_agent::turn::TurnError {
+        use bravebot_agent::backend::BackendError;
+        bravebot_agent::turn::TurnError::from(BackendError::from(
+            bravebot_aichat::ChatError::Egress(bravebot_net::EgressError::Status {
+                url: "https://api.example.invalid/v1/responses".to_string(),
+                status,
+                retry_after,
+                body: None,
+            }),
+        ))
+    }
+
+    /// ACP-8: a failed prompt's error carries `data.kind`, the failure's category word, and
+    /// `status` and `retryAfterMs` where the engine parsed them, and the code is `auth_required`
+    /// for the unauthorized category and the internal error code for every other, and a rate limit
+    /// with no wait has no `retryAfterMs`.
+    ///
+    /// The regressions it rejects: one code for every failure, which hides a sign-in that ended
+    /// from an editor, the code chosen from the status number and not the category, and a wait
+    /// sent as `null` or invented where the engine had none.
+    #[test]
+    fn a_failed_prompt_carries_its_category_and_the_sign_in_failure_has_the_auth_required_code() {
+        let limited = prompt_error_for(&egress_status(
+            429,
+            Some(std::time::Duration::from_secs(600)),
+        ));
+        assert_eq!(limited["code"], INTERNAL, "{limited}");
+        assert_eq!(
+            limited["data"],
+            json!({"kind": "rate-limited", "status": 429, "retryAfterMs": 600_000}),
+            "{limited}"
+        );
+
+        let no_wait = prompt_error_for(&egress_status(429, None));
+        assert_eq!(no_wait["code"], INTERNAL, "{no_wait}");
+        assert_eq!(
+            no_wait["data"],
+            json!({"kind": "rate-limited", "status": 429}),
+            "{no_wait}"
+        );
+
+        let unavailable = prompt_error_for(&egress_status(503, None));
+        assert_eq!(unavailable["code"], INTERNAL, "{unavailable}");
+        assert_eq!(unavailable["data"]["kind"], "unavailable", "{unavailable}");
+
+        for error in [
+            egress_status(401, None),
+            egress_status(403, None),
+            bravebot_agent::turn::TurnError::from(bravebot_agent::backend::BackendError::from(
+                bravebot_aichat::ChatError::Account(bravebot_aichat::AccountFailure::Ended),
+            )),
+        ] {
+            let signed_out = prompt_error_for(&error);
+            assert_eq!(signed_out["code"], AUTH_REQUIRED, "{signed_out}");
+            assert_eq!(signed_out["data"]["kind"], "unauthorized", "{signed_out}");
+            assert!(
+                signed_out["message"]
+                    .as_str()
+                    .is_some_and(|message| message.starts_with("the turn failed: ")),
+                "{signed_out}"
+            );
+        }
+        let refused = prompt_error_for(&egress_status(401, None));
+        assert_eq!(refused["data"]["status"], 401, "{refused}");
+    }
+
+    /// ACP-8: a failure of no category has the internal error code and no `data`, and a stopped
+    /// turn is a `cancelled` stop reason and not an error. The stopped turn carries the
+    /// `unauthorized` category on purpose: the `turn.error` arm finishes as `cancelled` before
+    /// `failure_error` runs, so a turn the person stopped must not reach the editor as -32000 and
+    /// ask them to sign in after they pressed stop.
+    #[test]
+    fn a_failed_prompt_with_no_category_has_no_data_and_a_cancelled_one_is_not_an_error() {
+        let (shared, written) = shared_with(
+            false,
+            false,
+            Session {
+                prompt: Some(json!(7)),
+                ..Session::default()
+            },
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "turn.error",
+                "s",
+                json!({"kind": "workspace", "message": "x"}),
+            ),
+        );
+        let answer = {
+            let written = written.lock().unwrap();
+            assert_eq!(written.len(), 1, "{written:?}");
+            written[0].clone()
+        };
+        assert_eq!(answer["error"]["code"], INTERNAL, "{answer}");
+        assert!(answer["error"].get("data").is_none(), "{answer}");
+
+        let (shared, written) = shared_with(
+            false,
+            false,
+            Session {
+                prompt: Some(json!(7)),
+                ..Session::default()
+            },
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "turn.error",
+                "s",
+                json!({"kind": "cancelled", "message": "cancelled", "category": "unauthorized"}),
+            ),
+        );
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 1, "{written:?}");
+        let answer = &written[0];
+        assert!(answer.get("error").is_none(), "{answer}");
+        assert_eq!(answer["result"]["stopReason"], "cancelled", "{answer}");
     }
 
     /// A shared state with one session named `s`, and the lines it wrote.

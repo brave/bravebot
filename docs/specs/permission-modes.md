@@ -818,11 +818,16 @@ In plan mode the planner is offered `propose_plan` in full from the turn's first
 the permission mode alone and never held back for `load_tool`
 ([TOOL-8](tools/tool-surface.md#TOOL-8)); a turn in any other mode is not offered it. It takes the
 plan text and shows it to the
-person with three answers: accept edits, ask before each edit, and keep planning. The two approving
+person with these answers: accept edits, ask before each edit, auto where the client can take a
+session into auto and out of it ([AUTO-1](auto-mode.md#AUTO-1)), and keep planning. The approving
 answers end plan mode for the mode they name, and the planner is told the plan was approved. Any
 other answer, including a typed reply or a skip, leaves the session in plan mode and tells the
 planner it was not approved. A call outside plan mode, from a delegate, or where nobody can be
-asked, asks nobody and changes nothing. Bypassing is not offered (MODE-5). The prompt is put every
+asked, asks nobody and changes nothing. Bypassing is not offered (MODE-5). Auto is offered only to a
+client that has a way out of it: the terminal client and the desktop window, and not an editor's
+ACP server, the local host, a background session, a one-shot run or the plain client. That is a fact
+about the client, fixed when its session is opened, and neither the planner nor a key moves it. The
+prompt is put every
 time: an answer to it is not remembered for the session as an answer to a planner's question is
 ([ASK-8](tools/ask-user.md#ASK-8)), so the same plan proposed after the person has gone back to
 plan mode is asked again.
@@ -844,6 +849,14 @@ invented (MODE-7), so no mode answers it for the person.
 
 `verified-by: bravebot_agent::tools::tests::questions::approving_a_plan_leaves_plan_mode_for_the_mode_chosen`
 `verified-by: bravebot_agent::tools::tests::questions::a_plan_not_approved_leaves_plan_mode_in_force`
+`verified-by: bravebot_agent::tools::tests::questions::auto_is_offered_only_where_the_client_can_reach_it_and_chosen_by_name`
+`verified-by: bravebot_agent::tools::tests::questions::a_handle_nobody_vouched_for_does_not_offer_auto`
+`verified-by: bravebot_agent::tools::tests::questions::a_plan_from_an_untrusted_context_is_refused_where_auto_is_offered`
+`verified-by: bravebot_agent::plan_approval::auto_is_reached_only_through_the_choice_that_is_drawn_for_it`
+`verified-by: bravebot_ui_bridge::scope_tests::a_session_says_it_reaches_auto_unless_its_bridge_opens_every_session_asking`
+`verified-by: bravebot_ui_bridge::bridge::a_reopened_session_says_it_reaches_auto_unless_its_bridge_opens_every_session_asking`
+`verified-by: bravebot_ui_bridge::bridge::a_desktop_fork_says_it_reaches_auto_unless_its_bridge_opens_every_session_asking`
+`verified-by: bravebot_tui::state::tests::a_terminal_session_says_it_reaches_auto`
 `verified-by: bravebot_agent::tools::tests::questions::the_same_plan_proposed_again_is_put_under_a_new_key`
 `verified-by: bravebot_agent::tools::tests::questions::a_plan_proposed_outside_plan_mode_asks_nobody`
 `verified-by: bravebot_agent::tools::tests::questions::a_plan_from_an_untrusted_context_is_refused_and_changes_no_mode`

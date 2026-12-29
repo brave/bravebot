@@ -21,7 +21,7 @@ pub fn answer(status: bravebot_update::Status, running: &str) -> Value {
 
 /// `2026-10-28T09:30:00Z` from seconds since the epoch, so the window's date formatting reads it as
 /// it reads every other.
-fn timestamp(seconds: u64) -> String {
+pub(crate) fn timestamp(seconds: u64) -> String {
     let seconds = i64::try_from(seconds).unwrap_or(i64::MAX);
     let (year, month, day) = bravebot_agent::calendar::civil_from_days(seconds.div_euclid(86_400));
     let time = seconds.rem_euclid(86_400);
