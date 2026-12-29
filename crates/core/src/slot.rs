@@ -255,6 +255,14 @@ enum Entry {
         /// The string is the driver's own rendering of an argv a person endorsed, never anything a
         /// program printed, so it is safe to put back on a screen beside the output.
         from_command: Option<String>,
+        /// Set where the driver could not read everything the program printed, so the bytes are
+        /// only the part that arrived (RUN-13, OUTPUT-1).
+        ///
+        /// A fact about the pipe that the driver recorded when a read failed, never derived from
+        /// the bytes. Only meaningful beside `from_command`, and no label changes with it: the
+        /// bytes stay quarantined exactly as they were. It decides one thing, that `read_output`
+        /// refuses to release them as the program's whole output.
+        incomplete: bool,
         /// The media type, where this slot holds a picture rather than text.
         ///
         /// `Some` means the content is a `data:` URI and belongs in a request as a part rather
@@ -316,6 +324,7 @@ impl fmt::Debug for Entry {
                 home,
                 picture,
                 decoded,
+                incomplete,
                 ..
             } => f
                 .debug_struct("Read")
@@ -323,6 +332,7 @@ impl fmt::Debug for Entry {
                 .field("home", home)
                 .field("picture", picture)
                 .field("decoded", decoded)
+                .field("incomplete", incomplete)
                 .finish_non_exhaustive(),
             Self::Unread(deferred) => f.debug_tuple("Unread").field(deferred).finish(),
         }
@@ -641,6 +651,30 @@ impl SlotStore {
         self.command_of(id).is_some()
     }
 
+    /// Record that the driver could not read everything the program behind this slot printed.
+    pub(crate) fn mark_incomplete(&mut self, id: &SlotId) {
+        if let Some(Entry::Read {
+            incomplete,
+            from_command: Some(_),
+            ..
+        }) = self.slots.get_mut(id)
+        {
+            *incomplete = true;
+        }
+    }
+
+    /// Whether this slot holds only part of what a program printed, because a read of the pipe
+    /// failed. `false` for every slot that is not command output.
+    pub fn is_incomplete(&self, id: &SlotId) -> bool {
+        matches!(
+            self.slots.get(id),
+            Some(Entry::Read {
+                incomplete: true,
+                ..
+            })
+        )
+    }
+
     /// The command that printed this, where one did.
     ///
     /// Metadata, like everything else a caller may ask a slot store: this is the driver's own
@@ -915,6 +949,7 @@ impl SlotStore {
                 path: Some(deferred.path),
                 home: Home::Anywhere,
                 from_command: None,
+                incomplete: false,
                 picture: None,
                 remark: None,
                 decoded,
@@ -1022,6 +1057,7 @@ impl SlotWriter<'_> {
                 verbatim: None,
                 home: Home::Anywhere,
                 from_command: None,
+                incomplete: false,
                 picture: None,
                 origin: None,
                 remark: None,
@@ -1059,6 +1095,7 @@ impl SlotWriter<'_> {
                 verbatim: None,
                 home: Home::Anywhere,
                 from_command: None,
+                incomplete: false,
                 picture: None,
                 origin: None,
                 remark: None,

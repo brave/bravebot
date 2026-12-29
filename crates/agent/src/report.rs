@@ -842,6 +842,43 @@ pub enum Outcome {
         /// of the job rather than as an account of some seconds of it.
         waited: Option<std::time::Duration>,
     },
+    /// How it ended is `ended`, and the driver could not read everything it printed (RUN-13).
+    ///
+    /// Separate from the outcome it wraps because the exit codes and the capture are two facts: a
+    /// pipe that fails to read says nothing of how the stage ended, and the stage's exit says
+    /// nothing of whether its output arrived whole. Built by [`Outcome::with_capture`] and only
+    /// from the status of each stream, which says how many bytes were read before a read failed and
+    /// never what was read or what the failure said.
+    Incomplete {
+        ended: Box<Outcome>,
+        stdout: crate::exec::Capture,
+        stderr: crate::exec::Capture,
+    },
+}
+
+/// The words for a capture that failed, naming each stream that did and how many bytes of it were
+/// read. Built from the two statuses, so nothing a stream said can be in it.
+fn incomplete_notice(stdout: crate::exec::Capture, stderr: crate::exec::Capture) -> String {
+    use crate::exec::Capture;
+    let named = |name: &str, capture: Capture| match capture {
+        Capture::Failed { read } => Some(format!(
+            "reading {name} failed after {}",
+            crate::tools::tally(read, "byte", "bytes")
+        )),
+        Capture::Complete => None,
+    };
+    let failed = [
+        named("standard output", stdout),
+        named("standard error", stderr),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" and ");
+    format!(
+        "The output is incomplete: {failed}, so what is here is only the part that was read and \
+         not the whole of what the program printed."
+    )
 }
 
 /// What the planner is told a stop can leave behind, wherever a run is reported as stopped.
@@ -913,6 +950,27 @@ impl Outcome {
         }
     }
 
+    /// This outcome with the statuses of the two streams it was read from.
+    ///
+    /// The outcome itself where both were read to the end, so an ordinary run is described
+    /// exactly as it was before capture was tracked.
+    #[must_use]
+    pub fn with_capture(self, stdout: crate::exec::Capture, stderr: crate::exec::Capture) -> Self {
+        match stdout.failed() || stderr.failed() {
+            true => Self::Incomplete {
+                ended: Box::new(self),
+                stdout,
+                stderr,
+            },
+            false => self,
+        }
+    }
+
+    /// Whether the output that goes with this outcome is only the part the driver could read.
+    pub fn is_incomplete(&self) -> bool {
+        matches!(self, Self::Incomplete { .. })
+    }
+
     /// How the caller is told it ended.
     ///
     /// A whole sentence rather than the few words a row has room for, and said beside output the
@@ -921,6 +979,15 @@ impl Outcome {
     /// nothing at all.
     pub fn describe(&self) -> String {
         match self {
+            Self::Incomplete {
+                ended,
+                stdout,
+                stderr,
+            } => format!(
+                "{} {}",
+                incomplete_notice(*stdout, *stderr),
+                ended.describe()
+            ),
             Self::Succeeded => "It exited 0.".to_string(),
             Self::Closed { steps } => format!(
                 "It exited 0. {} because the next step closed its input.",
@@ -1008,6 +1075,9 @@ impl Outcome {
     /// The driver's few words about how it ended, for the line the person watching reads.
     pub fn summary(&self) -> String {
         match self {
+            Self::Incomplete { ended, .. } => {
+                bravebot_i18n::t!(run_output_incomplete, ended = ended.summary()).to_string()
+            }
             // Named first among the branches that produce this, because it explains the missing
             // codes that would otherwise be reported as steps killed for no stated reason.
             Self::Stopped(after) => format!(
@@ -2452,5 +2522,79 @@ mod tests {
                 "{name} has no verb of its own"
             );
         }
+    }
+
+    fn failed_after(read: usize) -> crate::exec::Capture {
+        crate::exec::Capture::Failed { read }
+    }
+
+    /// A run whose streams were both read to the end is described exactly as before capture was
+    /// tracked (RUN-13). Wrapping every outcome rejects here.
+    #[test]
+    fn a_run_read_to_its_end_is_described_as_it_always_was() {
+        use crate::exec::Capture::Complete;
+        for outcome in [
+            Outcome::Succeeded,
+            Outcome::Failed {
+                detail: "step 1 exited with status 3".to_string(),
+                confinement: None,
+                hardened_python: false,
+            },
+        ] {
+            let said = (outcome.describe(), outcome.summary());
+            let wrapped = outcome.with_capture(Complete, Complete);
+            assert!(!wrapped.is_incomplete());
+            assert_eq!((wrapped.describe(), wrapped.summary()), said);
+        }
+    }
+
+    /// A failed capture is said to be incomplete, with the stream and how much was read, and the
+    /// way the program ended is still said after it. Dropping the notice leaves "It exited 0."
+    /// standing alone as if the output were whole; dropping the exit sentence loses the code.
+    #[test]
+    fn a_failed_capture_is_described_as_incomplete_and_keeps_how_the_run_ended() {
+        let failed = Outcome::Failed {
+            detail: "step 1 exited with status 3".to_string(),
+            confinement: None,
+            hardened_python: false,
+        };
+        let said = failed
+            .clone()
+            .with_capture(failed_after(7), crate::exec::Capture::Complete)
+            .describe();
+        assert!(said.contains("incomplete"), "{said}");
+        assert!(said.contains("standard output"), "{said}");
+        assert!(said.contains("7 bytes"), "{said}");
+        assert!(!said.contains("standard error"), "{said}");
+        assert!(
+            said.contains("It failed: step 1 exited with status 3."),
+            "the exit is lost: {said}"
+        );
+
+        let clean = Outcome::Succeeded
+            .with_capture(crate::exec::Capture::Complete, failed_after(1))
+            .describe();
+        assert!(
+            clean.contains("incomplete") && clean.contains("standard error"),
+            "{clean}"
+        );
+        assert!(clean.contains("1 byte"), "{clean}");
+        assert!(clean.contains("It exited 0."), "{clean}");
+        assert!(
+            !clean.starts_with("It exited 0."),
+            "the clean sentence stands first, as if the output were whole: {clean}"
+        );
+    }
+
+    /// The line a person reads says the output is incomplete too, and says nothing of it for a run
+    /// that was read to its end.
+    #[test]
+    fn the_summary_of_a_failed_capture_says_so() {
+        let said = Outcome::Succeeded
+            .with_capture(failed_after(0), failed_after(2))
+            .summary();
+        assert!(said.contains("incomplete"), "{said}");
+        let plain = Outcome::Succeeded.summary();
+        assert!(!plain.contains("incomplete"), "{plain}");
     }
 }

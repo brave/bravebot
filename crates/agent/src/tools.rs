@@ -1736,6 +1736,9 @@ impl Jobs {
             } else {
                 continue;
             };
+            // Beside how it ended and never in place of it, as for a foreground run (RUN-13).
+            let (stdout_capture, stderr_capture) = job.running.capture();
+            let outcome = outcome.with_capture(stdout_capture, stderr_capture);
             job.reported = true;
             let changed_a_file = job.wrote();
             let (printed, look) = job.take();
@@ -10565,6 +10568,13 @@ pub(crate) fn read_in_the_result<S: Sink, C: Confirmer, R: Reporter>(
         stopped: None,
         completed: false,
     };
+    // A slot the driver could only partly read is not checked or released as the whole of what
+    // the program printed, so no check is spent on it (OUTPUT-1). From the driver's record that a
+    // read failed; no byte is looked at. Both the result of a run and the account of an ended
+    // job come through here, and `release_output` and the kernel refuse it again.
+    if slots.is_incomplete(slot) {
+        return nothing(None);
+    }
     if !mode.checks_before_promoting(auto_vetting) {
         return nothing(
             release_output(
@@ -10687,6 +10697,18 @@ fn release_output<S: Sink, C: Confirmer>(
     // with the banner they would have carried anyway. As `vet_content`, because the grant is the
     // same shape on both routes: one slot, once, with no rule written.
     let endorsed = mode.released_by(auto_vetting, verdict);
+
+    // Refused before anybody is asked, so a person is not shown output to approve for a release
+    // that is then refused. From the driver's record that a read of the pipe failed; no byte of the
+    // slot is looked at (OUTPUT-1). The kernel refuses it as well, so a route that skips this
+    // does not release it.
+    if slots.is_incomplete(slot) {
+        return Err(Box::new(Produced::problem(format!(
+            "refused: {slot} holds only part of what the program printed, because its output \
+             could not be read to the end, so it cannot be read as the whole. Do not ask for it \
+             again. Run the command again, or say in your reply what you needed from it."
+        ))));
+    }
 
     // A `match` rather than an `if`, so a fourth way of endorsing cannot be added and default to
     // skipping the prompt: a new variant stops compiling here until somebody says which it is.
@@ -14982,6 +15004,10 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 )
                 .run_in_carried(carried_directory.as_deref())
             };
+            // Beside how it ended, never in place of it: a pipe that could not be read says
+            // nothing of the exit codes, and the codes say nothing of whether the output arrived
+            // whole. Read off the status of each stream, which holds a count and no byte (RUN-13).
+            let outcome = outcome.with_capture(ran.stdout_capture, ran.stderr_capture);
             let lines = text.lines().count();
             let mut note = format!("{}, {}", outcome.summary(), tally(lines, "line", "lines"));
             // A read the planner's own call did not make and nothing else on the screen would show:
@@ -16196,7 +16222,10 @@ fn job_output<S: Sink, R: Reporter>(
         // was stopped stops asking about a program that is still printing.
         crate::report::Outcome::Running { ran_for, waited }
     };
-
+    // As a foreground run's outcome carries it: beside how it ended, from the status of each
+    // stream. A pipe that failed while the job was still going is told at this look (RUN-13).
+    let (stdout_capture, stderr_capture) = job.running.capture();
+    let outcome = outcome.with_capture(stdout_capture, stderr_capture);
     // This answer is the account of the finish, so the turn's own look between rounds does not give
     // it a second time (CMDLINE-14). A killed job is finished too: the planner asked for the end of
     // it and was told what it had done, and news of it exiting afterwards is news of nothing.
@@ -19493,6 +19522,9 @@ mod tests {
     /// planner's own words are the same bytes, so the gate a tool went through is the only thing
     /// that tells the two apart. The second is the refusal the clause requires.
     mod arguments;
+    /// OUTPUT-1: the routes that release command output refuse a slot the driver could only
+    /// partly read.
+    mod incomplete_output;
     /// RECALL-4 to RECALL-8: the `remember` tool, called against a state directory of its own.
     #[cfg(unix)]
     mod remember;

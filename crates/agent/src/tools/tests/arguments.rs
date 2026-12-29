@@ -44,7 +44,7 @@ fn routing() -> Routing {
 /// Every capability these tools need, so a capability gate is never what answers:
 /// Every capability these three tools need, so a capability gate is never what answers:
 /// the question each test asks is about the argument.
-fn policy(sink: &mut RecordingSink) -> Policy<'_, RecordingSink> {
+pub(super) fn policy(sink: &mut RecordingSink) -> Policy<'_, RecordingSink> {
     Policy::begin(
         routing(),
         ReleasePlan::new(),
@@ -62,7 +62,7 @@ fn policy(sink: &mut RecordingSink) -> Policy<'_, RecordingSink> {
 /// processor would run on, and the one test that makes a request ends on the failed lookup,
 /// so it states two retries: the count decides how many attempts that takes, and not the
 /// window of BACKEND-55.
-fn config() -> bravebot_config::Config {
+pub(super) fn config() -> bravebot_config::Config {
     bravebot_config::Config::from_lookup(|key| {
         match key {
             bravebot_config::env_var::SIGNING_KEY => Some("test-signing-key"),

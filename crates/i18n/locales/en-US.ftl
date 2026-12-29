@@ -6541,6 +6541,10 @@ verb-unknown = Tool
 landed-in-the-planner = read into the planner's context
 landed-quarantined = not in the planner's context; only an isolated processor can be sent to read it
 landed-reserved = read by nothing: only its name is known
+# The line a person watching reads for a run whose output could not be read to its end: how the run
+# ended (`ended`, already in the person's words) and that what was kept is only part of it. The
+# sentence the planner is sent for the same run is not here.
+run-output-incomplete = { $ended }; its output is incomplete
 reach-no-model = in no model's context: nothing can be sent to read this
 
 # How many calls a delegate has made, where its block shows only the last few.

@@ -2668,6 +2668,11 @@ fn collect_jobs<S: Sink, R: Reporter>(
         // Counts and names the driver minted; `record_look` drops it if the job is no longer held.
         if let Some(Presentation::Quarantined(reference)) = &presented {
             policy.came_from_command(&reference.slot, &ended.line, conversation.quarantine());
+            // From the driver's record that a read of a pipe failed, which no byte of the slot
+            // decides (OUTPUT-1).
+            if ended.outcome.is_incomplete() {
+                policy.came_from_an_incomplete_command(&reference.slot, conversation.quarantine());
+            }
             jobs.record_look(&ended.name, reference.slot.to_string());
         }
         let mut released_from = None;
@@ -2732,7 +2737,14 @@ fn collect_jobs<S: Sink, R: Reporter>(
         let body = match &presented {
             None => {
                 let earlier = ended.look.note_for_nothing_new(&ended.name);
-                format!("{told} It printed nothing {}.{earlier}", tools::Look::SINCE)
+                // Nothing came from the pipe, which is not the same as nothing having been
+                // printed where a read of it failed (RUN-24). `told` already says the output is
+                // incomplete.
+                let nothing = match ended.outcome.is_incomplete() {
+                    true => "None of it was read",
+                    false => "It printed nothing",
+                };
+                format!("{told} {nothing} {}.{earlier}", tools::Look::SINCE)
             }
             Some(Presentation::Visible(text)) => {
                 // A cap bounds what the conversation holds and not what the program printed, so
@@ -2761,6 +2773,12 @@ fn collect_jobs<S: Sink, R: Reporter>(
                             &ended.line,
                             conversation.quarantine(),
                         );
+                        if ended.outcome.is_incomplete() {
+                            policy.came_from_an_incomplete_command(
+                                &reference.slot,
+                                conversation.quarantine(),
+                            );
+                        }
                         format!(
                             "\n\nThe whole of this output, middle included, is a reference:\n{}",
                             reference.describe()
@@ -6371,6 +6389,12 @@ where
                         &command.line,
                         conversation.quarantine(),
                     );
+                    if command.outcome.is_incomplete() {
+                        policy.came_from_an_incomplete_command(
+                            &reference.slot,
+                            conversation.quarantine(),
+                        );
+                    }
                     // A look at a job that handed something over: remember the name the slot got,
                     // so the next result for the job can list it. A name the driver minted; the
                     // look is counted in lines by `Jobs`, and one that held no byte has no
@@ -6563,6 +6587,12 @@ where
                                 &command.line,
                                 conversation.quarantine(),
                             );
+                            if command.outcome.is_incomplete() {
+                                policy.came_from_an_incomplete_command(
+                                    &reference.slot,
+                                    conversation.quarantine(),
+                                );
+                            }
                         }
                         Some(reference)
                     }
@@ -6603,7 +6633,14 @@ where
                 // Nothing to keep from anybody, so no reference to it and no advice about
                 // one. From the size the slot states, which the reference would have put
                 // in front of the planner as "0 bytes" anyway, so no byte is read to decide.
-                let printed_nothing = output.printed_by.is_some()
+                //
+                // Not for a run whose capture failed (RUN-13, RUN-24): a slot of 0 bytes there
+                // says what was read before a read failed, which is not that the program printed
+                // nothing. Decided from the outcome's capture status, which no byte decides.
+                let printed_nothing = output
+                    .printed_by
+                    .as_ref()
+                    .is_some_and(|command| !command.outcome.is_incomplete())
                     && matches!(
                         &presented,
                         Presentation::Quarantined(reference) if reference.bytes == Some(0)
