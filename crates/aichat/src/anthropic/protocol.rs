@@ -599,6 +599,9 @@ impl From<WireUsage> for Usage {
             },
             // This API states no cost (SESSION-43).
             cost: Costs::default(),
+            // The prompt and output counts are the figures a reply states or does not: one of
+            // the two alone states no usage.
+            usage_stated: usage.input_tokens.is_some() && usage.output_tokens.is_some(),
         }
     }
 }
@@ -872,6 +875,29 @@ mod tests {
         }
     }
 
+    /// A report states usage where it holds an input count and an output count. One with only
+    /// one of them, or none, states none.
+    ///
+    /// Rejects: an absent count read as a stated zero, and a report stated from one count.
+    #[test]
+    fn a_usage_report_states_usage_only_where_it_holds_both_counts() {
+        let stated = |usage: WireUsage| Usage::from(usage).usage_stated;
+        assert!(!stated(WireUsage::default()));
+        assert!(!stated(WireUsage {
+            output_tokens: Some(7),
+            ..WireUsage::default()
+        }));
+        assert!(!stated(WireUsage {
+            input_tokens: Some(0),
+            ..WireUsage::default()
+        }));
+        assert!(stated(WireUsage {
+            input_tokens: Some(0),
+            output_tokens: Some(0),
+            ..WireUsage::default()
+        }));
+    }
+
     /// The body this API states: the model, a required ceiling, and a system prompt that is a list
     /// of blocks beside the messages rather than one of them.
     #[test]
@@ -984,6 +1010,20 @@ mod tests {
         assert_eq!(result["tool_use_id"], "toolu_1");
         assert_eq!(result["content"][0]["type"], "text");
         assert_eq!(result["content"][0]["text"], "contents");
+    }
+
+    /// A call recorded under a name this API does not take is sent under the fixed word with its
+    /// id, and the result still answers it.
+    #[test]
+    fn a_call_stored_under_a_name_no_wire_takes_is_sent_under_the_fixed_word() {
+        let body = body_of(&request(&[
+            Message::user("go"),
+            Message::assistant_calling("", vec![call("toolu_1", "functions.read_file", "{}")]),
+            Message::tool_result("toolu_1", "no such tool"),
+        ]));
+        assert_eq!(body["messages"][1]["content"][0]["name"], "unknown_tool");
+        assert_eq!(body["messages"][1]["content"][0]["id"], "toolu_1");
+        assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], "toolu_1");
     }
 
     /// This API refuses an empty text block, and a tool that wrote nothing is a result it takes

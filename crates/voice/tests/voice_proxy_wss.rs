@@ -70,6 +70,15 @@ fn a_wss_voice_mint_goes_to_the_configured_proxy_and_is_not_held_to_loopback() {
         transcription_model: "gpt-4o-mini-transcribe".to_string(),
         api_key: Secret::new("sk-proxy-test-key"),
         instructions: "none".to_string(),
+        noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
+        half_duplex: false,
+        vad_mode: Default::default(),
+        vad_threshold: 0.5,
+        vad_prefix_padding_ms: 300,
+        vad_silence_ms: 500,
+        output_modality: bravebot_voice::config::OutputModality::Audio,
+        input_device: None,
+        output_device: None,
     };
     let mut sink = NullSink;
     let outcome = OpenAiRealtime::connect(&config, &Permissions::default(), &mut sink);

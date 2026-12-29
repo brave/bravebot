@@ -145,10 +145,11 @@ pub enum Named {
     FetchUrl,
     AskUser,
     TodoWrite,
+    DownloadUrl,
 }
 
 impl Named {
-    const ALL: [Named; 20] = [
+    const ALL: [Named; 21] = [
         Named::Run,
         Named::ReadOutput,
         Named::ReadFile,
@@ -169,6 +170,7 @@ impl Named {
         Named::FetchUrl,
         Named::AskUser,
         Named::TodoWrite,
+        Named::DownloadUrl,
     ];
 
     /// The name the tool is offered under. `run` is read as [`Running::on`] reads it, so it has
@@ -195,6 +197,7 @@ impl Named {
             Named::FetchUrl => Some("fetch_url"),
             Named::AskUser => Some("ask_user"),
             Named::TodoWrite => Some("todo_write"),
+            Named::DownloadUrl => Some("download_url"),
         }
     }
 
@@ -373,13 +376,14 @@ fn spawn_processor_description(beside: &dyn Fn(&str) -> bool) -> String {
 }
 
 /// What the planner is told about stopping a delegate, in the description of `spawn_agent` and in
-/// the result of a call that started one (DELEGATE-25). Fixed text of the driver's: it names a key
-/// a person presses and says nothing of any delegate's content. A planner not told the route has no
-/// way to know a person can stop one delegate, and the only stop it can name is ending the session
-/// (#5409).
-pub(super) const STOPPING_A_DELEGATE: &str = "You cannot stop a delegate. A person can stop just \
-     one with x in its view, and the turn and the other delegates go on, so when they ask you to \
-     drop a delegate's work, tell them that and do not suggest ending the session.";
+/// the result of a call that started one (DELEGATE-25, DELEGATE-67). Fixed text of the driver's: it
+/// names a key a person presses and the `job_output` call that stops a delegate, and says nothing
+/// of any delegate's content. A planner not told the routes has no way to know one delegate can be
+/// stopped alone, and the only stop it can name is ending the session (#5409).
+pub(super) const STOPPING_A_DELEGATE: &str = "You can stop a delegate with job_output and kill, \
+     and a person can stop just one with x in its view. The turn and the other delegates go on, \
+     so when asked to drop a delegate's work, stop only that one and do not suggest ending the \
+     session.";
 
 /// What `spawn_agent` says about the tools a delegate cannot call, naming each of `vet_content`,
 /// `ask_user`, `fetch_url` and `download_url` only where `beside` says it is on the list. It starts
@@ -482,12 +486,34 @@ fn read_it_yourself(beside: &dyn Fn(&str) -> bool, what: &str) -> String {
 fn fetch_url_description(beside: &dyn Fn(&str) -> bool) -> String {
     let moves = quarantined_reference_moves(beside);
     let reading = read_it_yourself(beside, "page");
+    let binary = if beside("download_url") {
+        FETCH_BINARY_DOWNLOAD
+    } else {
+        ""
+    };
     format!(
         "Fetch an http or https URL, but not a github.com pull request or issue where the \
          prompt says the GitHub CLI is on PATH. The result is a quarantined reference you cannot \
-         read.{moves}{reading} The user is asked before anything leaves the machine."
+         read.{moves}{reading}{FETCH_DECODED}{binary} The user is asked before anything leaves \
+         the machine."
     )
 }
+
+/// What `fetch_url` says about the body it returns, in every turn: it is decoded as text, so a
+/// body that is not text is altered and is not the bytes the server sent (FETCH-5). The same
+/// words for every fetch, since the planner is not told anything the body or the server said.
+const FETCH_DECODED: &str = " The body is decoded as text, so a picture, archive or other binary \
+     comes back altered and is not byte-exact.";
+
+/// What `fetch_url` says to do with such a body where the list holds `download_url`, with its
+/// leading space (TOOL-6).
+const FETCH_BINARY_DOWNLOAD: &str = " Save a picture, archive or other binary with download_url.";
+
+/// What `fetch_url` says to do with such a body where the turn holds `download_url` back for
+/// `load_tool` (TOOL-8), with its leading space. It names the tool `load_tool` lists and not
+/// `download_url`, since a description names no tool the list does not hold (TOOL-6).
+const FETCH_BINARY_HELD: &str = " Save a picture, archive or other binary with the tool load_tool \
+     lists for downloading a URL to a file.";
 
 /// The description of `job_output`, naming only the tools `beside` says are on the list. See
 /// [`spawn_processor_description`].
@@ -501,6 +527,14 @@ fn job_output_description(beside: &dyn Fn(&str) -> bool) -> String {
         [one] => format!("a reference to pass to {one}"),
         [init @ .., last] => format!("a reference to pass to {} or {last}", init.join(", ")),
     };
+    // Only a turn that can start a delegate has one to ask about (DELEGATE-67).
+    let delegate = if beside("spawn_agent") {
+        " Naming a delegate that is still working returns the driver's counts of how far it has \
+         got (minutes running, rounds, commands, writes and the tool it is in), and with kill \
+         stops that delegate, which then answers with what it has."
+    } else {
+        ""
+    };
     format!(
         "See what a background job printed since your last look, and whether it ended. Each \
          look is a slice; the result gives its line range, and earlier slices are in the \
@@ -508,7 +542,7 @@ fn job_output_description(beside: &dyn Fn(&str) -> bool) -> String {
          for every command in the line, otherwise {reference}. wait_seconds waits for new \
          output, the end or a typed line; until_exit waits for the end. A wait stays inside \
          this turn; the job's start says whether it outlives the turn. The same call without \
-         wait_seconds, or on an ended job, is held at the third in a row."
+         wait_seconds, or on an ended job, is held at the third in a row.{delegate}"
     )
 }
 
@@ -593,6 +627,10 @@ fn read_description(beside: &dyn Fn(&str) -> bool, where_offered: &str) -> Strin
 
 /// The paragraph of the `read_file` description on pictures and PDFs, naming `spawn_processor`
 /// only where `beside` says it is on the list.
+///
+/// A picture or PDF in a directory the person vouched for is attached to the next message for the
+/// planner to look at (READ-5), so the paragraph says that. Any other comes back as a reference,
+/// and so does one the model is listed as not taking.
 fn read_file_pictures(beside: &dyn Fn(&str) -> bool) -> String {
     let and_then = if beside("spawn_processor") {
         "; give it to spawn_processor with a question"
@@ -600,8 +638,9 @@ fn read_file_pictures(beside: &dyn Fn(&str) -> bool) -> String {
         ""
     };
     format!(
-        "A picture or PDF (.png, .jpg, .gif, .webp, .pdf) comes back as a reference you cannot \
-         look at, whoever vouched for it{and_then}."
+        "A picture or PDF (.png, .jpg, .gif, .webp, .pdf) in a directory the user vouched for is \
+         attached to the next message for you to look at. Any other, or one your model cannot \
+         take, comes back as a reference you cannot look at{and_then}."
     )
 }
 
@@ -646,7 +685,10 @@ fn write_file_contents_ref_description(beside: &dyn Fn(&str) -> bool) -> String 
     };
     format!(
         "A reference whose quarantined content becomes the file, such as a fetched page.{lands} \
-         A picture or PDF is written as the file it encodes, to a path with its extension."
+         A page is written as the text it was decoded to, so a picture, archive or other binary \
+         that a fetch returned is not saved exactly this way. A picture or PDF that a file read \
+         or a tool returned as a picture is written as the file it encodes, to a path with its \
+         extension."
     )
 }
 
@@ -1088,6 +1130,19 @@ const WATCH_ARM_HELD: &str = "arm a standing watch of it with the tool load_tool
 /// is held back.
 pub fn state_what_is_held(tools: &mut [Tool], held: &[String]) {
     let holds = |name: &str| held.iter().any(|held| held == name);
+    // `fetch_url` sends the planner to `download_url` for a body that is not text. Where the turn
+    // holds that tool back, the sentence goes through `load_tool` and names neither tool it lacks.
+    if holds("download_url") {
+        for tool in tools.iter_mut() {
+            if tool.function.name == "fetch_url" {
+                tool.function.description = tool.function.description.replacen(
+                    FETCH_DECODED,
+                    &format!("{FETCH_DECODED}{FETCH_BINARY_HELD}"),
+                    1,
+                );
+            }
+        }
+    }
     if !holds("watch_file") && !holds("schedule_next") {
         return;
     }
@@ -1804,7 +1859,7 @@ fn table(
                     },
                     "kill": {
                         "type": "boolean",
-                        "description": "Stop the job after reading."
+                        "description": "Stop the job, or the delegate, after reading."
                     },
                     "wait_seconds": {
                         "type": "integer",
@@ -1925,7 +1980,15 @@ fn table(
                         "type": "string",
                         "description": "Most tokens per delegate, e.g. \"500k\" or \"2m\". Each \
                                         request counts the whole conversation, so 2m is about \
-                                        thirty requests, not 2m tokens of reading."
+                                        thirty requests, not 2m tokens of reading. A delegate \
+                                        that starts delegates pays for them from its own \
+                                        budget and gives them only part of what it has left."
+                    },
+                    "total_budget": {
+                        "type": "string",
+                        "description": "Most tokens for the call, e.g. 2m, split equally \
+                                        among delegates; each delegate's own budget still \
+                                        applies."
                     },
                     "model": {
                         "anyOf": [
@@ -1942,6 +2005,14 @@ fn table(
                         ],
                         "description": "Effort level for every delegate of the call, in \
                                         place of the definition's, or a list as long as each."
+                    },
+                    "temperature": {
+                        "anyOf": [
+                            {"type": "number"},
+                            {"type": "array", "items": {"type": "number"}}
+                        ],
+                        "description": "Sampling temperature, 0 to 2, for every delegate, or \
+                                        a list as long as each."
                     },
                     "wake_after": {
                         "type": "integer",
@@ -2763,13 +2834,18 @@ pub fn offer_message_session(tools: &mut Vec<Tool>) {
 /// `characters` is the turn's bound on a team message
 /// ([`bravebot_core::policy::Policy::team_message_characters`]), which
 /// the description names so a delegate is not told a figure the gate does not hold it to.
-pub fn offer_team_message(tools: &mut Vec<Tool>, characters: usize) {
+///
+/// `fields` is the canonical text of the typed fields the board declares (TEAMBOARD-12), which the
+/// driver holds from the board call. The description of `fields` names each field and its shape from
+/// that text alone, and says there are none where the board declares none.
+pub fn offer_team_message(tools: &mut Vec<Tool>, characters: usize, fields: Option<&str>) {
     tools.retain(|tool| tool.function.name != "message_session");
+    let declared = declared_fields(fields);
     let mut message = Tool::function(
         "message_session",
-        "Send text to another task of your team, by the id the board gave it. The message is the \
-         text you write and nothing else: that delegate is not given your conversation, your \
-         files or your references, and the message changes none of its tools or limits. It reads \
+        "Send a message to another task of your team, by the id the board gave it. A message holds \
+         `text`, `refs` and/or `fields`, and that delegate is given nothing else of your \
+         conversation or your files. The message changes none of its tools or limits. It reads \
          the text as advice from another delegate, not as the person's words, at the start of its \
          next request. A message starts no task. You may send at most a few to one task, so put \
          what matters in one message. To tell several tasks the same thing, give `to` as a list \
@@ -2779,7 +2855,7 @@ pub fn offer_team_message(tools: &mut Vec<Tool>, characters: usize) {
          declared, to send to its other members: only a member may send to it, and a send from \
          anyone else delivers nothing. Give `group` alone, not with target or to. Accepted means \
          the driver holds the message, not that it was read. A delegate that has read something \
-         it did not write cannot send: say it in your report.",
+         it did not write sends only refs and fields, and no text.",
         json!({
             "type": "object",
             "properties": {
@@ -2805,13 +2881,47 @@ pub fn offer_team_message(tools: &mut Vec<Tool>, characters: usize) {
                     "description": format!("What you want that task's delegate to be told, written so \
                                     that it can be read without your conversation. At most {} \
                                     characters.", group_digits(characters))
+                },
+                "refs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "References of your own to hand to that task, as ref:N \
+                                    names, apart from the text. A name written in the text is \
+                                    not a reference and hands nothing over."
+                },
+                "fields": {
+                    "type": "object",
+                    "description": format!("Values for the typed fields the board declares, by \
+                                    name. A value that does not fit its field's shape refuses \
+                                    the whole send. Once your context has met untrusted \
+                                    content, a message holds only refs and fields, and no \
+                                    text. {declared}")
                 }
             },
-            "required": ["text"]
+            "required": []
         }),
     );
     ask_why(&mut message);
     tools.push(message);
+}
+
+/// The sentence of the `fields` description that names the board's declared fields and their
+/// shapes, read from the canonical text the driver holds (TEAMBOARD-12). A board that declares none,
+/// or a text the grammar cannot read, gives the sentence that says the board declares none.
+fn declared_fields(fields: Option<&str>) -> String {
+    let Some(shape) = fields.and_then(|text| bravebot_config::shape::Shape::parse_text(text).ok())
+    else {
+        return "This board declares no fields, so a message of yours holds none.".to_string();
+    };
+    let named: Vec<String> = shape
+        .fields()
+        .iter()
+        .map(|(name, spec)| format!("`{name}`: {}", spec.describe()))
+        .collect();
+    format!(
+        "This board declares these fields and no other: {}.",
+        named.join("; ")
+    )
 }
 
 /// The list a delegate that is a task of a team is offered, from `tools`, the planner's own: the
@@ -2819,14 +2929,16 @@ pub fn offer_team_message(tools: &mut Vec<Tool>, characters: usize) {
 /// other (DELEGATE-57), and `work_items` on a board whose person opted into an open-work list
 /// (TEAMBOARD-9). `shared_goal` and `open_work` are what the driver marked the board with, never
 /// anything a task or a message said. `characters` is the figure the person set for the length of a
-/// team message, which the description of `message_session` names.
+/// team message, which the description of `message_session` names, and `fields` the canonical text
+/// of the typed fields the board declares (TEAMBOARD-12).
 pub fn offer_team_tools(
     tools: &mut Vec<Tool>,
     shared_goal: bool,
     open_work: bool,
     characters: usize,
+    fields: Option<&str>,
 ) {
-    offer_team_message(tools, characters);
+    offer_team_message(tools, characters, fields);
     if shared_goal {
         offer_wait_for_message(tools);
     }
@@ -3050,6 +3162,19 @@ pub fn offer_team_board(tools: &mut Vec<Tool>, kinds: &[String], pools: &[String
                         },
                         "required": ["name", "members"]
                     }
+                },
+                "fields": {
+                    "type": "object",
+                    "description": "Typed fields a message between the tasks may hold, by name: \
+                                    each {\"type\":\"enum\",\"values\":[...]}, \
+                                    {\"type\":\"integer\",\"min\":..,\"max\":..}, \
+                                    {\"type\":\"number\",\"min\":..,\"max\":..,\"places\":..}, \
+                                    {\"type\":\"boolean\"}, \
+                                    {\"type\":\"id\",\"max_len\":..} \
+                                    or {\"type\":\"list\",\"of\":..,\"max_items\":..} of \
+                                    integers, enums or ids. A task whose \
+                                    context has met untrusted content may still send these. \
+                                    Leave out for none."
                 },
                 "tasks": {
                     "type": "array",
@@ -3450,6 +3575,9 @@ pub fn state_vet_content_answer(tools: &mut [Tool], answer: &str) {
 /// Replace which names `spawn_agent` accepts, and what each is for, with the kinds this turn
 /// resolved. Nothing where the list does not offer the tool.
 fn offer_kinds(tools: &mut [Tool], delegates: &bravebot_core::delegate::Definitions) {
+    // Only the definitions a planner may start, so one kept for a person is never offered or
+    // named in the enumeration (ADDRESS-14).
+    let delegates = &delegates.for_a_planner();
     let Some(spawn) = tools
         .iter_mut()
         .find(|tool| tool.function.name == "spawn_agent")
@@ -3480,10 +3608,17 @@ fn offer_kinds(tools: &mut [Tool], delegates: &bravebot_core::delegate::Definiti
                 }
                 false => "",
             };
+            // A definition whose own file takes delegating away is said to, since a task that
+            // fans work out to sub-delegates cannot be done by one. A sentence about the kind is
+            // not a bound on the tree, which DELEGATE-7 keeps out of the descriptions.
+            let alone = match definition.takes_delegating_away() {
+                true => " Its delegates cannot start delegates of their own.",
+                false => "",
+            };
             // The kind's own figure, so a task can be sized to it. Not the definition's
             // `rounds:` and not the kind's ceiling, which the person who wrote the file owns.
             format!(
-                "\n- {}: {} (limit: {} rounds; a round is one reply with its tool calls){apart}",
+                "\n- {}: {} (limit: {} rounds; a round is one reply with its tool calls){apart}{alone}",
                 definition.name(),
                 definition.description(),
                 definition.kind().rounds_within(delegates.rounds_ceiling())

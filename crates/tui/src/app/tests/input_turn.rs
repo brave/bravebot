@@ -1616,6 +1616,7 @@ fn a_suggestion_is_asked_for_only_after_a_turn_that_answered() {
 fn a_suggestions_cost_is_charged_to_the_session() {
     let mut session = Session::new("none");
     session.charge_suggestion(bravebot_aichat::protocol::Usage {
+        usage_stated: true,
         cost: Default::default(),
         prompt_tokens: 90,
         completion_tokens: 30,

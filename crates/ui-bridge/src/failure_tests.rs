@@ -609,7 +609,7 @@ fn the_window_is_sent_the_agents_line_for_a_reply_that_reached_its_output_limit(
 
 /// CHATGPT-8: what is sent about a failure is the fixed names and the counts, and nothing a
 /// reply, a request or a settings file held. The keys are `kind`, `message`, `category`,
-/// `attempts` and `status`, the name, the sentence and the command of the account's failure, the
+/// `attempts`, `status` and `retryAfterMs`, the name, the sentence and the command of the account's failure, the
 /// agent's line and the setting names in it, which are `null` for a failure of the account, and,
 /// since this fixture's category is `refused`, the backend, the model and the fields left out
 /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)).
@@ -643,6 +643,7 @@ fn the_failure_sent_holds_only_fixed_names_and_counts() {
             "leftOutFields",
             "message",
             "model",
+            "retryAfterMs",
             "status"
         ],
         "{sent}"
@@ -820,6 +821,43 @@ fn the_window_is_sent_the_agents_line_for_an_account_with_no_credit() {
         );
         assert_eq!(billed["backend"], Value::Null, "{billed}");
     }
+}
+
+/// BACKEND-37: a refusal the service reported in the body of a reply reaches the window as the
+/// agent's own line, which says which refusal it was and that no HTTP status came with it. A
+/// refusal that came as a status is left to the window's own words.
+///
+/// The faults this rejects: no line sent for a reported refusal, which leaves the window saying only
+/// that the request was refused, and a line sent for every refusal.
+#[test]
+fn the_window_is_sent_the_agents_line_for_a_refusal_reported_in_the_reply() {
+    let reported = failed_with(ChatError::Reported {
+        failure: bravebot_aichat::anthropic::protocol::Failure::NotFound,
+    });
+    assert_eq!(reported["category"], "refused", "{reported}");
+    assert_eq!(reported["status"], Value::Null, "{reported}");
+    let said = reported["failureMessage"].as_str().unwrap_or_default();
+    assert!(
+        said.starts_with(
+            "The service said in its reply, with no HTTP status, that what the request named was \
+             not found"
+        ),
+        "{reported}"
+    );
+    assert!(!said.contains('`'), "{reported}");
+
+    let with_a_status = failed_with(ChatError::Egress(bravebot_net::EgressError::Status {
+        url: "https://service.example.invalid/v1/chat".to_string(),
+        status: 400,
+        retry_after: None,
+        body: None,
+    }));
+    assert_eq!(with_a_status["category"], "refused", "{with_a_status}");
+    assert_eq!(
+        with_a_status["failureMessage"],
+        Value::Null,
+        "{with_a_status}"
+    );
 }
 
 /// BACKEND-37: the model a refused failure names is the configured name spelled and pictured the

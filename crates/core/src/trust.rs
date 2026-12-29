@@ -417,6 +417,16 @@ pub struct TrustStore {
     ///
     /// [RUN-5]: ../../../docs/specs/tools/run.md
     confined_lines_in: Option<String>,
+    /// The keys whose trusting rule a completed write made, because the bytes it wrote were
+    /// trusted (TRUST-4), and no decision has replaced it since.
+    ///
+    /// Not a rule and not a decision: such a rule labels what a file holds and grants nothing a
+    /// person was asked for, so [`TrustStore::trusted_by_a_write`] lets a reader of the map that
+    /// compares what a session may reach leave it out. A rule that is copied keeps its place in
+    /// the set, one met with another map keeps it only where both maps hold it, and one read back
+    /// from a record keeps it through the record's own word for it. A rule with none of these
+    /// counts as a decision: wrong only in the direction that reports more.
+    written: std::collections::BTreeSet<String>,
 }
 
 impl TrustStore {
@@ -433,6 +443,7 @@ impl TrustStore {
             rules: BTreeMap::new(),
             case: CaseSource::default(),
             confined_lines_in: None,
+            written: std::collections::BTreeSet::new(),
         }
     }
 
@@ -562,7 +573,41 @@ impl TrustStore {
     /// Record that `path` and everything beneath it is trusted.
     pub fn trust(&mut self, path: &str) {
         let key = self.key(path);
+        self.written.remove(&key);
         self.rules.insert(key, Some(Integrity::Trusted));
+    }
+
+    /// Record that a completed write of trusted bytes left `path` and everything beneath it
+    /// trusted (TRUST-4). The rule is the one [`TrustStore::trust`] makes, and the map remembers
+    /// that a write made it, which [`TrustStore::trusted_by_a_write`] says.
+    pub fn trust_written(&mut self, path: &str) {
+        let key = self.key(path);
+        self.rules.insert(key.clone(), Some(Integrity::Trusted));
+        self.written.insert(key);
+    }
+
+    /// Whether the rule at `key`, a key [`TrustStore::keyed`] gave, was made by a completed write
+    /// and not by a decision since.
+    pub fn trusted_by_a_write(&self, key: &str) -> bool {
+        self.written.contains(key)
+    }
+
+    /// Whether the rule at `key`, a key [`TrustStore::keyed`] gave, trusts it and was made by a
+    /// decision: an answer, `/add-dir`, a named file or a record of one, and not a completed write.
+    pub fn trusted_by_a_decision(&self, key: &str) -> bool {
+        self.rules.get(key) == Some(&Some(Integrity::Trusted)) && !self.written.contains(key)
+    }
+
+    /// [`TrustStore::rules`] with whether a completed write made each rule, for a record that has
+    /// to keep the difference (TRUST-4).
+    pub fn rules_with_origin(&self) -> impl Iterator<Item = (&str, Option<Integrity>, bool)> {
+        self.rules.iter().map(|(key, integrity)| {
+            (
+                self.named(key),
+                *integrity,
+                self.written.contains(key.as_str()),
+            )
+        })
     }
 
     /// Record that `path` and everything beneath it is untrusted.
@@ -571,12 +616,14 @@ impl TrustStore {
     /// when untrusted bytes are written somewhere.
     pub fn distrust(&mut self, path: &str) {
         let key = self.key(path);
+        self.written.remove(&key);
         self.rules.insert(key, Some(Integrity::Untrusted));
     }
 
     /// Leave this subtree undecided, overriding any broader decision.
     pub fn undecide(&mut self, path: &str) {
         let key = self.key(path);
+        self.written.remove(&key);
         self.rules.insert(key, None);
     }
 
@@ -657,6 +704,8 @@ impl TrustStore {
         };
         self.rules
             .retain(|key, decision| !beneath(key) || *decision == Some(Integrity::Untrusted));
+        let rules = &self.rules;
+        self.written.retain(|key| rules.contains_key(key));
         self.rules.keys().any(|key| beneath(key))
     }
 
@@ -684,6 +733,8 @@ impl TrustStore {
         if self.rules.len() == before {
             return false;
         }
+        let rules = &self.rules;
+        self.written.retain(|held| rules.contains_key(held));
         if self.integrity_at_key(&key) == Some(Integrity::Trusted) {
             self.rules.insert(key, None);
         }
@@ -723,6 +774,7 @@ impl TrustStore {
             rules,
             case: self.case.clone(),
             confined_lines_in,
+            written: self.written.intersection(&other.written).cloned().collect(),
         }
     }
 
@@ -902,6 +954,7 @@ impl TrustStore {
             rules: self.rules.clone(),
             case: case.into(),
             confined_lines_in: self.confined_lines_in.clone(),
+            written: self.written.clone(),
         }
     }
 
@@ -1683,6 +1736,58 @@ fn covers_bytes(prefix: &[u8], path: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trust_a_write_made_is_known_until_a_decision_or_a_withdrawal_replaces_it() {
+        let mut store = TrustStore::new("/work");
+        store.trust_written("a.md");
+        assert!(store.trusted_by_a_write(&store.key("a.md")));
+        assert_eq!(
+            store.integrity_of(&store.key("a.md")),
+            Some(Integrity::Trusted)
+        );
+        store.trust("a.md");
+        assert!(!store.trusted_by_a_write(&store.key("a.md")));
+        store.trust_written("b.md");
+        store.distrust("b.md");
+        assert!(!store.trusted_by_a_write(&store.key("b.md")));
+        store.trust_written("c.md");
+        assert!(store.withdraw_trust("c.md"));
+        assert!(!store.trusted_by_a_write(&store.key("c.md")));
+        store.trust_written("d.md");
+        let copy = store.clone();
+        assert!(copy.trusted_by_a_write(&copy.key("d.md")));
+        assert!(
+            !store
+                .meet(&TrustStore::new("/work"))
+                .trusted_by_a_write(&store.key("d.md"))
+        );
+    }
+
+    /// A trust a person gave is told from one a write left, and the origin is listed for a record.
+    #[test]
+    fn a_decision_is_told_from_a_write_and_the_origin_is_listed() {
+        let mut store = TrustStore::new("/work");
+        store.trust("a.md");
+        store.trust_written("b.md");
+        store.distrust("c.md");
+        assert!(store.trusted_by_a_decision(&store.key("a.md")));
+        assert!(!store.trusted_by_a_decision(&store.key("b.md")));
+        assert!(!store.trusted_by_a_decision(&store.key("c.md")));
+        assert!(!store.trusted_by_a_decision(&store.key("absent.md")));
+        let listed: Vec<_> = store
+            .rules_with_origin()
+            .map(|(path, integrity, written)| (path.to_owned(), integrity, written))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                ("a.md".to_owned(), Some(Integrity::Trusted), false),
+                ("b.md".to_owned(), Some(Integrity::Trusted), true),
+                ("c.md".to_owned(), Some(Integrity::Untrusted), false),
+            ]
+        );
+    }
 
     /// Ancestor lookups must preserve root handling and explicit undecided boundaries.
     #[test]

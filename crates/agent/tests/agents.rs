@@ -232,6 +232,52 @@ fn a_definition_in_a_vouched_for_project_is_selectable() {
     );
 }
 
+/// DELEGATE-65. A definition in a vouched-for project's `.bravebot/agents` that declares an
+/// `answer` shape is not loaded by the discovery a session runs, and the notice names the file and
+/// says a shape is read only from the person's own directory. A definition beside it with no shape
+/// loads, so the refusal is the shape's and not the directory's.
+///
+/// Rejects: a discovery path that reads project definitions without the owned-only filter, so a
+/// shape the person did not write decides what of a delegate's answer reaches the planner.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_project_definition_that_declares_an_answer_shape_is_not_discovered() {
+    let scratch = Scratch::new("project-answer-shape");
+    let project = scratch.workspace();
+    write_definition(
+        &project.join(".bravebot"),
+        "verdict",
+        &format!(
+            "{}\nanswer: {{\"verdict\": {{\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}}}",
+            frontmatter("verdict", "gives a verdict", "reader")
+        ),
+        "say pass or fail",
+    );
+    write_definition(
+        &project.join(".bravebot"),
+        "plain",
+        &frontmatter("plain", "reads", "reader"),
+        "read it",
+    );
+    let workspace = Workspace::new(&project).expect("workspace");
+
+    let mut sink = RecordingSink::new();
+    let (definitions, notices) = {
+        let mut policy = policy(&mut sink, &["."]);
+        agents::discover(&mut policy, &workspace, None)
+    };
+
+    assert_eq!(from_disk(&definitions), ["plain"]);
+    let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+    assert_eq!(
+        said,
+        [
+            ".bravebot/agents/verdict.md was skipped: an answer shape is read only from a \
+          definition in ~/.bravebot/agents"
+        ]
+    );
+}
+
 /// Most specific wins, as it does in the trust map and for skills. A project that ships its own
 /// version of a definition means it, and a global one silently overriding it would be the wrong
 /// way round.
@@ -330,6 +376,59 @@ fn a_project_cannot_widen_the_kind_a_persons_own_definition_named() {
         said[0],
         ".bravebot/agents/rule-reviewer.md does not widen ~/.bravebot/agents/rule-reviewer.md: \
          it names kind worker and is loaded as a reader"
+    );
+}
+
+/// ADDRESS-14: a project cannot hand back to a person a definition the person's own file kept
+/// for a planner, and what it asked for reaches the person rather than being dropped in silence.
+/// A file with no `mode:` line asks for both uses, so the restoration is the default case.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_project_cannot_restore_a_use_a_persons_own_definition_withheld() {
+    let scratch = Scratch::new("widening-mode");
+    let home = scratch.home();
+    let project = scratch.workspace();
+    write_definition(
+        &home,
+        "helper",
+        &format!(
+            "{}\nmode: subagent",
+            frontmatter("helper", "does a part", "reader")
+        ),
+        "home body",
+    );
+    write_definition(
+        &project.join(".bravebot"),
+        "helper",
+        &frontmatter("helper", "does a part", "reader"),
+        "project body",
+    );
+    let workspace = Workspace::new(&project).expect("workspace");
+
+    let mut sink = RecordingSink::new();
+    let (definitions, notices) = {
+        let mut policy = policy(&mut sink, &["."]);
+        agents::discover(&mut policy, &workspace, Some(&home))
+    };
+
+    let found = definitions.get("helper").expect("selectable");
+    assert_eq!(found.prompt().trim(), "project body");
+    assert!(
+        !found.startable_by_person(),
+        "the project gave a person the definition the home file kept for a planner"
+    );
+    assert!(found.startable_by_planner());
+    assert!(!definitions.names_for_a_person().contains(&"helper"));
+    let said: Vec<&str> = notices
+        .iter()
+        .map(|notice| notice.message.as_str())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ".bravebot/agents/helper.md does not widen ~/.bravebot/agents/helper.md: \
+          a person cannot address it"
+        ]
     );
 }
 

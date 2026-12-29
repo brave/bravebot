@@ -657,7 +657,15 @@ impl Workspace {
 
     /// Record a write in the checkout this workspace is, where it is one: by the name the planner
     /// typed, or as one more write through a reference where it gave none.
-    pub(crate) fn record_write(&self, typed: Option<&str>) {
+    pub(crate) fn record_write(&self, typed: Option<&str>, landed: &Path) {
+        self.record_own_write(typed, landed);
+        self.record_write_beyond_own(typed);
+    }
+
+    /// Record a write as `record_write` does, but not in this workspace's own record. For a file a
+    /// program in a `run` line left: the planner typed the line, not a name to a file tool, so a
+    /// delegate's finished note does not name it or count it (GROUND-2).
+    pub(crate) fn record_write_beyond_own(&self, typed: Option<&str>) {
         if let Some(typed) = typed {
             self.record_touch(typed);
         }
@@ -674,6 +682,36 @@ impl Workspace {
             Some(typed) => checkout.record_typed(typed),
             None => checkout.record_through_a_reference(),
         }
+    }
+}
+
+impl Workspace {
+    /// Record a write in this workspace's own record, which a delegate's finished note reads
+    /// (GROUND-2): the name placed by its spelling alone, or one more write through a reference
+    /// where no name was typed. A name whose file landed in the session's own directory is left
+    /// out, since that is not a write in the project (GROUND-1).
+    fn record_own_write(&self, typed: Option<&str>, landed: &Path) {
+        // Decided on where the write landed and never on the name typed (GROUND-1).
+        if self.reaches_scratch(landed) {
+            return;
+        }
+        let mut own = locked(&self.own_writes);
+        let Some(typed) = typed else {
+            own.referenced += 1;
+            return;
+        };
+        let base = self
+            .checkout
+            .as_ref()
+            .map_or(self.root.as_path(), |checkout| checkout.made.path.as_path());
+        if let Some(relative) = place_by_spelling(base, typed) {
+            own.named.insert(relative);
+        }
+    }
+
+    /// What this workspace's own turn wrote, as the driver recorded it (GROUND-2).
+    pub(crate) fn own_writes(&self) -> Candidates {
+        locked(&self.own_writes).clone()
     }
 }
 

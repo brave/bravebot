@@ -339,7 +339,7 @@ starts.
 `verified-by: bravebot_ui_bridge::addressing::an_address_to_a_definition_that_is_no_bot_runs_under_it_for_one_turn`
 `verified-by: bravebot_ui_bridge::addressing::an_address_naming_nothing_resolved_sends_nothing_and_names_it`
 `verified-by: by-construction (the desktop's main process is not a crate this workspace compiles; ui/scripts/addressing.test.mjs holds sendAddressedTurn, given a fake request, to sending turn.send with address only for a name among the definition rows mentions.offer returned, to keeping a host bot's definition standing beside the pick, to sending nothing and returning no_such_definition, listing the definitions a bare @ offers, for a name absent from them or present only as a file row, to returning needs_a_task for an empty prompt and bad_request for a name that is not a slug; ui/scripts/sanitise.test.mjs holds address sent by a window on turn.send to being stripped; ui/scripts/addressing.test.mjs holds route to queueing a line with a definition picked while a turn runs; make check-ui runs both)`
-`verified-by: by-construction (in the interface a name reaches a turn only through Session::address or Session::work_under; the first's one caller settles the Action::Address that only the /agent branch of dispatch_command returns, and dispatch_command is reached from the input box's key handler and from the queue that handler filled; the second's one caller is the event loop before its first turn, with the name main took off the command line or the one the record carries, which only Handle::set_agent writes, from that same argument or the session's own standing definition; a session in lines and a one-shot run put a name on a Task only from that same argument; and the turn reads the name off the session as it starts, so nothing a turn produced sets one)`
+`verified-by: by-construction (in the interface a name reaches a turn only through Session::address or Session::work_under; the first's one caller settles the Action::Address that only the /agent branch of dispatch_command returns, and dispatch_command is reached from the input box's key handler and from the queue that handler filled; Session::work_under is called from the event loop before its first turn, with the name main took off the command line or the one the record carries, which only Handle::set_agent writes, from that same argument or the session's own standing definition, and from address_the_row in crates/tui/src/app/bot.rs, which the bots layout calls with the definition name on the row the person chose and which does not call Handle::set_agent; a session in lines and a one-shot run put a name on a Task only from that same argument; and the turn reads the name off the session as it starts, so nothing a turn produced sets one)`
 
 <a id="ADDRESS-4"></a>
 ### ADDRESS-4: a conversation that has met untrusted content addresses a definition anyway
@@ -365,9 +365,11 @@ went on.
 
 The set is the one [delegation.md](delegation.md) fixes before every turn: the three kinds, which
 are this program's own, and whatever definitions resolved from a source somebody vouched for, less
-any in the project a `deny` rule covers ([PERM-7](permissions.md#PERM-7)). A name is compared
-against it and matches or does not. A name matching nothing runs nothing and says so, and there is
-no spelling of it that reaches a file nobody vouched for.
+any in the project a `deny` rule covers ([PERM-7](permissions.md#PERM-7)). A person addresses
+only the part of it whose definitions a person may start, and a planner selects only the part
+whose definitions a planner may start ([ADDRESS-14](#ADDRESS-14)). A name is compared against the
+part that applies and matches or does not. A name matching nothing in it runs nothing and says so,
+and lists only that part. There is no spelling of a name that reaches a file nobody vouched for.
 
 `/agent` with a name and no task runs nothing and says a task is needed, rather than starting a
 definition on an empty one.
@@ -703,13 +705,44 @@ reason in [ADDRESS-11](#ADDRESS-11).
 `verified-by: bravebot_ui_bridge::addressing::status_says_where_the_definition_was_named_and_gives_its_model`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/reports.test.mjs holds Session Status to an Agent row that says every turn runs under the agent and names the agent setting only where definitionSource is setting; make check-ui runs it)`
 
-## Open questions
+<a id="ADDRESS-14"></a>
+### ADDRESS-14: a definition may restrict who starts it to a person or to a planner
 
-- **Whether a definition may say that it is meant to be addressed.** Nothing above lets a file
-  exclude itself from what a planner may select, or from what a person may address. A field saying
-  which is one more thing a definition means, and the argument for it is that a helper written for
-  one planner to call is noise in the list a person reads. The argument against is that the set is
-  small and a person reading a name they do not recognise loses nothing by it.
+A definition file may carry a `mode:` line. `primary` means only a person starts it, `subagent`
+means only a planner starts it, and `all`, or no line, means both. Any other word means the file is
+not loaded, and the author is told which file and which words are allowed, because a misspelt word
+that withheld nothing would do the opposite of what the line is for. The three built-in kinds
+are started by both.
+
+A person starting a definition means `/agent`, `--agent`, the `agent` setting, a resumed session's
+record, an `@` mention and the desktop's picker. A planner starting it means `spawn_agent`, the
+team board, a `spawns:` catalog and the kinds a delegate is offered. Each list offers only the
+definitions its starter may start, and each refusal lists the same names. The restriction is
+enforced where a name is resolved, not only where a list is drawn: a name that is not startable by
+the starter matches nothing, so an explicit name, a resumed session's record and the `agent`
+setting are refused before any turn is sent.
+
+Where a later source defines a name an earlier one defined, the uses it allows are met with the
+earlier ones: a later file can take a use away and cannot restore one. A replacement that loses a
+use is reported by the same notice as one that narrows its kind.
+
+**Why.** A helper written for a planner to call is noise in the list a person reads, and a
+definition meant for a person is a prompt a planner should not run under. A restriction a project
+could undo would let a checkout hand a person's own definition to a use its author withheld, so the
+uses meet as the kind does.
+
+`verified-by: bravebot_core::delegate::a_later_definition_cannot_restore_a_use_an_earlier_one_took_away`
+`verified-by: bravebot_core::delegate::the_sets_a_planner_and_a_person_choose_from_hold_only_the_entries_allowing_the_use`
+`verified-by: bravebot_core::policy::a_definition_is_addressed_and_started_only_by_the_uses_it_allows`
+`verified-by: bravebot_agent::agents::a_mode_line_names_who_may_start_the_definition`
+`verified-by: bravebot_agent::agents::a_mode_word_that_is_no_use_loads_nothing_and_says_so`
+`verified-by: bravebot_agent::agents::a_project_cannot_restore_a_use_a_persons_own_definition_withheld`
+`verified-by: bravebot_core::policy::a_board_task_cannot_name_a_definition_kept_for_a_person`
+`verified-by: bravebot_agent::turn::a_notice_for_a_planner_only_name_lists_no_planner_only_name`
+`verified-by: bravebot_tui::app::tests::naming::a_definition_kept_for_a_planner_is_not_listed_or_addressed_by_agent`
+`verified-by: bravebot_tui::app::tests::naming::the_at_list_leaves_out_a_definition_kept_for_a_planner`
+`verified-by: bravebot_ui_bridge::addressing::the_at_list_leaves_out_a_definition_kept_for_a_planner`
+`verified-by: bravebot_cli::running::a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_person_may_use`
 
 ## Known costs
 

@@ -173,14 +173,19 @@ fn body_of<'a>(source: &'a str, name: &str) -> &'a str {
 fn every_handover_goes_through_the_one_that_gives_back_and_takes_again() {
     let terminal = include_str!("../terminal.rs");
 
-    for entry in [
-        "edit_prompt",
-        "show_transcript",
-        "open_file_in_editor",
-        "edit_body",
-        "suspend_session",
+    for (source, entry) in [
+        (terminal, "edit_prompt"),
+        (terminal, "edit_memory"),
+        (terminal, "show_transcript"),
+        (terminal, "open_file_in_editor"),
+        (terminal, "edit_body"),
+        (terminal, "suspend_session"),
+        (
+            include_str!("../bots_screen.rs"),
+            "edit_memory_with_no_session",
+        ),
     ] {
-        let body = body_of(terminal, entry);
+        let body = body_of(source, entry);
         assert!(
             body.contains("handed_over("),
             "`{entry}` does not go through `handed_over`"

@@ -27,6 +27,14 @@ pub(super) fn finish_of<T>(
     match (delegated, ran) {
         (_, None) => Finish::Lost,
         (Ok(_), Some((took, rounds))) => Finish::Answered { took, rounds },
+        // A refused typed answer has its own fixed name, so the trail counts it apart from every
+        // other failure and the caller's sentence is chosen from the name alone (DELEGATE-65).
+        (Err(TurnError::AnswerRefused), Some((took, rounds))) => Finish::Failed {
+            took,
+            rounds,
+            why: ANSWER_REFUSED,
+            cause: None,
+        },
         (Err(error), Some((took, rounds))) => match error.ending() {
             crate::outcome::Ending::Stopped { .. } => Finish::Stopped { took, rounds },
             ending => {
@@ -58,20 +66,28 @@ pub(super) fn finish_of<T>(
 pub(super) enum StoppedBy {
     /// The person stopped this delegate alone.
     Person,
+    /// The planner that started this delegate stopped it alone (DELEGATE-67).
+    Planner,
     /// The turn's own stop, which stops every delegate in it. Set by the person's stop, by a
     /// client that cancels the turn on its own, or by the closing of a session.
     Turn,
 }
 
 impl StoppedBy {
-    /// From the flag of the delegate's own stop, never from the error's text.
-    pub(super) fn of(stop_honoured: bool) -> Self {
-        match stop_honoured {
-            true => Self::Person,
-            false => Self::Turn,
+    /// From the flags of the delegate's own stop, never from the error's text. `by_planner` is
+    /// read only where the stop was honoured.
+    pub(super) fn of(stop_honoured: bool, by_planner: bool) -> Self {
+        match (stop_honoured, by_planner) {
+            (true, true) => Self::Planner,
+            (true, false) => Self::Person,
+            (false, _) => Self::Turn,
         }
     }
 }
+
+/// The fixed name a [`Finish::Failed`] gives a delegate whose answer did not fit the shape its
+/// definition declares, in the trail and in the person's note (DELEGATE-65, TRACE-8).
+pub(super) const ANSWER_REFUSED: &str = "answer-refused";
 
 /// The cause a [`Finish::Failed`] names, read back from its fixed name.
 fn cause_named(name: &str) -> Option<crate::outcome::TransportCause> {
@@ -100,20 +116,32 @@ pub(super) fn answered_sentences(
     rounds: usize,
     bound: usize,
     stop_honoured: bool,
+    by_planner: bool,
 ) -> (String, String, String) {
     let reached = rounds >= bound;
     // One lookup per sentence with a name written here (LOCALE-2). The catalog's language counts
     // the rounds (LOCALE-5).
     let note = match (stop_honoured, reached) {
+        (true, _) if by_planner => t!(
+            delegate_answered_stopped_by_planner,
+            kind = kind,
+            rounds = rounds
+        ),
         (true, _) => t!(delegate_answered_stopped, kind = kind, rounds = rounds),
         (false, true) => t!(delegate_answered_at_limit, kind = kind, rounds = rounds),
         (false, false) => t!(delegate_answered, kind = kind, rounds = rounds),
     };
     // Said before the report, in the driver's own words, as whose work a report is
-    // is (DELEGATE-14). The report keeps the label its own context earned.
-    let stopped = match stop_honoured {
-        true => format!("The person stopped the {kind} delegate {id} before it reported. "),
-        false => String::new(),
+    // is (DELEGATE-14). The report keeps the label its own context earned. Who asked for the stop
+    // is read from the flag the ask set (DELEGATE-67).
+    let stopped = match (stop_honoured, by_planner) {
+        (true, true) => {
+            format!("The planner stopped the {kind} delegate {id} before it reported. ")
+        }
+        (true, false) => {
+            format!("The person stopped the {kind} delegate {id} before it reported. ")
+        }
+        (false, _) => String::new(),
     };
     // Beside the report rather than inside it, so the planner reads the same sentence
     // whether it is shown the words or handed a reference to them (AGENT-4). The
@@ -184,6 +212,16 @@ pub(super) fn unfinished_account(
     // a lost thread as lost, and a failure after the person's stop of this delegate is told as
     // that stop as well as the failure.
     let reached = ran.is_some_and(|(_, rounds)| rounds >= bound);
+    // An answer that did not fit is not helped by more rounds: the delegate had one request.
+    if matches!(finish, Finish::Failed { why, .. } if *why == ANSWER_REFUSED) {
+        return (
+            t!(delegate_answer_refused).to_string(),
+            format!(
+                "{TOOL_BUDGET_SPENT} The delegate {id} did not finish. {}",
+                crate::turn::ANSWER_REFUSED_SENTENCE
+            ),
+        );
+    }
     let bound_text = match reached {
         true => format!(
             " It had spent its limit of {}, so the same task will not get further.",
@@ -260,6 +298,7 @@ pub(super) fn unfinished_account(
         // gets further, since a run that was stopped can end differently when started again.
         Finish::Stopped { .. } => match stopped_by {
             StoppedBy::Person => " The person stopped it before it reported.",
+            StoppedBy::Planner => " The planner stopped it before it reported.",
             // Not said to be the person's: the turn's token is also set by a client that cancels
             // the turn on its own and by the closing of a session.
             StoppedBy::Turn => {
@@ -299,6 +338,9 @@ pub(super) fn unfinished_account(
     // Chosen from the variant and the driver's flag, as the stop's own sentence is.
     let person_stop = match (finish, stopped_by) {
         (Finish::Failed { .. }, StoppedBy::Person) => " The person stopped it before it reported.",
+        (Finish::Failed { .. }, StoppedBy::Planner) => {
+            " The planner stopped it before it reported."
+        }
         _ => "",
     };
     let body = format!(
@@ -451,6 +493,52 @@ pub(super) fn work_sentences(
     (seen, format!(" It {did}."))
 }
 
+/// The most paths the planner's sentence about what a delegate wrote names, before it counts the
+/// rest (GROUND-2).
+const WRITTEN_NAMED: usize = 10;
+
+/// What the driver recorded of the order and the places of a delegate's writes, for the planner
+/// beside the count of [`work_sentences`] (GROUND-2): whether a program ran after its last write,
+/// and the paths it wrote, up to [`WRITTEN_NAMED`], with how many more there were.
+///
+/// It says what ran and where a write landed, and nothing of whether a program passed. A delegate
+/// that made no writes is told as having made none, and not as having run nothing after one. A
+/// name is given only where the driver placed it from the name the delegate typed to a file tool,
+/// and only where it is plain (`plain_name` in the delegate module); a write through a reference and a
+/// name that is not plain are counted and not named. No command and no word of a report is in it
+/// (GROUND-6).
+pub(super) fn written_sentences(
+    work: crate::outcome::Work,
+    written: &crate::workspace::Candidates,
+) -> String {
+    let mut said = match (work.writes, work.ran_after_last_write) {
+        (0, _) => " It made no writes, so no program could run after one.".to_string(),
+        (_, true) => " A program ran after its last write.".to_string(),
+        (_, false) => " No program ran after its last write.".to_string(),
+    };
+    if !written.named.is_empty() {
+        let paths: Vec<(&str, String)> = written
+            .named
+            .iter()
+            .map(|path| (path.as_str(), String::new()))
+            .collect();
+        said.push_str(&format!(
+            " The driver recorded writes to {} (it names at most {WRITTEN_NAMED}).",
+            crate::delegate::naming_up_to(&paths, WRITTEN_NAMED)
+        ));
+    } else if work.writes > 0 && written.referenced == 0 {
+        said.push_str(" The driver recorded no write by a name the delegate typed.");
+    }
+    if written.referenced > 0 {
+        said.push_str(&format!(
+            " It also recorded {} through a reference, and does not name the file a reference \
+             holds.",
+            tools::tally(written.referenced, "write", "writes")
+        ));
+    }
+    said
+}
+
 /// What a delegate's end says of its scratch directory, where the driver made one for it alone:
 /// that it has been removed, so what the next step needs must be in the report text or in a file in
 /// the project (DELEGATE-34). `None` where it had none, or kept the session's.
@@ -554,7 +642,12 @@ pub(super) struct Joined {
     pub tokens: u64,
     /// What it did, how many of its writes landed in the session's own directory, and whether it
     /// did it in a checkout of its own, where it came back at all.
-    pub work: Option<(crate::outcome::Work, usize, bool)>,
+    pub work: Option<(
+        crate::outcome::Work,
+        usize,
+        bool,
+        crate::workspace::Candidates,
+    )>,
     /// Whether the driver made a scratch directory for this delegate alone, which went when it
     /// ended (DELEGATE-34). False where none came back.
     pub scratch_removed: bool,
@@ -619,7 +712,7 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
             // of its own built the commit the checkout holds, which has none of this turn's
             // changes in it (TURN-4).
             match working.checkout.as_deref() {
-                None => worked.adopt(round, ended.worked),
+                None => worked.adopt(round, &ended.worked),
                 // A checkout given the working directory's changes was built and tested with
                 // them, so a program run there counts as run against this turn's change, and
                 // what it wrote there is not this turn's (CHECKOUT-23).
@@ -628,7 +721,7 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
                         .carried()
                         .is_some_and(|carried| carried.changed_anything()) =>
                 {
-                    worked.adopt_run(ended.worked)
+                    worked.adopt_run(&ended.worked)
                 }
                 Some(_) => {}
             }
@@ -639,6 +732,7 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
                 ended.worked.work,
                 ended.worked.session_writes,
                 working.checkout.is_some(),
+                ended.worked.written.clone(),
             ));
             (ended.delegated, ran, partial, requests, blocked, work)
         }
@@ -1016,6 +1110,10 @@ mod tests {
             format!("{head} The person stopped it before it reported.")
         );
         assert_eq!(
+            stopped(StoppedBy::Planner, 2),
+            format!("{head} The planner stopped it before it reported.")
+        );
+        assert_eq!(
             stopped(StoppedBy::Turn, 2),
             format!(
                 "{head} The turn was stopped before it reported, which stops every delegate in it."
@@ -1029,13 +1127,13 @@ mod tests {
                  it. It had spent its limit of 9 rounds, so the same task will not get further."
             )
         );
-        for by in [StoppedBy::Person, StoppedBy::Turn] {
+        for by in [StoppedBy::Person, StoppedBy::Planner, StoppedBy::Turn] {
             let told = stopped(by, 2);
             assert!(!told.contains("will not get further"), "{told}");
             assert!(!told.contains("The person stopped the turn"), "{told}");
         }
         // A lost thread is told the same whatever stop flags are passed, since it is not a stop.
-        for by in [StoppedBy::Person, StoppedBy::Turn] {
+        for by in [StoppedBy::Person, StoppedBy::Planner, StoppedBy::Turn] {
             assert_eq!(
                 unfinished_account(&Finish::Lost, None, 9, DelegateId::nth(1), by).1,
                 format!(
@@ -1069,6 +1167,10 @@ mod tests {
             failed("refused", 2, StoppedBy::Person),
             format!("{head}{person}")
         );
+        assert_eq!(
+            failed("rate-limited", 2, StoppedBy::Planner),
+            format!("{head} The planner stopped it before it reported.{limited}")
+        );
         assert_eq!(failed("refused", 2, StoppedBy::Turn), head);
         assert_eq!(
             failed("rate-limited", 2, StoppedBy::Person),
@@ -1093,8 +1195,10 @@ mod tests {
     /// The faults this rejects: the flag ignored, and the flag read inverted.
     #[test]
     fn which_stop_it_was_follows_the_delegate_s_own_stop() {
-        assert_eq!(StoppedBy::of(false), StoppedBy::Turn);
-        assert_eq!(StoppedBy::of(true), StoppedBy::Person);
+        assert_eq!(StoppedBy::of(false, false), StoppedBy::Turn);
+        assert_eq!(StoppedBy::of(false, true), StoppedBy::Turn);
+        assert_eq!(StoppedBy::of(true, false), StoppedBy::Person);
+        assert_eq!(StoppedBy::of(true, true), StoppedBy::Planner);
     }
 
     /// BACKEND-37, DELEGATE-26. A delegate whose request failed in transport is told to the planner
@@ -1381,6 +1485,20 @@ mod tests {
             "le delegue n'a pas pu terminer, apres avoir atteint sa limite de 0 tour"
         );
 
+        // A refused answer's note is the catalog's sentence, and the planner reads the driver's
+        // fixed sentence for it in every language (DELEGATE-65).
+        let refused = note(failed(super::ANSWER_REFUSED, None, 1), Some((took, 1)), 1);
+        assert_eq!(
+            refused.0,
+            "la reponse du delegue ne correspond pas a la forme que declare sa definition, donc \
+             rien n'en est montre"
+        );
+        assert!(
+            refused.1.contains(crate::turn::ANSWER_REFUSED_SENTENCE),
+            "{}",
+            refused.1
+        );
+
         // What the planner reads is the same in French as in the reference.
         assert_eq!(
             note(failed("unavailable", None, 9), Some((took, 9)), 9).1,
@@ -1425,10 +1543,11 @@ mod tests {
             commands,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         };
         let english = (
-            answered_sentences("review", id, 3, 3, false),
-            answered_sentences("review", id, 3, 3, true),
+            answered_sentences("review", id, 3, 3, false, false),
+            answered_sentences("review", id, 3, 3, true, false),
             budget_sentences(Some(1000), 1000, true),
             budget_sentences(Some(1000), 1000, false),
             work_sentences(work(2, 3), 1, false),
@@ -1440,8 +1559,9 @@ mod tests {
         }
 
         // A delegate that answered. French counts none as singular, so 0 and 1 are `tour`.
-        let said =
-            |rounds, bound, stopped| answered_sentences("review", id, rounds, bound, stopped);
+        let said = |rounds, bound, stopped| {
+            answered_sentences("review", id, rounds, bound, stopped, false)
+        };
         assert_eq!(
             said(0, 3, false).0,
             "un delegue review a repondu apres 0 tour"
@@ -1600,6 +1720,7 @@ mod tests {
             commands: 1,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         };
         assert_eq!(
             work_sentences(work, 0, true),
@@ -1626,6 +1747,7 @@ mod tests {
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         };
         assert_eq!(
             work_sentences(work, 1, false),
@@ -1642,6 +1764,50 @@ mod tests {
              directory."
         );
         assert!(!work_sentences(work, 0, false).1.contains("session"));
+    }
+
+    /// GROUND-2, GROUND-6. The planner is told whether a program ran after the delegate's last
+    /// write, from the driver's record: yes, no, or that there were no writes. Paths are bounded
+    /// at ten with the rest counted, a name that is not plain is counted and not named, and a write
+    /// through a reference is counted without a name.
+    ///
+    /// Rejects a delegate with no writes told as having run nothing after one, a name that is not
+    /// plain given to the planner, an eleventh name given, and a reference's file named.
+    #[test]
+    fn written_sentences_say_what_ran_after_the_last_write_and_name_a_bounded_set_of_plain_paths() {
+        use super::written_sentences;
+        use crate::workspace::Candidates;
+        let work = |writes, ran_after_last_write| crate::outcome::Work {
+            writes,
+            commands: 1,
+            ran_after_last_write,
+            ..Default::default()
+        };
+        let none = Candidates::default();
+        assert!(
+            written_sentences(work(1, true), &none).contains("A program ran after its last write.")
+        );
+        assert!(
+            written_sentences(work(1, false), &none)
+                .contains("No program ran after its last write.")
+        );
+        let said = written_sentences(work(0, true), &none);
+        assert!(said.contains("It made no writes") && !said.contains("No program ran after"));
+        let mut many = Candidates::default();
+        for number in 0..12 {
+            many.named.insert(format!("f{number:02}.rs"));
+        }
+        many.named.insert("odd name.rs".to_string());
+        many.referenced = 2;
+        let said = written_sentences(work(3, false), &many);
+        assert!(
+            said.contains("`f00.rs`") && !said.contains("f11.rs") && !said.contains("odd name")
+        );
+        assert!(
+            said.contains("at most 10") && said.contains("more"),
+            "{said}"
+        );
+        assert!(said.contains("2 writes through a reference"), "{said}");
     }
 
     /// CHECKOUT-18. A checkout that could not be removed is reported with its number, the commit it

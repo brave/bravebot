@@ -123,11 +123,16 @@ pub fn definition_named(
     definitions: &Definitions,
     name: &str,
 ) -> Result<Addressed, Unusable> {
-    let Some(definition) = definitions.get(name) else {
+    // A definition meant for a planner alone is not one a person addresses, and is refused as a
+    // name nothing holds is, so the set it lists is the one a person may address (ADDRESS-14).
+    let Some(definition) = definitions
+        .get(name)
+        .filter(|definition| definition.startable_by_person())
+    else {
         return Err(Unusable::Missing(t!(
             agent_no_such_definition,
             name = name,
-            names = definitions.names().join(", ")
+            names = definitions.names_for_a_person().join(", ")
         )));
     };
     if let Some(written) = definition.model()
@@ -293,6 +298,53 @@ mod tests {
         assert!(
             tried.take().is_empty(),
             "a name was tried where none was given"
+        );
+    }
+
+    /// ADDRESS-14. A name only a planner may start is refused as a name nothing holds is, and the
+    /// refusal lists only the names a person may address. A list naming the planner-only
+    /// definition would invite a person to pick one that is then refused, and addressing it would
+    /// let a person into a definition its author kept for a planner.
+    #[test]
+    fn a_name_only_a_planner_may_start_is_not_one_a_person_addresses() {
+        use bravebot_core::delegate::{Definition, Kind};
+        let built = Config::from_lookup(|key| match key {
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://unused.invalid".into()),
+            _ => None,
+        });
+        assert!(built.is_ok(), "the test configuration is not read");
+        let Ok(config) = built else {
+            return;
+        };
+        let mut definitions = Definitions::default();
+        for (name, by_person, by_planner) in [
+            ("both", true, true),
+            ("person-only", true, false),
+            ("planner-only", false, true),
+        ] {
+            definitions.insert(
+                Definition::from_file(name, "d", Kind::Reader, None, "", name)
+                    .startable_by(by_person, by_planner),
+            );
+        }
+
+        assert!(definition_named(&config, &definitions, "both").is_ok());
+        assert!(definition_named(&config, &definitions, "person-only").is_ok());
+        let refused = definition_named(&config, &definitions, "planner-only");
+        assert!(
+            matches!(refused, Err(Unusable::Missing(_))),
+            "a planner-only definition was addressed by a person"
+        );
+        let said = match refused {
+            Err(Unusable::Missing(said)) => said,
+            _ => String::new(),
+        };
+        assert!(said.contains("person-only"), "{said}");
+        assert!(
+            !said.contains("planner-only,") && said.matches("planner-only").count() == 1,
+            "the refusal lists the name it refused as one a person may address: {said}"
         );
     }
 }

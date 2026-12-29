@@ -231,6 +231,12 @@ pub struct Completion {
     /// belongs to the service and is not reported as this. Set by [`bravebot_bedrock`] and by
     /// [`anthropic::AnthropicClient`], whose requests state one.
     pub cut_off: Option<CutOff>,
+    /// How many tokens of the prompt the service never caches for this request, estimated by the
+    /// client from a length alone (SESSION-41). Zero except from a Responses request to a model
+    /// that declares GPT release 6.2 or later and carries instructions. A caller that records the
+    /// request's cache figures takes it off the prompt with
+    /// [`protocol::CacheMissCounts::record_excluding`].
+    pub uncacheable: u64,
 }
 
 /// What a reply the output ceiling stopped was doing when it stopped.
@@ -761,6 +767,7 @@ impl<'a> AichatClient<'a> {
         {
             fields.remove(protocol::EFFORT_FIELD);
         }
+        protocol::spell_tool_names(&mut body);
         if !self
             .gateway
             .as_ref()
@@ -1003,6 +1010,7 @@ impl<'a> AichatClient<'a> {
             context_tokens: usage.prompt_tokens,
             usage,
             cut_off: None,
+            uncacheable: 0,
         })
     }
 
@@ -1183,6 +1191,7 @@ impl<'a> AichatClient<'a> {
             context_tokens: usage.prompt_tokens,
             usage,
             cut_off: None,
+            uncacheable: 0,
         })
     }
 }

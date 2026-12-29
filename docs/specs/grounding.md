@@ -102,6 +102,8 @@ A delegate in the turn's workspace adds its whole record. One in a checkout give
 
 When a delegate is collected, the planner's message about it gains one sentence: "It ran 2 commands and made 1 write in the project." It says "in its own checkout" in place of "in the project" where the delegate worked in one. Zero is said as zero. Where the delegate made write calls that landed in the session's own directory ([GROUND-1](#GROUND-1)), the sentence continues "and 1 in the session directory", with that count, and says nothing more where there were none. A `run` line's writes there are not counted.
 
+The planner's message also says whether a program ran after the delegate's last write: "A program ran after its last write.", "No program ran after its last write.", or, where it made no writes, "It made no writes, so no program could run after one." It then names the paths the delegate wrote, in the driver's words: "The driver recorded writes to `a.rs` and `b.rs` (it names at most 10).", with how many more there were after the tenth. A name is given only where the delegate typed it to a file tool (`write_file`, `edit_file` and the other tools that write a file) and the driver placed it from that spelling, and it is plain (the rule [CHECKOUT-18](checkouts.md#CHECKOUT-18) uses); a write through a reference or under a name that is not plain is counted and not named. A file a program left through a `run` line, such as a redirection's target, is never named, whether or not the working tree's own count includes it, so a delegate whose only action was such a redirection into a directory the tree skips is told it made no writes and is not told the driver recorded any. Writes that landed in the session's own directory are neither the last write nor named. The record is the delegate's own, so it is the same for a delegate in a checkout and one in its parent's workspace. It says what ran and where, never whether it passed, grants no authority, and ends or extends nothing.
+
 Where the kernel made a scratch directory for the delegate alone, which goes when the delegate ends ([DELEGATE-34](delegation.md#DELEGATE-34)), the planner's message continues "Its scratch directory has been removed, so anything the next step needs must be in the report text or in a file in the project." It follows the count and comes before the time sentences. It holds no path, and it is decided by the kernel's record of having made the directory, never by the report.
 
 The sentence sits beside the report, not inside it: after any sentence about a limit or a budget, and before the report. So the planner reads it when the report is a quarantined reference too.
@@ -121,6 +123,12 @@ Two sentences about time follow it, as [DELEGATE-9](delegation.md#DELEGATE-9) sa
 `verified-by: bravebot_agent::turn::a_delegate_that_wrote_in_the_session_directory_is_said_to_have_done_so`
 `verified-by: bravebot_agent::turn::a_worker_that_wrote_in_the_session_directory_is_said_to_have_done_so_and_the_turn_counts_no_write`
 `verified-by: bravebot_agent::turn::a_run_line_that_wrote_in_the_session_directory_is_not_tallied_as_a_session_directory_write`
+`verified-by: bravebot_agent::turn::delegate_end::written_sentences_say_what_ran_after_the_last_write_and_name_a_bounded_set_of_plain_paths`
+`verified-by: bravebot_agent::turn::a_worker_that_ran_a_program_after_its_last_write_is_told_so_and_its_file_is_named`
+`verified-by: bravebot_agent::turn::a_worker_that_wrote_after_its_last_program_is_told_no_program_ran_after_the_write`
+`verified-by: bravebot_agent::turn::a_worker_that_made_no_writes_is_told_so_and_not_that_no_program_ran_after_one`
+`verified-by: bravebot_agent::turn::a_worker_in_a_checkout_and_one_in_the_parents_workspace_are_told_the_same_sentences`
+`verified-by: bravebot_agent::turn::a_worker_that_wrote_twelve_files_is_told_ten_names_and_two_more`
 
 <a id="GROUND-3"></a>
 ### GROUND-3: show the person the same counts, without paths
@@ -179,11 +187,11 @@ The verdict alone decides the goal. A `MET` ends it even if the record shows no 
 <a id="GROUND-6"></a>
 ### GROUND-6: every new sentence is fixed text plus numbers
 
-Every sentence this spec adds is fixed English with counts filled in, like the other sentences about a delegate and like bravebot's other messages to models. None holds any text from a report, an error, a file, a path or a command.
+Every sentence this spec adds is fixed English with counts filled in, like the other sentences about a delegate and like bravebot's other messages to models. None holds any text from a report, an error, a file or a command. The one exception is the sentence of [GROUND-2](#GROUND-2) that names the paths a delegate wrote: each is a name the delegate typed to a file tool, and it is put in the sentence only after the driver's own check that it is plain (at most 200 bytes, of letters, digits and `.` `_` `-` `/` `+` `@` `=` `,` `~`), at most ten of them, each in backticks, the same bound [CHECKOUT-18](checkouts.md#CHECKOUT-18) uses for the paths it names. A name that fails the check is counted and not named.
 
-**Why.** If a sentence carried text from what a delegate or a turn did, it could use that to talk to the planner or the judge.
+**Why.** If a sentence carried text from what a delegate or a turn did, it could use that to talk to the planner or the judge. A name of that kind cannot: it is only a path the delegate typed to a file tool, bounded and made of plain characters, so it cannot carry a sentence.
 
-No new row is needed in [LABEL-8](labels.md#LABEL-8). The counts are bravebot's record of its own actions, which [TURN-4](turns.md#TURN-4) already sends to the planner.
+No new row is needed in [LABEL-8](labels.md#LABEL-8). The counts are bravebot's record of its own actions, which [TURN-4](turns.md#TURN-4) already sends to the planner, and the names are the same kind of plain path [CHECKOUT-18](checkouts.md#CHECKOUT-18) already sends.
 
 `verified-by: bravebot_agent::turn::the_note_for_a_finished_delegate_counts_its_commands_and_writes`
 `verified-by: bravebot_agent::goal::the_record_put_to_the_judge_holds_no_path_and_no_command`

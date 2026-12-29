@@ -532,6 +532,10 @@ impl Workspace {
         &self,
         mut visit: impl FnMut(&Path, &std::fs::Metadata) -> Option<()>,
     ) -> Option<()> {
+        #[cfg(test)]
+        if let Some(left) = super::locked(&self.link_walks_left).as_mut() {
+            *left = left.checked_sub(1)?;
+        }
         let mut budget = self.search_files;
         let roots = std::iter::once(self.root.clone()).chain(self.added_directories());
         for root in roots {

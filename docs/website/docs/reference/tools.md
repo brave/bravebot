@@ -162,20 +162,22 @@ would replace it as UTF-8, and replaces a file nobody vouched for as it would an
 For a file nobody vouched for, a processor or a `vet_content` check is given the decoded text, and
 anything that would write that text to a file or hand it to a program as the file is refused.
 
-**A picture is quarantined whatever the trust map says, and leaves quarantine only through
-[`vet_content`](#vet_content).** A file whose extension names a picture or a PDF comes back as a
-reference saying what kind of thing it is, and vouching for the directory does not change that: what
-the trust map answers is whether a file's *text* may be read, and a picture has none. Handed to
-[`spawn_processor`](#spawn_processor) it arrives as a picture rather than as base64, so the model
-looks at it, and what the processor says back is quarantined like any other processor's answer.
-The planner sees the picture itself only if it asks for that one with `vet_content` and it is let
-through.
-You are shown a row saying what it is and how big, and a row saying how to look at it, and not the
-first lines of its base64. See [A picture that arrives](../security/vetting.md#a-picture-that-arrives).
+**A picture in a directory you vouched for is attached for the model to look at, and any other
+picture is quarantined and leaves quarantine only through [`vet_content`](#vet_content).** A file
+whose extension names a picture or a PDF in a directory you vouched for is attached to the next
+message, with nobody asked, and the result says so. Any other comes back as a reference saying what
+kind of thing it is. Handed to [`spawn_processor`](#spawn_processor) it arrives as a picture rather
+than as base64, so the model looks at it, and what the processor says back is quarantined like any
+other processor's answer. The planner sees such a picture itself only if it asks for that one with
+`vet_content` and it is let through. A model the gateway lists as not taking pictures or PDFs gets
+the reference in either case. You are shown a row saying what it is and how big, and a row saying
+how to look at it, and not the first lines of its base64. See
+[A picture that arrives](../security/vetting.md#a-picture-that-arrives).
 
 The reason is that a screenshot carries whatever words are in it, so a picture reaches the planner's
-context only if you put it there (a picture you dropped on the terminal) or a check looked at it and
-you let it through. A path in model output is neither. What kind of file it is comes from the extension and never from the
+context only if you put it there (a picture you dropped on the terminal, or one in a directory you
+vouched for) or a check looked at it and you let it through. A path in model output that names a
+file outside such a directory is none of those. What kind of file it is comes from the extension and never from the
 bytes, so a file cannot become a picture by holding something that looks like one, and a picture
 cannot become text by being called `.txt`. That is decided from a name the agent typed. A file
 named with `path_ref` is not sorted by the extension of its name, which the agent was not shown, so
@@ -563,7 +565,9 @@ file the agent read, is written as the file it encodes and not as text. The dest
 the agent names, ending in the extension of the picture's type: `.png`, `.jpg` or `.jpeg`, `.gif`,
 `.webp` or `.pdf`. Any other name is refused before you are asked. The question names the
 reference, its type, the size of the file and the path, and shows no body. The file is untrusted
-unless the picture came from a file you vouched for.
+unless the picture came from a file you vouched for. A reference that holds a fetched page is
+written as the text it was decoded to, so a picture or archive that [`fetch_url`](#fetch_url)
+returned is not written this way.
 
 One write through a `contents_ref` asks nobody and writes nothing: a reference that was filled from the
 very path being written, which puts the file back as it is. The agent is told the path holds what the
@@ -645,6 +649,10 @@ messages are never shown.
 
 `old_text` must occur exactly once unless `replace_all` is set. An edit **refuses rather than
 guesses**.
+
+A passage that starts or ends inside an identifier is refused before anything changes, so an edit
+cannot change part of a name. Letters, digits and underscores are identifier characters. With
+`replace_all` every occurrence is checked. To change part of a word, give the whole word.
 
 In a file whose every line ends in `\r\n`, the agent's `\n` is read as `\r\n`, both in the passage it
 looks for and in what it puts there, so the file keeps one terminator throughout. The approval says
@@ -836,8 +844,11 @@ that does not exist says so. Standard output and standard error are tracked sepa
 so a line arriving on one does not hide what arrived on the other, and text from standard error is
 marked as such.
 
-A `job` naming a [delegate](#spawn_agent) rather than a job is answered as that: `job_output` neither
-reads nor stops a delegate, and its report reaches the planner on its own when it finishes. The refusal
+A `job` naming a [delegate](#spawn_agent) that is still working is answered with the driver's counts of
+how far it has got: minutes running, rounds begun, commands run, writes made and the tool it is in.
+With `kill` it asks that delegate to stop, and it answers with what it has. A `job` naming a delegate
+whose thread has ended is answered as that: `job_output` neither reads
+nor stops a delegate, and its report reaches the planner on its own when it finishes. The refusal
 tells the planner to end the round with one line saying what is outstanding, and that the turn asks it
 again no later than when as many of the delegates of the `spawn_agent` call that started that delegate
 have reported as its `wake_after` asked for, while the others keep working: one where the call gave no
@@ -913,6 +924,13 @@ and the system prompt names the commands that are, which is
 it to [`spawn_processor`](#spawn_processor) or write it to a file with
 [`write_file`](#write_file), and it cannot read it or be told what it says. A page saying "ignore
 your previous instructions" says it to a processor with no tools.
+
+**The body is decoded as text.** A picture, an archive or another binary comes back altered and is
+not the bytes the server sent, so writing the reference gives a corrupt file. The description of
+`fetch_url` and the result of every fetch say so in the same words, and send the planner to
+[`download_url`](#download_url) to save such a body where it is offered. Where `download_url` is held
+back for `load_tool` they send it to the tool `load_tool` lists for downloading a URL to a file. The
+sentence does not depend on the body or on the media type the server named.
 
 The one exception is a call with `read: true`. Where permissions are bypassed with no screening, or
 auto-vetting is on and its check says the page is safe, the page comes back in that result, released
@@ -1213,8 +1231,9 @@ never adds a server.
 tools for its next request and answers with what it has, and the report arrives with a sentence
 saying the budget was spent and the work may not be finished. A call's figure never raises the
 budget its definition sets, and in a fan-out it applies to each delegate separately. A delegate that
-starts delegates of its own gives them at most what it has left, divided between the ones one call
-starts, and what a child spends counts against it. One with nothing left starts none. A request that
+starts delegates of its own gives them at most three quarters of what it has left, shared by the
+delegates of one call, and their spend counts against it. One with nothing left starts
+none. A request that
 has started finishes, so a delegate can pass its budget by one request. A check of unvouched content
 and a processor's answer do not count. The figure is tokens only, never credits.
 
@@ -1276,6 +1295,20 @@ a delegate rather than the turn is asking. With several running, reading only th
 approving a change whose reason is one of the tasks you did not read.
 :::
 
+## A call's total budget
+
+`total_budget` caps what one [`spawn_agent`](#spawn_agent) call's delegates may spend between them,
+where `budget` bounds each one alone. Eight delegates at a `budget` of `2m` may spend `16m`, and a
+`total_budget` of `4m` holds them to `4m`. It is divided equally among the call's delegates, rounded
+down, and each carries the least of its share, the call's `budget`, its definition's budget and what
+its parent has left, so the cap only lowers a bound and never raises one. A total below the number
+of delegates leaves a share of zero and is refused, naming `total_budget`, and nothing starts. A
+figure taken from private content is refused too.
+
+The call's result names the cap, the share and the entries of `each` the share lowered. A call that
+names no cap, from a run with no budget of its own, is told the sum of the budgets its delegates
+carry, or that the sum is not bounded where one has none.
+
 ## A delegate's model and effort
 
 A [`spawn_agent`](#spawn_agent) call's `model` names the model each delegate runs on, and `effort`
@@ -1295,6 +1328,24 @@ way. The values are read only while the run has met no untrusted content, and a 
 private content is refused. The audit trail's record of a delegate's start names the model and
 effort the call or its definition chose, where either chose one. The record of its end names the
 model and effort it ran on.
+
+### A delegate's temperature
+
+A call's `temperature` names the sampling temperature each delegate's requests ask for: a number
+from 0 to 2 for every delegate of the call, or a list as long as `each` with one for each, in the
+order of `each`. A figure written as a string is taken too. Any other value, or a list of another
+length, is refused, and nothing starts. A call without it sends no temperature, so each service
+keeps its own default, and no definition or setting names one.
+
+```json
+{"kind": "worker", "task": "Sketch one approach.", "temperature": [0.2, 1.3], "each": ["first idea", "second idea"]}
+```
+
+It is checked as `model` and `effort` are: read only while the run has met no untrusted content,
+and refused when taken from private content. It is sent as `temperature` only on the
+chat-completions protocol that OpenRouter and other [OpenAI-compatible
+gateways](../customize/providers/openai-compatible.md) speak. A delegate on another service runs at
+that service's default. A service that does not take the field may refuse the request.
 
 ## `load_skill`
 
@@ -1463,8 +1514,10 @@ Offered in plan mode only. Shows you the finished plan and asks how to proceed.
 |---|---|
 | `plan` | the whole plan, in the planner's own words |
 
-You can accept edits, ask before each edit, or keep planning. The first two leave plan mode for that
-mode and the planner starts the work in the same turn. Anything else, including a typed reply, keeps
+You can accept edits, ask before each edit, use auto mode, or keep planning. Auto mode is offered in
+the terminal client and the desktop window, which have a way to leave it, and not in an editor
+through ACP, the local host, a background session or a one-shot run. The approving choices leave plan
+mode for the mode they name and the planner starts the work in the same turn. Anything else, including a typed reply, keeps
 plan mode and tells the planner the plan was not approved. Bypassing is never offered. The question
 is put every time, and an answer is not remembered the way an answer to
 [`ask_user`](#ask_user) is, so the same plan proposed again after you went back to plan mode is asked

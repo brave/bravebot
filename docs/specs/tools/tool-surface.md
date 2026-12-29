@@ -9,10 +9,10 @@ governs:
 guards:
   - symbol: Produced::problem
     sites:
-      - crates/agent/src/tools.rs: 273
+      - crates/agent/src/tools.rs: 275
       - crates/agent/src/tools/image_generate.rs: 31
-      - crates/agent/src/tools/message.rs: 32
-      - crates/agent/src/tools/team_board.rs: 11
+      - crates/agent/src/tools/message.rs: 53
+      - crates/agent/src/tools/team_board.rs: 12
       - crates/agent/src/tools/wait_for_message.rs: 2
       - crates/agent/src/tools/work_items.rs: 11
       - crates/agent/src/tools/link.rs: 6
@@ -65,12 +65,12 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`search_skills`](search-skills.md) | `query` | none | matching skills' names and descriptions, or a count of further matches |
 | [`load_tool`](#TOOL-8) ([SERVERS-16](../mcp-servers.md#SERVERS-16) for a server's tool) | `name` | none | confirmation that the tool, a built-in held back or a server's tool, is offered from the next request for the rest of the session |
 | [`todo_write`](todo-write.md) | none | `todos` | confirmation |
-| [`team_board`](team-board.md) (offered only with `swarm` on) | `tasks[].kind`, `tasks[].isolation`, `kind`, `peer_count`, `open_work`, `groups` | `tasks[].id`, `tasks[].title`, `tasks[].instruction`, `tasks[].dependencies`, `goal` | the task count and the ids that start at once |
+| [`team_board`](team-board.md) (offered only with `swarm` on) | `tasks[].kind`, `tasks[].isolation`, `kind`, `peer_count`, `open_work`, `groups` | `tasks[].id`, `tasks[].title`, `tasks[].instruction`, `tasks[].dependencies`, `goal`, `fields` (the declaration of the values a message of the board may carry, [TEAMBOARD-12](team-board.md#TEAMBOARD-12)) | the task count and the ids that start at once |
 | [`work_items`](team-board.md#TEAMBOARD-9) (offered only to the delegates of a shared-goal board with `open_work`) | `action`, `item` | `title`, `description` | the list, or whether the change was made |
 | [`schedule_next`](schedule-next.md) | `delay_seconds`, `noop` | `reason` | the wait that will happen |
 | [`watch_file`](watch-file.md) | `path` | none | confirmation that the watch exists |
 | [`advisor`](advisor.md) | none | `question` | the advisor's reply |
-| [`message_session`](../session-messages.md#MSG-1) | `target`, `to`, `group` (a delegate of a team board only, [DELEGATE-56](../delegation.md#DELEGATE-56), [DELEGATE-57](../delegation.md#DELEGATE-57)) | `text` | confirmation that the message is queued in the other session's process |
+| [`message_session`](../session-messages.md#MSG-1) | `target`, `to`, `group` (a delegate of a team board only, [DELEGATE-56](../delegation.md#DELEGATE-56), [DELEGATE-57](../delegation.md#DELEGATE-57)) | `text`; for a delegate of a team board also `refs`, a list of reference ids, strings, carried unread into the receiver's quarantine ([DELEGATE-45](../delegation.md#DELEGATE-45)); a `refs` of another type, or with an entry that is not a string, refuses the call, and `fields`, values the board declares in the shape grammar ([DELEGATE-43](../delegation.md#DELEGATE-43)) | confirmation that the message is queued in the other session's process |
 | [`wait_for_message`](team-board.md#TEAMBOARD-10) (offered only to the delegates of a shared-goal board, [DELEGATE-57](../delegation.md#DELEGATE-57)) | `timeout_seconds` | none | `message`, `timeout` or `cancelled` |
 | [`ask_user`](ask-user.md) | `questions` | none | what the user answered |
 | [`request_path`](request-path.md) | `path`, `write` | none | what the person answered |
@@ -149,6 +149,23 @@ A call to a built-in the turn holds back and has not loaded ([TOOL-8](#TOOL-8)) 
 unknown name is, with the sentence to call `load_tool` with its name first. It is refused before
 its arguments are checked, it runs nothing, nobody is asked about it, and it is not read ahead.
 
+A call is kept in the conversation under a name a wire takes. Every backend takes a name of 1 to 64
+letters, digits, `_` and `-`, and refuses the whole request for one outside that, so a name
+the model invented that does not fit (a sentence, a path, `tools:weather/get`) would be refused with
+every later request. The driver therefore stores such a call under the fixed word `unknown_tool`,
+which no tool answers to, and sends that word on every wire. A name that fits is stored as it was
+written, whether or not a tool answers to it, so a call to a tool that is offered but refused (a
+delegate's tool the kind does not hold, one taken away by `--tools`, one not yet loaded) keeps its
+own name. The group some models put in front of a name (`functions.todo_write`) is dropped as
+dispatch drops it, and the name that remains is stored. The call keeps its id, and the result that
+answers it says `no such tool` with the name the model wrote, so the model still reads what it
+asked for. The decision is whether the name fits the pattern, a test of the driver's own on a
+string from outside, and the stored name is the name unchanged, the name without the group, or the
+fixed word. The text of a name that does not fit is not in the stored call, the offered tools, or
+any message but that result. A conversation restored from a record, or written by an earlier
+version, that holds such a name is spelled the same way when its request is built on every wire
+([BACKEND-37](../backends.md#BACKEND-37)).
+
 `verified-by: bravebot_agent::turn::an_unknown_tool_is_reported_to_the_model`
 `verified-by: bravebot_agent::turn::a_refused_call_is_reported_as_one`
 `verified-by: bravebot_agent::turn::each_tool_call_is_announced_before_it_runs_and_summarised_after`
@@ -161,6 +178,10 @@ its arguments are checked, it runs nothing, nobody is asked about it, and it is 
 `verified-by: bravebot_agent::turn::a_call_with_an_undeclared_argument_is_not_read_ahead`
 `verified-by: bravebot_agent::mcp::a_server_tool_is_sent_an_argument_its_schema_does_not_declare`
 `verified-by: bravebot_agent::deferred_tools::a_call_to_a_held_back_tool_is_refused_runs_nothing_and_asks_nobody`
+`verified-by: bravebot_agent::turn::a_call_to_an_invented_tool_name_is_sent_back_under_a_fixed_word`
+`verified-by: bravebot_agent::turn::the_conversation_keeps_an_invented_tool_name_only_in_the_result`
+`verified-by: bravebot_agent::turn::a_namespaced_or_ordinary_tool_name_is_stored_as_it_dispatches`
+`verified-by: bravebot_aichat::protocol::a_name_is_taken_by_a_wire_only_as_one_to_sixty_four_letters_digits_underscores_and_hyphens`
 
 <a id="TOOL-7"></a>
 ### TOOL-7: a call whose arguments are not valid JSON is not run, and its error quotes what was received
@@ -337,7 +358,9 @@ refusals and notices of confinement are said only where the list holds `request_
 The descriptions are written from the list as well. `run` names `read_file` and `job_output` in the
 paragraph on watching it carries where the skill `watching` cannot be loaded
 ([RUN-18](run.md#RUN-18)), and `read_output` in its `read` argument, each only where the list
-holds it. `read_file` names `spawn_processor` for a picture, a PDF and the saved outputs of a
+holds it. `read_file` says that a picture or a PDF in a directory the user vouched for is attached
+to the next message for the model to look at ([READ-5](read-file.md#READ-5)), whichever tools the
+list holds, and names `spawn_processor` for any other picture, a PDF and the saved outputs of a
 notebook cell, and `edit_file` for a notebook, `write_file` names `spawn_processor` in its
 `contents_ref` argument, `edit_file` names `write_file`, `repo_map` and `lsp` name `read_file`, and
 `vet_content` names `spawn_processor`, each only where the list holds it. The description of
@@ -349,7 +372,14 @@ holds it ([AGENT-1](spawn-agent.md#AGENT-1)).
 
 `load_skill` names `search_skills`, in its description and in its `name` argument, and
 `search_skills` names `load_skill`, each only where the list holds it. `download_url` names
-`fetch_url` only where the list holds it, and says "any file that is not text" otherwise. `ask_user`
+`fetch_url` only where the list holds it, and says "any file that is not text" otherwise. `fetch_url`
+and the result of a fetch say that a body that is not text comes back altered, and name `download_url`
+as the tool to save it with only where the list holds it. Where the turn holds `download_url` back
+they send the planner to the tool `load_tool` lists for downloading a URL to a file and name neither
+tool, and where the turn has neither they name no tool ([FETCH-5](fetch-url.md#FETCH-5)). The
+`contents_ref` argument of `write_file` says that a fetched page is written as the text it was
+decoded to, and applies the sentence on writing a file as it is encoded only to a picture or PDF that
+a file read or a tool returned as one ([WRITE-9](write-file.md#WRITE-9)). `ask_user`
 names each of `list_files`, `search`, `read_file` and `run`, as the tools to look with before
 asking, only where the list holds it, and where it holds none of them says to report what could not
 be found out. `watch_file` names `schedule_next`, `remember` names `recall` in its `supersedes`
@@ -456,6 +486,9 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::turn::the_refusal_to_edit_an_untrusted_file_names_only_the_tools_the_turn_is_offered`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::a_list_holding_every_tool_gets_the_fetch_job_and_run_texts_it_always_had`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_fetch_description_names_only_the_tools_the_list_holds`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::fetch_url_says_it_decodes_text_and_names_download_url_only_as_the_list_allows`
+`verified-by: bravebot_agent::turn::a_fetch_result_says_the_body_is_decoded_as_text_for_a_page_and_for_binary_alike`
+`verified-by: bravebot_agent::turn::sentences::a_fetch_result_names_download_url_only_as_the_turn_allows`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_job_output_description_names_only_the_tools_the_list_holds`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_job_output_description_says_a_look_is_a_slice_and_earlier_slices_are_earlier_references`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_run_description_names_only_the_tools_the_list_holds`
@@ -481,7 +514,9 @@ without naming a tool to fetch them with.
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::search_and_list_files_are_offered_read_only_where_vet_content_is_and_name_no_check_word`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_job_output_read_argument_names_read_output_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_file_description_names_only_the_tools_the_list_holds`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::the_read_file_description_says_a_picture_in_a_vouched_directory_is_attached`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_write_file_reference_argument_names_spawn_processor_only_where_the_list_holds_it`
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::the_write_file_reference_text_does_not_offer_a_processors_answer_as_a_free_write`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_edit_file_description_names_write_file_only_where_the_list_holds_it`
 `verified-by: bravebot_agent::tools::tests::untrusted_refusals::the_notebook_refusal_names_only_the_routes_the_turn_holds`
 `verified-by: bravebot_agent::tools::tests::untrusted_refusals::a_notebook_nobody_vouched_for_is_refused_in_the_helpers_words`

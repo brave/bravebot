@@ -152,10 +152,11 @@ once per architecture from what the cross-build left in `dist/`, and writes a di
 
 | Reads | Writes |
 | --- | --- |
-| `dist/bravebot-rpc-darwin-arm64`, `dist/bravebot-ui-files-darwin-arm64` | `dist/bravebot-app-darwin-arm64.dmg` |
-| `dist/bravebot-rpc-darwin-amd64`, `dist/bravebot-ui-files-darwin-amd64` | `dist/bravebot-app-darwin-amd64.dmg` |
+| `dist/bravebot-rpc-darwin-arm64`, `dist/bravebot-ui-files-darwin-arm64`, `dist/bravebot-acp-darwin-arm64` | `dist/bravebot-app-darwin-arm64.dmg` |
+| `dist/bravebot-rpc-darwin-amd64`, `dist/bravebot-ui-files-darwin-amd64`, `dist/bravebot-acp-darwin-amd64` | `dist/bravebot-app-darwin-amd64.dmg` |
 
-Those two executables are the agent the app talks to and its secure file helper. A Mac
+Those three executables are the agent the app talks to, its secure file helper, and the ACP server
+an editor starts. A Mac
 cross-build writes them beside the CLI and `make strip` strips them with it, so the agent inside
 the app is the build the CLI asset on the same release page is. They go into the images and are not
 assets of their own, so `make checksums` leaves them out. Each image holds
@@ -196,7 +197,7 @@ make app-tars APP_DOWNLOADS=downloads                     # without
 The release build works this way, so that it never runs bravebot's code with network. The
 comment at the top of the script explains the rules the script must follow for that.
 
-The two executables in `Contents/Resources/` have to be signed on their own before the app is:
+The three executables in `Contents/Resources/` have to be signed on their own before the app is:
 `codesign --deep` does not look there, and notarisation rejects an unsigned one.
 
 `contrib/sign-mac-app.py` does that signing and makes the disk image, for one bundle at a time:
@@ -276,8 +277,8 @@ what the cross-build left in `dist/`, and writes two packages for each:
 
 | Reads | Writes |
 | --- | --- |
-| `dist/bravebot-rpc-linux-arm64`, `dist/bravebot-ui-files-linux-arm64` | `dist/bravebot-app-linux-arm64.deb`, `dist/bravebot-app-linux-arm64.rpm` |
-| `dist/bravebot-rpc-linux-amd64`, `dist/bravebot-ui-files-linux-amd64` | `dist/bravebot-app-linux-amd64.deb`, `dist/bravebot-app-linux-amd64.rpm` |
+| `dist/bravebot-rpc-linux-arm64`, `dist/bravebot-ui-files-linux-arm64`, `dist/bravebot-acp-linux-arm64` | `dist/bravebot-app-linux-arm64.deb`, `dist/bravebot-app-linux-arm64.rpm` |
+| `dist/bravebot-rpc-linux-amd64`, `dist/bravebot-ui-files-linux-amd64`, `dist/bravebot-acp-linux-amd64` | `dist/bravebot-app-linux-amd64.deb`, `dist/bravebot-app-linux-amd64.rpm` |
 
 Both architectures are packaged on one host. `@electron/packager` downloads the Electron runtime
 for the architecture it is asked for, and `dpkg-deb` and `rpmbuild` archive a finished tree rather
@@ -418,9 +419,9 @@ unsigned installer for each:
 | `dist/bravebot-<name>-windows-arm64.exe` | `dist/bravebot-app-windows-arm64-setup.exe` |
 | `dist/bravebot-<name>-windows-amd64.exe` | `dist/bravebot-app-windows-amd64-setup.exe` |
 
-for `<name>` `rpc`, `ui-files`, `desktop-setup` and `desktop-launcher`. The first two go into the
-bundle, as on the Mac. The other two are the installer's setup program and launcher, from
-`crates/windows-setup`. The Windows cross-build writes all four beside the CLI, `make strip` strips
+for `<name>` `rpc`, `ui-files`, `acp`, `desktop-setup` and `desktop-launcher`. The first three go
+into the bundle, as on the Mac. The other two are the installer's setup program and launcher, from
+`crates/windows-setup`. The Windows cross-build writes all five beside the CLI, `make strip` strips
 them with the rest, and `make checksums` leaves them out of the assets.
 
 It runs on any host, and the release runs it on Linux. Everything platform-specific about a Windows
@@ -438,10 +439,10 @@ contrib/sign-windows-app.py ui/dist/bravebot-app-windows-<arch>.tar bravebot-app
 
 The release runs the script on a Windows node with signtool, and `make app-release-windows` runs it
 with `--unsigned`. It reads the tar as untrusted, and signs every PE in it: `Brave Bot.exe`, Electron's
-DLLs, both helpers in `resources/`, the launcher, and a copy of the setup program. It appends them to
-the setup program as its payload and signs that too. The installer leaves the signed copy behind to
-uninstall with, so everything an install leaves is signed. The script's docstring states the
-payload's format, and `crates/windows-setup/src/payload.rs` reads it.
+DLLs, the three executables in `resources/`, the launcher, and a copy of the setup program. It
+appends them to the setup program as its payload and signs that too. The installer leaves the
+signed copy behind to uninstall with, so everything an install leaves is signed. The script's
+docstring states the payload's format, and `crates/windows-setup/src/payload.rs` reads it.
 
 **What the installer does.** `crates/windows-setup` states all of it:
 
@@ -464,8 +465,11 @@ from, and starts nothing from there.
 Each version is installed into its own directory in the install root, and the launcher beside them,
 `Brave Bot.exe`, starts the active one. So an update installs while the app runs, and the next start
 runs the new version. The older version's directory goes once nothing runs from it, at the next
-install. The Start menu entry carries `com.brave.bravebot` as its AppUserModelID, which the app sets
-for itself too, so that Windows takes the windows of every version for the entry's.
+install. The root also holds a copy of the active version's `bravebot-acp.exe`, which each install
+replaces, so the path in an editor's settings stays the same across updates. A server an editor has
+open goes on running, and a later install removes its file. The Start menu entry carries
+`com.brave.bravebot` as its AppUserModelID, which the app sets for itself too, so that Windows takes
+the windows of every version for the entry's.
 
 The first release fixes the install root, the Apps list key and the AppUserModelID, like the macOS
 bundle id and the Linux package name: an installer that changes them installs a second copy beside
@@ -483,10 +487,10 @@ each on a hosted runner of its own architecture, `windows-latest` and `windows-1
 Apps list entry is the one for its scope and the only one, and the installed files are the bundle's,
 byte for byte. The Start menu entry starts the app, and the app starts its agent. Started with
 `ELECTRON_RUN_AS_NODE=1`, with a `--require` in `NODE_OPTIONS`, or with `--inspect`, the app ignores
-each and starts as usual. An update installs while an older version runs and leaves it running, and
-the install after it has stopped removes it. Uninstalling while the app runs changes nothing.
-Uninstalling removes the install and the Start menu entry, and leaves the app's data and
-`~/.bravebot` in place.
+each and starts as usual. An update installs while an older version and its `bravebot-acp.exe` run
+and leaves both running, and the install after they have stopped removes them. Uninstalling while the
+app runs changes nothing. Uninstalling removes the install and the Start menu entry, and leaves the
+app's data and `~/.bravebot` in place.
 
 What that cannot show. A runner's account is an administrator, so no prompt could appear either way:
 that the per-user install needs none shows only in where it installs, and the relaunch as an

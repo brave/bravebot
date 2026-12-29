@@ -358,6 +358,33 @@ argument for skipping the gate is that no source in the tree contributes to it.
 Composed per turn like everything else here, so `/cd` ([TRUST-13](trust-map.md#TRUST-13)) is
 followed: the next turn states where the session went.
 
+The model the planner runs on is said to the turn a person is watching and not to a delegate. It is
+a message of the conversation, once per process before the first request and again after a
+compaction or a retrieval cut takes that message out of the request, and not a line of the
+system prompt: a delegate inherits its parent's system message byte for byte so the two share a
+prompt cache ([DELEGATE-35](delegation.md#DELEGATE-35)), and a delegate may run on another model
+than its parent. A turn says it in front of its prompt, or after the skills a person named where one
+of them sets the model. Either way it is part of the turn's opening, so a prompt taken back takes the
+statement with it. Compaction and the retrieval cut
+neither cut in front of the message nor count its size, so saying it does not change whether or
+where they cut. The name is the one the person's own settings give the model, which the `/model`
+picker draws for the same row (the tier word for an account's model, the block's `name` for a
+gateway's), and the request name where the settings give none. It is never a word a reply carried,
+and a project's settings cannot name a model ([BACKEND-24](backends.md#BACKEND-24)), so no file in
+the tree contributes to it. The name is shown as text: control characters and characters that draw
+as nothing are spelled out, and the message says it is a fact and not an instruction. A model has
+no reliable knowledge of its own name, and one asked to record it writes a guess.
+
+A change of model is said in the conversation, before the first request that goes to the new model:
+one message naming the earlier and the later model by those names and saying the messages above it
+were written by the earlier one. It is said for a change made with `/model` between turns and for
+one a skill's `model:` line makes in a turn, and not when the model is the one the planner was last
+told, so a repeat says nothing. What it has been told is held for the process, as the session's
+directory is, so a session resumed in a new process states its model again before its first request
+and says nothing of a change made while no process held it. A rewind rebuilds the conversation from
+a saved copy, so it is treated the same way: the next request states the model again, and a change
+made between the rewind and that request is not announced as one.
+
 **Why.** Each of these otherwise costs a `run` to discover, and a run costs two prompts, not one:
 the plan is approved, and then the output comes back quarantined so the planner has to ask to be
 shown it. A planner that does not know its own working directory reaches for `pwd`, which is that
@@ -423,6 +450,13 @@ it is the planner's.
 `verified-by: bravebot_agent::preamble::the_environment_is_stated_even_with_no_instructions_to_read`
 `verified-by: bravebot_agent::preamble::whether_the_tree_is_a_git_repository_is_said_either_way`
 `verified-by: bravebot_agent::preamble::moving_the_working_directory_restates_it`
+`verified-by: bravebot_agent::turn::the_first_request_names_the_model_the_turn_runs_on`
+`verified-by: bravebot_agent::turn::a_delegate_is_not_told_its_parents_model`
+`verified-by: bravebot_agent::turn::a_change_of_model_between_turns_is_announced_once_and_a_repeat_is_not`
+`verified-by: bravebot_agent::turn::the_model_is_stated_again_after_a_compaction`
+`verified-by: bravebot_agent::conversation::a_turn_taken_back_takes_the_statement_of_the_model_with_it`
+`verified-by: bravebot_agent::conversation::a_statement_of_the_model_changes_neither_whether_nor_where_a_cut_falls`
+`verified-by: bravebot_agent::turn::a_models_display_name_is_the_one_the_configuration_gives_it`
 `verified-by: bravebot_agent::preamble::the_sessions_own_directory_is_stated_so_a_turn_can_write_in_it`
 `verified-by: bravebot_agent::preamble::two_sessions_that_differ_only_in_their_own_directory_compose_one_prompt`
 `verified-by: bravebot_agent::preamble::a_session_with_no_directory_of_its_own_has_nothing_to_name`

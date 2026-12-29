@@ -366,6 +366,224 @@ fn every_sandbox_root_that_has_unsafe_denies_undocumented_blocks() {
     );
 }
 
+/// What an `unsafe` keyword introduces.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Site {
+    /// `unsafe { .. }`.
+    Block,
+    /// `unsafe impl` and `unsafe trait`.
+    Impl,
+    /// `unsafe extern "C" { .. }`, the declarations of foreign functions.
+    ExternBlock,
+    /// `unsafe fn` and `unsafe extern "C" fn`, with a name: a definition, whose caller contract is
+    /// a `# Safety` section of its docs. A function pointer type has no name and is not a site.
+    Function,
+}
+
+/// Whether `rest`, the text after `fn`, names a function rather than opening a pointer type.
+fn names_a_function(rest: &str) -> bool {
+    !rest.trim_start().starts_with('(')
+}
+
+/// The sites on one line of source. A comment on the line is not read, and a word that only
+/// begins with `unsafe`, such as the lint name `unsafe_code`, is not the keyword.
+#[expect(
+    clippy::string_slice,
+    reason = "the offsets are those of the ASCII keyword `unsafe` in the same string"
+)]
+fn unsafe_sites(line: &str) -> Vec<Site> {
+    let code = line.split("//").next().unwrap_or(line);
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut sites = Vec::new();
+    for (at, _) in code.match_indices("unsafe") {
+        let after = &code[at + "unsafe".len()..];
+        if code[..at].chars().next_back().is_some_and(is_word)
+            || after.chars().next().is_some_and(is_word)
+        {
+            continue;
+        }
+        let after = after.trim_start();
+        if after.starts_with('{') {
+            sites.push(Site::Block);
+        } else if after.starts_with("impl") || after.starts_with("trait") {
+            sites.push(Site::Impl);
+        } else if let Some(rest) = after.strip_prefix("extern") {
+            let rest = rest.trim_start();
+            let rest = match rest.strip_prefix('"') {
+                Some(abi) => abi.split_once('"').map_or("", |(_, tail)| tail),
+                None => rest,
+            }
+            .trim_start();
+            if rest.starts_with('{') {
+                sites.push(Site::ExternBlock);
+            } else if rest.strip_prefix("fn").is_some_and(names_a_function) {
+                sites.push(Site::Function);
+            }
+        } else if after.strip_prefix("fn").is_some_and(names_a_function) {
+            sites.push(Site::Function);
+        }
+    }
+    sites
+}
+
+/// Whether the comment lines directly above a site say why it is sound: `// SAFETY:` for a block,
+/// an impl or an extern block, and a `# Safety` section of the docs for a function. Only the
+/// unbroken run of comment and attribute lines above counts, so the comment of the site before
+/// it, with code between, does not cover this one. A statement that begins on an earlier line
+/// (`let x =` with the block on the next) takes the comment above its first line.
+fn is_documented(above: &[&str], site: Site) -> bool {
+    let wanted = if site == Site::Function {
+        "# Safety"
+    } else {
+        "SAFETY:"
+    };
+    let mut above = above;
+    while let Some((last, before)) = above.split_last()
+        && last.trim_end().ends_with('=')
+    {
+        above = before;
+    }
+    for line in above.iter().rev() {
+        let line = line.trim();
+        if let Some(comment) = line.strip_prefix("//") {
+            if comment.contains(wanted) {
+                return true;
+            }
+        } else if !line.starts_with("#[") {
+            return false;
+        }
+    }
+    false
+}
+
+/// The line number and kind of each site in `source` that does not say why it is sound.
+fn undocumented_sites(source: &str) -> Vec<(usize, Site)> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut found = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        for site in unsafe_sites(line) {
+            if !is_documented(&lines[..index], site) {
+                found.push((index + 1, site));
+            }
+        }
+    }
+    found
+}
+
+/// Every `.rs` file under a directory.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn rust_files(directory: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(directory).expect("a source directory") {
+        let path = entry.expect("a directory entry").path();
+        if path.is_dir() {
+            files.extend(rust_files(&path));
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
+        }
+    }
+    files
+}
+
+/// `bravebot-voice` has a module for each platform's audio calls, and the compiler reads only the
+/// one for the host, so clippy's `undocumented_unsafe_blocks` would leave the other two unread.
+/// This reads every file as text, so the Windows module is held to the same rule on a macOS or
+/// Linux host. The audio modules must be among the files with sites, so a rename or a move that
+/// stops this reading them fails here and does not pass on an empty set.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn every_unsafe_site_in_the_voice_crate_says_why_it_is_sound() {
+    let mut missing = Vec::new();
+    let mut with_sites = BTreeSet::new();
+    for path in rust_files(&workspace().join("crates/voice/src")) {
+        let source = std::fs::read_to_string(&path).expect("a source file");
+        let name = path
+            .file_name()
+            .expect("a file name")
+            .to_string_lossy()
+            .into_owned();
+        if source.lines().any(|line| !unsafe_sites(line).is_empty()) {
+            with_sites.insert(name.clone());
+        }
+        for (line, site) in undocumented_sites(&source) {
+            missing.push(format!("{name}:{line} ({site:?})"));
+        }
+    }
+    for module in ["audio_linux.rs", "audio_macos.rs", "audio_windows.rs"] {
+        assert!(
+            with_sites.contains(module),
+            "{module} has no `unsafe` site this test could read, so it checked nothing there"
+        );
+    }
+    assert!(
+        missing.is_empty(),
+        "these sites have no `// SAFETY:` comment directly above them, or for an `unsafe fn` no \
+         `# Safety` section in its docs: {missing:?}"
+    );
+}
+
+/// The scanner finds every kind of site, including the ones a search for `unsafe {` misses, and
+/// takes only the comment that belongs to a site.
+#[test]
+fn a_voice_site_with_no_comment_of_its_own_is_found_in_each_shape_it_takes() {
+    let undocumented = |source: &str| -> Vec<(usize, Site)> { undocumented_sites(source) };
+
+    assert_eq!(
+        undocumented("fn f() {\n    unsafe { g() };\n}\n"),
+        [(2, Site::Block)]
+    );
+    assert_eq!(
+        undocumented("struct S(*mut u8);\nunsafe impl Send for S {}\n"),
+        [(2, Site::Impl)]
+    );
+    assert_eq!(undocumented("unsafe fn f() {}\n"), [(1, Site::Function)]);
+    assert_eq!(
+        undocumented("unsafe extern \"C\" fn f() {}\n"),
+        [(1, Site::Function)]
+    );
+    assert_eq!(
+        undocumented("#[link(name = \"x\")]\nunsafe extern \"C\" {\n    fn g();\n}\n"),
+        [(2, Site::ExternBlock)]
+    );
+    // A comment belongs to the one site below it. The next site, after code, has none.
+    assert_eq!(
+        undocumented("// SAFETY: first.\nunsafe { a() };\nunsafe { b() };\n"),
+        [(3, Site::Block)]
+    );
+    // A function's contract is its docs, not a comment inside it, and a plain comment above it is
+    // not that.
+    assert_eq!(
+        undocumented("// SAFETY: the caller keeps it valid.\nunsafe fn f() {}\n"),
+        [(2, Site::Function)]
+    );
+    // The lint name and a comment that mentions the keyword are not sites.
+    assert!(
+        undocumented("#[allow(unsafe_code, reason = \"x\")]\n// an unsafe { } note\n").is_empty()
+    );
+}
+
+/// What the scanner accepts is what the three platform modules write: a comment above the
+/// statement, a `nosemgrep` line or an attribute between the comment and the site, a statement
+/// continued onto the line of the block, and docs with a `# Safety` section. A function pointer
+/// type is not a site.
+#[test]
+fn a_voice_site_with_a_comment_above_it_in_the_shapes_the_modules_use_is_accepted() {
+    let documented = [
+        "// SAFETY: why.\nlet x = unsafe { f() };\n",
+        "// SAFETY: why.\n// and more.\nunsafe {\n    f();\n}\n",
+        "// SAFETY: why.\n// nosemgrep: rule\nunsafe { f() };\n",
+        "// SAFETY: why.\nlet samples =\n    unsafe { f() };\n",
+        "// SAFETY: why.\n#[link(name = \"x\")]\nunsafe extern \"C\" {\n}\n",
+        "// SAFETY: why.\nunsafe impl Send for S {}\n",
+        "/// Docs.\n///\n/// # Safety\n///\n/// The caller.\nunsafe fn f() {}\n",
+        "/// # Safety\n/// The caller.\nunsafe extern \"C\" fn f() {}\n",
+        "type F = unsafe extern \"C\" fn(*mut u8) -> i32;\ntype G = unsafe fn(u8);\n",
+    ];
+    for source in documented {
+        assert_eq!(undocumented_sites(source), [], "found in:\n{source}");
+    }
+}
+
 /// A reader that accepts the wrong shapes enforces nothing, and the wrong shapes are the ones a
 /// crate skipping the rule would have: an `allow` at the root, the attribute named in prose, the
 /// attribute on one item rather than on the crate, and the attribute inside a module, which says

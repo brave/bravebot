@@ -668,8 +668,10 @@ fn a_list_holding_every_tool_gets_the_fetch_job_and_run_texts_it_always_had() {
         "Fetch an http or https URL, but not a github.com pull request or issue where the \
          prompt says the GitHub CLI is on PATH. The result is a quarantined reference you \
          cannot read. Give it to spawn_processor with a question, or to write_file as \
-         contents_ref. To read the page yourself, ask vet_content. The user is asked before \
-         anything leaves the machine."
+         contents_ref. To read the page yourself, ask vet_content. The body is decoded as \
+         text, so a picture, archive or other binary comes back altered and is not \
+         byte-exact. Save a picture, archive or other binary with download_url. The user is \
+         asked before anything leaves the machine."
     );
     assert_eq!(
         description_of(&everything, "job_output"),
@@ -680,7 +682,10 @@ fn a_list_holding_every_tool_gets_the_fetch_job_and_run_texts_it_always_had() {
          read_output, spawn_processor or write_file. wait_seconds waits for new output, the \
          end or a typed line; until_exit waits for the end. A wait stays inside this turn; \
          the job's start says whether it outlives the turn. The same call without \
-         wait_seconds, or on an ended job, is held at the third in a row."
+         wait_seconds, or on an ended job, is held at the third in a row. Naming a delegate that \
+         is still working returns the driver's counts of how far it has got (minutes running, \
+         rounds, commands, writes and the tool it is in), and with kill stops that delegate, \
+         which then answers with what it has."
     );
     let run = description_of(&everything, "run");
     assert!(
@@ -768,7 +773,7 @@ fn the_fetch_description_names_only_the_tools_the_list_holds() {
         "taking all three off changed more than the sentences about them"
     );
     assert!(
-        bare.contains("reference you cannot read. The user is asked before"),
+        bare.contains("reference you cannot read. The body is decoded as text"),
         "{bare}"
     );
 }
@@ -834,6 +839,17 @@ fn the_job_output_description_names_only_the_tools_the_list_holds() {
     let sentence = "otherwise a reference to pass to read_output, spawn_processor or \
                     write_file.";
     assert!(full.contains(sentence), "{full}");
+
+    // A turn that cannot start a delegate is told nothing of asking about one (DELEGATE-67).
+    let delegates = " Naming a delegate that is still working returns the driver's counts of how \
+                     far it has got (minutes running, rounds, commands, writes and the tool it \
+                     is in), and with kill stops that delegate, which then answers with what \
+                     it has.";
+    assert_eq!(
+        description_of(&the_table_without(&["spawn_agent"]), "job_output"),
+        full.replace(delegates, ""),
+    );
+    assert!(full.contains(delegates), "{full}");
     for (gone, expected) in [
         (
             "read_output",
@@ -1167,7 +1183,7 @@ fn the_read_file_description_names_only_the_tools_the_list_holds() {
     let to_the_processor = "; give it to spawn_processor with a question";
     let to_edit = "; edit_file edits a cell by number";
     assert!(
-        full.contains(&format!("whoever vouched for it{to_the_processor}. A .ipynb notebook comes back as its cells' source numbered from 1{to_edit}; outputs come only through output_of.")),
+        full.contains(&format!("cannot take, comes back as a reference you cannot look at{to_the_processor}. A .ipynb notebook comes back as its cells' source numbered from 1{to_edit}; outputs come only through output_of.")),
         "a list holding both lost the words it had: {full}"
     );
     let output_of = |offered: &[bravebot_aichat::protocol::Tool]| {
@@ -1207,6 +1223,53 @@ fn the_read_file_description_names_only_the_tools_the_list_holds() {
     );
 }
 
+/// TOOL-6, READ-5. The `read_file` description says a picture or PDF in a directory the user
+/// vouched for is attached for the model to look at, and that only another comes back as a
+/// reference it cannot look at, whichever tools the list holds. A description that calls every
+/// picture a reference nobody can look at tells the model to plan a processor step for a file it
+/// is shown directly.
+#[test]
+fn the_read_file_description_says_a_picture_in_a_vouched_directory_is_attached() {
+    let attached = "in a directory the user vouched for is attached to the next message for you \
+                    to look at";
+    let reference = "comes back as a reference you cannot look at";
+    for gone in [
+        &[][..],
+        &["spawn_processor"][..],
+        &["edit_file"][..],
+        &["spawn_processor", "edit_file"][..],
+    ] {
+        let described = description_of(&the_table_without(gone), "read_file");
+        let pictures = described
+            .split("A picture or PDF")
+            .nth(1)
+            .and_then(|rest| rest.split("A .ipynb").next())
+            .unwrap_or_default();
+        assert!(
+            !pictures.is_empty(),
+            "without {gone:?}, no paragraph on pictures: {described}"
+        );
+        let at = pictures.find(attached);
+        let elsewhere = pictures.find(reference);
+        assert!(
+            at.is_some(),
+            "without {gone:?}, no attached case: {pictures}"
+        );
+        assert!(
+            elsewhere.is_some(),
+            "without {gone:?}, no reference case: {pictures}"
+        );
+        assert!(
+            at < elsewhere,
+            "without {gone:?}, the attached case comes after the reference: {pictures}"
+        );
+        assert!(
+            !pictures.contains("whoever vouched for it"),
+            "without {gone:?}, a vouch is still said to change nothing: {pictures}"
+        );
+    }
+}
+
 /// TOOL-6. The `contents_ref` argument of `write_file` says where a processor's answer may be
 /// written only where the list holds `spawn_processor`. A list without it has no answer of one
 /// to write, and the driver refuses such a write whatever the words say (PROC-6).
@@ -1219,8 +1282,10 @@ fn the_write_file_reference_argument_names_spawn_processor_only_where_the_list_h
         full,
         format!(
             "A reference whose quarantined content becomes the file, such as a fetched \
-             page.{lands} A picture or PDF is written as the file it encodes, to a path with \
-             its extension."
+             page.{lands} A page is written as the text it was decoded to, so a picture, \
+             archive or other binary that a fetch returned is not saved exactly this way. A \
+             picture or PDF that a file read or a tool returned as a picture is written as the \
+             file it encodes, to a path with its extension."
         )
     );
     let without = argument_of(
@@ -1800,5 +1865,53 @@ fn the_read_and_run_descriptions_name_a_held_back_watch_or_schedule_through_load
     assert!(
         read.contains("arm a standing watch of it with watch_file,"),
         "{read}"
+    );
+}
+
+/// TOOL-6, TOOL-8, FETCH-5. `fetch_url` says its body is decoded as text and, for a picture,
+/// archive or other binary, sends the planner to `download_url` where the list holds it, to
+/// `load_tool` where the turn holds it back, and to neither where the turn has no such tool.
+/// The regressions it rejects are a description with no sentence about the decoding, one that
+/// names `download_url` to a turn that was not offered it, and one that leaves a held-back
+/// `download_url` unnamed so the planner has no route to it.
+#[test]
+fn fetch_url_says_it_decodes_text_and_names_download_url_only_as_the_list_allows() {
+    let decoded = "The body is decoded as text, so a picture, archive or other binary comes back \
+                   altered and is not byte-exact.";
+    let direct = " Save a picture, archive or other binary with download_url.";
+
+    let every = the_table_without(&[]);
+    let full = description_of(&every, "fetch_url");
+    assert!(full.contains(&format!("{decoded}{direct}")), "{full}");
+
+    let without = description_of(&the_table_without(&["download_url"]), "fetch_url");
+    assert!(without.contains(decoded), "{without}");
+    for tool in ["download_url", "load_tool"] {
+        assert!(!names_the_tool(&without, tool), "{tool}: {without}");
+    }
+    assert_eq!(without, full.replace(direct, ""));
+
+    let mut offered = every.clone();
+    let deferred = Deferred::split(&mut offered, &[]);
+    state_what_is_beside(&mut offered);
+    state_what_is_held(&mut offered, &deferred.names());
+    let held = description_of(&offered, "fetch_url");
+    assert!(held.contains(decoded), "{held}");
+    assert!(names_the_tool(&held, "load_tool"), "{held}");
+    assert!(!names_the_tool(&held, "download_url"), "{held}");
+
+    // `download_url` named in full is offered, so it is named directly and not through the loader.
+    let mut named = every.clone();
+    let deferred = Deferred::split(&mut named, &["download_url".to_string()]);
+    state_what_is_beside(&mut named);
+    state_what_is_held(&mut named, &deferred.names());
+    let direct_again = description_of(&named, "fetch_url");
+    assert!(
+        direct_again.contains(&format!("{decoded}{direct}")),
+        "{direct_again}"
+    );
+    assert!(
+        !names_the_tool(&direct_again, "load_tool"),
+        "{direct_again}"
     );
 }

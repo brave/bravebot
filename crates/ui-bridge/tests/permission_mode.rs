@@ -1241,6 +1241,8 @@ fn a_window_plan_line_sets_plan_mode_and_its_turn_is_sent_only_the_task() {
         // The message naming the session's own directory follows the task (INSTR-9) and is not a
         // line the person typed, so it is not what this asserts the model was sent.
         .filter(|said| !said.starts_with("The scratch directory of this session is"))
+        // Nor is the driver's statement of the model, in front of the task (INSTR-9).
+        .filter(|said| !said.starts_with("The model answering this conversation"))
         .collect();
     assert_eq!(said, [task], "the model was not sent the task alone");
     let told = tool_results(sent.last().expect("a round"));
@@ -1333,6 +1335,15 @@ fn a_planner_proposing_then_writing() -> (String, mpsc::Receiver<String>) {
 /// Start a turn in plan mode whose planner proposes a plan, answer the plan's question with
 /// `chosen`, and return the event names the bridge sent from the answer to the end of the turn.
 fn a_plan_answered(scratch: &Scratch, chosen: usize) -> (FrontEnd, String, Vec<String>) {
+    a_plan_answered_for(scratch, chosen, "acceptEdits")
+}
+
+/// As [`a_plan_answered`], where the answer is meant to move the session to `moved_to`.
+fn a_plan_answered_for(
+    scratch: &Scratch,
+    chosen: usize,
+    moved_to: &str,
+) -> (FrontEnd, String, Vec<String>) {
     let (endpoint, _rounds) = a_planner_proposing_then_writing();
     let mut front = FrontEnd::start(scratch, &endpoint);
     let (session, _) = front.session(scratch, false);
@@ -1357,7 +1368,7 @@ fn a_plan_answered(scratch: &Scratch, chosen: usize) -> (FrontEnd, String, Vec<S
         if event == "session.mode" {
             assert_eq!(
                 message["data"],
-                json!({"permissionMode": "acceptEdits"}),
+                json!({"permissionMode": moved_to}),
                 "{message}"
             );
         }
@@ -1398,12 +1409,30 @@ fn approving_a_plan_tells_the_window_the_mode_before_the_turn_ends() {
     assert_eq!(front.ask(&session), "acceptEdits");
 }
 
+/// MODE-14 with AUTO-1: the window offers auto as the third choice of the plan prompt, and choosing
+/// it tells the window the new mode and leaves the session in auto. The fault it rejects is a
+/// prompt with no third mode, where the index lands on keeping planning.
+#[test]
+fn approving_a_plan_with_auto_moves_the_window_to_auto() {
+    let scratch = Scratch::new("bridge-plan-auto");
+    let (mut front, session, events) = a_plan_answered_for(&scratch, 2, "auto");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| *event == "session.mode")
+            .count(),
+        1,
+        "the window was not told the mode the approval chose once: {events:?}"
+    );
+    assert_eq!(front.ask(&session), "auto");
+}
+
 /// MODE-14: keeping planning leaves the session in plan mode, so the window is told no new mode
 /// and the planner's write is refused.
 #[test]
 fn keeping_planning_tells_the_window_no_new_mode() {
     let scratch = Scratch::new("bridge-plan-kept");
-    let (mut front, session, events) = a_plan_answered(&scratch, 2);
+    let (mut front, session, events) = a_plan_answered(&scratch, 3);
     assert_eq!(
         events.last().map(String::as_str),
         Some("turn.done"),

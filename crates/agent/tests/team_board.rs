@@ -18,7 +18,9 @@ use bravebot_core::cancel::Cancel;
 use bravebot_core::event::RecordingSink;
 use bravebot_core::label::Integrity;
 use bravebot_core::programs::TrustedPrograms;
-use mock_model::{Scratch, answers, config_for, reply_with, serve_by_marker, tool_request};
+use mock_model::{
+    Scratch, answers, config_for, reply_with, serve_by_marker, tool_request, tool_request_saying,
+};
 
 const PLANNER: &str = "COORDINATE-THE-TEAM";
 const FIRST: &str = "TASK-FIRST-MARKER";
@@ -107,11 +109,7 @@ fn run_under(
 /// [`run_under`] with the answers a person gives to the questions the driver puts, one for each
 /// question in order, returning the prompts the person was shown beside the request bodies and the
 /// trail.
-#[expect(
-    clippy::expect_used,
-    clippy::too_many_arguments,
-    reason = "a test fails by panicking, and the turn takes each of these"
-)]
+#[expect(clippy::too_many_arguments, reason = "the turn takes each of these")]
 fn run_asking(
     name: &str,
     swarm: bool,
@@ -128,10 +126,48 @@ fn run_asking(
     Vec<bravebot_core::ask::Asking>,
     Vec<Snapshot>,
 ) {
+    run_asking_with(
+        name,
+        swarm,
+        ceiling,
+        sandbox,
+        met,
+        prompt,
+        conversation,
+        rules,
+        replies,
+        |_| {},
+    )
+}
+
+/// [`run_asking`] with `before_reply` called on each request the model receives before it is
+/// answered, which a test uses to hold a delegate's reply until the planner has made a request.
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_arguments,
+    reason = "a test fails by panicking, and the turn takes each of these"
+)]
+fn run_asking_with(
+    name: &str,
+    swarm: bool,
+    ceiling: Option<u32>,
+    sandbox: Option<bravebot_sandbox::SandboxMode>,
+    met: Integrity,
+    prompt: &str,
+    conversation: &mut Conversation,
+    rules: Vec<(&'static str, Vec<String>)>,
+    replies: Vec<bravebot_core::ask::Answer>,
+    before_reply: impl Fn(&str) + Send + Sync + 'static,
+) -> (
+    Vec<String>,
+    Vec<bravebot_core::event::Event>,
+    Vec<bravebot_core::ask::Asking>,
+    Vec<Snapshot>,
+) {
     let mut boards = Boards::default();
     let scratch = Scratch::new(name);
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    let (endpoint, received) = serve_by_marker(rules);
+    let (endpoint, received) = mock_model::serve_by_marker_before_reply(rules, before_reply);
     let mut config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
         max_retries: Some(2),
         ..bravebot_config::provider::Patience::default()
@@ -1061,6 +1097,7 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
         open_work: None,
         shared_goal: false,
         groups: Vec::new(),
+        fields: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: report.map(str::to_string),
@@ -1141,6 +1178,109 @@ fn a_resumed_session_restores_its_board_and_starts_a_task_that_was_running_again
     let again = Conversation::restored(finished).snapshot().board;
     assert_eq!(again[0].status, "finished");
     assert_eq!(again[0].report.as_deref(), Some(FIRST_WORDS));
+}
+
+/// DELEGATE-41. A task that finished with a private or untrusted report is written with no report.
+/// A resumed session restores it `finished`, so an unrelated prompt starts no delegate for it, and
+/// the task that was waiting for it starts once and is told in the driver's words that the report
+/// was not kept, with none of the words the report held.
+///
+/// Rejects: a restore that turns the finished task into `waiting`, which starts its delegate again
+/// at the first round of the next turn whatever the prompt says, and a dependent started with no
+/// word about the report or left waiting for ever.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_resumed_board_does_not_start_a_finished_task_whose_report_was_not_kept() {
+    const PROMPT: &str = "RESUME-AFTER-A-PRIVATE-REPORT";
+    let task = |id: &str, status: &str| StoredTask {
+        id: id.to_string(),
+        title: id.to_string(),
+        instruction: if id == "first" { FIRST } else { SECOND }.to_string(),
+        dependencies: if id == "second" {
+            vec!["first".to_string()]
+        } else {
+            Vec::new()
+        },
+        kind: "reader".to_string(),
+        isolation: None,
+        pool: None,
+        status: status.to_string(),
+        attempt: u32::from(status == "finished"),
+        previous: vec![],
+        board_target: None,
+        board_revision: None,
+        open_work: None,
+        shared_goal: false,
+        groups: Vec::new(),
+        fields: None,
+        remaining_rounds: None,
+        remaining_tokens: None,
+        report: None,
+    };
+    let mut saved = Conversation::new().snapshot();
+    saved.board = vec![task("first", "finished"), task("second", "waiting")];
+    let record = serde_json::to_string(&saved).expect("written");
+    let mut conversation =
+        Conversation::restored(serde_json::from_str(&record).expect("read back"));
+    let (bodies, trail) = run_recorded(
+        "team-board-resume-no-report",
+        true,
+        None,
+        Integrity::Trusted,
+        PROMPT,
+        &mut conversation,
+        vec![
+            (
+                PROMPT,
+                vec![
+                    reply_with("waiting"),
+                    reply_with("waiting"),
+                    reply_with("waiting"),
+                    reply_with("the team is done"),
+                ],
+            ),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+        ],
+    );
+    assert_eq!(
+        started_tasks(&trail),
+        ["second"],
+        "only the task that had not started starts: {trail:?}"
+    );
+    let delegate_bodies: Vec<_> = bodies
+        .iter()
+        .filter(|body| !body.contains(PROMPT))
+        .collect();
+    assert!(
+        delegate_bodies.iter().all(|body| !body.contains(FIRST)),
+        "a delegate was started again for the finished task"
+    );
+    let second: Vec<_> = delegate_bodies
+        .iter()
+        .filter(|body| body.contains(SECOND))
+        .collect();
+    assert!(!second.is_empty(), "the waiting task never started");
+    assert!(
+        second.iter().all(|body| {
+            body.contains("The report of task first (label (T,pub)):")
+                && body.contains(bravebot_core::board::REPORT_NOT_KEPT)
+        }),
+        "the dependent was not told the report was not kept"
+    );
+    let statuses: Vec<_> = conversation
+        .snapshot()
+        .board
+        .into_iter()
+        .map(|task| (task.id, task.status))
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("first".to_string(), "finished".to_string()),
+            ("second".to_string(), "finished".to_string())
+        ]
+    );
 }
 
 const NOTE: &str = "NOTE-FROM-THE-FIRST-TASK";
@@ -1507,6 +1647,175 @@ fn a_task_that_has_met_untrusted_content_cannot_send_and_nothing_reaches_the_rec
             "a refused message reached the receiver"
         );
     }
+}
+
+/// DELEGATE-43, DELEGATE-44. A task whose context has met untrusted content hands a peer a
+/// reference to text it holds: the send of `refs` alone is taken, the receiver's request holds the
+/// driver's template naming a fresh reference, and no byte of the file's content reaches either the
+/// receiver or the sender's own requests. The reference named is `ref:0`, which is the sender's own
+/// first reply and not the file: the file is read in the same round and takes the next name. That
+/// reply carries words, so the slot the receiver is handed holds bytes a leak would show.
+///
+/// Rejects: a fallen sender refused for a send of references alone, a reference that arrives with
+/// the carried slot's words, and a receiver frame that the sender's words could shape.
+#[test]
+fn a_task_that_has_met_untrusted_content_hands_a_peer_a_reference_without_its_text() {
+    const SECRET: &str = "THE-FILES-OWN-CONTENT-NOBODY-READS";
+    const CARRIED: &str = "THE-CARRIED-SLOTS-OWN-WORDS";
+    let mut conversation = Conversation::new();
+    let note = serde_json::json!({"target": "second", "refs": ["ref:0"]}).to_string();
+    let read = serde_json::json!({"path": "found.txt", "why": "read it"}).to_string();
+    let bodies = run_turn_with_file(
+        "team-message-reference",
+        ("found.txt", SECRET),
+        Integrity::Untrusted,
+        &mut conversation,
+        vec![
+            the_planner(tool_request("team_board", &two_tasks())),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (
+                FIRST,
+                vec![
+                    tool_request_saying(CARRIED, "read_file", &read),
+                    tool_request("message_session", &note),
+                    reply_with(FIRST_WORDS),
+                ],
+            ),
+        ],
+    );
+    assert!(
+        bodies
+            .iter()
+            .all(|body| !body.contains(SECRET) && !body.contains(CARRIED)),
+        "the file's content or the carried reply's words reached a planner"
+    );
+    let first = requests_of(&bodies, FIRST);
+    assert!(
+        first
+            .iter()
+            .any(|body| body.contains("the message is held for the task 'second'")),
+        "the send of a reference alone was not taken"
+    );
+    let second = requests_of(&bodies, SECOND);
+    assert!(!second.is_empty(), "the second task never started");
+    for body in &second {
+        assert!(
+            body.contains("A message from another task of your team reached you."),
+            "the reference did not reach the receiver in the driver's frame"
+        );
+        assert!(
+            body.contains("Sender: task \\\"first\\\", delegate d1."),
+            "the frame did not name the sender by task id and delegate number"
+        );
+        assert!(
+            body.contains("ref:0") && !body.contains("Its text, labelled"),
+            "the frame did not hand over a fresh reference in place of text"
+        );
+        assert!(
+            !body.contains(CARRIED),
+            "the carried slot's words reached the receiver"
+        );
+    }
+}
+
+/// DELEGATE-45. A reference that a quarantined `read_file` returned names a slot that waits on its
+/// file, and nothing on the send path reads the file, so naming it in `refs` is refused. The
+/// sender is told that a reference to a file nothing has read yet holds no text, and nothing
+/// reaches the receiver. `ref:0` is the sender's own first reply; the file's reference is `ref:1`.
+///
+/// Rejects: a refusal that does not say why the reference holds no text, and a send that queues a
+/// message for a slot with no text.
+#[test]
+fn a_reference_to_a_file_nothing_has_read_is_refused_and_the_sender_is_told_why() {
+    const SECRET: &str = "THE-FILES-OWN-CONTENT-NOBODY-READS";
+    let mut conversation = Conversation::new();
+    let note = serde_json::json!({"target": "second", "refs": ["ref:1"]}).to_string();
+    let read = serde_json::json!({"path": "found.txt", "why": "read it"}).to_string();
+    let bodies = run_turn_with_file(
+        "team-message-unread-reference",
+        ("found.txt", SECRET),
+        Integrity::Untrusted,
+        &mut conversation,
+        vec![
+            the_planner(tool_request("team_board", &two_tasks())),
+            (SECOND, vec![reply_with("the second task is done")]),
+            (
+                FIRST,
+                vec![
+                    tool_request("read_file", &read),
+                    tool_request("message_session", &note),
+                    reply_with(FIRST_WORDS),
+                ],
+            ),
+        ],
+    );
+    assert!(
+        bodies.iter().all(|body| !body.contains(SECRET)),
+        "the file's content reached a planner"
+    );
+    let first = requests_of(&bodies, FIRST);
+    assert!(
+        first.iter().any(|body| body.contains(
+            "names no text this delegate holds, so nothing was sent; name only references you \
+             were given, and note that a reference to a file nothing has read yet holds no text"
+        )),
+        "the sender was not told that a reference to an unread file holds no text"
+    );
+    assert!(
+        first
+            .iter()
+            .all(|body| !body.contains("the message is held for the task")),
+        "a reference to an unread file was sent"
+    );
+    for body in requests_of(&bodies, SECOND) {
+        assert!(
+            !body.contains("reached you"),
+            "a refused message reached the receiver"
+        );
+    }
+}
+
+/// [`run_turn`] in swarm mode with one file written into the workspace first, so a delegate's
+/// `read_file` of it puts untrusted content in that delegate's quarantine.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_turn_with_file(
+    name: &str,
+    (file, content): (&str, &str),
+    met: Integrity,
+    conversation: &mut Conversation,
+    rules: Vec<(&'static str, Vec<String>)>,
+) -> Vec<String> {
+    let mut boards = Boards::default();
+    let scratch = Scratch::new(name);
+    std::fs::write(scratch.path.join(file), content).expect("write the file");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(rules);
+    let mut config = config_for(&endpoint).with_patience(bravebot_config::provider::Patience {
+        max_retries: Some(2),
+        ..bravebot_config::provider::Patience::default()
+    });
+    config.swarm = true;
+    let egress = bravebot_net::Egress::new();
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut sink = RecordingSink::new();
+    let completed = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new(PLANNER)
+            .with_delegates_that_have_met(met)
+            .offering_every_tool_in_full(),
+        conversation,
+        &mut asked,
+        &mut boards,
+        &mut sink,
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    received.try_iter().collect()
 }
 
 /// A delegate can name another state or id in its report or mail. Only the receiver
@@ -2543,18 +2852,32 @@ fn an_untrusted_planner_context_puts_no_question_and_is_told_the_held_back_tasks
 #[test]
 fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
     use bravebot_core::ask::Answer;
+    // A board written again replaces the one before it only where none of its tasks is running. The
+    // delegates end on their own threads, so how many planner requests come before the first
+    // board's last task ends is not fixed. The second board is therefore handed to the first
+    // request that holds the report of docs, the last task of the first board to end (ship stays
+    // held back by the declined answer), and not to the Nth planner request.
+    const FIRST_DOCS_WORDS: &str = "FIRST-BOARD-DOCS-REPORT";
     let second = a_checked_board();
     let mut conversation = Conversation::new();
-    let mut waiting = vec![
-        tool_request("team_board", &a_checked_board()),
-        reply_with("waiting"),
-        reply_with("waiting"),
-        reply_with("waiting"),
-        tool_request("team_board", &second),
-    ];
-    waiting.extend((0..8).map(|_| reply_with("waiting")));
+    let mut waiting = vec![tool_request("team_board", &a_checked_board())];
+    waiting.extend((0..12).map(|_| reply_with("waiting")));
     waiting.push(reply_with("the team is done"));
-    let (_bodies, _trail, asked, _) = run_asking(
+    // The planner's scripted replies are used one for each of its requests. A "waiting" reply
+    // finds the delegate it waits for only if that delegate has not been taken back already, and a
+    // planner that answers with nothing outstanding ends the turn before its second board call. A
+    // delegate that finishes before the planner request meant to wait for it is sent is taken back
+    // at the start of the round, so the request count at which each board's tasks end would depend
+    // on timing. Each delegate's reply is therefore held until that planner request has arrived.
+    // The delegates run one after another, because each depends on the one before it and the
+    // declined pair keeps `ship` from starting: build, check and docs of the first board, then of
+    // the second. They are held for planner requests 2, 3 and 4, and 6, 7 and 8.
+    let held_for = [2usize, 3, 4, 6, 7, 8];
+    let seen = std::sync::Arc::new((
+        std::sync::Mutex::new((0usize, 0usize)),
+        std::sync::Condvar::new(),
+    ));
+    let (_bodies, _trail, asked, _) = run_asking_with(
         "team-accept-two-boards",
         true,
         None,
@@ -2563,6 +2886,9 @@ fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
         PLANNER,
         &mut conversation,
         vec![
+            // Before the planner's own rule, since a planner request replays what came before.
+            // It has one reply, so only the first request holding the report gets the board.
+            (FIRST_DOCS_WORDS, vec![tool_request("team_board", &second)]),
             (PLANNER, waiting),
             (
                 BUILD,
@@ -2575,10 +2901,35 @@ fn a_second_board_in_the_same_turn_has_its_pair_put_to_the_person() {
             (SHIP, vec![reply_with("shipped"), reply_with("shipped")]),
             (
                 DOCS,
-                vec![reply_with("documented"), reply_with("documented")],
+                vec![reply_with(FIRST_DOCS_WORDS), reply_with("documented")],
             ),
         ],
         vec![Answer::Declined, Answer::Declined],
+        move |body| {
+            let (counts, told) = &*seen;
+            let mut counts = counts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if body.contains(PLANNER) {
+                counts.0 += 1;
+                told.notify_all();
+                return;
+            }
+            let at = counts.1;
+            counts.1 += 1;
+            let Some(&needed) = held_for.get(at) else {
+                return;
+            };
+            let by = Instant::now() + DEADLINE;
+            while counts.0 < needed {
+                let left = by.saturating_duration_since(Instant::now());
+                assert!(!left.is_zero(), "the planner's request {needed} never came");
+                counts = told
+                    .wait_timeout(counts, left)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .0;
+            }
+        },
     );
     assert_eq!(asked.len(), 2, "each board's pair is put to the person");
 }
@@ -3519,6 +3870,7 @@ fn a_board_held_at_a_target_of_zero_gives_up_its_places_in_a_pool() {
         open_work: None,
         shared_goal: false,
         groups: Vec::new(),
+        fields: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: None,
@@ -3722,6 +4074,7 @@ fn a_restored_board_waits_for_a_free_slot_before_it_starts_a_task() {
         open_work: None,
         shared_goal: false,
         groups: Vec::new(),
+        fields: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: None,
@@ -3780,6 +4133,7 @@ fn a_restored_task_naming_a_pool_the_settings_no_longer_declare_is_failed() {
         open_work: None,
         shared_goal: false,
         groups: Vec::new(),
+        fields: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: None,
@@ -4047,6 +4401,7 @@ fn a_retried_task_of_a_full_pool_starts_when_the_other_holder_gives_the_slot_up(
         open_work: None,
         shared_goal: false,
         groups: Vec::new(),
+        fields: None,
         remaining_rounds: None,
         remaining_tokens: None,
         report: None,
@@ -4087,4 +4442,97 @@ fn a_retried_task_of_a_full_pool_starts_when_the_other_holder_gives_the_slot_up(
     assert!(ran.ended_ok);
     assert_eq!(started_tasks(&ran.trail), ["first"]);
     assert_eq!(Pools::shared().usage(pool), (0, 0), "a slot leaked");
+}
+
+/// ADDRESS-14, TEAMBOARD-4. The `kind` a swarm-on planner may give `team_board` lists the
+/// definitions a planner may start and leaves out one kept for a person (`mode: primary`), though
+/// both are installed. A list naming a kind the planner cannot start would invite a board the
+/// kernel then refuses.
+///
+/// Rejects: a `team_board` list built from every installed definition, and one that leaves out a
+/// definition kept for a planner or for both.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_kinds_team_board_offers_leave_out_a_definition_kept_for_a_person() {
+    let scratch = Scratch::new("team-board-kinds");
+    let home = Scratch::new("team-board-kinds-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    for (name, mode) in [
+        ("for-a-person", "primary"),
+        ("for-a-planner", "subagent"),
+        ("for-either", "all"),
+    ] {
+        std::fs::write(
+            home.path.join("agents").join(format!("{name}.md")),
+            format!(
+                "---\nname: {name}\ndescription: Checks a diff.\nkind: reader\nmode: {mode}\n---\n\nBODY\n"
+            ),
+        )
+        .expect("write the definition");
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![(PLANNER, vec![reply_with("nothing to do")])]);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    let egress = bravebot_net::Egress::new();
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut boards = Boards::default();
+    let mut sink = RecordingSink::new();
+    let completed = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new(PLANNER)
+            .with_home(Some(home.path.clone()))
+            .offering_every_tool_in_full(),
+        &mut Conversation::new(),
+        &mut asked,
+        &mut boards,
+        &mut sink,
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+
+    let bodies: Vec<String> = received.try_iter().collect();
+    let request: serde_json::Value =
+        serde_json::from_str(bodies.first().expect("a request")).expect("the request is JSON");
+    // Every `enum` under a tool's parameters is a list of kinds: neither tool has another.
+    let kinds = |tool: &str| -> Vec<String> {
+        request["tools"]
+            .as_array()
+            .and_then(|tools| tools.iter().find(|entry| entry["function"]["name"] == tool))
+            .map(|entry| {
+                entry["function"]["parameters"]
+                    .to_string()
+                    .split("\"enum\":[")
+                    .skip(1)
+                    .filter_map(|rest| rest.split(']').next().map(str::to_string))
+                    .flat_map(|list| {
+                        list.split(',')
+                            .map(|name| name.trim_matches('"').to_string())
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let board = kinds("team_board");
+    assert!(
+        board.iter().any(|name| name == "for-a-planner")
+            && board.iter().any(|name| name == "for-either"),
+        "team_board did not offer the definitions a planner may start: {board:?}"
+    );
+    assert!(
+        !board.iter().any(|name| name == "for-a-person"),
+        "team_board offered a definition kept for a person: {board:?}"
+    );
+    let spawn = kinds("spawn_agent");
+    assert!(
+        spawn.iter().any(|name| name == "for-a-planner")
+            && !spawn.iter().any(|name| name == "for-a-person"),
+        "the control: spawn_agent did not offer the same set: {spawn:?}"
+    );
 }

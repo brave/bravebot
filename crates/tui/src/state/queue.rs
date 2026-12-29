@@ -381,6 +381,11 @@ impl Session {
             return;
         };
         let gone = self.queued.remove(taken);
+        // It never begins a turn of its own, so this is where a voice session is given it
+        // (CMD-40). Only a line the person typed is offered to a running turn.
+        if let Some(handle) = self.voice_handle() {
+            handle.say_typed(gone.prompt.clone());
+        }
         self.transcript.push(Entry::user(gone.prompt));
     }
 

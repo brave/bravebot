@@ -406,6 +406,7 @@ mod tests {
             commands: 1,
             ran_after_last_write: true,
             last_command_failed: false,
+            last_command_not_ended: false,
         });
         let record = text
             .find("Since the goal was set, bravebot counted 1 command run and 3 writes made.")
@@ -427,6 +428,7 @@ mod tests {
                 commands: 2,
                 ran_after_last_write,
                 last_command_failed: false,
+                last_command_not_ended: false,
             })
         };
         assert!(with(1, true).contains("A command ran after the last write."));
@@ -443,6 +445,7 @@ mod tests {
             commands: 9,
             ran_after_last_write: false,
             last_command_failed: false,
+            last_command_not_ended: false,
         });
         let words: String = paragraph.chars().filter(|c| !c.is_ascii_digit()).collect();
         assert_eq!(
@@ -452,6 +455,7 @@ mod tests {
                 commands: 2,
                 ran_after_last_write: false,
                 last_command_failed: false,
+                last_command_not_ended: false,
             })
             .chars()
             .filter(|c| !c.is_ascii_digit())

@@ -32,6 +32,36 @@ because an editor is always asked.
 A build of the workspace also makes `bravebot-acp`, which runs the same server and takes the same
 `--settings` option. Use `"command": "bravebot-acp"` with `"args": []` to start it instead. That program offers no way to sign in ([below](#signing-in-from-an-editor)).
 
+## From the desktop app
+
+The desktop app ships `bravebot-acp`, so an editor can start a session without the command-line
+`bravebot` installed. The program is at:
+
+| Platform | Path |
+|---|---|
+| macOS | `/Applications/Brave Bot.app/Contents/Resources/bravebot-acp` |
+| Linux | `/opt/brave-bot/resources/bravebot-acp` |
+| Windows, installed for you | `%LOCALAPPDATA%\BraveSoftware\Brave Bot Desktop\Application\bravebot-acp.exe` |
+| Windows, installed for every user | `%ProgramFiles%\BraveSoftware\Brave Bot Desktop\Application\bravebot-acp.exe` |
+
+In Zed, give the full path as the command and no arguments. On macOS:
+
+```json
+{
+  "agent_servers": {
+    "Brave Bot": {
+      "type": "custom",
+      "command": "/Applications/Brave Bot.app/Contents/Resources/bravebot-acp",
+      "args": []
+    }
+  }
+}
+```
+
+Sign in once in the desktop window before you start a session from the editor. `bravebot-acp`
+offers the editor no authentication methods, and it uses the sign-in the desktop app stored, so a
+prompt sent before you have signed in fails.
+
 ## Signing in from an editor
 
 An editor that shows authentication methods lists one for each way `bravebot auth login` takes, each
@@ -198,6 +228,18 @@ When a command has finished, the editor is sent what it printed, in the form the
 line behind a bar with its control characters made visible, and a line saying how many were left out.
 That holds for a failed command too. A command that printed nothing sends nothing. Nothing is
 sent to the model by this, and no terminal is created in the editor.
+
+## When a request is waiting to be sent again
+
+When the model service refuses or drops a request and Brave Bot waits before sending it again, the
+editor is sent a `session_info_update` whose `_meta["bravebot/retry"]` holds `attempt` (the attempt
+that follows the wait), `nextRetryAt` (the UTC time of that attempt) and `givesUpAt` (the UTC time
+Brave Bot stops trying, or `null` where the number of attempts and not a time decides). The times
+are worked out from the program's own timers and clock and carry nothing the service wrote. Another
+update follows if the next wait has other figures. When the wait ends, and before the prompt's
+answer if the turn ends first, the update is sent again with `null`, and a client clears the
+status. Where a sub-agent and the turn wait together, the status shown is that of one that still
+waits, and `null` follows only when none does. A turn that never waits sends neither.
 
 ## Settings that approve for you
 

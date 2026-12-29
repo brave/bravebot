@@ -682,9 +682,14 @@ impl Reporter for BridgeReporter {
 
     fn phase(&mut self, phase: Phase) {
         self.tell_mode_if_changed();
+        let delegate = self.reporting_for.map(|id| id.to_string());
         self.say(
             "phase",
-            json!({ "phase": wire::phase(phase), "retry": wire::retry(phase) }),
+            json!({
+                "phase": wire::phase(phase),
+                "retry": wire::retry(phase),
+                "delegate": delegate,
+            }),
         );
     }
 

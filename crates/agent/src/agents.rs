@@ -54,7 +54,7 @@ const WORKSPACE_AGENTS: &str = ".bravebot/agents";
 
 /// Every key [`read_definition`] reads. Any other key a file declares is carried out on the
 /// definition as unread (DELEGATE-19).
-const READ: [&str; 14] = [
+const READ: [&str; 16] = [
     "name",
     "description",
     "kind",
@@ -67,8 +67,10 @@ const READ: [&str; 14] = [
     "spawns",
     "rounds",
     "budget",
+    "answer",
     "memory",
     "isolation",
+    "mode",
 ];
 
 /// Whether an unread key is one another agent reads as a restriction on its subagent: the tools it
@@ -104,6 +106,9 @@ enum Read {
         no_effort: Option<String>,
         /// The `writes:` patterns that cannot be read, as the file wrote them.
         unread_writes: Vec<String>,
+        /// Whether an `answer:` line was written that the shape grammar cannot read. The
+        /// definition loads with no shape (DELEGATE-65).
+        answer_not_a_shape: bool,
     },
     /// Not a definition at all: no `name`, so nothing claimed to be one.
     ///
@@ -119,6 +124,14 @@ enum Read {
     NotACount,
     /// A definition whose `budget:` is not a count of tokens above zero, which is also not loaded.
     NotABudget,
+    /// A definition whose `mode:` is none of `primary`, `subagent` and `all`, which is also not
+    /// loaded: its author believes a use is taken away, and loading it for both would give the one
+    /// they meant to withhold (ADDRESS-14).
+    NotAMode,
+    /// A definition declaring an `answer:` shape in a file that is not the person's own: a
+    /// plugin's or the project's (DELEGATE-65). Not loaded, since the shape decides what of a
+    /// delegate's answer is released and only the person may decide that.
+    AnswerNotOwned,
 }
 
 /// Why a definition that asked to keep a memory keeps none, which its author is told.
@@ -257,6 +270,23 @@ fn read_definition(text: &str, origin: &str) -> Read {
         definition = definition.with_budget(tokens);
     }
 
+    // The shape its delegate's answer is read by (DELEGATE-65), kept as the canonical text the
+    // reader is given. A line the grammar cannot read keeps no shape and the definition still
+    // loads, as it did while `answer` was a key nothing read, and the line is said back to whoever
+    // wrote it. Whether the file may declare one at all is decided by where it was read, in
+    // `owned_only`.
+    let mut answer_not_a_shape = false;
+    if let Some(written) = declared
+        .get("answer")
+        .map(|a| a.trim())
+        .filter(|a| !a.is_empty())
+    {
+        match bravebot_config::shape::Shape::parse_text(written) {
+            Ok(shape) => definition = definition.with_answer(shape.to_value().to_string()),
+            Err(_) => answer_not_a_shape = true,
+        }
+    }
+
     // `project` and `local` are one file here, since whether it is committed is the person's to
     // decide. Any other value, `user` included, loads the definition keeping nothing, because a
     // definition written for another agent would otherwise be lost over where its notes go, and
@@ -291,6 +321,22 @@ fn read_definition(text: &str, origin: &str) -> Read {
         }
     }
 
+    // Which uses it allows (ADDRESS-14). Refused rather than read as `all` where the word is not
+    // one of the three, because the line's only purpose is to withhold a use, and a misspelt word
+    // that withheld nothing would be the outcome its author did not write.
+    if let Some(written) = declared
+        .get("mode")
+        .map(|m| m.trim())
+        .filter(|m| !m.is_empty())
+    {
+        definition = match written {
+            "primary" => definition.startable_by(true, false),
+            "subagent" => definition.startable_by(false, true),
+            "all" => definition,
+            _ => return Read::NotAMode,
+        };
+    }
+
     // A key nothing above reads. The definition still loads, so one written for another agent
     // works here, and the keys are carried so a report can name them rather than leave a line
     // its author believes is in force a silent no-op (DELEGATE-19).
@@ -309,6 +355,7 @@ fn read_definition(text: &str, origin: &str) -> Read {
         no_checkout,
         no_effort,
         unread_writes,
+        answer_not_a_shape,
     }
 }
 
@@ -667,6 +714,7 @@ pub(crate) fn discover_naming_memories_left<S: Sink>(
             workspace,
             &home.join(AGENTS),
             &format!("~/.bravebot/{AGENTS}"),
+            true,
             &mut definitions,
             &mut notices,
         );
@@ -688,6 +736,7 @@ pub(crate) fn discover_naming_memories_left<S: Sink>(
                 workspace,
                 &root,
                 &label,
+                false,
                 &mut from_plugins,
                 &mut notices,
             );
@@ -847,11 +896,14 @@ pub fn not_vouched_for(workspace: &Workspace, trust: &bravebot_core::trust::Trus
 /// it (DELEGATE-20, SKILL-3). It is the project's, and `discover_workspace` reads it through the
 /// trust map where `~/.bravebot/agents` is the project's definition directory. Those passed over
 /// are counted, except in that case, where `discover_workspace` has said what it did with each.
+/// `owned` is whether the directory is the person's own rather than a plugin's, which decides
+/// whether a definition there may declare an answer shape (DELEGATE-65).
 fn discover_home<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &Workspace,
     root: &Path,
     label: &str,
+    owned: bool,
     definitions: &mut Definitions,
     notices: &mut Vec<Notice>,
 ) {
@@ -878,8 +930,9 @@ fn discover_home<S: Sink>(
             continue;
         };
 
+        let read = read_definition(&text, &origin);
         admit(
-            read_definition(&text, &origin),
+            if owned { read } else { owned_only(read) },
             &origin,
             definitions,
             notices,
@@ -946,11 +999,23 @@ fn discover_workspace<S: Sink>(
         };
 
         admit(
-            read_definition(&text, &relative),
+            owned_only(read_definition(&text, &relative)),
             &relative,
             definitions,
             notices,
         );
+    }
+}
+
+/// What a file read from a directory that is not the person's own turned out to be: the same,
+/// except that a definition declaring an `answer:` shape is refused (DELEGATE-65). The shape decides what of a delegate's answer reaches the planner, so it is taken only
+/// from `~/.bravebot/agents`, as SERVERS-33 takes a result shape only from the person's own file.
+fn owned_only(read: Read) -> Read {
+    match read {
+        Read::Definition { definition, .. } if definition.answer().is_some() => {
+            Read::AnswerNotOwned
+        }
+        other => other,
     }
 }
 
@@ -968,6 +1033,7 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
             no_checkout,
             no_effort,
             unread_writes,
+            answer_not_a_shape,
         } => {
             if declares_servers {
                 notices.push(Notice::from_message(t!(
@@ -1016,6 +1082,12 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
                     levels = Effort::ALL.map(Effort::as_str).join(", ")
                 )));
             }
+            if answer_not_a_shape {
+                notices.push(Notice::from_message(t!(
+                    delegate_answer_not_a_shape,
+                    definition = origin
+                )));
+            }
             if !unread_writes.is_empty() {
                 notices.push(Notice::from_message(t!(
                     delegate_writes_not_read,
@@ -1038,23 +1110,24 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
             }
         }
         Read::NotOne => return,
-        Read::NotACount => {
-            notices.push(Notice::from_message(t!(
-                delegate_rounds_not_a_count,
-                definition = origin
-            )));
-            return;
-        }
-        Read::NotABudget => {
-            notices.push(Notice::from_message(t!(
-                delegate_budget_not_a_count,
-                definition = origin
-            )));
+        refused @ (Read::NotACount | Read::NotABudget | Read::NotAMode | Read::AnswerNotOwned) => {
+            notices.extend(refusal(&refused, origin).map(Notice::from_message));
             return;
         }
         Read::Skipped(why) => why,
     };
     notices.push(Notice::from_message(format!("{origin} was skipped: {why}")));
+}
+
+/// What to say about a definition refused for one value it holds, or nothing for any other read.
+fn refusal(read: &Read, origin: &str) -> Option<String> {
+    match read {
+        Read::NotACount => Some(t!(delegate_rounds_not_a_count, definition = origin)),
+        Read::NotABudget => Some(t!(delegate_budget_not_a_count, definition = origin)),
+        Read::NotAMode => Some(t!(delegate_mode_not_a_use, definition = origin)),
+        Read::AnswerNotOwned => Some(t!(delegate_answer_not_owned, definition = origin)),
+        _ => None,
+    }
 }
 
 /// What to tell whoever wrote a definition asking for more rounds than its kind may make.
@@ -1144,6 +1217,12 @@ fn narrowed(origin: &str, narrowing: &Narrowing) -> String {
     }
     if narrowing.given_a_checkout {
         said.push("its delegate is given a checkout of its own".to_string());
+    }
+    if narrowing.no_longer_for_a_person {
+        said.push("a person cannot address it".to_string());
+    }
+    if narrowing.no_longer_for_a_planner {
+        said.push("a planner cannot start it".to_string());
     }
     for limit in &narrowing.writes_confined_to {
         said.push(match limit.as_slice() {
@@ -1242,12 +1321,15 @@ pub fn servers_not_found(definitions: &Definitions, reached: &[String]) -> Vec<N
 /// Such a name selects nothing, as a `skills:` name nothing found does, and silence would leave a
 /// misspelt name reading as a delegate the definition may start.
 pub fn spawns_not_found(definitions: &Definitions) -> Vec<Notice> {
+    // A name only a person may start is one no planner starts, so it is said as one nothing found
+    // (ADDRESS-14).
+    let startable = definitions.for_a_planner();
     definitions
         .iter()
         .filter_map(|definition| {
             let mut missing: Vec<&str> = Vec::new();
             for name in definition.spawns()? {
-                if definitions.get(name).is_none() && !missing.contains(&name.as_str()) {
+                if startable.get(name).is_none() && !missing.contains(&name.as_str()) {
                     missing.push(name);
                 }
             }
@@ -1655,12 +1737,15 @@ mod tests {
         assert_eq!(markdown_files(&files).0, vec!["ok.md"]);
     }
 
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn definition_of(text: &str) -> Definition {
         match read_definition(text, "test") {
             Read::Definition { definition, .. } => *definition,
             Read::NotOne => panic!("not read as a definition at all"),
             Read::NotACount => panic!("skipped: its rounds are not a count"),
             Read::NotABudget => panic!("skipped: its budget is not a count of tokens"),
+            Read::NotAMode => panic!("skipped: its mode is not primary, subagent or all"),
+            Read::AnswerNotOwned => panic!("skipped: its answer shape is not the person's"),
             Read::Skipped(why) => panic!("skipped: {why}"),
         }
     }
@@ -2286,6 +2371,8 @@ mod tests {
                     confined_to: None,
                     servers_confined_to: Some(servers.iter().map(|s| s.to_string()).collect()),
                     given_a_checkout: false,
+                    no_longer_for_a_person: false,
+                    no_longer_for_a_planner: false,
                     writes_confined_to: Vec::new(),
                     replaced: "home.md".to_string(),
                 },
@@ -2424,6 +2511,122 @@ mod tests {
         assert_eq!(read("budget: \"750000\"\n").budget(), Some(750_000));
         assert_eq!(read("budget:\n").budget(), None);
         assert_eq!(read("").budget(), None);
+    }
+
+    /// DELEGATE-65. An `answer:` line in the SERVERS-33 grammar is kept on the definition as the
+    /// canonical text of its shape, the same whatever order the file wrote it in, and a file with
+    /// no such line has none. Rejects a reader that drops the key or keeps the bytes as written.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_answer_line_is_read_as_the_canonical_text_of_its_shape() {
+        let read = |answer: &str| {
+            definition_of(&format!(
+                "---\nname: verdict\ndescription: d\nkind: reader\n{answer}---\n"
+            ))
+        };
+        let declared = read(
+            "answer: {\"score\": {\"type\": \"integer\", \"min\": 0, \"max\": 10}, \"verdict\": {\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}\n",
+        );
+        let reordered = read(
+            "answer: '{\"verdict\":{\"values\":[\"pass\",\"fail\"],\"type\":\"enum\"},\"score\":{\"max\":10,\"min\":0,\"type\":\"integer\"}}'\n",
+        );
+        let shape = declared.answer().expect("a shape");
+        assert_eq!(Some(shape), reordered.answer());
+        assert!(bravebot_config::shape::Shape::parse_text(shape).is_ok());
+        assert_eq!(read("").answer(), None);
+        assert_eq!(read("answer:\n").answer(), None);
+    }
+
+    /// DELEGATE-65. An `answer:` line the grammar cannot read keeps no shape and the definition
+    /// still loads, as it did while `answer` was a key nothing read, with a notice naming the file.
+    /// Rejects a reader that drops the definition, one that keeps the written text as a shape, and
+    /// one that loads it without saying so.
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    #[test]
+    fn an_answer_line_that_is_not_a_shape_loads_the_definition_with_no_shape_and_a_notice() {
+        for written in [
+            "free text",
+            "{}",
+            "{\"verdict\": \"string\"}",
+            "{\"verdict\": {\"type\": \"enum\", \"values\": []}}",
+            "{\"verdict\": {\"type\": \"text\"}}",
+            "[1, 2]",
+        ] {
+            let text = format!(
+                "---\nname: verdict\ndescription: d\nkind: reader\nanswer: '{written}'\n---\n"
+            );
+            let Read::Definition {
+                definition,
+                answer_not_a_shape,
+                ..
+            } = read_definition(&text, "test")
+            else {
+                panic!("'{written}' dropped the definition");
+            };
+            assert!(answer_not_a_shape, "'{written}' was read as a shape");
+            assert_eq!(definition.answer(), None, "'{written}' kept as a shape");
+        }
+        let mut definitions = Definitions::default();
+        let mut notices = Vec::new();
+        admit(
+            read_definition(
+                "---\nname: verdict\ndescription: d\nkind: reader\nanswer: free text\n---\n",
+                "~/.bravebot/agents/verdict.md",
+            ),
+            "~/.bravebot/agents/verdict.md",
+            &mut definitions,
+            &mut notices,
+        );
+        let loaded = definitions.get("verdict").expect("the definition loads");
+        assert_eq!(loaded.answer(), None);
+        let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                "~/.bravebot/agents/verdict.md loaded with no answer shape: its answer line is not \
+                 a shape of fields, each an enum, a number or integer in a range, a boolean, an \
+                 id, or a short list of these"
+            ]
+        );
+    }
+
+    /// DELEGATE-65. A definition read from a directory that is not the
+    /// person's own (a plugin's or the project's) is refused where it declares an answer shape,
+    /// with a notice naming it, and kept where it declares none. Rejects a source filter that lets
+    /// a shape through from a file the person did not write.
+    #[test]
+    fn an_answer_shape_from_a_file_that_is_not_the_persons_is_refused() {
+        let shaped = "---\nname: verdict\ndescription: d\nkind: reader\nanswer: \
+                      {\"verdict\": {\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}\n---\n";
+        let plain = "---\nname: plain\ndescription: d\nkind: reader\n---\n";
+        let mut definitions = Definitions::default();
+        let mut notices = Vec::new();
+        admit(
+            owned_only(read_definition(shaped, ".bravebot/agents/verdict.md")),
+            ".bravebot/agents/verdict.md",
+            &mut definitions,
+            &mut notices,
+        );
+        admit(
+            owned_only(read_definition(plain, ".bravebot/agents/plain.md")),
+            ".bravebot/agents/plain.md",
+            &mut definitions,
+            &mut notices,
+        );
+        assert!(definitions.get("verdict").is_none());
+        assert!(definitions.get("plain").is_some());
+        let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                ".bravebot/agents/verdict.md was skipped: an answer shape is read only from a \
+                 definition in ~/.bravebot/agents"
+            ]
+        );
     }
 
     /// A value that is no count of tokens above zero, credits included, is refused rather than
@@ -2608,6 +2811,67 @@ mod tests {
         }
     }
 
+    /// What a file with one `mode:` line is admitted as: whether a person may address it and a
+    /// planner may start it, or none where it is not loaded, and what its author is told.
+    fn admitted_with_mode(line: &str) -> (Option<(bool, bool)>, Vec<String>) {
+        let origin = ".bravebot/agents/helper.md";
+        let mut definitions = Definitions::default();
+        let mut notices = Vec::new();
+        admit(
+            read_definition(
+                &format!("---\nname: helper\ndescription: d\nkind: reader\n{line}---\n\nbody\n"),
+                origin,
+            ),
+            origin,
+            &mut definitions,
+            &mut notices,
+        );
+        (
+            definitions
+                .get("helper")
+                .map(|d| (d.startable_by_person(), d.startable_by_planner())),
+            notices.into_iter().map(|notice| notice.message).collect(),
+        )
+    }
+
+    /// ADDRESS-14: a swapped or ignored word would offer a definition to the starter its author
+    /// withheld it from, so a person or a planner would run what it was meant never to start.
+    /// `primary` is for a person, `subagent` for a planner, `all` and no line for both.
+    #[test]
+    fn a_mode_line_names_who_may_start_the_definition() {
+        for (line, uses) in [
+            ("", (true, true)),
+            ("mode: all\n", (true, true)),
+            ("mode: primary\n", (true, false)),
+            ("mode: subagent\n", (false, true)),
+            ("mode:   subagent  \n", (false, true)),
+        ] {
+            assert_eq!(
+                admitted_with_mode(line),
+                (Some(uses), Vec::new()),
+                "{line:?}"
+            );
+        }
+    }
+
+    /// ADDRESS-14: a word that is none of the three loads nothing and says so, so a misspelt
+    /// `subagent` does not leave a definition meant to be withheld from a person addressable.
+    #[test]
+    fn a_mode_word_that_is_no_use_loads_nothing_and_says_so() {
+        for word in ["Primary", "sub-agent", "both", "true"] {
+            let (loaded, said) = admitted_with_mode(&format!("mode: {word}\n"));
+            assert_eq!(loaded, None, "{word}");
+            assert_eq!(
+                said,
+                vec![
+                    ".bravebot/agents/helper.md is not loaded: its mode line must be primary, subagent or all"
+                        .to_string()
+                ],
+                "{word}"
+            );
+        }
+    }
+
     /// What a worker's file with one `isolation:` line is admitted as, and what its author is
     /// told of it.
     fn admitted_with_isolation(line: &str) -> (Option<bool>, Vec<String>) {
@@ -2754,6 +3018,8 @@ mod tests {
                     confined_to: None,
                     servers_confined_to: None,
                     given_a_checkout: true,
+                    no_longer_for_a_person: false,
+                    no_longer_for_a_planner: false,
                     writes_confined_to: Vec::new(),
                     replaced: "home.md".to_string(),
                 },
@@ -2768,6 +3034,67 @@ mod tests {
             said(Kind::Worker, Kind::Checker),
             "project.md does not widen home.md: it names kind worker and is loaded as a checker, \
              and its delegate is given a checkout of its own"
+        );
+    }
+
+    /// ADDRESS-14: a replacement that loses a use is told which, beside any other narrowing. An
+    /// author told only about the kind or the tools would go on believing their file still
+    /// allowed a person or a planner to start the definition, when the one it replaced took that
+    /// use away.
+    #[test]
+    fn a_replacement_that_loses_a_use_is_told_which() {
+        let said = |no_person: bool, no_planner: bool| {
+            narrowed(
+                "project.md",
+                &Narrowing {
+                    named: Kind::Reader,
+                    loaded: Kind::Reader,
+                    confined_to: None,
+                    servers_confined_to: None,
+                    given_a_checkout: false,
+                    no_longer_for_a_person: no_person,
+                    no_longer_for_a_planner: no_planner,
+                    writes_confined_to: Vec::new(),
+                    replaced: "home.md".to_string(),
+                },
+            )
+        };
+
+        assert_eq!(
+            said(true, false),
+            "project.md does not widen home.md: a person cannot address it"
+        );
+        assert_eq!(
+            said(false, true),
+            "project.md does not widen home.md: a planner cannot start it"
+        );
+        assert_eq!(
+            said(true, true),
+            "project.md does not widen home.md: a person cannot address it, and a planner cannot \
+             start it"
+        );
+    }
+
+    /// ADDRESS-14: a `spawns:` name only a person may start is said as one nothing found, since
+    /// no planner starts it.
+    #[test]
+    fn a_spawns_name_only_a_person_may_start_is_said() {
+        let mut definitions = Definitions::default();
+        definitions.insert(definition_of(
+            "---\nname: coordinator\ndescription: coordinates\nkind: worker\nspawns: reader, \
+             helper\n---\n\nbody\n",
+        ));
+        definitions.insert(definition_of(
+            "---\nname: helper\ndescription: d\nkind: reader\nmode: primary\n---\n\nbody\n",
+        ));
+        let said: Vec<String> = spawns_not_found(&definitions)
+            .into_iter()
+            .map(|notice| notice.message)
+            .collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].contains("helper") && !said[0].contains("reader"),
+            "{said:?}"
         );
     }
 

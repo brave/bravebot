@@ -55,7 +55,6 @@ export function BotMemory({ slug, directory, listed = null, onAskAgain }: {
     setBusy(true); setProblem('')
     try {
       const saved = await window.bravebot.editBotMemory(slug, directory, value, text)
-      document.dispatchEvent(new CustomEvent('bravebot:memory-edited', { detail: slug }))
       setText(saved)
       setHistory(await window.bravebot.readMemoryHistory(slug, directory))
       return true

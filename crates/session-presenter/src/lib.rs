@@ -25,6 +25,7 @@ pub mod pairing;
 pub mod questions;
 pub mod rows;
 pub mod screens;
+pub mod stopped;
 pub mod text;
 
 #[cfg(test)]

@@ -21,6 +21,9 @@ documented-by: docs/website/docs/using/editors.md
 standard input and output, as newline-delimited JSON-RPC 2.0. `bravebot acp` is the same server
 started from the command line ([CLI-39](cli.md#CLI-39)), for a copy installed without the program.
 Both call `acp_loop::serve`, so the loop is one function, and every clause below holds for both.
+The desktop bundle carries `bravebot-acp` in its resources directory, beside `bravebot-rpc`.
+On Windows, where each version is installed into a directory of its own, the installer also copies the
+active version's to the install root, so the path in an editor's settings stays the same across updates.
 The editor draws the conversation and the agent runs it. The program is a projection of the
 session the desktop window uses, so the turn
 engine, the trust map and every question are the ones described in [prompting.md](prompting.md),
@@ -65,6 +68,17 @@ a typed line has. A slash word in them is text for the model, and no command run
 `acp.slashCommands` is on and the word is one of the closed list [ACP-13](#ACP-13) names. With the
 setting off, absent, or turned on only in a file inside the checkout, every slash word is text.
 
+**A block for the person alone.** A text block whose `annotations.audience` names `user` and does
+not name `assistant` is for the editor's screen. It is left out of the words before its text is
+read, so it is not sent to the model and cannot be a command. The audience list is protocol metadata
+the editor wrote, and it is read only to leave a block out: it does not vouch for any other
+content, and a block that names `assistant` or has no audience is the typed words as before. A
+prompt whose blocks are all left out, and has no picture or link either, is refused with invalid
+parameters and starts no turn.
+
+`verified-by: bravebot_ui_bridge::acp::a_user_only_command_is_neither_run_nor_sent_to_the_model`
+`verified-by: bravebot_ui_bridge::acp::a_later_user_only_block_is_left_out_and_a_shared_one_is_kept`
+`verified-by: bravebot_ui_bridge::acp::a_prompt_of_user_only_blocks_is_refused`
 `verified-by: bravebot_ui_bridge::acp::a_slash_word_in_a_prompt_is_text`
 `verified-by: bravebot_ui_bridge::acp::a_status_word_is_text_when_the_setting_is_off`
 `verified-by: bravebot_ui_bridge::acp::a_word_that_is_not_a_listed_name_reaches_the_model`
@@ -284,6 +298,16 @@ without, and a move to the fallback model after the account failed are told as l
 window's sentences, as the window narrates them, and not in the terminal's, unless the client
 advertised `session.notices`, which tells them as a `notice` each instead ([ACP-17](#ACP-17)).
 
+The error also carries `data` of `{ "kind": <category> }`, where the category is the closed name the window is
+sent as `category` and nothing a service wrote. `data.status` is the HTTP status of the refusal and
+`data.retryAfterMs` is the wait the service asked for, in milliseconds, where it asked for one longer than the
+client waits itself, each as the number the engine parsed and
+left out where there is none. A failure of the unauthorized category, which includes an account whose sign-in
+has ended, has the code `-32000`, the one ACP gives an error that asks for authentication
+([ACP-15](#ACP-15)); any other failure has `-32603`. The code is chosen from the category's name and not from
+the status or the sentence. A failure with no category has `-32603` and no `data`. A stopped turn is not an
+error and is unchanged.
+
 **Why.** The name of a category says an editor's user nothing they can act on where a sign-in has ended or an
 account has reached its usage limit, and the sentence is chosen from a closed value and quotes nothing a
 service wrote, as the category's name does not.
@@ -292,6 +316,8 @@ service wrote, as the category's name does not.
 `verified-by: bravebot_ui_bridge::acp::a_turn_that_failed_on_the_xai_account_tells_the_editor_which_command_signs_in`
 `verified-by: bravebot_ui_bridge::acp::a_summary_that_failed_on_the_chatgpt_account_is_told_to_the_editor_in_the_windows_words`
 `verified-by: bravebot_ui_bridge::acp::an_editor_is_told_the_wait_a_refusal_asked_for_and_no_status`
+`verified-by: bravebot_ui_bridge::acp::a_failed_prompt_carries_its_category_and_the_sign_in_failure_has_the_auth_required_code`
+`verified-by: bravebot_ui_bridge::acp::a_failed_prompt_with_no_category_has_no_data_and_a_cancelled_one_is_not_an_error`
 `verified-by: bravebot_agent::sign_in::the_login_command_is_the_auth_login_command_and_the_way`
 
 <a id="ACP-10"></a>
@@ -394,7 +420,9 @@ or a space ([CMD-2](commands.md#CMD-2)). The text is trimmed first, as the termi
 so a leading space or a trailing newline does not stop a command, and the one function that reads
 it is `bravebot_core::slash_word::argument_to`, which the terminal's command table calls too. The
 argument is the rest, trimmed. `/status` takes none, so `/status` followed by words is text. `/statuses`, `/model` and a name not in the list are text
-and go to the model as a prompt does, and so is a listed name that is not in the first block.
+and go to the model as a prompt does, and so is a listed name that is not in the first block. A first
+block for the person alone ([ACP-1](#ACP-1)) is not read, and the block after it is not the first:
+only the first block the editor sent can be a command.
 `/compact` takes the argument as the focus ([CMD-34](commands.md#CMD-34)). The table that
 advertises the commands is the table the dispatch reads, so a word is run only if it was advertised.
 
@@ -440,6 +468,8 @@ field is empty, as the emptiness check of `say()` is.
 `verified-by: bravebot_core::slash_word::a_command_without_an_argument_is_not_typed_when_words_follow`
 `verified-by: bravebot_ui_bridge::acp::a_status_word_is_text_when_the_setting_is_off`
 `verified-by: bravebot_ui_bridge::acp::a_command_in_a_later_block_is_text`
+`verified-by: bravebot_ui_bridge::acp::a_user_only_command_is_neither_run_nor_sent_to_the_model`
+`verified-by: bravebot_ui_bridge::acp::a_prompt_of_user_only_blocks_is_refused`
 `verified-by: bravebot_ui_bridge::acp::a_command_while_a_prompt_runs_is_refused_like_a_second_prompt`
 `verified-by: bravebot_ui_bridge::acp::an_editor_selects_three_modes_and_bypass_is_refused`
 `verified-by: bravebot_config::settings::only_a_boolean_true_under_acp_turns_the_slash_commands_on`
@@ -757,3 +787,31 @@ could approve, and never from anything the call returned.
 `verified-by: bravebot_ui_bridge::acp::a_call_whose_tool_names_no_file_sends_no_locations`
 `verified-by: bravebot_ui_bridge::acp::a_call_with_namesafile_true_and_an_empty_target_sends_no_locations`
 `verified-by: bravebot_ui_bridge::wire::a_call_naming_a_file_sends_its_tool_and_names_a_file_under_those_names`
+
+<a id="ACP-21"></a>
+### ACP-21: a request waiting to be sent again sends the editor its attempt and the times of the next try and of giving up, and the status is cleared when the wait or the prompt ends
+
+When a `phase` event carries a wait to send a request again, the session is sent a
+`session_info_update` whose `_meta` holds `bravebot/retry`: the `attempt` that follows the wait, `nextRetryAt`
+and `givesUpAt`. Both are UTC times (`2026-10-28T09:30:00Z`) found by adding the milliseconds the
+bridge sent to the bridge's own clock and rounding up to the second. `givesUpAt` is `null` where a count
+and not a window decides how long the request goes on. A wait whose figures differ from the last
+one sent is sent again, though the phase has not changed. A `phase` event names the delegate it
+belongs to, or null for the turn's own, and each run's wait is kept apart, so the end of one run's
+wait, by its next phase or by its delegate finishing, does not clear another's: the status shown is
+that of a run that still waits. Nothing the service wrote is sent, and the update has no error
+object.
+
+The status is cleared by an update whose `bravebot/retry` is `null`, sent once, when no run waits
+any longer, and before the prompt is answered whether the turn ended well, ended in an error
+or was stopped, so a turn that fails while it waits does not leave the status showing. A session
+that was not told a wait is sent no such update.
+
+The figures are counts and timers the driver kept ([BACKEND-54](backends.md#BACKEND-54)) and are
+read as numbers, so none is cut ([ACP-6](#ACP-6)) and nothing is decided from a reply.
+
+`verified-by: bravebot_ui_bridge::acp::a_retry_status_is_the_attempt_and_the_two_times_worked_out_from_the_clock`
+`verified-by: bravebot_ui_bridge::acp::each_retry_is_sent_and_the_next_phase_clears_the_status_once`
+`verified-by: bravebot_ui_bridge::acp::a_turn_that_never_waited_sends_no_retry_update`
+`verified-by: bravebot_ui_bridge::acp::a_turn_that_ends_while_waiting_clears_the_status_before_the_prompt_answers`
+`verified-by: bravebot_ui_bridge::acp::one_runs_wait_ending_does_not_clear_another_runs_status`

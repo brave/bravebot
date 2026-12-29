@@ -89,6 +89,9 @@ pub enum TurnError {
     LimitReached(LimitReached),
     /// Routing could not be precommitted.
     Precommit(String),
+    /// A delegate's answer did not fit the shape its definition declares (DELEGATE-65). Carries
+    /// nothing, so what its caller and the trail are told is the same whatever the answer held.
+    AnswerRefused,
     /// A file operation failed or was refused.
     Workspace(WorkspaceError),
     /// The read of a file the person named with `@` failed for a reason they can act on (NAME-13).
@@ -119,6 +122,14 @@ pub enum TurnError {
     },
 }
 
+/// What a run that delegated is told of a delegate whose answer did not fit the shape its
+/// definition declares (DELEGATE-65). Fixed: it is the same for every answer that does not fit,
+/// so nothing the delegate wrote reaches the caller by way of it. Read by a model, so it stays in
+/// the source and out of the catalog (LOCALE-1).
+pub const ANSWER_REFUSED_SENTENCE: &str = "The delegate's answer did not fit the shape its \
+     definition declares, so nothing of it is shown. Ask again, or start a delegate whose \
+     definition declares no shape to see its words as a reference.";
+
 impl fmt::Display for TurnError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -127,6 +138,7 @@ impl fmt::Display for TurnError {
             Self::Precommit(detail) => write!(f, "{detail}"),
             Self::Workspace(e) | Self::Named { cause: e, .. } => write!(f, "{e}"),
             Self::Chat(e) => write!(f, "{e}"),
+            Self::AnswerRefused => write!(f, "{ANSWER_REFUSED_SENTENCE}"),
             Self::Manifest { cause, .. } => write!(f, "{cause}"),
         }
     }
@@ -151,7 +163,7 @@ impl TurnError {
             }
             // A precommit that would not hold and a plan that would not run are both this program
             // failing to get a turn off the ground, whatever the wording of either.
-            Self::Precommit(_) | Self::Manifest { .. } => {
+            Self::Precommit(_) | Self::Manifest { .. } | Self::AnswerRefused => {
                 Ending::Failed(Diagnosis::of(Category::Internal))
             }
         }
@@ -502,6 +514,10 @@ pub struct Decisions {
     /// (SETLINK-2). A link is written to the record at once (PANEL-12), so a turn that failed
     /// after recording one still leaves it. A turn that answered has the same list on its outcome.
     pub links: Vec<crate::links::LinkSet>,
+    /// The kind of item a command created and no call has named yet, however the turn ended
+    /// (PANEL-18), so a later turn's first call that names one sets the link. The session record
+    /// holds it, as it holds the loaded tools.
+    pub awaited_link: Option<crate::links::LinkKind>,
 }
 
 impl Decisions {
@@ -518,6 +534,7 @@ impl Decisions {
             injected_facts: task.injected_facts.clone(),
             loaded_tools: task.loaded_tools.clone(),
             links: Vec::new(),
+            awaited_link: task.awaited_link,
         }
     }
 }
