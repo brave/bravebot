@@ -7898,7 +7898,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 return Err(self.deny(
                     "team_board",
                     Principle::Capability,
-                    format!("task '{id}' names no kind of delegate called '{kind}'; the kinds are {kinds}"),
+                    format!("task '{id}' names no kind of delegate called '{kind}'; the kinds are {kinds}; {NEXT_TURN}"),
                 ));
             }
             if isolation.is_some()
@@ -8528,7 +8528,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 "delegate",
                 Principle::Capability,
                 format!(
-                    "there is no kind of delegate called '{name}'; the kinds are {}",
+                    "there is no kind of delegate called '{name}'; the kinds are {}; {NEXT_TURN}",
                     self.delegates.names().join(", ")
                 ),
             ));
@@ -13840,6 +13840,12 @@ fn a_team_may_act(swarm: bool, integrity: Integrity) -> bool {
     // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
     swarm && integrity == Integrity::Trusted
 }
+
+/// The line a refusal of an unknown delegate kind ends with (DELEGATE-3). The set of kinds is
+/// fixed when a turn starts, so a definition written during a turn is offered from the next one.
+/// Fixed, so it is the same whatever name was refused.
+pub const NEXT_TURN: &str = "a definition file written or changed during \
+    this turn is offered from the next turn, so start the delegate then";
 
 /// The sentence a team send is refused with where a typed field is not one the board declares or
 /// its value does not fit (DELEGATE-43). Fixed, so it is the same whatever the send held.
@@ -31215,6 +31221,38 @@ five
             assert!(
                 err.to_string().contains("rule-reviewer"),
                 "the refusal did not name what this session can select: {err}"
+            );
+        }
+
+        /// A definition written during a turn is not in the set the turn fixed, so the refusal
+        /// says when it is offered. Without it the planner has to guess the cause of the refusal.
+        #[test]
+        fn a_refusal_of_an_unknown_kind_says_a_definition_written_now_is_offered_next_turn() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(crate::delegate::Definition::from_file(
+                "rule-reviewer",
+                "checks a diff",
+                Kind::Reader,
+                None,
+                "",
+                ".bravebot/agents/rule-reviewer.md",
+            ));
+            policy.install_delegates(definitions);
+
+            let said = policy
+                .before_delegate(&argument("written-this-turn"), &argument("do it"), None)
+                .err()
+                .map(|err| err.to_string())
+                .unwrap_or_default();
+            assert!(
+                said.contains("offered from the next turn"),
+                "the refusal does not say when a new definition is offered: {said}"
+            );
+            assert!(
+                said.contains("rule-reviewer"),
+                "the refusal stopped naming the kinds it holds: {said}"
             );
         }
 

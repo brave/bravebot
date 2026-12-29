@@ -113,6 +113,11 @@ The set holds the three kinds, which are this program's own, and whatever defini
 while one runs, and the refusal names what it holds, so a planner is told what it may actually
 select rather than the three that were compiled in.
 
+A definition file written during a turn is not in the set, since the set is fixed before the turn.
+The refusal says so: it ends with the sentence that such a file is offered from the next turn
+([INSTR-14](instructions.md#INSTR-14) holds the same for a file read in a turn). The sentence is
+fixed and holds nothing the planner named.
+
 **What comparing a name decides, and why that is sound.** A name has to be compared against the
 set to select anything at all, and comparing it decides nothing an attacker steers because this
 run has met nothing an attacker wrote ([DELEGATE-2](#DELEGATE-2)). That covers the name the planner
@@ -127,6 +132,7 @@ to it and not only to the selection.
 `verified-by: bravebot_core::delegate::the_three_kinds_are_in_every_set`
 `verified-by: bravebot_core::policy::a_kind_nobody_enumerated_is_refused`
 `verified-by: bravebot_core::policy::a_refusal_names_the_definitions_this_session_resolved`
+`verified-by: bravebot_core::policy::a_refusal_of_an_unknown_kind_says_a_definition_written_now_is_offered_next_turn`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_kinds_the_planner_is_offered_are_the_ones_this_session_resolved`
 
 <a id="DELEGATE-4"></a>
