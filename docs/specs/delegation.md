@@ -3581,6 +3581,7 @@ has asked for sixteen million without being told.
 `verified-by: bravebot_core::policy::a_fallen_run_is_refused_before_a_calls_total_budget_is_read`
 `verified-by: bravebot_agent::turn::a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so`
 `verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
 
 ## Known costs
 

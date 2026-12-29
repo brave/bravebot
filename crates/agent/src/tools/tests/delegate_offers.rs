@@ -1959,3 +1959,22 @@ fn the_names_a_delegate_is_told_it_cannot_call_are_the_names_dispatch_refuses() 
         }
     }
 }
+
+/// DELEGATE-68, AGENT-11. A run that holds a budget of its own is told nothing of what its
+/// delegates may spend between them, whether their bounds add up or one has none, because its own
+/// budget bounds them. The same fan-out from a run with no budget is told both. Rejects: a
+/// sentence given to a run holding a budget, and one withheld from a run holding none.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them() {
+    let bounded = [Some(2_000_000), Some(2_000_000)];
+    let one_unbounded = [Some(2_000_000), None];
+    assert_eq!(budget_sentence(None, 2, &[], &bounded, true), None);
+    assert_eq!(budget_sentence(None, 2, &[], &one_unbounded, true), None);
+    let said = budget_sentence(None, 2, &[], &bounded, false)
+        .expect("no budget of its own is told the sum");
+    assert!(said.contains("may spend at most 4000000 tokens"), "{said}");
+    let said = budget_sentence(None, 2, &[], &one_unbounded, false)
+        .expect("no budget of its own is told it is unbounded");
+    assert!(said.contains("is not bounded"), "{said}");
+}
