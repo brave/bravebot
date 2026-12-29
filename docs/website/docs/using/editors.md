@@ -192,6 +192,14 @@ question you answered in the session is not put again, but one you did not answe
 approve and the other questions that are not the planner's own are never put this way. Where the
 editor does not show forms, the planner's question is declined.
 
+Where the editor advertises `session.agents`, it is sent the agents the session has started each time
+one starts or ends, as an `agents_update` holding the whole list: for each agent its `position` in
+the list, its `id`, its `kind`, the task it was given, its state (`working`, `finished` or `failed`)
+and the note bravebot wrote when it ended, with the counts `started` and `working`. An `id` can
+be used again by a later agent, so `position` tells two entries apart. Neither is an address: an editor
+cannot prompt, stop or answer for an agent. Nothing an agent printed is sent. An editor that does not
+advertise it is sent nothing about agents.
+
 The editor offers a standing allow only for a question that has something to record. A yes to the
 trust question is kept: the option reads **Trust and remember** and the question names the file it is
 written to, so later sessions started in that directory are not asked. Where a yes cannot be kept, the
