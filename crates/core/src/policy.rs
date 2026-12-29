@@ -9003,6 +9003,39 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 ),
             ));
         }
+        // Every entry's definition is compared, not only this delegate's, so a later entry whose
+        // definition gives its answer a shape refuses the first delegate and nothing starts
+        // (AGENT-5, AGENT-12). The kinds were compared with the offered set above.
+        if goal.is_some() {
+            let entry_kinds = kinds_of_the_entries
+                .iter()
+                .enumerate()
+                .filter_map(|(at, named)| {
+                    named
+                        .as_ref()
+                        .or(kind_of_the_call)
+                        .map(|named| (at, named.clone().declassify(&proof)))
+                });
+            for (at, named) in entry_kinds {
+                if let Some(shaped) = self
+                    .delegates
+                    .get(&named)
+                    .filter(|spec| spec.answer().is_some())
+                {
+                    return Err(self.deny(
+                        "delegate",
+                        Principle::Capability,
+                        format!(
+                            "entry {} of 'each' starts {}, which gives its answer a shape, so it \
+                             is one request with no rounds to judge and takes no goal; leave goal \
+                             out or start a delegate without an answer shape",
+                            at + 1,
+                            shaped.name()
+                        ),
+                    ));
+                }
+            }
+        }
         if goal.is_some() && selected.answer().is_some() {
             return Err(self.deny(
                 "delegate",
@@ -33792,6 +33825,51 @@ five
                     policy.delegates_started().count(),
                     0,
                     "a refused kind took a number"
+                );
+            }
+        }
+
+        /// AGENT-5, AGENT-12. With a goal, a later entry whose definition gives its answer a
+        /// shape, by its own kind or by the call's kind it inherits, is refused before any
+        /// delegate starts, naming the entry. Rejects: a gate that compares the goal with the
+        /// definition of the delegate asked about only, which starts the first entry and refuses
+        /// the second.
+        #[test]
+        fn a_goal_with_a_later_entry_whose_definition_has_an_answer_shape_starts_none() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(goal_definitions());
+            let public = |name: &str| Labelled::new(name.to_string(), Label::untrusted_public());
+            let goal = argument("every test passes");
+            let own = [Some(public("auditor")), Some(public("shaper"))];
+            let inherited = [Some(public("auditor")), None];
+            let shaper = public("shaper");
+            for (kinds, call) in [(&own, None), (&inherited, Some(&shaper))] {
+                let said = policy
+                    .before_delegate_or_wait(
+                        &argument("auditor"),
+                        &argument("fix it"),
+                        None,
+                        DelegateChoices {
+                            kind_of_the_call: call,
+                            kinds_of_the_entries: kinds,
+                            ..goaling(&goal)
+                        },
+                        None,
+                        None,
+                    )
+                    .err()
+                    .map(|refusal| format!("{}", refusal.denial))
+                    .unwrap_or_default();
+                assert!(
+                    said.contains("entry 2 of 'each' starts shaper")
+                        && said.contains("takes no goal"),
+                    "{said}"
+                );
+                assert_eq!(
+                    policy.delegates_started().count(),
+                    0,
+                    "a refused goal took a number"
                 );
             }
         }
