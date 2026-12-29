@@ -95,13 +95,19 @@ fn a_cancelled_stage_ends_the_programs_it_started() {
             while !held_has_output(&held) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(50));
             }
+            let started = held_has_output(&held);
             cancel.cancel();
+            started
         })
     };
 
     let ran = pipelines::run(&pipeline, &resolved, &scratch.path, &cancel, None);
-    canceller.join().expect("the canceller ran");
+    let started = canceller.join().expect("the canceller ran");
 
+    assert!(
+        started,
+        "the ping the stage started wrote nothing to held.txt within 30 seconds"
+    );
     assert!(
         matches!(ran, Err(ExecError::Cancelled)),
         "the run was not cancelled: {ran:?}"
