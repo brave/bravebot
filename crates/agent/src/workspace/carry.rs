@@ -590,9 +590,9 @@ mod tests {
     /// stands is not taken for gone: it is there, which names why it was not carried and leaves
     /// what HEAD has in the checkout.
     ///
-    /// Fails where the link count is not looked at, as the carry before this did: "outside" is
-    /// carried. Fails where the count is compared with `>= 1` (the file with one link is refused)
-    /// or `> 2` (this file with two names is carried).
+    /// Fails where the link count is not looked at: "outside" is carried. Fails where the count is
+    /// compared with `>= 1` (the file with one link is refused) or `> 2` (this file with two names
+    /// is carried).
     #[test]
     fn a_file_with_another_name_is_not_carried() {
         let trees = Trees::new("hard-link");

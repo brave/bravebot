@@ -12166,8 +12166,8 @@ fn first_difference_in_messages(earlier: &str, later: &str) -> Option<(usize, us
 /// resume adds no note that changes the front of the request and a cache read that began at the
 /// front reaches as far as the last request did. A visible answer reserves a reference name without
 /// occupying a slot, and that alone must not make a resume say the old references are dead
-/// ([SESSION-2](docs/specs/sessions.md)); the 0.26.0 request grew by a note on every resume and so
-/// each turn wrote the note's tokens again (#5232). The file is trusted, so what the first turn
+/// ([SESSION-2](docs/specs/sessions.md)). Rejects a resume that adds a note on every load, so
+/// each turn writes the note's tokens again. The file is trusted, so what the first turn
 /// reads is not quarantined.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]

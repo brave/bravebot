@@ -8153,10 +8153,11 @@ mod tests {
 
     /// CHECKOUT-14. A file in the checkout that is a hard link to a file outside it is refused and
     /// no byte of it is offered as the write, since a hard link is a plain file to the walk. A
-    /// file with one link beside it is read as before, and so is the same file once the other name
-    /// is gone. Rejects a read with no link count check, which returns "OUTSIDE"; a check of
-    /// `nlink() >= 1` or `> 2`, which refuses the file with one link or reads one with two; and a
-    /// check by `symlink_metadata` of the path, which sees a plain file.
+    /// file with one link is read and gives its text, and so does the hard-linked file once its
+    /// name outside is removed and it has one link again. Rejects a read with no link count
+    /// check, which returns "OUTSIDE"; a check of `nlink() >= 1` or `> 2`, which refuses the file
+    /// with one link or reads one with two; and a check by `symlink_metadata` of the path, which
+    /// sees a plain file.
     #[cfg(unix)]
     #[test]
     fn a_checkout_file_with_another_name_is_not_read() {
