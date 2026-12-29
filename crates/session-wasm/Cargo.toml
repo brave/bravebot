@@ -1,0 +1,31 @@
+[package]
+name = "bravebot-session-wasm"
+description = "The session client as the desktop and the host test client call it, built for WebAssembly with wasm-bindgen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# A cdylib is what `wasm-bindgen`'s generator reads. The crate has nothing on any other target.
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+# Everything is for the browser-style WebAssembly target alone, so a build for any other target,
+# the workspace's own included, compiles an empty crate and none of these. The client is taken
+# without its `link` feature, since nothing here pairs, and a build of this package must never be
+# made together with one that wants `link`: `contrib/check-wasm-graph.py` names this package alone.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+bravebot-session-client = { path = "../session-client", default-features = false }
+# Without `std`, which brings in the `futures` crates the promises below do not need from it.
+js-sys = { version = "0.3", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# The generator under session-wasm-bindgen/ has to be this release; contrib/check-session-wasm.py
+# fails where the two lockfiles differ.
+wasm-bindgen = "=0.2.127"
+wasm-bindgen-futures = "0.4"

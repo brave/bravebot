@@ -152,9 +152,9 @@ QUIET = (
 QUIET_UNDER = ("docs/", "agents/", "contrib/", ".githooks/", "verify/")
 
 # The crates the desktop app spawns, which it builds, with everything they name, before it runs.
-# The session client is the one the desktop's own client is moving onto, through a binding built
-# from it, so a change to it, or to a crate under it, is a change to the desktop's job as well.
-DESKTOP = ("ui-bridge", "ui-files", "session-client")
+# `session-wasm` is the binding that the desktop's client loads, built from the session client, so a
+# change to the session client or to a crate under it is a change to the desktop's job as well.
+DESKTOP = ("ui-bridge", "ui-files", "session-wasm")
 
 # The crates the Android app builds: the session client's bindings with everything they name, and
 # the one that holds the phone's words. A test of this file holds the list to

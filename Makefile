@@ -83,7 +83,8 @@ help:
 	@echo "  make check-ui              Build the desktop UI, run the tests pinning what it marks, drive it"
 	@echo "  make check-extension       Test the two Brave extensions against a fake browser and a fake debugger"
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
-	@echo "  make check-session-wasm    Check the session client for WebAssembly: it builds without its link feature, its tests pass, and its graph reaches no link crate"
+	@echo "  make check-session-wasm    Check the session client for WebAssembly: it builds without its link feature, its tests pass, its graph reaches no link crate, and its module loads and plays a scripted host in Node"
+	@echo "  make session-wasm          Build the WebAssembly session client and its loader into dist/session-wasm (SESSION_WASM_OUT=...)"
 	@echo "  make check-sdk             Build and test the TypeScript SDK against a real bravebot"
 	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets, and UniFFI's generator"
 	@echo "  make check-android         Build the Android app (Kotlin, lint, JVM tests, both build types), check that the :ui and :app sources use none of the listed APIs that keep content, and check the release APK holds no recorded session; needs the Android SDK, JDK 21 and NDK 27.1, and no device"
@@ -969,6 +970,17 @@ check-mobile:
 # workspace of its own, like uniffi-bindgen/, so its manifest's lint table is compared with the root's,
 # it is formatted and linted with warnings failing, and its lockfile is compared with the root's.
 SESSION_WASM_TARGET := wasm32-unknown-unknown
+# Where `make session-wasm` puts the module the desktop loads: the JavaScript that loads it, its
+# type declarations and the `.wasm`, built from the root release profile and written by the
+# generator under session-wasm-bindgen/.
+SESSION_WASM_OUT ?= dist/session-wasm
+.PHONY: session-wasm
+session-wasm:
+	rustup target add $(SESSION_WASM_TARGET)
+	cargo build --release --locked -p bravebot-session-wasm --target $(SESSION_WASM_TARGET)
+	cargo run --quiet --manifest-path session-wasm-bindgen/Cargo.toml --locked -- \
+		$(or $(CARGO_TARGET_DIR),target)/$(SESSION_WASM_TARGET)/release/bravebot_session_wasm.wasm $(SESSION_WASM_OUT)
+
 .PHONY: check-session-wasm
 check-session-wasm:
 	python3 contrib/check-wasm-graph.py --selftest
@@ -977,6 +989,10 @@ check-session-wasm:
 	cargo clippy --locked --target $(SESSION_WASM_TARGET) -p bravebot-session-client --no-default-features -- -D warnings
 	cargo test --locked -p bravebot-session-client --no-default-features
 	python3 contrib/check-wasm-graph.py bravebot-session-client --no-default-features
+	cargo clippy --locked --target $(SESSION_WASM_TARGET) -p bravebot-session-wasm -- -D warnings
+	python3 contrib/check-wasm-graph.py bravebot-session-wasm
+	$(MAKE) --no-print-directory session-wasm SESSION_WASM_OUT=target/session-wasm-smoke
+	node crates/session-wasm/smoke/smoke.mjs target/session-wasm-smoke
 	python3 contrib/check-session-wasm.py --selftest
 	python3 contrib/check-session-wasm.py
 	python3 contrib/check-fuzz-lints.py --fuzz session-wasm-bindgen/Cargo.toml
