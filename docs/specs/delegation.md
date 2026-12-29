@@ -1325,6 +1325,14 @@ A delegate whose definition declares an `answer` shape is the exception to this 
 no tool list and not the parent's system message, and its own prefix is the same on every call of
 its definition ([DELEGATE-66](#DELEGATE-66)).
 
+A delegate whose definition's `tools:` line names `need_input` is the other exception. Its tool
+list is the parent's with `need_input` appended ([DELEGATE-71](#DELEGATE-71)), so its prefix matches
+the parent's only up to the end of the parent's tools: the cache cost is that the system message and
+messages after the tool list are not shared with the parent or with delegates of other
+definitions. A delegate of a definition that does not name it is sent the parent's list unchanged.
+`bravebot_agent::turn::an_inherited_list_gains_need_input_only_for_a_definition_that_names_it` shows
+the list gains it for that definition alone.
+
 The tool list is the parent's, so it holds tools the delegate's kind may not call. What a delegate
 may call is decided at dispatch, not by the list, as the next paragraphs say. Nothing is added to
 or removed from a list to make two lists alike, and a nested delegate or a delegate of another
@@ -3849,7 +3857,7 @@ start another, throwing away its work.
 `verified-by: bravebot_agent::turn::advice_from_a_private_planner_makes_the_delegate_private_once_read`
 
 <a id="DELEGATE-72"></a>
-### DELEGATE-72: a delegate that cannot decide may put one question to the planner that started it, and is continued with the answer
+### DELEGATE-72: a delegate that cannot decide may ask the planner that started it one question at a time, at most three in all, and is continued with each answer
 
 A delegate whose definition's `tools:` line names `need_input` is offered a tool of that name. It
 takes one `question`, at most 1,000 characters. No other delegate is offered it, and it is never in
@@ -3875,7 +3883,8 @@ A delegate whose context has met untrusted content, or holds private content, is
 fixed sentence and no question reaches the planner, as it is for a send to a team
 ([DELEGATE-43](#DELEGATE-43)). A delegate asks at
 most three questions, and a fourth is refused with a fixed sentence. A wait nobody answers is
-released by the delegate's stop, by a cancel or by the end of the turn, and the call then returns a
+released by the delegate's stop, by a cancel, by the end of the turn, or by a planner reply that
+leaves a question it was shown unanswered (the turn then goes on), and the call then returns a
 fixed sentence saying the planner did not answer. The delegate still asks no person, and `ask_user`
 stays refused to it while it waits ([DELEGATE-12](#DELEGATE-12)). A question is held on the asking
 delegate's own stop and read by the list of the turn that started it, so a delegate started by a
@@ -4017,7 +4026,8 @@ answer with a tool that parent cannot call, and its question then waits for its 
   ([DELEGATE-71](#DELEGATE-71)). Every other delegate cannot come back for more and cannot ask, so
   a task missing a detail is a delegate that reports having been unable to finish, and the round
   it spent is spent. A wider channel back to the planner is a conversation, and a conversation is
-  the context this exists to avoid, which is why the one question is bounded at three.
+  the context this exists to avoid, which is why a delegate asks one question at a time and at
+  most three in all.
 
 - **Everything a delegate spent on something other than a request reads as the parent's own
   remainder.** [DELEGATE-18](#DELEGATE-18) charges its requests and nothing else, so a join spent

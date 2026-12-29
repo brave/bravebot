@@ -180,8 +180,9 @@ pub const MOST_ANSWER_CHARACTERS: usize = 4_000;
 pub enum Asked {
     /// The planner answered, with this text and the label of the planner's context.
     Answered(String, crate::label::Label),
-    /// The delegate was stopped or its turn was cancelled before an answer came, so the question
-    /// is closed.
+    /// No answer came and the question is closed: the delegate was stopped, its turn was cancelled,
+    /// the turn closed its questions (`close_questions`), or the planner replied without answering
+    /// a question it was shown (`decline_seen_question`).
     Released,
     /// The delegate had already asked [`MOST_QUESTIONS`] questions, so nothing was put to anyone.
     PastLimit,
