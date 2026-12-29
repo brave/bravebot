@@ -363,7 +363,12 @@ pub(crate) fn recorded(workspace: &Workspace, home: Option<&Path>) -> Vec<String
 /// The withdrawal record for the memory `name` under the directory of `workspace`, and the key
 /// the memory is recorded under there.
 fn withdrawal_for(home: &Path, workspace: &Workspace, name: &str) -> (Record, String) {
-    let directory = crate::workspace::key_of(workspace.root());
+    withdrawal_at(home, workspace.root(), name)
+}
+
+/// The withdrawal record and the memory path of `name` for the working directory `root`.
+fn withdrawal_at(home: &Path, root: &Path, name: &str) -> (Record, String) {
+    let directory = crate::workspace::key_of(root);
     let (_, memory) = recorded_as(home, &directory, name);
     let directory = crate::workspace::on_disk(&directory).unwrap_or(directory);
     (Record::withdrawn(home, &directory), memory)
@@ -377,11 +382,37 @@ fn withdrawal_for(home: &Path, workspace: &Workspace, name: &str) -> (Record, St
 ///
 /// [MEMORY-15]: ../../../docs/specs/definition-memory.md
 pub fn is_withdrawn(workspace: &Workspace, home: Option<&Path>, name: &str) -> bool {
-    let Some(home) = home.filter(|_| is_a_slug(name)) else {
+    withdrawn_at(workspace.root(), home, name)
+}
+
+/// [`is_withdrawn`] for the working directory `folder`, which is not yet a workspace: the bot
+/// turns that bring a memory up to date ask it before they are sent (BOT-16). A folder that
+/// cannot be resolved has no withdrawal.
+pub fn is_withdrawn_in_folder(folder: &Path, home: Option<&Path>, name: &str) -> bool {
+    folder
+        .canonicalize()
+        .is_ok_and(|root| withdrawn_at(&root, home, name))
+}
+
+fn withdrawn_at(root: &Path, home: Option<&Path>, name: &str) -> bool {
+    let Some(home) = home.filter(|_| is_a_slug(name) && is_text(root)) else {
         return false;
     };
-    let (record, memory) = withdrawal_for(home, workspace, name);
+    let (record, memory) = withdrawal_at(home, root, name);
     record.paths().contains(&memory)
+}
+
+/// Whether the working directory's name is text. The record is keyed by a lossy rendering of the
+/// name, so two directories whose names differ in bytes that are not text would share one record.
+/// A directory whose name is not text has no withdrawal.
+fn is_text(root: &Path) -> bool {
+    root.to_str().is_some()
+}
+
+fn not_text() -> std::io::Error {
+    std::io::Error::other(
+        "the working directory's name is not text, so a withdrawal would be shared",
+    )
 }
 
 /// Record that the person withdrew the memory of the definition `name` ([MEMORY-15]).
@@ -393,6 +424,9 @@ pub fn is_withdrawn(workspace: &Workspace, home: Option<&Path>, name: &str) -> b
 pub fn withdraw(workspace: &Workspace, home: &Path, name: &str) -> std::io::Result<()> {
     if !is_a_slug(name) {
         return Err(std::io::Error::other("the name is not a slug"));
+    }
+    if !is_text(workspace.root()) {
+        return Err(not_text());
     }
     let (record, memory) = withdrawal_for(home, workspace, name);
     record.keep(&memory)
@@ -407,6 +441,9 @@ pub fn withdraw(workspace: &Workspace, home: &Path, name: &str) -> std::io::Resu
 pub fn restore(workspace: &Workspace, home: &Path, name: &str) -> std::io::Result<()> {
     if !is_a_slug(name) {
         return Err(std::io::Error::other("the name is not a slug"));
+    }
+    if !is_text(workspace.root()) {
+        return Err(not_text());
     }
     let (record, memory) = withdrawal_for(home, workspace, name);
     record.forget(&memory)
@@ -1438,6 +1475,82 @@ mod tests {
             bravebot_core::permissions::Permissions::default(),
             &mut bravebot_core::event::RecordingSink::new(),
         )
+    }
+
+    /// MEMORY-12, MEMORY-15: a memory the person withdrew is listed as withdrawn by the function
+    /// `/memory` and `memory.list` call, and a restore lists it as kept again.
+    #[test]
+    fn a_withdrawn_memory_is_listed_as_withdrawn_through_the_listing() {
+        let scratch = Scratch::new("memory-listing-withdrawn");
+        let root = scratch.path.join("work");
+        let home = scratch.path.join("home");
+        let agents = root.join(".bravebot/agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            agents.join("keeper.md"),
+            "---\nname: keeper\ndescription: d\nkind: worker\nmemory: project\n---\n\nbody\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join(".bravebot/memory")).unwrap();
+        std::fs::write(root.join(".bravebot/memory/keeper.md"), "a note").unwrap();
+        let standing = || {
+            listed_in(&root, &home, false)
+                .first()
+                .map(|one| one.standing)
+        };
+        assert_eq!(standing(), Some(Standing::Kept), "before");
+        let workspace = Workspace::new(&root).unwrap();
+        withdraw(&workspace, &home, "keeper").unwrap();
+        assert_eq!(standing(), Some(Standing::Withdrawn), "after a withdrawal");
+        restore(&workspace, &home, "keeper").unwrap();
+        assert_eq!(standing(), Some(Standing::Kept), "after a restore");
+    }
+
+    /// PATH-003, MEMORY-15: a working directory whose name is not text shares a lossy key with
+    /// its lookalike, so nothing is recorded for it and nothing is read for it. Linux only: other
+    /// hosts' file systems cannot hold the name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_withdrawal_is_refused_where_the_root_is_not_text_and_does_not_reach_its_lookalike() {
+        use std::os::unix::ffi::OsStrExt;
+        let scratch = Scratch::new("memory-withdrawal-bytes");
+        let home = scratch.path.join("home");
+        let invalid = scratch.path.join(std::ffi::OsStr::from_bytes(b"w-\xff"));
+        let lookalike = scratch.path.join("w-\u{FFFD}");
+        for directory in [&home, &invalid, &lookalike] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let invalid = Workspace::new(&invalid).unwrap();
+        let lookalike = Workspace::new(&lookalike).unwrap();
+        assert!(withdraw(&invalid, &home, "keeper").is_err(), "recorded");
+        withdraw(&lookalike, &home, "keeper").unwrap();
+        assert!(is_withdrawn(&lookalike, Some(&home), "keeper"));
+        assert!(
+            !is_withdrawn(&invalid, Some(&home), "keeper"),
+            "the lookalike's withdrawal reached the directory whose name is not text"
+        );
+    }
+
+    /// BOT-16, MEMORY-15: the folder-based check the bot turns use sees a withdrawal made for the
+    /// same folder and no other.
+    #[test]
+    fn a_withdrawal_is_seen_by_the_folder_check_of_the_bot_turns() {
+        let scratch = Scratch::new("memory-withdrawal-folder");
+        let home = scratch.path.join("home");
+        let (here, there) = (scratch.path.join("here"), scratch.path.join("there"));
+        for directory in [&home, &here, &there] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        withdraw(&Workspace::new(&here).unwrap(), &home, "keeper").unwrap();
+        assert!(is_withdrawn_in_folder(&here, Some(&home), "keeper"));
+        assert!(!is_withdrawn_in_folder(&there, Some(&home), "keeper"));
+        assert!(!is_withdrawn_in_folder(&here, None, "keeper"));
+        assert!(!is_withdrawn_in_folder(
+            &scratch.path.join("gone"),
+            Some(&home),
+            "keeper"
+        ));
     }
 
     /// MEMORY-12: only a definition that keeps a memory is listed, with the path a run under it is

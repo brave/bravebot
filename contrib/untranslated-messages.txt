@@ -417,7 +417,6 @@ fr:memory-label-public
 fr:memory-no-facts
 fr:memory-no-rules
 fr:memory-restore-done
-fr:memory-restore-kept
 fr:memory-restore-not-withdrawn
 fr:memory-rules-file
 fr:memory-rules-file-more
@@ -431,7 +430,6 @@ fr:memory-verified-never
 fr:memory-withdraw-done
 fr:memory-withdraw-failed
 fr:memory-withdraw-incognito
-fr:memory-withdraw-kept
 fr:memory-withdraw-no-home
 fr:memory-withdraw-unknown
 fr:memory-withdrawn
@@ -624,10 +622,6 @@ fr:plugin-update-what-skills
 fr:plugin-update-yes
 fr:processor-model-unconfigured
 fr:request-label-voice-task
-fr:restore-memory-explained
-fr:restore-memory-no
-fr:restore-memory-title
-fr:restore-memory-yes
 fr:run-allow-and-remember-explained
 fr:run-kept-scope-not-remembered
 fr:run-not-confined-checkout-entry
@@ -973,10 +967,5 @@ fr:voice-task-title
 fr:voice-task-yes
 fr:watching-back
 fr:watching-outputs-title
-fr:withdraw-memory-explained
-fr:withdraw-memory-no
-fr:withdraw-memory-title
-fr:withdraw-memory-which
-fr:withdraw-memory-yes
 fr:write-outgoing
 fr:write-outgoing-attribution

@@ -1085,89 +1085,65 @@ fn the_memory_command_lists_and_takes_withdraw_and_restore() {
     );
 }
 
-/// MEMORY-15. A withdrawal is recorded only after a yes, only for a memory the listing shows,
-/// and only where a state directory is written; restoring asks only about a withdrawn memory and
-/// takes it back on a yes.
+/// MEMORY-15. A withdrawal is recorded as typed, only for a memory the listing shows, and only
+/// where a state directory is written; restoring a memory that is not withdrawn records nothing
+/// and takes a withdrawn one back.
 ///
-/// Rejects: a withdrawal recorded on a no, a name that no definition keeps recorded, a restore
-/// of a memory that is not withdrawn that asks or records, a restore that records nothing on a
-/// yes, and a question that is never put.
+/// Rejects: a name that no definition keeps recorded, a restore of a memory that is not
+/// withdrawn that records, a withdrawal that records nothing, and a restore that leaves it
+/// withdrawn.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn a_withdrawal_is_recorded_only_on_a_yes_and_restored_on_a_yes() {
+fn a_withdrawal_is_recorded_as_typed_and_restored_by_the_other_command() {
     let fixture = Withdrawing::new("bravebot-withdraw-yes");
-    let asked = std::cell::Cell::new(0);
-    let answer = |yes: bool| {
-        let asked = &asked;
-        move |name: &str, path: &std::path::Path| {
-            asked.set(asked.get() + 1);
-            assert_eq!(name, "keeper");
-            assert!(path.ends_with(".bravebot/memory/keeper.md"), "{path:?}");
-            yes
-        }
-    };
     let is_withdrawn = || fixture.withdrawn("keeper");
 
-    let said = fixture.run("keeper", true, answer(false));
-    assert_eq!(
-        said,
-        [t!(memory_withdraw_kept, name = "keeper").to_string()]
-    );
-    assert!(!is_withdrawn(), "a no recorded a withdrawal");
-    assert_eq!(asked.get(), 1, "nobody was asked");
-
-    let said = fixture.run("keeper", false, answer(true));
+    let said = fixture.run("keeper", false);
     assert_eq!(
         said,
         [t!(memory_restore_not_withdrawn, name = "keeper").to_string()]
     );
-    assert_eq!(asked.get(), 1, "restoring what is not withdrawn asked");
+    assert!(!is_withdrawn(), "a restore of a kept memory recorded");
 
-    let said = fixture.run("keeper", true, answer(true));
+    let said = fixture.run("keeper", true);
     assert_eq!(
         said,
         [t!(memory_withdraw_done, name = "keeper").to_string()]
     );
-    assert!(is_withdrawn(), "a yes recorded nothing");
+    assert!(is_withdrawn(), "a withdrawal recorded nothing");
 
-    let said = fixture.run("keeper", false, answer(false));
-    assert_eq!(said, [t!(memory_restore_kept, name = "keeper").to_string()]);
-    assert!(is_withdrawn(), "a no restored it");
-
-    let said = fixture.run("keeper", false, answer(true));
+    let said = fixture.run("keeper", false);
     assert_eq!(said, [t!(memory_restore_done, name = "keeper").to_string()]);
-    assert!(!is_withdrawn(), "a yes left it withdrawn");
+    assert!(!is_withdrawn(), "a restore left it withdrawn");
     std::fs::remove_dir_all(&fixture.root).expect("cleanup");
 }
 
-/// MEMORY-15. A name no definition of the session keeps is refused before anything is asked, and
-/// a session with no state directory to write, or an incognito one that reads one, records
+/// MEMORY-15. A name no definition of the session keeps is refused before anything is recorded,
+/// and a session with no state directory to write, or an incognito one that reads one, records
 /// nothing and says why.
 ///
-/// Rejects: a question about a path that is no listed memory, a record written for such a name,
-/// and a write where `home::writable()` is `None`.
+/// Rejects: a record written for a name that is no listed memory, and a write where
+/// `home::writable()` is `None`.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_withdrawal_names_only_a_listed_memory_and_is_refused_where_nothing_is_written() {
     let fixture = Withdrawing::new("bravebot-withdraw-refused");
-    let never = |_: &str, _: &std::path::Path| -> bool { panic!("a question was put") };
 
-    let said = fixture.run("plain", true, never);
+    let said = fixture.run("plain", true);
     assert_eq!(
         said,
         [t!(memory_withdraw_unknown, name = "plain").to_string()]
     );
-    let said = fixture.run("nobody", true, never);
+    let said = fixture.run("nobody", true);
     assert_eq!(
         said,
         [t!(memory_withdraw_unknown, name = "nobody").to_string()]
     );
     assert!(!fixture.withdrawn("plain") && !fixture.withdrawn("nobody"));
 
-    let said = fixture.run_where(Some(&fixture.state), None, "keeper", true, never);
+    let said = fixture.run_where(Some(&fixture.state), None, "keeper", true);
     assert_eq!(said, [t!(memory_withdraw_incognito).to_string()]);
-    let said = fixture.run_where(None, None, "keeper", true, never);
+    let said = fixture.run_where(None, None, "keeper", true);
     assert_eq!(said, [t!(memory_withdraw_no_home).to_string()]);
     assert!(!fixture.withdrawn("keeper"), "a refused session wrote");
     std::fs::remove_dir_all(&fixture.root).expect("cleanup");
@@ -1212,19 +1188,8 @@ impl Withdrawing {
     }
 
     /// `/memory withdraw` or `restore` for `name`, read from and written to the state directory.
-    fn run(
-        &self,
-        name: &str,
-        withdrawing: bool,
-        confirm: impl FnOnce(&str, &std::path::Path) -> bool,
-    ) -> Vec<String> {
-        self.run_where(
-            Some(&self.state),
-            Some(&self.state),
-            name,
-            withdrawing,
-            confirm,
-        )
+    fn run(&self, name: &str, withdrawing: bool) -> Vec<String> {
+        self.run_where(Some(&self.state), Some(&self.state), name, withdrawing)
     }
 
     /// The same where the state directory read is `home` and the one written is `writable`.
@@ -1235,7 +1200,6 @@ impl Withdrawing {
         writable: Option<&std::path::Path>,
         name: &str,
         withdrawing: bool,
-        confirm: impl FnOnce(&str, &std::path::Path) -> bool,
     ) -> Vec<String> {
         let mut workspace = Workspace::new(&self.project).expect("workspace");
         let mut session = Session::new("none");
@@ -1262,7 +1226,7 @@ impl Withdrawing {
             settings: &settings,
             run_settings: &run_settings,
         }
-        .withdraw_memory_in(home, writable, name, withdrawing, confirm);
+        .withdraw_memory_in(home, writable, name, withdrawing);
         session
             .transcript
             .iter()

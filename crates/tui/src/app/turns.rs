@@ -338,8 +338,16 @@ pub(super) fn was_stopped(
     outcome.is_err() && cancel.is_cancelled()
 }
 
-/// Whether a queued command line ends the goal, or sets, pauses or clears one: `/exit`, `/clear`
-/// and `/goal` in any form.
+/// Whether the memory of the bot's definition is withdrawn for the folder the session is in
+/// (MEMORY-15, BOT-16). A turn that asks the bot to bring that memory up to date is not sent
+/// while it is, since the run may take it as the person asking to read and write it.
+fn the_memory_is_withdrawn(session: &Session, definition: &str) -> bool {
+    let home = bravebot_agent::home::directory();
+    session.workspace_root().is_some_and(|folder| {
+        bravebot_agent::memory::is_withdrawn_in_folder(&folder, home.as_deref(), definition)
+    })
+}
+
 fn consolidation_prompt(session: &Session) -> Option<String> {
     let slug = session.bot_slug()?;
     let data = super::bot::data_folder_of()?;
@@ -348,21 +356,43 @@ fn consolidation_prompt(session: &Session) -> Option<String> {
         .into_iter()
         .find(|row| row.slug == slug)?;
     let definition = row.definition.as_deref()?;
+    if the_memory_is_withdrawn(session, definition) {
+        return None;
+    }
     bravebot_agent::bots::consolidation_turn(definition, bravebot_agent::bots::AFTER_COMPACTION)
         .ok()
 }
 
-fn carry_over_prompt(session: &Session) -> Option<String> {
-    let slug = session.bot_slug()?;
-    let data = super::bot::data_folder_of()?;
-    let row = bravebot_agent::bots::list(&data)
+/// The carry-over turn, `Ok(None)` where the bot has none to send and `Err` where the memory is
+/// withdrawn, so the caller leaves the carry-over owed.
+fn carry_over_prompt(session: &Session) -> Result<Option<String>, Withdrawn> {
+    let Some(slug) = session.bot_slug() else {
+        return Ok(None);
+    };
+    let Some(data) = super::bot::data_folder_of() else {
+        return Ok(None);
+    };
+    let Some(row) = bravebot_agent::bots::list(&data)
         .rows
         .into_iter()
-        .find(|row| row.slug == slug)?;
-    let definition = row.definition.as_deref()?;
-    bravebot_agent::bots::carry_over_turn(slug, definition).ok()
+        .find(|row| row.slug == slug)
+    else {
+        return Ok(None);
+    };
+    let Some(definition) = row.definition.as_deref() else {
+        return Ok(None);
+    };
+    if the_memory_is_withdrawn(session, definition) {
+        return Err(Withdrawn);
+    }
+    Ok(bravebot_agent::bots::carry_over_turn(slug, definition).ok())
 }
 
+/// The memory a turn would bring up to date is withdrawn.
+struct Withdrawn;
+
+/// Whether a queued command line ends the goal, or sets, pauses or clears one: `/exit`, `/clear`
+/// and `/goal` in any form.
 fn ends_or_changes_a_goal(line: &str) -> bool {
     let line = line.trim();
     line == EXIT_COMMAND || line == CLEAR_COMMAND || argument_to(line, GOAL_COMMAND).is_some()
@@ -393,13 +423,17 @@ pub(super) fn next_after_a_turn(
         return Ok(Some((prompt, Wrote::Consolidation)));
     }
     // Recording the finished turn already cleared the consolidating flag and left this skip.
-    if !session.take_skipped_carry_over()
-        && session.take_carry_over()
-        && let Some(prompt) = carry_over_prompt(session)
-    {
-        session.begin_a_drivers_turn(prompt.clone());
-        session.note(t!(bots_asked_to_update));
-        return Ok(Some((prompt, Wrote::Consolidation)));
+    // A carry-over whose memory is withdrawn stays owed, so it goes after the memory is restored.
+    if !session.take_skipped_carry_over() && session.take_carry_over() {
+        match carry_over_prompt(session) {
+            Err(Withdrawn) => session.owe_carry_over(),
+            Ok(Some(prompt)) => {
+                session.begin_a_drivers_turn(prompt.clone());
+                session.note(t!(bots_asked_to_update));
+                return Ok(Some((prompt, Wrote::Consolidation)));
+            }
+            Ok(None) => {}
+        }
     }
     if let Some(queued) = session.send_queued() {
         return Ok(Some((queued, Wrote::ThePerson)));

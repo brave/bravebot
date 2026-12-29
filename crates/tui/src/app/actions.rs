@@ -567,42 +567,26 @@ impl Held<'_> {
         self.list_memories_in(bravebot_agent::home::directory().as_deref());
     }
 
-    /// `/memory withdraw <name>` and `/memory restore <name>` (MEMORY-15): put the change to the
-    /// person, and record it in the state directory only on a yes.
-    pub(super) fn withdraw_memory_command(
-        &mut self,
-        terminal: &mut Tty,
-        name: &str,
-        withdrawing: bool,
-    ) {
-        let wheel_rows = self.session.wheel_rows();
+    /// `/memory withdraw <name>` and `/memory restore <name>` (MEMORY-15): record the change in
+    /// the state directory and say so. The typed command is the person's answer, and the other
+    /// command takes the change back.
+    pub(super) fn withdraw_memory_command(&mut self, name: &str, withdrawing: bool) {
         let home = bravebot_agent::home::directory();
         let writable = bravebot_agent::home::writable();
-        self.withdraw_memory_in(
-            home.as_deref(),
-            writable.as_deref(),
-            name,
-            withdrawing,
-            |name, path| {
-                crate::confirm::ask_withdraw_memory(terminal, wheel_rows, name, path, withdrawing)
-                    == crate::confirm::Answer::Approve
-            },
-        );
+        self.withdraw_memory_in(home.as_deref(), writable.as_deref(), name, withdrawing);
     }
 
     /// The body of [`Self::withdraw_memory_command`] for a state directory `home` that is read and
-    /// a `writable` one that is written, and a `confirm` that puts the change to the person.
+    /// a `writable` one that is written.
     ///
-    /// The name is checked against what the listing shows before anything is asked, so only a
-    /// memory this session's definitions keep can be recorded, and the question names the path
-    /// the driver derived from it.
+    /// The name is checked against what the listing shows before anything is recorded, so only a
+    /// memory this session's definitions keep can be recorded.
     pub(super) fn withdraw_memory_in(
         &mut self,
         home: Option<&std::path::Path>,
         writable: Option<&std::path::Path>,
         name: &str,
         withdrawing: bool,
-        confirm: impl FnOnce(&str, &std::path::Path) -> bool,
     ) {
         let (memories, _) = bravebot_agent::agents::memories_with_left(
             self.workspace,
@@ -611,10 +595,10 @@ impl Held<'_> {
             self.answers.rules.permissions.clone(),
             &mut Trail::new(),
         );
-        let Some(listed) = memories.iter().find(|listed| listed.name == name) else {
+        if !memories.iter().any(|listed| listed.name == name) {
             self.session.note(t!(memory_withdraw_unknown, name = name));
             return;
-        };
+        }
         let Some(writable) = writable else {
             self.session.note(match home {
                 Some(_) => t!(memory_withdraw_incognito),
@@ -626,13 +610,6 @@ impl Held<'_> {
         if !withdrawing && !withdrawn {
             self.session
                 .note(t!(memory_restore_not_withdrawn, name = name));
-            return;
-        }
-        if !confirm(name, &listed.path) {
-            self.session.note(match withdrawing {
-                true => t!(memory_withdraw_kept, name = name),
-                false => t!(memory_restore_kept, name = name),
-            });
             return;
         }
         let recorded = match withdrawing {

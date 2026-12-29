@@ -923,27 +923,30 @@ definitions keep one, where it is, or that it is withheld.
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/memory-listing.test.mjs reads a memory.list answer, holds a malformed or older answer to no listing, holds each standing to its sentence, with the record named only where the path is withheld, holds the definitions left without a memory to one note, and holds a bot's panel to its own definition's entry, and make check-ui runs it)`
 
 <a id="MEMORY-15"></a>
-### MEMORY-15: a person may withdraw a definition's memory and restore it, and only a yes records it
+### MEMORY-15: a person may withdraw a definition's memory and restore it
 
 `/memory withdraw <name>` stops offering the memory of the definition called `<name>`, and
 `/memory restore <name>` offers it again. The name is checked against the listing
-([MEMORY-12](#MEMORY-12)) before anything is asked, so only a memory a definition this session
-resolved keeps can be named. The person is then asked, the question showing the name and the path
-the driver made from it, and nothing is recorded on a no, on ctrl-c or where the terminal cannot be
-drawn to. `restore` of a memory that is not withdrawn asks nothing and says so.
+([MEMORY-12](#MEMORY-12)) before anything is recorded, so only a memory a definition this session
+resolved keeps can be named. The typed command is the person's answer, so nothing more is asked,
+and the other command takes the change back. The change is recorded and reported in a note.
+`restore` of a memory that is not withdrawn records nothing and says so.
 
-A yes records the path, and nothing else, in `withdrawn/` of the state directory, one file for each
-working directory, beside the record of untrusted paths ([MEMORY-5](#MEMORY-5)). It is keyed and
-written as that record is. The lines name no byte of the memory, no note, no tool output and no
-observation. A line this build cannot read names nothing, so malformed metadata withdraws nothing.
-The file is not opened and need not exist. Withdrawing changes nothing the map holds, and
-restoring removes only the withdrawal.
+The change records the path, and nothing else, in `withdrawn/` of the state directory, one file for
+each working directory, beside the record of untrusted paths ([MEMORY-5](#MEMORY-5)). It is keyed
+and written as that record is, and nothing is recorded where the working directory's name is not
+text, because its lossy rendering would also name another directory. The lines name no byte of the
+memory, no note, no tool output and no observation. A line this build cannot read names nothing, so
+malformed metadata withdraws nothing. The file is not opened and need not exist. Withdrawing changes
+nothing the map holds, and restoring removes only the withdrawal.
 
 A withdrawn memory is a standing between "not trusted" and the filesystem in the table of
 [MEMORY-4](#MEMORY-4): the map is asked first, so a path the map does not trust is withheld whether
 or not it is withdrawn, and restoring one that is withheld leaves it withheld. The run is told the
 memory is withdrawn and is not to read it or write to it unless the person asks. `/memory` and
-`memory.list` say it too, from the same function, as `withdrawn`.
+`memory.list` say it too, from the same function, as `withdrawn`. The bot turns that ask a run to
+bring that memory up to date ([BOT-15](bots.md#BOT-15), [BOT-16](bots.md#BOT-16)) are not sent for
+a folder where it is withdrawn, and a carry-over that is owed stays owed.
 
 Only a person's typed line reaches this ([CMD-1](commands.md#CMD-1)). Nothing a file, a tool or a
 planner returns selects the name or the transition, and none of it is copied into the record. The
@@ -954,18 +957,19 @@ withdrawal is the person's own choice and not the effect of a write the rewind u
 The desktop lists the standing and has no command to change it. A memory is not given a "stale"
 standing: what a person has to say about one is that it is offered or that it is not.
 
-**Why.** A checkout's guidance goes stale, and the only ways to stop a run reading it were to
-delete the file, which loses it, or to leave it untrusted, which a write alone does and a person
+**Why.** Without a withdrawal, stopping a run from reading a checkout's stale guidance means
+deleting the file, which loses it, or leaving it untrusted, which a write alone does and a person
 cannot.
 
 **Why a record in the state directory.** A mark in the checkout would be a file a run or a program
 writes, and the withdrawal has to be the person's.
 
+`verified-by: bravebot_agent::memory::a_withdrawn_memory_is_listed_as_withdrawn_through_the_listing`
 `verified-by: bravebot_agent::memory::a_withdrawal_is_recorded_for_one_directory_and_one_name`
 `verified-by: bravebot_agent::memory::a_withdrawn_memory_is_told_as_withdrawn_and_a_distrusted_one_stays_withheld`
 `verified-by: bravebot_agent::memory::a_withdrawal_line_this_build_cannot_read_withdraws_nothing`
 `verified-by: bravebot_tui::memory_command::withdraw_and_restore_take_exactly_one_name`
-`verified-by: bravebot_tui::app::tests::instructions::a_withdrawal_is_recorded_only_on_a_yes_and_restored_on_a_yes`
+`verified-by: bravebot_tui::app::tests::instructions::a_withdrawal_is_recorded_as_typed_and_restored_by_the_other_command`
 `verified-by: bravebot_tui::app::tests::instructions::a_withdrawal_names_only_a_listed_memory_and_is_refused_where_nothing_is_written`
 `verified-by: bravebot_ui_bridge::memories::each_standing_is_listed_with_its_path`
 `verified-by: by-construction (the desktop has no command that changes it; ui/scripts/memory-listing.test.mjs holds the standing to its sentence)`

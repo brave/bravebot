@@ -350,8 +350,15 @@ async function consolidate(
 ): Promise<void> {
   const held = await bot(slug)
   if (!held) return
-  const prompt = await consolidationTurn(kind, held).catch(() => null)
+  // Nothing is sent where the memory is withdrawn for this folder, and a carry-over stays owed
+  // for the next turn that ends, which is after the person restores it (MEMORY-15).
+  let withdrawn = false
+  const prompt = await consolidationTurn(kind, held, rootForSession(session) ?? '').then(
+    (written) => { withdrawn = written === null; return written },
+    () => null,
+  )
   if (prompt === null) {
+    if (withdrawn && kind === 'carry-over') owedCarryOver.add(session)
     ended(session, slug)
     return
   }

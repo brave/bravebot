@@ -345,11 +345,6 @@ fn other_questions(wheel_rows: u16) -> Vec<Row> {
         let request = a_checkout_forty_files_were_written_in();
         format!("{:?}", ask_remove_checkout(terminal, wheel_rows, &request))
     });
-    let withdraw = row("withdraw a memory", vec![interrupt()], move |terminal| {
-        let path = Path::new("/work/.bravebot/memory/keeper.md");
-        let asked = ask_withdraw_memory(terminal, wheel_rows, "keeper", path, true);
-        format!("{asked:?}")
-    });
     let trust = row(
         "trust the directory",
         vec![key(KeyCode::Char('n'))],
@@ -393,7 +388,7 @@ fn other_questions(wheel_rows: u16) -> Vec<Row> {
             )
         },
     );
-    vec![start, remove, withdraw, trust, named, granted, credential]
+    vec![start, remove, trust, named, granted, credential]
 }
 
 /// Every question there is, one row each.

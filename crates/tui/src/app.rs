@@ -965,7 +965,7 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
         return Action::Redraw;
     }
     // The word alone lists. `withdraw <name>` and `restore <name>` change which memory a run is
-    // told of, so each is put to the person before anything is recorded (MEMORY-15). Nothing a
+    // told of, and each is recorded as typed (MEMORY-15). Nothing a
     // file holds reaches this line, and the name is checked against the listing by the loop.
     if let Some(argument) = argument_to(line, MEMORY_COMMAND) {
         return match crate::memory_command::parse(argument) {
@@ -3870,7 +3870,7 @@ fn event_loop(
             Action::Unfinished => held.session.report_unfinished(held.workspace),
             Action::ListMemories => held.list_memories(),
             Action::WithdrawMemory(name, withdrawing) => {
-                held.withdraw_memory_command(terminal, &name, withdrawing);
+                held.withdraw_memory_command(&name, withdrawing);
             }
             Action::RemoveCheckout(id) => held.remove_checkout_command(terminal, &id),
             Action::ApplyCheckout(id, paths) => held.apply_checkout(terminal, config, &id, &paths),
