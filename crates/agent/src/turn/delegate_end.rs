@@ -188,8 +188,9 @@ pub(super) fn budget_sentences(
 }
 
 /// How a delegate's goal ended, for the person's note and for the planner (DELEGATE-70): one of
-/// six outcomes, chosen from the outcome the driver decided, and the count of times the work was
-/// sent back.
+/// seven sentences, chosen from the outcome the driver decided (six outcomes, where gave up has a
+/// sentence for a judge that gave no reason and one for a judge that gave one), and the count of
+/// times the work was sent back.
 ///
 /// The first value is read by the person and is looked up in the catalog (LOCALE-1), and never
 /// holds the judge's words. The second is read by the planner and stays in the source. It holds the

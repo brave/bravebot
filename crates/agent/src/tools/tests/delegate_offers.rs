@@ -1823,10 +1823,10 @@ fn only_spawn_agent_offers_a_goal_and_it_is_optional() {
 
 /// DELEGATE-70, AGENT-12 (R23, R24, R29-R33 description half). The description of `goal` warns the
 /// planner of what the judge sees and of what burns the rounds: only the delegate's own transcript
-/// (commands run, writes made, its text), a judgement after each round, at most five sent-back
-/// rounds, the judge's tokens counted against the budget, and that a condition the transcript
-/// cannot show will not be met. Rejects: a bare "a condition" description that leaves the planner
-/// to write "the code is clean", and one that omits that the judge's spend counts.
+/// (commands run, writes made, its text), a judgement each time the delegate would answer, at most
+/// five sent-back rounds, the judge's tokens counted against the budget, and that a condition the
+/// transcript cannot show will not be met. Rejects: a bare "a condition" description that leaves
+/// the planner to write "the code is clean", and one that omits that the judge's spend counts.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_goal_description_warns_what_the_judge_can_see_and_what_it_costs() {
@@ -1845,7 +1845,7 @@ fn the_goal_description_warns_what_the_judge_can_see_and_what_it_costs() {
         .as_str()
         .expect("the goal has a description");
     for part in [
-        "after each round",
+        "each time the delegate would answer",
         "at most 5 times",
         "only the delegate's own transcript",
         "the commands it ran",

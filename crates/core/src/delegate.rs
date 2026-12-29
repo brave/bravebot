@@ -374,8 +374,8 @@ pub struct Definition {
     /// than taken over, since a figure only restricts and a later definition may lower it and
     /// may not take it away.
     budget: Option<u64>,
-    /// The condition its delegate is judged against after each round, where the definition names
-    /// one (DELEGATE-70). The call's own condition takes its place.
+    /// The condition its delegate is judged against each time it would answer, where the definition
+    /// names one (DELEGATE-70). The call's own condition takes its place.
     ///
     /// `None` is no goal. Held to [`MOST_GOAL_CHARS`] where it is set, never read as a command,
     /// and carried to no delegate whose definition gives its answer a shape, which is one request
@@ -1636,8 +1636,8 @@ pub struct DelegateSpec {
     budget: Option<u64>,
     /// Whether its share of the call's `total_budget` lowered `budget` (DELEGATE-69).
     lowered_by_total: bool,
-    /// The condition it is judged against after each round, where the call or its definition named
-    /// one (DELEGATE-70). The call's wins.
+    /// The condition it is judged against each time it would answer, where the call or its
+    /// definition named one (DELEGATE-70). The call's wins.
     ///
     /// Fixed by [`crate::policy::Policy::before_delegate_or_wait`] from the parent's call and a
     /// definition in the trusted set, and read by nothing that can write it: no method of the spec
@@ -1954,8 +1954,8 @@ impl DelegateSpec {
         self.budget
     }
 
-    /// The condition it is judged against after each round, where the call or its definition named
-    /// one (DELEGATE-70). `None` is a delegate that ends when it answers.
+    /// The condition it is judged against each time it would answer, where the call or its
+    /// definition named one (DELEGATE-70). `None` is a delegate that ends when it answers.
     ///
     /// A condition is never an instruction to the kernel: it is read to the judge and said back to
     /// the delegate, and it widens no kind, tool, server, checkout, round bound or budget.

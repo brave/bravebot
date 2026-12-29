@@ -452,9 +452,9 @@ can spend sixteen million.
 `goal` is optional: a string, a condition in a sentence or two, at most 4,000 characters, that the
 delegate's own transcript can show ([DELEGATE-70](../delegation.md#DELEGATE-70)). Each delegate the
 call starts carries it in place of its definition's `goal:`, and a call without the field leaves the
-definition's in force. In a fan-out the one goal applies to every delegate the call starts. After
-each round the delegate is judged against it and sent back with the judge's reason while it is not
-met, at most five times, and the report says how the goal ended. The judge sees only the
+definition's in force. In a fan-out the one goal applies to every delegate the call starts. Each
+time the delegate would answer, it is judged against the goal and sent back with the judge's reason
+while it is not met, at most five times, and the report says how the goal ended. The judge sees only the
 delegate's transcript and the driver's counts of commands run and writes made, so a condition no
 transcript can show ("the code is clean") spends the send-backs and ends as given up, and the
 field's description says so.

@@ -1949,8 +1949,9 @@ fn table(
                     },
                     "goal": {
                         "type": "string",
-                        "description": "Judged against after each round; while not met the \
-                                        delegate is sent back with the reason, at most 5 times. \
+                        "description": "Judged against each time the delegate would answer; \
+                                        while not met the delegate is sent back with the \
+                                        reason, at most 5 times. \
                                         The judge sees only the delegate's own transcript: the \
                                         commands it ran, the writes it made and its text, so a \
                                         condition it cannot show, such as \"the code is clean\", \

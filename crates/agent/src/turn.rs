@@ -14023,7 +14023,8 @@ mod tests {
         }
 
         /// DELEGATE-70: a judge request that fails says nothing about the goal, so the delegate is
-        /// not sent back on a guess. The goal gave up with no reason, since none was read.
+        /// not sent back on a guess. The goal ends as the judge being unavailable, since no reason was
+        /// read.
         ///
         /// Rejects: an `Err` arm that sends the delegate back, and one that keeps the failure's words
         /// as a reason.
@@ -14081,7 +14082,8 @@ mod tests {
         }
 
         /// DELEGATE-70, GOAL-6: a judge reply whose first line is no verdict is unreadable, which
-        /// ends the goal as gave up with no reason and does not send the delegate back.
+        /// ends the goal as the judge being unavailable, since no reason was read, and does not send
+        /// the delegate back.
         ///
         /// Rejects: a driver that reads an unreadable reply as not met, and one that guesses a
         /// verdict from the prose.
