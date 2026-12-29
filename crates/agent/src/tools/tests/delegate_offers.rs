@@ -2654,12 +2654,12 @@ fn each_entry_omitted_fields_take_the_calls_values() {
     );
 }
 
-/// AGENT-5. An entry that is a string still adds to the shared task, as it did before entries
-/// could be objects, and an object whose only field is the same text is told the same thing.
-/// Rejects: an implementation that stops adding a string entry to the task, or that tells it
-/// instead of the shared task, and one that gives a string entry another kind than the call's.
+/// AGENT-5. An entry that is a string is added to the shared task, as the `task` of an object
+/// entry is, so an object whose only field is the same text is told the same thing. Rejects: an
+/// implementation that does not add a string entry to the task, or that tells it instead of the
+/// shared task, and one that gives a string entry another kind than the call's.
 #[test]
-fn each_entry_string_still_adds_to_the_task() {
+fn each_entry_string_is_added_to_the_task() {
     let ran = fan_out(&json!({
         "kind": "reader", "task": "SHARED", "each": ["first", {"task": "second"}, "third"]
     }));
@@ -2915,7 +2915,7 @@ fn each_still_holds_at_most_the_fan_out_limit_with_objects() {
 }
 
 /// AGENT-5. The text that tells the planner what started names each kind when the entries differ,
-/// in the order they started, and says what it always did when they do not. Rejects: a text that
+/// in the order they started, and names that one kind when they agree. Rejects: a text that
 /// names only the call's kind though entries started others, one that repeats a kind once per
 /// delegate, and one that changes when the entries agree.
 #[test]
@@ -2999,7 +2999,7 @@ fn a_reader_and_a_worker_from_a_run_that_cannot_write_say_only_the_worker_lacked
     );
 }
 
-/// DELEGATE-33. Kinds that lacked the same capabilities are said once for the call as before, and
+/// DELEGATE-33. Kinds that lacked the same capabilities are said once for the call, and
 /// kinds that lacked different ones are named one sentence each, in the order they started, with a
 /// kind that lacked nothing left out. Rejects: a sentence per kind where the sets agree, a kind
 /// that lacked nothing named, and a count of delegates taken from the wrong kind.
@@ -3036,7 +3036,7 @@ fn the_start_message_names_each_kind_only_where_what_they_lacked_differs() {
             "It was started without writing files, because the run that started it does \
              not hold it."
         ),
-        "one kind keeps the sentence it always had"
+        "one kind is said with the sentence for a single delegate"
     );
     assert_eq!(
         started_without_sentences(&[
@@ -3078,6 +3078,34 @@ fn a_reader_entry_refused_for_isolation_starts_no_delegate() {
     }))
     .told;
     assert!(told.ends_with("this is entry 2 of 'each'"), "{told}");
+}
+
+/// AGENT-5, CHECKOUT-1. An entry that takes the call's kind, as a string does, is refused for the
+/// checkout rule naming its position, as an entry that names its own kind is, and no delegate
+/// starts. Rejects: a refusal that names the entry only where the entry names a kind.
+#[test]
+fn an_entry_taking_the_calls_kind_refused_for_isolation_is_named() {
+    for each in [
+        json!([{"kind": "checker"}, "b"]),
+        json!([{"kind": "checker"}, {"task": "b"}]),
+    ] {
+        let arguments =
+            json!({"kind": "reader", "task": "t", "isolation": "checkout", "each": each});
+        let ran = fan_out(&arguments);
+        assert!(ran.failed, "{arguments}: {}", ran.told);
+        assert!(
+            ran.told.starts_with("refused: a reader writes nothing"),
+            "{arguments}: {}",
+            ran.told
+        );
+        assert!(
+            ran.told.ends_with("this is entry 2 of 'each'"),
+            "{arguments}: {}",
+            ran.told
+        );
+        assert!(ran.started.is_empty(), "{arguments}: {:?}", ran.started);
+        assert_eq!(ran.shown, 0, "{arguments}: a delegate was shown");
+    }
 }
 
 /// AGENT-5. An entry that is neither a string nor an object is refused with its position, and none
@@ -3171,6 +3199,28 @@ fn a_call_where_only_some_delegates_have_a_checkout_names_which() {
         in_one > builder && reader > in_one && working > reader,
         "the builder is the one in a checkout and the reader the one in the working directory: {told}"
     );
+}
+
+/// CHECKOUT-1, AGENT-5. Where several delegates have a checkout beside one that works in the
+/// working directory, the result says the several "work" in a checkout and "are" not the working
+/// directory, and the one "works" in the working directory. Rejects: a result that uses the
+/// singular for the checkout delegates because one of the others is single.
+#[test]
+fn a_call_where_several_delegates_have_a_checkout_says_so_in_the_plural() {
+    let ran = fan_out_in(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"kind": "builder"}, {"kind": "builder"}, {"kind": "reader"}]
+        }),
+        true,
+    );
+    assert!(!ran.failed, "{}", ran.told);
+    assert_eq!(ran.started.len(), 3, "{}", ran.told);
+    let told = ran.told;
+    assert!(told.contains(" work in a checkout of commit "), "{told}");
+    assert!(told.contains(" are not your working directory"), "{told}");
+    assert!(told.contains(" works in your working directory"), "{told}");
+    assert!(!told.contains(" works in a checkout of commit "), "{told}");
 }
 
 /// AGENT-5. An entry cannot set a `temperature`, which belongs to the call; one that does is

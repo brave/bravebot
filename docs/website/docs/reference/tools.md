@@ -1218,8 +1218,7 @@ delegating. A tool the session does not offer is not named in that sentence.
 A call that names a kind the run was not offered because it does not hold what the kind needs is
 still answered by the same rules. A delegate started that way is narrowed to what the run holds, and
 the message that says it has started names what it was started without, for example "It was started
-without writing files, because the run that started it does not hold it." For a call with `each`
-the sentence is said once and begins "Each was".
+without writing files, because the run that started it does not hold it." Said once if every kind lacked the same, else once per kind lacking any.
 
 A delegate that cannot write is refused a `write_file` or `edit_file` call at once, with no prompt, and the audit trail records it under `capability`.
 

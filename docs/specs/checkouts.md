@@ -128,8 +128,8 @@ Under `each`, every delegate the call starts is given a checkout of its own wher
 `isolation`. Where only a definition asks ([CHECKOUT-2](#CHECKOUT-2)), only the delegates of that
 definition are, so the result of a call whose entries differ in that does not say that each works
 in a checkout of its own: it names the delegates that work in the checkout and says the others work
-in the planner's working directory. Where every delegate started has a checkout, or none does, the
-result says so of all of them.
+in the planner's working directory. Where every delegate started has a checkout, the result says so
+of all of them; where none does, it says nothing about checkouts.
 
 Built.
 

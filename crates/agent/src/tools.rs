@@ -17835,8 +17835,9 @@ fn wants_checkout<'a>(
 /// An entry names its own kind, so a reader after a worker is refused here and not after the
 /// worker has started. A kind the policy holds no definition for is skipped, but never one the
 /// call could start: the gate has compared every kind an entry names and the call's own kind
-/// whenever an entry inherits it, and refused an unknown one by name already. A refusal for a
-/// later entry says which entry.
+/// whenever an entry inherits it, and refused an unknown one by name already. A refusal says which
+/// entry it is for, whether the entry names its kind or takes the call's, except a value of
+/// `isolation` that is not one: that is the call's own and the same for every entry.
 fn checkouts_wanted_by_every_entry<S: Sink>(
     arguments: &Value,
     policy: &Policy<'_, S>,
@@ -17862,10 +17863,9 @@ fn checkouts_wanted_by_every_entry<S: Sink>(
             definition.asks_for_checkout(),
             tools,
         )
-        .map_err(|(cause, said)| match (cause, entry.get("kind")) {
-            (cause, None | Some(Value::Null)) => (cause, said),
-            (CheckoutRefusal::UnknownIsolation, _) => (CheckoutRefusal::UnknownIsolation, said),
-            (cause, Some(_)) => (cause, format!("{said}; this is entry {} of 'each'", at + 1)),
+        .map_err(|(cause, said)| match cause {
+            CheckoutRefusal::UnknownIsolation => (cause, said),
+            cause => (cause, format!("{said}; this is entry {} of 'each'", at + 1)),
         })?;
     }
     Ok(())

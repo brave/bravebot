@@ -217,7 +217,7 @@ field turning one sentence into an unbounded number of runs at once is worth a b
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_delegate_is_told_the_shared_task_followed_by_its_own_entry`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_object_starts_delegates_of_different_kinds`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_omitted_fields_take_the_calls_values`
-`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_string_still_adds_to_the_task`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_string_is_added_to_the_task`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_unknown_key_is_refused_naming_it_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_goal_and_stop_are_refused`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_cannot_name_tools_servers_or_checkout`
