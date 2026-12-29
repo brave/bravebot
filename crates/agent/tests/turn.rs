@@ -9635,6 +9635,67 @@ fn a_fetch_or_a_save_the_person_does_not_approve_is_recorded_as_a_refusal() {
     assert!(reached && saved, "the approved download did not land");
 }
 
+/// A `fetch_url` call that asks the policy twice writes its reason twice, and a report
+/// counting those entries counts one prompt as two.
+#[test]
+fn a_fetch_writes_the_reason_it_was_asked_once() {
+    let scratch = Scratch::new("fetch-reason-once");
+    let created = Workspace::new(&scratch.path);
+    assert!(created.is_ok(), "workspace");
+    if let Ok(workspace) = created {
+        let (site, requests) = serve_raw(raw_reply("text/plain", b"fetched"));
+        let (endpoint, _received) = serve_sequence(vec![
+            tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/page"}}"#)),
+            reply_with("understood"),
+        ]);
+        let mut person = ApprovesFetchesAndWrites::default();
+        let mut sink = RecordingSink::new();
+        let ran = turns::run_with_trust(
+            &config_for(&endpoint),
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("get it").offering_every_tool_in_full(),
+            &mut person,
+            &mut sink,
+            trusting_the_workspace(),
+        );
+        assert!(ran.is_ok(), "turn runs");
+        if let Ok(outcome) = ran {
+            assert!(
+                requests.load(Ordering::SeqCst) > 0,
+                "the approved fetch did not reach the site"
+            );
+            assert!(
+                outcome.clean,
+                "a turn whose fetch was approved did not read as clean"
+            );
+            let reasons: Vec<_> = sink
+                .events()
+                .iter()
+                .filter_map(|event| match event {
+                    Event::GatePassed {
+                        gate: "approval",
+                        detail,
+                    } if detail.contains("nothing says who")
+                        || detail.contains("a rule in the settings file says")
+                        || detail.contains("leaving nothing to approve")
+                        || detail.contains("for this session")
+                        || detail.contains("no rule or kept host") =>
+                    {
+                        Some(detail.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                reasons.len(),
+                1,
+                "one fetch wrote its reason more than once: {reasons:?}"
+            );
+        }
+    }
+}
+
 /// The other half: an allow rule stops the prompt, so a write that would have been refused for
 /// want of anyone to ask goes through.
 ///
