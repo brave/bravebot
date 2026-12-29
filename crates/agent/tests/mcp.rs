@@ -7191,6 +7191,80 @@ fn the_preview_of_a_worker_lists_a_settled_servers_tools_and_names_an_unsettled_
     );
 }
 
+/// ADDRESS-15. A reader holds no server, so its preview lists none of a settled server's tools and
+/// names no server as unsettled, while a worker of the same session does both.
+///
+/// Rejects: a preview that takes server tools, or the unsettled servers, under the session's grants
+/// instead of the grants the run is narrowed to.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_of_a_reader_lists_no_server_tools_and_names_no_unsettled_server() {
+    let scratch = Scratch::new("preview-servers-reader");
+    let home = Scratch::new("preview-servers-reader-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("looker.md"),
+        "---\nname: looker\ndescription: Looks at the weather.\nkind: reader\n---\n\nLOOK-BY-DEFINITION\n",
+    )
+    .expect("write the definition");
+    let (url, _server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = a_fixer_in(&home, &workspace);
+    let config = config_for("http://127.0.0.1:1");
+    let preview = |name: &str| {
+        let task = Task::new("")
+            .offering_every_tool_in_full()
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session.clone()));
+        turn::agent_details(&config, &workspace, &definitions, &task, name)
+            .expect("a definition a person may address")
+    };
+    let lists = |details: &bravebot_core::delegate::Details| {
+        let delegated = details.delegated.as_ref().expect("a planner may start it");
+        [details.direct.tools.clone(), delegated.tools.clone()]
+    };
+
+    assert_eq!(
+        preview("fixer").unsettled_servers,
+        ["weather"],
+        "control: the worker does not name the unsettled server"
+    );
+    assert!(
+        preview("looker").unsettled_servers.is_empty(),
+        "a reader names a server it does not hold as unsettled"
+    );
+
+    let (endpoint, _chat) = serve_chat(vec![reply_with("looked")]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("what is the forecast")
+            .with_home(Some(home.path.clone()))
+            .addressing(Some("fixer".to_string()))
+            .with_mcp(Some(session.clone())),
+        &mut asked,
+    );
+    assert_eq!(asked.lists.len(), 1, "the list was not settled");
+
+    let fixer = preview("fixer");
+    for list in lists(&fixer) {
+        assert!(
+            list.iter().any(|tool| tool == FORECAST),
+            "control: the worker's list lacks the settled server's tool: {list:?}"
+        );
+    }
+    let looker = preview("looker");
+    assert!(looker.unsettled_servers.is_empty(), "{looker:?}");
+    for list in lists(&looker) {
+        assert!(
+            !list.iter().any(|tool| tool.starts_with("mcp__")),
+            "a reader is said to be offered a server's tool: {list:?}"
+        );
+    }
+}
+
 /// The definitions a session over `workspace` resolves with one worker, `fixer`, in `home`.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_fixer_in(home: &Scratch, workspace: &Workspace) -> bravebot_core::delegate::Definitions {
