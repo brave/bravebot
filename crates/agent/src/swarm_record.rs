@@ -355,7 +355,8 @@ fn spending_of(purpose: crate::outcome::Purpose) -> Option<bravebot_core::swarm_
 
 /// Write the line for tokens a delegate's context spent on a request that is not one of its round
 /// replies: a compaction, a processor, a check, an advisor, an image or a goal's judge. The line holds the driver's
-/// counts and a fixed word and nothing the model wrote.
+/// counts and a fixed word and nothing the model wrote. `completed` is whether the request got a
+/// reply, of whatever kind, and not whether the reply could be read.
 ///
 /// Nothing is written for a call that made no request and spent nothing, and nothing for a purpose
 /// [`spending_of`] has no word for.
@@ -642,6 +643,32 @@ impl Replay {
     fn next_for(&self, delegate: &str) -> Option<Recorded> {
         self.delegates.lock().ok()?.get_mut(delegate)?.pop_front()
     }
+
+    /// Whether an answer is still recorded for `delegate`, without taking it.
+    fn has_more_for(&self, delegate: &str) -> bool {
+        self.delegates
+            .lock()
+            .is_ok_and(|queues| queues.get(delegate).is_some_and(|queue| !queue.is_empty()))
+    }
+}
+
+/// Whether the replay of this run still holds an answer for the delegate this policy belongs to,
+/// which is false where the run is not a replay, where the record is unusable, and where every
+/// answer recorded for the delegate has been given.
+///
+/// Decided from the delegate's id and the queue's length, both the driver's own, and never from
+/// what an answer says. Nothing is taken from the queue.
+pub(crate) fn answers_remain<S: bravebot_core::event::Sink>(
+    record: Option<&SwarmRecord>,
+    policy: &bravebot_core::policy::Policy<'_, S>,
+) -> bool {
+    let Some(replay) = of_a_delegate(record, policy).and_then(|record| record.replay.as_ref())
+    else {
+        return false;
+    };
+    policy
+        .delegate_id()
+        .is_some_and(|id| replay.has_more_for(&id.to_string()))
 }
 
 /// What a delegate's request is answered with.

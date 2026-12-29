@@ -188,7 +188,7 @@ pub(super) fn budget_sentences(
 }
 
 /// How a delegate's goal ended, for the person's note and for the planner (DELEGATE-69): one of
-/// six sentences chosen from the outcome the driver decided, and the count of times the work was
+/// six outcomes, chosen from the outcome the driver decided, and the count of times the work was
 /// sent back.
 ///
 /// The first value is read by the person and is looked up in the catalog (LOCALE-1), and never
@@ -686,6 +686,14 @@ pub(super) fn used_its_bound(ran: Option<(Duration, usize)>, limit: Limit, token
     let rounds_used = ran.is_some_and(|(_, rounds)| rounds >= limit.rounds);
     let budget_spent = limit.budget.is_some_and(|budget| tokens >= budget);
     rounds_used || budget_spent
+}
+
+/// Whether a delegate that came back with a report had a goal the judge did not accept: one that
+/// was set and whose outcome is anything but met (DELEGATE-38, DELEGATE-69). Decided from the
+/// outcome the driver reached, never from the report. Such a delegate is not recorded `finished`,
+/// so a task that depends on it does not start on work the judge did not accept.
+pub(super) fn goal_not_met(goal: Option<&crate::goal::DelegateGoalResult>) -> bool {
+    goal.is_some_and(|result| !matches!(result.outcome, crate::goal::GoalOutcome::Met))
 }
 
 /// A delegate taken back: how it ended, what it cost, and the checkout it leaves to account for.

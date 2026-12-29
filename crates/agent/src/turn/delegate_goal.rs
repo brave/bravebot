@@ -5,7 +5,8 @@
 //! Where the condition holds the delegate finishes. Where it does not, the judge's reason goes
 //! back as a user turn and the delegate runs another round, up to
 //! [`crate::goal::DELEGATE_GOAL_MAX_ROUNDS`] times. The judge's tokens count against the
-//! delegate's own budget. Where the run is a replay (BRAVEBOT_SWARM_REPLAY) no judge is asked and
+//! delegate's own budget. Where the run is a replay (BRAVEBOT_SWARM_REPLAY) no judge is asked, the
+//! delegate is sent back while answers are still recorded for it and finishes when none are, and
 //! the goal reports no outcome.
 //!
 //! Which of the six endings happened is the driver's decision from the verdict and the budget.
@@ -110,7 +111,8 @@ fn charge_a_failed_judge<S: Sink>(
 }
 
 /// Count what a judge request cost against the delegate and write its `goal` line of the record,
-/// where the run is recorded, with whether the request ended in a reply that could be read.
+/// where the run is recorded, with whether the request got a reply, of whatever kind, and not
+/// whether the reply could be read.
 fn charge_the_judge<S: Sink>(
     state: &mut State<'_>,
     policy: &mut Policy<'_, S>,
@@ -156,6 +158,37 @@ pub(super) fn after_an_answer<S: Sink>(
     step
 }
 
+/// The user turn a replayed send-back pushes: a fixed sentence of the driver's, with no model text
+/// and no reason, since no judge was asked. The replay sends it to no model, so it only keeps the
+/// transcript in the order a live run has, an answer and then a turn that asks again.
+const REPLAYED_SEND_BACK: &str = "Carry on.";
+
+/// What a delegate answered from a replay does with an answer: it is sent back, with no judge
+/// asked and no spend, while answers are still recorded for it, and it finishes where none are, with
+/// no goal outcome (DELEGATE-64, DELEGATE-69). The queue is finite, so the sends back end.
+fn replayed_answer<S: Sink>(
+    state: &mut State<'_>,
+    policy: &mut Policy<'_, S>,
+    conversation: &mut Conversation,
+    completion: &Completion,
+) -> Result<Step, TurnError> {
+    if !crate::swarm_record::answers_remain(state.swarm_record.as_ref(), policy) {
+        return Ok(Step::Finish);
+    }
+    record_answer(
+        policy,
+        conversation,
+        &completion.content,
+        state.answering(&[]),
+    )?;
+    conversation.push_composed_from(
+        Message::user(REPLAYED_SEND_BACK.to_string()),
+        Composed::Notice,
+        Provenance::Driver,
+    );
+    Ok(Step::SendBack)
+}
+
 fn judge<S: Sink>(
     inputs: Inputs<'_>,
     state: &mut State<'_>,
@@ -175,11 +208,13 @@ fn judge<S: Sink>(
     if stopped(&inputs) {
         return Ok(Step::Finish);
     }
-    // A delegate answered from a replay is sent to no model, and the judge is one: its recorded
-    // answer is its report and its goal reports no outcome, as one that was never judged does
-    // (DELEGATE-64, DELEGATE-69). The end of the turn records the answer.
+    // A delegate answered from a replay is sent to no model, and the judge is one, so no judge is
+    // asked and nothing is spent on one. The delegate is sent back while answers are still
+    // recorded for it, so that its later rounds replay, and finishes at its last recorded answer
+    // with no goal outcome, as one that was never judged does (DELEGATE-64, DELEGATE-69). The end
+    // of the turn records the answer it finishes with.
     if crate::swarm_record::replays(state.swarm_record.as_ref(), policy) {
-        return Ok(Step::Finish);
+        return replayed_answer(state, policy, conversation, completion);
     }
     let budget = task.delegate.as_ref().and_then(|spec| spec.budget());
     let spent =

@@ -813,7 +813,9 @@ that it was removed because nothing was done in it, or its commit and path, with
 apply the files of a kept one ([checkouts.md](checkouts.md)); how many commands it ran and writes it
 made, whether a program ran after its last write (or that it made no writes), and the plain paths it
 wrote, at most ten with how many more, never whether anything passed ([GROUND-2](grounding.md#GROUND-2), [CHECKOUT-18](checkouts.md#CHECKOUT-18));
-that its scratch directory was removed, where the driver made
+how its goal ended, how many times it was sent back, and for a
+goal it gave up the judge's last reason, quoted and said to be the judge's words and not the
+driver's ([DELEGATE-69](#DELEGATE-69)); that its scratch directory was removed, where the driver made
 one for it alone ([DELEGATE-34](#DELEGATE-34)); and how long the delegate ran and how long the turn has run
 since the prompt, each in whole minutes.
 
@@ -2283,6 +2285,11 @@ recorded `stopped` and not `finished`, because its report says it may not be fin
 compares two counts it holds with the two bounds and does not read the report, so a task that depends
 on it does not start on work that may be half done.
 
+A delegate that has a goal ([DELEGATE-69](#DELEGATE-69)) whose outcome is anything but met is
+recorded `stopped` as well, and not `finished`, so a task that depends on it does not start on work
+the judge did not accept. A delegate whose goal was met is recorded `finished`. The driver reads the
+outcome it reached and not the report.
+
 The order of starts depends on the declared dependencies, the driver's statuses and the bounds. It
 does not depend on what a report or a message says: a report that claims the work succeeded starts no
 task, and a report that claims it failed stops none ([LABEL-5](labels.md#LABEL-5)).
@@ -2305,6 +2312,7 @@ turn's bounds. A change of target uses the same checks. The decision reads no re
 `verified-by: bravebot_agent::team_board::a_task_refused_for_good_does_not_hold_back_the_independent_tasks_listed_after_it`
 `verified-by: bravebot_agent::turn::a_delegate_that_used_its_whole_bound_leaves_its_task_stopped_and_its_dependent_waiting`
 `verified-by: bravebot_agent::turn::a_delegate_the_person_stopped_leaves_its_task_stopped_and_its_dependent_waiting`
+`verified-by: bravebot_agent::turn::a_delegate_whose_goal_was_not_met_leaves_its_task_stopped_and_one_that_met_it_finished`
 
 <a id="DELEGATE-39"></a>
 ### DELEGATE-39: a board with a cycle, an unknown id or a repeated id is refused when it is written
@@ -3252,7 +3260,7 @@ fails the run.
 
 **Replay.** The environment variable `BRAVEBOT_SWARM_REPLAY`, set to the path of a record, makes
 the delegates of the run take their answers from it. The planner still calls its model. No model
-request is sent for a delegate. No judge of a delegate's goal is asked either: a replayed delegate finishes with its recorded answer and its goal reports no outcome ([DELEGATE-69](#DELEGATE-69)). Answers are taken in order, for each delegate number. The
+request is sent for a delegate. No judge of a delegate's goal is asked either: a replayed delegate with a goal is sent back, with no judge request, no spend and a fixed sentence of the driver's as the user turn, while answers are still recorded for it, and finishes with its last recorded answer, reporting no goal outcome ([DELEGATE-69](#DELEGATE-69)). Answers are taken in order, for each delegate number. The
 replayed answer is adopted as model output, so the kernel labels it as it labels any reply, and
 the stored label is only an upper bound: the result carries the meet of the two, never a better
 label than either ([LABEL-7](labels.md#LABEL-7)). An untrusted recorded answer has no words in the
@@ -3676,8 +3684,19 @@ its goal. The decision between the outcomes reads the verdict word, which the ga
 hold, and counts the driver keeps, and nothing the delegate or the report said.
 
 A delegate answered from a replay ([DELEGATE-64](#DELEGATE-64)) is sent to no model, and the judge
-is one: no judge is asked, the delegate finishes with its recorded answer and reports no goal
-outcome. A delegate stopped while the judge request is out likewise reports none.
+is one: no judge is asked and nothing is spent on one. While answers are still recorded for the
+delegate it is sent back, with a fixed sentence of the driver's as the user turn and none of a
+model's words, so that its later rounds replay; where none are, it finishes with the last answer
+recorded and reports no goal outcome. The recorded answers are finite, so the sends back end. A
+delegate stopped while the judge request is out likewise reports none.
+
+**The board.** A delegate that has a goal and whose goal did not end as met (it gave up, with or
+without the judge's reason, the judge could not be reached, it had no tools left, its budget was
+spent, or the judge said the goal can never be met) is recorded `stopped` on the board and not
+`finished`, as one that used its whole bound is ([DELEGATE-38](#DELEGATE-38)), so a task that depends
+on it does not start on work the judge did not accept. One whose goal was met, and one with no goal,
+is recorded as any other delegate that returned is. The driver decides it from the outcome it
+reached and does not read the report.
 
 **The trail.** The trail records, under the delegate's number, one entry at the end of the
 delegate's goal, giving its outcome and the number of rounds it took. It records no entry for each
@@ -3717,6 +3736,7 @@ watching it.
 `verified-by: bravebot_agent::turn::a_goal_the_judge_calls_impossible_stops_at_once`
 `verified-by: bravebot_agent::turn::the_judges_tokens_count_against_the_delegates_budget`
 `verified-by: bravebot_agent::turn::a_replayed_delegate_with_a_goal_is_not_judged`
+`verified-by: bravebot_agent::turn::a_replayed_delegate_is_sent_back_while_answers_remain`
 `verified-by: bravebot_agent::turn::the_judges_request_is_a_goal_line_of_the_record`
 `verified-by: bravebot_agent::turn::a_failed_judge_request_is_a_failed_goal_line_of_the_record`
 `verified-by: bravebot_agent::turn::a_stop_during_the_judge_request_reports_no_goal_outcome`
