@@ -90,6 +90,36 @@ fn an_empty_narration_is_not_a_message() {
     assert_eq!(said, vec!["I'll read the file to see its purpose."]);
 }
 
+/// WATCH-6, VIEW-35: what a delegate says between its calls is not sent, so a front-end cannot
+/// show it as the planner's words, and the turn's own narration before and after it still is.
+#[test]
+fn what_a_delegate_says_between_its_calls_is_not_a_message() {
+    use bravebot_core::delegate::DelegateId;
+
+    let (mut reporter, events) = harness();
+
+    reporter.narration("the turn, before".into());
+    reporter.reporting_for(Some(DelegateId::nth(1)));
+    reporter.narration("a delegate's words".into());
+    reporter.reporting_for(None);
+    reporter.narration("the turn, after".into());
+
+    let events = events
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let said: Vec<&str> = events
+        .iter()
+        .filter(|e| e.name == "narration")
+        .filter_map(|e| e.data["text"].as_str())
+        .collect();
+
+    assert_eq!(
+        said,
+        vec!["the turn, before", "the turn, after"],
+        "a delegate's words were sent as the turn's, or the turn's own were lost"
+    );
+}
+
 /// What the turn said about itself is kept for the event that ends the turn, which is the only
 /// event with the turn number the window files a notice under (HOOK-7).
 ///
