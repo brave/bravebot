@@ -3111,7 +3111,7 @@ struct State<'s> {
     /// after instead of the planner writing it again (TURN-12). Carried, released for display only.
     held_answer: Option<Labelled<String>>,
     /// The goal of this delegate and what became of it, where it was given one. A turn that is not
-    /// a delegate has none, and every question about one answers as it did before goals existed.
+    /// a delegate, or a delegate with no goal, has none and is never judged.
     goal: Option<delegate_goal::DelegateGoal>,
     worked: Worked,
     may_call_tools: bool,
@@ -7727,6 +7727,24 @@ mod tests {
         session_writes: usize,
         own_scratch: bool,
     ) -> (String, String, Option<crate::report::Reported>) {
+        let (told, note, drawn, _) =
+            collected_with_goal_and_trail(came, work, session_writes, own_scratch, None);
+        (told, note, drawn)
+    }
+
+    /// [`collected_in_full`] for a delegate whose goal ended as `goal`, which also returns the
+    /// `delegate` gate details the trail recorded, in order.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one fixture that spawns the delegate, joins it and reads back what it was told"
+    )]
+    fn collected_with_goal_and_trail(
+        came: Came,
+        work: crate::outcome::Work,
+        session_writes: usize,
+        own_scratch: bool,
+        goal: Option<crate::goal::DelegateGoalResult>,
+    ) -> (String, String, Option<crate::report::Reported>, Vec<String>) {
         type Joined = (
             crate::delegate::Ended,
             crate::outcome::Spent,
@@ -7763,7 +7781,7 @@ mod tests {
                         cache_misses: Default::default(),
                         budgeted_tokens: 0,
                         requests: 0,
-                        goal: None,
+                        goal,
                     }),
                 };
                 (
@@ -7826,7 +7844,85 @@ mod tests {
             "one delegate was collected and the reporter was told of it other than once"
         );
         let drawn = reporter.delegates_reported[0].1.clone();
-        (told, note, drawn)
+        drop(policy);
+        (told, note, drawn, delegate_gate_details(&sink))
+    }
+
+    /// What the trail recorded at the `delegate` gate, in order.
+    fn delegate_gate_details(sink: &bravebot_core::event::RecordingSink) -> Vec<String> {
+        sink.events()
+            .iter()
+            .filter_map(|event| match event {
+                bravebot_core::event::Event::GatePassed {
+                    gate: "delegate",
+                    detail,
+                } => Some(detail.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// DELEGATE-68. A delegate whose goal was met after two send-backs is joined with the goal told
+    /// three ways: a sentence to the planner, a clause in the person's note, and an entry in the
+    /// trail beside the end of the delegate.
+    ///
+    /// Rejects: a join that drops the goal sentence from the planner's message, one that leaves the
+    /// clause out of the person's note, and one that never records the goal in the trail (or
+    /// records it with the wrong count).
+    #[test]
+    fn a_goal_result_reaches_the_planner_the_person_and_the_trail() {
+        let (told, note, _, trail) = collected_with_goal_and_trail(
+            Came::Clean,
+            BUILT,
+            0,
+            false,
+            Some(crate::goal::DelegateGoalResult {
+                outcome: crate::goal::GoalOutcome::Met,
+                rounds: 2,
+            }),
+        );
+        assert!(
+            told.contains(" Its goal was met, after 2 rounds sent back."),
+            "the planner was not told how the goal ended: {told}"
+        );
+        assert!(
+            note.contains("its goal was met after being sent back 2 times"),
+            "the person's note leaves the goal out: {note}"
+        );
+        assert!(
+            trail
+                .contains(&"d1: its goal was met after its work was sent back 2 times".to_string()),
+            "the trail never recorded the goal: {trail:?}"
+        );
+    }
+
+    /// DELEGATE-68 with the report held as a reference. A report the planner may not read is still
+    /// joined with the goal sentence beside the reference, so the planner learns how the goal ended
+    /// without the words.
+    ///
+    /// Rejects: a join that drops the goal sentence when the report is held, and one that puts the
+    /// report's words in the message to say it.
+    #[test]
+    fn a_goal_result_is_told_beside_a_report_held_as_a_reference() {
+        let (told, _, _, _) = collected_with_goal_and_trail(
+            Came::Untrusted,
+            BUILT,
+            0,
+            false,
+            Some(crate::goal::DelegateGoalResult {
+                outcome: crate::goal::GoalOutcome::Met,
+                rounds: 2,
+            }),
+        );
+        assert!(told.contains("ref:"), "no reference to the report: {told}");
+        assert!(
+            !told.contains("THE-REPORT-WORDS"),
+            "the words of a held report reached the planner: {told}"
+        );
+        assert!(
+            told.contains(" Its goal was met, after 2 rounds sent back."),
+            "the goal sentence was dropped beside a held report: {told}"
+        );
     }
 
     /// WATCH-13 and DELEGATE-8 at the call `collect_delegates` makes, with the delegate's report
@@ -13423,6 +13519,19 @@ mod tests {
             rounds: Option<usize>,
             replies: Replies,
         ) -> Ran {
+            run_maybe_stopped(name, kind, goal, budget, rounds, false, replies)
+        }
+
+        /// [`run_scripted`], with the stop request already made on the task where `stopped`.
+        fn run_maybe_stopped(
+            name: &str,
+            kind: &str,
+            goal: Option<&str>,
+            budget: Option<u64>,
+            rounds: Option<usize>,
+            stopped: bool,
+            replies: Replies,
+        ) -> Ran {
             let mut sink = bravebot_core::event::RecordingSink::new();
             let mut routing = Routing::new();
             routing.insert_trusted("task", "look it up");
@@ -13459,6 +13568,11 @@ mod tests {
             let mut task = Task::delegated(spec);
             if rounds.is_some() {
                 task.rounds = rounds;
+            }
+            if stopped {
+                let stop = bravebot_core::cancel::DelegateStop::default();
+                stop.request();
+                task.stop = Some(stop);
             }
             let outcome = super::delegated(
                 &configured(None),
@@ -13508,6 +13622,30 @@ mod tests {
             ran.outcome.goal.as_ref().unwrap()
         }
 
+        /// A delegate a person stopped before its answer was judged is not judged: the run ends as
+        /// it is, so no judge request is spent on it and no goal result is reported.
+        ///
+        /// Rejects: a driver that asks the judge about the answer of a stopped delegate, and one that
+        /// reports an outcome for a goal nobody judged.
+        #[test]
+        fn a_delegate_stopped_before_judgement_is_not_judged() {
+            let ran = run_maybe_stopped(
+                "goal-stopped",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                true,
+                vec![answers("done"), answers("MET\nit is")],
+            );
+            assert_eq!(ran.sent, 1, "only the delegate's own request went out");
+            assert!(ran.outcome.goal.is_none());
+        }
+
+        /// A delegate with no goal costs no judge request, so goals add nothing to a delegate that
+        /// never asked for one.
+        ///
+        /// Rejects: a driver that judges every delegate against an empty condition.
         #[test]
         fn a_delegate_without_a_goal_is_not_judged() {
             let ran = run("goal-none", None, None, &["done"]);
@@ -13516,6 +13654,10 @@ mod tests {
             assert_eq!(ran.outcome.purposes.of(crate::outcome::Purpose::Goal), 0);
         }
 
+        /// A goal the judge calls met lets the delegate go at once with the answer it gave, with no
+        /// send-back, so a delegate that did its work is not made to repeat it.
+        ///
+        /// Rejects: a driver that sends back once whatever the verdict.
         #[test]
         fn a_goal_met_the_first_time_finishes_with_the_answer() {
             let ran = run(
@@ -13529,6 +13671,10 @@ mod tests {
             assert_eq!(ran.outcome.reply_for_display(), "done");
         }
 
+        /// A goal not yet met sends the delegate back for another answer, which the judge then reads
+        /// again, so the condition is what finishes the delegate and not its first claim.
+        ///
+        /// Rejects: a driver that finishes on the first answer, or one that never counts the round.
         #[test]
         fn a_goal_not_met_sends_the_work_back_and_is_then_met() {
             let ran = run(
@@ -13543,6 +13689,11 @@ mod tests {
             assert_eq!(ran.outcome.reply_for_display(), "all");
         }
 
+        /// The cap of five send-backs is what bounds the spend of a goal that is never met: the
+        /// delegate gives up after it, with the judge's last reason.
+        ///
+        /// Rejects: a loop with no cap, one that stops a round early or late, and one that drops the
+        /// last reason.
         #[test]
         fn a_goal_never_met_gives_up_after_the_cap_with_the_last_reason() {
             // A tool call in every round, so the idle rule of GOAL-20 does not end it first.
@@ -13748,6 +13899,10 @@ mod tests {
             );
         }
 
+        /// A goal the judge calls impossible stops the delegate at once, since another round could
+        /// not change the verdict and would only spend tokens.
+        ///
+        /// Rejects: an IMPOSSIBLE verdict that is treated as not met and sent back.
         #[test]
         fn a_goal_the_judge_calls_impossible_stops_at_once() {
             let ran = run(
@@ -13757,6 +13912,66 @@ mod tests {
                 &["no", "IMPOSSIBLE\nthe file cannot exist"],
             );
             assert_eq!(result(&ran).outcome, GoalOutcome::Never);
+            assert_eq!(result(&ran).rounds, 0);
+        }
+
+        /// DELEGATE-68: a judge request that fails says nothing about the goal, so the delegate is
+        /// not sent back on a guess. The goal gave up with no reason, since none was read.
+        ///
+        /// Rejects: an `Err` arm that sends the delegate back, and one that keeps the failure's words
+        /// as a reason.
+        #[test]
+        fn a_judge_request_that_fails_does_not_send_the_delegate_back() {
+            let ran = run_scripted(
+                "goal-judge-fails",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                vec![
+                    answers("done"),
+                    Err(crate::backend::BackendError::from(
+                        bravebot_aichat::ChatError::NoContent,
+                    )),
+                    answers("never asked"),
+                ],
+            );
+            assert_eq!(
+                ran.sent, 2,
+                "the answer and the judge request, and no send-back"
+            );
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: String::new()
+                }
+            );
+            assert_eq!(ran.outcome.reply_for_display(), "done");
+        }
+
+        /// DELEGATE-68, GOAL-6: a judge reply whose first line is no verdict is unreadable, which
+        /// ends the goal as gave up with no reason and does not send the delegate back.
+        ///
+        /// Rejects: a driver that reads an unreadable reply as not met, and one that guesses a
+        /// verdict from the prose.
+        #[test]
+        fn a_judge_reply_with_no_verdict_does_not_send_the_delegate_back() {
+            let ran = run(
+                "goal-judge-unreadable",
+                Some("it is done"),
+                None,
+                &["done", "I think it is MET", "never asked"],
+            );
+            assert_eq!(
+                ran.sent, 2,
+                "the answer and the judge request, and no send-back"
+            );
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: String::new()
+                }
+            );
             assert_eq!(result(&ran).rounds, 0);
         }
 

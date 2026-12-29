@@ -465,8 +465,9 @@ passed, as `kind` is ([AGENT-1](#AGENT-1)): a run that has met something untrust
 before it is read, and a private goal is refused, as a private `task` is
 ([AGENT-2](#AGENT-2)). A goal for a delegate whose definition declares an answer shape is refused,
 and a goal for a delegate that cannot be started is refused as the same call without it is. Every
-refusal starts nothing and takes no number. The field is offered by `spawn_agent` and by no other
-tool, and a delegate's own `goal` sets only the goal of the delegates it starts.
+refusal starts nothing and takes no number. No other tool takes a `goal` that sets the condition a
+delegate is judged against (`team_board`'s `goal` is the shared goal of a launch), and a delegate's
+own `goal` sets only the goal of the delegates it starts.
 
 **Why the call may set it.** The condition changes when a delegate is let go and what it is sent
 back with, and nothing it may do: no kind, tool, server, checkout, round bound or token budget

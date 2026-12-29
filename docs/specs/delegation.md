@@ -3638,7 +3638,8 @@ whether the delegate is sent back and nothing it may do.
   names the condition and quotes the judge's reason ([GOAL-7](goal.md#GOAL-7)). The delegate is
   sent back at most five times. Where it answers with no tool call three times in a row since it
   was sent back, the goal ends without sending it back again, as [GOAL-20](goal.md#GOAL-20) does.
-- `IMPOSSIBLE` ends the goal, and the reason is kept.
+- `IMPOSSIBLE` ends the goal, and the reason is not kept: the planner is told only that the goal
+  can never be met.
 - A first line that is no verdict, an answer the driver may not read and a request that failed
   each end the goal, as [GOAL-6](goal.md#GOAL-6) says.
 
@@ -3659,7 +3660,7 @@ planner's message and the person's note whether the report is shown or held as a
 |---|---|
 | met | the judge said `MET`, after the number of rounds the sentence gives |
 | can never be met | the judge said `IMPOSSIBLE` |
-| gave up | five send-backs were spent, or three answers in a row ran no tool, or no verdict could be read; the planner's sentence gives the last reason, as the judge's |
+| gave up | five send-backs were spent, or three answers in a row ran no tool, or no verdict could be read; the planner's sentence gives the last reason, as the judge's, where there is one |
 | budget spent | the delegate's token budget was spent before the goal was met |
 
 The planner's sentence is fixed text and the number of rounds. For a goal that gave up with a
