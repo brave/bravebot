@@ -1181,8 +1181,8 @@ mod tests {
     /// 300 ms and 500 ms. A figure in range is kept, from a file or a session choice, and a session
     /// choice beats the file.
     ///
-    /// Rejects defaults that differ from what the session update sent before the settings existed,
-    /// and a resolver that ignores a stated figure.
+    /// Rejects defaults other than the 0.5, 300 ms and 500 ms the service documents, and a resolver
+    /// that ignores a stated figure.
     #[test]
     fn vad_numbers_default_and_a_stated_figure_in_range_is_kept() {
         let none = VoiceSettings::default();
@@ -1261,6 +1261,60 @@ mod tests {
                 }
             );
             assert!(err.to_string().contains("0 to 10000"), "{err}");
+        }
+    }
+
+    /// The three figures are checked in every detection mode, so an out-of-range one refuses a
+    /// `semantic` or `manual` session as it does a `server` one.
+    ///
+    /// Rejects a resolver that checks the figures only for server detection, which would start a
+    /// session in another mode with a figure the person wrote wrongly and the service would never
+    /// say so.
+    #[test]
+    fn a_vad_number_out_of_range_is_refused_in_every_detection_mode() {
+        let none = VoiceSettings::default();
+        for mode in ["server", "semantic", "manual"] {
+            let in_mode = |settings: VoiceSettings| VoiceSettings {
+                vad_mode: Some(mode.to_string()),
+                ..settings
+            };
+            let cases = [
+                (
+                    "vadThreshold",
+                    "1.1",
+                    VoiceSettings {
+                        vad_threshold: Some("1.1".to_string()),
+                        ..VoiceSettings::default()
+                    },
+                ),
+                (
+                    "vadPrefixPaddingMs",
+                    "-1",
+                    VoiceSettings {
+                        vad_prefix_padding_ms: Some("-1".to_string()),
+                        ..VoiceSettings::default()
+                    },
+                ),
+                (
+                    "vadSilenceMs",
+                    "10001",
+                    VoiceSettings {
+                        vad_silence_ms: Some("10001".to_string()),
+                        ..VoiceSettings::default()
+                    },
+                ),
+            ];
+            for (key, value, settings) in cases {
+                let err = resolve_in(&in_mode(settings), &none, &[]).unwrap_err();
+                assert_eq!(
+                    err,
+                    VoiceConfigError::InvalidVadSetting {
+                        key,
+                        value: value.to_string()
+                    },
+                    "{mode}"
+                );
+            }
         }
     }
 

@@ -2738,6 +2738,7 @@ untested wire code. The transcription model stays the provider's default and has
 `verified-by: bravebot_voice::config::semantic_is_a_vad_mode`
 `verified-by: bravebot_voice::config::vad_numbers_default_and_a_stated_figure_in_range_is_kept`
 `verified-by: bravebot_voice::config::a_vad_number_out_of_range_is_refused_by_key`
+`verified-by: bravebot_voice::config::a_vad_number_out_of_range_is_refused_in_every_detection_mode`
 `verified-by: bravebot_voice::openai::the_session_update_carries_the_configured_server_detection_numbers`
 `verified-by: bravebot_voice::openai::the_session_update_uses_semantic_detection_without_the_server_numbers`
 `verified-by: bravebot_voice::openai::the_session_update_pairs_each_detection_mode_with_each_output_modality`
