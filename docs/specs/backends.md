@@ -7763,10 +7763,11 @@ a setting and a status and no content.
 **Why.** Bedrock bills and queues a request by its tier, and an account that can wait for a lower
 rate, or pays for lower latency, has no other way to say so: the field is part of the request and
 nothing else in this program sets it. It is chosen by the person's files for the reason the host is,
-since a checkout that could set it could change what a person is billed. The refusal is given up
-first and kept for the process only because the tier is a choice the person made and not one the
-program made, so a model that does not offer it costs one refused request a process and not a
-record in a file, and a tier given up later would be read as the fault of a field that is not at fault.
+since a checkout that could set it could change what a person is billed. The tier is given up first
+because giving it up after another field would record that field as refused when the tier was the
+cause. Its refusal is kept for the process only because the tier is a choice the person made and not
+one the program made, so a model that does not offer it costs one refused request a process and not
+a record in a file.
 
 `verified-by: bravebot_config::provider::an_aws_block_states_its_service_tier_in_one_of_three_words`
 `verified-by: bravebot_config::provider::an_aws_block_with_an_unknown_service_tier_is_kept_without_one_and_the_text_is_named`
