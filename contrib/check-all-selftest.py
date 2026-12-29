@@ -32,6 +32,7 @@ class CheckTargets(unittest.TestCase):
         shutil.copy(ROOT / "Makefile", self.root)
         shutil.copy(ROOT / "Cargo.toml", self.root)
         (self.root / "ui/scripts").mkdir(parents=True)
+        shutil.copy(ROOT / "ui/scripts/build-session-wasm.sh", self.root / "ui/scripts")
         (self.root / "ui/scripts/fixture.test.mjs").touch()
         (self.root / "extension/tests").mkdir(parents=True)
         (self.root / "extension/tests/fixture.test.mjs").touch()
@@ -206,8 +207,14 @@ class CheckTargets(unittest.TestCase):
 
     def test_the_client_gate_builds_the_bridge_before_its_tests_and_preserves_each_failure(self):
         """The client's tests drive a built bravebot-rpc and bravebot-host and never build them, so
-        a bridge that fails to build must stop the gate before they run."""
-        commands = ["cargo build -p bravebot-ui-bridge --bin bravebot-rpc --bin bravebot-host",
+        a bridge that fails to build must stop the gate before they run. The client calls the Rust
+        client through its WebAssembly build, which is built first and which they load."""
+        root = self.root.resolve()
+        commands = ["rustup target add wasm32-unknown-unknown",
+                    "cargo build --release --locked -p bravebot-session-wasm --target wasm32-unknown-unknown",
+                    "cargo run --quiet --manifest-path session-wasm-bindgen/Cargo.toml --locked -- "
+                    f"{root}/target/wasm32-unknown-unknown/release/bravebot_session_wasm.wasm {root}/dist/session-wasm",
+                    "cargo build -p bravebot-ui-bridge --bin bravebot-rpc --bin bravebot-host",
                     "pnpm --dir packages/agent-client install --frozen-lockfile --ignore-scripts",
                     "pnpm --dir packages/agent-client run check"]
         for failing in ("", *commands):

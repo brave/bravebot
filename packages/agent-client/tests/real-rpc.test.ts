@@ -93,7 +93,8 @@ describe('a real bravebot-rpc process through the typed client', () => {
     assert.deepEqual(done.rows.map((row) => row.kind), ['prompt', 'reply'])
     assert.equal(done.rows[1]?.event, 'turn.done')
     assert.equal(done.pending, null)
-    const sequences = seen.map((view) => view.sequence)
+    // The Rust client tells the listeners again, with the same view, when a reply settles.
+    const sequences = seen.map((view) => view.sequence).filter((sequence, at, all) => sequence !== all[at - 1])
     assert.deepEqual(sequences, sequences.map((_, at) => sequences[0]! + at), 'every update was the next in sequence')
     assert.equal(done.ended, null)
     // The next turn is accepted straight after completion: nothing about the finished one blocks it.
@@ -456,7 +457,8 @@ describe('a real bravebot-rpc process through the typed client', () => {
     const done = await until(session, 'the turn to end', (view) => view.status === 'completed')
     assert.equal(readFileSync(join(made.project, 'unicode.txt'), 'utf8'), text)
     assert.equal((done.rows.at(-1)?.data as { reply: string }).reply, 'finished ✓ 🙂')
-    const sequences = seen.map((view) => view.sequence)
+    // The Rust client tells the listeners again, with the same view, when a reply settles.
+    const sequences = seen.map((view) => view.sequence).filter((sequence, at, all) => sequence !== all[at - 1])
     assert.deepEqual(sequences, sequences.map((_, at) => sequences[0]! + at), 'every update was the next in sequence')
     assert.equal(done.ended, null)
     assert.deepEqual(made.diagnostics, [], 'nothing was unreadable')

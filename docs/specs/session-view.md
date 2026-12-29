@@ -173,7 +173,11 @@ repeated trust answer, and a client talking to one must not claim the stronger p
 <a id="RPCVIEW-5"></a>
 ### RPCVIEW-5: the TypeScript client applies the view and decides nothing
 
-`packages/agent-client` is the stdio client. Its wire types are checked against the Rust types
+`packages/agent-client` is the stdio client. It is an adapter over the Rust session client of
+[session-client.md](session-client.md), built for WebAssembly ([session-wasm.md](session-wasm.md)): the
+rules in the rest of this clause are that client's, and the package holds no second copy of them.
+What the package adds is the connection and the clock, the errors it has always thrown, and
+callbacks that cannot break the client. Its wire types are checked against the Rust types
 through a contract file that a Rust test writes and compares. The client requires the advertised
 capability and refuses a runtime that lacks version 1, before it creates a session. It starts the
 view itself and never builds one from legacy events.
@@ -271,7 +275,7 @@ The view keeps its current state and its most recent rows, at most `retainedRows
 `verified-by: bravebot_ui_bridge::control_tests::a_client_that_applies_the_updates_after_a_snapshot_holds_what_a_later_snapshot_holds`
 `verified-by: bravebot_ui_bridge::host_process::a_client_that_returns_is_sent_the_rows_it_missed_and_each_update_after_them`
 `verified-by: bravebot_ui_bridge::view::the_client_wire_contract_matches_the_rust_types`
-`verified-by: by-construction (packages/agent-client/tests/client.test.ts recovers a missed update from a snapshot, refuses actions while one is awaited, and ends the view when a resync is refused or the runtime offers none; tests/view.test.ts bounds the rows, leaves out changes to omitted rows, and follows the omitted count an update carries; tests/wire.test.ts refuses one that is not a count)`
+`verified-by: by-construction (packages/agent-client/tests/client.test.ts recovers a missed update from a snapshot, refuses actions while one is awaited, and ends the view when a resync is refused or the runtime offers none; the scenarios under packages/agent-client/test-fixtures/scenarios run through the adapter, and bravebot_session_client::view::tests holds the row bound, the rows left out and the omitted count an update carries)`
 
 <a id="RPCVIEW-10"></a>
 ### RPCVIEW-10: every send carries a message id its client gave it
@@ -332,4 +336,4 @@ Every update and snapshot carries `actor`: the name the person gave a host clien
 `verified-by: bravebot_ui_bridge::host_process::a_question_refused_because_its_answerer_left_names_no_client`
 `verified-by: bravebot_ui_bridge::host_process::a_trust_answer_names_the_client_that_gave_it`
 `verified-by: bravebot_ui_bridge::control_tests::an_answer_after_a_cancel_is_refused_and_credits_nobody`
-`verified-by: by-construction (packages/agent-client/tests/wire.test.ts decodes an actor that is a string or null and refuses one of another type, and tests/client.test.ts holds the name through the updates that follow; the contract file packages/agent-client/test-fixtures/wire-contract.json is checked against the Rust types by the first test above)`
+`verified-by: by-construction (the shared scenarios cover an actor that is a string or null, and tests/client.test.ts holds the name through the updates that follow; the contract file packages/agent-client/test-fixtures/wire-contract.json is checked against the Rust types by the first test above)`

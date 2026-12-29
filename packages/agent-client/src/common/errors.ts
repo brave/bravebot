@@ -8,9 +8,24 @@ export class RpcError extends Error {
     readonly code: string,
     message: string,
     readonly outcome: 'rejected' | 'unknown',
+    /** Why the host refused, in the word it gives for a client to read, where it gives one: `past_ceiling` or `one_turn_grant`. */
+    readonly reason?: string,
   ) {
     super(message)
     this.name = 'RpcError'
+  }
+}
+
+/**
+ * The host refused to let this connection join a session, for a reason the person can end or wait
+ * out: `reason` is `past_ceiling` where the session reaches past what this phone or window was
+ * approved for, until the person approves it on the host, and `one_turn_grant` where a grant for
+ * one turn keeps it out while the grant holds. Nothing is retried.
+ */
+export class JoinRefusedError extends RpcError {
+  constructor(message: string, reason: string) {
+    super('not_allowed', message, 'rejected', reason)
+    this.name = 'JoinRefusedError'
   }
 }
 

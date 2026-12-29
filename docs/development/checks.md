@@ -271,7 +271,7 @@ The check build leaves out backend credentials, even when your development build
 them, so the walkthrough can test the unconfigured app without using your account.
 Run `pnpm --dir ui run build` afterwards to restore a configured development build.
 
-`make check-agent-client` builds `bravebot-rpc`, then installs, type-checks, builds and tests
+`make check-agent-client` builds the WebAssembly session client the package calls (`ui/scripts/build-session-wasm.sh`), builds `bravebot-rpc`, then installs, type-checks, builds and tests
 `packages/agent-client`. Its tests start that binary against a model service of their own, an empty
 home and a scratch project, so they need no credentials and no desktop session. The Front end CI
 job runs it, and the classifier gives it to any change under `packages/agent-client/` or to the bridge crates. Only a change to the wire contract file there also runs the Rust jobs, since a Rust test reads it.

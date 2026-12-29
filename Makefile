@@ -917,6 +917,7 @@ check-extension:
 .PHONY: check-agent-client
 check-agent-client:
 	ls packages/agent-client/test-fixtures/scenarios/*.json >/dev/null
+	ui/scripts/build-session-wasm.sh
 	BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1 cargo build -p bravebot-ui-bridge --bin bravebot-rpc --bin bravebot-host
 	pnpm --dir packages/agent-client install --frozen-lockfile --ignore-scripts
 	pnpm --dir packages/agent-client run check
