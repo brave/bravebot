@@ -7,7 +7,7 @@
 use super::arguments::{config, policy};
 use super::*;
 use crate::confirm::ReadsOutput;
-use crate::report::IgnoreReports;
+use crate::report::RecordingReporter;
 use bravebot_core::event::RecordingSink;
 use bravebot_core::label::Label;
 
@@ -34,7 +34,7 @@ fn read_in_the_result_of(
     mode: crate::PermissionMode,
     auto_vetting: bool,
     incomplete: bool,
-) -> (ReadInTheResult, bool) {
+) -> (ReadInTheResult, bool, usize) {
     let config = config();
     let egress = bravebot_net::Egress::new();
     let account = crate::chatgpt::AccountSession::begin();
@@ -44,6 +44,7 @@ fn read_in_the_result_of(
     let mut slots = SlotStore::new();
     let slot = printed(&mut slots, &mut policy, incomplete);
     let mut objections = Objections::default();
+    let mut reporter = RecordingReporter::default();
     let read = read_in_the_result(
         &mut policy,
         &slots,
@@ -51,18 +52,18 @@ fn read_in_the_result_of(
         auto_vetting,
         &mut ReadsOutput,
         &mut chat,
-        &mut IgnoreReports,
+        &mut reporter,
         &mut objections,
         &slot,
     );
     let still_quarantined = slots.label_of(&slot) == Some(Label::untrusted_private());
-    (read, still_quarantined)
+    (read, still_quarantined, reporter.checks.len())
 }
 
 /// The route of `read: true` and of an ended job's account hands back no text for a partial slot,
 /// in every mode, with the person's approval in hand and with or without a check, and does not
-/// relabel it. Removing the early return releases it in the modes that skip the check, and spends
-/// a check on it in the others.
+/// relabel it. No check is started on it in any mode: a check spent on a slot that is refused
+/// whatever the check says is a request to the model for nothing.
 #[test]
 fn a_run_asking_to_read_incomplete_output_is_not_given_it() {
     use crate::PermissionMode::{AcceptEdits, Ask, Bypass};
@@ -72,13 +73,17 @@ fn a_run_asking_to_read_incomplete_output_is_not_given_it() {
         (Bypass, false),
         (Bypass, true),
     ] {
-        let (read, still_quarantined) = read_in_the_result_of(mode, auto_vetting, true);
+        let (read, still_quarantined, checks) = read_in_the_result_of(mode, auto_vetting, true);
         assert!(
             read.text.is_none(),
             "{mode:?} (auto-vetting {auto_vetting}) released partial output as the whole"
         );
         assert!(!read.completed, "a check was reported for a refused slot");
         assert!(still_quarantined, "the refusal changed the slot's label");
+        assert_eq!(
+            checks, 0,
+            "{mode:?} (auto-vetting {auto_vetting}) started a check on partial output"
+        );
     }
 }
 
@@ -87,7 +92,7 @@ fn a_run_asking_to_read_incomplete_output_is_not_given_it() {
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_run_asking_to_read_whole_output_is_still_given_it() {
-    let (read, _) = read_in_the_result_of(crate::PermissionMode::Bypass, false, false);
+    let (read, _, _) = read_in_the_result_of(crate::PermissionMode::Bypass, false, false);
     let text = read.text.expect("whole output is released");
     assert_eq!(text.label(), Label::trusted_private());
 }
