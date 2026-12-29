@@ -17057,6 +17057,12 @@ fn spawn_agent<S: Sink, R: Reporter>(
     // Each checkout's number, the commit it holds and what was carried into it, in the order they
     // were made.
     let mut checkouts: Vec<(String, String, Option<crate::workspace::Carried>)> = Vec::new();
+    // Each started delegate as the result names it, by its definition and number, in the order
+    // they started, and split by whether it was given a checkout, since the entries of one call
+    // may name definitions that differ in that (CHECKOUT-1).
+    let mut started_as: Vec<String> = Vec::new();
+    let mut in_a_checkout: Vec<String> = Vec::new();
+    let mut in_the_working_directory: Vec<String> = Vec::new();
     // Read once for the call and put into each checkout it makes (CHECKOUT-23).
     let mut plan: Option<crate::workspace::CarryPlan> = None;
     // The definitions the delegates started under, in the order they were started and each once,
@@ -17108,6 +17114,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
                     .and_then(|temperatures| temperatures.get(n))
                     .and_then(Option::as_ref),
                 temperatures_of_the_call: temperatures.as_deref().unwrap_or_default(),
+                kind_of_the_call: Some(&kind),
                 kinds_of_the_entries: &kinds,
                 models_of_the_entries: &own_models,
                 budgets_of_the_entries: &own_budgets,
@@ -17285,6 +17292,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
         });
 
         let definition = spec.definition().to_string();
+        started_as.push(format!("the {definition} delegate {id}"));
         if !kind_names.contains(&definition) {
             kind_names.push(definition);
         }
@@ -17315,6 +17323,11 @@ fn spawn_agent<S: Sink, R: Reporter>(
             crate::delegate::seed(policy, spec, tools.remembering.filter(|_| made.is_none()));
         seeded.stop = stop;
         seeded.deadline = tools.deadline;
+        let named = started_as.last().cloned().unwrap_or_default();
+        match made.as_ref().is_some_and(|made| made.checkout().is_some()) {
+            true => in_a_checkout.push(named),
+            false => in_the_working_directory.push(named),
+        }
         if let Some(made) = made {
             if let Some(checkout) = made.checkout() {
                 seeded.file_authority = seeded.file_authority.rooted_at(checkout.key());
@@ -17427,6 +17440,40 @@ fn spawn_agent<S: Sink, R: Reporter>(
         ),
     };
     let body = match checkouts.first() {
+        // Some started delegates were given a checkout and some were not, as one call may name a
+        // definition that asks for one beside a kind that does not. The planner is told which
+        // is which, so it does not take the others for isolated (CHECKOUT-1).
+        Some((_, commit, carried)) if checkouts.len() != started.len() => {
+            let (works, are) = match in_a_checkout.len() {
+                1 => ("works", "is"),
+                _ => ("work", "are"),
+            };
+            let others = match in_the_working_directory.len() {
+                1 => "works",
+                _ => "work",
+            };
+            let carried = match carried {
+                None => format!(
+                    "which has no changes that are not committed and {are} not your working \
+                     directory"
+                ),
+                Some(_) => format!(
+                    "which {are} not your working directory. The driver tried to carry your \
+                     working directory's uncommitted changes into each checkout as they were \
+                     when it was made. {}",
+                    carried_summaries(&checkouts)
+                ),
+            };
+            format!(
+                "{body} Only some of them were given a checkout: {} {works} in a checkout of \
+                 commit {commit}, {carried}, and {} {others} in your working directory. A \
+                 delegate in a checkout keeps no memory between conversations{}. {}",
+                delegates_named(&in_a_checkout),
+                delegates_named(&in_the_working_directory),
+                lsp_clause(tools.beside, false),
+                checkouts_share_refs(tools.running)
+            )
+        }
         Some((_, commit, None)) if started.len() == 1 => format!(
             "{body} It works in a checkout of commit {commit}, which has no changes that are not \
              committed and is not your working directory. It keeps no memory between \
@@ -17675,6 +17722,16 @@ fn started_without_sentences(by_kind: &[StartedWithout]) -> Option<String> {
     Some(said.join(" ")).filter(|said| !said.is_empty())
 }
 
+/// The delegates a result names, as "a", "a and b" or "a, b and c".
+fn delegates_named(names: &[String]) -> String {
+    match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, [one])) => format!("{one} and {last}"),
+        Some((last, first)) => format!("{} and {last}", first.join(", ")),
+        None => String::new(),
+    }
+}
+
 /// What the planner is told was carried into the checkouts a call made (CHECKOUT-23): one account
 /// where every checkout was given the same, and each checkout's own where they differ.
 fn carried_summaries(checkouts: &[(String, String, Option<crate::workspace::Carried>)]) -> String {
@@ -17776,8 +17833,10 @@ fn wants_checkout<'a>(
 /// for every entry of `each` before the first delegate starts (AGENT-5, CHECKOUT-1).
 ///
 /// An entry names its own kind, so a reader after a worker is refused here and not after the
-/// worker has started. A kind the policy holds no definition for is skipped, because the gate has
-/// refused it by name already. A refusal for a later entry says which entry.
+/// worker has started. A kind the policy holds no definition for is skipped, but never one the
+/// call could start: the gate has compared every kind an entry names and the call's own kind
+/// whenever an entry inherits it, and refused an unknown one by name already. A refusal for a
+/// later entry says which entry.
 fn checkouts_wanted_by_every_entry<S: Sink>(
     arguments: &Value,
     policy: &Policy<'_, S>,

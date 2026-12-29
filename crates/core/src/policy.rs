@@ -258,6 +258,12 @@ impl std::error::Error for Denial {}
 /// The gate compares every kind for each delegate, so an entry naming a kind that is not offered
 /// starts none, and a refusal of what an entry named says which entry.
 ///
+/// `kind_of_the_call` is the kind the call itself names, which every entry that names none
+/// starts under. The gate compares it whenever any entry inherits it, or the call has no entries,
+/// so the delegate asked about being an entry with a kind of its own does not let an inherited
+/// kind that is not offered, or is private, through to a later entry after earlier ones started.
+/// `None` leaves it to the kind of the delegate asked about.
+///
 /// `budgets_of_the_entries` is the budget each entry names for itself, not the call's figure it
 /// would otherwise carry, in the order of `each`, with `None` for an entry that names none. The
 /// gate checks every one for each delegate, as it does the models, so a private figure in a later
@@ -281,6 +287,7 @@ pub struct DelegateChoices<'a> {
     pub efforts_of_the_call: &'a [Option<Labelled<String>>],
     pub temperature: Option<&'a Labelled<String>>,
     pub temperatures_of_the_call: &'a [Option<Labelled<String>>],
+    pub kind_of_the_call: Option<&'a Labelled<String>>,
     pub kinds_of_the_entries: &'a [Option<Labelled<String>>],
     pub models_of_the_entries: &'a [Option<Labelled<String>>],
     pub budgets_of_the_entries: &'a [Option<Labelled<u64>>],
@@ -8659,6 +8666,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             efforts_of_the_call,
             temperature,
             temperatures_of_the_call,
+            kind_of_the_call,
             kinds_of_the_entries,
             models_of_the_entries,
             budgets_of_the_entries,
@@ -8899,6 +8907,41 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                         at + 1,
                         self.delegates.names().join(", ")
                     ),
+                ));
+            }
+        }
+        // The call's own kind is what every entry that names none starts under, and the delegate
+        // asked about may be an entry with a kind of its own, so it is compared here as well
+        // whenever any entry inherits it (or the call has no entries), and a call whose kind is
+        // not offered starts none (AGENT-5).
+        if let Some(call_kind) = kind_of_the_call
+            && (kinds_of_the_entries.is_empty() || kinds_of_the_entries.iter().any(Option::is_none))
+        {
+            if !call_kind.label().is_public() {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Confinement,
+                    format!(
+                        "kind is {}, and private content must not decide what a delegate \
+                         holds; name the kind rather than pasting what was read",
+                        call_kind.label()
+                    ),
+                ));
+            }
+            let called = call_kind.clone().declassify(&proof);
+            if self.delegates.get(&called).is_none() {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Capability,
+                    match self.delegates.is_empty() {
+                        true => "this run's definition names no delegate it may start; do the \
+                                 work yourself or say in the report what is left"
+                            .to_string(),
+                        false => format!(
+                            "there is no kind of delegate called '{called}'; the kinds are {}",
+                            self.delegates.names().join(", ")
+                        ),
+                    },
                 ));
             }
         }
@@ -32750,6 +32793,7 @@ five
                 efforts_of_the_call: &[],
                 temperature: None,
                 temperatures_of_the_call: &[],
+                kind_of_the_call: None,
                 kinds_of_the_entries: &[],
                 models_of_the_entries: &[],
                 budgets_of_the_entries: &[],
@@ -33698,6 +33742,118 @@ five
                 .map(|denial| format!("{denial}"))
                 .unwrap_or_default();
             assert!(said.contains("kind of entry 2 of 'each'"), "{said}");
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refused kind took a number"
+            );
+        }
+
+        /// AGENT-5. The kind of the call is what entries without a kind of their own start as, so
+        /// the gate compares it when any entry inherits it, though the delegate asked about is an
+        /// entry naming a good kind of its own, and the refusal names the kind. Rejects: a gate
+        /// that reads only the delegate's own kind and the entries' kinds, which starts the first
+        /// and refuses the entry that inherits.
+        #[test]
+        fn an_unoffered_kind_of_the_call_inherited_by_an_entry_is_refused_before_any_starts() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let own = Labelled::new("worker".to_string(), Label::untrusted_public());
+            let kinds = [Some(own), None];
+            let unoffered = Labelled::new("nonesuch".to_string(), Label::untrusted_public());
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        kind_of_the_call: Some(&unoffered),
+                        kinds_of_the_entries: &kinds,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| refusal.denial);
+            assert_eq!(
+                refused.as_ref().map(|denial| &denial.principle),
+                Some(&Principle::Capability),
+                "an unoffered kind an entry inherits must refuse the call"
+            );
+            let said = refused
+                .map(|denial| format!("{denial}"))
+                .unwrap_or_default();
+            assert!(said.contains("'nonesuch'"), "{said}");
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refused kind took a number"
+            );
+
+            // The same call where every entry names a kind never uses the call's, so it is not
+            // compared and the call goes on.
+            let kinds = [
+                Some(Labelled::new(
+                    "worker".to_string(),
+                    Label::untrusted_public(),
+                )),
+                Some(Labelled::new(
+                    "worker".to_string(),
+                    Label::untrusted_public(),
+                )),
+            ];
+            let allowed = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        kind_of_the_call: Some(&unoffered),
+                        kinds_of_the_entries: &kinds,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| refusal.denial);
+            assert_eq!(
+                allowed.map(|denial| format!("{denial}")),
+                None,
+                "no entry inherits the call's kind"
+            );
+        }
+
+        /// AGENT-5. A private kind of the call that an entry inherits is refused as `kind`, and
+        /// nothing starts, even where the delegate asked about names a public kind of its own.
+        #[test]
+        fn a_private_kind_of_the_call_inherited_by_an_entry_is_refused_before_any_starts() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let own = Labelled::new("worker".to_string(), Label::untrusted_public());
+            let kinds = [Some(own), None];
+            let private = Labelled::new("reader".to_string(), Label::untrusted_private());
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        kind_of_the_call: Some(&private),
+                        kinds_of_the_entries: &kinds,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| refusal.denial);
+            assert_eq!(
+                refused.as_ref().map(|denial| &denial.principle),
+                Some(&Principle::Confinement),
+                "a private kind an entry inherits must refuse the call"
+            );
             assert_eq!(
                 policy.delegates_started().count(),
                 0,

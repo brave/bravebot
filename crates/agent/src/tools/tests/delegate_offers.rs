@@ -2462,14 +2462,46 @@ struct FannedOut {
     shown: usize,
 }
 
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn fan_out(arguments: &Value) -> FannedOut {
+    fan_out_in(arguments, false)
+}
+
+/// [`fan_out`], in a git repository with one commit when `repository` is set and with a `builder`
+/// definition beside `migrator` that asks for a checkout of its own (CHECKOUT-2).
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn fan_out_in(arguments: &Value, repository: bool) -> FannedOut {
     use super::arguments::{Scratch, with_tools};
     use bravebot_core::capability::{Capability, CapabilitySet};
     use bravebot_core::delegate::{Definition, Definitions, Kind};
     use bravebot_core::policy::{ReleasePlan, Routing};
 
     let scratch = Scratch::new("delegate-each-entries");
+    if repository {
+        std::fs::write(scratch.path.join("a.txt"), "a\n").expect("a file to commit");
+        for line in [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "a.txt"],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "one",
+            ],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(line)
+                .current_dir(&scratch.path)
+                .status()
+                .expect("git runs");
+            assert!(status.success(), "git {line:?}");
+        }
+    }
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let mut routing = Routing::new();
     routing.insert_trusted("task", "fan a task out");
@@ -2493,6 +2525,23 @@ fn fan_out(arguments: &Value) -> FannedOut {
         )
         .with_budget(1_000_000),
     );
+    if repository {
+        // A checkout is made only of a repository whose .git this session trusts (CHECKOUT-4).
+        let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+        trust.trust(".");
+        policy = policy.with_trust(trust);
+        definitions.insert(
+            Definition::from_file(
+                "builder",
+                "builds in a checkout",
+                Kind::Checker,
+                None,
+                "",
+                ".bravebot/agents/builder.md",
+            )
+            .with_checkout(),
+        );
+    }
     policy.install_delegates(definitions);
     policy.install_model_names(tier_words());
     let mut reporter = crate::report::RecordingReporter::default();
@@ -2665,6 +2714,29 @@ fn each_entry_with_unknown_kind_is_refused_naming_it_and_starts_none() {
         &json!({"kind": "reader", "task": "t", "each": [{"task": "a"}, {"kind": 7}]}),
         "error: entry 2 of 'each' must give 'kind' as the name of a kind",
     );
+}
+
+/// AGENT-5. The kind of the call is what an entry without a kind of its own starts as, so a call
+/// whose kind is not offered is refused before any delegate starts when an entry inherits it,
+/// though the first entry names a good kind of its own. Rejects: a gate that is given only the
+/// kind of the entry it gates, which starts the first delegate and refuses the second.
+#[test]
+fn a_call_kind_that_is_not_offered_and_is_inherited_by_an_entry_starts_none() {
+    assert_refused_starting_none(
+        &json!({"kind": "nonesuch", "task": "t", "each": [{"kind": "reader"}, "b"]}),
+        "refused: there is no kind of delegate called 'nonesuch'; the kinds are",
+    );
+    assert_refused_starting_none(
+        &json!({"kind": "nonesuch", "task": "t", "each": [{"kind": "reader"}, {"task": "b"}]}),
+        "refused: there is no kind of delegate called 'nonesuch'; the kinds are",
+    );
+    // Every entry names a kind, so nothing inherits the call's, and it starts as it did.
+    let ran = fan_out(&json!({
+        "kind": "nonesuch", "task": "t",
+        "each": [{"kind": "reader"}, {"kind": "checker"}]
+    }));
+    assert!(!ran.failed, "{}", ran.told);
+    assert_eq!(ran.started.len(), 2);
 }
 
 /// AGENT-5, AGENT-9. An entry naming a model outside the set a call may name is refused naming the
@@ -3006,6 +3078,99 @@ fn a_reader_entry_refused_for_isolation_starts_no_delegate() {
     }))
     .told;
     assert!(told.ends_with("this is entry 2 of 'each'"), "{told}");
+}
+
+/// AGENT-5. An entry that is neither a string nor an object is refused with its position, and none
+/// starts, though the entry before it is well formed. Rejects: an implementation that reads a
+/// number, a boolean, `null` or an array as an entry with no fields and starts a delegate for it.
+#[test]
+fn each_entry_of_another_type_is_refused_naming_it_and_starts_none() {
+    for entry in [json!(7), json!(true), json!(null), json!(["a"]), json!(1.5)] {
+        assert_refused_starting_none(
+            &json!({"kind": "reader", "task": "t", "each": ["a", entry]}),
+            "error: entry 2 of 'each' must be a string saying what that one delegate is \
+             additionally told, or an object with",
+        );
+    }
+}
+
+/// AGENT-5. An entry whose `task` is not a string is refused with its position, and none starts,
+/// though the entry before it is well formed. Rejects: an implementation that reads a `task` it
+/// cannot take as no task and starts the delegate on the shared one.
+#[test]
+fn each_entry_with_a_task_that_is_not_text_is_refused_and_starts_none() {
+    for task in [json!(7), json!(true), json!(["a"]), json!({"a": 1})] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "reader", "task": "t",
+                "each": [{"task": "a"}, {"task": task}]
+            }),
+            "error: entry 2 of 'each' must give 'task' as a string",
+        );
+    }
+}
+
+/// AGENT-5, AGENT-9. An entry whose `model` is not the name of a model (a number, an empty string,
+/// a blank one, a list) is refused with its position, and none starts, though the entry before it
+/// names a good one. Rejects: an implementation that reads such a value as no model and starts the
+/// delegate on the call's.
+#[test]
+fn each_entry_with_a_model_that_is_not_a_name_is_refused_and_starts_none() {
+    for model in [
+        json!(7),
+        json!(""),
+        json!("  "),
+        json!(["opus"]),
+        json!(true),
+    ] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "reader", "task": "t",
+                "each": [{"task": "a", "model": "opus"}, {"task": "b", "model": model}]
+            }),
+            "error: entry 2 of 'each' must give 'model' as the name of a model",
+        );
+    }
+}
+
+/// CHECKOUT-1, AGENT-5. A call whose entries name a definition that asks for a checkout beside a
+/// reader, with no `isolation` of the call's, gives only the first a checkout. The result names
+/// the delegate that works in one and the one that works in the working directory, and does not
+/// say that each works in a checkout of its own. Rejects: a result that speaks of every delegate
+/// of the call as isolated when only some are.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_call_where_only_some_delegates_have_a_checkout_names_which() {
+    let ran = fan_out_in(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"kind": "builder"}, {"kind": "reader"}]
+        }),
+        true,
+    );
+    assert!(!ran.failed, "{}", ran.told);
+    assert_eq!(ran.started.len(), 2, "{}", ran.told);
+    let told = ran.told;
+    assert!(!told.contains("Each works in a checkout"), "{told}");
+    assert!(!told.contains("None keeps memory"), "{told}");
+    let builder = told
+        .find("the builder delegate ")
+        .expect("the builder is named");
+    let in_one = told
+        .find(" works in a checkout of commit ")
+        .expect("its checkout");
+    let reader = told
+        .get(in_one..)
+        .and_then(|rest| rest.find("the reader delegate "))
+        .map(|at| at + in_one)
+        .expect("the reader is named after it");
+    let working = told
+        .find(" works in your working directory")
+        .expect("where it works");
+    assert!(
+        in_one > builder && reader > in_one && working > reader,
+        "the builder is the one in a checkout and the reader the one in the working directory: {told}"
+    );
 }
 
 /// AGENT-5. An entry cannot set a `temperature`, which belongs to the call; one that does is

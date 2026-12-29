@@ -47,7 +47,7 @@ guards:
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
       - crates/core/src/board.rs: 5
-      - crates/core/src/policy.rs: 199
+      - crates/core/src/policy.rs: 205
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/adaptive_adversarial.rs: 6
@@ -90,7 +90,7 @@ guards:
       - crates/core/tests/adaptive_adversarial.rs: 5
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 101
+      - crates/core/src/policy.rs: 102
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/elicitation.rs: 1
       - crates/mcp/tests/http.rs: 8

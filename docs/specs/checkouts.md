@@ -124,12 +124,18 @@ it is a name from a list the driver wrote, and it decides where the delegate's e
 person could approve it on its own: "this delegate's file tools work in a new checkout of commit
 `abc1234`, and what they write reaches your working directory only as you bring it back".
 
-Under `each`, every delegate the call starts is given a checkout of its own.
+Under `each`, every delegate the call starts is given a checkout of its own where the call names
+`isolation`. Where only a definition asks ([CHECKOUT-2](#CHECKOUT-2)), only the delegates of that
+definition are, so the result of a call whose entries differ in that does not say that each works
+in a checkout of its own: it names the delegates that work in the checkout and says the others work
+in the planner's working directory. Where every delegate started has a checkout, or none does, the
+result says so of all of them.
 
 Built.
 
 `verified-by: bravebot_agent::turn::a_delegate_given_a_checkout_writes_there_and_not_in_the_working_directory`
 `verified-by: bravebot_agent::turn::a_spawn_asking_for_a_checkout_it_may_not_have_starts_nothing`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_call_where_only_some_delegates_have_a_checkout_names_which`
 
 <a id="CHECKOUT-2"></a>
 ### CHECKOUT-2: a definition may ask for a checkout, and a later definition cannot take one away

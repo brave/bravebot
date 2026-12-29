@@ -226,6 +226,9 @@ field turning one sentence into an unbounded number of runs at once is worth a b
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_result_lists_three_kinds_with_commas`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_reader_entry_refused_for_isolation_starts_no_delegate`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_temperature_is_refused`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_of_another_type_is_refused_naming_it_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_a_task_that_is_not_text_is_refused_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_a_model_that_is_not_a_name_is_refused_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_effort_schema_matches_the_calls`
 `verified-by: bravebot_agent::turn::a_command_approved_always_in_one_delegate_stays_out_of_a_sibling`
 `verified-by: bravebot_core::policy::what_a_person_vouched_for_running_inside_a_delegate_is_kept`
