@@ -17,9 +17,10 @@ What it counts, and from where:
   no messages in the record, so it has no counts from them.
 - Tool calls are in `tool_calls` on assistant messages, not in the audit trail. The trail's
   `action_field` events cover a few file tools only.
-- Permission mode, approvals and refusals are gates in the trail. Each prompt writes two `approval`
-  entries, the reason it was asked and then its answer. They are counted once, under a fixed word
-  for the reason (`prompt_reasons`), matched from the sentence and never copied.
+- Permission mode, approvals and refusals are gates in the trail. A prompt writes the reason it was
+  asked and, where an answer is recorded, the answer after it. They are counted once, under a fixed
+  word for the reason (`prompt_reasons`), matched from the sentence and never copied. A sentence
+  that only records what an answer set up is not a decision.
 - `run_shapes` counts each program a `run` call started, and for a few well-known programs the first
   word after it (`git commit`, `npm test`); any other program is `other`.
 - A turn's `activity` is copied from the record's `timing` entry for it (docs/specs/sessions.md
@@ -56,11 +57,18 @@ MODE = re.compile(r"\bbegan in (\S+) mode$")
 # copied: the detail of a vouched line carries the command line. Each row is the word, whether a
 # person was asked, and the sentence crates/core/src/policy.rs writes; the first match wins.
 APPROVAL_REASONS = (
-    ("auto", False, r"^answered by auto mode"),
-    ("bypass", False, r"^answered by bypass mode"),
-    ("rule_ask", True, r"^a rule in the settings file says ask"),
-    ("rule_allow", False, r"^a rule in the settings file says allow"),
+    ("auto", False, r"(?:^|: )answered by auto mode"),
+    ("bypass", False, r"(?:^|: )answered by bypass mode"),
+    ("accept-edits", False, r"(?:^|: )answered by accept-edits mode"),
+    ("accept-runs", False, r"(?:^|: )answered by accept-runs mode"),
+    ("plan", False, r"(?:^|: )answered by plan mode"),
+    ("ask", False, r"(?:^|: )answered by ask mode"),
+    ("rule_ask", True, r"(?:^|: )a rule in the settings file says ask"),
+    ("rule_allow", False, r"(?:^|: )a rule in the settings file says allow"),
     ("left_to_confirmer", True, r"left to the confirmer"),
+    ("search_private", True, r"search asks whatever a rule says"),
+    ("mcp_every_call", True, r"asks whatever a rule or an earlier answer says"),
+    ("read_despite_scan", True, r"the user agreed to the planner being given it despite the scan"),
     ("run_unprovable", True, r"^nothing can establish that a program changes nothing"),
     ("run_unsandboxed", True, r"^the planner asked for this line to run with no sandbox"),
     ("run_requested", True, r"^the planner asked for .* on this line|is lent .* which a person kept"),
@@ -77,7 +85,7 @@ APPROVAL_REASONS = (
     ("directory_trust", False, r"closed sandbox in the directory the person trusted"),
     ("read_proven", False, r"^every step is an audited call that reads"),
     ("remembered", False, r"asked at a prompt for this exact line to be remembered"),
-    ("vouched", False, r"the user vouched for this command|every step is a command the user vouched"),
+    ("vouched", False, r"every step is a command the user vouched"),
     ("trusted_write", False, r"\btrusted data to a trusted path"),
 )
 APPROVAL_REASONS = tuple((word, asked, re.compile(pattern)) for word, asked, pattern in APPROVAL_REASONS)
@@ -256,19 +264,26 @@ def serial_read_rounds(rounds):
 
 
 # The entries `Policy::record_answer` writes after the entry that gave the reason for asking. They
-# answer that prompt and are not a decision of their own.
-ANSWER_REASONS = frozenset({"auto", "bypass", "left_to_confirmer"})
+# answer that prompt and are not a decision of their own. A mode name with a prefix in front of it
+# answers no earlier entry.
+ANSWER_REASONS = frozenset({"auto", "bypass", "accept-edits", "accept-runs", "plan", "ask", "left_to_confirmer"})
+# What an answer set up, written after it. Neither is a decision, and neither ends the prompt before it.
+RECORDED = re.compile(r"the user vouched for this command|for fetching for the rest of this session")
+# `record_answer` writes the mode's name with nothing in front of it. The same words after a prefix
+# are a decision of their own.
+UNPREFIXED_ANSWER = re.compile(r"^(?:answered by \S+ mode|no mode answered, left to the confirmer)")
 
 
 def audit_by_turn(events):
     """Mode, approvals and refusals per turn, and the trail's event counts.
 
-    A prompt writes two `approval` entries: the reason it was asked, then the answer. They are one
-    decision in `reasons`. A prompt left to the confirmer is counted under its reason, and one a mode
-    answered is counted under that mode, since nobody was asked.
+    A prompt writes the reason it was asked and, where an answer is recorded, the answer after it.
+    They are one decision in `reasons`. A prompt left to the confirmer is counted under its reason,
+    and one a mode answered is counted under that mode, since nobody was asked.
     """
     turns = {}
     pending = {}
+    last_reason = {}
     kinds = Counter()
     for entry in events:
         event = entry["event"]
@@ -281,15 +296,22 @@ def audit_by_turn(events):
             row["mode"] = MODE.search(detail).group(1)
         elif kind == "gate_passed" and gate == "approval":
             row["approvals"]["bypass" if BYPASS_ANSWER in detail else "asked" if LEFT_TO_PERSON in detail else "other"] += 1
-            word, asked = approval_reason(kind, event)
             turn = entry["turn"]
+            if RECORDED.search(detail):
+                continue
+            # `fetch_url` wrote the same reason twice. A trail that already holds both is one decision.
+            if last_reason.get(turn) == detail:
+                continue
+            word, asked = approval_reason(kind, event)
             waiting = pending.pop(turn, None)
-            if word in ANSWER_REASONS:
+            if word in ANSWER_REASONS and UNPREFIXED_ANSWER.search(detail):
                 # The answer to the reason before it, when that reason asked.
+                last_reason.pop(turn, None)
                 row["reasons"][waiting if word == "left_to_confirmer" and waiting else word] += 1
             else:
                 if waiting:
                     row["reasons"][waiting] += 1
+                last_reason[turn] = detail
                 if asked:
                     pending[turn] = word
                 else:

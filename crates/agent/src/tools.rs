@@ -15020,7 +15020,8 @@ fn fetch_url_not_approved<S: Sink, C: Confirmer>(
 ) -> Option<Produced> {
     let workspace = tools.workspace;
     let kept = |host: &str| workspace.fetch_host_kept(host);
-    let classified = match policy.fetch_needs_approval_keeping(url, &kept) {
+    let needed = policy.fetch_needs_approval_keeping(url, &kept);
+    let classified = match needed {
         true => consult_about_a_fetch(policy, tools, url, host),
         false => crate::confirm::Classified::NotAsked,
     };
@@ -15033,6 +15034,7 @@ fn fetch_url_not_approved<S: Sink, C: Confirmer>(
         host,
         classified,
         tools.permission_mode.get(),
+        Some(needed),
     )
 }
 
@@ -15056,9 +15058,11 @@ fn fetch_not_approved<S: Sink, C: Confirmer>(
     host: &str,
     classified: crate::confirm::Classified,
     mode: crate::PermissionMode,
+    decided: Option<bool>,
 ) -> Option<Produced> {
     let kept = |host: &str| keeping.is_some_and(|workspace| workspace.fetch_host_kept(host));
-    if !policy.fetch_needs_approval_keeping(url, &kept) {
+    let needed = decided.unwrap_or_else(|| policy.fetch_needs_approval_keeping(url, &kept));
+    if !needed {
         return None;
     }
     let private_value = policy.fetch_names_a_private_value(url);
@@ -15437,6 +15441,7 @@ fn download_url<S: Sink, C: Confirmer>(
         &host,
         crate::confirm::Classified::NotAsked,
         tools.permission_mode.get(),
+        None,
     ) {
         return refusal;
     }

@@ -649,6 +649,7 @@ class Digest(unittest.TestCase):
             audit_line(1, "gate_passed", gate="approval", detail="nothing says who SECRET.example is, asking"),
             audit_line(1, "gate_passed", gate="approval", detail="answered by auto mode, nobody was asked"),
             audit_line(1, "gate_passed", gate="approval", detail=secret),
+            audit_line(1, "gate_passed", gate="approval", detail="every step is a command the user vouched for in this tree this session, no prompt"),
             audit_line(1, "gate_passed", gate="approval", detail="something new the policy now says, asking"),
             audit_line(1, "gate_blocked", gate="approval", reason="run: the line was not approved and did not run"),
             audit_line(1, "gate_blocked", gate="approval", reason="Rust: the start was not approved"),
@@ -685,6 +686,64 @@ class Digest(unittest.TestCase):
         # Asked and answered by a person; asked and answered by auto; asked with no answer entry.
         self.assertEqual(row["prompt_reasons"], {"run_unprovable": 1, "auto": 1, "fetch_host_unknown": 1})
         self.assertEqual(row["prompts_asked"], 2)
+
+    def reasons(self, details, mode="ask"):
+        events = [audit_line(1, "gate_passed", gate="permission_mode", detail=f"the turn began in {mode} mode")]
+        events += [audit_line(1, "gate_passed", gate="approval", detail=detail) for detail in details]
+        return sr.digest.build({"history": [turn_of(1, 0, 0)]}, events, 0)["rows"][0]
+
+    def test_a_mode_other_than_auto_answers_the_prompt_before_it(self):
+        row = self.reasons([
+            "nothing can establish that a program changes nothing, and not every step was vouched for, asking",
+            "answered by accept-edits mode, nobody was asked",
+        ])
+        self.assertEqual(row["prompt_reasons"], {"accept-edits": 1})
+        self.assertEqual(row["prompts_asked"], 0)
+
+    def test_a_prompt_whose_sentence_does_not_end_in_asking_is_still_asked(self):
+        row = self.reasons([
+            "the planner has been shown private content, which a query may carry, so the search asks whatever a rule says",
+            "the declaration of SECRET says every call is asked about, so SECRET:tool asks whatever a rule or an earlier answer says",
+            "/SECRET/path: the user agreed to the planner being given it despite the scan",
+        ])
+        self.assertEqual(row["prompt_reasons"], {"search_private": 1, "mcp_every_call": 1, "read_despite_scan": 1})
+        self.assertEqual(row["prompts_asked"], 3)
+        self.assertNotIn("SECRET", json.dumps(row))
+
+    def test_a_write_rule_is_counted_under_the_rule_and_not_as_another_prompt(self):
+        row = self.reasons([
+            "/SECRET/path: a rule in the settings file says ask, asking",
+            "no mode answered, left to the confirmer",
+            "/SECRET/path: a rule in the settings file says allow, no prompt",
+        ])
+        self.assertEqual(row["prompt_reasons"], {"rule_ask": 1, "rule_allow": 1})
+        self.assertEqual(row["prompts_asked"], 1)
+
+    def test_keeping_a_fetch_host_does_not_split_the_prompt_that_kept_it(self):
+        row = self.reasons([
+            "nothing says who SECRET.example is, asking",
+            "the person kept SECRET.example for fetching for the rest of this session",
+            "no mode answered, left to the confirmer",
+        ], mode="auto")
+        self.assertEqual(row["prompt_reasons"], {"fetch_host_unknown": 1})
+        self.assertEqual(row["prompts_asked"], 1)
+
+    def test_the_same_fetch_reason_written_twice_is_one_prompt(self):
+        asked = "nothing says who SECRET.example is, asking"
+        row = self.reasons([asked, asked, "no mode answered, left to the confirmer"])
+        self.assertEqual(row["prompt_reasons"], {"fetch_host_unknown": 1})
+        row = self.reasons([asked, asked, "answered by auto mode, nobody was asked"], mode="auto")
+        self.assertEqual(row["prompt_reasons"], {"auto": 1})
+        self.assertEqual(row["prompts_asked"], 0)
+
+    def test_a_prefixed_mode_answer_does_not_take_the_prompt_before_it(self):
+        row = self.reasons([
+            "nothing says who SECRET.example is, asking",
+            "/SECRET/path: answered by auto mode, nobody was asked",
+            "start a language server: answered by accept-runs mode, nobody was asked",
+        ])
+        self.assertEqual(row["prompt_reasons"], {"fetch_host_unknown": 1, "auto": 1, "accept-runs": 1})
+        self.assertEqual(row["prompts_asked"], 1)
 
     def test_a_run_call_is_counted_by_program_and_a_known_first_word_and_anything_else_is_other(self):
         line = 'FOO=1 git commit -m "a && b | c" && npm test 2>&1 | tail -5; ./internal-tool --x; git secret-alias; make build'
@@ -987,6 +1046,18 @@ class PromptReport(unittest.TestCase):
         for word in ("SECRET", "session-id-1234", "/w/project", str(self.store)):
             self.assertNotIn(word, out)
         self.assertIn("run_unprovable", out)
+
+    def test_a_bypass_turn_is_not_counted_as_a_prompt(self):
+        self.session("asked", self.events())
+        self.session("bypassed", [
+            audit_line(1, "gate_passed", gate="permission_mode", detail="the turn began in bypass mode"),
+            audit_line(1, "gate_passed", gate="approval", detail="nothing says who SECRET.example is, asking"),
+        ])
+        summary = sr.prompt_summary(self.store, 7, now=NOW)
+        self.assertEqual(summary["turns_by_mode"], {"ask": 1, "bypass": 1})
+        self.assertEqual(summary["reasons"], {"run_unprovable": 1, "rule_allow": 1})
+        self.assertEqual(summary["prompts_asked"], 1)
+        self.assertEqual(summary["run_shapes_in_turns_that_asked"], {"git commit": 1, "npm test": 1})
 
     def test_a_missing_store_is_a_problem(self):
         with self.assertRaises(sr.Problem):

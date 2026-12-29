@@ -643,8 +643,12 @@ def prompt_summary(store, days, workspace=None, now=None):
         for row in built["rows"]:
             turns += 1
             modes[row.get("mode") or "unknown"] += 1
-            reasons.update(row.get("prompt_reasons", {}))
             all_shapes.update(row.get("run_shapes", {}))
+            # Bypass asks nobody. A fetch, a search or an MCP call still writes its reason, and
+            # writes no answer after it, so those reasons are not prompts.
+            if row.get("mode") == "bypass":
+                continue
+            reasons.update(row.get("prompt_reasons", {}))
             if row.get("prompts_asked"):
                 asked_shapes.update(row.get("run_shapes", {}))
     asked = sum(n for word, n in reasons.items() if word in digest.ASKED_REASONS)
