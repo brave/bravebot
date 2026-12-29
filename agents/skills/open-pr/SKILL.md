@@ -10,15 +10,17 @@ argument-hint: '[title]'
 # Open a draft pull request
 
 The work is already committed on a branch. Push it, open the draft, and stop. Each `run` line is a
-prompt the person has to answer, so the steps below use two. Only the person's own settings can
-approve a line in advance.
+prompt the person has to answer, so the steps below use two, or three when `read_git` declines.
+Only the person's own settings can approve a line in advance.
 
 ## Steps
 
 1. **Read the branch with `read_git`, which asks nothing.** `branches` names the current branch,
    `status` says whether the tree is clean, and `log` and `show` give the commits ahead of
-   `origin/main`. Do not run `git` for any of this.
+   `origin/main`. Do not run `git` for any of this, unless `read_git` declines.
 
+   - When `read_git` declines, including a linked worktree whose `.git` is a file, read the same
+     facts with `run` and `git`.
    - On `main`, or with no commit ahead of `origin/main`: stop and say so.
    - Uncommitted or untracked files: leave them out, and name them in the reply.
 
