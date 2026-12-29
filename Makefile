@@ -83,6 +83,7 @@ help:
 	@echo "  make check-ui              Build the desktop UI, run the tests pinning what it marks, drive it"
 	@echo "  make check-extension       Test the two Brave extensions against a fake browser and a fake debugger"
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
+	@echo "  make check-session-wasm    Check the session client for WebAssembly: it builds without its link feature, its tests pass, and its graph reaches no link crate"
 	@echo "  make check-sdk             Build and test the TypeScript SDK against a real bravebot"
 	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets, and UniFFI's generator"
 	@echo "  make check-android         Build the Android app (Kotlin, lint, JVM tests, both build types), check that the :ui and :app sources use none of the listed APIs that keep content, and check the release APK holds no recorded session; needs the Android SDK, JDK 21 and NDK 27.1, and no device"
@@ -781,7 +782,7 @@ clean-worktrees:
 # All local checks before pushing, including the UI and Linux code paths.
 # Requires Docker and the desktop runtime dependencies described in checks.md.
 .PHONY: check-all-local check-all
-check-all-local: check-scripts check check-spec check-security check-locales check-versions check-narration check-docs check-npm check-deps check-ui check-agent-client check-sdk check-mobile check-reviewdog
+check-all-local: check-scripts check check-spec check-security check-locales check-versions check-narration check-docs check-npm check-deps check-ui check-agent-client check-session-wasm check-sdk check-mobile check-reviewdog
 check-all: check-all-local check-msrv check-windows check-linux
 
 # The gates this branch's changes need, against its merge base with BASE, which check-reviewdog
@@ -954,6 +955,21 @@ check-mobile:
 	cargo run --quiet --manifest-path uniffi-bindgen/Cargo.toml --locked -- --help > /dev/null
 	python3 contrib/check-bindings.py --selftest
 	python3 contrib/check-bindings.py
+
+# The session client as the desktop's client will use it: built for `wasm32-unknown-unknown`, which
+# has no operating system, without the `link` feature that brings in the phone's pairing and the
+# `ring` and `rustls` crates under it. The graph check names the one package, since building it
+# together with another that wants `link` turns the feature back on. Nothing here needs more than
+# the target's standard library, which `rustup` installs.
+SESSION_WASM_TARGET := wasm32-unknown-unknown
+.PHONY: check-session-wasm
+check-session-wasm:
+	python3 contrib/check-wasm-graph.py --selftest
+	rustup target add $(SESSION_WASM_TARGET)
+	cargo check --locked --target $(SESSION_WASM_TARGET) -p bravebot-session-client --no-default-features
+	cargo clippy --locked --target $(SESSION_WASM_TARGET) -p bravebot-session-client --no-default-features -- -D warnings
+	cargo test --locked -p bravebot-session-client --no-default-features
+	python3 contrib/check-wasm-graph.py bravebot-session-client --no-default-features
 
 # The Android app (apps/android), built by Gradle, which runs contrib/android-rust.py for the
 # Rust half. `check-android` needs the Android SDK (ANDROID_HOME), JDK 21 and NDK 27.1, and no

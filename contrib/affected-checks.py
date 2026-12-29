@@ -152,7 +152,9 @@ QUIET = (
 QUIET_UNDER = ("docs/", "agents/", "contrib/", ".githooks/", "verify/")
 
 # The crates the desktop app spawns, which it builds, with everything they name, before it runs.
-DESKTOP = ("ui-bridge", "ui-files")
+# The session client is the one the desktop's own client is moving onto, through a binding built
+# from it, so a change to it, or to a crate under it, is a change to the desktop's job as well.
+DESKTOP = ("ui-bridge", "ui-files", "session-client")
 
 # The crates the Android app builds: the session client's bindings with everything they name, and
 # the one that holds the phone's words. A test of this file holds the list to
@@ -201,7 +203,7 @@ ALWAYS = (
 )
 HOST = {
     "rust": ("check", "check-mobile"),
-    "ui": ("check-ui", "check-agent-client"),
+    "ui": ("check-ui", "check-agent-client", "check-session-wasm"),
     "sdk": ("check-sdk",),
     "docs": ("check-docs",),
     "help": ("check-help",),
@@ -300,11 +302,12 @@ def classify_by_area(path, desktop, fuzz):
         # The job for the desktop UI runs the extensions' tests, and a Rust test reads their files.
         return frozenset({"rust", "ui"})
     if path.startswith("packages/agent-client/"):
-        # The client's tests run in the job for the desktop UI against the built bridge. Only the
-        # wire contract file is also read by a Rust test.
+        # The client's tests run in the job for the desktop UI against the built bridge. The files
+        # under test-fixtures are also read by Rust tests: the wire contract, and the scenarios
+        # that crates/session-client plays.
         name = path[len("packages/agent-client/"):]
         found = {"ui"}
-        if name == "test-fixtures/wire-contract.json":
+        if name.startswith("test-fixtures/"):
             found.add("rust")
         if name in PACKAGE_FILES:
             found.add("npm")
