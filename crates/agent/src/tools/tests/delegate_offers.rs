@@ -2479,6 +2479,10 @@ fn fan_out_in(arguments: &Value, repository: bool) -> FannedOut {
 /// outside a repository cannot be given. `bound` is the turn's `max_running_delegates`
 /// (DELEGATE-7), where one is set.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture builds the repository, the policy, the definitions and the trail it reads back"
+)]
 fn fan_out_bounded(arguments: &Value, repository: bool, bound: Option<u32>) -> FannedOut {
     use super::arguments::{Scratch, with_tools};
     use bravebot_core::capability::{Capability, CapabilitySet};
