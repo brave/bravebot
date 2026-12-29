@@ -2748,8 +2748,11 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
   and `packed-refs` are read by path through gix_ref's file store, so a link swapped in under
   `.git/refs` or for `packed-refs` after the survey is followed (#5533). Both are listed in
   [read-git.md](tools/read-git.md) Known costs. A hard link to a file outside is read on every
-  platform, since a hard link is the file and the resolve cannot tell it from one made inside
-  ([TRUST-4](#TRUST-4) looks up its other names).
+  platform by each of these reads, since a hard link is the file and the resolve cannot tell it
+  from one made inside ([TRUST-4](#TRUST-4) looks up its other names). The two reads of a checkout
+  are the exception on Unix: [CHECKOUT-14](checkouts.md#CHECKOUT-14) and
+  [CHECKOUT-23](checkouts.md#CHECKOUT-23) refuse a file with more than one hard link from the link
+  count of the file they opened, and still read it on Windows.
 - **A put back writes, removes and reads by path on Windows.** On Unix a rewind and a `/hunks` put
   back write, remove and read the file from a descriptor held on its directory, opened with no
   link at any component, so a directory replaced by a link after the confinement is refused

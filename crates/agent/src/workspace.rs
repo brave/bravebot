@@ -5194,7 +5194,9 @@ impl Workspace {
     /// [`Workspace::checkout_status`] listed. It is read only as a plain file, with no link followed
     /// anywhere between the checkout's root and the file, whether the link was there before the
     /// read began or a program put it there during the read: a program that ran in the checkout
-    /// could have left a link in its place that reaches a file outside it. The file is opened
+    /// could have left a link in its place that reaches a file outside it. A file with more than
+    /// one hard link is refused as well ([`CheckoutRead::HardLinked`]), since a hard link is a plain
+    /// file to the walk and reaches a file outside the checkout just the same. The file is opened
     /// beneath the checkout's root one name at a time ([`bravebot_sandbox::beneath`]), its kind and size are
     /// those of the file opened, and the text is read from that file and no more than
     /// [`CHECKOUT_FILE_CEILING`] of it, so the file checked is the file read. Nothing in the answer
@@ -5246,6 +5248,12 @@ impl Workspace {
             })?;
         if !metadata.is_file() {
             return Err(CheckoutRead::NotAFile);
+        }
+        // The link count of the descriptor opened, which is metadata. A hard link is a plain file
+        // to the walk, so a file in the checkout that a program linked to one outside it is
+        // refused here, before its bytes or its label are looked at.
+        if bravebot_sandbox::beneath::has_other_names(&metadata) {
+            return Err(CheckoutRead::HardLinked);
         }
         if metadata.len() > CHECKOUT_FILE_CEILING {
             return Err(CheckoutRead::TooLarge);
@@ -8105,6 +8113,38 @@ mod tests {
             assert_eq!(read, Err(CheckoutRead::Linked), "{place}");
             std::fs::remove_dir_all(&base).ok();
         }
+    }
+
+    /// CHECKOUT-14. A file in the checkout that is a hard link to a file outside it is refused and
+    /// no byte of it is offered as the write, since a hard link is a plain file to the walk. A
+    /// file with one link beside it is read as before, and so is the same file once the other name
+    /// is gone. Rejects a read with no link count check, which returns "OUTSIDE"; a check of
+    /// `nlink() >= 1` or `> 2`, which refuses the file with one link or reads one with two; and a
+    /// check by `symlink_metadata` of the path, which sees a plain file.
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_file_with_another_name_is_not_read() {
+        let (base, workspace) = checkout_beside_outside("checkout-read-hard");
+        let opens =
+            &mut |root: &Path, relative: &Path| bravebot_sandbox::beneath::open(root, relative);
+        assert_eq!(read_through(&workspace, opens).as_deref(), Ok("inside"));
+
+        std::fs::remove_file(base.join("c1/docs/a.md")).unwrap();
+        std::fs::hard_link(base.join("outside/a.md"), base.join("c1/docs/a.md")).unwrap();
+        let read = read_through(&workspace, opens);
+        assert!(
+            !read.as_ref().is_ok_and(|text| text.contains("OUTSIDE")),
+            "bytes from the other name were offered"
+        );
+        assert_eq!(read, Err(CheckoutRead::HardLinked));
+
+        std::fs::remove_file(base.join("outside/a.md")).unwrap();
+        assert_eq!(
+            read_through(&workspace, opens).as_deref(),
+            Ok("OUTSIDE"),
+            "a file whose other name is gone was refused"
+        );
+        std::fs::remove_dir_all(&base).ok();
     }
 
     /// CHECKOUT-14. Once the file is open, a program that swaps a directory above it for a link

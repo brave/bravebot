@@ -82,6 +82,27 @@ pub fn open(root: &Path, relative: &Path) -> Result<(std::fs::File, std::fs::Met
     }
 }
 
+/// Whether the plain file whose `fstat` is `found` has a name besides the one it was opened by,
+/// which is a hard link: the kernel gives such a name no mark a walk could refuse, so a caller that
+/// must not read a file another name reaches asks this of the metadata of the descriptor it opened.
+///
+/// It reads the link count and nothing of the file's bytes. A directory's count is not a count of
+/// names, so a caller asks it of a file only. Where the platform's standard library gives no link
+/// count (not Unix) it answers `false`, so a hard link is read there (CHECKOUT-14, CHECKOUT-23,
+/// Known costs "A file with another name is refused on Unix alone").
+pub fn has_other_names(found: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        found.nlink() > 1
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = found;
+        false
+    }
+}
+
 /// Open `root` as the directory a walk starts from. A link in `root` itself is followed.
 #[cfg(unix)]
 pub fn hold(root: &Path) -> std::io::Result<rustix::fd::OwnedFd> {

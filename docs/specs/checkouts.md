@@ -247,10 +247,12 @@ and its kind, size and mode are those of the file opened, so the file judged is 
 link a program puts in place of the file, or of a directory on the way, before the walk opens that
 name is refused as a link, and nothing beneath it is read. One put there after the walk opened the
 name changes nothing that is read, since the walk goes on beneath the directory it opened and the
-bytes are copied from the file it opened. A pipe put in the file's place is not read. A path the
+bytes are copied from the file it opened. A file with more than one hard link is not read: the
+walk takes a hard link for a plain file, so the link count of the file opened is looked at before
+any byte is, and the check reads that metadata alone. A pipe put in the file's place is not read. A path the
 status lists as deleted is taken out of the checkout only where the same walk finds nothing there
-or a directory; where it finds a link on the way, or something there, the path is carried, which
-names why it was not.
+or a directory; where it finds a link on the way, or something there, including a file with more
+than one hard link, the path is carried, which names why it was not.
 
 A file is carried with the label its path has in the map when its bytes are copied. The rules under
 the working directory are copied to the checkout again in the capture that copies the bytes, so a
@@ -259,7 +261,8 @@ in the checkout too. Deletions are made before files are written, so a directory
 directory replaced with a file is carried as that file.
 
 A path is not carried, and is named with the reason, where a deny rule covers reading it, where a
-link stands in its place or on the way to it in the working directory, where it is not a plain file
+link stands in its place or on the way to it in the working directory, where the file has more than one
+hard link, where it is not a plain file
 or is over 16 MiB, where its name is one a checkout refuses to hold ([CHECKOUT-4](#CHECKOUT-4)) or a
 link or a directory of another kind stands in its place in the checkout, and where the checkout has
 been given 1,000 files or 64 MiB, which are counted and not listed. The checkout keeps what HEAD has
@@ -314,6 +317,7 @@ each checkout, and the carry holds one capture across copying the rules and the 
 `verified-by: bravebot_agent::workspace::the_changes_carried_into_a_checkout_read_as_the_working_directorys_status_does`
 `verified-by: bravebot_agent::workspace::a_file_distrusted_after_the_checkout_was_made_is_carried_untrusted`
 `verified-by: bravebot_agent::workspace::a_path_that_cannot_be_carried_is_named_with_why`
+`verified-by: bravebot_agent::workspace::carry::a_file_with_another_name_is_not_carried`
 `verified-by: bravebot_agent::workspace::a_file_whose_name_is_not_text_is_left_out_and_its_lossy_lookalike_is_carried_as_itself`
 `verified-by: bravebot_agent::workspace::a_checkout_is_given_no_more_files_than_its_bound`
 `verified-by: bravebot_agent::workspace::a_carried_script_is_runnable_by_its_owner_alone_and_nothing_else_is`
@@ -933,8 +937,10 @@ the checkout's root one name at a time, each name in the directory opened before
 [CHECKOUT-23](#CHECKOUT-23) opens a carried file, and its kind and size are those of the file
 opened. The text is read from that file and no more than 16 MiB of it, so a link a program in the
 checkout puts in place of the file or of a directory on the way during the read is refused as a
-link, and a file that grows past 16 MiB after its size was taken is refused as too large. The file is
-labelled as the map labels
+link, and a file that grows past 16 MiB after its size was taken is refused as too large. A file
+with more than one hard link is refused before any byte is read, from the link count of the file
+opened, so a hard link a program in the checkout made to a file outside it is not offered as a
+write; the refusal says the file has another name. The file is labelled as the map labels
 the checkout's path ([CHECKOUT-8](#CHECKOUT-8)), which is the working directory's rule unless a
 write in the checkout has distrusted it since, and written to the same path in the working
 directory through the gate a `write_file` takes: the credential scan, the permission rules and the
@@ -972,6 +978,7 @@ not text, is named and left.
 `verified-by: bravebot_agent::turn::only_a_recorded_path_of_a_kept_checkout_is_brought_back`
 `verified-by: bravebot_agent::workspace::a_checkouts_candidate_is_read_with_its_paths_label_and_nothing_else_is_read`
 `verified-by: bravebot_agent::workspace::a_checkout_file_swapped_for_a_link_during_its_read_offers_nothing_from_outside`
+`verified-by: bravebot_agent::workspace::a_checkout_file_with_another_name_is_not_read`
 `verified-by: bravebot_agent::workspace::a_checkout_file_is_read_from_the_file_it_opened`
 `verified-by: bravebot_agent::workspace::a_checkout_file_that_grows_past_the_ceiling_after_its_size_was_taken_is_too_large`
 `verified-by: bravebot_agent::turn::a_typed_checkouts_apply_asks_about_each_recorded_file`
@@ -1405,8 +1412,17 @@ Built.
   in a checkout, a second path to it and a link on the way to it are therefore not looked up, and a
   rule about another name of a file in a checkout does not reach the file. The checkout is made
   from HEAD's tree and written by the driver as plain files, so a link in it is one a program made
-  there. A checkout is made with every entry asked under every name the
+  there. A file in a checkout with more than one hard link is refused when it is read to be brought
+  back ([CHECKOUT-14](#CHECKOUT-14)), so the lookup of other names matters only for the files a
+  checkout legitimately holds. A checkout is made with every entry asked under every name the
   path has in the working directory ([CHECKOUT-4](#CHECKOUT-4)).
+- **A file with more than one hard link is neither carried nor brought back.** A link count above
+  one is the only mark a hard link has, and it is the same for a link made to a file outside the
+  tree and for one the repository's own tools made, such as a build that hard-links its output or a
+  package manager's store. Both reads refuse both: the carry names the path as left and the
+  checkout keeps HEAD's file ([CHECKOUT-23](#CHECKOUT-23)), and `apply_checkout` and
+  `/checkouts apply` name the path as not brought back ([CHECKOUT-14](#CHECKOUT-14)). The person
+  copies such a file by hand.
 - **A program in a checkout can still write the person's tree.** It is unconfined, and an absolute
   path reaches the working directory. A program in the working directory, or in another checkout,
   can write into this one the same way, and a checkout the record shows nothing was done in is
@@ -1469,18 +1485,20 @@ Built.
   ([PLUGIN-2](plugins.md#PLUGIN-2)), and a rewind's or a `/hunks` put back's write and read back
   ([TRUST-10](trust-map.md#TRUST-10)). On Windows each of them checks the names by path and then
   opens the path, so a link put in place of the file or of a directory on the way between the check
-  and the open is followed. On Windows the measuring of a kept checkout also walks its
+  and the open is followed. On Windows a file with more than one hard link is also carried and read,
+  since the standard library gives no link count there, so the refusal of a hard link in
+  [CHECKOUT-14](#CHECKOUT-14) and [CHECKOUT-23](#CHECKOUT-23) holds on Unix alone. On Windows the measuring of a kept checkout also walks its
   directories by path, so it follows a directory swapped for a link and counts what lies beyond it.
 - **A carried file is labelled under the name it is carried by, and its other names are not looked
   up.** The carry copies the rules held under the working directory to the checkout and does not ask
   [TRUST-4](trust-map.md#TRUST-4)'s lookup for the other names of a file. A file reached through a
   link in the working directory is not carried at all, since the carry opens each name in the
   directory opened before it and refuses a link in its place or on the way to it
-  ([CHECKOUT-23](#CHECKOUT-23)), so the lookup would only matter for a hard link, which is carried
-  as a plain file under its own name. A hard link whose other name alone the map
-  distrusts is carried under the rules the map holds for its own name, and in the checkout it reads as
-  those rules say. The other names are not looked up there, as a rewind and a `/hunks` put back look
-  them up for the file they write ([TRUST-4](trust-map.md#TRUST-4)).
+  ([CHECKOUT-23](#CHECKOUT-23)), and a file with more than one hard link is not carried either, so
+  the lookup would only matter for a file with one link, whose other names are none. The carry
+  therefore labels a file under its own name alone, and in the checkout it reads as the rules the
+  map holds for that name say. The other names are not looked up there, as a rewind and a `/hunks`
+  put back look them up for the file they write ([TRUST-4](trust-map.md#TRUST-4)).
 - **The person is not shown what was carried.** The delegate and the planner are told, and the trail
   holds the checkout's path, so the person's own screen does not list the files
   ([CHECKOUT-23](#CHECKOUT-23)).
