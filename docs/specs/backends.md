@@ -5376,13 +5376,10 @@ thinking before it, which this build does not send back, so the service refuses 
 round of a tool turn (Known costs).
 
 A request the service refuses on its contents is sent again one concession at a time, in the order
-this API is likeliest to refuse them: without the service tier an entry asked for
-([BACKEND-82](#BACKEND-82)), without the level, with the fallback ceiling of
+this API is likeliest to refuse them: without the level, with the fallback ceiling of
 [BACKEND-41](#BACKEND-41), without the lifetime, without the breakpoints and last without the ask for
 arguments ([BACKEND-44](#BACKEND-44)). What answered is remembered as
-[BACKEND-22](#BACKEND-22) remembers the level, except that the service tier is put back, and not
-remembered as refused, when a field given up after it is the one the request that answered shows to
-have been refused. A request refused with every concession given up
+[BACKEND-22](#BACKEND-22) remembers the level, and a request refused with every concession given up
 settles nothing. The change that holds back the record of the breakpoints, [BACKEND-27](#BACKEND-27),
 is made in the Bedrock client alone: this entry and the gateway remember them on the answer.
 
