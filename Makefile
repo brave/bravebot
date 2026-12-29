@@ -206,6 +206,7 @@ check:
 	@python3 contrib/check-fuzz-lints.py --selftest
 	@python3 contrib/check-fuzz-lints.py
 	@python3 contrib/check-fuzz-lints.py --fuzz uniffi-bindgen/Cargo.toml
+	@python3 contrib/check-fuzz-lints.py --fuzz session-wasm-bindgen/Cargo.toml
 	@python3 contrib/check-verus-contracts.py --selftest
 	@python3 contrib/check-verus-contracts.py
 
@@ -449,6 +450,8 @@ check-deps:
 		--allow unmatched-skip --allow unnecessary-skip --deny license-exception-not-encountered
 	"$(CARGO_DENY_ROOT)/bin/cargo-deny" --manifest-path uniffi-bindgen/Cargo.toml --config .config/deny.toml --locked check \
 		--allow unmatched-skip --allow unnecessary-skip --allow license-exception-not-encountered
+	"$(CARGO_DENY_ROOT)/bin/cargo-deny" --manifest-path session-wasm-bindgen/Cargo.toml --config .config/deny.toml --locked check \
+		--allow unmatched-skip --allow unnecessary-skip --allow license-exception-not-encountered
 
 # The fuzz targets in fuzz/, which is a package of its own with its own workspace and lockfile, so
 # nothing above compiles libFuzzer's C++.
@@ -532,7 +535,8 @@ fuzz-cmin: fuzz-prerequisites fuzz-named-target
 	$(FUZZ_ENV) cargo +$(FUZZ_TOOLCHAIN) fuzz cmin -a $(TARGET) fuzz/corpus/$(TARGET) -- -max_len=$(call fuzz_max_len,$(TARGET))
 
 # Formatting, clippy and the unit tests of the code the targets share, a build of every target, a
-# Whether the [lints.clippy] tables of fuzz/Cargo.toml and uniffi-bindgen/Cargo.toml still match the
+# Whether the [lints.clippy] tables of fuzz/Cargo.toml, uniffi-bindgen/Cargo.toml and
+# session-wasm-bindgen/Cargo.toml still match the
 # root workspace's [workspace.lints.clippy]. Neither package can inherit it with `[lints] workspace
 # = true`: each declares its own `[workspace]`, so the root workspace never compiles libFuzzer or
 # UniFFI's generator, and a package in a workspace of its own has no outer table to inherit from.
@@ -544,6 +548,7 @@ check-fuzz-lints:
 	@python3 contrib/check-fuzz-lints.py --selftest
 	@python3 contrib/check-fuzz-lints.py
 	@python3 contrib/check-fuzz-lints.py --fuzz uniffi-bindgen/Cargo.toml
+	@python3 contrib/check-fuzz-lints.py --fuzz session-wasm-bindgen/Cargo.toml
 
 # Formatting, clippy and the unit tests of the code the targets share, a build of every target, a
 # replay of the seeds and the reproducers of fixed crashes with -runs=0, and then each target for
@@ -960,7 +965,9 @@ check-mobile:
 # has no operating system, without the `link` feature that brings in the phone's pairing and the
 # `ring` and `rustls` crates under it. The graph check names the one package, since building it
 # together with another that wants `link` turns the feature back on. Nothing here needs more than
-# the target's standard library, which `rustup` installs.
+# the target's standard library, which `rustup` installs. The generator under session-wasm-bindgen/ is a
+# workspace of its own, like uniffi-bindgen/, so its manifest's lint table is compared with the root's,
+# it is formatted and linted with warnings failing, and its lockfile is compared with the root's.
 SESSION_WASM_TARGET := wasm32-unknown-unknown
 .PHONY: check-session-wasm
 check-session-wasm:
@@ -970,6 +977,12 @@ check-session-wasm:
 	cargo clippy --locked --target $(SESSION_WASM_TARGET) -p bravebot-session-client --no-default-features -- -D warnings
 	cargo test --locked -p bravebot-session-client --no-default-features
 	python3 contrib/check-wasm-graph.py bravebot-session-client --no-default-features
+	python3 contrib/check-session-wasm.py --selftest
+	python3 contrib/check-session-wasm.py
+	python3 contrib/check-fuzz-lints.py --fuzz session-wasm-bindgen/Cargo.toml
+	cargo fmt --manifest-path session-wasm-bindgen/Cargo.toml -- --check
+	cargo clippy --manifest-path session-wasm-bindgen/Cargo.toml --locked -- -D warnings
+	cargo run --quiet --manifest-path session-wasm-bindgen/Cargo.toml --locked > /dev/null 2>&1 || test $$? -eq 2
 
 # The Android app (apps/android), built by Gradle, which runs contrib/android-rust.py for the
 # Rust half. `check-android` needs the Android SDK (ANDROID_HOME), JDK 21 and NDK 27.1, and no

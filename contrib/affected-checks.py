@@ -259,6 +259,10 @@ def classify_by_area(path, desktop, fuzz):
         "contrib/drive_tui.py",
     ):
         return frozenset({"rust"})
+    if path in ("contrib/check-wasm-graph.py", "contrib/check-session-wasm.py"):
+        # The WebAssembly checks of the session client and its generator, run by the job for the
+        # desktop UI.
+        return frozenset({"ui"})
     if path == "contrib/Dockerfile.cross":
         return frozenset({"build"})
     parts = path.split("/")
@@ -280,6 +284,13 @@ def classify_by_area(path, desktop, fuzz):
         elif parts[2:] == ["build.rs"]:
             found.add("build")
         return frozenset(found)
+    if path.startswith("session-wasm-bindgen/"):
+        # The WebAssembly generator, a workspace of its own that `make check-session-wasm` checks,
+        # in the job for the desktop UI, and whose manifest lint table `make check` compares with
+        # the root's. Its manifest and lockfile are what the dependency policy reads.
+        if path in ("session-wasm-bindgen/Cargo.toml", "session-wasm-bindgen/Cargo.lock"):
+            return frozenset({"rust", "ui", "deps"})
+        return frozenset({"ui"})
     if path.startswith("uniffi-bindgen/"):
         # UniFFI's generator, a workspace of its own that `make check-mobile` checks, in the job
         # the Rust paths select. Its manifest and lockfile are what the dependency policy reads.
@@ -547,6 +558,12 @@ CASES = (
     ("crates/agent/Cargo.toml", {"rust", "build", "deps", "fuzz", "sdk"}),
     ("crates/tui/Cargo.toml", {"rust", "build", "deps", "sdk"}),
     ("uniffi-bindgen/src/main.rs", {"rust", "android"}),
+    ("session-wasm-bindgen/src/main.rs", {"ui"}),
+    ("session-wasm-bindgen/Cargo.toml", {"rust", "ui", "deps"}),
+    ("session-wasm-bindgen/Cargo.lock", {"rust", "ui", "deps"}),
+    ("contrib/check-wasm-graph.py", {"ui"}),
+    ("contrib/check-session-wasm.py", {"ui"}),
+    ("packages/agent-client/test-fixtures/scenarios/interleaved-sessions.json", {"rust", "ui"}),
     ("contrib/check-bindings.py", {"rust"}),
     ("uniffi-bindgen/Cargo.toml", {"rust", "deps", "android"}),
     ("uniffi-bindgen/Cargo.lock", {"rust", "deps", "android"}),
