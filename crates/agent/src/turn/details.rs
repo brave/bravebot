@@ -159,7 +159,6 @@ fn delegated_tools(
     .with_delegate_depth(config.max_delegate_depth)
     .with_delegate_rounds(config.max_delegate_rounds);
     policy.install_delegates(definitions.clone());
-    let delegates = policy.delegates().clone();
     let spec = policy
         .before_delegate(
             &Labelled::trusted(name.to_string()),
@@ -167,6 +166,12 @@ fn delegated_tools(
             None,
         )
         .ok()?;
+    // A delegate's turn runs `within` its spec before installing the definitions, which narrows
+    // them to the definition's `spawns:` line (DELEGATE-30), so `spawn_agent` is listed only
+    // where that leaves a definition it may start.
+    let mut policy = policy.within(&spec);
+    policy.install_delegates(definitions.clone());
+    let delegates = policy.delegates().clone();
     let in_a_checkout = spec.asks_for_checkout();
     let spec_held = spec.capabilities().clone();
     // A definition with an answer shape is asked once, with no tools and no servers (DELEGATE-66).

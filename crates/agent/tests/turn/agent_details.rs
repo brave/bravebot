@@ -146,6 +146,8 @@ fn the_preview_lists_what_a_real_addressed_run_and_a_real_delegate_were_offered(
         ("everything", "kind: worker\n"),
         // No `tools:` line, so the delegate would hold `lsp` if it were not given a checkout.
         ("shipper", "kind: worker\nisolation: checkout\n"),
+        // A `spawns:` line naming no definition leaves the delegate nothing to start.
+        ("lonely", "kind: worker\nspawns: nosuch\n"),
     ] {
         let scratch = Scratch::new(&format!("details-agree-{name}"));
         let home = Scratch::new(&format!("details-agree-{name}-home"));
