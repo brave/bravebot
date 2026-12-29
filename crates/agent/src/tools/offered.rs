@@ -1824,7 +1824,8 @@ fn table(
                     },
                     "directory": {
                         "type": "string",
-                        "description": "Kept for later calls. Naming one asks the user."
+                        "description": "Kept for later calls, in the same reply too. Naming one \
+                                        asks the user."
                     },
                     "deadline_seconds": {
                         "type": "integer",

@@ -97682,6 +97682,390 @@ fn a_relative_program_not_found_inside_a_substitution_says_where_it_was_looked_f
     );
 }
 
+/// CMDLINE-12: a call that names no directory runs in the one a call of the same reply named,
+/// and its failure says so. The regression it rejects is a failure that reports only the exit
+/// status, which leaves a planner that wrote the second line for the workspace root to work out
+/// that the line ran in `sub`.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_failed_run_after_a_call_in_the_same_reply_that_named_a_directory_says_where_it_ran() {
+    let scratch = Scratch::new("cmdline-12-same-reply-carried");
+    std::fs::create_dir_all(scratch.path.join("sub")).unwrap();
+    std::fs::write(scratch.path.join("sub").join("note.txt"), "one\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        two_tool_requests(
+            (
+                "run",
+                r#"{"command":"sed -n p note.txt","directory":"sub"}"#,
+            ),
+            ("run", r#"{"command":"cat sub/note.txt"}"#),
+        ),
+        reply_with("done"),
+    ]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    let last = bodies.last().expect("the round after both calls");
+    assert!(
+        last.contains("It failed: step 1 exited 1. It ran in 'sub', carried from the last run that named a directory; pass `directory` to change it."),
+        "the failure did not say it ran in the directory the first call named: {last}"
+    );
+}
+
+/// CMDLINE-12: the sentence about a carried directory belongs to a call that did not name one. The
+/// regressions it rejects are a sentence added to every failure that ran away from the root, and
+/// one added to a failure at the root.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_failed_run_that_named_its_directory_or_ran_at_the_root_does_not_say_it_was_carried() {
+    let scratch = Scratch::new("cmdline-12-not-carried");
+    std::fs::create_dir_all(scratch.path.join("sub")).unwrap();
+    std::fs::write(scratch.path.join("sub").join("note.txt"), "one\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        two_tool_requests(
+            ("run", r#"{"command":"cat missing.txt"}"#),
+            ("run", r#"{"command":"cat missing.txt","directory":"sub"}"#),
+        ),
+        reply_with("done"),
+    ]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    let last = bodies.last().expect("the round after both calls");
+    assert_eq!(
+        last.matches("It failed: step 1 exited 1.").count(),
+        2,
+        "both calls were expected to fail: {last}"
+    );
+    assert!(
+        !last.contains("carried from the last run"),
+        "a failure that did not run in a carried directory said it did: {last}"
+    );
+}
+
+/// CMDLINE-12: a call that names no directory after one that named the workspace root as `.` runs
+/// at the root, and its failure says nothing of a carried directory, in the foreground or as a
+/// background line that did not start. The regression it rejects is a sentence that is decided by
+/// whether an earlier call named a directory and not by whether the line ran at the root.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_failed_run_at_the_root_after_a_call_that_named_it_as_dot_does_not_say_it_was_carried() {
+    let scratch = Scratch::new("cmdline-12-dot-not-carried");
+    std::fs::write(
+        scratch.path.join("script.sh"),
+        "#!/nonexistent/interpreter-5509\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            scratch.path.join("script.sh"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        two_tool_requests(
+            ("run", r#"{"command":"cat missing.txt","directory":"."}"#),
+            ("run", r#"{"command":"cat missing.txt"}"#),
+        ),
+        two_tool_requests(
+            ("run", r#"{"command":"./script.sh"}"#),
+            ("run", r#"{"command":"./script.sh","background":true}"#),
+        ),
+        reply_with("done"),
+    ]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    let last = bodies.last().expect("the round after the calls");
+    assert_eq!(
+        last.matches("It failed: step 1 exited 1.").count(),
+        2,
+        "both calls of the first round were expected to fail: {last}"
+    );
+    assert!(
+        last.contains("did not start"),
+        "the background line was expected not to start: {last}"
+    );
+    assert!(
+        !last.contains("carried from the last run"),
+        "a failure at the root said it ran in a carried directory: {last}"
+    );
+}
+
+/// CMDLINE-12: a background line that names no directory and could not start in the one a call of
+/// the same reply named says so, as the same line in the foreground does. The regression it
+/// rejects is a background start failure that gives only the error.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_background_line_that_could_not_start_after_a_call_that_named_a_directory_says_where_it_ran() {
+    let scratch = a_workspace_with_a_script_in_sub(
+        "cmdline-12-bg-not-started-carried",
+        "#!/nonexistent/interpreter-5509\n",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        two_tool_requests(
+            ("run", r#"{"command":"cat note.txt","directory":"sub"}"#),
+            ("run", r#"{"command":"./script.sh","background":true}"#),
+        ),
+        reply_with("done"),
+    ]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    let last = bodies.last().expect("the round after both calls");
+    assert!(
+        last.contains("(in sub)` did not start")
+            && last.contains("It ran in 'sub', carried from the last run that named a directory; pass `directory` to change it."),
+        "the background start failure did not say it was to run in the directory the first call named: {last}"
+    );
+}
+
+/// A workspace whose `sub` directory holds a `note.txt` and an executable `script.sh` with the
+/// given body, for the tests of what a failure after a call that named `sub` says.
+#[cfg(unix)]
+fn a_workspace_with_a_script_in_sub(tag: &str, script: &str) -> Scratch {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new(tag);
+    let sub = scratch.path.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("note.txt"), "one\n").unwrap();
+    std::fs::write(sub.join("script.sh"), script).unwrap();
+    std::fs::set_permissions(
+        sub.join("script.sh"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    scratch
+}
+
+/// CMDLINE-12: a background job that names no directory runs in the one a call of the same reply
+/// named, and the account of its finish says so. The regression it rejects is a job that is not
+/// given the carried directory when it is kept, so its finish reports only the exit status and a
+/// planner that wrote the line for the workspace root is not told the line ran in `sub`.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_background_jobs_failure_after_a_call_in_the_same_reply_that_named_a_directory_says_where_it_ran()
+ {
+    let scratch = a_workspace_with_a_script_in_sub("cmdline-12-job-finish-carried", "exit 2\n");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_until_job_1_finishes_after(vec![two_tool_requests(
+        (
+            "run",
+            r#"{"command":"sed -n p note.txt","directory":"sub"}"#,
+        ),
+        ("run", r#"{"command":"./script.sh","background":true}"#),
+    )]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    let told = bodies
+        .iter()
+        .find(|body| body.contains(JOB_1_FINISHED))
+        .expect("the turn was never told the job ended");
+    assert!(
+        told.contains("It failed: step 1 exited 2. It ran in 'sub', carried from the last run that named a directory; pass `directory` to change it."),
+        "the finish of the job did not say it ran in the directory the first call named: {told}"
+    );
+}
+
+/// CMDLINE-12: the same for the look a `job_output` call takes at a job that ends while it waits.
+/// The job outlasts the round that started it, so the turn has not reported its finish and the
+/// sentence the planner reads comes from this call alone. The regression it rejects is a look that
+/// builds the outcome without the job's carried directory.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_job_output_look_at_a_failed_job_after_a_call_that_named_a_directory_says_where_it_ran() {
+    // The job waits for `go`, which the planner stand-in writes as it answers with the look, so
+    // the job cannot end before the turn has built the request that leads to the look. It gives up
+    // after a minute.
+    let scratch = a_workspace_with_a_script_in_sub(
+        "cmdline-12-job-output-carried",
+        "#!/bin/sh\n\
+         n=0\n\
+         while [ ! -e go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\n\
+         exit 2\n",
+    );
+    let release = scratch.path.join("sub").join("go");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut replies = vec![
+        two_tool_requests(
+            (
+                "run",
+                r#"{"command":"sed -n p note.txt","directory":"sub"}"#,
+            ),
+            ("run", r#"{"command":"./script.sh","background":true}"#),
+        ),
+        tool_request(
+            "job_output",
+            r#"{"job":"job:1","wait_seconds":60,"until_exit":true}"#,
+        ),
+        reply_with("done"),
+    ]
+    .into_iter();
+    let mut round = 0;
+    let (endpoint, received) = serve_rounds(Vec::new(), false, move |_| {
+        round += 1;
+        if round == 2 {
+            std::fs::write(&release, "").expect("write the release file");
+        }
+        replies.next().map(Some)
+    });
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    assert!(
+        !bodies.iter().any(|body| body.contains(JOB_1_FINISHED)),
+        "the turn reported the finish before the look, so the look is not what said it: {bodies:?}"
+    );
+    let last = bodies.last().expect("the round after the look");
+    assert!(
+        last.contains("It failed: step 1 exited 2. It ran in 'sub', carried from the last run that named a directory; pass `directory` to change it."),
+        "the look at the job did not say it ran in the directory the first call named: {last}"
+    );
+}
+
+/// CMDLINE-12: a line that could not start in a carried directory says where it was to run. The
+/// script's interpreter does not exist, so the program is found and the start fails. The
+/// regression it rejects is a start failure that omits the sentence the same line's exit failure
+/// carries.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_line_that_could_not_start_after_a_call_that_named_a_directory_says_where_it_ran() {
+    let scratch = a_workspace_with_a_script_in_sub(
+        "cmdline-12-not-started-carried",
+        "#!/nonexistent/interpreter-5509\n",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        two_tool_requests(
+            (
+                "run",
+                r#"{"command":"sed -n p note.txt","directory":"sub"}"#,
+            ),
+            ("run", r#"{"command":"./script.sh"}"#),
+        ),
+        reply_with("done"),
+    ]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    let last = bodies.last().expect("the round after both calls");
+    assert!(
+        last.contains("It ran in 'sub', carried from the last run that named a directory; pass `directory` to change it."),
+        "the start failure did not say it was to run in the directory the first call named: {last}"
+    );
+}
+
+/// CMDLINE-12: a line stopped with the turn in a carried directory is told as stopped, with the
+/// directory, and not as a failure that ran in a carried directory. The regression it rejects is
+/// the carried sentence added to a line the turn stopped, which did not fail for want of a
+/// directory.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_line_stopped_with_the_turn_in_a_carried_directory_does_not_say_it_was_carried() {
+    /// Stops the turn as a line that can be moved starts, once the first line has copied the note,
+    /// so only the second line is stopped whether or not the first is offered as movable.
+    struct StopTheSecondLine {
+        cancel: bravebot_core::cancel::Cancel,
+        copied: std::path::PathBuf,
+        notes: Vec<String>,
+    }
+
+    impl bravebot_agent::report::Reporter for StopTheSecondLine {
+        fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+        fn movable(&mut self, _handoff: bravebot_core::cancel::Handoff) {
+            if self.copied.exists() {
+                self.cancel.cancel();
+            }
+        }
+
+        fn tool_finished(&mut self, activity: bravebot_agent::report::Activity) {
+            self.notes.extend(activity.note);
+        }
+    }
+
+    let scratch = Scratch::new("cmdline-12-stopped-carried");
+    std::fs::create_dir_all(scratch.path.join("sub")).unwrap();
+    std::fs::write(scratch.path.join("sub").join("note.txt"), "one\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request(
+            "run",
+            r#"{"command":"cp note.txt copied","directory":"sub"}"#,
+        ),
+        tool_request("run", r#"{"command":"sleep 30"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let mut reporter = StopTheSecondLine {
+        cancel: cancel.clone(),
+        copied: scratch.path.join("sub").join("copied"),
+        notes: Vec::new(),
+    };
+
+    let mut conversation = bravebot_agent::Conversation::new();
+    let _ = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("copy the note"),
+        &mut conversation,
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()),
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &cancel,
+    )
+    .outcome
+    .expect_err("a stopped turn must not succeed");
+
+    assert!(
+        reporter
+            .notes
+            .iter()
+            .any(|note| note.contains("stopped because the turn was cancelled")),
+        "the line was not stopped part way, so this is not the case under test: {:?}",
+        reporter.notes
+    );
+    let told_the_model: Vec<String> = conversation
+        .messages()
+        .iter()
+        .map(|stored| stored.message.content.text())
+        .filter(|text| text.contains("sleep 30"))
+        .collect();
+    assert!(
+        told_the_model
+            .iter()
+            .any(|text| text.contains("(in sub)") && text.contains("was started")),
+        "the model was not told the stopped line was started in sub: {told_the_model:?}"
+    );
+    assert!(
+        !told_the_model
+            .iter()
+            .any(|text| text.contains("carried from the last run")),
+        "a stopped line was told it failed in a carried directory: {told_the_model:?}"
+    );
+}
+
 /// CMDLINE-12: A call may name a directory to run in, inside the workspace.
 /// Absent one, a line runs where the last one ran, and the first runs at the workspace root.
 #[test]
