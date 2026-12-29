@@ -3616,6 +3616,8 @@ another, throwing away its work.
 `verified-by: bravebot_agent::tools::tests::arguments::a_planner_that_met_untrusted_content_cannot_send`
 `verified-by: bravebot_agent::tools::tests::arguments::a_send_to_an_unknown_number_or_with_kill_is_refused_and_holds_nothing`
 `verified-by: bravebot_agent::tools::tests::arguments::the_send_bounds_hold_through_the_tool`
+`verified-by: bravebot_agent::tools::tests::arguments::a_send_to_a_delegate_that_has_ended_is_refused_and_holds_nothing`
+`verified-by: bravebot_agent::tools::tests::arguments::a_message_leaves_the_delegates_stop_and_progress_as_they_were`
 `verified-by: bravebot_core::cancel::a_blank_or_overlong_message_is_refused_and_holds_nothing`
 `verified-by: bravebot_core::cancel::the_eleventh_message_to_one_delegate_is_refused`
 `verified-by: bravebot_core::cancel::the_ninth_unread_line_is_refused_and_the_person_shares_the_bound`

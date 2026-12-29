@@ -5738,3 +5738,130 @@ fn the_send_bounds_hold_through_the_tool() {
     assert!(failed && said.contains("ten messages"), "{said}");
     assert_eq!(stop.take_guidance().len(), 2);
 }
+
+/// A policy that has started the delegate `d1`, as the kernel numbers it, so the tool can tell a
+/// delegate that was started from a number nobody was given.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn policy_that_started_d1(sink: &mut RecordingSink) -> Policy<'_, RecordingSink> {
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "start a delegate");
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+        sink,
+    )
+    .expect("policy");
+    let mut definitions = Definitions::default();
+    definitions.insert(Definition::from_file(
+        "scribe",
+        "writes the docs",
+        Kind::Worker,
+        None,
+        "",
+        ".bravebot/agents/scribe.md",
+    ));
+    policy.install_delegates(definitions);
+    policy
+        .before_delegate(
+            &Labelled::trusted("scribe".to_string()),
+            &Labelled::trusted("write it up".to_string()),
+            None,
+        )
+        .expect("the delegate starts");
+    policy
+}
+
+/// `job_output` with `send` where `running` is what the turn still holds of its delegates.
+fn send_while(
+    policy: &mut Policy<'_, RecordingSink>,
+    workspace: &Workspace,
+    running: Vec<(
+        bravebot_core::delegate::DelegateId,
+        bravebot_core::cancel::DelegateStop,
+    )>,
+    arguments: &Value,
+) -> (bool, String) {
+    let produced = with_tools(workspace, |tools| {
+        tools.running_delegates = running;
+        let mut reporter = crate::report::RecordingReporter::default();
+        job_output(policy, tools, &mut reporter, arguments)
+    });
+    (produced.failed, told(policy, &produced.text))
+}
+
+/// DELEGATE-70, R4. A delegate this planner started and no longer holds as running is refused
+/// with the reason, and a delegate whose inbox has closed because its run ended is refused as
+/// ended; neither holds a line or leaves a trail entry.
+///
+/// Rejects a lookup that treats a started number as running, and a send that holds a line for a
+/// run that has ended.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_send_to_a_delegate_that_has_ended_is_refused_and_holds_nothing() {
+    let scratch = Scratch::new("send-ended");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let id = bravebot_core::delegate::DelegateId::nth(1);
+    let stop = bravebot_core::cancel::DelegateStop::new();
+    {
+        let mut policy = policy_that_started_d1(&mut sink);
+        let (failed, said) = send_while(
+            &mut policy,
+            &workspace,
+            Vec::new(),
+            &json!({"job": "d1", "send": "TOO-LATE"}),
+        );
+        assert!(
+            failed && said.contains("d1 is no longer running"),
+            "a delegate that was started and is gone: {said}"
+        );
+        stop.finish_guidance();
+        let (failed, said) = send_while(
+            &mut policy,
+            &workspace,
+            vec![(id, stop.clone())],
+            &json!({"job": "d1", "send": "TOO-LATE"}),
+        );
+        assert!(
+            failed && said.contains("it has ended"),
+            "a delegate whose run has ended: {said}"
+        );
+    }
+    assert!(stop.take_guidance().is_empty(), "a refused send was held");
+    assert!(trail_of(&sink, "delegate_message").is_empty());
+}
+
+/// DELEGATE-70, R7. A message held for a delegate asks nothing of it: its stop is not requested
+/// and the counts of its work are as they were.
+///
+/// Rejects a send that also stops the delegate, or counts as one of its rounds, commands or
+/// writes.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_message_leaves_the_delegates_stop_and_progress_as_they_were() {
+    let scratch = Scratch::new("send-unchanged");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let stop = bravebot_core::cancel::DelegateStop::new();
+    stop.note_rounds(3);
+    stop.note_work(2, 1);
+    let before = stop.progress();
+    {
+        let mut policy = policy(&mut sink);
+        let (failed, said) = send_to_d1(
+            &mut policy,
+            &workspace,
+            &stop,
+            &json!({"job": "d1", "send": "ADVICE"}),
+        );
+        assert!(!failed, "{said}");
+    }
+    let after = stop.progress();
+    assert!(!stop.is_requested() && !stop.was_asked_by_planner() && !stop.was_honoured());
+    assert_eq!(
+        (after.rounds, after.commands, after.writes, after.tool),
+        (before.rounds, before.commands, before.writes, before.tool)
+    );
+}
