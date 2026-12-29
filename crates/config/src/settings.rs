@@ -1455,6 +1455,9 @@ pub struct Settings {
     bedrock_region_refused: Option<crate::bedrock::RegionFault>,
     /// The rule the `amazon-bedrock` entry's `endpoint` or `baseURL` breaks, which drops the entry.
     bedrock_endpoint_refused: Option<crate::bedrock::EndpointFault>,
+    /// The `serviceTier` the `amazon-bedrock` entry states when it is not one of the three words,
+    /// which leaves the entry without a tier.
+    bedrock_tier_refused: Option<crate::bedrock::TierFault>,
     /// The models a `provider` entry named `chatgpt` names where it states no endpoint, which is
     /// the ChatGPT account's roster rather than a gateway's.
     chatgpt_models: Vec<crate::provider::AccountModel>,
@@ -2713,6 +2716,7 @@ impl Settings {
         settings.bedrock_region_refused = crate::provider::Provider::refused_region(root);
         settings.bedrock_endpoint_refused =
             crate::provider::Provider::refused_bedrock_endpoint(root);
+        settings.bedrock_tier_refused = crate::provider::Provider::refused_service_tier(root);
         settings.chatgpt_models = crate::provider::account_models(root);
         settings.style = word(root, "style");
         settings.shared_skills = strings(root, SHARED_SKILLS_KEY);
@@ -3630,6 +3634,7 @@ impl Settings {
             && self.providers_refused.is_empty()
             && self.bedrock_region_refused.is_none()
             && self.bedrock_endpoint_refused.is_none()
+            && self.bedrock_tier_refused.is_none()
             && self.chatgpt_models.is_empty()
             // A file that named `vetting.auto` and was not obeyed still said something, and
             // `doctor` reports both facts about it. Reading it as absence would print "no
@@ -3749,6 +3754,13 @@ impl Settings {
     /// not the value, which may state credentials.
     pub fn bedrock_endpoint_refused(&self) -> Option<crate::bedrock::EndpointFault> {
         self.bedrock_endpoint_refused
+    }
+
+    /// The `serviceTier` the `amazon-bedrock` entry's `options` write when it is not `default`,
+    /// `flex` or `priority`, which is why that entry asks for no tier
+    /// ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)).
+    pub fn bedrock_tier_refused(&self) -> Option<&crate::bedrock::TierFault> {
+        self.bedrock_tier_refused.as_ref()
     }
 
     /// The models the ChatGPT account is offered as, where a `provider` entry named `chatgpt`
@@ -9066,6 +9078,74 @@ mod tests {
             )
             .read();
         assert_eq!(fine.bedrock_endpoint_refused(), None);
+    }
+
+    /// BACKEND-82: a checkout's `amazon-bedrock` entry, tier and all, is dropped with the rest of
+    /// its `provider` block, so a checkout cannot choose the tier its person is billed at, while
+    /// the home file's and the `--settings` file's own tier is read. The regression rejected: the
+    /// tier read out of a project or local layer.
+    #[test]
+    fn a_checkouts_bedrock_service_tier_is_not_read_and_the_persons_own_is() {
+        let entry = |tier: &str| {
+            format!(
+                r#"{{"provider": {{"amazon-bedrock": {{"options": {{"region": "us-west-2", "serviceTier": "{tier}"}}}}}}}}"#
+            )
+        };
+        let checkout = Layers::new("aws-tier-checkout")
+            .project(&entry("priority"))
+            .local(&entry("flex"))
+            .read();
+        assert!(checkout.providers().is_empty(), "a checkout chose the tier");
+        assert_eq!(checkout.not_obeyed(PROVIDER_BLOCK).count(), 2);
+
+        let own = Layers::new("aws-tier-own")
+            .global(&entry("flex"))
+            .project(&entry("priority"))
+            .read();
+        let account = own.providers()[0].bedrock.as_ref().unwrap();
+        assert_eq!(
+            account.service_tier(),
+            Some(crate::bedrock::ServiceTier::Flex)
+        );
+
+        let named = Layers::new("aws-tier-named")
+            .global(&entry("flex"))
+            .named(&entry("priority"))
+            .read();
+        let account = named.providers()[0].bedrock.as_ref().unwrap();
+        assert_eq!(
+            account.service_tier(),
+            Some(crate::bedrock::ServiceTier::Priority)
+        );
+    }
+
+    /// BACKEND-82: a tier that is not one of the three words is recorded as the text written, the
+    /// entry stays in use without a tier, and a tier that is fine, blank or absent records nothing.
+    #[test]
+    fn an_unknown_bedrock_service_tier_is_recorded_as_the_text_and_the_entry_is_kept() {
+        let entry = |tier: &str| {
+            format!(
+                r#"{{"provider": {{"amazon-bedrock": {{"options": {{"region": "us-west-2", "serviceTier": "{tier}"}}}}}}}}"#
+            )
+        };
+        for written in ["reserved", "fast"] {
+            let settings = Layers::new("aws-tier-unknown")
+                .global(&entry(&format!(" {written} ")))
+                .read();
+            let account = settings.providers()[0].bedrock.as_ref().unwrap();
+            assert_eq!(account.service_tier(), None, "{written}");
+            assert_eq!(
+                settings.bedrock_tier_refused(),
+                Some(&crate::bedrock::TierFault {
+                    tier: written.to_string()
+                }),
+                "{written}"
+            );
+        }
+        for tier in ["flex", "default", " "] {
+            let settings = Layers::new("aws-tier-fine").global(&entry(tier)).read();
+            assert_eq!(settings.bedrock_tier_refused(), None, "{tier:?}");
+        }
     }
 
     /// A file the command line named beats every file that was found (BACKEND-24), and naming it

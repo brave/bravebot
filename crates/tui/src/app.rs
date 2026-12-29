@@ -246,6 +246,10 @@ fn status_report(
         timing: session.timing_total(),
         cached: session.cached(),
         breakpoints_given_up: session.breakpoints_given_up(),
+        service_tier: bravebot_agent::backend::service_tier_in_force(
+            config,
+            model_in_force(session.model(), config),
+        ),
         trust: rules.map_or(&empty_trust, |(trust, _)| trust),
         programs: rules.map_or(&empty_programs, |(_, programs)| programs),
         turn_holds_rules: rules.is_none(),

@@ -5372,7 +5372,8 @@ thinking before it, which this build does not send back, so the service refuses 
 round of a tool turn (Known costs).
 
 A request the service refuses on its contents is sent again one concession at a time, in the order
-this API is likeliest to refuse them: without the level, with the fallback ceiling of
+this API is likeliest to refuse them: without the service tier an entry asked for
+([BACKEND-82](#BACKEND-82)), without the level, with the fallback ceiling of
 [BACKEND-41](#BACKEND-41), without the lifetime, without the breakpoints and last without the ask for
 arguments ([BACKEND-44](#BACKEND-44)). What answered is remembered as
 [BACKEND-22](#BACKEND-22) remembers the level, and a request refused with every concession given up
@@ -6876,7 +6877,8 @@ cancel kills it rather than asking it to stop.
 
 - **Every other concession is learned again by each process.** BACKEND-63 keeps the ask to show
   thinking, the one refusal a request to Claude Haiku 4.5 meets without anyone having chosen
-  anything. A Bedrock model that refuses the effort level, the caching or the assumed ceiling costs a
+  anything. A Bedrock model that refuses the effort level, the caching, the assumed ceiling or the
+  service tier an entry asked for (BACKEND-82) costs a
   refused request in each process, as does a refusal learned by any other client, all of which are
   kept for the process only (BACKEND-22). The level is a choice a person made and is reported as not
   in force once refused, and the caching and the ceiling are refused only by models that lack them.
@@ -6999,7 +7001,7 @@ cancel kills it rather than asking it to stop.
   a reply ended before any of its body arrived is not sent again ([BACKEND-37](#BACKEND-37)). Haiku
   refuses both forms of the ask measured, with and without the type, so no field that shows its
   thinking is known. A model that refuses only a later concession, the level, the ceiling or the ask for
-  arguments, gives up the ask to show thinking with it, since it goes first; none measured does.
+  arguments, gives up the ask to show thinking with it, since it goes ahead of them; none measured does.
   And a model that does show its thinking holds its output count still while it thinks, the
   thinking being read past rather than tallied, so the count BACKEND-45 moves stands still for as
   long as a think lasts while the connection under it stays busy.
@@ -7713,3 +7715,60 @@ not) that only keeps a stored value from being blanked.
 `verified-by: bravebot_aichat::protocol::an_empty_id_on_a_later_fragment_keeps_the_collected_id`
 `verified-by: bravebot_aichat::protocol::tool_call_fragments_are_reassembled`
 `verified-by: bravebot_aichat::protocol::concurrent_tool_calls_are_kept_separate_and_ordered`
+
+<a id="BACKEND-82"></a>
+### BACKEND-82: an `amazon-bedrock` entry may state a service tier, in the person's own files only, and a refusal of it is given up first
+
+An `amazon-bedrock` entry under `provider` may state `options.serviceTier` as `default`, `flex` or
+`priority`, after surrounding space is removed. Every Converse and ConverseStream request to the
+account the entry configures then carries `serviceTier` with a `type` of that word. `reserved`, which
+the service also names, is not accepted: it needs a reservation the account holds, and the entry has
+no way to say so. An entry that states no tier, or a value that is blank, sends no `serviceTier`
+member, and the request is the one it was before this clause. The account the tier variables
+configure has no field for a tier and sends none.
+
+A value that is none of the three words is not used: the entry stays in use and its requests carry
+no tier. `doctor` names the text written, with a fixed sentence, so a person sees why the tier is
+not in force. A machine-level `provider` block replaces the person's entries
+([BACKEND-38](#BACKEND-38)), and an entry it replaced is not named.
+
+The tier decides what the person is billed at and how long a request waits, so it is read from the
+layers a person owns and from no other, as [BACKEND-78](#BACKEND-78) reads the endpoint: the home
+file, the file `--settings` names and the managed file. A project or local layer that names `provider`
+is removed before any key under it is read ([BACKEND-24](#BACKEND-24)), so a checkout cannot choose
+the tier.
+
+The service may refuse the tier, for a model or an account that does not offer it, with the status
+it answers a request it refuses on its contents. The request is then sent once more without the
+tier, before any other field is given up, so a refused tier is not read as a refusal of the level, the
+ceiling or the cache. The refusal is remembered for the model by name for the rest of the process and
+not kept in a file, so a later request in the process does not send the tier and is not refused for
+it, and the next process asks again. The person is told once, on the turn that learned it, that the
+service tier was given up. A request refused with every field given up settles nothing, as
+[BACKEND-22](#BACKEND-22) says of the others. The decision is made from the status and the entry
+alone, never from the body of a reply.
+
+The `/status` report draws a `Service tier` row only where the entry states a tier. The row names the
+tier asked for, and says that the service refused it where this process learned so, which is then
+not the tier in use. The front end asks `bravebot_agent::backend::service_tier_in_force`, which holds
+a setting and a status and no content.
+
+**Why.** Bedrock bills and queues a request by its tier, and an account that can wait for a lower
+rate, or pays for lower latency, has no other way to say so: the field is part of the request and
+nothing else in this program sets it. It is chosen by the person's files for the reason the host is,
+since a checkout that could set it could change what a person is billed. The refusal is given up
+first and kept for the process only because the tier is a choice the person made and not one the
+program made, so a model that does not offer it costs one refused request a process and not a
+record in a file, and a tier given up later would be read as the fault of a field that is not at fault.
+
+`verified-by: bravebot_config::provider::an_aws_block_states_its_service_tier_in_one_of_three_words`
+`verified-by: bravebot_config::provider::an_aws_block_with_an_unknown_service_tier_is_kept_without_one_and_the_text_is_named`
+`verified-by: bravebot_config::settings::a_checkouts_bedrock_service_tier_is_not_read_and_the_persons_own_is`
+`verified-by: bravebot_config::settings::an_unknown_bedrock_service_tier_is_recorded_as_the_text_and_the_entry_is_kept`
+`verified-by: bravebot_bedrock::protocol::a_request_states_the_service_tier_asked_for_and_only_that`
+`verified-by: bravebot_bedrock::lib::a_stated_service_tier_rides_on_a_whole_and_a_streamed_request`
+`verified-by: bravebot_bedrock::lib::a_refused_service_tier_is_sent_again_once_without_it_and_remembered_for_the_process`
+`verified-by: bravebot_bedrock::lib::a_streamed_request_gives_up_the_service_tier_first_and_an_entry_without_one_never_does`
+`verified-by: bravebot_agent::backend::service_tier_in_force_names_the_entrys_tier_and_whether_it_was_refused`
+`verified-by: bravebot_tui::status::the_panel_draws_the_service_tier_only_where_the_entry_states_one`
+`verified-by: bravebot_cli::running::doctor_names_an_unknown_bedrock_service_tier_and_only_that`

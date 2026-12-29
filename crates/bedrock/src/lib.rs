@@ -281,6 +281,28 @@ pub fn breakpoints_given_up(model: &str) -> bool {
     refusals(model).caching
 }
 
+/// Whether `model` is recorded as refusing the service tier an entry asks for, so that requests to
+/// it carry none until this process ends ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)).
+///
+/// Not content: the record is made from statuses alone.
+pub fn service_tier_given_up(model: &str) -> bool {
+    refusals(model).service_tier
+}
+
+/// Record `model` as refusing the service tier. Used by tests of the callers; nothing in the
+/// product calls it.
+#[doc(hidden)]
+pub fn record_service_tier_refused_for_test(model: &str) {
+    remember(
+        model,
+        Refusals {
+            service_tier: true,
+            ..refusals(model)
+        },
+        0,
+    );
+}
+
 /// Record `model` as refusing the breakpoints, as two refused requests that did not begin together
 /// do, so a caller above this crate can reach the state [`breakpoints_given_up`] reports without a
 /// service that refuses them. Used by tests of the callers; nothing in the product calls it.
@@ -543,6 +565,9 @@ impl Driven for BedrockClient<'_> {
                             .carries_breakpoints())
             }
             Concession::ThinkingShown => error.is_refused_on_contents(),
+            Concession::ServiceTier => {
+                self.config.service_tier().is_some() && error.is_refused_on_contents()
+            }
             Concession::Effort => request.effort.is_some() && error.is_refused_on_contents(),
             Concession::Ceiling => {
                 self.config.stated_output_limit(&self.learned_for).is_none()
@@ -731,7 +756,15 @@ impl<'a> BedrockClient<'a> {
 
     /// The order a refusal of a whole-reply request is answered in.
     ///
-    /// The level, only where the request carried one. The ceiling, only where the one sent was the
+    /// The service tier first, only where the entry asked for one: it is the one field here a
+    /// person wrote into a settings file, and it is kept for this process only, so giving it up
+    /// wrongly costs the tier until the next start, where giving up the ask to show thinking
+    /// wrongly costs it for thirty days ([BACKEND-63]). A request that named no tier is not refused
+    /// for it.
+    ///
+    /// [BACKEND-63]: ../../../docs/specs/backends.md#BACKEND-63
+    ///
+    /// Then the level, only where the request carried one. The ceiling, only where the one sent was the
     /// assumed one. Then the cache lifetime, ahead of the breakpoints that carry it: a model that
     /// reads a breakpoint and refuses a lifetime on it keeps its caching at its own default, where
     /// the other order would give up the caching for the sake of a lifetime.
@@ -741,7 +774,8 @@ impl<'a> BedrockClient<'a> {
     /// giving the cache up first would cost it the caching and still be refused. A refusal with the
     /// status of an expired credential, 403, is answered by the cache fields alone whichever place
     /// they hold, so the order does not change what a 403 gives up.
-    const CONCESSIONS: [Concession; 4] = [
+    const CONCESSIONS: [Concession; 5] = [
+        Concession::ServiceTier,
         Concession::Effort,
         Concession::Ceiling,
         Concession::CacheTtl,
@@ -759,7 +793,8 @@ impl<'a> BedrockClient<'a> {
     /// and that ask costs it every long argument, written into a silence the idle bound cuts.
     ///
     /// The cache lifetime and the breakpoints are last, for the reason given above.
-    const STREAMING_CONCESSIONS: [Concession; 6] = [
+    const STREAMING_CONCESSIONS: [Concession; 7] = [
+        Concession::ServiceTier,
         Concession::ThinkingShown,
         Concession::Effort,
         Concession::Ceiling,
@@ -1155,6 +1190,11 @@ impl<'a> BedrockClient<'a> {
         let converse = protocol::request_from(&request.messages, request.tools.as_deref())
             .with_ceiling(self.ceiling_for(model))
             .with_effort(request.effort.filter(|_| !self.call.refusals.effort))
+            .with_service_tier(
+                self.config
+                    .service_tier()
+                    .filter(|_| !self.call.refusals.service_tier),
+            )
             .with_cache_ttl(self.cache_ttl_asked());
         let converse = if self.streams_arguments(request, streaming) {
             converse.with_arguments_as_written()
@@ -1673,6 +1713,7 @@ mod tests {
                 arguments_as_written: false,
                 ceiling: false,
                 thinking_shown: false,
+                service_tier: false,
             }
         );
 
@@ -2853,6 +2894,149 @@ mod tests {
         assert_eq!(sent.len(), 4, "a concession was offered twice");
         assert!(marked(&sent[2]) && !marked(&sent[3]), "{sent:?}");
         assert_eq!(refusals(model), Refusals::default());
+    }
+
+    /// BACKEND-82: an entry that states a tier has every request carry it as `serviceTier`, whole
+    /// or streamed, and an entry that states none sends no such member. The regressions rejected:
+    /// the tier sent on one path only, and a member sent where none was stated.
+    #[test]
+    fn a_stated_service_tier_rides_on_a_whole_and_a_streamed_request() {
+        use bravebot_config::bedrock::ServiceTier;
+        let model = "a-model-asked-for-a-flex-tier";
+        let request = ChatRequest::new(model, vec![Message::user("hello")]);
+        let flex = || config_for(model).with_service_tier(Some(ServiceTier::Flex));
+
+        let (result, sent) = complete_against(&flex(), &request, vec![whole_reply()]);
+        result.expect("answers");
+        assert_eq!(sent[0]["serviceTier"], json!({"type": "flex"}));
+
+        let (result, sent) = stream_against(&flex(), &request, vec![answered()]);
+        result.expect("answers");
+        assert_eq!(sent[0]["serviceTier"], json!({"type": "flex"}));
+
+        let model = "a-model-asked-for-no-tier";
+        let request = ChatRequest::new(model, vec![Message::user("hello")]);
+        let (result, sent) = complete_against(&config_for(model), &request, vec![whole_reply()]);
+        result.expect("answers");
+        assert!(sent[0].get("serviceTier").is_none(), "{}", sent[0]);
+        let (result, sent) = stream_against(&config_for(model), &request, vec![answered()]);
+        result.expect("answers");
+        assert!(sent[0].get("serviceTier").is_none(), "{}", sent[0]);
+    }
+
+    /// BACKEND-82: a request refused with a 400 is sent again once without the tier, and nothing
+    /// else is given up with it. The call reports the tier as the one thing it left out, and the
+    /// refusal is kept for this process: a later call to the model does not send the tier, and is
+    /// not refused again. The regressions rejected: the tier sent again, the tier given up twice,
+    /// the effort level given up with it, the refusal not remembered, and the refusal not
+    /// reported.
+    #[test]
+    fn a_refused_service_tier_is_sent_again_once_without_it_and_remembered_for_the_process() {
+        use bravebot_config::bedrock::ServiceTier;
+        use bravebot_core::{
+            capability::{Capability, CapabilitySet},
+            event::RecordingSink,
+            policy::{ReleasePlan, Routing},
+        };
+        let model = "a-model-that-refuses-the-tier";
+        let request =
+            ChatRequest::new(model, vec![Message::user("hello")]).with_effort(Some(Effort::High));
+        let config = config_for(model).with_service_tier(Some(ServiceTier::Priority));
+        let egress = Egress::new();
+        let call = |responses: Vec<Vec<u8>>| {
+            let (http, received) = scripted_responses(responses);
+            let mut client = BedrockClient::new(&config, &egress);
+            client.test_request = Some(http);
+            let mut sink = RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "test");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::from_iter([Capability::WebFetch]),
+                &mut sink,
+            )
+            .unwrap();
+            let result = client.complete(&mut policy, &request);
+            let sent = (0..client.attempts())
+                .map(|_| {
+                    serde_json::from_slice::<serde_json::Value>(
+                        &received.recv_timeout(Duration::from_secs(2)).expect("sent"),
+                    )
+                    .expect("a JSON body")
+                })
+                .collect::<Vec<_>>();
+            (result, sent, client.conceded())
+        };
+
+        let (result, sent, conceded) = call(vec![refused_with(400), whole_reply()]);
+        result.expect("the request without the tier answers");
+        assert_eq!(sent.len(), 2, "one request more, and no more");
+        assert_eq!(sent[0]["serviceTier"], json!({"type": "priority"}));
+        assert!(sent[1].get("serviceTier").is_none(), "{}", sent[1]);
+        assert!(
+            !sent[1]["additionalModelRequestFields"]["output_config"].is_null(),
+            "the level was given up with the tier: {}",
+            sent[1]
+        );
+        assert_eq!(
+            conceded.in_order().collect::<Vec<_>>(),
+            vec![Concession::ServiceTier],
+            "the refusal is reported once"
+        );
+        assert_eq!(
+            refusals(model),
+            Refusals {
+                service_tier: true,
+                ..Refusals::default()
+            }
+        );
+
+        let (result, sent, conceded) = call(vec![whole_reply()]);
+        result.expect("answers");
+        assert_eq!(sent.len(), 1, "the refused tier was sent again");
+        assert!(sent[0].get("serviceTier").is_none(), "{}", sent[0]);
+        assert!(
+            conceded.is_empty(),
+            "a refusal was reported that did not happen"
+        );
+    }
+
+    /// BACKEND-82: the same refusal on a streamed request, and an entry that states no tier has a
+    /// refusal give up something else, so the record of a refused tier is never made for it.
+    #[test]
+    fn a_streamed_request_gives_up_the_service_tier_first_and_an_entry_without_one_never_does() {
+        use bravebot_config::bedrock::ServiceTier;
+        let model = "a-model-that-refuses-the-tier-on-a-stream";
+        let request = writing_a_file(model);
+        let (result, sent) = stream_against(
+            &config_for(model).with_service_tier(Some(ServiceTier::Flex)),
+            &request,
+            vec![refused_with(400), answered()],
+        );
+        result.expect("the request without the tier answers");
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].get("serviceTier").is_some());
+        assert!(sent[1].get("serviceTier").is_none(), "{}", sent[1]);
+        assert_eq!(
+            sent.iter().map(carried).collect::<Vec<_>>(),
+            [(true, false, true), (true, false, true)],
+            "nothing but the tier was given up"
+        );
+        assert!(refusals(model).service_tier);
+
+        let model = "a-model-refusing-with-no-tier-asked";
+        let (result, sent) = stream_against(
+            &config_for(model),
+            &writing_a_file(model),
+            vec![refused_with(400), answered()],
+        );
+        result.expect("answers");
+        assert_eq!(sent.len(), 2);
+        assert!(
+            !refusals(model).service_tier,
+            "a tier nobody asked for was recorded as refused"
+        );
     }
 
     /// The client reports the fields a call left out, which is what the interface says beside
@@ -4134,6 +4318,7 @@ mod tests {
                 arguments_as_written: true,
                 ceiling: true,
                 thinking_shown: true,
+                service_tier: false,
             }
         );
     }

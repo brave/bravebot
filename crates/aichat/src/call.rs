@@ -259,6 +259,8 @@ pub enum Concession {
     ArgumentsAsWritten,
     /// The ask to show thinking as it happens.
     ThinkingShown,
+    /// The service tier the person's entry asks for.
+    ServiceTier,
 }
 
 impl Concession {
@@ -272,6 +274,7 @@ impl Concession {
             Self::Ceiling => "ceiling",
             Self::ArgumentsAsWritten => "arguments-as-written",
             Self::ThinkingShown => "thinking-shown",
+            Self::ServiceTier => "service-tier",
         }
     }
 }
@@ -284,7 +287,7 @@ impl Concession {
 /// of it were tried without.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Conceded {
-    given: [Option<Concession>; 6],
+    given: [Option<Concession>; 7],
 }
 
 impl Conceded {
@@ -325,6 +328,7 @@ impl Refusals {
             Concession::Ceiling => self.ceiling,
             Concession::ArgumentsAsWritten => self.arguments_as_written,
             Concession::ThinkingShown => self.thinking_shown,
+            Concession::ServiceTier => self.service_tier,
         }
     }
 
@@ -337,6 +341,7 @@ impl Refusals {
             Concession::Ceiling => self.ceiling = true,
             Concession::ArgumentsAsWritten => self.arguments_as_written = true,
             Concession::ThinkingShown => self.thinking_shown = true,
+            Concession::ServiceTier => self.service_tier = true,
         }
     }
 }

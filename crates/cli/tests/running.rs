@@ -9826,6 +9826,72 @@ fn doctor_names_a_refused_bedrock_region_and_the_provider_entry_that_wrote_it() 
     );
 }
 
+/// BACKEND-82: an `amazon-bedrock` entry whose `serviceTier` is not `default`, `flex` or
+/// `priority` stays in use without a tier, and `doctor` names the text written there. A tier that
+/// is one of the three words is not named, and a checkout's entry is not obeyed, so its tier is not
+/// named either.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[test]
+fn doctor_names_an_unknown_bedrock_service_tier_and_only_that() {
+    let report = |name: &str, settings: &str| {
+        let scratch = Scratch::new(name).with_settings(settings);
+        let output = bravebot(
+            &scratch.path,
+            &[
+                ("SERVICES_KEY_AICHAT", "a-services-key"),
+                ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+                ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+            ],
+            &["doctor"],
+        );
+        let (stdout, stderr) = said(&output);
+        format!("{stdout}{stderr}")
+    };
+
+    let shown = report(
+        "cli-running-doctor-bedrock-tier-unknown",
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "serviceTier": "reserved"}}}}"#,
+    );
+    let line = shown
+        .lines()
+        .find(|line| line.contains("asks for no service tier"))
+        .unwrap_or_else(|| panic!("the report did not name the refused tier: {shown}"));
+    assert!(
+        line.contains("\"reserved\"") && line.contains("default, flex or priority"),
+        "the line did not name the text written and the three words: {line}"
+    );
+
+    let shown = report(
+        "cli-running-doctor-bedrock-tier-known",
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "serviceTier": "flex"}}}}"#,
+    );
+    assert!(
+        !shown.contains("asks for no service tier"),
+        "a tier that is one of the three words was named as refused: {shown}"
+    );
+
+    let scratch = Scratch::new("cli-running-doctor-bedrock-tier-checkout");
+    let cwd = a_checkout_saying(
+        &scratch,
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "serviceTier": "reserved"}}}}"#,
+    );
+    let output = bravebot_started_in(
+        &scratch.path,
+        &cwd,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+    let (stdout, stderr) = said(&output);
+    assert!(
+        !stdout.contains("asks for no service tier"),
+        "a checkout's tier was named as the person's: {stdout}{stderr}"
+    );
+}
+
 /// BACKEND-78: an `amazon-bedrock` entry that states an endpoint has `doctor` name the host the
 /// signature or the key is presented to, and a value written with userinfo is neither used nor
 /// printed, so the secret in it is not shown.

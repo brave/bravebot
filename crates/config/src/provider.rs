@@ -1287,6 +1287,27 @@ impl Provider {
         crate::bedrock::endpoint_authority(stated_bedrock_endpoint(Some(options))?).err()
     }
 
+    /// The `options.serviceTier` of the `amazon-bedrock` entry under `provider` when it is written
+    /// and is not `default`, `flex` or `priority`, which is why the entry carries no tier
+    /// ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)).
+    ///
+    /// The text written there, trimmed, so a report can name the line. A blank is no tier and is
+    /// not a refusal.
+    pub fn refused_service_tier(
+        root: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<crate::bedrock::TierFault> {
+        let entry = object(root, "provider")?
+            .get(AWS_PROVIDER_ID)?
+            .as_object()?;
+        let options = object(entry, "options")?;
+        if !crate::bedrock::is_region(&string(options.get("region"))?) {
+            return None;
+        }
+        stated_service_tier(Some(options))?
+            .err()
+            .map(|tier| crate::bedrock::TierFault { tier })
+    }
+
     /// One entry under `provider`, or `None` where it does not describe a reachable service.
     fn one(id: &str, entry: &serde_json::Map<String, serde_json::Value>) -> Option<Self> {
         let options = object(entry, "options");
@@ -1548,6 +1569,9 @@ impl Provider {
         let rates = bedrock_rates(entry.get("models"));
         let bedrock = crate::bedrock::Bedrock::from_provider(region, profile, entries)?
             .with_endpoint(endpoint)
+            // A value that is not one of the three configures no tier: the entry still works and
+            // its requests carry no tier field ([`Self::refused_service_tier`] names the value).
+            .with_service_tier(stated_service_tier(options).and_then(|stated| stated.ok()))
             .with_patience(Patience::from_options(options))
             // The same key the gateway path reads, stated once for the account and once for each
             // model the block lists, which is what an AWS entry has in place of a gateway's entry
@@ -2841,6 +2865,16 @@ fn stated_bedrock_endpoint(
             .filter(|url| !url.is_empty())
     };
     stated("endpoint").or_else(|| stated("baseURL"))
+}
+
+/// The tier an `amazon-bedrock` entry's `options.serviceTier` states: `Ok` for one of the three
+/// words, `Err` with the text written for anything else, and `None` where it is absent, blank or
+/// not text ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)).
+fn stated_service_tier(
+    options: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Option<Result<crate::bedrock::ServiceTier, String>> {
+    let written = string(options?.get("serviceTier"))?;
+    Some(crate::bedrock::ServiceTier::parse(&written).ok_or(written))
 }
 
 /// The endpoint an entry's `options` state, where they state one.
@@ -4455,6 +4489,76 @@ mod tests {
             "baseURL": "https://fine.example.com"
         });
         assert!(aws_with(options).is_none());
+    }
+
+    /// BACKEND-82: `options.serviceTier` of `default`, `flex` or `priority` is the tier the account
+    /// asks for, surrounding space is ignored, and an entry that states none asks for none. The
+    /// regressions rejected: a word not read, a word read as another, and a tier invented where
+    /// none was written.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn an_aws_block_states_its_service_tier_in_one_of_three_words() {
+        use crate::bedrock::ServiceTier;
+        for (written, tier) in [
+            ("default", ServiceTier::Default),
+            ("flex", ServiceTier::Flex),
+            ("priority", ServiceTier::Priority),
+            ("  flex ", ServiceTier::Flex),
+        ] {
+            let account = aws_with(serde_json::json!({
+                "region": "us-west-2", "serviceTier": written
+            }))
+            .expect("configures an account");
+            assert_eq!(account.service_tier(), Some(tier), "{written:?}");
+        }
+        for options in [
+            serde_json::json!({"region": "us-west-2"}),
+            serde_json::json!({"region": "us-west-2", "serviceTier": "  "}),
+            serde_json::json!({"region": "us-west-2", "serviceTier": 3}),
+        ] {
+            let account = aws_with(options).expect("configures an account");
+            assert_eq!(account.service_tier(), None);
+        }
+    }
+
+    /// BACKEND-82: a value that is not one of the three words, `reserved` and a different case
+    /// among them, leaves the entry in use with no tier, and the text written is what
+    /// [`Provider::refused_service_tier`] reports. The regressions rejected: the entry dropped,
+    /// `reserved` accepted, a case-folded word accepted, and a blank reported as a refusal.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn an_aws_block_with_an_unknown_service_tier_is_kept_without_one_and_the_text_is_named() {
+        for written in ["reserved", "Flex", "fast", "flex,priority"] {
+            let options = serde_json::json!({"region": "us-west-2", "serviceTier": written});
+            let account = aws_with(options.clone()).expect("the entry is kept");
+            assert_eq!(account.service_tier(), None, "{written:?}");
+            let serde_json::Value::Object(root) = serde_json::json!({"provider": {
+                "amazon-bedrock": {"options": options}
+            }}) else {
+                unreachable!("a json object literal")
+            };
+            assert_eq!(
+                Provider::refused_service_tier(&root),
+                Some(crate::bedrock::TierFault {
+                    tier: written.to_string()
+                }),
+                "{written:?}"
+            );
+        }
+        for stated in [
+            serde_json::json!({"region": "us-west-2", "serviceTier": "flex"}),
+            serde_json::json!({"region": "us-west-2", "serviceTier": " "}),
+            serde_json::json!({"region": "us-west-2"}),
+            // Without a region the entry is not a Bedrock entry, so there is no tier to refuse.
+            serde_json::json!({"serviceTier": "fast"}),
+        ] {
+            let serde_json::Value::Object(root) = serde_json::json!({"provider": {
+                "amazon-bedrock": {"options": stated}
+            }}) else {
+                unreachable!("a json object literal")
+            };
+            assert_eq!(Provider::refused_service_tier(&root), None, "{root:?}");
+        }
     }
 
     /// COMPAT-001: an `amazon-bedrock` entry written before BACKEND-78 that states an `endpoint`

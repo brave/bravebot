@@ -692,6 +692,21 @@ fn report_ignored_settings(settings: &bravebot_config::Settings, managed: &Manag
             .filter(|_| managed.gateways().is_none()),
         refused_bedrock_endpoint,
     );
+    // A `serviceTier` that is not one of the three words leaves the entry without a tier. The
+    // entry itself is kept, so the same machine-level rule applies as above.
+    each(
+        t!(doctor_settings_ignored),
+        settings
+            .bedrock_tier_refused()
+            .filter(|_| managed.gateways().is_none()),
+        |fault| {
+            t!(
+                doctor_bedrock_service_tier,
+                tier = progress::printable(&fault.tier)
+            )
+            .to_string()
+        },
+    );
     // Every key of the table of keys a checkout may not name, from the table itself, so a row
     // added to it is reported without an edit here.
     for line in home_only_lines(settings) {

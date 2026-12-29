@@ -34,11 +34,49 @@ impl PartialEq for Bedrock {
             && self.per_model_rates == other.per_model_rates
             && self.named_by_block == other.named_by_block
             && self.endpoint == other.endpoint
+            && self.service_tier == other.service_tier
             && same_token(&self.bearer_token, &other.bearer_token)
     }
 }
 
 impl Eq for Bedrock {}
+
+/// The service tier an `amazon-bedrock` entry asks every request for
+/// ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)).
+///
+/// The three values the entry may state. `reserved`, which the service also names, is not one:
+/// it needs a reservation the account holds and the entry has no way to say so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceTier {
+    /// Standard processing.
+    Default,
+    /// A lower rate for work that can wait.
+    Flex,
+    /// Lower latency.
+    Priority,
+}
+
+impl ServiceTier {
+    /// The word the entry writes and the request carries.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Flex => "flex",
+            Self::Priority => "priority",
+        }
+    }
+
+    /// The tier a written word names. Exactly one of the three words, after surrounding space is
+    /// removed.
+    pub fn parse(word: &str) -> Option<Self> {
+        match word.trim() {
+            "default" => Some(Self::Default),
+            "flex" => Some(Self::Flex),
+            "priority" => Some(Self::Priority),
+            _ => None,
+        }
+    }
+}
 
 /// Which tier a model name is for.
 ///
@@ -245,6 +283,10 @@ pub struct Bedrock {
     /// request line and the signed `host` header carry, and the region still names the signature's
     /// scope.
     endpoint: Option<String>,
+    /// The service tier the person's `amazon-bedrock` entry asks for
+    /// ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)). The account the tier variables
+    /// configure has no field for it.
+    service_tier: Option<ServiceTier>,
 }
 
 /// The context window a Bedrock model is assumed to have, in prompt tokens.
@@ -293,6 +335,14 @@ const _: () = assert!(OUTPUT_LIMIT_FALLBACK < OUTPUT_LIMIT);
 pub struct RegionFault {
     /// The text written where the region belongs.
     pub region: String,
+}
+
+/// A `serviceTier` value refused because it is not `default`, `flex` or `priority`
+/// ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TierFault {
+    /// The text written where the tier belongs, trimmed.
+    pub tier: String,
 }
 
 /// Where a refused region was written.
@@ -380,6 +430,7 @@ impl Bedrock {
             per_model_rates: Vec::new(),
             named_by_block: false,
             endpoint: None,
+            service_tier: None,
         })
     }
 
@@ -429,6 +480,17 @@ impl Bedrock {
         self.endpoint.as_deref()
     }
 
+    /// The same account asking for `tier` on every request.
+    pub fn with_service_tier(mut self, tier: Option<ServiceTier>) -> Self {
+        self.service_tier = tier;
+        self
+    }
+
+    /// The tier this account's entry asks for, where it states one.
+    pub fn service_tier(&self) -> Option<ServiceTier> {
+        self.service_tier
+    }
+
     /// A configuration reaching the models a `provider` block named, rather than three tiers.
     ///
     /// The same account and the same transport; what differs is where the list came from and that
@@ -454,6 +516,7 @@ impl Bedrock {
             per_model_rates: Vec::new(),
             named_by_block: true,
             endpoint: None,
+            service_tier: None,
         })
     }
 

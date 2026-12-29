@@ -1548,6 +1548,7 @@ fn concession_words(concession: bravebot_aichat::call::Concession) -> &'static s
         Concession::Ceiling => t!(failure_conceded_ceiling),
         Concession::ArgumentsAsWritten => t!(failure_conceded_arguments),
         Concession::ThinkingShown => t!(failure_conceded_thinking),
+        Concession::ServiceTier => t!(failure_conceded_service_tier),
     }
 }
 

@@ -1089,6 +1089,20 @@ pub fn breakpoints_given_up(config: &Config, model: &str) -> bool {
     config.bedrock_for(model).is_some() && bravebot_bedrock::breakpoints_given_up(model)
 }
 
+/// The service tier the Bedrock account serving `model` asks for, and whether this process has
+/// recorded the model as refusing it, for `/status`
+/// ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)).
+///
+/// `None` for a model no Bedrock account serves and for an account whose entry states no tier.
+/// Not content: the tier is a setting and the refusal is a status.
+pub fn service_tier_in_force(
+    config: &Config,
+    model: &str,
+) -> Option<(bravebot_config::bedrock::ServiceTier, bool)> {
+    let tier = config.bedrock_for(model)?.service_tier()?;
+    Some((tier, bravebot_bedrock::service_tier_given_up(model)))
+}
+
 /// What the Ollama at `host` has pulled, for the import to offer: [`bravebot_aichat::ollama`]'s
 /// answer, reached from here because a front end does not talk to a backend crate itself.
 pub fn installed_on_ollama<S: Sink>(
@@ -6632,6 +6646,52 @@ mod tests {
             !breakpoints_given_up(&no_bedrock, refusing),
             "a model no Bedrock account serves was reported as having its breakpoints given up"
         );
+    }
+
+    /// BACKEND-82: the front end asks the backend crate which tier the account serving the model
+    /// states and whether this process recorded the model as refusing it. `None` for an account
+    /// that states none and for a model no Bedrock account serves.
+    ///
+    /// Rejects: a tier read for a model no account serves, a tier invented where the entry states
+    /// none, a refusal read under another model's name, and a refusal never read.
+    #[test]
+    fn service_tier_in_force_names_the_entrys_tier_and_whether_it_was_refused() {
+        use bravebot_config::bedrock::ServiceTier;
+        let entry = |options: &str| {
+            with_providers(&format!(
+                r#"{{"provider": {{"amazon-bedrock": {{
+                    "options": {{{options}}},
+                    "models": {{"tier-asking-bedrock-arn": {{}}, "tier-neighbour-bedrock-arn": {{}}}}
+                }}}}}}"#
+            ))
+        };
+        let (asking, neighbour) = ("tier-asking-bedrock-arn", "tier-neighbour-bedrock-arn");
+        let stated_none = entry(r#""region": "us-west-2""#);
+        assert!(stated_none.bedrock_for(asking).is_some(), "the fixture");
+        assert_eq!(
+            service_tier_in_force(&stated_none, asking),
+            None,
+            "no tier is stated"
+        );
+
+        let config = entry(r#""region": "us-west-2", "serviceTier": "flex""#);
+        assert_eq!(
+            service_tier_in_force(&config, asking),
+            Some((ServiceTier::Flex, false))
+        );
+        bravebot_bedrock::record_service_tier_refused_for_test(asking);
+        assert_eq!(
+            service_tier_in_force(&config, asking),
+            Some((ServiceTier::Flex, true)),
+            "the refusal was not read"
+        );
+        assert_eq!(
+            service_tier_in_force(&config, neighbour),
+            Some((ServiceTier::Flex, false)),
+            "the refusal was read under another name"
+        );
+        let no_bedrock = Config::from_lookup(aichat_only).expect("configured");
+        assert_eq!(service_tier_in_force(&no_bedrock, asking), None);
     }
 
     const ANTHROPIC_WHOLE: &str = r#"{"model":"claude-test-20260101",
