@@ -98603,7 +98603,8 @@ fn a_turn_refused_on(
 /// that got no answer, is marked, so the failure line can name the stored conversation.
 ///
 /// The regression it rejects: marking every refusal, which sends a person with a bad model name to
-/// `/compact`; and marking none, which leaves the line the issue reported.
+/// `/compact`; and marking none, which tells a person to change model when the stored conversation
+/// is what is refused.
 #[test]
 fn a_refusal_that_repeats_on_another_model_is_marked_and_the_first_is_not() {
     let scratch = Scratch::new("refused-on-two-models");

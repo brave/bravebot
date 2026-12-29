@@ -2679,6 +2679,11 @@ fn budget_left(task: &Task, spent: u64, reserved: u64) -> Option<u64> {
 
 /// Three quarters of `left`, rounded down, so a delegate with one token left has none to share.
 /// Saturating, so a count near `u64::MAX` cannot wrap.
+///
+/// `bravebot-agent` is not read by Verus, so no contract states the properties (VER-001). A
+/// contract would state that the result is never above `left`, that it equals `left * 3 / 4`
+/// computed without overflow for every `left`, and that `budget_left` is never above three
+/// quarters of what is unspent. Example tests cover 0, 1, 2, 3, 4, 1000, 9000 and `u64::MAX`.
 fn children_share(left: u64) -> u64 {
     // Divide first for a count that multiplication would overflow, and add back the remainder's
     // share, so the result is the same as `left * 3 / 4` where that does not overflow.

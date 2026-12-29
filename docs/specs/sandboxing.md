@@ -8782,9 +8782,9 @@ listed rows. It then writes, after that grant:
 - a refusal of making a name directly in the directory, so a stage still makes no new entry of the
   home directory or of `/`.
 
-A directory is left as rows when it cannot be listed, when an entry of it is not text, when a row
-the caller named is at or above it or is a path that does not exist yet beside it, or when a
-refusal of a write is at or above it. Writing, deleting and renaming within the entries is the
+A directory is left as rows when it cannot be listed, when an entry of it is not text, when it has
+a row of its own, listed or named by the caller, when a row the caller named is at or above it or
+is a path that does not exist yet beside it, or when a refusal of a write is at or above it. Writing, deleting and renaming within the entries is the
 same as with one row for each entry. A name the directory held when the profile was written and a
 stage removed cannot be made again, and a file cannot be renamed over a direct entry of the
 directory, since both make a name in it. A name another process makes in a merged directory after the profile was written has no row and no refusal, so a stage can write it for as long as the stage runs, except a credential or persistence location of SANDBOX-28, which is refused by path whether or not it exists. Only

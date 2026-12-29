@@ -1970,7 +1970,10 @@ mod argument_tests {
         std::fs::create_dir_all(&scratch).expect("the scratch directory is creatable");
         let mut policy = SandboxPolicy::strict().allow_read("/usr");
         for number in 0..40 {
-            policy = policy.allow_write(scratch.join(format!("entry{number}")));
+            let entry = scratch.join(format!("entry{number}"));
+            // On disk, so that a missing path is not what keeps the directory as rows.
+            std::fs::write(&entry, b"").expect("the entry is creatable");
+            policy = policy.allow_write(entry);
         }
         let text = write(&seatbelt::rules(&SeatbeltSandbox::parts_within(
             &policy, 100,
