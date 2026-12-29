@@ -127,9 +127,29 @@ fn called_holding(
 
 /// Put `question` as `need_input` from a delegate that names it, on its own thread, and give the
 /// planner's side `planner` to run against the same stop token while the call is parked.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn asked_while(question: &str, planner: impl FnOnce(&DelegateStop) + Send) -> Called {
-    let stop = DelegateStop::new();
+    asked_on(&DelegateStop::new(), question, planner)
+}
+
+/// Releases the delegate's parked call when dropped, so a planner side that panics fails the test
+/// instead of leaving the scope waiting on a call nobody will answer.
+struct ReleaseOnDrop<'a>(&'a DelegateStop);
+
+impl Drop for ReleaseOnDrop<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.request_by_planner();
+        }
+    }
+}
+
+/// [`asked_while`] against a stop token that may already have been used for earlier questions.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn asked_on(
+    stop: &DelegateStop,
+    question: &str,
+    planner: impl FnOnce(&DelegateStop) + Send,
+) -> Called {
     let theirs = stop.clone();
     let question = question.to_string();
     std::thread::scope(|scope| {
@@ -142,7 +162,10 @@ fn asked_while(question: &str, planner: impl FnOnce(&DelegateStop) + Send) -> Ca
                 Integrity::Trusted,
             )
         });
-        planner(&stop);
+        {
+            let _release = ReleaseOnDrop(stop);
+            planner(stop);
+        }
         parked.join().expect("the delegate's thread")
     })
 }
@@ -150,13 +173,74 @@ fn asked_while(question: &str, planner: impl FnOnce(&DelegateStop) + Send) -> Ca
 /// Wait for the question to be open and take it, as the planner's wake would.
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 fn take_the_question(stop: &DelegateStop) -> (usize, String) {
-    for _ in 0..2000 {
+    let began = std::time::Instant::now();
+    while began.elapsed() < std::time::Duration::from_secs(10) {
         if let Some(open) = stop.open_question() {
             return open;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     panic!("the delegate never put its question");
+}
+
+/// DELEGATE-70: a blank question, an over-long one, and one from a delegate already asked to stop
+/// are each refused in the driver's words and open nothing; a fourth question is refused as past
+/// the limit.
+///
+/// Rejects: dropping the blank check or the length check in `need_input` (the question would be
+/// opened and the call would park), and an `ask` that opens its slot for a stopped delegate.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_blank_long_or_late_question_is_refused_and_opens_nothing() {
+    use bravebot_core::cancel::MOST_QUESTION_CHARACTERS;
+    let ask = |stop: &DelegateStop, question: &str| {
+        called(
+            "need_input",
+            serde_json::json!({"question": question, "why": "test"}),
+            Some(stop.clone()),
+            Some(&["need_input"]),
+            Integrity::Trusted,
+        )
+        .said
+    };
+    let stop = DelegateStop::new();
+    assert_eq!(
+        ask(&stop, "  \n "),
+        "error: 'question' is required and must not be blank"
+    );
+    assert_eq!(stop.open_question(), None);
+    let long = "x".repeat(MOST_QUESTION_CHARACTERS + 1);
+    assert_eq!(
+        ask(&stop, &long),
+        format!("error: 'question' is over {MOST_QUESTION_CHARACTERS} characters; put it shorter")
+    );
+    assert_eq!(stop.open_question(), None);
+
+    let stopped = DelegateStop::new();
+    stopped.request_by_planner();
+    assert_eq!(
+        ask(&stopped, "too late?"),
+        "The planner did not answer before you were stopped. Continue with what you have or \
+         report what you could not settle."
+    );
+    assert_eq!(stopped.open_question(), None);
+
+    // Three answered questions, then a fourth is past the limit.
+    let used = DelegateStop::new();
+    for turn in 1..=3 {
+        let asked = asked_on(&used, "again?", |stop| {
+            take_the_question(stop);
+            stop.answer("yes", Label::trusted_public())
+                .expect("answered");
+        });
+        assert_eq!(asked.said, "yes", "question {turn}");
+    }
+    assert_eq!(
+        ask(&used, "one more?"),
+        "You have already asked three questions. Continue with what you have or report what you \
+         could not settle."
+    );
+    assert_eq!(used.open_question(), None);
 }
 
 /// A context that has read untrusted content may not put a question, because the question is

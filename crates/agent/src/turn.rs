@@ -7204,12 +7204,13 @@ mod tests {
         });
     }
 
-    /// DELEGATE-70: a delegate of a delegate puts its question to its direct parent only. This tests
-    /// the routing by the per-delegate handle: each `Working` list holds the stop of the delegates
-    /// that one turn started, so the grandchild's question is on the grandchild's stop and is read
-    /// by the list of the child's turn, and the root's list holds only the child.
+    /// DELEGATE-70: each delegate's own stop holds its own question, and a list of `Working` reads
+    /// only the stops of the delegates in it. A grandchild's question is on the grandchild's stop,
+    /// seen by the list that holds the grandchild and not by a list that holds only the child.
+    /// This builds its own stops, so it does not show how the driver wires a tree of delegates.
     ///
-    /// Rejects: a question routed to the root, such as one shared stop for a whole tree.
+    /// Rejects: a `DelegateStop` whose clones or neighbours share one slot, so that one delegate's
+    /// question shows on another's stop.
     #[test]
     fn a_delegate_of_a_delegate_asks_only_its_direct_parent() {
         let child_stop = bravebot_core::cancel::DelegateStop::new();

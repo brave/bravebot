@@ -3877,8 +3877,10 @@ fixed sentence and no question reaches the planner, as it is for a send to a tea
 most three questions, and a fourth is refused with a fixed sentence. A wait nobody answers is
 released by the delegate's stop, by a cancel or by the end of the turn, and the call then returns a
 fixed sentence saying the planner did not answer. The delegate still asks no person, and `ask_user`
-stays refused to it while it waits ([DELEGATE-12](#DELEGATE-12)). The question goes to the
-delegate's direct parent only, so a delegate started by a delegate asks the delegate that started it.
+stays refused to it while it waits ([DELEGATE-12](#DELEGATE-12)). A question is held on the asking
+delegate's own stop and read by the list of the turn that started it, so a delegate started by a
+delegate asks the delegate that started it. (The tests show that stops of separate delegates do not
+see each other's questions; they do not exercise the driver's wiring of a whole tree.)
 
 The trail records a `delegate_question` entry when a question is put and a `delegate_answer` entry
 when it is answered or released, each naming the delegate number and the count of questions asked
@@ -3913,6 +3915,8 @@ answer with a tool that parent cannot call, and its question then waits for its 
 `verified-by: bravebot_agent::turn::the_planner_is_told_in_the_drivers_words_that_a_delegate_stopped_to_ask`
 `verified-by: bravebot_agent::tools::tests::arguments::a_planner_answer_continues_the_same_delegate_and_widens_nothing`
 `verified-by: bravebot_agent::tools::tests::arguments::an_answer_with_no_open_question_or_for_an_ended_delegate_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::an_answer_given_together_with_kill_is_refused_and_does_neither`
+`verified-by: bravebot_agent::tools::tests::need_input::a_blank_long_or_late_question_is_refused_and_opens_nothing`
 `verified-by: bravebot_agent::turn::a_delegate_of_a_delegate_asks_only_its_direct_parent`
 
 ## Known costs

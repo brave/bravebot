@@ -691,6 +691,28 @@ mod tests {
     use crate::label::Label;
     use std::thread;
 
+    /// A `cancelled` closure that gives up after ten seconds, so a test whose release never comes
+    /// fails instead of hanging.
+    fn after_ten_seconds() -> impl Fn() -> bool + Send + 'static {
+        let began = std::time::Instant::now();
+        move || began.elapsed() > std::time::Duration::from_secs(10)
+    }
+
+    /// Wait for the delegate's question and take it, panicking after ten seconds.
+    fn wait_for_question(stop: &DelegateStop) -> (usize, String) {
+        let began = std::time::Instant::now();
+        loop {
+            if let Some(seen) = stop.open_question() {
+                return seen;
+            }
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(10),
+                "the delegate never put its question"
+            );
+            std::thread::yield_now();
+        }
+    }
+
     #[test]
     fn a_fresh_token_is_not_cancelled() {
         assert!(!Cancel::new().is_cancelled());
@@ -1163,13 +1185,9 @@ mod tests {
     fn an_unanswered_question_is_released_by_the_stop() {
         let stop = DelegateStop::new();
         let planner = stop.clone();
-        let asking = std::thread::spawn(move || stop.ask("which?".to_string(), || false, |_| ()));
-        let seen = loop {
-            if let Some(seen) = planner.open_question() {
-                break seen;
-            }
-            std::thread::yield_now();
-        };
+        let asking =
+            std::thread::spawn(move || stop.ask("which?".to_string(), after_ten_seconds(), |_| ()));
+        let seen = wait_for_question(&planner);
         assert_eq!(seen, (1, "which?".to_string()));
         assert_eq!(planner.open_question(), None, "a question was shown twice");
         planner.request_by_planner();
@@ -1186,10 +1204,23 @@ mod tests {
         let stop = DelegateStop::new();
         let cancel = Cancel::new();
         let waiting = cancel.clone();
+        let (parked_tx, parked_rx) = std::sync::mpsc::channel::<()>();
+        let timeout = after_ten_seconds();
         let asking = std::thread::spawn(move || {
-            stop.ask("x".to_string(), || waiting.is_cancelled(), |_| ())
+            stop.ask(
+                "x".to_string(),
+                || waiting.is_cancelled() || timeout(),
+                |_| {
+                    parked_tx.send(()).ok();
+                },
+            )
         });
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(
+            parked_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .is_ok(),
+            "the delegate never parked"
+        );
         cancel.cancel();
         assert_eq!(asking.join().unwrap(), Asked::Released);
     }
@@ -1230,14 +1261,11 @@ mod tests {
         for turn in 1..=MOST_QUESTIONS {
             let asking = {
                 let stop = stop.clone();
-                std::thread::spawn(move || stop.ask(format!("q{turn}"), || false, |_| ()))
+                std::thread::spawn(move || {
+                    stop.ask(format!("q{turn}"), after_ten_seconds(), |_| ())
+                })
             };
-            let seen = loop {
-                if let Some(seen) = planner.open_question() {
-                    break seen;
-                }
-                std::thread::yield_now();
-            };
+            let seen = wait_for_question(&planner);
             assert_eq!(seen.0, turn);
             assert_eq!(planner.answer("a", Label::trusted_public()), Ok(()));
             assert_eq!(
@@ -1274,9 +1302,14 @@ mod tests {
         );
         let asking = {
             let stop = stop.clone();
-            std::thread::spawn(move || stop.ask("q".to_string(), || false, |_| ()))
+            std::thread::spawn(move || stop.ask("q".to_string(), after_ten_seconds(), |_| ()))
         };
-        while stop.open_question().is_none() {
+        let began = std::time::Instant::now();
+        while !stop.has_unseen_question() {
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(10),
+                "the delegate never put its question"
+            );
             std::thread::yield_now();
         }
         assert_eq!(stop.answer("yes", Label::trusted_private()), Ok(()));
