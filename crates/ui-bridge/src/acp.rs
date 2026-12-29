@@ -4979,7 +4979,7 @@ mod tests {
         );
     }
 
-    /// The error a prompt ends with where `failure` ended its turn: what the bridge sends for the
+    /// The error a prompt ends with where `error` ended its turn: what the bridge sends for the
     /// failed turn, run through the adapter.
     fn prompt_error_for(error: &bravebot_agent::turn::TurnError) -> Value {
         let config = bravebot_config::Config::from_lookup(|key| match key {
@@ -5074,7 +5074,10 @@ mod tests {
     }
 
     /// ACP-8: a failure of no category has the internal error code and no `data`, and a stopped
-    /// turn is a `cancelled` stop reason and not an error.
+    /// turn is a `cancelled` stop reason and not an error. The stopped turn carries the
+    /// `unauthorized` category on purpose: the `turn.error` arm finishes as `cancelled` before
+    /// `failure_error` runs, so a turn the person stopped must not reach the editor as -32000 and
+    /// ask them to sign in after they pressed stop.
     #[test]
     fn a_failed_prompt_with_no_category_has_no_data_and_a_cancelled_one_is_not_an_error() {
         let (shared, written) = shared_with(
