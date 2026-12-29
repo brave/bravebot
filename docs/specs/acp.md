@@ -824,8 +824,8 @@ read as numbers, so none is cut ([ACP-6](#ACP-6)) and nothing is decided from a 
 
 `initialize`'s `clientCapabilities.session.agents` is read once, as `compaction` and `notices` are
 ([ACP-17](#ACP-17)): present as an object means the client advertises `session.agents`, and absent,
-`null` or any other shape means it does not. A client that did not advertise it is sent nothing
-for an agent, and its stream is what it was before.
+`null` or any other shape means it does not. A client that did not advertise it is sent no
+`agents_update`.
 
 Where it did, each `agents` event the bridge sends ([VIEW-35](terminal-transcript.md#VIEW-35)) is
 sent as one `agents_update` on the session that started the agents. It carries the whole list, as
@@ -838,11 +838,12 @@ prompt, stop, answer for or send to, and nothing an editor sends is matched agai
 `position`. An agent a turn or plan run cut off is sent as `failed` before the turn ends, as the
 event has it.
 
-`kind`, `task`, `state` and `note` are cut as a reply is ([ACP-6](#ACP-6)). The update is built from
-those five fields of each entry and the two counts, so a key the event carried beyond them is not
-sent. The event carries no line a delegate printed, no thought, no tool call and nothing it reported
-back ([VIEW-35](terminal-transcript.md#VIEW-35)), and nothing here reads the task or the note to
-decide anything.
+`id`, `kind`, `task`, `state` and `note` are cut as a reply is ([ACP-6](#ACP-6)). The update is built
+from those five fields of each entry and the two counts, so a key the event carried beyond them is
+not sent. The event carries no line a delegate printed, no thought, no tool call and nothing it
+reported back ([VIEW-35](terminal-transcript.md#VIEW-35)), and nothing here reads the task or the
+note to decide anything. What a delegate says between its tool calls is not sent as a message to
+any client, as it is drawn nowhere ([WATCH-6](watching.md#WATCH-6)).
 
 **Not built:** a child session for an agent, so an editor cannot open, prompt, cancel or answer for
 one, and an update for each start or finish on its own. The list is sent whole, as the event is.
@@ -858,3 +859,4 @@ id that is not an address keeps a delegate out of the set of things a person add
 `verified-by: bravebot_ui_bridge::acp::an_advertising_client_is_sent_the_agents_with_a_position_and_nothing_a_delegate_said`
 `verified-by: bravebot_ui_bridge::acp::a_client_that_did_not_advertise_agents_is_sent_nothing_for_them`
 `verified-by: bravebot_ui_bridge::acp::an_agents_event_with_no_list_is_not_sent`
+`verified-by: bravebot_ui_bridge::reporting::what_a_delegate_says_between_its_calls_is_not_a_message`

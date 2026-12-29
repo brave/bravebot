@@ -197,8 +197,9 @@ one starts or ends, as an `agents_update` holding the whole list: for each agent
 the list, its `id`, its `kind`, the task it was given, its state (`working`, `finished` or `failed`)
 and the note bravebot wrote when it ended, with the counts `started` and `working`. An `id` can
 be used again by a later agent, so `position` tells two entries apart. Neither is an address: an editor
-cannot prompt, stop or answer for an agent. Nothing an agent printed is sent. An editor that does not
-advertise it is sent nothing about agents.
+cannot prompt, stop or answer for an agent. The update holds nothing an agent printed, and what an
+agent says between its tool calls is not sent as a message. An editor that does not advertise it is
+sent no `agents_update`.
 
 The editor offers a standing allow only for a question that has something to record. A yes to the
 trust question is kept: the option reads **Trust and remember** and the question names the file it is
