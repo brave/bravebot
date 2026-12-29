@@ -131262,7 +131262,12 @@ fn fetch_script_turn(
     reply: Vec<u8>,
     script_of: impl FnOnce(&str) -> Vec<String>,
 ) -> FetchedAskingToRead {
-    let scratch = Scratch::new("fetch-read");
+    // One directory a call, since the tests that reach this run at once in one process.
+    static FETCHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let scratch = Scratch::new(&format!(
+        "fetch-read-{}",
+        FETCHES.fetch_add(1, Ordering::SeqCst)
+    ));
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (site, count) = serve_raw(reply);
     let script = script_of(&site);
