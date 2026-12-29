@@ -3807,6 +3807,7 @@ fn event_loop(
             Action::ToggleVoice => toggle_voice(held.session, config),
             Action::ToggleVoiceMute => toggle_mute(held.session),
             Action::ToggleVoiceTalk => toggle_talk(held.session),
+            Action::DiscardVoiceTalk => discard_talk(held.session),
             Action::ChooseEditing => choose_editing(terminal, held.session),
             Action::AddDirectory(directory) => held.add_directory_command(&directory),
             Action::CloseDirectory(directory) => held.close_directory_command(&directory),

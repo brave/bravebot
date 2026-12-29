@@ -91,8 +91,9 @@ impl VoiceUi {
             | VoiceEvent::Reconnected
             | VoiceEvent::NothingSent
             | VoiceEvent::TurnSent => {}
-            // The session loop closes an open turn when the connection is lost.
-            VoiceEvent::Reconnecting { .. } => self.talking = false,
+            // The session loop closes an open turn when the connection is lost, and when it
+            // discards one.
+            VoiceEvent::Reconnecting { .. } | VoiceEvent::TurnDiscarded => self.talking = false,
         }
     }
 
