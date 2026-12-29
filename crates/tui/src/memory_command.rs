@@ -1,9 +1,9 @@
 //! The argument to `/memory` ([MEMORY-15]).
 //!
 //! The bare word lists each definition's memory. `withdraw <name>` and `restore <name>` take one
-//! listed memory out of the offered ones and put it back, each after the person confirms. The name
-//! is typed by the person, so it is checked against the listing before anything is asked or
-//! recorded; what is here only reads the words.
+//! listed memory out of the offered ones and put it back, recorded as typed. The name is typed by
+//! the person, so it is checked against the listing before anything is recorded; what is here only
+//! reads the words.
 //!
 //! [MEMORY-15]: ../../../docs/specs/definition-memory.md
 

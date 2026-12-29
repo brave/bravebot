@@ -217,7 +217,7 @@ pub enum Action {
     /// List each definition's memory (MEMORY-12).
     ListMemories,
     /// Withdraw (`true`) or restore (`false`) the memory of the definition with this name
-    /// (MEMORY-15). Needs the workspace, the state directory and the terminal to ask on.
+    /// (MEMORY-15). Needs the workspace and the state directory.
     WithdrawMemory(String, bool),
     /// Remove the checkout with this number. Needs the workspace, the trust map and the terminal
     /// to ask on, which the loop owns.
