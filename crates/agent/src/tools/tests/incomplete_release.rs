@@ -47,6 +47,52 @@ fn read_output_of(text: &str, incomplete: bool) -> (String, bool) {
     (told(&mut policy, &output.text), failed)
 }
 
+/// What `vet_content` answers for `ref:1` holding `text`, bypassing permissions with no screening,
+/// so no check is made and the read is put to a confirmer that approves it.
+fn vet_content_of(text: &str, incomplete: bool) -> String {
+    let scratch = Scratch::new("incomplete-vet-content");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = policy(&mut sink);
+    let output = with_tools(&workspace, |tools| {
+        tools.permission_mode = crate::LiveMode::new(crate::PermissionMode::Bypass);
+        printed(tools.slots, &mut policy, text, incomplete);
+        vet_content(
+            &mut policy,
+            tools,
+            &mut crate::confirm::VetsContent,
+            &mut crate::report::IgnoreReports,
+            &json!({"ref": "ref:1", "expects": "the name of the system"}),
+        )
+    });
+    told(&mut policy, &output.text)
+}
+
+/// OUTPUT-1 and VET-2. `vet_content` refuses a slot the driver could only partly read before any
+/// check is made or anybody is asked, with the sentence that tells the planner what to do. Without
+/// that refusal the read is put to the confirmer, which approves it, and the kernel's refusal
+/// comes back instead, which says nothing about asking again.
+#[test]
+fn vet_content_refuses_incomplete_output_before_anybody_is_asked() {
+    let told = vet_content_of("Darwin\n", true);
+    assert!(
+        told.starts_with("refused: ref:1 holds only part of what the program printed"),
+        "{told}"
+    );
+    assert!(told.contains("Do not ask for it again."), "{told}");
+    assert!(
+        !told.contains("Darwin"),
+        "the refusal carries the bytes: {told}"
+    );
+}
+
+/// The same call over whole output is released, so the refusal above is the mark's.
+#[test]
+fn vet_content_still_releases_whole_output() {
+    let told = vet_content_of("Darwin\n", false);
+    assert!(told.contains("Darwin"), "{told}");
+}
+
 /// RUN-24. A slot left empty by a pipe read that failed is refused as partial output, and is not
 /// answered as a program that printed nothing. The regression it rejects is the empty-slot answer
 /// running before the driver's incomplete mark is looked at.

@@ -64,6 +64,13 @@ A picture is never promoted as text, whoever endorsed it. The bytes behind a pic
 URI, which a model reads as characters rather than looking at, so a picture only ever comes back as
 an attachment.
 
+Command output the driver could only partly read, because a read of its pipe failed
+([OUTPUT-1](read-output.md#OUTPUT-1)). The refusal comes before any check is made or anybody is
+asked, so a person is not shown part of what a program printed to approve as the whole, and it says
+the slot holds only part of the output. It is decided from the driver's record that a read failed
+and from no byte of the slot. The kernel's release refuses the same slot, so a route that skips the
+first refusal does not release it.
+
 A reference to a file nothing has read yet is opened rather than refused: naming one is the
 ordinary way for the planner to ask about a file it may not read.
 
@@ -83,6 +90,9 @@ and not left to a task ([AGENT-1](spawn-agent.md#AGENT-1)).
 
 `verified-by: bravebot_core::policy::a_check_over_nothing_is_refused`
 `verified-by: bravebot_core::policy::a_picture_is_never_promoted_as_text_whoever_endorsed_it`
+`verified-by: bravebot_core::policy::vetting_refuses_output_the_driver_could_only_partly_read`
+`verified-by: bravebot_agent::tools::tests::incomplete_release::vet_content_refuses_incomplete_output_before_anybody_is_asked`
+`verified-by: bravebot_agent::tools::tests::incomplete_release::vet_content_still_releases_whole_output`
 `verified-by: bravebot_core::policy::text_is_never_attached_as_a_picture`
 `verified-by: bravebot_agent::turn::a_model_listed_as_taking_no_pictures_is_never_asked_about_one`
 `verified-by: bravebot_agent::turn::a_picture_with_nowhere_to_copy_it_is_kept_back`

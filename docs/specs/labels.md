@@ -293,7 +293,7 @@ guards:
   - symbol: Policy::promote_vetted
     sites:
       - crates/agent/src/tools.rs: 1
-      - crates/core/src/policy.rs: 20
+      - crates/core/src/policy.rs: 22
       - crates/core/tests/adaptive_adversarial.rs: 4
   - symbol: Policy::promote_vetted_picture
     sites:

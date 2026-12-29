@@ -91,7 +91,10 @@ verdict in hand, since either would be an assertion about bytes that stop where 
 refusal says the slot holds only part of what the program printed and that it cannot be read as the
 whole. It makes no check, draws no prompt and spends no endorsement. A run that asked with `read`
 ([RUN-22](run.md#RUN-22)) and the account of a job that ended through the same release are refused
-the same way and make no check. This is refusal and not a label on the released value, because a
+the same way and make no check. `vet_content` on such a slot is refused the same way, before any
+check is made or anybody is asked ([VET-2](vet-content.md#VET-2)). A slot that is empty because a
+read failed is refused as well, and is not answered as a program that printed nothing
+([RUN-24](run.md#RUN-24)). This is refusal and not a label on the released value, because a
 released value that carries a label still hands the planner the fragment, and a planner that does not
 read the label takes it for the whole.
 
@@ -102,6 +105,11 @@ read the label takes it for the whole.
 `verified-by: bravebot_agent::tools::tests::incomplete_output::a_run_asking_to_read_incomplete_output_is_not_given_it`
 `verified-by: bravebot_agent::tools::tests::incomplete_output::a_run_asking_to_read_whole_output_is_still_given_it`
 `verified-by: bravebot_agent::tools::tests::incomplete_output::read_output_refuses_incomplete_output_with_a_reason_the_planner_can_act_on`
+`verified-by: bravebot_core::policy::vetting_refuses_output_the_driver_could_only_partly_read`
+`verified-by: bravebot_core::policy::vetting_still_releases_output_read_to_its_end`
+`verified-by: bravebot_agent::tools::tests::incomplete_release::vet_content_refuses_incomplete_output_before_anybody_is_asked`
+`verified-by: bravebot_agent::tools::tests::incomplete_release::vet_content_still_releases_whole_output`
+`verified-by: bravebot_agent::tools::tests::incomplete_release::read_output_of_an_empty_incomplete_slot_is_refused_and_not_said_to_have_printed_nothing`
 
 **Why.** This is the strongest assertion in the system and the only one made about bytes rather
 than about a prediction: vouching guesses at output that does not exist yet, while this is a

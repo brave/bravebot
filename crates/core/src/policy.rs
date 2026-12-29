@@ -10663,6 +10663,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             !slots.is_a_picture(slot),
             "is a picture, and a picture is attached rather than given as text",
         )?;
+        self.refused_if_incomplete("vet_content", slot, slots.is_incomplete(slot))?;
 
         let content = slots.take_for_effect(slot).map_err(|e| Denial {
             principle: Principle::Confinement,
@@ -11001,14 +11002,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
              what a file is worth is the trust map's answer",
         )?;
 
-        if slots.is_incomplete(slot) {
-            return Err(self.refuse_wrong_kind(
-                "read_output",
-                slot,
-                "holds only part of what the program printed, because the output could not be \
-                 read to the end, so it is not released as the whole of it",
-            ));
-        }
+        self.refused_if_incomplete("read_output", slot, slots.is_incomplete(slot))?;
 
         let content = slots.take_for_effect(slot).map_err(|e| Denial {
             principle: Principle::Confinement,
@@ -11148,6 +11142,30 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             return Err(self.refuse_wrong_kind(tool, slot, wrong_kind));
         }
         self.consume_grant(tool, "ref", slot.as_str())
+    }
+
+    /// Refuses a slot the driver could only partly read, so a fragment is not released as the
+    /// whole of what a program printed (OUTPUT-1). `incomplete` is the driver's own record that a
+    /// read of the pipe failed, never a byte of the slot. Nothing is consumed either way.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Ok <==> !incomplete,
+    ))]
+    fn refused_if_incomplete(
+        &mut self,
+        tool: &'static str,
+        slot: &SlotId,
+        incomplete: bool,
+    ) -> Gated<()> {
+        if incomplete {
+            return Err(self.refuse_wrong_kind(
+                tool,
+                slot,
+                "holds only part of what the program printed, because the output could not be \
+                 read to the end, so it is not released as the whole of it",
+            ));
+        }
+        Ok(())
     }
 
     #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
@@ -26214,6 +26232,45 @@ five
         let given = policy
             .read_output(&whole, &slots, Endorsed::ByAPerson)
             .unwrap();
+        assert_eq!(given.label(), Label::trusted_private());
+    }
+
+    /// `promote_vetted`, the release `vet_content` reaches, refuses a slot the driver could only
+    /// partly read, with a person's approval in hand, and hands out no bytes (OUTPUT-1, VET-2).
+    #[test]
+    fn vetting_refuses_output_the_driver_could_only_partly_read() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (mut slots, slot) = printed("Darwin\n");
+        policy.came_from_an_incomplete_command(&slot, &mut slots);
+        policy.issue_grant("vet_content", "ref", slot.as_str());
+
+        let refused = policy
+            .promote_vetted(&slot, &slots, Endorsed::ByAPerson)
+            .expect_err("partial output was released by vetting");
+        assert!(
+            refused
+                .message
+                .contains("holds only part of what the program printed"),
+            "{}",
+            refused.message
+        );
+        assert!(!refused.message.contains("Darwin"), "{}", refused.message);
+        assert_eq!(slots.label_of(&slot), Some(Label::untrusted_private()));
+    }
+
+    /// The same release over a slot read to its end still promotes it, so the refusal above is the
+    /// mark's.
+    #[test]
+    fn vetting_still_releases_output_read_to_its_end() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (slots, slot) = printed("Darwin\n");
+        policy.issue_grant("vet_content", "ref", slot.as_str());
+
+        let given = policy
+            .promote_vetted(&slot, &slots, Endorsed::ByAPerson)
+            .expect("whole output is released");
         assert_eq!(given.label(), Label::trusted_private());
     }
 

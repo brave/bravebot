@@ -10803,6 +10803,19 @@ fn release_output<S: Sink, C: Confirmer>(
     }
 }
 
+/// The refusal of a slot the driver could only partly read, where it is one, for the tools that
+/// release a slot as the whole of what a program printed (OUTPUT-1). Decided from the driver's
+/// record that a read of the pipe failed and from no byte of the slot.
+fn refused_as_partial(slots: &SlotStore, slot: &SlotId) -> Option<Box<Produced>> {
+    slots.is_incomplete(slot).then(|| {
+        Box::new(Produced::problem(format!(
+            "refused: {slot} holds only part of what the program printed, because its output \
+             could not be read to the end, so it cannot be read as the whole. Do not ask for it \
+             again. Run the command again, or say in your reply what you needed from it."
+        )))
+    })
+}
+
 /// Put one quarantined slot of text to whoever answers for reading it, and hand the planner the
 /// text if they agree. The half of `vet_content` that comes after the reference is accepted and
 /// the check has spoken, returning the text, how many lines it holds and who released it, or the
@@ -10836,6 +10849,12 @@ fn release_vetted_text<S: Sink, C: Confirmer>(
     // with the banner they would have carried anyway. Written down as the third known cost in
     // `docs/specs/labels.md`.
     let endorsed = mode.released_by(auto_vetting, verdict);
+
+    // Refused before anybody is asked, so a person is not shown part of a program's output to
+    // approve for a release the kernel then refuses (OUTPUT-1).
+    if let Some(refusal) = refused_as_partial(slots, slot) {
+        return Err(refusal);
+    }
 
     // How many lines the planner is told it got: the check's count where one was made, and what
     // the prompt was built over where none was. The two are the same slot and agree.
@@ -11156,6 +11175,12 @@ fn vet_content<S: Sink, C: Confirmer, R: Reporter>(
     // is also the model the check runs on.
     let model = tools.chat.model.unwrap_or(&tools.chat.config.default_model);
     let listed = tools.chat.config.listed_inputs(model);
+    // A slot the driver could only partly read is refused before any check is spent or anybody
+    // is asked, as `read_output` refuses it (OUTPUT-1, VET-2). From the driver's record that a
+    // read failed; no byte of the slot is looked at. The kernel refuses it again.
+    if let Some(refusal) = refused_as_partial(tools.slots, &slot) {
+        return *refusal;
+    }
     if let Err(denial) = policy.before_promoting(&slot, tools.slots, listed) {
         return Produced::problem(format!("refused: {denial}"));
     }
