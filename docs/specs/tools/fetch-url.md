@@ -275,6 +275,7 @@ shown the text.
 
 `verified-by: bravebot_agent::turn::a_fetched_body_that_is_not_text_is_carried_anyway`
 `verified-by: bravebot_agent::turn::a_fetch_result_says_the_body_is_decoded_as_text_for_a_page_and_for_binary_alike`
+`verified-by: bravebot_agent::turn::a_fetched_page_the_planner_is_shown_says_the_body_was_decoded_as_text`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::fetch_url_says_it_decodes_text_and_names_download_url_only_as_the_list_allows`
 `verified-by: bravebot_net::lib::bodies_are_capped`
 `verified-by: bravebot_net::lib::small_bodies_are_not_reported_as_truncated`

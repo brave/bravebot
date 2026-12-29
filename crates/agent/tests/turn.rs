@@ -87299,6 +87299,54 @@ fn a_fetch_result_says_the_body_is_decoded_as_text_for_a_page_and_for_binary_ali
     }
 }
 
+/// FETCH-5. A fetched page the planner is shown says the body was decoded as text, as one held
+/// behind a reference does: with quarantine off, and where a fetch that asked to read was released
+/// in its own result. A page that is shown is the decoded text alone, so it is where a planner is
+/// most likely to take the text for the server's bytes. Only the tool results are read, because
+/// the description of `fetch_url` in the request carries the same sentence. The regression it
+/// rejects is a note composed only for a result held behind a reference.
+#[test]
+fn a_fetched_page_the_planner_is_shown_says_the_body_was_decoded_as_text() {
+    let said = "fetch_url decodes a body as text, so a picture, archive or other binary is \
+                altered and is not byte-exact.";
+    let shown_with_quarantine_off = fetch_script_turn(
+        Task::new("read the page").with_quarantine_off(true),
+        bravebot_agent::PermissionMode::Ask,
+        false,
+        None,
+        a_text_page("SENTINEL-SHOWN-PAGE"),
+        |site| {
+            vec![
+                tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/docs"}}"#)),
+                reply_with("done"),
+            ]
+        },
+    );
+    let released_in_the_result = fetch_asking_to_read(
+        bravebot_agent::PermissionMode::Bypass,
+        false,
+        Some(a_safe_check()),
+        a_text_page("SENTINEL-SHOWN-PAGE"),
+        r#","read":true"#,
+        None,
+    );
+    for (case, fetched) in [
+        ("quarantine off", &shown_with_quarantine_off),
+        ("released by read: true", &released_in_the_result),
+    ] {
+        let after = fetched.after_the_fetch();
+        let results = each_tool_result(after).join("\n");
+        assert!(
+            results.contains("SENTINEL-SHOWN-PAGE"),
+            "{case}: the page was not shown to the planner, so the case tests nothing: {results}"
+        );
+        assert!(
+            results.contains(said),
+            "{case}: the result of a shown page does not say the body was decoded as text: {results}"
+        );
+    }
+}
+
 /// Nothing leaves the machine on a refusal. The check is the request count at the far end rather
 /// than the answer given back, because a tool that reported a refusal and had already sent the
 /// request would pass any test that only read the reply.

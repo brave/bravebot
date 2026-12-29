@@ -6485,9 +6485,14 @@ where
                             _ => String::new(),
                         };
                         let respelled = sentences::respelled_note(output.respelled);
+                        // A page the planner is shown is the decoded text alone, so the note
+                        // that the body was decoded is said here as well as beside a reference
+                        // (FETCH-5).
+                        let fetched_as_text =
+                            sentences::fetched_as_text_note(&output.tool, state.beside);
                         let composed = |rest: &str| {
                             format!(
-                                "{TOOL_RESULT_PREFIX}{}:\n\n{ended}{text}{rest}{beside}{respelled}{colours}",
+                                "{TOOL_RESULT_PREFIX}{}:\n\n{ended}{text}{rest}{beside}{respelled}{fetched_as_text}{colours}",
                                 output.tool
                             )
                         };
