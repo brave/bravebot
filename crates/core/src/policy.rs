@@ -4148,12 +4148,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
 
     /// Of `delegates`, the ones this run is offered to start: those whose kind's capabilities it
     /// holds itself (DELEGATE-32). Read off the capability set the run holds now, so a turn
-    /// addressed to a definition that narrowed it is offered the narrower list.
+    /// addressed to a definition that narrowed it is offered the narrower list. A definition for a
+    /// person alone is never offered (ADDRESS-14).
     pub fn delegates_reached_from(
         &self,
         delegates: &crate::delegate::Definitions,
     ) -> crate::delegate::Definitions {
-        delegates.offered_to(&self.capabilities)
+        delegates.for_a_planner().offered_to(&self.capabilities)
     }
 
     /// The number of the run this policy belongs to, as a server declared to ask for it is told
@@ -7934,20 +7935,15 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                     dependency,
                 )?);
             }
-            if self.delegates.get(&kind).is_none() {
-                let kinds = self.delegates.names().join(", ");
-                return Err(self.deny(
-                    "team_board",
-                    Principle::Capability,
-                    format!("task '{id}' names no kind of delegate called '{kind}'; the kinds are {kinds}; {NEXT_TURN}"),
-                ));
-            }
-            if isolation.is_some()
-                && self
-                    .delegates
-                    .get(&kind)
-                    .is_some_and(|spec| spec.kind() == crate::delegate::Kind::Reader)
-            {
+            let Some(named) = self
+                .delegates
+                .get(&kind)
+                .filter(|spec| spec.startable_by_planner())
+                .map(|spec| spec.kind())
+            else {
+                return Err(self.no_such_board_kind(&id, &kind));
+            };
+            if isolation.is_some() && named == crate::delegate::Kind::Reader {
                 return Err(self.deny(
                     "team_board",
                     Principle::Capability,
@@ -7969,6 +7965,18 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             });
         }
         Ok(declared)
+    }
+
+    /// The refusal of a board task naming a kind no planner starts: one nothing goes by, or a
+    /// definition kept for a person (ADDRESS-14). The list it gives holds only what a planner may
+    /// start.
+    fn no_such_board_kind(&mut self, id: &str, kind: &str) -> Denial {
+        let kinds = self.delegates.for_a_planner().names().join(", ");
+        self.deny(
+            "team_board",
+            Principle::Capability,
+            format!("task '{id}' names no kind of delegate called '{kind}'; the kinds are {kinds}; {NEXT_TURN}"),
+        )
     }
 
     /// Record a message to another session: who sent it, who it went to, the label, how long it
@@ -8591,8 +8599,15 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         // this run has met nothing an attacker wrote.
         let proof = Declassification::authorise("a delegate kind the planner named");
         let name = kind.clone().declassify(&proof);
-        let Some(selected) = self.delegates.get(&name).cloned() else {
-            if self.delegates.is_empty() {
+        // A definition that is for a person alone is not in the set a planner selects from, so
+        // its name is refused as one nothing goes by (ADDRESS-14).
+        let Some(selected) = self
+            .delegates
+            .get(&name)
+            .filter(|spec| spec.startable_by_planner())
+            .cloned()
+        else {
+            if self.delegates.for_a_planner().is_empty() {
                 return Err(self.deny(
                     "delegate",
                     Principle::Capability,
@@ -8606,7 +8621,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 Principle::Capability,
                 format!(
                     "there is no kind of delegate called '{name}'; the kinds are {}; {NEXT_TURN}",
-                    self.delegates.names().join(", ")
+                    self.delegates.for_a_planner().names().join(", ")
                 ),
             ));
         };
@@ -9070,13 +9085,20 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         else {
             return Ok(None);
         };
-        let Some(selected) = self.delegates.get(&name).cloned() else {
+        // A definition for a planner alone is not one a person addresses, and a name nothing
+        // addressable goes by is refused as any other is (ADDRESS-14).
+        let Some(selected) = self
+            .delegates
+            .get(&name)
+            .filter(|spec| spec.startable_by_person())
+            .cloned()
+        else {
             return Err(self.deny(
                 "address",
                 Principle::Capability,
                 format!(
                     "there is no definition called '{name}'; this session resolved {}",
-                    self.delegates.names().join(", ")
+                    self.delegates.names_for_a_person().join(", ")
                 ),
             ));
         };
@@ -9148,7 +9170,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         // A turn with no delegate left to start is offered no way to start one, as a delegate in
         // the same state is, so `spawn_agent` is not kept and its `kind` is never an empty
         // enumeration (DELEGATE-30).
-        let may_delegate = !self.delegates.is_empty();
+        let may_delegate = !self.delegates.for_a_planner().is_empty();
         let named = selected.tools();
         let kept: Vec<String> = offered
             .iter()
@@ -35415,6 +35437,94 @@ five
                     "a refused name narrowed the turn anyway"
                 );
                 assert!(!policy.finish());
+            }
+        }
+
+        /// ADDRESS-14. A definition for a planner alone is no name a person can address, and the
+        /// refusal does not list it; one for a person alone is no kind a planner can start, and its
+        /// refusal does not list it either. A definition allowing both is reachable both ways.
+        #[test]
+        fn a_definition_is_addressed_and_started_only_by_the_uses_it_allows() {
+            fn with_uses<'s>(
+                address: &str,
+                sink: &'s mut RecordingSink,
+            ) -> Policy<'s, RecordingSink> {
+                let mut routing = routing_with("task", "look into it");
+                routing.insert_trusted(ADDRESSED, address);
+                let mut policy =
+                    Policy::begin(routing, ReleasePlan::new(), all_capabilities(), sink).unwrap();
+                let mut definitions = Definitions::default();
+                for (name, by_person, by_planner) in [
+                    ("both", true, true),
+                    ("person-only", true, false),
+                    ("planner-only", false, true),
+                ] {
+                    definitions.insert(
+                        Definition::from_file(
+                            name,
+                            "d",
+                            Kind::Reader,
+                            None,
+                            "",
+                            format!(".bravebot/agents/{name}.md"),
+                        )
+                        .startable_by(by_person, by_planner),
+                    );
+                }
+                policy.install_delegates(definitions);
+                policy
+            }
+
+            for (name, reachable) in [
+                ("both", true),
+                ("person-only", true),
+                ("planner-only", false),
+            ] {
+                let mut sink = RecordingSink::new();
+                let mut policy = with_uses(name, &mut sink);
+                let addressed = policy.address(&OFFERED);
+                assert_eq!(addressed.is_ok(), reachable, "addressing {name}");
+                if let Err(refused) = addressed {
+                    let said = refused.to_string();
+                    assert!(
+                        said.contains("both") && said.contains("person-only"),
+                        "the refusal omits what a person may address: {said}"
+                    );
+                    assert!(
+                        said.matches("planner-only").count() == 1,
+                        "the refusal lists the name as one a person may address: {said}"
+                    );
+                }
+            }
+
+            for (name, reachable) in [
+                ("both", true),
+                ("person-only", false),
+                ("planner-only", true),
+            ] {
+                let mut sink = RecordingSink::new();
+                let mut policy = with_uses("both", &mut sink);
+                assert!(
+                    matches!(policy.address(&OFFERED), Ok(Some(_))),
+                    "the line names a definition a person may address"
+                );
+                let started = policy.before_delegate(
+                    &super::delegates::argument(name),
+                    &super::delegates::argument("look"),
+                    None,
+                );
+                assert_eq!(started.is_ok(), reachable, "starting {name}");
+                if let Err(refused) = started {
+                    let said = refused.to_string();
+                    assert!(
+                        said.contains("both") && said.contains("planner-only"),
+                        "the refusal omits what a planner may start: {said}"
+                    );
+                    assert!(
+                        said.matches("person-only").count() == 1,
+                        "the refusal lists the name as one a planner may start: {said}"
+                    );
+                }
             }
         }
 

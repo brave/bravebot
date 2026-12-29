@@ -374,8 +374,11 @@ pub(crate) fn definition_for_a_run(
         permissions.clone(),
         &mut RecordingSink::new(),
     );
-    if definitions.get(name).is_none() {
-        let names = definitions.names().join(", ");
+    if definitions
+        .get(name)
+        .is_none_or(|definition| !definition.startable_by_person())
+    {
+        let names = definitions.names_for_a_person().join(", ");
         return Err(standing_definition::Unusable::Missing(
             match bravebot_agent::agents::not_vouched_for(workspace, &trust) {
                 0 => t!(cli_agent_no_such_definition, name = name, names = names),
