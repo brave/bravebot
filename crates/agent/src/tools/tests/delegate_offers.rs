@@ -850,6 +850,52 @@ fn the_planner_is_offered_a_model_and_an_effort_for_its_delegates() {
     assert!(!required.contains(&json!("model")) && !required.contains(&json!("effort")));
 }
 
+/// AGENT-10. `temperature` is offered as a number or a list, optional, and the driver takes a
+/// number, a list as long as `each`, or a figure written as text, and refuses one outside 0 to 2,
+/// a word, or a list of the wrong length. Rejects: a parser that passes on a figure no service
+/// takes, or a schema that makes the field required.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_temperature_is_offered_as_a_number_and_checked_before_anything_starts() {
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &bravebot_core::delegate::Definitions::default(),
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    let property = &spawn.function.parameters["properties"]["temperature"];
+    assert_eq!(property["anyOf"][0]["type"], json!("number"));
+    assert_eq!(property["anyOf"][1]["type"], json!("array"));
+    let required = spawn.function.parameters["required"]
+        .as_array()
+        .expect("a list");
+    assert!(!required.contains(&json!("temperature")));
+
+    assert!(matches!(temperature_asked(&json!({}), 2), Ok(None)));
+    for taken in [json!(1.3), json!([0, "2"])] {
+        let figures = temperature_asked(&json!({ "temperature": taken }), 2)
+            .expect("a figure from 0 to 2")
+            .expect("named");
+        assert_eq!(
+            figures.iter().map(Option::is_some).collect::<Vec<_>>(),
+            [true, true],
+            "{taken}"
+        );
+    }
+    for refused in [json!(2.5), json!(-0.1), json!("hot"), json!([1.0])] {
+        let said = temperature_asked(&json!({ "temperature": refused }), 2)
+            .err()
+            .unwrap_or_else(|| panic!("{refused} was taken for a temperature"));
+        assert!(said.contains("a number from 0 to 2"), "{said}");
+    }
+}
+
 /// AGENT-9. A call's `model` or `effort` string is one value per delegate, labelled as the
 /// planner's argument, and anything but a non-empty string is refused with a sentence naming the
 /// field. Rejects: a parser that hands the kernel a value labelled trusted, one that gives only
@@ -1049,6 +1095,49 @@ fn one_call_runs_each_delegate_on_its_own_model_and_effort() {
             (Some("haiku".to_string()), Some("max".to_string())),
         ]
     );
+}
+
+/// AGENT-10. A call whose `temperature` is a list as long as `each` starts each delegate at its own
+/// entry's figure, in the order of `each`. Rejects: a parser that gives every delegate the first
+/// figure, or one that reverses or drops the order.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn one_call_runs_each_delegate_at_its_own_temperature() {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = Scratch::new("delegate-temperature-each");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "fan a task out");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead]),
+        &mut sink,
+    )
+    .expect("policy");
+    let produced = with_tools(&workspace, |tools| {
+        spawn_agent(
+            &mut policy,
+            tools,
+            &mut crate::report::IgnoreReports,
+            &json!({
+                "kind": "reader",
+                "task": "x",
+                "each": ["a", "b"],
+                "temperature": [0.2, 1.3]
+            }),
+        )
+    });
+    let ran: Vec<Option<f64>> = produced
+        .delegate
+        .iter()
+        .map(|(_, seeded)| seeded.spec.temperature())
+        .collect();
+    assert_eq!(ran, vec![Some(0.2), Some(1.3)]);
 }
 
 /// What each delegate of one `spawn_agent` call runs on, from a fresh policy holding a `migrator`

@@ -1305,6 +1305,24 @@ private content is refused. The audit trail's record of a delegate's start names
 effort the call or its definition chose, where either chose one. The record of its end names the
 model and effort it ran on.
 
+### A delegate's temperature
+
+A call's `temperature` names the sampling temperature each delegate's requests ask for: a number
+from 0 to 2 for every delegate of the call, or a list as long as `each` with one for each, in the
+order of `each`. A figure written as a string is taken too. Any other value, or a list of another
+length, is refused, and nothing starts. A call without it sends no temperature, so each service
+keeps its own default, and no definition or setting names one.
+
+```json
+{"kind": "worker", "task": "Sketch one approach.", "temperature": [0.2, 1.3], "each": ["first idea", "second idea"]}
+```
+
+It is checked as `model` and `effort` are: read only while the run has met no untrusted content,
+and refused when taken from private content. It is sent as `temperature` only on the
+chat-completions protocol that OpenRouter and other [OpenAI-compatible
+gateways](../customize/providers/openai-compatible.md) speak. A delegate on another service runs at
+that service's default. A service that does not take the field may refuse the request.
+
 ## `load_skill`
 
 Reads one of the skills the planner was listed, or one `search_skills` found.

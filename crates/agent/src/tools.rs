@@ -16448,6 +16448,10 @@ fn spawn_agent<S: Sink, R: Reporter>(
         Ok(efforts) => efforts,
         Err(refusal) => return Produced::problem(refusal),
     };
+    let temperatures = match temperature_asked(arguments, tasks.len()) {
+        Ok(temperatures) => temperatures,
+        Err(refusal) => return Produced::problem(refusal),
+    };
     let wake_after = match wake_after_asked(arguments) {
         Ok(wake_after) => wake_after,
         Err(refusal) => return Produced::problem(refusal),
@@ -16505,6 +16509,11 @@ fn spawn_agent<S: Sink, R: Reporter>(
                     .and_then(Option::as_ref),
                 models_of_the_call: models.as_deref().unwrap_or_default(),
                 efforts_of_the_call: efforts.as_deref().unwrap_or_default(),
+                temperature: temperatures
+                    .as_ref()
+                    .and_then(|temperatures| temperatures.get(n))
+                    .and_then(Option::as_ref),
+                temperatures_of_the_call: temperatures.as_deref().unwrap_or_default(),
             },
             parent_left,
             // Read for each delegate, not once for the call: a fan-out takes time of its own.
@@ -17073,6 +17082,44 @@ fn effort_asked(
             "error: 'effort' must be one of {}, or a list of {delegates} of them, one for each \
              delegate in the order of 'each'",
             effort_levels().join(", ")
+        )
+    })
+}
+
+/// The sampling temperature a `spawn_agent` call names for each of its `delegates`, where it
+/// names one (AGENT-10).
+///
+/// A number from 0 to 2, or a list as long as `each` of such numbers. A figure written as a string
+/// is taken too. A figure outside that range, or anything that is not a number, is refused here
+/// before anything starts. The figure is labelled as the planner's argument and goes to the kernel
+/// as `effort` does, written out in its shortest form so the start record names it the way the
+/// request sends it.
+fn temperature_asked(
+    arguments: &Value,
+    delegates: usize,
+) -> Result<Option<Vec<Option<Labelled<String>>>>, String> {
+    let as_word = |given: &Value| match given {
+        Value::Number(figure) => Value::String(figure.to_string()),
+        other => other.clone(),
+    };
+    let words = match arguments.get("temperature") {
+        Some(Value::Array(entries)) => {
+            serde_json::json!({ "temperature": entries.iter().map(as_word).collect::<Vec<_>>() })
+        }
+        Some(given) => serde_json::json!({ "temperature": as_word(given) }),
+        None => serde_json::json!({}),
+    };
+    let figure = |word: &str| {
+        word.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|figure| figure.is_finite() && (0.0..=2.0).contains(figure))
+            .map(|figure| figure.to_string())
+    };
+    chosen_for_each(&words, "temperature", delegates, figure).map_err(|()| {
+        format!(
+            "error: 'temperature' must be a number from 0 to 2, or a list of {delegates} such \
+             numbers, one for each delegate in the order of 'each'"
         )
     })
 }

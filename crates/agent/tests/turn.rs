@@ -66163,6 +66163,198 @@ fn a_shaped_delegate_of_a_private_planner_answers_private() {
     );
 }
 
+/// AGENT-10. A `spawn_agent` call's `temperature` reaches the one request of a delegate whose
+/// definition declares an `answer:` shape, which does not go through the planner loop's request
+/// builder, and a delegate whose call named none sends no temperature. Rejects: an answer request
+/// built without the figure.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_calls_temperature_reaches_a_shaped_delegates_one_request() {
+    let scratch = Scratch::new("shaped-delegate-temperature");
+    let home = Scratch::new("shaped-delegate-temperature-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("verdict.md"),
+        "---\nname: verdict\ndescription: Says pass or fail.\nkind: reader\nanswer: \
+         {\"verdict\": {\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}\n---\n\n\
+         SAY-PASS-OR-FAIL\n",
+    )
+    .expect("write the definition");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-FOR-VERDICTS-AT-TEMPERATURE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"verdict","task":"VERDICT-AT-TEMPERATURE","temperature":0.7}"#,
+                ),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"verdict","task":"VERDICT-WITHOUT-TEMPERATURE"}"#,
+                ),
+                reply_with("nothing to add while it works"),
+                reply_with("nothing to add while it works"),
+                reply_with("relayed"),
+            ],
+        ),
+        (
+            "VERDICT-AT-TEMPERATURE",
+            vec![reply_with(r#"{"verdict": "pass"}"#)],
+        ),
+        (
+            "VERDICT-WITHOUT-TEMPERATURE",
+            vec![reply_with(r#"{"verdict": "pass"}"#)],
+        ),
+    ]);
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-FOR-VERDICTS-AT-TEMPERATURE").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let requests: Vec<String> = received.try_iter().collect();
+    let of_delegate = |task: &str| -> Vec<&String> {
+        requests
+            .iter()
+            .filter(|body| body.contains(task) && !body.contains("ASK-FOR-VERDICTS-AT-TEMPERATURE"))
+            .collect()
+    };
+    let warm = of_delegate("VERDICT-AT-TEMPERATURE");
+    assert_eq!(
+        warm.len(),
+        1,
+        "the shaped delegate did not send one request"
+    );
+    assert!(
+        warm[0].contains(r#""temperature":0.7"#),
+        "the shaped delegate did not ask for the temperature its call named: {}",
+        warm[0]
+    );
+    let plain = of_delegate("VERDICT-WITHOUT-TEMPERATURE");
+    assert_eq!(
+        plain.len(),
+        1,
+        "the other delegate did not send one request"
+    );
+    assert!(
+        !asks_for_a_temperature(plain[0]),
+        "a shaped delegate whose call named no temperature sent one: {}",
+        plain[0]
+    );
+}
+
+/// AGENT-10. The summary request a delegate's compaction makes carries the temperature its call
+/// named, and a summary of the turn's own conversation carries none. Rejects: a compaction request
+/// built without the delegate's figure.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_calls_temperature_reaches_that_delegates_compaction_request() {
+    let scratch = Scratch::new("compact-delegate-temperature");
+    for n in 1..=15 {
+        std::fs::write(scratch.path.join(format!("f{n}.txt")), format!("value {n}"))
+            .expect("write the file");
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut parent = vec![
+        tool_request(
+            "spawn_agent",
+            r#"{"kind":"reader","task":"DO-THE-WORK","temperature":0.7}"#,
+        ),
+        reply_with("waiting"),
+        reply_with("done"),
+    ]
+    .into_iter();
+    let mut delegate = (1..=15)
+        .map(|n| {
+            tool_request_with_usage(
+                "read_file",
+                &format!(r#"{{"path":"f{n}.txt"}}"#),
+                50_000,
+                10,
+            )
+        })
+        .chain(std::iter::once(reply_with_usage(
+            "read them all",
+            50_000,
+            10,
+        )));
+    let (endpoint, received) = serve_rounds(Vec::new(), false, move |body| {
+        if body.contains(A_SUMMARY_ASKING) {
+            return Some(Some(reply_with("they have been reading f1.txt onwards")));
+        }
+        match body.contains("DELEGATE-THE-WORK") {
+            true => parent.next().map(Some),
+            false => delegate.next().map(Some),
+        }
+    });
+
+    let mut conversation = a_long_conversation();
+    turn::resume(
+        &config_with_budget(&endpoint, 1_000),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("DELEGATE-THE-WORK"),
+        &mut conversation,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("turn runs");
+
+    // The turn's own summary is the one that holds the history it resumed from, and the delegate's
+    // is the one that holds the task the delegate was given.
+    let summaries: Vec<String> = received
+        .try_iter()
+        .filter(|body| body.contains(A_SUMMARY_ASKING))
+        .collect();
+    let (delegates, turns_own): (Vec<&String>, Vec<&String>) = summaries
+        .iter()
+        .partition(|body| body.contains("DO-THE-WORK"));
+    assert!(
+        !delegates.is_empty(),
+        "the delegate never compacted, so this says nothing about its summary request"
+    );
+    assert!(
+        turns_own
+            .iter()
+            .any(|body| body.contains("port the parser to the new lexer")),
+        "the turn never compacted, so this says nothing about its own summary request"
+    );
+    for body in delegates {
+        assert!(
+            body.contains(r#""temperature":0.7"#),
+            "the delegate's summary request lost the temperature its call named: {body}"
+        );
+    }
+    for body in turns_own {
+        assert!(
+            !asks_for_a_temperature(body),
+            "the turn's own summary request sent a temperature: {body}"
+        );
+    }
+}
+
+/// Whether a request body asks for a sampling temperature. The `spawn_agent` schema in the tool
+/// list names the field too, with an object after it, so a figure after the key is what counts.
+fn asks_for_a_temperature(body: &str) -> bool {
+    ["0", "1", "2"]
+        .iter()
+        .any(|digit| body.contains(&format!(r#""temperature":{digit}"#)))
+}
+
 /// DELEGATE-65, DELEGATE-66. An answer that fits reaches the caller as the driver's text from the
 /// shape gate. Rejects handing the caller the delegate's own reply in place of the reader's text.
 #[test]
@@ -67028,6 +67220,105 @@ fn a_calls_effort_reaches_the_delegates_request_over_its_definitions() {
     assert!(
         delegate.contains(r#""reasoning_effort":"high""#),
         "the delegate did not ask for the level its call named: {delegate}"
+    );
+}
+
+/// AGENT-10. A `spawn_agent` call's `temperature` reaches the request body of the delegate it
+/// starts, and neither the turn that made the call nor a delegate whose call named none sends one.
+/// Rejects: a temperature dropped between the call and the request, one sent on every request, and
+/// one that a delegate started without it inherits.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_calls_temperature_reaches_that_delegates_request_alone() {
+    let scratch = Scratch::new("delegate-call-temperature");
+    let home = Scratch::new("delegate-call-temperature-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("plain-reader.md"),
+        "---\nname: plain-reader\ndescription: Reads.\nkind: reader\n---\n\nREAD-PLAIN\n",
+    )
+    .expect("write the definition");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "DELEGATE-AT-CALL-TEMPERATURE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"plain-reader","task":"CHECK-AT-TEMPERATURE","temperature":0.7}"#,
+                ),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"plain-reader","task":"CHECK-WITHOUT-TEMPERATURE"}"#,
+                ),
+                // The planner is asked again at each wake, and the two delegates end in one wake
+                // or in two, so a reply for every possible ask keeps the count out of the test.
+                reply_with("nothing to add while it works"),
+                reply_with("nothing to add while it works"),
+                reply_with("delegates finished"),
+            ],
+        ),
+        ("CHECK-AT-TEMPERATURE", vec![reply_with("warm clear")]),
+        ("CHECK-WITHOUT-TEMPERATURE", vec![reply_with("plain clear")]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("DELEGATE-AT-CALL-TEMPERATURE").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let asks_for_one = asks_for_a_temperature;
+    let requests: Vec<String> = received.try_iter().collect();
+    assert!(
+        requests
+            .iter()
+            .any(|body| body.contains("DELEGATE-AT-CALL-TEMPERATURE")),
+        "the parent's request was not sent"
+    );
+    for body in requests
+        .iter()
+        .filter(|body| body.contains("DELEGATE-AT-CALL-TEMPERATURE"))
+    {
+        assert!(
+            !asks_for_one(body),
+            "the turn that made the call sent a temperature: {body}"
+        );
+    }
+
+    let warm = requests
+        .iter()
+        .find(|body| {
+            body.contains("CHECK-AT-TEMPERATURE") && !body.contains("DELEGATE-AT-CALL-TEMPERATURE")
+        })
+        .expect("the delegate's request was sent");
+    assert!(
+        warm.contains(r#""temperature":0.7"#),
+        "the delegate did not ask for the temperature its call named: {warm}"
+    );
+
+    let plain = requests
+        .iter()
+        .find(|body| {
+            body.contains("CHECK-WITHOUT-TEMPERATURE")
+                && !body.contains("DELEGATE-AT-CALL-TEMPERATURE")
+        })
+        .expect("the other delegate's request was sent");
+    assert!(
+        !asks_for_one(plain),
+        "a delegate whose call named no temperature sent one: {plain}"
     );
 }
 
