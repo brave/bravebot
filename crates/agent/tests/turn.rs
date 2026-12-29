@@ -97767,6 +97767,103 @@ fn a_line_that_could_not_start_after_a_call_that_named_a_directory_says_where_it
     );
 }
 
+/// CMDLINE-12: a line stopped with the turn in a carried directory is told as stopped, with the
+/// directory, and not as a failure that ran in a carried directory. The regression it rejects is
+/// the carried sentence added to a line the turn stopped, which did not fail for want of a
+/// directory.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_line_stopped_with_the_turn_in_a_carried_directory_does_not_say_it_was_carried() {
+    /// Stops the turn as a line that can be moved starts, once the first line has copied the note,
+    /// so only the second line is stopped whether or not the first is offered as movable.
+    struct StopTheSecondLine {
+        cancel: bravebot_core::cancel::Cancel,
+        copied: std::path::PathBuf,
+        notes: Vec<String>,
+    }
+
+    impl bravebot_agent::report::Reporter for StopTheSecondLine {
+        fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+        fn movable(&mut self, _handoff: bravebot_core::cancel::Handoff) {
+            if self.copied.exists() {
+                self.cancel.cancel();
+            }
+        }
+
+        fn tool_finished(&mut self, activity: bravebot_agent::report::Activity) {
+            self.notes.extend(activity.note);
+        }
+    }
+
+    let scratch = Scratch::new("cmdline-12-stopped-carried");
+    std::fs::create_dir_all(scratch.path.join("sub")).unwrap();
+    std::fs::write(scratch.path.join("sub").join("note.txt"), "one\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request(
+            "run",
+            r#"{"command":"cp note.txt copied","directory":"sub"}"#,
+        ),
+        tool_request("run", r#"{"command":"sleep 30"}"#),
+        reply_with("done"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let mut reporter = StopTheSecondLine {
+        cancel: cancel.clone(),
+        copied: scratch.path.join("sub").join("copied"),
+        notes: Vec::new(),
+    };
+
+    let mut conversation = bravebot_agent::Conversation::new();
+    let _ = turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("copy the note"),
+        &mut conversation,
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()),
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &cancel,
+    )
+    .outcome
+    .expect_err("a stopped turn must not succeed");
+
+    assert!(
+        reporter
+            .notes
+            .iter()
+            .any(|note| note.contains("stopped because the turn was cancelled")),
+        "the line was not stopped part way, so this is not the case under test: {:?}",
+        reporter.notes
+    );
+    let told_the_model: Vec<String> = conversation
+        .messages()
+        .iter()
+        .map(|stored| stored.message.content.text())
+        .filter(|text| text.contains("sleep 30"))
+        .collect();
+    assert!(
+        told_the_model
+            .iter()
+            .any(|text| text.contains("(in sub)") && text.contains("was started")),
+        "the model was not told the stopped line was started in sub: {told_the_model:?}"
+    );
+    assert!(
+        !told_the_model
+            .iter()
+            .any(|text| text.contains("carried from the last run")),
+        "a stopped line was told it failed in a carried directory: {told_the_model:?}"
+    );
+}
+
 /// CMDLINE-12: A call may name a directory to run in, inside the workspace.
 /// Absent one, a line runs where the last one ran, and the first runs at the workspace root.
 #[test]

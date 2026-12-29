@@ -1330,6 +1330,7 @@ session somewhere to keep one ([RUN-9](run.md#RUN-9)).
 `verified-by: bravebot_agent::turn::a_line_that_could_not_start_after_a_call_that_named_a_directory_says_where_it_ran`
 `verified-by: bravebot_agent::turn::a_background_line_that_could_not_start_after_a_call_that_named_a_directory_says_where_it_ran`
 `verified-by: bravebot_agent::turn::a_failed_run_at_the_root_after_a_call_that_named_it_as_dot_does_not_say_it_was_carried`
+`verified-by: bravebot_agent::turn::a_line_stopped_with_the_turn_in_a_carried_directory_does_not_say_it_was_carried`
 `verified-by: bravebot_agent::turn::a_run_in_a_directory_typed_with_a_climb_is_told_as_the_workspace_spells_it`
 `verified-by: bravebot_agent::turn::a_cd_stage_is_refused_before_asking_and_the_directory_argument_still_works`
 `verified-by: bravebot_agent::turn::a_ulimit_stage_is_refused_before_asking_and_the_sh_c_form_is_put_to_the_person_as_one_line`

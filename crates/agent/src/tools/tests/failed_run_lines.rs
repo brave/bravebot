@@ -727,6 +727,23 @@ fn a_failure_in_a_carried_directory_names_it_and_a_success_does_not() {
     let none = ended_told(&[Some(1)], &[false], None);
     assert_eq!(none, "It failed: step 1 exited 1.");
 
+    let handled = how_it_ended(
+        &StepsEnded {
+            codes: &[Some(1), Some(0)],
+            signals: &[None, None],
+            closed: &[false, false],
+            handled: &[true, false],
+            hardened: &[false, false],
+        },
+        None,
+    )
+    .run_in_carried(Some("sub"))
+    .describe();
+    assert_eq!(
+        handled,
+        "It exited 0. step 1 exited 1 and the line went on after ||."
+    );
+
     let ok = how_it_ended(
         &StepsEnded {
             codes: &[Some(0)],
