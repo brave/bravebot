@@ -4478,6 +4478,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Hold what the planner that started this delegate held when it sent its advice
+    /// (DELEGATE-70). Advice from a planner that held private content makes what the delegate
+    /// writes from here private, as a private message from a teammate does.
+    pub fn heard_from_planner(&mut self, planner_held: crate::label::Confidentiality) {
+        self.hold(
+            planner_held,
+            "the delegate was given advice from a planner that held private content",
+        );
+    }
+
     /// Refuse an action a `deny` rule covers, before anything is opened or started.
     ///
     /// Checked first at each gate, so a denied path is never read and a denied program never runs.

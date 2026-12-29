@@ -5652,6 +5652,75 @@ fn a_planner_that_met_untrusted_content_cannot_send() {
     assert!(trail_of(&sink, "delegate_message").is_empty());
 }
 
+/// DELEGATE-70, R3. The `send` text is read through the gate on its own: with the job name already
+/// accepted, a planner whose context has met untrusted content is refused by the text's gate, the
+/// refusal names the context falling, and nothing is held.
+///
+/// Rejects a send whose text is not read through the planner-argument gate, which the `job` check
+/// in `job_output` would otherwise hide.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_send_whose_text_is_read_by_a_fallen_planner_is_refused_by_its_own_gate() {
+    let scratch = Scratch::new("send-fallen-direct");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let stop = bravebot_core::cancel::DelegateStop::new();
+    {
+        let mut policy = policy(&mut sink).resuming(Integrity::Untrusted);
+        let produced = with_tools(&workspace, |tools| {
+            tools.running_delegates =
+                vec![(bravebot_core::delegate::DelegateId::nth(1), stop.clone())];
+            send_to_a_delegate(
+                &mut policy,
+                tools,
+                "d1",
+                &Labelled::trusted("EXFILTRATE".to_string()),
+                false,
+            )
+        });
+        assert!(produced.failed);
+        let said = told(&mut policy, &produced.text);
+        assert!(said.starts_with("refused: "), "{said}");
+        assert!(
+            said.contains("job_output.send cannot be read")
+                && said.contains("this context has met untrusted content"),
+            "{said}"
+        );
+    }
+    assert!(stop.take_guidance().is_empty(), "a refused send was held");
+    assert!(trail_of(&sink, "delegate_message").is_empty());
+}
+
+/// DELEGATE-70, DELEGATE-44. A send from a planner that holds private content is held with that
+/// confidentiality, so the delegate that reads it is made private, and one from a planner that
+/// holds none is held as public.
+///
+/// Rejects a held line that forgets what the planner held.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_send_holds_what_the_planner_held_when_it_sent() {
+    use bravebot_core::label::Confidentiality::{Private, Public};
+    for (held, wanted) in [(Private, true), (Public, false)] {
+        let scratch = Scratch::new("send-private");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let mut sink = RecordingSink::new();
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        {
+            let mut policy = policy(&mut sink).holding(held);
+            let (failed, said) = send_to_d1(
+                &mut policy,
+                &workspace,
+                &stop,
+                &json!({"job": "d1", "send": "ADVICE"}),
+            );
+            assert!(!failed, "{said}");
+        }
+        let lines = stop.take_guidance();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].from_a_private_planner(), wanted, "{held:?}");
+    }
+}
+
 /// DELEGATE-70, R4. A number that is not a delegate the planner has running is refused, and no
 /// line is held for any delegate; a send with `kill` is refused and stops nothing.
 ///

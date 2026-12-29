@@ -788,7 +788,7 @@ impl Drop for EndsItsTask<'_> {
         for _ in 0..self.stop.planner_messages_unread() {
             self.sink.emit(bravebot_core::event::Event::GatePassed {
                 gate: "delegate_message",
-                detail: format!("planner to delegate {}: not read by the delegate", self.id),
+                detail: format!("planner to {}: not read by the delegate", self.id),
             });
         }
     }
@@ -1893,6 +1893,58 @@ mod tests {
                 detail: "person to delegate d7, 6 character(s), labelled (T,pub): returned".into(),
             }]
         );
+    }
+
+    /// DELEGATE-70. Advice the delegate never read is dropped and counted: the trail has one
+    /// `delegate_message` entry naming the delegate and none of the words, and the person's own
+    /// line comes back to them unchanged.
+    ///
+    /// Rejects an entry in another wording, one that carries the advice, and advice handed to the
+    /// person as their line.
+    #[test]
+    fn unread_planner_advice_is_counted_in_the_trail_and_the_persons_line_still_returns() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut line = bravebot_core::cancel::GuidanceLine::default();
+        for c in "révise".chars() {
+            assert!(line.type_char(c));
+        }
+        stop.send_by_planner(
+            "TRY-THE-OTHER-FILE-FIRST",
+            bravebot_core::label::Confidentiality::Public,
+        )
+        .unwrap();
+        stop.guide(line).unwrap();
+        drop(EndsItsTask {
+            team: None,
+            stop: &stop,
+            id: bravebot_core::delegate::DelegateId::nth(7),
+            sink: &mut sink,
+        });
+        assert_eq!(
+            sink.events(),
+            &[
+                bravebot_core::event::Event::GatePassed {
+                    gate: "delegate_guidance",
+                    detail: "person to delegate d7, 6 character(s), labelled (T,pub): returned"
+                        .into(),
+                },
+                bravebot_core::event::Event::GatePassed {
+                    gate: "delegate_message",
+                    detail: "planner to d7: not read by the delegate".into(),
+                },
+            ]
+        );
+        assert!(
+            !format!("{:?}", sink.events()).contains("TRY-THE-OTHER"),
+            "the trail carries the advice"
+        );
+        let returned = stop.returned_guidance();
+        assert_eq!(
+            returned.iter().map(|line| line.text()).collect::<Vec<_>>(),
+            ["révise"]
+        );
+        assert!(returned.iter().all(|line| !line.by_planner()));
     }
 
     /// DELEGATE-56. A message accepted for a task whose delegate ends before its request is dropped

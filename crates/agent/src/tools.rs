@@ -15744,7 +15744,7 @@ fn send_to_a_delegate<S: Sink>(
             format!("error: {name} is not a delegate you started, so nothing was sent")
         });
     };
-    match stop.send_by_planner(&text) {
+    match stop.send_by_planner(&text, policy.context_confidentiality()) {
         Ok(()) => {
             policy.record_delegate_message_by_planner(*id);
             Produced::new(

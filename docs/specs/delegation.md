@@ -3608,6 +3608,11 @@ Advice unread when the run ends is dropped and counted in the trail as `planner 
 the delegate`; it is never given to the person as their own line. The trail records each message
 as a `delegate_message` entry naming the delegate and no word of the text.
 
+A send holds the confidentiality of the planner's context with the line. When the delegate takes a
+line sent from a planner that held private content, what the delegate writes from here is private,
+as it is after a private message from a teammate ([DELEGATE-44](#DELEGATE-44)); a line sent from
+a planner that held nothing private leaves the delegate as it was.
+
 **Why.** A planner that learns a delegate is going the wrong way could only stop it and start
 another, throwing away its work.
 
@@ -3623,6 +3628,11 @@ another, throwing away its work.
 `verified-by: bravebot_core::cancel::the_ninth_unread_line_is_refused_and_the_person_shares_the_bound`
 `verified-by: bravebot_core::cancel::nothing_is_held_for_an_ended_run_and_unread_advice_is_not_the_persons`
 `verified-by: bravebot_core::cancel::a_planners_line_is_marked_as_the_planners`
+`verified-by: bravebot_core::cancel::a_planners_line_keeps_what_the_planner_held`
+`verified-by: bravebot_agent::tools::tests::arguments::a_send_whose_text_is_read_by_a_fallen_planner_is_refused_by_its_own_gate`
+`verified-by: bravebot_agent::tools::tests::arguments::a_send_holds_what_the_planner_held_when_it_sent`
+`verified-by: bravebot_agent::delegate::unread_planner_advice_is_counted_in_the_trail_and_the_persons_line_still_returns`
+`verified-by: bravebot_agent::turn::advice_from_a_private_planner_makes_the_delegate_private_once_read`
 
 ## Known costs
 

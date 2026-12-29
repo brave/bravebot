@@ -1717,17 +1717,26 @@ fn take_session_messages<S: Sink, R: Reporter>(
 }
 
 /// Person-typed corrections are neither session prompts nor instructions to the approval classifier.
-fn take_guidance(task: &Task, conversation: &mut Conversation, sink: &mut dyn Sink) {
+fn take_guidance<S: Sink>(
+    task: &Task,
+    policy: &mut Policy<'_, S>,
+    conversation: &mut Conversation,
+) {
     if let (Some(spec), Some(handle)) = (&task.delegate, &task.stop) {
         for line in handle.take_guidance() {
             let from_planner = line.by_planner();
             crate::delegate::record_guidance(
-                sink,
+                policy.sink(),
                 spec.id(),
                 line.characters(),
                 from_planner,
                 "delivered",
             );
+            // Advice a private planner sent makes what this delegate writes private from here,
+            // as a private team message does (DELEGATE-70, DELEGATE-44).
+            if line.from_a_private_planner() {
+                policy.heard_from_planner(bravebot_core::label::Confidentiality::Private);
+            }
             // The planner's line is advice the driver framed as such, so a delegate never reads
             // it as the person's words (DELEGATE-70).
             let told = if from_planner {
@@ -1744,6 +1753,7 @@ fn take_guidance(task: &Task, conversation: &mut Conversation, sink: &mut dyn Si
                 Composed::Written,
                 Provenance::Driver,
             );
+            conversation.observed(policy.context_label());
         }
     }
 }
@@ -10223,15 +10233,37 @@ mod tests {
             let mut conversation = Conversation::new();
             let mut trail = bravebot_core::event::RecordingSink::new();
             let original = target.delegate.clone();
-            take_guidance(&sibling, &mut conversation, &mut trail);
+            {
+                let mut policy = begun(&mut trail);
+                take_guidance(&sibling, &mut policy, &mut conversation);
+            }
+            let guidance_events = |trail: &bravebot_core::event::RecordingSink| {
+                trail
+                    .events()
+                    .iter()
+                    .filter(|event| {
+                        matches!(
+                            event,
+                            bravebot_core::event::Event::GatePassed {
+                                gate: "delegate_guidance",
+                                ..
+                            }
+                        )
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
             assert!(conversation.messages().is_empty());
-            assert!(trail.events().is_empty());
-            take_guidance(&target, &mut conversation, &mut trail);
-            take_guidance(&target, &mut conversation, &mut trail);
+            assert!(guidance_events(&trail).is_empty());
+            {
+                let mut policy = begun(&mut trail);
+                take_guidance(&target, &mut policy, &mut conversation);
+                take_guidance(&target, &mut policy, &mut conversation);
+            }
             assert_eq!(target.delegate, original);
             assert_eq!(
-                trail.events(),
-                &[bravebot_core::event::Event::GatePassed {
+                guidance_events(&trail),
+                [bravebot_core::event::Event::GatePassed {
                     gate: "delegate_guidance",
                     detail: "person to delegate d1, 11 character(s), labelled (T,pub): delivered"
                         .into(),
@@ -10246,6 +10278,41 @@ mod tests {
                 Message::user("").role
             );
             assert!(!token.is_requested());
+        }
+
+        /// DELEGATE-70, DELEGATE-44. Advice a planner sent while it held private content makes what
+        /// the delegate writes private once the delegate reads it, and advice from a planner that
+        /// held nothing private, and a line the person typed, leave a public delegate public.
+        ///
+        /// Rejects a delegate that stays public after reading private-derived advice, and one made
+        /// private by advice that was not.
+        #[test]
+        fn advice_from_a_private_planner_makes_the_delegate_private_once_read() {
+            use bravebot_core::label::Confidentiality::{Private, Public};
+            for (held, becomes) in [
+                (Some(Private), Private),
+                (Some(Public), Public),
+                (None, Public),
+            ] {
+                let token = bravebot_core::cancel::DelegateStop::new();
+                match held {
+                    Some(held) => token.send_by_planner("use the staging key", held).unwrap(),
+                    None => {
+                        let mut line = bravebot_core::cancel::GuidanceLine::default();
+                        line.type_char('x');
+                        token.guide(line).unwrap();
+                    }
+                }
+                let target = Task::delegated(a_delegate_spec("reader", CapabilitySet::default()))
+                    .stoppable_by(token.clone());
+                let mut conversation = Conversation::new();
+                let mut trail = bravebot_core::event::RecordingSink::new();
+                let mut policy = begun(&mut trail);
+                assert_eq!(policy.context_confidentiality(), Public);
+                take_guidance(&target, &mut policy, &mut conversation);
+                assert_eq!(policy.context_confidentiality(), becomes, "{held:?}");
+                assert_eq!(conversation.holds(), becomes, "{held:?}");
+            }
         }
 
         /// A message taken out of the inbox is in no inbox any longer, so a turn that failed on the

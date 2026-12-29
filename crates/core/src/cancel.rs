@@ -17,6 +17,7 @@
 //! The flag only ever goes from unset to set. Reusing a token for a second turn would risk
 //! cancelling it before it began, so each turn gets a fresh one.
 
+use crate::label::Confidentiality;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
@@ -214,7 +215,7 @@ pub struct DelegateProgress {
 /// A line is the person's unless the planner that started the delegate sent it (DELEGATE-70), and
 /// that is a flag the driver sets, never one the text can carry.
 #[derive(Default, Clone)]
-pub struct GuidanceLine(Vec<char>, bool);
+pub struct GuidanceLine(Vec<char>, bool, bool);
 
 impl GuidanceLine {
     /// Refuse another key once the draft holds 4,000 characters.
@@ -241,6 +242,11 @@ impl GuidanceLine {
     /// Whether the planner that started the delegate sent the line and not the person.
     pub fn by_planner(&self) -> bool {
         self.1
+    }
+
+    /// Whether the planner held private content when it sent the line (DELEGATE-70).
+    pub fn from_a_private_planner(&self) -> bool {
+        self.2
     }
 }
 
@@ -297,7 +303,11 @@ impl DelegateStop {
     /// most [`MOST_PLANNER_MESSAGES`] times over the run, and while fewer than eight lines wait
     /// unread, the bound the person's lines share. Anything else is refused whole and nothing is
     /// held.
-    pub fn send_by_planner(&self, text: &str) -> Result<(), NotHeld> {
+    pub fn send_by_planner(
+        &self,
+        text: &str,
+        planner_holds: Confidentiality,
+    ) -> Result<(), NotHeld> {
         if text.trim().is_empty() {
             return Err(NotHeld::Blank);
         }
@@ -316,7 +326,11 @@ impl DelegateStop {
             return Err(NotHeld::Full);
         }
         inbox.sent_by_planner += 1;
-        inbox.waiting.push(GuidanceLine(keys, true));
+        inbox.waiting.push(GuidanceLine(
+            keys,
+            true,
+            planner_holds == Confidentiality::Private,
+        ));
         Ok(())
     }
 
@@ -719,14 +733,23 @@ mod tests {
     #[test]
     fn a_blank_or_overlong_message_is_refused_and_holds_nothing() {
         let stop = DelegateStop::new();
-        assert_eq!(stop.send_by_planner("  \n\t"), Err(NotHeld::Blank));
-        assert_eq!(stop.send_by_planner(""), Err(NotHeld::Blank));
         assert_eq!(
-            stop.send_by_planner(&"a".repeat(4_001)),
+            stop.send_by_planner("  \n\t", Confidentiality::Public),
+            Err(NotHeld::Blank)
+        );
+        assert_eq!(
+            stop.send_by_planner("", Confidentiality::Public),
+            Err(NotHeld::Blank)
+        );
+        assert_eq!(
+            stop.send_by_planner(&"a".repeat(4_001), Confidentiality::Public),
             Err(NotHeld::TooLong)
         );
         assert!(stop.take_guidance().is_empty(), "a refused text was held");
-        assert_eq!(stop.send_by_planner(&"é".repeat(4_000)), Ok(()));
+        assert_eq!(
+            stop.send_by_planner(&"é".repeat(4_000), Confidentiality::Public),
+            Ok(())
+        );
         assert_eq!(stop.take_guidance().len(), 1);
     }
 
@@ -738,14 +761,20 @@ mod tests {
     fn the_eleventh_message_to_one_delegate_is_refused() {
         let stop = DelegateStop::new();
         for n in 0..MOST_PLANNER_MESSAGES {
-            assert_eq!(stop.send_by_planner(&format!("advice {n}")), Ok(()));
+            assert_eq!(
+                stop.send_by_planner(&format!("advice {n}"), Confidentiality::Public),
+                Ok(())
+            );
             assert_eq!(stop.take_guidance().len(), 1);
         }
-        assert_eq!(stop.send_by_planner("one more"), Err(NotHeld::TooMany));
+        assert_eq!(
+            stop.send_by_planner("one more", Confidentiality::Public),
+            Err(NotHeld::TooMany)
+        );
         assert!(stop.take_guidance().is_empty(), "the eleventh was held");
         let other = DelegateStop::new();
         assert_eq!(
-            other.send_by_planner("fresh"),
+            other.send_by_planner("fresh", Confidentiality::Public),
             Ok(()),
             "the bound was shared"
         );
@@ -760,14 +789,20 @@ mod tests {
     fn the_ninth_unread_line_is_refused_and_the_person_shares_the_bound() {
         let stop = DelegateStop::new();
         for n in 0..4 {
-            assert_eq!(stop.send_by_planner(&format!("advice {n}")), Ok(()));
+            assert_eq!(
+                stop.send_by_planner(&format!("advice {n}"), Confidentiality::Public),
+                Ok(())
+            );
         }
         for _ in 0..4 {
             let mut line = GuidanceLine::default();
             line.type_char('x');
             assert!(stop.guide(line).is_ok());
         }
-        assert_eq!(stop.send_by_planner("ninth"), Err(NotHeld::Full));
+        assert_eq!(
+            stop.send_by_planner("ninth", Confidentiality::Public),
+            Err(NotHeld::Full)
+        );
         assert_eq!(stop.take_guidance().len(), 8, "a ninth line was held");
     }
 
@@ -779,16 +814,41 @@ mod tests {
     #[test]
     fn nothing_is_held_for_an_ended_run_and_unread_advice_is_not_the_persons() {
         let stop = DelegateStop::new();
-        assert_eq!(stop.send_by_planner("unread advice"), Ok(()));
+        assert_eq!(
+            stop.send_by_planner("unread advice", Confidentiality::Public),
+            Ok(())
+        );
         let mut line = GuidanceLine::default();
         line.type_char('p');
         assert!(stop.guide(line).is_ok());
         assert_eq!(stop.finish_guidance(), vec![1], "only the person's line");
         assert_eq!(stop.planner_messages_unread(), 1);
-        assert_eq!(stop.send_by_planner("late"), Err(NotHeld::Ended));
+        assert_eq!(
+            stop.send_by_planner("late", Confidentiality::Public),
+            Err(NotHeld::Ended)
+        );
         let returned = stop.returned_guidance();
         assert_eq!(returned.len(), 1);
         assert!(!returned[0].by_planner(), "advice went back to the person");
+    }
+
+    /// DELEGATE-70. A line says whether the planner held private content when it sent it.
+    ///
+    /// Rejects a line that forgets what the planner held.
+    #[test]
+    fn a_planners_line_keeps_what_the_planner_held() {
+        let stop = DelegateStop::new();
+        assert_eq!(stop.send_by_planner("a", Confidentiality::Private), Ok(()));
+        assert_eq!(stop.send_by_planner("b", Confidentiality::Public), Ok(()));
+        let taken = stop.take_guidance();
+        assert_eq!(
+            taken
+                .iter()
+                .map(GuidanceLine::from_a_private_planner)
+                .collect::<Vec<_>>(),
+            vec![true, false]
+        );
+        assert!(!GuidanceLine::default().from_a_private_planner());
     }
 
     /// DELEGATE-70, R2. A line the planner sent says so, and one the person typed does not.
@@ -797,7 +857,10 @@ mod tests {
     #[test]
     fn a_planners_line_is_marked_as_the_planners() {
         let stop = DelegateStop::new();
-        assert_eq!(stop.send_by_planner("go left"), Ok(()));
+        assert_eq!(
+            stop.send_by_planner("go left", Confidentiality::Public),
+            Ok(())
+        );
         let mut line = GuidanceLine::default();
         line.type_char('y');
         assert!(stop.guide(line).is_ok());
