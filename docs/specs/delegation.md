@@ -660,6 +660,12 @@ The tool's description names neither bound. Delegates read it too, and a model t
 has left spends them. The refusal a request meets at the ceiling names the figure, since that is
 when the run that asked can act on it.
 
+The text of the tool's `kind` parameter does say which definitions cannot delegate: the line of one
+whose own file takes delegating away (it names its `tools:` without `spawn_agent`, or names an
+empty list of delegates it may start) ends with "Its delegates cannot start delegates of their
+own." That is a fact about the definition and not a bound on the tree, so the planner can give such
+a delegate work that is its own and split a fan-out across several delegates itself.
+
 That reasoning concerns the depth and the ceiling on running delegates, which are bounds on the
 tree. It does not extend to the rounds one delegate may make: the text of the tool's `kind`
 parameter names each kind's own round limit ([DELEGATE-6](#DELEGATE-6)), so that the planner can
@@ -704,6 +710,7 @@ reader holding every tool a reader has, and the narrowing a person wrote would l
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_delegate_is_offered_a_way_to_delegate_only_above_the_bottom_of_the_tree`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_way_to_delegate_is_described_without_the_numbers_that_bound_it`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_kind_the_planner_may_pick_names_the_rounds_it_allows`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_definition_that_cannot_delegate_is_offered_as_one`
 `verified-by: bravebot_core::policy::a_definition_that_names_its_tools_without_spawn_agent_cannot_delegate`
 `verified-by: bravebot_core::policy::a_delegate_refused_at_the_ceiling_is_recorded_only_as_refused`
 `verified-by: bravebot_agent::delegate::a_delegate_is_told_whether_it_may_delegate_by_where_it_sits`

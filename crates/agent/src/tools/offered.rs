@@ -3556,10 +3556,17 @@ fn offer_kinds(tools: &mut [Tool], delegates: &bravebot_core::delegate::Definiti
                 }
                 false => "",
             };
+            // A definition whose own file takes delegating away is said to, since a task that
+            // fans work out to sub-delegates cannot be done by one. A sentence about the kind is
+            // not a bound on the tree, which DELEGATE-7 keeps out of the descriptions.
+            let alone = match definition.takes_delegating_away() {
+                true => " Its delegates cannot start delegates of their own.",
+                false => "",
+            };
             // The kind's own figure, so a task can be sized to it. Not the definition's
             // `rounds:` and not the kind's ceiling, which the person who wrote the file owns.
             format!(
-                "\n- {}: {} (limit: {} rounds; a round is one reply with its tool calls){apart}",
+                "\n- {}: {} (limit: {} rounds; a round is one reply with its tool calls){apart}{alone}",
                 definition.name(),
                 definition.description(),
                 definition.kind().rounds_within(delegates.rounds_ceiling())
