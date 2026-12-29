@@ -1530,6 +1530,11 @@ mod tests {
             !is_withdrawn(&invalid, Some(&home), "keeper"),
             "the lookalike's withdrawal reached the directory whose name is not text"
         );
+        assert!(restore(&invalid, &home, "keeper").is_err(), "restored");
+        assert!(
+            is_withdrawn(&lookalike, Some(&home), "keeper"),
+            "a restore in the directory whose name is not text removed the lookalike's withdrawal"
+        );
     }
 
     /// BOT-16, MEMORY-15: the folder-based check the bot turns use sees a withdrawal made for the
