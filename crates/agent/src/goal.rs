@@ -43,8 +43,9 @@ use crate::processor::Chat;
 mod standing;
 
 pub use standing::{
-    Asked, MAX_IDLE_ROUNDS, MAX_ROUNDS, Next, Running, Settled, Started, held, parse,
-    refuses_a_turns_loop, settle, start, taken_off_by_a_loop,
+    Asked, DELEGATE_GOAL_MAX_ROUNDS, DelegateGoalResult, GoalOutcome, MAX_IDLE_ROUNDS, MAX_ROUNDS,
+    Next, Running, Settled, Started, held, parse, refuses_a_turns_loop, settle, start,
+    taken_off_by_a_loop,
 };
 
 /// What the model is told it is doing.
