@@ -54,7 +54,7 @@ const WORKSPACE_AGENTS: &str = ".bravebot/agents";
 
 /// Every key [`read_definition`] reads. Any other key a file declares is carried out on the
 /// definition as unread (DELEGATE-19).
-const READ: [&str; 16] = [
+const READ: [&str; 17] = [
     "name",
     "description",
     "kind",
@@ -67,6 +67,7 @@ const READ: [&str; 16] = [
     "spawns",
     "rounds",
     "budget",
+    "goal",
     "answer",
     "memory",
     "isolation",
@@ -109,6 +110,10 @@ enum Read {
         /// Whether an `answer:` line was written that the shape grammar cannot read. The
         /// definition loads with no shape (DELEGATE-65).
         answer_not_a_shape: bool,
+        /// Whether the file wrote both a `goal:` and an `answer:` shape. The definition loads
+        /// with the shape and no goal, since an answer with a shape is one request with no round
+        /// to judge (DELEGATE-66, DELEGATE-70).
+        goal_with_answer: bool,
     },
     /// Not a definition at all: no `name`, so nothing claimed to be one.
     ///
@@ -124,6 +129,8 @@ enum Read {
     NotACount,
     /// A definition whose `budget:` is not a count of tokens above zero, which is also not loaded.
     NotABudget,
+    /// A definition whose `goal:` is longer than a goal may be, which is also not loaded.
+    NotAGoal,
     /// A definition whose `mode:` is none of `primary`, `subagent` and `all`, which is also not
     /// loaded: its author believes a use is taken away, and loading it for both would give the one
     /// they meant to withhold (ADDRESS-14).
@@ -287,6 +294,25 @@ fn read_definition(text: &str, origin: &str) -> Read {
         }
     }
 
+    // The condition its delegate is judged against (DELEGATE-70). Refused as `budget:` is, since
+    // its author believes it is in force, where it is longer than a goal may be. An empty line
+    // names none. Where the file also gives its answer a shape the goal is dropped and said below.
+    let mut goal_with_answer = false;
+    if let Some(written) = declared
+        .get("goal")
+        .map(|g| g.trim())
+        .filter(|g| !g.is_empty())
+    {
+        if !bravebot_core::delegate::is_a_goal(written) {
+            return Read::NotAGoal;
+        }
+        if definition.answer().is_some() {
+            goal_with_answer = true;
+        } else {
+            definition = definition.with_goal(written);
+        }
+    }
+
     // `project` and `local` are one file here, since whether it is committed is the person's to
     // decide. Any other value, `user` included, loads the definition keeping nothing, because a
     // definition written for another agent would otherwise be lost over where its notes go, and
@@ -356,6 +382,7 @@ fn read_definition(text: &str, origin: &str) -> Read {
         no_effort,
         unread_writes,
         answer_not_a_shape,
+        goal_with_answer,
     }
 }
 
@@ -1034,6 +1061,7 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
             no_effort,
             unread_writes,
             answer_not_a_shape,
+            goal_with_answer,
         } => {
             if declares_servers {
                 notices.push(Notice::from_message(t!(
@@ -1088,6 +1116,12 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
                     definition = origin
                 )));
             }
+            if goal_with_answer {
+                notices.push(Notice::from_message(t!(
+                    delegate_goal_with_answer,
+                    definition = origin
+                )));
+            }
             if !unread_writes.is_empty() {
                 notices.push(Notice::from_message(t!(
                     delegate_writes_not_read,
@@ -1110,7 +1144,11 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
             }
         }
         Read::NotOne => return,
-        refused @ (Read::NotACount | Read::NotABudget | Read::NotAMode | Read::AnswerNotOwned) => {
+        refused @ (Read::NotACount
+        | Read::NotABudget
+        | Read::NotAGoal
+        | Read::NotAMode
+        | Read::AnswerNotOwned) => {
             notices.extend(refusal(&refused, origin).map(Notice::from_message));
             return;
         }
@@ -1124,6 +1162,11 @@ fn refusal(read: &Read, origin: &str) -> Option<String> {
     match read {
         Read::NotACount => Some(t!(delegate_rounds_not_a_count, definition = origin)),
         Read::NotABudget => Some(t!(delegate_budget_not_a_count, definition = origin)),
+        Read::NotAGoal => Some(t!(
+            delegate_goal_not_a_condition,
+            definition = origin,
+            most = bravebot_core::delegate::MOST_GOAL_CHARS
+        )),
         Read::NotAMode => Some(t!(delegate_mode_not_a_use, definition = origin)),
         Read::AnswerNotOwned => Some(t!(delegate_answer_not_owned, definition = origin)),
         _ => None,
@@ -1744,6 +1787,7 @@ mod tests {
             Read::NotOne => panic!("not read as a definition at all"),
             Read::NotACount => panic!("skipped: its rounds are not a count"),
             Read::NotABudget => panic!("skipped: its budget is not a count of tokens"),
+            Read::NotAGoal => panic!("skipped: its goal is not a condition"),
             Read::NotAMode => panic!("skipped: its mode is not primary, subagent or all"),
             Read::AnswerNotOwned => panic!("skipped: its answer shape is not the person's"),
             Read::Skipped(why) => panic!("skipped: {why}"),
@@ -2663,6 +2707,90 @@ mod tests {
             [
                 ".bravebot/agents/migrator.md was skipped: its budget must be a count of tokens \
                  above zero, such as 500k or 2m"
+            ]
+        );
+    }
+
+    /// DELEGATE-70. A `goal:` line is kept on the definition as the condition it names, trimmed,
+    /// and an absent or empty line names none. Rejects: a reader that drops the key, one that
+    /// keeps its quotes or padding, and one that reports the key as unread.
+    #[test]
+    fn a_definition_reads_the_goal_it_names() {
+        let read = |line: &str| {
+            definition_of(&format!(
+                "---\nname: migrator\ndescription: a staged refactor\nkind: worker\n{line}---\n\n\
+                 body\n"
+            ))
+        };
+
+        let named = read("goal: \"  every test passes  \"\n");
+        assert_eq!(named.goal(), Some("every test passes"));
+        assert!(
+            named.unread_keys().is_empty(),
+            "goal was reported unread: {:?}",
+            named.unread_keys()
+        );
+        assert_eq!(read("goal:\n").goal(), None);
+        assert_eq!(read("").goal(), None);
+    }
+
+    /// DELEGATE-70. A goal longer than a goal may be is refused like a bad `budget:` and said, so
+    /// whoever wrote it is not left believing it is in force. Rejects: a reader that truncates
+    /// the line or drops it silently.
+    #[test]
+    fn a_goal_line_longer_than_a_goal_may_be_is_not_a_definition() {
+        let long = "x".repeat(bravebot_core::delegate::MOST_GOAL_CHARS + 1);
+        let text =
+            format!("---\nname: migrator\ndescription: d\nkind: worker\ngoal: {long}\n---\n");
+        assert!(matches!(read_definition(&text, "test"), Read::NotAGoal));
+        let mut definitions = Definitions::default();
+        let mut notices = Vec::new();
+        admit(
+            read_definition(&text, ".bravebot/agents/migrator.md"),
+            ".bravebot/agents/migrator.md",
+            &mut definitions,
+            &mut notices,
+        );
+        assert!(definitions.get("migrator").is_none());
+        let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with(".bravebot/agents/migrator.md was skipped: its goal must be")
+                && said[0].contains(&bravebot_core::delegate::MOST_GOAL_CHARS.to_string()),
+            "{said:?}"
+        );
+
+        let exact = "x".repeat(bravebot_core::delegate::MOST_GOAL_CHARS);
+        let kept = definition_of(&format!(
+            "---\nname: migrator\ndescription: d\nkind: worker\ngoal: {exact}\n---\n"
+        ));
+        assert_eq!(kept.goal().map(str::len), Some(exact.len()));
+    }
+
+    /// DELEGATE-66, DELEGATE-70. A file giving its answer a shape and also a goal loads with the
+    /// shape and no goal, and says so. Rejects: a reader that keeps both, so a one-request
+    /// delegate carries a goal that the kernel then has to refuse at every start.
+    #[test]
+    fn a_goal_beside_an_answer_shape_is_dropped_and_said() {
+        let text = "---\nname: verdict\ndescription: d\nkind: reader\nanswer: \
+                    '{\"verdict\":{\"type\":\"enum\",\"values\":[\"pass\",\"fail\"]}}'\ngoal: be right\n---\n";
+        let mut definitions = Definitions::default();
+        let mut notices = Vec::new();
+        admit(
+            read_definition(text, ".bravebot/agents/verdict.md"),
+            ".bravebot/agents/verdict.md",
+            &mut definitions,
+            &mut notices,
+        );
+        let loaded = definitions.get("verdict").unwrap();
+        assert!(loaded.answer().is_some());
+        assert_eq!(loaded.goal(), None);
+        let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                ".bravebot/agents/verdict.md loaded with no goal: a definition that gives its \
+              answer a shape is one request with no rounds to judge"
             ]
         );
     }

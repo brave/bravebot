@@ -2531,6 +2531,33 @@ delegate-answered = { $rounds ->
 delegate-budget-answered = it spent its budget of { $budget } tokens, so it may not be finished
 delegate-budget-spent = having spent its budget of { $budget } tokens
 
+# Added to the note where the delegate had a goal, one for each way the goal ended. `rounds` is how
+# many times the work was sent back, a count. The judge's own words are not in any of them: they go
+# to the planner alone.
+delegate-goal-met = { $rounds ->
+    [0] its goal was met without being sent back
+    [one] its goal was met after being sent back { $rounds } time
+   *[other] its goal was met after being sent back { $rounds } times
+    }
+delegate-goal-never = its goal can never be met
+delegate-goal-gave-up = { $rounds ->
+    [one] it gave up on its goal after being sent back { $rounds } time
+   *[other] it gave up on its goal after being sent back { $rounds } times
+    }
+# The same, where the judge said the goal was not met and gave no reason.
+delegate-goal-gave-up-no-reason = { $rounds ->
+    [one] it gave up on its goal after being sent back { $rounds } time, as the judge gave no reason
+   *[other] it gave up on its goal after being sent back { $rounds } times, as the judge gave no reason
+    }
+# The same, where the judge could not be reached or read, so there is no reason to give.
+delegate-goal-judge-unavailable = { $rounds ->
+    [one] it gave up on its goal after being sent back { $rounds } time, as the judge could not be reached or read
+   *[other] it gave up on its goal after being sent back { $rounds } times, as the judge could not be reached or read
+    }
+# The same, where the delegate had no tools left, so no judge was asked and there is no reason.
+delegate-goal-no-tools-left = it gave up on its goal as it had no tools left to do more with, so no judge was asked
+delegate-goal-budget-spent = it spent its token budget before its goal was met
+
 # What the delegate did. `commands` and `writes` are the two counts below, `place` is one of the
 # two places after them, and `work` in the last is the sentence made of those, to which the number
 # of writes that landed in the session's own directory is added.
@@ -6638,6 +6665,13 @@ delegate-rounds-not-a-count = { $definition } was skipped: its rounds must be a 
 # A definition's budget line is not a count of tokens above zero, so the file did not load. The
 # definition is its file's path. "budget" is the key and stays as it is.
 delegate-budget-not-a-count = { $definition } was skipped: its budget must be a count of tokens above zero, such as 500k or 2m
+# A definition's goal line is longer than a goal may be, so the file did not load. The definition is
+# its file's path and the figure is a count of characters. "goal" is the key and stays as it is.
+delegate-goal-not-a-condition = { $definition } was skipped: its goal must be a condition of at most { $most } characters
+# A definition wrote a goal and also gave its answer a shape, so it loaded with the shape and no
+# goal: an answer with a shape is one request with no round to judge. The definition is its file's
+# path. "goal" and "answer" are the keys and stay as they are.
+delegate-goal-with-answer = { $definition } loaded with no goal: a definition that gives its answer a shape is one request with no rounds to judge
 # A definition's answer line is not a shape the result-shape grammar reads, so the definition loaded
 # with no answer shape. The definition is its file's path. "answer" is the key and stays as it is.
 delegate-answer-not-a-shape = { $definition } loaded with no answer shape: its answer line is not a shape of fields, each an enum, a number or integer in a range, a boolean, an id, or a short list of these

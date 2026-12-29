@@ -191,6 +191,10 @@ struct Queued {
     params: Value,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one capability the client advertised at initialize, read once"
+)]
 struct Shared {
     write: Writer,
     wake: Box<dyn Fn() + Send>,
@@ -207,6 +211,8 @@ struct Shared {
     wants_compaction: bool,
     /// Whether the client advertised `session.notices` at `initialize` (ACP-17), the same way.
     wants_notices: bool,
+    /// Whether the client advertised `session.agents` at `initialize` (ACP-22), the same way.
+    wants_agents: bool,
     /// Whether the client advertised `elicitation.form` in `initialize`, which is whether the
     /// planner's own questions are put to it as forms (ACP-16). Nothing is assumed before then.
     forms: bool,
@@ -372,6 +378,7 @@ impl Acp {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         // A home-only key: no checkout's file is read for it, so no project is passed.
@@ -568,6 +575,7 @@ impl Acp {
         let mut shared = self.lock();
         shared.wants_compaction = session["compaction"].is_object();
         shared.wants_notices = session["notices"].is_object();
+        shared.wants_agents = session["agents"].is_object();
         shared.forms = forms;
         drop(shared);
         initialized(params, &self.sign_in)
@@ -1657,6 +1665,38 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                     shared.end_wait(&session, &Some(id.to_string()));
                 }
             }
+            // The session's agents (ACP-22), for a client that advertised `session.agents` and
+            // for nobody else. The bridge's list is projected entry by entry: the driver's own
+            // spelling of the number, the kind and task the planner wrote, the state, and the
+            // driver's note, each cut as a reply is. The position in the list tells apart two
+            // agents that were given the same number. Nothing here is read to decide anything,
+            // and a delegate's own lines are not in the event to begin with (VIEW-35).
+            if !shared.wants_agents || data["agents"].as_array().is_none() {
+                return;
+            }
+            let agents: Vec<Value> = agents
+                .iter()
+                .enumerate()
+                .map(|(position, agent)| {
+                    json!({
+                        "position": position,
+                        "id": agent["id"].as_str().map(plain),
+                        "kind": agent["kind"].as_str().map(plain),
+                        "task": agent["task"].as_str().map(plain),
+                        "state": agent["state"].as_str().map(plain),
+                        "note": agent["note"].as_str().map(plain),
+                    })
+                })
+                .collect();
+            shared.notify(
+                &session,
+                json!({
+                    "sessionUpdate": "agents_update",
+                    "agents": agents,
+                    "started": data["started"],
+                    "working": data["working"],
+                }),
+            );
         }
         // The session's title, first set from the person's own prompt (SESSION-4) or renamed, with
         // its control characters pictured as any text sent over ACP is (ACP-6).
@@ -3573,6 +3613,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         on_event(
@@ -3638,6 +3679,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         let rows = json!({ "rows": [
@@ -3673,6 +3715,7 @@ mod tests {
             forms: false,
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
         }));
         on_event(
             &shared,
@@ -3703,6 +3746,7 @@ mod tests {
             forms: false,
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
         }));
         on_event(
             &shared,
@@ -3737,6 +3781,7 @@ mod tests {
             forms: false,
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
         }));
         on_event(
             &shared,
@@ -3960,6 +4005,7 @@ mod tests {
             forms: false,
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
         }));
         on_event(
             &shared,
@@ -4008,6 +4054,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         let moved = |mode: &str| json!({ "permissionMode": mode });
@@ -4131,6 +4178,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         let data = json!({
@@ -4323,6 +4371,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         let started = json!({"call": 1, "verb": "Download", "target": "https://example.com/blob",
@@ -4368,6 +4417,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         (shared, written)
@@ -4577,6 +4627,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         let event = |name: &'static str, call: Value, failed: bool| {
@@ -4860,6 +4911,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         };
         question(
@@ -4915,6 +4967,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         };
         let request = bravebot_agent::confirm::PathRequest {
@@ -4982,6 +5035,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         };
         question(
@@ -5030,6 +5084,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         };
         question(
@@ -5060,6 +5115,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms,
         };
         (shared, written)
@@ -5238,6 +5294,7 @@ mod tests {
                 queued: Vec::new(),
                 wants_compaction: false,
                 wants_notices: false,
+                wants_agents: false,
                 forms: false,
             }));
 
@@ -5451,6 +5508,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction,
             wants_notices,
+            wants_agents: false,
             forms: false,
         }));
         (shared, written)
@@ -5481,6 +5539,116 @@ mod tests {
             flags(json!({"compaction": {}, "notices": {}})),
             (true, true)
         );
+    }
+
+    /// ACP-22: `initialize` reads `session.agents` as an object and nothing else named there, a
+    /// boolean, a string, `null` or absent turns it on. A reader that took any truthy value, or
+    /// the key of another capability, would turn it on for a client that never asked.
+    #[test]
+    fn initialize_reads_the_agents_capability_only_as_an_object() {
+        let flag = |capabilities: Value| {
+            let mut acp = Acp::new(Box::new(|_| {}), Box::new(|| {}), None);
+            acp.initialize(&json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {"session": capabilities},
+            }));
+            let shared = acp
+                .shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            shared.wants_agents
+        };
+        assert!(!flag(json!({})));
+        assert!(!flag(json!({"agents": null})));
+        assert!(!flag(json!({"agents": true})));
+        assert!(!flag(json!({"agents": "yes"})));
+        assert!(!flag(json!({"compaction": {}, "notices": {}})));
+        assert!(flag(json!({"agents": {}})));
+    }
+
+    /// The `agents` event of a bridge session, as `announce_agents` sends it, plus a line a
+    /// delegate printed, which no real event carries, to show nothing copies a key it was not
+    /// told to.
+    fn session_agents_event() -> Value {
+        json!({
+            "agents": [
+                {
+                    "id": "d1", "kind": "reader", "task": "look at <script>x()</script> ![p](http://e/x.png)",
+                    "state": "finished", "note": "reader d1 finished (2 tool calls)",
+                    "output": "DELEGATE SAID THIS", "transcript": ["and this"],
+                },
+                {"id": "d1", "kind": "reader", "task": "again", "state": "working", "note": null},
+                {"id": "d2.1", "kind": "worker", "task": "cut off", "state": "failed", "note": null},
+            ],
+            "started": 3,
+            "working": 1,
+        })
+    }
+
+    /// ACP-22: two agents can have the same id, since a number is used again after its first agent
+    /// ended, so only `position` tells two entries apart, and nothing a delegate printed may reach
+    /// the editor, since it may have met untrusted bytes. Rejects a projection that keys entries by
+    /// id, one that copies a key of the entry beyond the five, and one that sends a task uncut.
+    #[test]
+    fn an_advertising_client_is_sent_the_agents_with_a_position_and_nothing_a_delegate_said() {
+        let (shared, written) = shared_with(false, false, Session::default());
+        shared.lock().unwrap().wants_agents = true;
+        on_event(&shared, Event::new("agents", "s", session_agents_event()));
+        let sent = written.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["params"]["sessionId"], "s");
+        let update = &sent[0]["params"]["update"];
+        assert_eq!(update["sessionUpdate"], "agents_update");
+        assert_eq!(update["started"], 3);
+        assert_eq!(update["working"], 1);
+        let agents = &update["agents"];
+        assert_eq!(agents.as_array().map(Vec::len), Some(3));
+        assert_eq!(agents[0]["position"], 0);
+        assert_eq!(agents[1]["position"], 1);
+        assert_eq!(agents[0]["id"], "d1");
+        assert_eq!(agents[1]["id"], "d1");
+        assert_eq!(agents[2]["id"], "d2.1");
+        assert_eq!(agents[2]["position"], 2);
+        assert_eq!(agents[0]["state"], "finished");
+        assert_eq!(agents[1]["state"], "working");
+        assert_eq!(agents[2]["state"], "failed");
+        assert_eq!(agents[0]["note"], "reader d1 finished (2 tool calls)");
+        assert!(agents[1]["note"].is_null());
+        assert!(agents[2]["note"].is_null());
+        for agent in agents.as_array().into_iter().flatten() {
+            let mut keys: Vec<&str> = agent
+                .as_object()
+                .into_iter()
+                .flat_map(|object| object.keys().map(String::as_str))
+                .collect();
+            keys.sort_unstable();
+            assert_eq!(keys, ["id", "kind", "note", "position", "state", "task"]);
+        }
+        let task = agents[0]["task"].as_str().unwrap_or_default();
+        assert!(!task.contains("<script>") && !task.contains("!["), "{task}");
+        let all = update.to_string();
+        assert!(
+            !all.contains("DELEGATE SAID THIS") && !all.contains("and this"),
+            "{all}"
+        );
+    }
+
+    /// ACP-22: a client that did not advertise `session.agents` is sent nothing for an `agents`
+    /// event. Rejects sending it an `agents_update` it never asked for.
+    #[test]
+    fn a_client_that_did_not_advertise_agents_is_sent_nothing_for_them() {
+        let (shared, written) = shared_with(true, true, Session::default());
+        on_event(&shared, Event::new("agents", "s", session_agents_event()));
+        assert!(written.lock().unwrap().is_empty());
+    }
+
+    /// ACP-22: an `agents` event with no list is sent as nothing, not as an empty update.
+    #[test]
+    fn an_agents_event_with_no_list_is_not_sent() {
+        let (shared, written) = shared_with(false, false, Session::default());
+        shared.lock().unwrap().wants_agents = true;
+        on_event(&shared, Event::new("agents", "s", json!({"started": 1})));
+        assert!(written.lock().unwrap().is_empty());
     }
 
     /// ACP-17: a narration tagged `summary-failed` or `fallback` is a `notice` for a client that

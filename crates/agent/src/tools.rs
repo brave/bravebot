@@ -2807,6 +2807,57 @@ pub(crate) fn file_wait_tag(name: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether `name` matches one of the built-in tools this program dispatches on at all, whether or
+/// not this turn offers it. A built-in name outside this set falls through the match below to the
+/// final arm, which answers it with "no such tool". An `mcp__` name is never in this set either,
+/// but is not answered that way: an offered one is dispatched to its server from a match arm of
+/// its own, and the guard beside this call lets the name through to the delegate refusal
+/// separately, by its prefix. Checked before `refused_to_delegate` so a built-in name no tool has
+/// gets "no such tool" instead of a DELEGATE-35 refusal, which says a kind may not call a tool and
+/// so implies the name is real.
+fn is_a_dispatched_tool_name(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file"
+            | "list_files"
+            | "search"
+            | "read_git"
+            | "repo_map"
+            | "lsp"
+            | "write_file"
+            | "edit_file"
+            | "apply_checkout"
+            | "todo_write"
+            | "spawn_processor"
+            | "spawn_agent"
+            | "load_skill"
+            | "search_skills"
+            | "ask_user"
+            | "propose_plan"
+            | "request_path"
+            | "run"
+            | "read_output"
+            | "vet_content"
+            | "fetch_url"
+            | "download_url"
+            | "image_generate"
+            | "web_search"
+            | "job_output"
+            | "schedule_next"
+            | "watch_file"
+            | "advisor"
+            | "remember"
+            | "propose_rule"
+            | "set_link"
+            | "recall"
+            | "message_session"
+            | "wait_for_message"
+            | "work_items"
+            | "team_board"
+            | "load_tool"
+    )
+}
+
 /// Which argument names what a call is about.
 ///
 /// Chosen from the tool's own name, which dispatch already matches on, so this decides nothing
@@ -3845,11 +3896,17 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         .workspace
         .hold_bypass_reach(tools.reach_facts().for_call(policy, tools.workspace, &name));
     // The kind of the delegate whose turn this is, where its kind may not call the tool named.
-    // Computed before the match so the arm below holds a plain boolean guard.
+    // Computed before the match so the arm below holds a plain boolean guard. `server_tool` is
+    // `None` alike for a name no server offers at all and for a server tool this delegate's own
+    // offer dropped (its definition or capabilities hold a narrower set of servers than the
+    // team's), so an `mcp__` name is let through here too: team_may_call decides whether this
+    // delegate reaches that server, and a real tool outside its reach still gets DELEGATE-35's
+    // refusal rather than falling to "no such tool".
     let refused_to_delegate = match tools.delegate {
         Some(delegate)
             if server_tool.is_none()
                 && !loads_a_tool
+                && (name.starts_with("mcp__") || is_a_dispatched_tool_name(&name))
                 && !(matches!(strip_namespace(&name), "write_file" | "edit_file")
                     && !delegate
                         .capabilities
@@ -16487,6 +16544,11 @@ fn spawn_agent<S: Sink, R: Reporter>(
         Ok(total_budget) => total_budget,
         Err(refusal) => return Produced::problem(refusal),
     };
+    // One condition for every delegate of the call, as the budget is (DELEGATE-70).
+    let goal = match goal_asked(arguments) {
+        Ok(goal) => goal,
+        Err(refusal) => return Produced::problem(refusal),
+    };
     // One value per delegate, in the order of `tasks` (AGENT-9).
     let models = match model_asked(arguments, tasks.len()) {
         Ok(models) => models,
@@ -16554,6 +16616,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
                 budget: budget.as_ref(),
                 total_budget: total_budget.as_ref(),
                 delegates_of_the_call: tasks.len(),
+                goal: goal.as_ref(),
                 model: models
                     .as_ref()
                     .and_then(|models| models.get(n))
@@ -17178,6 +17241,33 @@ fn budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
 fn total_budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
     Ok(budget_figure(arguments, "total_budget")?
         .map(|figure| Labelled::new(figure, bravebot_core::label::Label::untrusted_public())))
+}
+
+/// The condition a `spawn_agent` call judges each of its delegates against, where it names one
+/// (DELEGATE-70).
+///
+/// A non-empty string of at most [`bravebot_core::delegate::MOST_GOAL_CHARS`] characters once
+/// trimmed, which is the condition's own form: it is never rewritten, and it is labelled as the
+/// planner's argument, so the kernel refuses a private one and reads none until the integrity gate
+/// has passed, as it does `budget` and the task (AGENT-7).
+fn goal_asked(arguments: &Value) -> Result<Option<Labelled<String>>, String> {
+    let refusal = || {
+        format!(
+            "error: 'goal' must be a condition in a sentence or two, at most {} characters, that \
+             the delegate's own transcript can show; leave it out to set none",
+            bravebot_core::delegate::MOST_GOAL_CHARS
+        )
+    };
+    match arguments.get("goal") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(written)) if bravebot_core::delegate::is_a_goal(written) => {
+            Ok(Some(Labelled::new(
+                written.trim().to_string(),
+                bravebot_core::label::Label::untrusted_public(),
+            )))
+        }
+        Some(_) => Err(refusal()),
+    }
 }
 
 /// The model a `spawn_agent` call names for each of its `delegates`, where it names one
