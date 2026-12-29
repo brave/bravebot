@@ -10020,6 +10020,7 @@ fn bypass_confinement(prelude: Prelude, home: &Path, root: &Path) -> Confinement
 /// anyway, so a stage cannot write it once another process has made it. The regression it
 /// rejects: the refusal made only where a row is above the location.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn under_bypass_on_macos_an_absent_persistence_or_credential_location_is_refused_by_path() {
     let (home, beside) = unasked_places("absent-locations");
     let root = beside.join("project");
@@ -10041,6 +10042,7 @@ fn under_bypass_on_macos_an_absent_persistence_or_credential_location_is_refused
 /// path under bypass on macOS leaves that row standing. The regression it rejects: refusing every
 /// location, which withdraws the row of the directory the person started in.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn under_bypass_on_macos_a_location_a_write_row_names_is_not_refused_by_path() {
     let (home, _beside) = unasked_places("named-location");
     let root = home.join(".aws");
