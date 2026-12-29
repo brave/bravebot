@@ -1077,6 +1077,7 @@ fn run_task(
                 None,
                 &Cancel::new(),
                 None,
+                &mut Vec::new(),
             );
             prepared.dismantle();
             code
@@ -1862,7 +1863,8 @@ fn draws_the_reply(mode: Mode, as_json: bool, stdout_is_terminal: bool) -> bool 
 /// words of a line for each turn of a run reading lines. `continued` is the record to carry on,
 /// and `lines` is where such a run's questions go and its steers come from (CLI-36). `carry` is
 /// where an incognito run reading lines keeps its conversation between turns, in the place of a
-/// record.
+/// record. `tier_told` holds the models the run has said a refused service tier for, which a run
+/// reading lines keeps across its turns so the sentence is said once (BACKEND-82).
 fn run_and_report(
     prepared: &Prepared,
     task: &Task,
@@ -1870,6 +1872,7 @@ fn run_and_report(
     lines: Option<&lines::Channel>,
     cancel: &Cancel,
     carry: Option<&mut Option<continued::Carried>>,
+    tier_told: &mut Vec<String>,
 ) -> (ExitCode, Option<String>, bool) {
     let Prepared {
         workspace,
@@ -2044,11 +2047,7 @@ fn run_and_report(
     let mut closed = moments.ended();
     // The request without the service tier is the one that was answered, so this is the only place
     // the run says the tier was refused (BACKEND-82).
-    if bravebot_agent::backend::service_tier_in_force(config, model)
-        .is_some_and(|(_, refused)| refused)
-    {
-        closed.push(t!(session_service_tier_refused).to_string());
-    }
+    closed.extend(a_service_tier_refused_this_run(config, model, tier_told));
     for sentence in &closed {
         bravebot_agent::report::Reporter::notice(&mut reporter, sentence.clone());
     }
@@ -2228,6 +2227,23 @@ fn run_and_report(
     (code, session, answered)
 }
 
+/// What a one-shot run says when it ends where the service refused the service tier the entry asks
+/// for `model`, and only for a model not in `told` (BACKEND-82). The refusal is kept for the process,
+/// so a run reading lines would otherwise say it after every turn that followed it.
+fn a_service_tier_refused_this_run(
+    config: &Config,
+    model: &str,
+    told: &mut Vec<String>,
+) -> Option<String> {
+    let refused = bravebot_agent::backend::service_tier_in_force(config, model)
+        .is_some_and(|(_, refused)| refused);
+    if !refused || told.iter().any(|held| held == model) {
+        return None;
+    }
+    told.push(model.to_string());
+    Some(t!(session_service_tier_refused).to_string())
+}
+
 /// A run reading lines from stdin: one turn for each `prompt`, each carried on from the record the
 /// turn before wrote, or from memory where the run is incognito, until the input has ended and
 /// nothing is left waiting (CLI-36).
@@ -2261,6 +2277,7 @@ fn run_the_lines(mut prepared: Prepared) -> ExitCode {
     // in memory, for as long as the process lives (CLI-36, INCOG-3).
     let incognito = bravebot_core::incognito::engaged();
     let mut carry: Option<continued::Carried> = None;
+    let mut tier_told = Vec::new();
     let mut turns = 0usize;
     let mut exit = None;
     loop {
@@ -2325,6 +2342,7 @@ fn run_the_lines(mut prepared: Prepared) -> ExitCode {
             Some(&channel),
             &cancel,
             incognito.then_some(&mut carry),
+            &mut tier_told,
         );
         channel.idle();
         exit = Some(code);
@@ -3134,6 +3152,57 @@ mod tests {
     use bravebot_session::store::Effort;
     use bravebot_tui::app::AskedFor;
     use std::path::PathBuf;
+
+    /// BACKEND-82: a one-shot run says once per model that the service refused the service tier,
+    /// so a run reading lines, whose turns share the process's record of the refusal, does not say
+    /// it after every later turn. Nothing is said before the refusal or for a model whose entry
+    /// asks for no tier.
+    ///
+    /// Rejects a run that says it on every turn, one that never says it, and one that says it for an
+    /// entry with no tier.
+    #[test]
+    fn a_run_reading_lines_says_a_refused_service_tier_once() {
+        let model = "one-shot-tier-notice-bedrock-arn";
+        let mut config = bravebot_config::Config::from_lookup(|key| match key {
+            bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+            bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+            bravebot_config::env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+            _ => None,
+        })
+        .unwrap();
+        let entry = |options: &str| {
+            let text =
+                r#"{"provider": {"amazon-bedrock": {"options": {OPTIONS}, "models": {"MODEL": {}}}}}"#
+                    .replace("OPTIONS", options)
+                    .replace("MODEL", model);
+            bravebot_config::Settings::parse(&text).providers().to_vec()
+        };
+        config.providers = entry(r#""region": "us-east-1", "serviceTier": "flex""#);
+        let mut told = Vec::new();
+
+        assert_eq!(
+            a_service_tier_refused_this_run(&config, model, &mut told),
+            None
+        );
+        bravebot_agent::backend::record_service_tier_refused_for_test(model);
+        assert_eq!(
+            a_service_tier_refused_this_run(&config, model, &mut told).as_deref(),
+            Some(t!(session_service_tier_refused).to_string().as_str()),
+            "the first turn after the refusal did not say it"
+        );
+        assert_eq!(
+            a_service_tier_refused_this_run(&config, model, &mut told),
+            None,
+            "a later turn of the same run said it again"
+        );
+
+        config.providers = entry(r#""region": "us-east-1""#);
+        assert_eq!(
+            a_service_tier_refused_this_run(&config, model, &mut Vec::new()),
+            None,
+            "a run whose entry asks for no tier said the tier was refused"
+        );
+    }
 
     /// CHATGPT-10: a one-shot run is one session to the ChatGPT account, which begins with its first
     /// request at the level the run asks for, and every clone of its task, which is what each round

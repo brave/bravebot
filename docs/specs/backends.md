@@ -7779,11 +7779,14 @@ record in a file, and a tier given up later would be read as the fault of a fiel
 `verified-by: bravebot_bedrock::lib::a_missing_model_is_sent_once_and_the_tier_is_not_recorded_as_refused`
 `verified-by: bravebot_aichat::call::a_tier_given_up_is_put_back_when_a_later_field_proves_the_cause`
 `verified-by: bravebot_aichat::call::a_tier_that_is_refused_along_with_a_later_field_is_given_up_again`
+`verified-by: bravebot_aichat::call::a_tier_recalled_as_refused_is_not_put_back_when_a_later_field_is_refused`
 `verified-by: bravebot_agent::backend::service_tier_in_force_names_the_entrys_tier_and_whether_it_was_refused`
 `verified-by: bravebot_tui::app::tests::service_tier::a_refused_service_tier_is_said_once_at_the_end_of_a_turn`
 `verified-by: bravebot_tui::app::tests::service_tier::a_refused_service_tier_is_said_at_the_end_of_a_manifest_run`
 `verified-by: bravebot_tui::app::tests::service_tier::the_status_of_a_session_names_the_service_tier_its_entry_states`
 `verified-by: bravebot_cli::plain_retention_tests::a_plain_session_says_once_that_the_service_tier_was_refused`
+`verified-by: bravebot_cli::plain_retention_tests::a_plain_turn_ends_with_the_refused_service_tier_once`
+`verified-by: bravebot_cli::main::a_run_reading_lines_says_a_refused_service_tier_once`
 `verified-by: bravebot_cli::doctor::a_refused_service_tier_is_named_unless_a_managed_provider_block_replaces_the_entry`
 `verified-by: bravebot_tui::status::the_panel_draws_the_service_tier_only_where_the_entry_states_one`
 `verified-by: bravebot_cli::running::doctor_names_an_unknown_bedrock_service_tier_and_only_that`

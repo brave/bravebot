@@ -2142,6 +2142,35 @@ mod tests {
         assert!(kept.effort && kept.service_tier, "{kept:?}");
     }
 
+    /// BACKEND-82: a tier the process already knows is refused is not sent again when a later field
+    /// is refused, and stays recorded. Rejects a driver that puts back a tier it recalled as
+    /// refused.
+    #[test]
+    fn a_tier_recalled_as_refused_is_not_put_back_when_a_later_field_is_refused() {
+        let key = "driver-test\ntier-recalled";
+        crate::remember(
+            key,
+            Refusals {
+                service_tier: true,
+                ..Refusals::default()
+            },
+        );
+        let mut client = Fake::ending(vec![Ended::Refused, Ended::Answered]);
+        let mut seen = Seen::new();
+        let order = [Concession::ServiceTier, Concession::Effort];
+        run_fake(&mut client, key, &order, &mut seen).unwrap();
+        assert_eq!(
+            seen.sent_with
+                .iter()
+                .map(|sent| (sent.service_tier, sent.effort))
+                .collect::<Vec<_>>(),
+            [(true, false), (true, true)],
+            "a tier recalled as refused was sent again"
+        );
+        let kept = remembered(key);
+        assert!(kept.effort && kept.service_tier, "{kept:?}");
+    }
+
     /// BACKEND-37: the fields a call gave up are kept in the order it gave them up, and a later
     /// call starts with none. Rejects a driver that keeps none, one that keeps them in the reverse
     /// order, one that keeps a field a request was never refused for, and one that carries them

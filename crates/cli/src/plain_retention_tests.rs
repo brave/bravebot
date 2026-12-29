@@ -619,3 +619,44 @@ fn a_plain_session_says_once_that_the_service_tier_was_refused() {
     );
     assert_eq!(session.a_service_tier_refused_this_turn(), None);
 }
+
+/// BACKEND-82: the end of a plain turn carries the notice, whether the turn was answered or failed,
+/// once for the session. The turn here fails, since its endpoint takes no connection, and the tier
+/// is already recorded as refused for the process.
+///
+/// Rejects a turn whose end does not ask for the notice, and one that says it on every turn.
+#[test]
+fn a_plain_turn_ends_with_the_refused_service_tier_once() {
+    let directory = Scratch::new("plain-service-tier-turn");
+    let workspace = Workspace::new(directory.path()).unwrap();
+    let model = "plain-tier-turn-bedrock-arn";
+    let mut config = bravebot_config::Config::from_lookup(|key| match key {
+        bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+        bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+        bravebot_config::env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+        bravebot_config::env_var::BEDROCK_BEARER_TOKEN => Some("a-test-key".into()),
+        _ => None,
+    })
+    .unwrap();
+    let text = r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-east-1", "serviceTier": "flex", "endpoint": "https://127.0.0.1:1"}, "models": {"MODEL": {}}}}}"#
+        .replace("MODEL", model);
+    config.providers = bravebot_config::Settings::parse(&text).providers().to_vec();
+    config.default_model = model.to_string();
+    bravebot_agent::backend::record_service_tier_refused_for_test(model);
+    let notice = bravebot_i18n::t!(session_service_tier_refused).to_string();
+
+    let mut session = running(&config, &workspace, TrustStore::new(workspace.root()));
+    let first = session.take("hello", &mut bravebot_agent::confirm::Unattended);
+    assert!(
+        first.notices.contains(&notice),
+        "the turn did not say the tier was refused: {:?} {:?}",
+        first.notices,
+        first.failure
+    );
+    let second = session.take("again", &mut bravebot_agent::confirm::Unattended);
+    assert!(
+        !second.notices.contains(&notice),
+        "a later turn said it again: {:?}",
+        second.notices
+    );
+}
