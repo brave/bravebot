@@ -1324,6 +1324,9 @@ session somewhere to keep one ([RUN-9](run.md#RUN-9)).
 `verified-by: bravebot_agent::turn::a_run_refusal_for_a_removed_directory_names_it_as_typed_and_not_where_a_link_led`
 `verified-by: bravebot_agent::turn::a_failed_run_after_a_call_in_the_same_reply_that_named_a_directory_says_where_it_ran`
 `verified-by: bravebot_agent::turn::a_failed_run_that_named_its_directory_or_ran_at_the_root_does_not_say_it_was_carried`
+`verified-by: bravebot_agent::turn::a_background_jobs_failure_after_a_call_in_the_same_reply_that_named_a_directory_says_where_it_ran`
+`verified-by: bravebot_agent::turn::a_job_output_look_at_a_failed_job_after_a_call_that_named_a_directory_says_where_it_ran`
+`verified-by: bravebot_agent::turn::a_line_that_could_not_start_after_a_call_that_named_a_directory_says_where_it_ran`
 `verified-by: bravebot_agent::turn::a_run_in_a_directory_typed_with_a_climb_is_told_as_the_workspace_spells_it`
 `verified-by: bravebot_agent::turn::a_cd_stage_is_refused_before_asking_and_the_directory_argument_still_works`
 `verified-by: bravebot_agent::turn::a_ulimit_stage_is_refused_before_asking_and_the_sh_c_form_is_put_to_the_person_as_one_line`

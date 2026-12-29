@@ -97548,6 +97548,127 @@ fn a_failed_run_that_named_its_directory_or_ran_at_the_root_does_not_say_it_was_
     );
 }
 
+/// A workspace whose `sub` directory holds a `note.txt` and an executable `script.sh` with the
+/// given body, for the tests of what a failure after a call that named `sub` says.
+#[cfg(unix)]
+fn a_workspace_with_a_script_in_sub(tag: &str, script: &str) -> Scratch {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new(tag);
+    let sub = scratch.path.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("note.txt"), "one\n").unwrap();
+    std::fs::write(sub.join("script.sh"), script).unwrap();
+    std::fs::set_permissions(
+        sub.join("script.sh"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    scratch
+}
+
+/// CMDLINE-12: a background job that names no directory runs in the one a call of the same reply
+/// named, and the account of its finish says so. The regression it rejects is a job that is not
+/// given the carried directory when it is kept, so its finish reports only the exit status and a
+/// planner that wrote the line for the workspace root is not told the line ran in `sub`.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_background_jobs_failure_after_a_call_in_the_same_reply_that_named_a_directory_says_where_it_ran()
+ {
+    let scratch = a_workspace_with_a_script_in_sub("cmdline-12-job-finish-carried", "exit 2\n");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_until_job_1_finishes_after(vec![two_tool_requests(
+        (
+            "run",
+            r#"{"command":"sed -n p note.txt","directory":"sub"}"#,
+        ),
+        ("run", r#"{"command":"./script.sh","background":true}"#),
+    )]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    let told = bodies
+        .iter()
+        .find(|body| body.contains(JOB_1_FINISHED))
+        .expect("the turn was never told the job ended");
+    assert!(
+        told.contains("It failed: step 1 exited 2. It ran in 'sub', carried from the last run that named a directory; pass `directory` to change it."),
+        "the finish of the job did not say it ran in the directory the first call named: {told}"
+    );
+}
+
+/// CMDLINE-12: the same for the look a `job_output` call takes at a job that ends while it waits.
+/// The job outlasts the round that started it, so the turn has not reported its finish and the
+/// sentence the planner reads comes from this call alone. The regression it rejects is a look that
+/// builds the outcome without the job's carried directory.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_job_output_look_at_a_failed_job_after_a_call_that_named_a_directory_says_where_it_ran() {
+    let scratch =
+        a_workspace_with_a_script_in_sub("cmdline-12-job-output-carried", "sleep 2\nexit 2\n");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        two_tool_requests(
+            (
+                "run",
+                r#"{"command":"sed -n p note.txt","directory":"sub"}"#,
+            ),
+            ("run", r#"{"command":"./script.sh","background":true}"#),
+        ),
+        tool_request(
+            "job_output",
+            r#"{"job":"job:1","wait_seconds":30,"until_exit":true}"#,
+        ),
+        reply_with("done"),
+    ]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    assert!(
+        !bodies.iter().any(|body| body.contains(JOB_1_FINISHED)),
+        "the turn reported the finish before the look, so the look is not what said it: {bodies:?}"
+    );
+    let last = bodies.last().expect("the round after the look");
+    assert!(
+        last.contains("It failed: step 1 exited 2. It ran in 'sub', carried from the last run that named a directory; pass `directory` to change it."),
+        "the look at the job did not say it ran in the directory the first call named: {last}"
+    );
+}
+
+/// CMDLINE-12: a line that could not start in a carried directory says where it was to run. The
+/// script's interpreter does not exist, so the program is found and the start fails. The
+/// regression it rejects is a start failure that omits the sentence the same line's exit failure
+/// carries.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_line_that_could_not_start_after_a_call_that_named_a_directory_says_where_it_ran() {
+    let scratch = a_workspace_with_a_script_in_sub(
+        "cmdline-12-not-started-carried",
+        "#!/nonexistent/interpreter-5509\n",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        two_tool_requests(
+            (
+                "run",
+                r#"{"command":"sed -n p note.txt","directory":"sub"}"#,
+            ),
+            ("run", r#"{"command":"./script.sh"}"#),
+        ),
+        reply_with("done"),
+    ]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    let last = bodies.last().expect("the round after both calls");
+    assert!(
+        last.contains("It ran in 'sub', carried from the last run that named a directory; pass `directory` to change it."),
+        "the start failure did not say it was to run in the directory the first call named: {last}"
+    );
+}
+
 /// CMDLINE-12: A call may name a directory to run in, inside the workspace.
 /// Absent one, a line runs where the last one ran, and the first runs at the workspace root.
 #[test]
