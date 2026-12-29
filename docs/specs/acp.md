@@ -886,6 +886,7 @@ started it.
 
 `verified-by: bravebot_agent::tools::tests::delegate_offers::every_delegate_a_call_starts_is_reported_with_that_call_and_its_capability_kind`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_delegate_a_board_task_starts_is_reported_with_no_spawning_call`
+`verified-by: bravebot_agent::delegate_parent_call::a_delegate_is_reported_with_the_id_of_the_spawn_call_that_started_it_at_each_depth`
 `verified-by: bravebot_ui_bridge::acp::a_delegates_call_names_its_kind_and_the_call_that_started_it`
 `verified-by: bravebot_ui_bridge::acp::overlapping_delegates_name_their_own_parents`
 `verified-by: bravebot_ui_bridge::acp::a_call_sends_only_the_metadata_it_can_prove`

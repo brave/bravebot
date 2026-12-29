@@ -1121,10 +1121,10 @@ fn an_effort_that_names_no_level_is_refused_before_anything_starts() {
     );
 }
 
-/// ACP-21. Every delegate one `spawn_agent` call starts is reported with the id dispatch gave that
-/// call and with the capability kind its definition resolved to. Rejects: a `Delegation` that
-/// carries no spawning call, one that carries the call of a different spawn, and one that carries
-/// the definition's name as the kind.
+/// ACP-22. Every delegate one `spawn_agent` call starts is reported with the id dispatch gave that
+/// call and with the capability kind its definition resolved to, for two calls of different kinds.
+/// Rejects: a `Delegation` that carries no spawning call, one that carries the call of a different
+/// spawn, one that carries the definition's name as the kind, and one that holds a fixed kind.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn every_delegate_a_call_starts_is_reported_with_that_call_and_its_capability_kind() {
@@ -1149,13 +1149,13 @@ fn every_delegate_a_call_starts_is_reported_with_that_call_and_its_capability_ki
     let mut reporter = crate::report::RecordingReporter::default();
     let first = crate::report::CallId::next();
     let second = crate::report::CallId::next();
-    for (call, task) in [(first, "x"), (second, "y")] {
+    for (call, task, kind) in [(first, "x", "reader"), (second, "y", "checker")] {
         with_tools(&workspace, |tools| {
             spawn_agent(
                 &mut policy,
                 tools,
                 &mut reporter,
-                &json!({ "kind": "reader", "task": task, "each": ["a", "b"] }),
+                &json!({ "kind": kind, "task": task, "each": ["a", "b"] }),
                 Some(call),
             )
         });
@@ -1170,13 +1170,13 @@ fn every_delegate_a_call_starts_is_reported_with_that_call_and_its_capability_ki
         vec![
             (Some(first), Kind::Reader),
             (Some(first), Kind::Reader),
-            (Some(second), Kind::Reader),
-            (Some(second), Kind::Reader),
+            (Some(second), Kind::Checker),
+            (Some(second), Kind::Checker),
         ]
     );
 }
 
-/// ACP-21. A delegate a board's task starts has no spawning call, so it is reported with none.
+/// ACP-22. A delegate a board's task starts has no spawning call, so it is reported with none.
 /// Rejects: `start_task` minting a call id of its own for the delegate.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]

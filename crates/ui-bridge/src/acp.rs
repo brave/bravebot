@@ -97,7 +97,7 @@ fn available_commands() -> Value {
 struct Tool {
     call: u64,
     id: String,
-    /// The `_meta` the call's start was sent with (ACP-21), sent again on its finish.
+    /// The `_meta` the call's start was sent with (ACP-22), sent again on its finish.
     meta: Option<Value>,
 }
 
@@ -112,6 +112,10 @@ struct Session {
     /// Whether the prompt waiting is a `/compact` (ACP-13), which `compact.done` answers.
     compacting: bool,
     tools: Vec<Tool>,
+    /// The editor's id for each `spawn_agent` call this turn started, by the call id dispatch gave
+    /// it. Kept after the call finishes, because it finishes before its delegates start and they
+    /// make calls after that (ACP-22). Cleared where `tools` is.
+    spawners: Vec<(u64, String)>,
     next_tool: u64,
     /// How many compactions this session has told the editor of, which names the next one's
     /// `compactionId` (ACP-17). Unique within the session, as the protocol requires, because it
@@ -1595,6 +1599,7 @@ fn finish(shared: &mut Shared, session: &str, reason: &str) {
         return;
     };
     held.tools.clear();
+    held.spawners.clear();
     // A prompt the editor asked to stop ends as stopped, whichever way its turn ended.
     let reason = if held.cancelled { "cancelled" } else { reason };
     if let Some(id) = held.prompt.take() {
@@ -1751,8 +1756,11 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             let id = format!("tool-{}", held.next_tool);
             // The call id is the engine's dispatch counter, never content. A start without one is
             // shown and no finish is matched to it.
-            let meta = delegate_meta(data.get("delegate"), &held.tools);
+            let meta = delegate_meta(data.get("delegate"), &held.spawners);
             if let Some(call) = data["call"].as_u64() {
+                if data["tool"].as_str() == Some("spawn_agent") {
+                    held.spawners.push((call, id.clone()));
+                }
                 held.tools.push(Tool {
                     call,
                     id: id.clone(),
@@ -1947,6 +1955,7 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 return;
             };
             held.tools.clear();
+            held.spawners.clear();
             if let Some(id) = held.prompt.take() {
                 let (code, data) = failure_error(data);
                 shared.reply_error(id, code, message, data);
@@ -2315,13 +2324,13 @@ fn call_text(data: &Value) -> String {
     .join("\n")
 }
 
-/// The `_meta` of a delegate's call (ACP-21): `subagentType`, one of [`Kind::NAMES`], and
-/// `parentToolCallId`, the editor's id for the live `spawn_agent` call that started the delegate.
+/// The `_meta` of a delegate's call (ACP-22): `subagentType`, one of [`Kind::NAMES`], and
+/// `parentToolCallId`, the editor's id for the `spawn_agent` call that started the delegate.
 ///
 /// `delegate` is the bridge's own record of the delegate that made the call. A kind outside the
-/// closed set is left out, and so is a parent that is not a call still in `live`, so a finished or
-/// unknown parent names nothing. Nothing of the call's arguments, results or output is read.
-fn delegate_meta(delegate: Option<&Value>, live: &[Tool]) -> Option<Value> {
+/// closed set is left out, and so is a parent that is not a `spawn_agent` call of this turn in
+/// `spawners`, so an unknown parent names nothing. Nothing of the call's arguments, results or output is read.
+fn delegate_meta(delegate: Option<&Value>, spawners: &[(u64, String)]) -> Option<Value> {
     let delegate = delegate?;
     let mut meta = serde_json::Map::new();
     if let Some(kind) = delegate["kind"].as_str()
@@ -2330,9 +2339,9 @@ fn delegate_meta(delegate: Option<&Value>, live: &[Tool]) -> Option<Value> {
         meta.insert("subagentType".to_string(), json!(kind));
     }
     if let Some(parent) = delegate["parentCall"].as_u64()
-        && let Some(tool) = live.iter().find(|tool| tool.call == parent)
+        && let Some((_, id)) = spawners.iter().find(|(call, _)| *call == parent)
     {
-        meta.insert("parentToolCallId".to_string(), json!(tool.id));
+        meta.insert("parentToolCallId".to_string(), json!(id));
     }
     (!meta.is_empty()).then_some(Value::Object(meta))
 }
@@ -4386,18 +4395,19 @@ mod tests {
 
     /// A `tool.started` for a call made by delegate `d1` of `kind`, whose `spawn_agent` call had
     /// the id `parent`, as the bridge's reporter sends it.
-    fn delegated_start(call: u64, tool: &str, kind: &str, parent: Value) -> Value {
+    fn delegated_start(call: u64, tool: &str, kind: &str, parent: Option<u64>) -> Value {
         json!({
             "call": call, "verb": "Run", "target": "x", "tool": tool,
             "delegate": { "id": "d1", "kind": kind, "parentCall": parent },
         })
     }
 
-    /// ACP-21: a call a delegate made names its kind and the editor's id for the live call that
-    /// started the delegate, on its start and again on its finish. Rejects: no `_meta`, the
+    /// ACP-22: a call a delegate made names its kind and the editor's id for the `spawn_agent` call
+    /// that started the delegate, after that call finished as it does before its delegates start,
+    /// on its start and again on its finish. Rejects: no `_meta`, the
     /// call's own id as the parent, and a finish that drops what the start sent.
     #[test]
-    fn a_delegates_call_names_its_kind_and_the_live_call_that_started_it() {
+    fn a_delegates_call_names_its_kind_and_the_call_that_started_it() {
         let (shared, written) = editor_in_work();
         on_event(
             &shared,
@@ -4409,10 +4419,14 @@ mod tests {
         );
         on_event(
             &shared,
+            Event::new("tool.finished", "s", json!({"call": 1, "failed": false})),
+        );
+        on_event(
+            &shared,
             Event::new(
                 "tool.started",
                 "s",
-                delegated_start(2, "read_file", "checker", json!(1)),
+                delegated_start(2, "read_file", "checker", Some(1)),
             ),
         );
         on_event(
@@ -4423,12 +4437,12 @@ mod tests {
         let written = written.lock().unwrap();
         let parent = written[0]["params"]["update"]["toolCallId"].clone();
         let expected = json!({ "subagentType": "checker", "parentToolCallId": parent });
-        assert_eq!(written[1]["params"]["update"]["_meta"], expected);
         assert_eq!(written[2]["params"]["update"]["_meta"], expected);
-        assert_ne!(written[1]["params"]["update"]["toolCallId"], parent);
+        assert_eq!(written[3]["params"]["update"]["_meta"], expected);
+        assert_ne!(written[2]["params"]["update"]["toolCallId"], parent);
     }
 
-    /// ACP-21: two delegates running at once each name their own parent. Rejects: one parent for
+    /// ACP-22: two delegates running at once each name their own parent. Rejects: one parent for
     /// every delegate call, and the latest started call as the parent.
     #[test]
     fn overlapping_delegates_name_their_own_parents() {
@@ -4448,7 +4462,7 @@ mod tests {
             Event::new(
                 "tool.started",
                 "s",
-                delegated_start(3, "run", "reader", json!(1)),
+                delegated_start(3, "run", "reader", Some(1)),
             ),
         );
         on_event(
@@ -4456,7 +4470,7 @@ mod tests {
             Event::new(
                 "tool.started",
                 "s",
-                delegated_start(4, "run", "worker", json!(2)),
+                delegated_start(4, "run", "worker", Some(2)),
             ),
         );
 
@@ -4468,10 +4482,11 @@ mod tests {
         assert_eq!(of(3)["_meta"]["subagentType"], "worker");
     }
 
-    /// ACP-21: the turn's own calls, a delegate with no spawning call, a parent that is not live
-    /// (finished or never started) and a kind outside `reader`, `checker` and `worker` send no
-    /// field for what they lack, and nothing is made up. Rejects: a null or invented parent, a
-    /// definition's name forwarded as the kind, and `_meta` on a top-level call.
+    /// ACP-22: the turn's own calls, a delegate with no spawning call, a parent that is not a
+    /// `spawn_agent` call (never started, or another tool's call) and a kind outside `reader`,
+    /// `checker` and `worker` send no field for what they lack, and nothing is made up. Rejects:
+    /// a null or invented parent, a definition's name forwarded as the kind, and `_meta` on a
+    /// top-level call.
     #[test]
     fn a_call_sends_only_the_metadata_it_can_prove() {
         let (shared, written) = editor_in_work();
@@ -4500,7 +4515,7 @@ mod tests {
             Event::new(
                 "tool.started",
                 "s",
-                delegated_start(3, "run", "reader", Value::Null),
+                delegated_start(3, "run", "reader", None),
             ),
         );
         on_event(
@@ -4508,7 +4523,7 @@ mod tests {
             Event::new(
                 "tool.started",
                 "s",
-                delegated_start(4, "run", "reader", json!(1)),
+                delegated_start(4, "run", "reader", Some(1)),
             ),
         );
         on_event(
@@ -4516,7 +4531,7 @@ mod tests {
             Event::new(
                 "tool.started",
                 "s",
-                delegated_start(5, "run", "reader", json!(99)),
+                delegated_start(5, "run", "reader", Some(99)),
             ),
         );
         on_event(
@@ -4524,7 +4539,7 @@ mod tests {
             Event::new(
                 "tool.started",
                 "s",
-                delegated_start(6, "run", "my-definition", json!(2)),
+                delegated_start(6, "run", "my-definition", Some(2)),
             ),
         );
         on_event(
@@ -4532,7 +4547,7 @@ mod tests {
             Event::new(
                 "tool.started",
                 "s",
-                delegated_start(7, "run", "../worker", Value::Null),
+                delegated_start(7, "run", "../worker", None),
             ),
         );
         on_event(
@@ -4555,8 +4570,11 @@ mod tests {
         );
         assert_eq!(
             meta(4),
-            Some(json!({ "subagentType": "reader" })),
-            "a finished parent"
+            Some(json!({
+                "subagentType": "reader",
+                "parentToolCallId": written[0]["params"]["update"]["toolCallId"],
+            })),
+            "a finished spawn call is still the parent"
         );
         assert_eq!(
             meta(5),
@@ -4565,14 +4583,14 @@ mod tests {
         );
         assert_eq!(
             meta(6),
-            Some(json!({ "parentToolCallId": written[2]["params"]["update"]["toolCallId"] })),
-            "a definition's name is not sent as the kind, and a live parent still is"
+            None,
+            "a name that is not a kind, and a parent that is not a spawn_agent call"
         );
         assert_eq!(meta(7), None, "a malformed kind");
         assert_eq!(meta(8), None, "a malformed delegate");
     }
 
-    /// ACP-21: a finish is matched to its start by the call id alone, so a finish that names a
+    /// ACP-22: a finish is matched to its start by the call id alone, so a finish that names a
     /// delegate and a different kind sends the metadata its start was sent with. Rejects: a finish
     /// that reads its own `delegate` and so can forge or change what the start sent.
     #[test]
@@ -4591,7 +4609,7 @@ mod tests {
             Event::new(
                 "tool.started",
                 "s",
-                delegated_start(2, "run", "reader", Value::Null),
+                delegated_start(2, "run", "reader", None),
             ),
         );
         let forged = json!({ "id": "d1", "kind": "worker", "parentCall": 1 });
