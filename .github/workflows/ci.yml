@@ -1514,6 +1514,16 @@ jobs:
             | tee "$RUNNER_TEMP/hooks.log"
           grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/hooks.log"
 
+      # RUN-11 on Windows: a stage that is not confined is started in a job that holds it and what it
+      # starts, so a cancellation, the limit and the stage's own exit end the programs it started,
+      # and the job adds no access. The test file is Windows only, and `4 passed` fails the step if
+      # a test was filtered out after a rename.
+      - name: Test that an unconfined stage ends the programs it started
+        run: |
+          cargo test -p bravebot-agent --locked --no-fail-fast --test exec_windows \
+            | tee "$RUNNER_TEMP/exec-windows.log"
+          grep -q 'test result: ok. 4 passed' "$RUNNER_TEMP/exec-windows.log"
+
       # The browser opener's Windows start, `rundll32 url.dll,FileProtocolHandler` (#3860). The
       # run test starts a child of the test binary with the eleven names of the list set to a
       # stage-written helper, asserts the opener's start removes them and that the helper does not

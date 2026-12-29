@@ -861,9 +861,29 @@ member holds the number against reuse. A stage that ended by itself therefore le
 as it was. A turn that ends with several jobs running reports each of them first, as it would have
 without a stop, and then stops them together: every job is asked before any is waited for, and the
 jobs share the two seconds. On Windows a stage in a container is killed with every process it
-started, and a stage that is not confined is killed on its own. A run stopped at its deadline, or by
+started. A stage that is not confined, which is every stage under sandbox mode `off`, is started
+in a job that holds it and what it starts and nothing else, and the job is ended with the stage: a
+stop at the deadline or by the person, and the stage being collected after it exited by itself,
+each end every program the stage started. The job has no limit and no profile, so the stage has the
+access it had without it. This is the one exception to [SANDBOX-22](../sandboxing.md#SANDBOX-22)'s
+"`off` starts the stage with no profile", and it is for the lifecycle of the stage only: the
+start creates the stage suspended, puts it in the job and then lets it run, so it starts no program
+before it is in the job, and a stage that cannot be put in the job is ended before the start
+returns and is reported as not started. A line handed to the background keeps the job with the
+stage, so the job ends when the background job is stopped or the stage exits. A run stopped at its deadline, or by
 the person ([RUN-27](#RUN-27)), is reported with a sentence saying that a stop can leave lock files
 or partly written output behind, and that programs the line started may need checking.
+
+`verified-by: bravebot_agent::exec_windows::a_cancelled_stage_ends_the_programs_it_started`
+`verified-by: bravebot_agent::exec_windows::a_stage_stopped_at_the_limit_ends_the_programs_it_started`
+`verified-by: bravebot_agent::exec_windows::a_stage_that_exits_ends_the_programs_it_left_running`
+`verified-by: bravebot_agent::exec_windows::a_stage_in_the_job_still_reads_and_writes_outside_the_session`
+
+**Known cost: a Windows stage that exits ends what it started.** On Linux and macOS a program a
+stage left running after the stage exited by itself is left as it was, because the stage's number
+may have been given to another process. A job names its members and not a number, so on Windows
+the end of the stage ends them, and a program meant to outlive the line that started it is ended
+with the line. A program that leaves the job, as a process started by a service does, is not ended.
 
 **Known cost: a stage is not in the session's process group.** A signal sent to the session's
 group, such as the `SIGINT` the terminal sends for Ctrl-C at a one-shot run, the `SIGHUP` of a

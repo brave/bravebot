@@ -1680,11 +1680,15 @@ fn from_upstream(upstream: &mut Option<Handle>) -> Result<Handle, ExecError> {
     }
 }
 
-/// A started step: an ordinary child, or on Windows a process in a container.
+/// A started step: an ordinary child, or on Windows a process in a job or in a container.
 enum Process {
     /// On Unix the child leads a session of its own and so a process group of its own (see
     /// [`crate::confine::begin`]), so its number is also the number of the group everything it
-    /// started belongs to.
+    /// started belongs to. Windows starts no stage as a bare child, so nothing there builds this.
+    #[cfg_attr(
+        windows,
+        allow(dead_code, reason = "a Windows stage is a `Job` or a `Contained`")
+    )]
     Plain {
         child: Child,
         /// Whether the child has been waited for. Its number is free to be given to another
@@ -1693,11 +1697,20 @@ enum Process {
         #[cfg(unix)]
         reaped: bool,
     },
+    /// A stage that is not confined, started in a job that only holds it and what it starts
+    /// (RUN-11). The job carries no limit and no profile, so the stage has the access it would have
+    /// had as a bare child, and ending the job ends every program the stage started.
+    #[cfg(windows)]
+    Job(bravebot_sandbox::process::JobChild),
     #[cfg(windows)]
     Contained(crate::confine::Contained),
 }
 
 impl Process {
+    #[cfg_attr(
+        windows,
+        allow(dead_code, reason = "a Windows stage is a `Job` or a `Contained`")
+    )]
     fn plain(child: Child) -> Self {
         Self::Plain {
             child,
@@ -1709,6 +1722,17 @@ impl Process {
     fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
         let status = match self {
             Self::Plain { child, .. } => child.try_wait(),
+            #[cfg(windows)]
+            Self::Job(job) => {
+                let status = job.try_wait();
+                // A stage that has ended, by itself or not, ends what it started: nothing is
+                // left running behind a line that is done (RUN-11). Ending a job with no process
+                // in it is not an error that matters, so the answer is not read.
+                if !matches!(status, Ok(None)) {
+                    let _ = job.kill();
+                }
+                status
+            }
             #[cfg(windows)]
             Self::Contained(contained) => contained.child.try_wait(),
         };
@@ -1774,6 +1798,8 @@ impl Process {
         match self {
             Self::Plain { child, .. } => child.kill(),
             #[cfg(windows)]
+            Self::Job(job) => job.kill(),
+            #[cfg(windows)]
             Self::Contained(contained) => contained.child.kill(),
         }
     }
@@ -1781,6 +1807,12 @@ impl Process {
     fn wait(&mut self) -> std::io::Result<ExitStatus> {
         let status = match self {
             Self::Plain { child, .. } => child.wait(),
+            #[cfg(windows)]
+            Self::Job(job) => {
+                let status = job.wait();
+                let _ = job.kill();
+                status
+            }
             #[cfg(windows)]
             Self::Contained(contained) => contained.child.wait(),
         };
@@ -1848,13 +1880,21 @@ fn launch(
             // to read must not read that wait as the file being abandoned (SANDBOX-35). A
             // `Command` no backend wrote one for is read for nothing this looks for.
             bravebot_sandbox::process::confined_command_about_to_spawn(&command);
-            bravebot_sandbox::process::starting_a_program(|| command.spawn())
-                .map(Process::plain)
-                .map_err(|e| ExecError::NotStarted {
-                    program: step.program.clone(),
-                    detail: e.to_string(),
-                    before: StartedBefore::Nothing,
-                })
+            // A command on Windows is one nobody confined, since a confined step is a
+            // `Launch::Container`. It is started in a job that only holds it, so the end of the
+            // stage can end what it started (RUN-11). The job is entered under the same gate as
+            // every other start, and a stage it could not put in the job is ended before this
+            // returns, so a failed start leaves no program behind.
+            #[cfg(windows)]
+            let started = bravebot_sandbox::process::spawn_in_a_job(&mut command).map(Process::Job);
+            #[cfg(not(windows))]
+            let started = bravebot_sandbox::process::starting_a_program(|| command.spawn())
+                .map(Process::plain);
+            started.map_err(|e| ExecError::NotStarted {
+                program: step.program.clone(),
+                detail: e.to_string(),
+                before: StartedBefore::Nothing,
+            })
         }
         #[cfg(windows)]
         crate::confine::Launch::Container(container) => container

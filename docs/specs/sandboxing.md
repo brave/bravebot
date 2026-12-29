@@ -3001,7 +3001,9 @@ since making one writes an entry under the repository's `.git`
 `/checkouts apply`, which the person types ([CHECKOUT-14](checkouts.md#CHECKOUT-14)), writes the
 project and is not held to the mode. `workspace-write` is what [SANDBOX-17](#SANDBOX-17) and
 [SANDBOX-18](#SANDBOX-18) describe, and is the mode when nothing chose another. `off` starts the
-stage with no profile. On Windows no mode but `off` reads the machine: a `workspace-write` stage
+stage with no profile. On Windows the stage is still started in a job that holds it and what it starts and
+nothing else, so that ending the stage ends them ([RUN-11](tools/run.md#RUN-11)); the job is not a
+profile and changes no access, and it is the only thing `off` starts a stage with. On Windows no mode but `off` reads the machine: a `workspace-write` stage
 starts under the profile a `strict` one does, so the two grant the same, and `read-only` is that
 profile without the writes to the session's directories, the scratch directory and the toolchain
 caches. The network is not part
