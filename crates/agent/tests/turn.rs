@@ -29359,6 +29359,42 @@ fn a_worker_that_wrote_in_the_session_directory_is_said_to_have_done_so_and_the_
                     .and_then(|at| body.get(at..(at + 100).min(body.len()))))
                 .collect::<Vec<_>>()
         );
+        let told = asked
+            .iter()
+            .find_map(|body| {
+                body.find(&format!(" It {said}."))
+                    .and_then(|at| body.get(at..))
+            })
+            .unwrap();
+        assert_told_the_order_of_project_writes_alone(name, told, also_in_the_project);
+    }
+}
+
+/// GROUND-2: the session directory's file is neither named nor a last write, so the order is read
+/// from the project's writes alone and the planner is told no path of the session's. `told` is the
+/// planner's message from the work sentence on.
+fn assert_told_the_order_of_project_writes_alone(
+    name: &str,
+    told: &str,
+    also_in_the_project: bool,
+) {
+    let told = told.split(" It ran for ").next().unwrap_or(told);
+    assert!(!told.contains("note.txt"), "{name}: {told}");
+    match also_in_the_project {
+        true => {
+            assert!(
+                told.contains("A program ran after its last write."),
+                "{name}: {told}"
+            );
+            assert!(told.contains("`kept.txt`"), "{name}: {told}");
+        }
+        false => {
+            assert!(
+                told.contains("It made no writes, so no program could run after one."),
+                "{name}: {told}"
+            );
+            assert!(!told.contains("The driver recorded"), "{name}: {told}");
+        }
     }
 }
 
@@ -29458,6 +29494,276 @@ cat \"$BRAVEBOT_SCRATCH_DIR/note.txt\" > \"$BRAVEBOT_SCRATCH_DIR/../copy.txt\"\n
             .collect::<Vec<_>>()
     );
     assert_eq!(completed.work.writes, 0, "{:?}", completed.work);
+}
+
+/// Runs a turn whose planner starts one worker that makes `calls`, in the turn's own workspace or
+/// in a checkout of a one-commit repository, and returns what the planner was told about the
+/// worker: the text of its finished message from the work sentence up to the time sentence.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn what_the_planner_was_told_of_a_worker(
+    test: &str,
+    calls: Vec<String>,
+    in_a_checkout: bool,
+) -> String {
+    let scratch = Scratch::new(test);
+    let home = Scratch::new(&format!("{test}-home"));
+    if in_a_checkout {
+        repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+        repository::check_out(&scratch.path, &[("README", "committed\n")]);
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let spawn = match in_a_checkout {
+        true => r#"{"kind":"worker","task":"MAKE-THE-CALLS","isolation":"checkout"}"#,
+        false => r#"{"kind":"worker","task":"MAKE-THE-CALLS"}"#,
+    };
+    let mut worker = calls;
+    worker.push(reply_with("made them"));
+    let (endpoint, received, held) = serve_a_turn_and_its_delegate(
+        (
+            "PARENT-STARTS-THE-CALLS",
+            writing_then_delegating(tool_request("list_files", r#"{"directory":"."}"#), spawn),
+        ),
+        ("MAKE-THE-CALLS", worker),
+    );
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let completed = turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("PARENT-STARTS-THE-CALLS").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::Conversation::new(),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes(),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trust,
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    completed.outcome.as_ref().expect("the turn finishes");
+    assert!(
+        held.load(Ordering::SeqCst),
+        "the worker was answered before its parent waited for it"
+    );
+    every_request(&received)
+        .iter()
+        .find_map(|body| {
+            let finished = body.find("has finished.")?;
+            let told = body.get(finished..)?;
+            let from = told.find(" It ran ")?;
+            let told = told.get(from..)?;
+            Some(
+                told.split(" It ran for ")
+                    .next()
+                    .unwrap_or(told)
+                    .to_string(),
+            )
+        })
+        .expect("the planner was not told the worker had finished")
+}
+
+/// A `write_file` call for `path`.
+fn writing_a_file(path: &str) -> String {
+    tool_request(
+        "write_file",
+        &serde_json::json!({"path": path, "contents": "x"}).to_string(),
+    )
+}
+
+/// DELEGATE-9, GROUND-2. A worker that wrote a file and then ran a program is told to the planner
+/// as having run one after its last write, and the file it wrote is named in backticks.
+///
+/// Rejects a sentence that is never said, one that says no program ran after the write for a run
+/// that came after it, a record that holds the order backwards (the flag set by the write and
+/// cleared by the run), and a file written that is not named.
+#[test]
+fn a_worker_that_ran_a_program_after_its_last_write_is_told_so_and_its_file_is_named() {
+    let told = what_the_planner_was_told_of_a_worker(
+        "told-ran-after-write",
+        vec![
+            writing_a_file("a.txt"),
+            tool_request("run", r#"{"command":"printf one"}"#),
+        ],
+        false,
+    );
+    assert!(
+        told.contains(
+            " It ran 1 command and made 1 write in the project. A program ran after its last write."
+        ),
+        "{told}"
+    );
+    assert!(!told.contains("No program ran after"), "{told}");
+    assert!(
+        told.contains("The driver recorded writes to `a.txt` (it names at most 10)."),
+        "{told}"
+    );
+}
+
+/// DELEGATE-9, GROUND-2. A worker that ran a program and then wrote a file is told to the planner
+/// as having run no program after its last write, so the planner does not take its build for a
+/// build of what it wrote.
+///
+/// Rejects a flag that is never cleared by a write (the program before it would count), a sentence
+/// that says a program ran whenever any command ran, and one that is never said.
+#[test]
+fn a_worker_that_wrote_after_its_last_program_is_told_no_program_ran_after_the_write() {
+    let told = what_the_planner_was_told_of_a_worker(
+        "told-wrote-after-run",
+        vec![
+            tool_request("run", r#"{"command":"printf one"}"#),
+            writing_a_file("a.txt"),
+        ],
+        false,
+    );
+    assert!(
+        told.contains(" It ran 1 command and made 1 write in the project. No program ran after its last write."),
+        "{told}"
+    );
+    assert!(!told.contains("A program ran after"), "{told}");
+    assert!(told.contains("`a.txt`"), "{told}");
+}
+
+/// GROUND-2, CHECKOUT-18. A worker whose only action is a `run` line that redirects into a file is
+/// not told the file is a write it typed to a file tool: a redirect in the project is counted by
+/// the tree and not named, and one into a directory the tree skips leaves it with no writes at all,
+/// so it is told it made none and is not told the driver recorded any.
+///
+/// Rejects a `run` redirect fed to the record of names, which would name `out.txt` and say the
+/// driver recorded writes to `target/out.txt` of a worker the notice also says made none.
+#[test]
+fn a_worker_whose_run_line_redirects_into_a_file_is_not_told_the_driver_recorded_its_name() {
+    let in_the_project = what_the_planner_was_told_of_a_worker(
+        "told-redirect-in-project",
+        vec![tool_request("run", r#"{"command":"printf x > out.txt"}"#)],
+        false,
+    );
+    assert!(!in_the_project.contains("out.txt"), "{in_the_project}");
+    assert!(
+        !in_the_project.contains("The driver recorded writes to"),
+        "{in_the_project}"
+    );
+    let skipped = what_the_planner_was_told_of_a_worker(
+        "told-redirect-skipped",
+        vec![tool_request(
+            "run",
+            r#"{"command":"mkdir target && printf x > target/out.txt"}"#,
+        )],
+        false,
+    );
+    assert!(
+        skipped.contains("It made no writes, so no program could run after one."),
+        "{skipped}"
+    );
+    assert!(!skipped.contains("out.txt"), "{skipped}");
+    assert!(
+        !skipped.contains("The driver recorded writes to"),
+        "{skipped}"
+    );
+}
+
+/// GROUND-2, CHECKOUT-18. A worker that wrote a file and ran a `run` line redirecting into another
+/// is told only the name it typed to the file tool.
+///
+/// Rejects the redirect's destination named beside the file written.
+#[test]
+fn a_worker_that_wrote_a_file_and_redirected_another_is_told_only_the_file_it_wrote() {
+    let told = what_the_planner_was_told_of_a_worker(
+        "told-write-and-redirect",
+        vec![
+            writing_a_file("a.txt"),
+            tool_request("run", r#"{"command":"printf x > out.txt"}"#),
+        ],
+        false,
+    );
+    assert!(told.contains("`a.txt`"), "{told}");
+    assert!(!told.contains("out.txt"), "{told}");
+}
+
+/// GROUND-2, CHECKOUT-18. A worker that made no writes is told so and is not told that no program
+/// ran after its last write.
+///
+/// Rejects the order read from the flag alone (it is false with no writes, so the sentence would
+/// say that no program ran after a write that was never made), a yes for a run with no write, and
+/// a sentence naming files where there were none.
+#[test]
+fn a_worker_that_made_no_writes_is_told_so_and_not_that_no_program_ran_after_one() {
+    let told = what_the_planner_was_told_of_a_worker(
+        "told-no-writes",
+        vec![tool_request("run", r#"{"command":"printf one"}"#)],
+        false,
+    );
+    assert!(
+        told.contains(
+            " It ran 1 command and made 0 writes in the project. It made no writes, so no program could run after one."
+        ),
+        "{told}"
+    );
+    assert!(!told.contains("program ran after"), "{told}");
+    assert!(!told.contains("The driver recorded"), "{told}");
+}
+
+/// GROUND-2, CHECKOUT-18. The sentences about order and paths are the same for a worker in a
+/// checkout of its own and one in the parent's workspace: the same script told to each gives the
+/// same words, apart from the place its writes are said to be, and the file is named by the same
+/// plain name relative to where it was written.
+///
+/// Rejects the record taken only from the checkout's own record (a worker in the parent's
+/// workspace would have none), names given as absolute paths in the checkout, and the sentence left
+/// out in one of the two places.
+#[test]
+fn a_worker_in_a_checkout_and_one_in_the_parents_workspace_are_told_the_same_sentences() {
+    let script = || {
+        vec![
+            writing_a_file("a.txt"),
+            writing_a_file("sub/b.txt"),
+            tool_request("run", r#"{"command":"printf one"}"#),
+        ]
+    };
+    let in_the_project =
+        what_the_planner_was_told_of_a_worker("told-in-workspace", script(), false);
+    let in_a_checkout = what_the_planner_was_told_of_a_worker("told-in-checkout", script(), true);
+    assert!(
+        in_a_checkout.contains("made 2 writes in its own checkout."),
+        "{in_a_checkout}"
+    );
+    assert!(
+        in_the_project.contains(
+            "A program ran after its last write. The driver recorded writes to `a.txt` and `sub/b.txt` (it names at most 10)."
+        ),
+        "{in_the_project}"
+    );
+    assert_eq!(
+        in_a_checkout.replace("in its own checkout", "in the project"),
+        in_the_project
+    );
+}
+
+/// GROUND-2, CHECKOUT-18. A worker that wrote more than ten files is told to the planner with ten
+/// of them named and how many more there were, and the eleventh is not named.
+///
+/// Rejects a list that names every path, one that cuts at nine or eleven, and one that drops the
+/// count of the rest.
+#[test]
+fn a_worker_that_wrote_twelve_files_is_told_ten_names_and_two_more() {
+    let calls = (0..12)
+        .map(|number| writing_a_file(&format!("f{number:02}.txt")))
+        .collect();
+    let told = what_the_planner_was_told_of_a_worker("told-twelve-writes", calls, false);
+    assert!(told.contains("made 12 writes in the project."), "{told}");
+    assert!(
+        told.contains("The driver recorded writes to `f00.txt`, "),
+        "{told}"
+    );
+    assert!(
+        told.contains("`f09.txt` and 2 more (it names at most 10)."),
+        "{told}"
+    );
+    assert!(
+        !told.contains("f10.txt") && !told.contains("f11.txt"),
+        "{told}"
+    );
+    assert_eq!(told.matches("`f").count(), 10, "{told}");
 }
 
 /// The question waits for a delegate still working in the turn's workspace, so a turn whose checker

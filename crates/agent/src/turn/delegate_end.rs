@@ -493,6 +493,52 @@ pub(super) fn work_sentences(
     (seen, format!(" It {did}."))
 }
 
+/// The most paths the planner's sentence about what a delegate wrote names, before it counts the
+/// rest (GROUND-2).
+const WRITTEN_NAMED: usize = 10;
+
+/// What the driver recorded of the order and the places of a delegate's writes, for the planner
+/// beside the count of [`work_sentences`] (GROUND-2): whether a program ran after its last write,
+/// and the paths it wrote, up to [`WRITTEN_NAMED`], with how many more there were.
+///
+/// It says what ran and where a write landed, and nothing of whether a program passed. A delegate
+/// that made no writes is told as having made none, and not as having run nothing after one. A
+/// name is given only where the driver placed it from the name the delegate typed to a file tool,
+/// and only where it is plain (`plain_name` in the delegate module); a write through a reference and a
+/// name that is not plain are counted and not named. No command and no word of a report is in it
+/// (GROUND-6).
+pub(super) fn written_sentences(
+    work: crate::outcome::Work,
+    written: &crate::workspace::Candidates,
+) -> String {
+    let mut said = match (work.writes, work.ran_after_last_write) {
+        (0, _) => " It made no writes, so no program could run after one.".to_string(),
+        (_, true) => " A program ran after its last write.".to_string(),
+        (_, false) => " No program ran after its last write.".to_string(),
+    };
+    if !written.named.is_empty() {
+        let paths: Vec<(&str, String)> = written
+            .named
+            .iter()
+            .map(|path| (path.as_str(), String::new()))
+            .collect();
+        said.push_str(&format!(
+            " The driver recorded writes to {} (it names at most {WRITTEN_NAMED}).",
+            crate::delegate::naming_up_to(&paths, WRITTEN_NAMED)
+        ));
+    } else if work.writes > 0 && written.referenced == 0 {
+        said.push_str(" The driver recorded no write by a name the delegate typed.");
+    }
+    if written.referenced > 0 {
+        said.push_str(&format!(
+            " It also recorded {} through a reference, and does not name the file a reference \
+             holds.",
+            tools::tally(written.referenced, "write", "writes")
+        ));
+    }
+    said
+}
+
 /// What a delegate's end says of its scratch directory, where the driver made one for it alone:
 /// that it has been removed, so what the next step needs must be in the report text or in a file in
 /// the project (DELEGATE-34). `None` where it had none, or kept the session's.
@@ -596,7 +642,12 @@ pub(super) struct Joined {
     pub tokens: u64,
     /// What it did, how many of its writes landed in the session's own directory, and whether it
     /// did it in a checkout of its own, where it came back at all.
-    pub work: Option<(crate::outcome::Work, usize, bool)>,
+    pub work: Option<(
+        crate::outcome::Work,
+        usize,
+        bool,
+        crate::workspace::Candidates,
+    )>,
     /// Whether the driver made a scratch directory for this delegate alone, which went when it
     /// ended (DELEGATE-34). False where none came back.
     pub scratch_removed: bool,
@@ -661,7 +712,7 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
             // of its own built the commit the checkout holds, which has none of this turn's
             // changes in it (TURN-4).
             match working.checkout.as_deref() {
-                None => worked.adopt(round, ended.worked),
+                None => worked.adopt(round, &ended.worked),
                 // A checkout given the working directory's changes was built and tested with
                 // them, so a program run there counts as run against this turn's change, and
                 // what it wrote there is not this turn's (CHECKOUT-23).
@@ -670,7 +721,7 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
                         .carried()
                         .is_some_and(|carried| carried.changed_anything()) =>
                 {
-                    worked.adopt_run(ended.worked)
+                    worked.adopt_run(&ended.worked)
                 }
                 Some(_) => {}
             }
@@ -681,6 +732,7 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
                 ended.worked.work,
                 ended.worked.session_writes,
                 working.checkout.is_some(),
+                ended.worked.written.clone(),
             ));
             (ended.delegated, ran, partial, requests, blocked, work)
         }
@@ -1712,6 +1764,50 @@ mod tests {
              directory."
         );
         assert!(!work_sentences(work, 0, false).1.contains("session"));
+    }
+
+    /// GROUND-2, GROUND-6. The planner is told whether a program ran after the delegate's last
+    /// write, from the driver's record: yes, no, or that there were no writes. Paths are bounded
+    /// at ten with the rest counted, a name that is not plain is counted and not named, and a write
+    /// through a reference is counted without a name.
+    ///
+    /// Rejects a delegate with no writes told as having run nothing after one, a name that is not
+    /// plain given to the planner, an eleventh name given, and a reference's file named.
+    #[test]
+    fn written_sentences_say_what_ran_after_the_last_write_and_name_a_bounded_set_of_plain_paths() {
+        use super::written_sentences;
+        use crate::workspace::Candidates;
+        let work = |writes, ran_after_last_write| crate::outcome::Work {
+            writes,
+            commands: 1,
+            ran_after_last_write,
+            ..Default::default()
+        };
+        let none = Candidates::default();
+        assert!(
+            written_sentences(work(1, true), &none).contains("A program ran after its last write.")
+        );
+        assert!(
+            written_sentences(work(1, false), &none)
+                .contains("No program ran after its last write.")
+        );
+        let said = written_sentences(work(0, true), &none);
+        assert!(said.contains("It made no writes") && !said.contains("No program ran after"));
+        let mut many = Candidates::default();
+        for number in 0..12 {
+            many.named.insert(format!("f{number:02}.rs"));
+        }
+        many.named.insert("odd name.rs".to_string());
+        many.referenced = 2;
+        let said = written_sentences(work(3, false), &many);
+        assert!(
+            said.contains("`f00.rs`") && !said.contains("f11.rs") && !said.contains("odd name")
+        );
+        assert!(
+            said.contains("at most 10") && said.contains("more"),
+            "{said}"
+        );
+        assert!(said.contains("2 writes through a reference"), "{said}");
     }
 
     /// CHECKOUT-18. A checkout that could not be removed is reported with its number, the commit it

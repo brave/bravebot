@@ -804,7 +804,9 @@ fixed sentence of [DELEGATE-65](#DELEGATE-65) and no byte of the answer; for a s
 was lost, that the driver lost it ([DELEGATE-26](#DELEGATE-26)); for a delegate that ran in a checkout, the checkout's id and either
 that it was removed because nothing was done in it, or its commit and path, with the advice to
 apply the files of a kept one ([checkouts.md](checkouts.md)); how many commands it ran and writes it
-made ([grounding.md](grounding.md)); that its scratch directory was removed, where the driver made
+made, whether a program ran after its last write (or that it made no writes), and the plain paths it
+wrote, at most ten with how many more, never whether anything passed ([GROUND-2](grounding.md#GROUND-2), [CHECKOUT-18](checkouts.md#CHECKOUT-18));
+that its scratch directory was removed, where the driver made
 one for it alone ([DELEGATE-34](#DELEGATE-34)); and how long the delegate ran and how long the turn has run
 since the prompt, each in whole minutes.
 
@@ -844,6 +846,10 @@ its parent's context would have moved the log rather than absorbed it.
 `verified-by: bravebot_agent::turn::a_delegates_report_is_put_beside_how_many_commands_it_ran_and_writes_it_made`
 `verified-by: bravebot_agent::turn::a_delegate_given_a_checkout_writes_there_and_not_in_the_working_directory`
 `verified-by: bravebot_agent::turn::a_checkout_nothing_was_done_in_is_removed_when_its_delegate_ends`
+`verified-by: bravebot_agent::turn::a_worker_that_ran_a_program_after_its_last_write_is_told_so_and_its_file_is_named`
+`verified-by: bravebot_agent::turn::a_worker_that_made_no_writes_is_told_so_and_not_that_no_program_ran_after_one`
+`verified-by: bravebot_agent::turn::a_worker_that_wrote_twelve_files_is_told_ten_names_and_two_more`
+`verified-by: bravebot_agent::turn::a_worker_in_a_checkout_and_one_in_the_parents_workspace_are_told_the_same_sentences`
 `verified-by: bravebot_agent::turn::a_delegate_that_spent_its_token_budget_loses_its_tools_and_says_so`
 `verified-by: bravebot_agent::turn::a_delegate_that_spent_its_token_budget_and_failed_says_the_budget_was_spent`
 `verified-by: bravebot_agent::turn::a_kept_checkout_is_named_with_the_paths_written_in_it`

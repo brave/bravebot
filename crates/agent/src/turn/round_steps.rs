@@ -1746,6 +1746,9 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
             // this thread ends (DELEGATE-34). From the result of making it, not from anything the
             // delegate did.
             ended.worked.own_scratch = own.is_some();
+            // What the driver recorded this delegate writing, from its own workspace, so it is the
+            // same for a delegate in a checkout and one in its parent's workspace (GROUND-2).
+            ended.worked.written = delegate_workspace.own_writes();
             (
                 ended,
                 reporter.last_spent(),
@@ -2565,7 +2568,7 @@ pub(super) fn close_the_rounds<S: Sink, R: Reporter>(
         }
     }
     *rounds_taken = state.steps;
-    *worked_out = state.worked;
+    *worked_out = state.worked.clone();
     // A ChatGPT sign-in renewed by a call that is not a round's request, such as the goal check or a
     // processor, and not said yet (CHATGPT-7).
     crate::chatgpt::say_an_unsaved_renewal(reporter);

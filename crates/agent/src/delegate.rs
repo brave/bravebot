@@ -263,10 +263,15 @@ const NAMED: usize = 10;
 /// `paths` as the words of a sentence: the first few plain names, each with what follows it, then
 /// how many more there are. Where none is plain they are counted and not named.
 fn naming(paths: &[(&str, String)]) -> String {
+    naming_up_to(paths, NAMED)
+}
+
+/// [`naming`] with its own bound on how many names it gives.
+pub(crate) fn naming_up_to(paths: &[(&str, String)], named: usize) -> String {
     let mut items: Vec<String> = paths
         .iter()
         .filter(|(path, _)| plain_name(path))
-        .take(NAMED)
+        .take(named)
         .map(|(path, after)| format!("`{path}`{after}"))
         .collect();
     let unnamed = paths.len() - items.len();
