@@ -70,7 +70,7 @@ A line beginning with `/` is acted on by the interface itself, in place of being
 | `/plan` | `[task]` | Enter plan mode, and start on a task if you give one |
 | `/manifest` | `<task>` | Plan one task in full, show you the plan, then run it with nothing re-planned |
 | `/agent` | `<name> <task>` | Run one of your definitions on a task, by its name |
-| `/memory` | | List each definition's memory, where it is kept and whether it is withheld |
+| `/memory` | `[withdraw \| restore <name>]` | List each definition's memory and its standing, or withdraw or restore one |
 | `/mcp` | `[list \| reconnect [alias] \| disable <alias> \| remove <alias>]` | List the MCP servers, start one that is not running, turn one off for the session, or remove one for good |
 | `/plugin` | `[add <path or git url[#ref]> \| list \| update <name> \| remove <name> \| enable <name> \| disable <name>]` | Install a plugin from a folder on this machine or from a git URL after you confirm it, list the installed ones, fetch an installed one's source again and update it after you confirm what changed, or remove, enable or disable one |
 | `/event` | `[<server> <question>]` | List the MCP servers that left events waiting, or have the oldest event of one read in your next message for one of three fixed questions |
@@ -1215,7 +1215,23 @@ nothing is kept there yet, or that a file is.
 The command shows paths and standings and never the file's bytes, so it reads nothing from a memory
 and has nothing to show of one that is withheld. Open the file yourself to read it. In a session
 started in your home directory, definitions that ask for a memory keep none, and `/memory` names
-them in one line. The word takes no argument: `/memory` followed by words is a prompt.
+them in one line.
+
+```
+/memory withdraw <name>
+/memory restore <name>
+```
+
+`withdraw` stops offering the memory of the definition called `<name>`. A run under the definition is
+told the memory is withdrawn and is not to read it or write to it unless you ask. The file stays where
+it is and nothing in it changes. `restore` offers it again. Each records the change as you type it and
+says so, and the other command undoes it. The name must be one this listing shows, and `restore` of a
+memory that is not withdrawn says so and records nothing. A bot's compaction and carry-over turns are
+not sent while its memory is withdrawn. The change is recorded under `withdrawn/` in `~/.bravebot`, one
+file for each working directory, and holds only the path. A path your trust map does not trust stays
+withheld whether or not it is withdrawn, and restoring does not trust it. An incognito session
+records nothing and says so. Any other words after `/memory` are answered by saying what the
+command takes.
 
 It also lists the rule files you keep, each with its path and line count, and each fact in scope with
 its key, whether it is for this project or every project, who asked for it, its label, the date it

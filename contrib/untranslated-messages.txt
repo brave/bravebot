@@ -410,11 +410,14 @@ fr:mcp-scopes
 fr:mcp-sign-in-needed
 fr:mcp-unapproved-plugin
 fr:media-left-out-narration
+fr:memory-command-takes
 fr:memory-fact
 fr:memory-label-private
 fr:memory-label-public
 fr:memory-no-facts
 fr:memory-no-rules
+fr:memory-restore-done
+fr:memory-restore-not-withdrawn
 fr:memory-rules-file
 fr:memory-rules-file-more
 fr:memory-scope-everywhere
@@ -424,6 +427,12 @@ fr:memory-source-person
 fr:memory-standing-live
 fr:memory-standing-superseded
 fr:memory-verified-never
+fr:memory-withdraw-done
+fr:memory-withdraw-failed
+fr:memory-withdraw-incognito
+fr:memory-withdraw-no-home
+fr:memory-withdraw-unknown
+fr:memory-withdrawn
 fr:model-retirement-notice
 fr:model-retrieves
 fr:model-service-unconfigured

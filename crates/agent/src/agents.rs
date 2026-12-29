@@ -858,7 +858,9 @@ pub fn memories_with_left<S: Sink>(
     let listed = definitions
         .iter()
         .filter(|definition| definition.keeps_memory())
-        .map(|definition| crate::memory::listed(&policy, workspace, definition.name(), &recorded))
+        .map(|definition| {
+            crate::memory::listed(&policy, workspace, home, definition.name(), &recorded)
+        })
         .collect();
     (listed, left)
 }

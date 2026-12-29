@@ -1047,26 +1047,214 @@ fn a_longer_word_starting_with_goal_is_a_prompt() {
     assert!(session.goal().is_none());
 }
 
-/// MEMORY-12. The bare word asks for the listing and sends nothing, and the word with anything
-/// after it is a prompt, as every command that takes no argument is (CMD-2).
+/// MEMORY-12, MEMORY-15. The bare word asks for the listing, `withdraw` and `restore` with one
+/// name ask for that change, and any other words are answered with a note about what the command
+/// takes and are not a prompt.
+///
+/// Rejects: `/memory keeper` sent to the model as a prompt, a withdrawal that guesses, and a
+/// restore carried out as a withdrawal.
 #[test]
-fn the_memory_command_lists_and_takes_no_argument() {
+fn the_memory_command_lists_and_takes_withdraw_and_restore() {
     let mut session = Session::new("none");
-    for c in "/memory".chars() {
-        handle_key(&mut session, key(KeyCode::Char(c)));
-    }
+    let typed = |session: &mut Session, line: &str| {
+        for c in line.chars() {
+            handle_key(session, key(KeyCode::Char(c)));
+        }
+        handle_key(session, key(KeyCode::Enter))
+    };
+    assert_eq!(typed(&mut session, "/memory"), Action::ListMemories);
     assert_eq!(
-        handle_key(&mut session, key(KeyCode::Enter)),
-        Action::ListMemories
+        typed(&mut session, "/memory withdraw keeper"),
+        Action::WithdrawMemory("keeper".to_string(), true)
     );
+    assert_eq!(
+        typed(&mut session, "/memory restore keeper"),
+        Action::WithdrawMemory("keeper".to_string(), false)
+    );
+    assert!(session.transcript.is_empty(), "a note before any refusal");
+    assert_eq!(typed(&mut session, "/memory keeper"), Action::Redraw);
+    assert_eq!(typed(&mut session, "/memory withdraw"), Action::Redraw);
+    let takes = t!(memory_command_takes).to_string();
+    assert_eq!(
+        session
+            .transcript
+            .iter()
+            .map(|entry| entry.text.clone())
+            .collect::<Vec<_>>(),
+        [takes.clone(), takes]
+    );
+}
 
-    for c in "/memory keeper".chars() {
-        handle_key(&mut session, key(KeyCode::Char(c)));
+/// MEMORY-15. A withdrawal is recorded as typed, only for a memory the listing shows, and only
+/// where a state directory is written; restoring a memory that is not withdrawn records nothing
+/// and takes a withdrawn one back.
+///
+/// Rejects: a name that no definition keeps recorded, a restore of a memory that is not
+/// withdrawn that records, a withdrawal that records nothing, and a restore that leaves it
+/// withdrawn.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_withdrawal_is_recorded_as_typed_and_restored_by_the_other_command() {
+    let fixture = Withdrawing::new("bravebot-withdraw-yes");
+    let is_withdrawn = || fixture.withdrawn("keeper");
+
+    let said = fixture.run("keeper", false);
+    assert_eq!(
+        said,
+        [t!(memory_restore_not_withdrawn, name = "keeper").to_string()]
+    );
+    assert!(!is_withdrawn(), "a restore of a kept memory recorded");
+
+    let said = fixture.run("keeper", true);
+    assert_eq!(
+        said,
+        [t!(memory_withdraw_done, name = "keeper").to_string()]
+    );
+    assert!(is_withdrawn(), "a withdrawal recorded nothing");
+
+    let said = fixture.run("keeper", false);
+    assert_eq!(said, [t!(memory_restore_done, name = "keeper").to_string()]);
+    assert!(!is_withdrawn(), "a restore left it withdrawn");
+    std::fs::remove_dir_all(&fixture.root).expect("cleanup");
+}
+
+/// MEMORY-15. A name no definition of the session keeps is refused before anything is recorded,
+/// and a session with no state directory to write, or an incognito one that reads one, records
+/// nothing and says why.
+///
+/// Rejects: a record written for a name that is no listed memory, and a write where
+/// `home::writable()` is `None`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_withdrawal_names_only_a_listed_memory_and_is_refused_where_nothing_is_written() {
+    let fixture = Withdrawing::new("bravebot-withdraw-refused");
+
+    let said = fixture.run("plain", true);
+    assert_eq!(
+        said,
+        [t!(memory_withdraw_unknown, name = "plain").to_string()]
+    );
+    let said = fixture.run("nobody", true);
+    assert_eq!(
+        said,
+        [t!(memory_withdraw_unknown, name = "nobody").to_string()]
+    );
+    assert!(!fixture.withdrawn("plain") && !fixture.withdrawn("nobody"));
+
+    let said = fixture.run_where(Some(&fixture.state), None, "keeper", true);
+    assert_eq!(said, [t!(memory_withdraw_incognito).to_string()]);
+    let said = fixture.run_where(None, None, "keeper", true);
+    assert_eq!(said, [t!(memory_withdraw_no_home).to_string()]);
+    assert!(!fixture.withdrawn("keeper"), "a refused session wrote");
+    std::fs::remove_dir_all(&fixture.root).expect("cleanup");
+}
+
+/// MEMORY-15. A withdrawal the state directory cannot record is reported as not recorded, and the
+/// memory stays offered.
+///
+/// Rejects: a note that says the memory was withdrawn when the write failed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_withdrawal_that_cannot_be_recorded_says_so() {
+    let fixture = Withdrawing::new("bravebot-withdraw-failed");
+    std::fs::write(fixture.state.join("withdrawn"), "not a directory").expect("scratch");
+
+    let said = fixture.run("keeper", true);
+    assert_eq!(
+        said,
+        [t!(memory_withdraw_failed, name = "keeper").to_string()]
+    );
+    assert!(
+        !fixture.withdrawn("keeper"),
+        "a failed write was read as withdrawn"
+    );
+    std::fs::remove_dir_all(&fixture.root).expect("cleanup");
+}
+
+/// A project with one definition that keeps a memory and one that does not, and a state directory.
+struct Withdrawing {
+    root: std::path::PathBuf,
+    project: std::path::PathBuf,
+    state: std::path::PathBuf,
+}
+
+impl Withdrawing {
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn new(name: &str) -> Self {
+        let root = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&root).ok();
+        let project = root.join("project");
+        let agents = project.join(".bravebot/agents");
+        std::fs::create_dir_all(&agents).expect("scratch");
+        let state = root.join("state");
+        std::fs::create_dir_all(&state).expect("scratch");
+        for (name, line) in [("keeper", "memory: project\n"), ("plain", "")] {
+            std::fs::write(
+                agents.join(format!("{name}.md")),
+                format!("---\nname: {name}\ndescription: d\nkind: worker\n{line}---\n\nbody\n"),
+            )
+            .expect("definition");
+        }
+        Self {
+            root,
+            project,
+            state,
+        }
     }
-    assert!(matches!(
-        handle_key(&mut session, key(KeyCode::Enter)),
-        Action::Submit(_)
-    ));
+
+    /// Whether the state directory holds a withdrawal of the memory `name`.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn withdrawn(&self, name: &str) -> bool {
+        let workspace = Workspace::new(&self.project).expect("workspace");
+        bravebot_agent::memory::is_withdrawn(&workspace, Some(&self.state), name)
+    }
+
+    /// `/memory withdraw` or `restore` for `name`, read from and written to the state directory.
+    fn run(&self, name: &str, withdrawing: bool) -> Vec<String> {
+        self.run_where(Some(&self.state), Some(&self.state), name, withdrawing)
+    }
+
+    /// The same where the state directory read is `home` and the one written is `writable`.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn run_where(
+        &self,
+        home: Option<&std::path::Path>,
+        writable: Option<&std::path::Path>,
+        name: &str,
+        withdrawing: bool,
+    ) -> Vec<String> {
+        let mut workspace = Workspace::new(&self.project).expect("workspace");
+        let mut session = Session::new("none");
+        let mut trust = TrustStore::new(workspace.root());
+        trust.trust(".");
+        let rules = starting_rules(&mut session, &self.state, workspace.root());
+        let mut answers = Answers::opening(trust, TrustedPrograms::new(), rules);
+        let mut stored = bravebot_session::sessions::Handle::begin(
+            workspace.root(),
+            bravebot_session::sessions::Front::Terminal,
+            bravebot_stamp::BUILD,
+        );
+        let mut conversation = Conversation::new();
+        let mut scratch = None;
+        let settings = bravebot_config::Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        Held {
+            session: &mut session,
+            conversation: &mut conversation,
+            stored: &mut stored,
+            answers: &mut answers,
+            workspace: &mut workspace,
+            scratch: &mut scratch,
+            settings: &settings,
+            run_settings: &run_settings,
+        }
+        .withdraw_memory_in(home, writable, name, withdrawing);
+        session
+            .transcript
+            .iter()
+            .map(|entry| entry.text.clone())
+            .collect()
+    }
 }
 
 /// MEMORY-12. The definitions a session in the home directory left without a memory are named
@@ -1180,6 +1368,7 @@ fn the_memory_listing_says_each_standing_with_its_path() {
         listed("c", Standing::NotRead, false),
         listed("d", Standing::Empty, false),
         listed("e", Standing::Kept, false),
+        listed("f", Standing::Withdrawn, false),
     ]);
     let said: Vec<&str> = session
         .transcript
@@ -1218,6 +1407,12 @@ fn the_memory_listing_says_each_standing_with_its_path() {
                 memory_kept,
                 name = "e",
                 path = "/work/.bravebot/memory/e.md"
+            )
+            .to_string(),
+            t!(
+                memory_withdrawn,
+                name = "f",
+                path = "/work/.bravebot/memory/f.md"
             )
             .to_string(),
         ]
