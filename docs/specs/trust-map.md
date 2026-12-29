@@ -648,12 +648,15 @@ nor one a person distrusted by a rule of its own: that name was distrusted by th
 completion puts the distrust back. A name the map had no rule against is left undecided, as before.
 A hard link that a staged write left holding the old bytes does not take the body's trust: it is
 untrusted where the file read as untrusted under any of its names before the write, and otherwise
-has what the rules over its directory say ([WRITE-10](tools/write-file.md#WRITE-10)). A staged
-write is made only where every other name of the file was found: a file with another link that the
-lookup could not find is refused with nothing written, since an in-place write would change a
-name that may be outside the working directory and a staged one would leave it holding bytes the
-write does not account for ([WRITE-10](tools/write-file.md#WRITE-10), TRUST-10). The rest of this
-clause applies to a write whose lookup did not finish as to any other.
+has what the rules over its directory say ([WRITE-10](tools/write-file.md#WRITE-10)). A file with
+more than one link whose lookup did not finish is written in place rather than staged, since a
+staged write would leave a name the lookup missed holding bytes the write does not account for.
+That write in place is refused with nothing written where the file has more links than the lookup
+found names, since it would change a name that may be outside the working directory
+([WRITE-10](tools/write-file.md#WRITE-10), TRUST-10). A lookup that finished is not compared with
+the link count, so a staged write over a file with a link outside every open directory puts a new
+file at the name and leaves the outside name holding the old bytes. The rest of this clause applies
+to a write whose lookup did not finish as to any other.
 Where the lookup cannot finish for a file, because the walk reached its cap or a directory could not
 be listed, a read of the file is untrusted and so is the backup the write takes of it. A lookup that
 did not finish is never read as a file with no other name. This holds for the label of one path, for
@@ -1293,9 +1296,12 @@ not already reach, and a link leaving the workspace and the opened directories i
 any new file is made. The new file is made only where nothing is at its name, so a link planted
 there is not followed, and a link put at the destination after it was resolved is replaced by the
 rename and not followed. A write that fails leaves a file at the destination as it was and removes
-the new file. A file with more hard links than the walk found names, which can be a name outside
-the working directory, is refused with nothing written, and so is a put back of old bytes onto
-one. On hosts other than Unix every file
+the new file. A write in place, which a staged write becomes where the walk for the file's other
+names did not finish, is refused with nothing written where the file has more hard links than the
+walk found names, which can be a name outside the working directory, and so is a put back of old
+bytes onto such a file. A staged write after a walk that finished renames the new file over the
+name whatever the link count, and a hard link outside the working directory keeps the old bytes.
+On hosts other than Unix every file
 already at the destination is written in place instead, in the same confined directory: the body
 is put in a new file there first and copied into the destination once it is complete. On Unix
 the name is then opened without following a link, as
@@ -2757,10 +2763,11 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
   from one made inside ([TRUST-4](#TRUST-4) looks up its other names). The two reads of a checkout
   are the exception on Unix: [CHECKOUT-14](checkouts.md#CHECKOUT-14) and
   [CHECKOUT-23](checkouts.md#CHECKOUT-23) refuse a file with more than one hard link from the link
-  count of the file they opened, and still read it on Windows. A write over a hard link to a file
-  outside is refused on Unix from the link count of the file opened (#5534, [WRITE-10](tools/write-file.md#WRITE-10)),
-  and on Windows it is not: the standard library gives no link count there, so a write, a put back
-  and a rewind follow the hard link and change the file outside.
+  count of the file they opened, and still read it on Windows. On Unix a write over a hard link to
+  a file outside leaves the file outside as it was: a write in place is refused from the link
+  count of the file opened, and a staged write puts a new file at the name
+  ([WRITE-10](tools/write-file.md#WRITE-10)). On Windows the standard library gives no link count,
+  so a write, a put back and a rewind follow the hard link and change the file outside.
 - **A put back writes, removes and reads by path on Windows.** On Unix a rewind and a `/hunks` put
   back write, remove and read the file from a descriptor held on its directory, opened with no
   link at any component, so a directory replaced by a link after the confinement is refused

@@ -39,10 +39,11 @@ in memory to refer to.
 
 The staged file replaces the destination only when the whole body has arrived. A body that stops
 half-way, is cut by the cap or is stopped by the person leaves what was at the destination and no
-partial file. That holds too for a file written in place because every hard link it has was
-found, whose bytes are copied into the file only once the whole body has arrived, and a file with
-a hard link that was not found is refused before it is truncated
-([WRITE-10](write-file.md#WRITE-10)). Either way a read-only destination is refused and keeps its
+partial file. That holds too for a file written in place because it has more than one hard link
+and the lookup of its names did not finish, whose bytes are copied into the file only once the
+whole body has arrived, and such a file with more links than the lookup found names is refused
+before it is truncated ([WRITE-10](write-file.md#WRITE-10)). Either way a read-only destination
+is refused and keeps its
 bytes, and a stage that replaces a file has mode 0600 until it takes the file's mode
 ([WRITE-10](write-file.md#WRITE-10)).
 
