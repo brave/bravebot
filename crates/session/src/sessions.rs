@@ -9756,6 +9756,7 @@ mod tests {
     #[test]
     fn a_record_holding_an_address_with_an_anchor_resumes_with_the_item_address() {
         const PULL: &str = "https://github.com/brave/bravebot/pull/1270";
+        const ISSUE: &str = "https://github.com/brave/bravebot/issues/1269";
         const OTHER: &str = "https://example.com/tracker/issues/7#note";
 
         if !in_isolated_profile() {
@@ -9764,25 +9765,31 @@ mod tests {
         let root = an_empty_project("bravebot-session-anchored-link");
         let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
         save_a_turn_session(&mut handle);
-        let links = load(&root, handle.id()).and_then(|mut record| {
-            record.pull_request = Some(format!("{PULL}#discussion_r99"));
-            record.issue = Some(OTHER.to_string());
-            drop(handle);
-            Handle::resuming(&root, &record, Front::Terminal, A_BUILD)
-                .ok()
-                .map(|resumed| {
-                    (
-                        resumed.link(Link::PullRequest).map(str::to_string),
-                        resumed.link(Link::Issue).map(str::to_string),
-                    )
-                })
-        });
-        assert_eq!(
-            links,
-            Some((Some(PULL.to_string()), Some(OTHER.to_string()))),
-            "the record was not written, was held, or its links were not read as the item's address \
-             and as written"
-        );
+        let id = handle.id().to_string();
+        drop(handle);
+        for (stored_issue, read_issue) in [
+            (format!("{ISSUE}#issuecomment-5"), ISSUE),
+            (OTHER.to_string(), OTHER),
+        ] {
+            let links = load(&root, &id).and_then(|mut record| {
+                record.pull_request = Some(format!("{PULL}#discussion_r99"));
+                record.issue = Some(stored_issue);
+                Handle::resuming(&root, &record, Front::Terminal, A_BUILD)
+                    .ok()
+                    .map(|resumed| {
+                        (
+                            resumed.link(Link::PullRequest).map(str::to_string),
+                            resumed.link(Link::Issue).map(str::to_string),
+                        )
+                    })
+            });
+            assert_eq!(
+                links,
+                Some((Some(PULL.to_string()), Some(read_issue.to_string()))),
+                "the record was not written, was held, or its links were not read as the item's \
+                 address and as written"
+            );
+        }
     }
 
     /// Resuming on different code is a caveat on the transcript above it, exactly as resuming on
