@@ -116,6 +116,176 @@ fn regex_literal(text: &str) -> String {
     out
 }
 
+/// The sum of the write-row path bytes above which the rows an enumeration listed are merged into
+/// one grant of their directory (SANDBOX-36).
+///
+/// `sandbox-exec` compiles the rules of one operation into one data object and refuses an object
+/// above 65535 bytes, whatever the length of the profile text (measured: 3000 rows of one
+/// operation make 190957 bytes of text and compile, 6545 short ones do not). The object is about
+/// the length of the paths in it, and up to twice that for short random names, so a row set above
+/// this many bytes of paths is merged while a smaller one is written as it is.
+const WRITE_PATH_BUDGET: usize = 24_000;
+
+/// The fewest listed rows of one directory worth merging into a grant of that directory.
+const MERGE_AT_LEAST: usize = 16;
+
+/// The length `sandbox-exec` accepts for what it compiles of one operation (SANDBOX-36).
+const COMPILED_LIMIT: usize = 65_535;
+
+/// The write rows [`merge_listed_writes`] replaced and what it wrote in their place.
+#[derive(Debug, Default)]
+struct Merged {
+    /// The directories now granted whole.
+    directories: Vec<PathBuf>,
+    /// The listed rows the grants of `directories` replace.
+    folded: Vec<PathBuf>,
+    /// The paths granted: each of `directories`.
+    allowed: Vec<PathBuf>,
+    /// The entries of `directories` that no listed row named, each refused again beneath the
+    /// grant: a link, a path on the way to a refusal, a refused path.
+    refused: Vec<PathBuf>,
+}
+
+/// Replaces the rows `policy` lists for the entries of one directory with one grant of the
+/// directory, once the paths of its write rows pass `budget` bytes (SANDBOX-36).
+///
+/// `writable_without_a_request` lists every entry of `/` and of each directory on the way to a
+/// refusal, which is a row for each entry of the machine. The directory is granted whole and each
+/// entry that had no row is refused again beneath the grant. The directory itself is refused as a
+/// path and refused the making of a name directly in it, as it was without a grant of it, so a
+/// stage still makes no new entry of the home directory or of `/`. A directory that cannot be
+/// listed, one that a refusal of a write is at or above, and one with fewer than
+/// [`MERGE_AT_LEAST`] listed rows are left as rows.
+///
+/// A name the directory held when the profile was written and a stage removed cannot be made
+/// again, and a file cannot be renamed over a direct entry of the directory, since both make a
+/// name there. Writing, deleting and renaming within the entries is unchanged.
+///
+/// This widens write rows to a grant of the directory, which is a gate, and `bravebot-sandbox` is
+/// not set up for Verus (VER-001), so no contract covers it. A contract would state that every
+/// entry of a merged directory that had no row, and every path the policy refuses, is still
+/// refused after the merge.
+fn merge_listed_writes(policy: &SandboxPolicy, budget: usize) -> Merged {
+    let total: usize = policy
+        .writable
+        .iter()
+        .map(|row| row.path.as_os_str().len())
+        .sum();
+    if total <= budget {
+        return Merged::default();
+    }
+    let refused = with_their_resolved_spelling(&policy.unwritable);
+    let mut groups: std::collections::BTreeMap<&Path, Vec<&Path>> =
+        std::collections::BTreeMap::new();
+    for row in &policy.writable {
+        if let (true, Some(parent)) = (row.listed, row.path.parent())
+            && !policy.unwritable.contains(&row.path)
+        {
+            groups.entry(parent).or_default().push(&row.path);
+        }
+    }
+    let rows: std::collections::HashSet<&Path> = policy
+        .writable
+        .iter()
+        .map(|row| row.path.as_path())
+        .collect();
+    let has_a_row = |path: &Path| rows.contains(path);
+    // A row the caller named for a path that is not there yet is made by the stage, and the
+    // refusal of making a name in the directory would refuse it.
+    let names_a_new_entry = |directory: &Path| {
+        policy
+            .writable
+            .iter()
+            .any(|row| !row.listed && row.path.parent() == Some(directory) && !row.path.exists())
+    };
+    let candidates: Vec<&Path> = groups
+        .iter()
+        .filter(|(directory, rows)| {
+            rows.len() >= MERGE_AT_LEAST
+                && !has_a_row(directory)
+                && !policy
+                    .writable
+                    .iter()
+                    .any(|row| !row.listed && directory.starts_with(&row.path))
+                && !names_a_new_entry(directory)
+                && !refused.iter().any(|path| directory.starts_with(path))
+        })
+        .map(|(directory, _)| *directory)
+        .collect();
+    // Every candidate is listed before any hole is decided. A candidate that cannot be listed is
+    // left as rows and gets no grant, so the grant of its parent covers it whole unless the
+    // parent refuses it again. Whether a directory lists does not depend on another, so the set
+    // that lists is final here and each hole is judged against it.
+    let listed: std::collections::BTreeMap<&Path, Vec<PathBuf>> = candidates
+        .iter()
+        .copied()
+        .filter_map(|directory| Some((directory, entries_as_text(directory)?)))
+        .collect();
+    let mut merged = Merged::default();
+    for (directory, children) in &listed {
+        merged.directories.push(directory.to_path_buf());
+        merged.allowed.push(directory.to_path_buf());
+        merged
+            .folded
+            .extend(groups[directory].iter().map(|row| row.to_path_buf()));
+        // A child that is merged has a grant and holes of its own, and one with no row that was
+        // not merged, a candidate that could not be listed included, is refused here.
+        merged.refused.extend(
+            children
+                .iter()
+                .filter(|child| {
+                    !has_a_row(child)
+                        && !listed.contains_key(child.as_path())
+                        && !refused.contains(*child)
+                })
+                .cloned(),
+        );
+    }
+    merged
+}
+
+/// The paths of the entries of `directory`, or nothing where it cannot be listed or an entry of
+/// it has a name that is not text, which a refusal cannot name, so it would be granted with the
+/// directory and written as a different path.
+fn entries_as_text(directory: &Path) -> Option<Vec<PathBuf>> {
+    text_paths(
+        std::fs::read_dir(directory)
+            .ok()?
+            .map(|entry| entry.map(|entry| entry.path())),
+    )
+}
+
+/// `paths` collected, or nothing where one failed to read or is not text (PATH-002). Nothing
+/// is skipped, since a name left out would be granted with the directory.
+fn text_paths(paths: impl Iterator<Item = std::io::Result<PathBuf>>) -> Option<Vec<PathBuf>> {
+    let mut children = Vec::new();
+    for child in paths {
+        let child = child.ok()?;
+        child.to_str()?;
+        children.push(child);
+    }
+    Some(children)
+}
+
+/// The rules that follow the grants of the directories [`merge_listed_writes`] merged: the
+/// directory is refused as a path, and the making of a name directly in it is refused.
+fn merged_directory_rules(merged: &Merged) -> Vec<Hold> {
+    let mut out = Vec::new();
+    for directory in &merged.directories {
+        out.push(refuse_literal(Write::Any, directory));
+        let own = directory.to_string_lossy();
+        out.push(hold(
+            Action::Deny,
+            Write::Create,
+            Target::Regex(format!(
+                "^{}/[^/]+$",
+                regex_literal(own.trim_end_matches('/'))
+            )),
+        ));
+    }
+    out
+}
+
 /// The refusals a policy holds for the files it keeps in place ([`SandboxPolicy::kept_in_place`]).
 ///
 /// A file is refused every write at the path, which also covers making a link to it, renaming it
@@ -401,6 +571,12 @@ impl SeatbeltSandbox {
 
     /// What the profile for a policy is built from.
     fn parts(policy: &SandboxPolicy) -> Parts {
+        Self::parts_within(policy, WRITE_PATH_BUDGET)
+    }
+
+    /// [`SeatbeltSandbox::parts`] with the number of bytes of write-row paths above which listed
+    /// rows are merged given, so a test can reach the merged form with a few rows.
+    fn parts_within(policy: &SandboxPolicy, budget: usize) -> Parts {
         // `ENV` is exec'd under `process-exec` and is not opened for reading, so no read row names
         // it: its contents are readable only where a policy grants /usr/bin.
         //
@@ -424,11 +600,19 @@ impl SeatbeltSandbox {
         // Written the same way, except that a row at a refused path is withdrawn and not lifted:
         // the refusal of a write is a person's, and it wins at the path it names.
         let refused_writes = with_their_resolved_spelling(&policy.unwritable);
+        // A policy with more write rows than the compiler takes (SANDBOX-36) has the rows listed
+        // for a directory written as one grant of the directory.
+        let merged = merge_listed_writes(policy, budget);
+        let folded: std::collections::HashSet<&Path> =
+            merged.folded.iter().map(|path| path.as_path()).collect();
         let mut writes: Vec<(&Path, bool)> = policy
             .writable
             .iter()
             .filter(|row| !policy.unwritable.contains(&row.path))
+            .filter(|row| !folded.contains(row.path.as_path()))
             .map(|row| (row.path.as_path(), true))
+            .chain(merged.allowed.iter().map(|path| (path.as_path(), true)))
+            .chain(merged.refused.iter().map(|path| (path.as_path(), false)))
             .chain(refused_writes.iter().map(|path| (path.as_path(), false)))
             .collect();
         writes.sort_by_key(|(path, allows)| (depth(path), *allows));
@@ -439,7 +623,7 @@ impl SeatbeltSandbox {
         // these follow the rows they narrow. The `.git` refusal holds at any path; the others are
         // read beneath each write row, so a row that is itself inside one of those directories
         // stays writable.
-        let mut holds = Vec::new();
+        let mut holds = merged_directory_rules(&merged);
         if !policy.writable.is_empty() && !policy.git_directories_writable {
             holds.extend(protected_name_rules(policy));
         }
@@ -743,7 +927,17 @@ impl SeatbeltSandbox {
         // the profile's size no longer competes with that limit. Removing it is left to this
         // function's two callers (SANDBOX-35), since only they know whether and when the process
         // it was written for is gone.
-        let profile = profile_file::write_in(&directory, &Self::profile(&protected))?;
+        //
+        // The compiler has a limit of its own, 65535 bytes for what it compiles of one operation.
+        // `parts` keeps a policy under it by merging listed rows, and a profile that is still
+        // refused for its size is reported here, with its length and the limit, instead of as a
+        // process that does not start (SANDBOX-36).
+        let text = Self::profile(&protected);
+        let profile = profile_file::write_in(&directory, &text)?;
+        if let Some(refusal) = profile_file::refused_for_size(&profile, &text) {
+            profile_file::discard(&profile);
+            return Err(refusal);
+        }
         wrapped.arg("-f").arg(&profile);
         wrapped.args(confined_argv(
             program,
@@ -1026,6 +1220,83 @@ mod profile_file {
             mechanism: "seatbelt",
             detail: format!("writing the sandbox's profile failed: {error}"),
         })
+    }
+
+    /// Whether `sandbox-exec` refuses the profile written to `path` for its size, as the error
+    /// to return in place of starting the process (SANDBOX-36).
+    ///
+    /// `sandbox-exec` refuses a profile when what it compiles of one operation passes 65535
+    /// bytes, prints `data object length N exceeds maximum (65535)` and exits 65. Left to
+    /// the real start, that text reaches the planner as the standard error of a command that never
+    /// ran. A profile whose text is no longer than the limit compiles to less than that, so only a
+    /// longer one is compiled here, by `sandbox-exec` itself on a program that does nothing, and a
+    /// text that was accepted is not compiled again. Only that refusal is reported: any other
+    /// outcome is left to the real start.
+    pub(super) fn refused_for_size(path: &Path, text: &str) -> Option<super::SandboxError> {
+        use std::collections::HashSet;
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        use std::sync::{Mutex, OnceLock};
+
+        static ACCEPTED: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
+
+        if text.len() <= super::COMPILED_LIMIT {
+            return None;
+        }
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        let key = hasher.finish();
+        let accepted = ACCEPTED.get_or_init(|| Mutex::new(HashSet::new()));
+        if accepted.lock().is_ok_and(|seen| seen.contains(&key)) {
+            return None;
+        }
+        let mut compile = crate::programs::start(
+            &crate::programs::Resolved::written_in_source(super::SANDBOX_EXEC),
+            crate::programs::Inherits::Only(&[]),
+            crate::programs::SearchPath::Reduced,
+            // `sandbox-exec` is the system's and runs `/usr/bin/true` with no environment, so no
+            // variable names code for it to run.
+            crate::programs::CodeSelectors::Kept,
+        );
+        compile
+            .arg("-f")
+            .arg(path)
+            .arg("/usr/bin/true")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        // Started under the gate every start takes, and waited for outside it.
+        let Ok(child) = crate::process::starting_a_program(|| compile.spawn()) else {
+            return None;
+        };
+        let Ok(output) = child.wait_with_output() else {
+            return None;
+        };
+        let said = String::from_utf8_lossy(&output.stderr);
+        if output.status.code() == Some(65) && said.contains("exceeds maximum") {
+            return Some(super::SandboxError::SetupFailed {
+                mechanism: "seatbelt",
+                detail: format!(
+                    "the sandbox profile for this command is too large for sandbox-exec to \
+                     compile ({} bytes of text, and what it compiles of one operation may not \
+                     pass {} bytes)",
+                    text.len(),
+                    super::COMPILED_LIMIT,
+                ),
+            });
+        }
+        if output.status.success()
+            && let Ok(mut seen) = accepted.lock()
+        {
+            seen.insert(key);
+        }
+        None
+    }
+
+    /// Removes a profile [`write_in`] wrote and the marker beside it, for a profile no process
+    /// was started under.
+    pub(super) fn discard(path: &Path) {
+        std::fs::remove_file(path).ok();
+        std::fs::remove_file(marker_for(path)).ok();
     }
 
     /// `path` is no longer pending: either `spawn()`'s own direct cleanup now governs it, once
@@ -1623,6 +1894,474 @@ mod argument_tests {
             profile.contains(r#"(subpath "/tmp/x\\\") (allow network-outbound) (")"#),
             "the path did not stay one literal: {profile}"
         );
+    }
+
+    /// A policy whose write rows are the entries of `directory`, listed the way
+    /// `writable_without_a_request` lists them, with one entry left without a row.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn listing(directory: &Path, names: usize, left_out: &str) -> SandboxPolicy {
+        let mut policy = SandboxPolicy::strict().allow_read("/usr");
+        for number in 0..names {
+            policy = policy.allow_write_listed(directory.join(format!("entry{number}")));
+        }
+        std::fs::write(directory.join(left_out), "kept out").expect("creatable");
+        policy.deny_write(directory.join("refused"))
+    }
+
+    /// SANDBOX-36: the rows listed for a directory become one grant of it when the paths of the
+    /// write rows pass the budget, with the entries that had no row refused again beneath it, and
+    /// the directory and the making of a name in it refused. The regressions it rejects: leaving
+    /// every listed row in the profile, which `sandbox-exec` refuses to compile once the rows of
+    /// one operation pass 65535 bytes (so the process never starts), and granting the directory
+    /// without refusing its holes, which makes the link or refused entry writable.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn listed_rows_over_the_budget_become_one_grant_with_the_unlisted_entries_refused() {
+        let scratch = crate::testutil::scratch_dir("seatbelt-merge-listed");
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(&scratch).expect("the scratch directory is creatable");
+        let policy = listing(&scratch, 40, "link");
+
+        let kept = SeatbeltSandbox::rules(&policy);
+        let kept_text = write(&kept);
+        assert!(
+            kept_text.contains(&format!("(subpath \"{}/entry7\")", scratch.display())),
+            "a policy under the budget lost its rows: {kept_text}"
+        );
+
+        let merged = write(&seatbelt::rules(&SeatbeltSandbox::parts_within(
+            &policy, 100,
+        )));
+        let own = scratch.display().to_string();
+        assert!(
+            merged.contains(&format!("(allow file-write* (subpath \"{own}\"))")),
+            "the directory is not granted whole: {merged}"
+        );
+        assert!(
+            !merged.contains(&format!("{own}/entry7")),
+            "a listed row is still written beside the grant: {merged}"
+        );
+        assert!(
+            merged.contains(&format!("(deny file-write* (subpath \"{own}/link\"))")),
+            "the entry that had no row is not refused again: {merged}"
+        );
+        assert!(
+            merged.contains(&format!("(deny file-write* (literal \"{own}\"))")),
+            "the directory is not refused as a path: {merged}"
+        );
+        assert!(
+            merged.contains("(deny file-write-create (regex \"^"),
+            "the making of a name in the directory is not refused: {merged}"
+        );
+
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// A row the caller named is the person's own grant, so it is kept as the row it is: a grant
+    /// of its directory with refusals beneath it would widen the grant or refuse a name the caller
+    /// meant. The budget here is one the 40 rows exceed, so the merge is consulted.
+    ///
+    /// The regression it rejects: merging rows the caller named, which are not listed ones.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn rows_the_caller_named_are_never_merged_into_a_grant_of_their_directory() {
+        let scratch = crate::testutil::scratch_dir("seatbelt-merge-named");
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(&scratch).expect("the scratch directory is creatable");
+        let mut policy = SandboxPolicy::strict().allow_read("/usr");
+        for number in 0..40 {
+            let entry = scratch.join(format!("entry{number}"));
+            // On disk, so that a missing path is not what keeps the directory as rows.
+            std::fs::write(&entry, b"").expect("the entry is creatable");
+            policy = policy.allow_write(entry);
+        }
+        let text = write(&seatbelt::rules(&SeatbeltSandbox::parts_within(
+            &policy, 100,
+        )));
+        let own = scratch.display().to_string();
+        assert!(
+            !text.contains(&format!("(allow file-write* (subpath \"{own}\"))")),
+            "rows the caller named were granted as their directory: {text}"
+        );
+        assert!(text.contains(&format!("{own}/entry7")));
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// The regression it rejects: the refusal under the directory missing from the profile, or
+    /// written before the grant, where a later grant of the directory would cover the refused path.
+    /// The refusal comes from `policy.unwritable` and is written after the grant.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_holding_a_refusal_is_granted_with_the_refusal_after_the_grant() {
+        let scratch = crate::testutil::scratch_dir("seatbelt-merge-refusal");
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(scratch.join("refused")).expect("creatable");
+        let policy = listing(&scratch, 40, "link");
+        let text = write(&seatbelt::rules(&SeatbeltSandbox::parts_within(
+            &policy, 100,
+        )));
+        let own = scratch.display().to_string();
+        let grant = text
+            .find(&format!("(allow file-write* (subpath \"{own}\"))"))
+            .expect("the directory is granted");
+        let refusal = text
+            .rfind(&format!("(deny file-write* (subpath \"{own}/refused\"))"))
+            .expect("the refusal is written");
+        assert!(
+            refusal > grant,
+            "the refusal comes before the grant: {text}"
+        );
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// The policy of `count` rows listed for the entries of `directory`, none of them on disk.
+    fn rows_listed_for(directory: &Path, count: usize) -> SandboxPolicy {
+        let mut policy = SandboxPolicy::strict().allow_read("/usr");
+        for number in 0..count {
+            policy = policy.allow_write_listed(directory.join(format!("entry{number}")));
+        }
+        policy
+    }
+
+    /// The profile text of `policy` with a budget small enough that any listed rows pass it.
+    fn merged_profile(policy: &SandboxPolicy) -> String {
+        write(&seatbelt::rules(&SeatbeltSandbox::parts_within(
+            policy, 100,
+        )))
+    }
+
+    /// Whether `text` holds the grant of `directory` as one directory: the directory is refused as
+    /// a path, which a directory left as rows is not.
+    fn is_granted_whole(text: &str, directory: &Path) -> bool {
+        text.contains(&format!(
+            "(deny file-write* (literal \"{}\"))",
+            directory.display()
+        ))
+    }
+
+    /// A directory that is made fresh and empty.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn fresh_directory(name: &str) -> PathBuf {
+        let scratch = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(&scratch).expect("the scratch directory is creatable");
+        scratch
+    }
+
+    /// SANDBOX-36: a directory that is a candidate for a grant of its own but cannot be listed
+    /// is left as rows, and the grant of the directory above it refuses it again, as it does any
+    /// entry that has no row. The regression it rejects: a candidate that is exempt from its
+    /// parent's refusals before it is known to list, so one that fails to list gets no grant and
+    /// no refusal and the parent's grant covers it whole, which makes every entry of it without a
+    /// row writable.
+    ///
+    /// The candidate is a file here, with rows listed beneath it as a listing taken before it
+    /// was replaced would leave, so it cannot be listed whoever runs the test.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_candidate_directory_that_cannot_be_listed_is_refused_beneath_the_grant_of_its_parent() {
+        let scratch = fresh_directory("seatbelt-merge-unlistable-child");
+        let own = scratch.display().to_string();
+        let child = scratch.join("sub");
+        std::fs::write(&child, "a file where a directory was listed").expect("creatable");
+        let mut policy = rows_listed_for(&scratch, 20);
+        for number in 0..20 {
+            policy = policy.allow_write_listed(child.join(format!("under{number}")));
+        }
+
+        let text = merged_profile(&policy);
+        assert!(
+            is_granted_whole(&text, &scratch),
+            "the parent is not granted whole: {text}"
+        );
+        assert!(
+            text.contains(&format!("(deny file-write* (subpath \"{own}/sub\"))")),
+            "the candidate that cannot be listed is not refused beneath the grant: {text}"
+        );
+        assert!(
+            !is_granted_whole(&text, &child),
+            "the candidate that cannot be listed was granted: {text}"
+        );
+        assert!(
+            text.contains(&format!("{own}/sub/under7")),
+            "the rows listed beneath the candidate were dropped: {text}"
+        );
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// SANDBOX-36: a candidate that lists is exempt from its parent's refusals, since its own
+    /// grant and refusals are written. The regression it rejects: dropping that exemption, which
+    /// refuses the directory the grant of its own then has to lift again.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_candidate_directory_that_lists_is_granted_and_not_refused_beneath_its_parent() {
+        let scratch = fresh_directory("seatbelt-merge-listable-child");
+        let own = scratch.display().to_string();
+        let child = scratch.join("sub");
+        std::fs::create_dir_all(&child).expect("creatable");
+        let mut policy = rows_listed_for(&scratch, 20);
+        for number in 0..20 {
+            policy = policy.allow_write_listed(child.join(format!("under{number}")));
+        }
+
+        let text = merged_profile(&policy);
+        assert!(is_granted_whole(&text, &scratch), "{text}");
+        assert!(is_granted_whole(&text, &child), "{text}");
+        assert!(
+            !text.contains(&format!("(deny file-write* (subpath \"{own}/sub\"))")),
+            "a directory granted whole is also refused as a hole: {text}"
+        );
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// PATH-003: a listed directory that holds a name that is not text is left as rows, because a
+    /// refusal is written as text and the name would be refused as its lossy lookalike while the
+    /// grant of the directory covered the real entry. Both names are built in memory, so the test
+    /// runs where the file system cannot hold the first.
+    ///
+    /// The regression it rejects: skipping or converting the name, which grants the entry the
+    /// refusal does not name.
+    #[test]
+    fn a_listing_with_a_name_that_is_not_text_is_not_used_and_its_lossy_lookalike_is_text() {
+        let not_text = PathBuf::from("/d").join(OsStr::from_bytes(b"tool-\xff"));
+        let lookalike = PathBuf::from("/d").join("tool-\u{FFFD}");
+        let plain = PathBuf::from("/d/plain");
+
+        assert_eq!(
+            text_paths([Ok(lookalike.clone())].into_iter()),
+            Some(vec![lookalike.clone()])
+        );
+        assert_eq!(
+            text_paths([Ok(plain.clone()), Ok(not_text.clone())].into_iter()),
+            None,
+            "a name that is not text was listed as one"
+        );
+        assert_eq!(
+            text_paths([Ok(not_text), Ok(lookalike)].into_iter()),
+            None,
+            "the lookalike made the name that is not text pass"
+        );
+        assert_eq!(
+            text_paths([Ok(plain), Err(std::io::Error::other("unreadable"))].into_iter()),
+            None,
+            "an entry that failed to read was skipped"
+        );
+    }
+
+    /// SANDBOX-36 on a file system that holds the name: a directory with `tool-\xff` beside its
+    /// lossy lookalike `tool-\u{FFFD}` is left as rows, and the same directory without the first
+    /// is merged, so the name is what keeps it as rows. The regression it rejects: the check that
+    /// every name is text being dropped from the listing, which merges the directory and refuses
+    /// the lookalike where the entry that is granted has another name.
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_holding_a_name_that_is_not_text_beside_its_lookalike_is_left_as_rows() {
+        let scratch = fresh_directory("seatbelt-merge-not-text");
+        let own = scratch.display().to_string();
+        let policy = rows_listed_for(&scratch, 20);
+        let not_text = scratch.join(OsStr::from_bytes(b"tool-\xff"));
+        std::fs::write(&not_text, "").expect("a Linux file system holds the name");
+        std::fs::write(scratch.join("tool-\u{FFFD}"), "").expect("the lookalike is creatable");
+
+        let text = merged_profile(&policy);
+        assert!(
+            !is_granted_whole(&text, &scratch),
+            "a directory with a name that is not text was merged: {text}"
+        );
+        assert!(
+            text.contains(&format!("{own}/entry7")),
+            "the rows were not kept: {text}"
+        );
+
+        std::fs::remove_file(&not_text).expect("removable");
+        let control = merged_profile(&policy);
+        assert!(
+            is_granted_whole(&control, &scratch),
+            "the directory without that name is not merged: {control}"
+        );
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// SANDBOX-36: a directory with fewer than `MERGE_AT_LEAST` listed rows stays as rows, since a
+    /// grant of the directory is not smaller than the rows. The regression it rejects: merging at
+    /// any count, which grants a directory for one or two rows.
+    #[test]
+    fn a_directory_with_too_few_listed_rows_stays_as_rows() {
+        let scratch = fresh_directory("seatbelt-merge-too-few");
+        let own = scratch.display().to_string();
+
+        let few = merged_profile(&rows_listed_for(&scratch, MERGE_AT_LEAST - 1));
+        assert!(!is_granted_whole(&few, &scratch), "{few}");
+        assert!(few.contains(&format!("{own}/entry7")), "{few}");
+
+        let enough = merged_profile(&rows_listed_for(&scratch, MERGE_AT_LEAST));
+        assert!(
+            is_granted_whole(&enough, &scratch),
+            "the directory is not merged at the count: {enough}"
+        );
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// SANDBOX-36: a directory that has a row of its own stays as rows, since the grant of it
+    /// would be refused as a path and the row would be lifted by nothing. The regression it
+    /// rejects: merging a directory the policy names, which refuses the path the policy grants.
+    #[test]
+    fn a_directory_that_has_a_row_of_its_own_stays_as_rows() {
+        let scratch = fresh_directory("seatbelt-merge-own-row");
+        let own = scratch.display().to_string();
+
+        let named = rows_listed_for(&scratch, 20).allow_write_listed(&scratch);
+        let text = merged_profile(&named);
+        assert!(!is_granted_whole(&text, &scratch), "{text}");
+        assert!(text.contains(&format!("{own}/entry7")), "{text}");
+
+        let control = merged_profile(&rows_listed_for(&scratch, 20));
+        assert!(
+            is_granted_whole(&control, &scratch),
+            "the same rows without one for the directory are not merged: {control}"
+        );
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// SANDBOX-36: a directory beneath a row the caller named stays as rows. The refusals written
+    /// for its holes come after the caller's grant, and a grant of the directory is not what the
+    /// caller asked for. The regression it rejects: considering only the rows at the directory
+    /// and beneath it, which merges a directory the caller's own row already covers.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_beneath_a_row_the_caller_named_stays_as_rows() {
+        let base = fresh_directory("seatbelt-merge-above");
+        let scratch = base.join("inner");
+        std::fs::create_dir_all(&scratch).expect("creatable");
+        let own = scratch.display().to_string();
+
+        let named = rows_listed_for(&scratch, 20).allow_write(&base);
+        let text = merged_profile(&named);
+        assert!(!is_granted_whole(&text, &scratch), "{text}");
+        assert!(text.contains(&format!("{own}/entry7")), "{text}");
+
+        let control = merged_profile(&rows_listed_for(&scratch, 20));
+        assert!(
+            is_granted_whole(&control, &scratch),
+            "the same rows without the caller's row are not merged: {control}"
+        );
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// SANDBOX-36: a directory that has a caller's row for a name that is not there yet stays as
+    /// rows, since the refusal of making a name in the directory would refuse the stage the file
+    /// the caller named. The regression it rejects: merging it, which the stage learns of when
+    /// the file it was told to make is refused.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_beside_a_name_the_caller_gave_that_is_not_there_yet_stays_as_rows() {
+        let scratch = fresh_directory("seatbelt-merge-new-entry");
+        let own = scratch.display().to_string();
+
+        let named = rows_listed_for(&scratch, 20).allow_write(scratch.join("made-by-the-stage"));
+        let text = merged_profile(&named);
+        assert!(!is_granted_whole(&text, &scratch), "{text}");
+        assert!(text.contains(&format!("{own}/entry7")), "{text}");
+
+        std::fs::write(scratch.join("made-by-the-stage"), "").expect("creatable");
+        let present = merged_profile(&named);
+        assert!(
+            is_granted_whole(&present, &scratch),
+            "a name that is there is also kept out of the grant: {present}"
+        );
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// SANDBOX-36: a directory at or beneath a path the policy refuses writing stays as rows. The
+    /// profile holds the refusal before the grant a merge writes, so the grant would lift it and
+    /// the refused path would be writable. The regression it rejects: merging a directory that a
+    /// refusal is at or above.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_at_or_beneath_a_refused_path_stays_as_rows() {
+        let base = fresh_directory("seatbelt-merge-under-refusal");
+        let scratch = base.join("inner");
+        std::fs::create_dir_all(&scratch).expect("creatable");
+        let own = scratch.display().to_string();
+
+        let control = merged_profile(&rows_listed_for(&scratch, 20));
+        assert!(
+            is_granted_whole(&control, &scratch),
+            "the same rows without a refusal are not merged: {control}"
+        );
+        for refused in [&scratch, &base] {
+            let policy = rows_listed_for(&scratch, 20).deny_write(refused);
+            let text = merged_profile(&policy);
+            assert!(
+                !is_granted_whole(&text, &scratch),
+                "a directory at or beneath {} was granted whole: {text}",
+                refused.display()
+            );
+            assert!(
+                !text.contains(&format!("(allow file-write* (subpath \"{own}\"))")),
+                "the grant of a directory beneath a refusal follows it: {text}"
+            );
+            assert!(text.contains(&format!("{own}/entry7")), "{text}");
+        }
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// The regression it rejects: the size check reading the text of the profile rather than
+    /// asking the compiler. A profile of 190957 bytes compiled in the measurements this limit
+    /// rests on, so a check on length alone refuses what runs; here a long profile that compiles
+    /// starts, and one the compiler refuses is an error that says so.
+    #[test]
+    #[cfg(target_os = "macos")]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_profile_the_compiler_refuses_for_its_size_is_an_error_naming_the_limit() {
+        let scratch = crate::testutil::scratch_dir("seatbelt-too-large");
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(&scratch).expect("the scratch directory is creatable");
+        let _in_scratch = profile_file::testing_in(scratch.clone());
+
+        let many = |count: usize| {
+            let mut policy = SandboxPolicy::strict().allow_read("/usr");
+            for number in 0..count {
+                policy = policy.allow_write(format!("/private/tmp/bravebot-size-{number}"));
+            }
+            policy
+        };
+        // Long text, small compiled object: each path is a long name, so the text passes 65535
+        // bytes well before the compiled operation does.
+        let accepted = many(1500);
+        assert!(SeatbeltSandbox::profile(&accepted).len() > COMPILED_LIMIT);
+        let (_command, path) = SeatbeltSandbox::wrapping(
+            OsStr::new("/usr/bin/true"),
+            &[],
+            &accepted,
+            &Environment::Inherited,
+        )
+        .expect("a long profile the compiler takes is wrapped");
+        std::fs::remove_file(&path).ok();
+
+        let refused = SeatbeltSandbox::wrapping(
+            OsStr::new("/usr/bin/true"),
+            &[],
+            &many(9000),
+            &Environment::Inherited,
+        )
+        .expect_err("a profile the compiler refuses is not wrapped");
+        let said = refused.to_string();
+        assert!(
+            said.contains("65535") && said.contains("too large") && said.contains("seatbelt"),
+            "the error does not name the limit: {said}"
+        );
+        assert!(
+            !scratch.read_dir().expect("readable").any(|entry| entry
+                .expect("an entry")
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "sb")),
+            "the refused profile was left in the profile directory"
+        );
+
+        std::fs::remove_dir_all(&scratch).ok();
     }
 
     /// The regression it rejects: refusals written after every grant, which cannot say "the
@@ -4387,6 +5126,60 @@ int main(int argc, char **argv) {
             .wait()
             .expect("should wait")
             .code()
+    }
+
+    /// SANDBOX-36 under the real compiler: a policy listing enough entries of one directory to
+    /// pass the budget starts, writes within the listed entries, and still refuses what the rows
+    /// refused: an entry that had no row, a refused entry, and a new name in the directory. The
+    /// regressions it rejects: writing every row (the process does not start once the compiled
+    /// rows pass 65535 bytes), a grant of the directory without the holes (`touch left_out`
+    /// succeeds), and a grant without the refusal of new names (`touch new` succeeds).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_policy_with_thousands_of_listed_rows_starts_and_keeps_its_refusals() {
+        let dir = crate::testutil::scratch_dir("seatbelt-listed-rows-live");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(dir.join("refused")).expect("creatable");
+        std::fs::write(dir.join("left_out"), "kept").expect("creatable");
+        let mut policy = SandboxPolicy::strict()
+            .allow_read("/usr")
+            .allow_read("/bin")
+            .allow_read(&dir)
+            .allow_subprocesses();
+        for number in 0u64..6000 {
+            // Names that differ throughout compile to an object as long as their text; names
+            // sharing a long prefix compile to a much smaller one and would not reach the limit.
+            let name = format!("{:016x}", number.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let entry = dir.join(name);
+            std::fs::create_dir_all(&entry).expect("creatable");
+            policy = policy.allow_write_listed(&entry);
+        }
+        policy = policy.deny_write(dir.join("refused"));
+        let at = |name: &str| dir.join(name).display().to_string();
+        let inside = format!("{:016x}/new", 77u64.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+
+        assert_eq!(
+            sh_under(&policy, &dir, &format!("touch {}", at(&inside))),
+            Some(0),
+            "writing within a listed entry was refused"
+        );
+        assert_eq!(
+            sh_under(&policy, &dir, &format!("echo a >> {}", at("left_out"))),
+            Some(TOUCH_FAILED.max(1)),
+            "an entry that had no row was writable"
+        );
+        assert_ne!(
+            sh_under(&policy, &dir, &format!("touch {}", at("refused/new"))),
+            Some(0),
+            "a refused entry was writable"
+        );
+        assert_ne!(
+            sh_under(&policy, &dir, &format!("touch {}", at("a-new-name"))),
+            Some(0),
+            "a new name in the directory was made"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A policy writing under `dir` that keeps `held` in place the way the named settings file is.

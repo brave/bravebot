@@ -668,8 +668,10 @@ fn a_list_holding_every_tool_gets_the_fetch_job_and_run_texts_it_always_had() {
         "Fetch an http or https URL, but not a github.com pull request or issue where the \
          prompt says the GitHub CLI is on PATH. The result is a quarantined reference you \
          cannot read. Give it to spawn_processor with a question, or to write_file as \
-         contents_ref. To read the page yourself, ask vet_content. The user is asked before \
-         anything leaves the machine."
+         contents_ref. To read the page yourself, ask vet_content. The body is decoded as \
+         text, so a picture, archive or other binary comes back altered and is not \
+         byte-exact. Save a picture, archive or other binary with download_url. The user is \
+         asked before anything leaves the machine."
     );
     assert_eq!(
         description_of(&everything, "job_output"),
@@ -771,7 +773,7 @@ fn the_fetch_description_names_only_the_tools_the_list_holds() {
         "taking all three off changed more than the sentences about them"
     );
     assert!(
-        bare.contains("reference you cannot read. The user is asked before"),
+        bare.contains("reference you cannot read. The body is decoded as text"),
         "{bare}"
     );
 }
@@ -1280,8 +1282,10 @@ fn the_write_file_reference_argument_names_spawn_processor_only_where_the_list_h
         full,
         format!(
             "A reference whose quarantined content becomes the file, such as a fetched \
-             page.{lands} A picture or PDF is written as the file it encodes, to a path with \
-             its extension."
+             page.{lands} A page is written as the text it was decoded to, so a picture, \
+             archive or other binary that a fetch returned is not saved exactly this way. A \
+             picture or PDF that a file read or a tool returned as a picture is written as the \
+             file it encodes, to a path with its extension."
         )
     );
     let without = argument_of(
@@ -1861,5 +1865,53 @@ fn the_read_and_run_descriptions_name_a_held_back_watch_or_schedule_through_load
     assert!(
         read.contains("arm a standing watch of it with watch_file,"),
         "{read}"
+    );
+}
+
+/// TOOL-6, TOOL-8, FETCH-5. `fetch_url` says its body is decoded as text and, for a picture,
+/// archive or other binary, sends the planner to `download_url` where the list holds it, to
+/// `load_tool` where the turn holds it back, and to neither where the turn has no such tool.
+/// The regressions it rejects are a description with no sentence about the decoding, one that
+/// names `download_url` to a turn that was not offered it, and one that leaves a held-back
+/// `download_url` unnamed so the planner has no route to it.
+#[test]
+fn fetch_url_says_it_decodes_text_and_names_download_url_only_as_the_list_allows() {
+    let decoded = "The body is decoded as text, so a picture, archive or other binary comes back \
+                   altered and is not byte-exact.";
+    let direct = " Save a picture, archive or other binary with download_url.";
+
+    let every = the_table_without(&[]);
+    let full = description_of(&every, "fetch_url");
+    assert!(full.contains(&format!("{decoded}{direct}")), "{full}");
+
+    let without = description_of(&the_table_without(&["download_url"]), "fetch_url");
+    assert!(without.contains(decoded), "{without}");
+    for tool in ["download_url", "load_tool"] {
+        assert!(!names_the_tool(&without, tool), "{tool}: {without}");
+    }
+    assert_eq!(without, full.replace(direct, ""));
+
+    let mut offered = every.clone();
+    let deferred = Deferred::split(&mut offered, &[]);
+    state_what_is_beside(&mut offered);
+    state_what_is_held(&mut offered, &deferred.names());
+    let held = description_of(&offered, "fetch_url");
+    assert!(held.contains(decoded), "{held}");
+    assert!(names_the_tool(&held, "load_tool"), "{held}");
+    assert!(!names_the_tool(&held, "download_url"), "{held}");
+
+    // `download_url` named in full is offered, so it is named directly and not through the loader.
+    let mut named = every.clone();
+    let deferred = Deferred::split(&mut named, &["download_url".to_string()]);
+    state_what_is_beside(&mut named);
+    state_what_is_held(&mut named, &deferred.names());
+    let direct_again = description_of(&named, "fetch_url");
+    assert!(
+        direct_again.contains(&format!("{decoded}{direct}")),
+        "{direct_again}"
+    );
+    assert!(
+        !names_the_tool(&direct_again, "load_tool"),
+        "{direct_again}"
     );
 }

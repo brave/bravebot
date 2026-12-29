@@ -903,6 +903,48 @@ fn the_at_list_leaves_out_a_definition_whose_name_is_no_slug() {
     assert_eq!(names, ["lantern"], "{offered}");
 }
 
+/// ADDRESS-14: the bridge offers only the definitions a person may address. One kept for a planner
+/// (`mode: subagent`) resolves but has no row, and one kept for a person (`mode: primary`) does.
+///
+/// Rejects: an `@` list built from every definition that resolves.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn the_at_list_leaves_out_a_definition_kept_for_a_planner() {
+    let scratch = Scratch::new("bridge-addressing-offer-mode");
+    scratch.define("lantern");
+    scratch.define("lantern-planner");
+    scratch.define("lantern-person");
+    for (name, mode) in [
+        ("lantern-planner", "subagent"),
+        ("lantern-person", "primary"),
+    ] {
+        std::fs::write(
+            scratch.home().join(format!(".bravebot/agents/{name}.md")),
+            format!(
+                "---\nname: {name}\ndescription: Keeps the lights.\nkind: reader\nmode: {mode}\n---\n\n{PURPOSE}\n"
+            ),
+        )
+        .expect("a definition");
+    }
+    let (endpoint, _received) = stub_service();
+    let mut window = Window::open(&scratch, &endpoint);
+    let session = window.session.clone();
+
+    let offered = window.call(
+        "mentions.offer",
+        json!({"session": session, "line": "ask @lan", "definitions": true}),
+    );
+    let mut names: Vec<&str> = offered["ok"]["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["kind"] == "definition")
+        .map(|row| row["path"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["lantern", "lantern-person"], "{offered}");
+}
+
 /// ADDRESS-3: a per-turn `address` may name any definition that resolves, not only a bot's. The
 /// bridge knows nothing of bots, so a plain definition is addressed for that turn as a bot's is:
 /// its body is in the request, `turn.done` records it as not standing, and the next turn, which

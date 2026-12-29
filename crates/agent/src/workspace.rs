@@ -5894,6 +5894,25 @@ impl Workspace {
         }
     }
 
+    /// The name a picture or PDF read is recorded under (COMPACT-20): the window key of the name,
+    /// with the working directory in front of a name that is relative to it.
+    ///
+    /// A conversation goes on across `/cd`, and a relative name is another file from another
+    /// directory, so `out.png` read before the move and `out.png` read after it must not share a
+    /// key. A name that reaches outside the working directory already carries its own root.
+    ///
+    /// The directory is written in the debug form of its OS string, which spells a byte that is
+    /// not UTF-8 as an escape, so two directories whose names differ only in such a byte and the
+    /// replacement character have two keys (PATH-003).
+    pub(crate) fn picture_key(&self, named: &str) -> String {
+        let key = self.window_key(named);
+        if Path::new(&key).has_root() || key.starts_with('/') {
+            key
+        } else {
+            format!("{:?}/{key}", self.root.as_os_str())
+        }
+    }
+
     /// The name the trust map is asked about for a file a walk of `root` reported as `reported`,
     /// when the call that began the walk typed `typed`.
     ///
@@ -11111,6 +11130,32 @@ mod tests {
             asked > crate::testutil::aliases::least_pairs(),
             "only {asked} pairs were two files: the alphabet is not being used"
         );
+    }
+
+    /// COMPACT-20, PATH-003. Two working directories whose names differ only in a byte that is not
+    /// UTF-8 and the replacement character give one relative name two picture keys. A key spelled
+    /// from the lossy form would join them, and the later read would replace the picture of a
+    /// different file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_picture_key_tells_two_directories_apart_that_a_lossy_name_would_join() {
+        use std::os::unix::ffi::OsStringExt;
+        let parent = crate::testutil::scratch_dir("picture-key-bytes");
+        let mut raw = parent.into_os_string().into_vec();
+        let mut lossy = raw.clone();
+        raw.extend_from_slice(b"/proj-\xff");
+        lossy.extend_from_slice("/proj-\u{FFFD}".as_bytes());
+        let raw = PathBuf::from(std::ffi::OsString::from_vec(raw));
+        let lossy = PathBuf::from(std::ffi::OsString::from_vec(lossy));
+        for directory in [&raw, &lossy] {
+            std::fs::create_dir_all(directory).expect("scratch");
+        }
+
+        let first = Workspace::new(&raw).expect("workspace");
+        let second = Workspace::new(&lossy).expect("workspace");
+
+        assert_ne!(first.picture_key("out.png"), second.picture_key("out.png"));
     }
 
     /// The name the workspace hands back and the key it asks the map about are both spelled from

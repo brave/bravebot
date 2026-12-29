@@ -1834,6 +1834,7 @@ pub(super) fn definitions_offered(
         &mut Trail::new(),
     )
     .iter()
+    .filter(|definition| definition.startable_by_person())
     .map(|definition| {
         bravebot_mentions::definition_entry(definition.name(), definition.description())
     })

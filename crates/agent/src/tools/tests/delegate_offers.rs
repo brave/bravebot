@@ -531,6 +531,56 @@ fn the_kinds_the_planner_is_offered_are_the_ones_this_session_resolved() {
     );
 }
 
+/// ADDRESS-14. A definition kept for a person is in neither the enumeration `spawn_agent` takes
+/// nor the descriptions beside it, for a planner or for a delegate that may delegate.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_definition_kept_for_a_person_is_not_offered_to_a_planner() {
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+
+    let mut delegates = Definitions::default();
+    for (name, by_person, by_planner) in [
+        ("both-ways", true, true),
+        ("person-only", true, false),
+        ("planner-only", false, true),
+    ] {
+        delegates.insert(
+            Definition::from_file(name, "does a part", Kind::Reader, None, "", name)
+                .startable_by(by_person, by_planner),
+        );
+    }
+    let expected = json!(["reader", "checker", "worker", "both-ways", "planner-only"]);
+
+    let planner = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &delegates,
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let delegate = for_delegate(
+        &Kind::Worker.capabilities(),
+        None,
+        Some(&delegates),
+        Deadlines::BUILT_IN,
+    );
+    for (who, tools) in [("planner", planner), ("delegate", delegate)] {
+        let spawn = tools
+            .iter()
+            .find(|tool| tool.function.name == "spawn_agent")
+            .expect("offered a way to delegate");
+        let kind = &spawn.function.parameters["properties"]["kind"];
+        assert_eq!(kind["enum"], expected, "{who}");
+        assert!(
+            !kind["description"]
+                .as_str()
+                .expect("a description")
+                .contains("person-only"),
+            "{who} was told of a definition kept for a person"
+        );
+    }
+}
+
 /// AGENT-6. A list of names is handed on as one, and anything else is refused with what the
 /// field takes, so a malformed list never reaches the kernel as "keep every server".
 #[test]
@@ -714,9 +764,10 @@ fn a_wake_after_that_is_not_a_count_of_delegates_is_refused() {
 }
 
 /// AGENT-7. The `budget` description says a figure buys a few dozen requests and not that many
-/// thousand tokens of reading, because every request counts the whole conversation. Rejects: a
-/// description that gives the format and not what a figure buys, which a planner reads as tokens
-/// of reading.
+/// thousand tokens of reading, because every request counts the whole conversation, and that a
+/// delegate pays for the delegates it starts from its own budget. Rejects: a description that gives
+/// the format and not what a figure buys, which a planner reads as tokens of reading, and one that
+/// leaves a delegate to hand out all it has.
 #[test]
 fn the_budget_description_says_a_figure_buys_requests_and_not_tokens_of_reading() {
     let described = available(
@@ -733,7 +784,9 @@ fn the_budget_description_says_a_figure_buys_requests_and_not_tokens_of_reading(
         .to_string();
     assert!(
         described.contains("Each request counts the whole conversation")
-            && described.contains("2m is about thirty requests, not 2m tokens of reading"),
+            && described.contains("2m is about thirty requests, not 2m tokens of reading")
+            && described.contains("pays for them from its own budget")
+            && described.contains("only part of what it has left"),
         "{described}"
     );
 }

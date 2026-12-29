@@ -4790,7 +4790,7 @@ command-caffeinate = Keep the computer awake while a turn or loop is pending
 command-voice = Toggle voice mode (on, off, mute, status) or set its provider, model or voice
 voice-already-active = Voice mode is already active (F8 to mute, F7 or /voice off to stop).
 voice-already-off = Voice mode is already off.
-voice-unknown-option = Unknown /voice option `{ $option }`. Use: /voice [on | off | mute | talk | status | provider | model | voice | voices | output]
+voice-unknown-option = Unknown /voice option `{ $option }`. Use: /voice [on | off | mute | talk | discard | status | provider | model | voice | voices | output]
 voice-choice-set = Voice { $setting } set to { $value } for the next voice start.
 voice-choice-needs-value = Name a value after /voice { $setting }.
 voice-choice-refused = Voice setting not changed: { $error }
@@ -4806,6 +4806,8 @@ voice-talk-nothing-sent = Push to talk: nothing was recorded, so nothing was sen
 voice-talk-muted = Push to talk: the microphone is muted. Press F8 to unmute it, then F9 to speak.
 voice-talk-connecting = Push to talk: voice is still connecting. Press F9 again in a moment.
 voice-talk-not-manual = Push to talk is off. Set voice.vadMode to manual in your settings file and run /voice again.
+voice-talk-discarded = Push to talk: discarded. Nothing was sent. Press F9 to speak again.
+voice-discard-nothing-open = Push to talk: no turn is open, so there is nothing to discard. Press F9 to start one.
 voice-started = Voice mode active ({ $model }, voice: { $voice }). Speak naturally; F8 mutes, F7 or /voice off stops.
 voice-started-push-to-talk = Voice mode active ({ $model }, voice: { $voice }). Press F9 to start speaking and again to send; F8 mutes, F7 or /voice off stops.
 voice-start-failed = Could not start voice mode: { $error }
@@ -5487,6 +5489,8 @@ failure-with-backend = { $what }, sent to { $backend }
 failure-with-model = { $what }, using the model { $model }
 failure-with-conceded = { $what }, with the retries leaving out { $fields }
 failure-refused-next = Choose another model with `/model`, or run `bravebot doctor` to see the endpoint and where the diagnostic log is kept
+# Said instead of failure-refused-next where an earlier turn's request was refused as written on another model too, so the stored conversation may be what is refused (BACKEND-37). Holds nothing the service wrote.
+failure-refused-repeated-next = Another model refused the same conversation, so the conversation may be the cause. Run `/compact` to replace it with a summary or start a new session, and run `bravebot doctor` to see the endpoint and where the diagnostic log is kept
 # Said for a configured gateway's 404 to a chat request, with the status after it. The gateway gives
 # the same answer for a model id it does not have and for an account whose data-policy or privacy
 # settings exclude the model, so the next step names both. Every word is this program's own.
@@ -6704,6 +6708,10 @@ delegate-memory-in-home =
 # value is that file's own words, both from a vouched-for file. "isolation", "checkout" and
 # "worktree" are the key and its values, and stay as they are.
 delegate-isolation-not-read = { $definition } is loaded without a checkout: its isolation line says { $value }, and only checkout and worktree ask for one
+# A definition's mode line names none of primary, subagent and all, so the definition is not loaded:
+# loading it for both uses would give the one its author meant to withhold. The definition is its
+# file's path. "mode", "primary", "subagent" and "all" are the key and its values, and stay as they are.
+delegate-mode-not-a-use = { $definition } is not loaded: its mode line must be primary, subagent or all
 # A definition's effort line names none of the five levels, so the definition loads and its
 # delegate asks for the level the spawning turn runs at. The definition is its file's path and the
 # effort is that file's own words, both from a vouched-for file. The levels are this program's own

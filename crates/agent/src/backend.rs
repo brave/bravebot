@@ -83,6 +83,11 @@ pub enum BackendError {
     /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)). Added by the caller of the client
     /// from whether the client attached the key, and never from a reply.
     PremiumKey(Box<BackendError>),
+    /// A refusal of the request body that follows an earlier turn's refusal of it, on another
+    /// model, which lets a front end say the stored conversation may be what is refused
+    /// ([BACKEND-37](../../../docs/specs/backends.md#BACKEND-37)). Added by `resume` from the
+    /// conversation's own record of the earlier refusal, never from a reply.
+    AfterARefusal(Box<BackendError>),
     /// The failure and the number of requests handed to egress, including probes.
     /// Zero means preparation failed before egress; a policy refusal still counts as an attempt.
     Attempted {
@@ -135,7 +140,7 @@ impl fmt::Display for BackendError {
             )),
             Self::GoogleCloud(e) => write!(f, "{e}"),
             Self::GoogleAccount(failure) => f.write_str(&crate::google::said_of_failure(*failure)),
-            Self::PremiumKey(cause) => write!(f, "{cause}"),
+            Self::PremiumKey(cause) | Self::AfterARefusal(cause) => write!(f, "{cause}"),
             // Counts belong to structured diagnostics; preserve the underlying error's display.
             Self::Attempted { cause, .. } => write!(f, "{cause}"),
         }
@@ -164,7 +169,9 @@ impl BackendError {
     pub fn is_cancelled(&self) -> bool {
         match self {
             Self::Aichat(ChatError::Cancelled) | Self::Bedrock(BedrockError::Cancelled) => true,
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.is_cancelled(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.is_cancelled(),
             _ => false,
         }
     }
@@ -421,6 +428,7 @@ impl BackendError {
                 };
             }
             Self::PremiumKey(cause) => return cause.diagnosis().with_premium_key(),
+            Self::AfterARefusal(cause) => return cause.diagnosis().with_repeated_refusal(),
             Self::NoGatewayToken { .. } | Self::NoGatewayKeyFile { .. } => {
                 return Diagnosis::of(Category::Unconfigured).after(0);
             }
@@ -579,7 +587,9 @@ impl BackendError {
             | Self::Bedrock(BedrockError::Egress(bravebot_net::EgressError::Transport {
                 ..
             })) => true,
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.is_unreachable(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.is_unreachable(),
             _ => false,
         }
     }
@@ -592,7 +602,9 @@ impl BackendError {
         match self {
             Self::Bedrock(BedrockError::TooLong(cut_off))
             | Self::Aichat(ChatError::TooLong(cut_off)) => Some(cut_off),
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.cut_off(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.cut_off(),
             _ => None,
         }
     }
@@ -618,7 +630,9 @@ impl BackendError {
             Self::Aichat(ChatError::Reported {
                 failure: Failure::ContextFull,
             }) => true,
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.refused_the_body(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.refused_the_body(),
             _ => false,
         }
     }
@@ -635,7 +649,9 @@ impl BackendError {
                 refusal_kind(*failure).is_some() && *failure != Failure::ContextFull
             }
             Self::Bedrock(BedrockError::Reported { kind }) => kind == BEDROCK_INVALID_REQUEST,
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.refused_in_the_reply(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.refused_in_the_reply(),
             _ => false,
         }
     }
@@ -654,7 +670,9 @@ impl BackendError {
             | Self::Bedrock(BedrockError::Egress(EgressError::Status { status, .. })) => {
                 *status == 413
             }
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.refused_as_too_large(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.refused_as_too_large(),
             _ => false,
         }
     }
@@ -668,7 +686,9 @@ impl BackendError {
         match self {
             Self::Aichat(ChatError::NoContent)
             | Self::Bedrock(BedrockError::NoContent | BedrockError::ThoughtOnly) => true,
-            Self::Attempted { cause, .. } | Self::PremiumKey(cause) => cause.is_empty_reply(),
+            Self::Attempted { cause, .. }
+            | Self::PremiumKey(cause)
+            | Self::AfterARefusal(cause) => cause.is_empty_reply(),
             _ => false,
         }
     }

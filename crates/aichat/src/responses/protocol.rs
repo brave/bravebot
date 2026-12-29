@@ -974,6 +974,28 @@ mod tests {
         )]
     }
 
+    /// A call recorded under a name this API does not take is sent under the fixed word, with its
+    /// id, so the output item still answers it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_call_stored_under_a_name_no_wire_takes_is_sent_under_the_fixed_word() {
+        let tools = add_tool();
+        let call = call_from("call_1", "check the weather now", "{}")
+            .as_request()
+            .expect("a call with an id");
+        let messages = vec![
+            Message::user("go"),
+            Message::assistant_calling("", vec![call]),
+            Message::tool_result("call_1", "no such tool"),
+        ];
+        let body = serde_json::to_value(request_from("m", &messages, Some(&tools), None, None))
+            .expect("encodes");
+        let text = body["input"].to_string();
+        assert!(text.contains("unknown_tool"), "{text}");
+        assert!(!text.contains("check the weather now"), "{text}");
+        assert!(text.contains("call_1"), "{text}");
+    }
+
     /// BACKEND-61: a call and its result are items of their own, in the order they happened, and a
     /// tool is one flat object. A call nested in the assistant's message, or a tool under a
     /// `function` key, is a shape this API refuses.

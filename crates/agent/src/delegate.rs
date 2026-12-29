@@ -79,6 +79,24 @@ Your tokens are bounded too. Every request counts the whole conversation so far 
 budget buys a few dozen requests and not a few dozen thousand tokens of reading. You are warned \
 once before it is spent, and after that you have no tools and can only answer.";
 
+/// What a delegate that carries a token budget and may start delegates is told in addition: what
+/// they spend counts against it. Sent only with both, since a delegate that cannot delegate has no
+/// children and a delegate without a budget has none to share (DELEGATE-29). Names no figure for
+/// the share kept back, which the driver fixes.
+const BUDGETED_CHILDREN: &str = "\n\n\
+The tokens of the delegates you start count against your own budget when you collect their \
+reports, and each is given only part of what you have left. Keep enough for your own edits and \
+your report.";
+
+/// The sentences on a delegate's token budget, which are none for a delegate without one.
+fn budget_notice(has_token_budget: bool, may_delegate: bool) -> String {
+    match (has_token_budget, may_delegate) {
+        (false, _) => String::new(),
+        (true, false) => BUDGETED.to_string(),
+        (true, true) => format!("{BUDGETED}{BUDGETED_CHILDREN}"),
+    }
+}
+
 /// What a delegate above the bottom of the tree is told about delegating in turn.
 ///
 /// The ceiling and the floor are said without their numbers. Both are the kernel's to keep, and a
@@ -478,7 +496,7 @@ pub fn prompt_for_beside(
     } else {
         MAY_NOT_DELEGATE
     };
-    let budgeted = if has_token_budget { BUDGETED } else { "" };
+    let budgeted = budget_notice(has_token_budget, may_delegate);
     format!(
         "{DELEGATED}{budgeted}{delegating}{NO_FETCH}{}{}{memory}{}",
         turn::planning(beside),
@@ -543,7 +561,7 @@ pub fn brief_for(
     } else {
         MAY_NOT_DELEGATE
     };
-    let budgeted = if has_token_budget { BUDGETED } else { "" };
+    let budgeted = budget_notice(has_token_budget, may_delegate);
     format!(
         "{DELEGATED}{delegating}{budgeted}{NO_FETCH}{NOT_THE_ADDRESSED_ROLE}{}{memory}{}{}",
         standing(standing_instruction),
@@ -2160,7 +2178,8 @@ mod tests {
     /// without a budget gets the prompt it always had (DELEGATE-29). No figure is named, since the
     /// definition's and the call's may differ.
     ///
-    /// Rejects: the sentence sent to every delegate, never sent, or naming a number.
+    /// Rejects: the sentence sent to every delegate, never sent, naming a number, or saying that
+    /// children's tokens count to a delegate that cannot start any.
     #[test]
     fn only_a_delegate_with_a_token_budget_is_told_of_it_and_without_a_figure() {
         for (name, may_delegate) in Kind::NAMES
@@ -2194,13 +2213,27 @@ mod tests {
                 "a {name} with a budget was not told of it and of the warning: {with}"
             );
             assert_eq!(
-                with.replace(super::BUDGETED, ""),
+                with.replace(super::BUDGETED, "")
+                    .replace(super::BUDGETED_CHILDREN, ""),
                 without,
                 "the sentence changed more of the {name} prompt than itself"
             );
             assert!(
                 !super::BUDGETED.chars().any(|c| c.is_ascii_digit()),
                 "the budget sentence names a figure"
+            );
+            assert!(
+                !super::BUDGETED_CHILDREN.chars().any(|c| c.is_ascii_digit()),
+                "the sentence on children names a figure"
+            );
+            assert_eq!(
+                with.contains("count against your own budget"),
+                may_delegate,
+                "a {name} was told about its children's tokens wrongly (may delegate: {may_delegate})"
+            );
+            assert!(
+                !without.contains("count against your own budget"),
+                "a {name} with no budget was told its children's tokens count against it"
             );
         }
     }

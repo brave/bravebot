@@ -348,6 +348,12 @@ pub struct Output {
     /// How many bytes the file `picture` names holds, as the length of what was read. The URI the
     /// slot holds is longer, and the person is told this one.
     pub picture_bytes: usize,
+    /// The workspace key of the name the planner typed to read the picture `picture` names
+    /// (READ-8), which is what tells a read of the same file again from a read of another (COMPACT-20).
+    ///
+    /// Made from the typed name alone, so no byte of the file decides it. Absent for a picture that
+    /// did not come from a `read_file` of a name the planner typed.
+    pub picture_key: Option<String>,
     /// The pictures a server's tool result carried beside its text, in the order the server sent
     /// them, each to be quarantined as a picture of its own (MCP-6). Empty for every other tool.
     pub pictures: Vec<bravebot_mcp::Picture>,
@@ -2208,6 +2214,8 @@ struct Produced {
     picture: Option<String>,
     /// How many bytes the file `picture` names holds, as [`Output::picture_bytes`].
     picture_bytes: usize,
+    /// The workspace key of the name the planner typed for `picture`, as [`Output::picture_key`].
+    picture_key: Option<String>,
     /// The pictures a server's tool result carried beside its text, as [`Output::pictures`].
     pictures: Vec<bravebot_mcp::Picture>,
     /// How many parts of a server's tool result its transport left out, as [`Output::left_out`].
@@ -2306,6 +2314,7 @@ impl Produced {
             read_asked: false,
             picture: None,
             picture_bytes: 0,
+            picture_key: None,
             pictures: Vec::new(),
             left_out: 0,
             respelled: None,
@@ -2445,6 +2454,12 @@ impl Produced {
     fn of_a_picture(mut self, media: &str, bytes: usize) -> Self {
         self.picture = Some(media.to_string());
         self.picture_bytes = bytes;
+        self
+    }
+
+    /// Say which workspace key the planner's typed name of the picture has, as [`Output::picture_key`].
+    fn read_as(mut self, key: String) -> Self {
+        self.picture_key = Some(key);
         self
     }
 
@@ -2739,6 +2754,23 @@ pub(crate) fn loads_a_tool(
     name == "load_tool"
         && (deferred.is_some_and(Deferred::holds_any)
             || mcp.is_some_and(|offer| offer.is_deferred()))
+}
+
+/// The name a call is kept in the conversation under.
+///
+/// What a call is stored under is sent back with every later request, and a wire refuses a name
+/// outside letters, digits, `_` and `-` or one past 64 characters. The name a tool runs under is
+/// kept where it fits, so the group some models put in front of a name (`functions.todo_write`) is
+/// dropped as [`strip_namespace`] drops it to dispatch. Any other name that does not fit is
+/// replaced by [`bravebot_aichat::protocol::UNKNOWN_TOOL`], which no tool answers to. The model's
+/// own text stays in the result of the call, which says `no such tool` with the name it wrote.
+/// The call keeps its id, so its result still answers it.
+///
+/// The one decision is whether the name fits the pattern, and its outcome is the name unchanged,
+/// the name with the group removed, or a fixed word.
+pub(crate) fn stored_name(name: &str) -> String {
+    let stripped = strip_namespace(name);
+    bravebot_aichat::protocol::wire_tool_name(stripped).to_string()
 }
 
 /// A tool name without the group some models put in front of it.
@@ -4312,6 +4344,7 @@ fn output_of(
         read_asked: produced.read_asked,
         picture: produced.picture,
         picture_bytes: produced.picture_bytes,
+        picture_key: produced.picture_key,
         pictures: produced.pictures,
         left_out: produced.left_out,
         respelled: produced.respelled,
@@ -5349,6 +5382,9 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
                 Produced::new(encoded, shown_path, format!("{media}, {bytes} bytes"))
                     .of_content()
                     .of_a_picture(media, bytes)
+                    // From the name typed alone, as the key of a text read is (READ-8), and from
+                    // the working directory for a relative name, which `/cd` changes.
+                    .read_as(workspace.picture_key(&proposed_path))
             }
             Err(e) => read_file_problem(policy, workspace, destination, &typed, &e, &shown_path),
         });
@@ -16432,7 +16468,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let Some(kind) = argument(arguments, "kind") else {
         return Produced::problem(format!(
             "error: 'kind' is required and must be one of {}",
-            policy.delegates().names().join(", ")
+            policy.delegates().for_a_planner().names().join(", ")
         ));
     };
     let tasks = match tasks_in(arguments) {

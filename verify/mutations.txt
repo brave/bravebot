@@ -1609,3 +1609,19 @@ replace: total / count as u64 => total / count as u64 + 1
 mutation: share_of_total divides by one more than the delegates, so each gets less than the largest equal share
 file: crates/core/src/policy.rs
 replace: total / count as u64 => total / (count as u64 + 1)
+
+mutation: a_replacement_keeps_a_use lets a later definition give back a use an earlier one took away
+file: crates/core/src/policy.rs
+replace: earlier && later => later
+
+mutation: a_replacement_keeps_a_use gives a use the later definition did not ask for
+file: crates/core/src/policy.rs
+replace: earlier && later => earlier
+
+mutation: a_definition_may_be_started lets a planner start a definition kept for a person
+file: crates/core/src/policy.rs
+replace: (by_a_person && for_a_person) || (!by_a_person && for_a_planner) => (by_a_person && for_a_person) || !by_a_person
+
+mutation: a_definition_may_be_started lets a person address a definition kept for a planner
+file: crates/core/src/policy.rs
+replace: (by_a_person && for_a_person) || (!by_a_person && for_a_planner) => by_a_person || (!by_a_person && for_a_planner)

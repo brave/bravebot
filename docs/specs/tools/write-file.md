@@ -337,7 +337,9 @@ A `contents_ref` that names a slot holding a picture or a PDF ([READ-5](read-fil
 [MCP-6](../mcp.md#MCP-6)) writes the file the slot's `data:` URI encodes, byte for byte, and not the
 URI as text. The effect that writes the file turns the URI back into its bytes. The driver carries
 the reference, and neither it nor the planner reads one of them. Which slots are pictures is the
-driver's record of them, made where the slot was made and never taken from what it holds.
+driver's record of them, made where the slot was made and never taken from what it holds. The result
+of `fetch_url` is not such a slot: its body is decoded as text ([FETCH-5](fetch-url.md#FETCH-5)), so
+writing it gives the decoded text and `download_url` saves such a body byte for byte.
 
 **The path.** The planner names it with `path`. Its extension must be one the table of attachable
 files ([READ-5](read-file.md#READ-5)) lists for the slot's media type, compared without regard to

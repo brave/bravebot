@@ -806,6 +806,28 @@ mod tests {
         );
     }
 
+    /// A call recorded under a name this API does not take is sent under the fixed word, and the
+    /// result that answers it is named for the same word, so the two still match.
+    #[test]
+    fn a_call_stored_under_a_name_no_wire_takes_is_sent_under_the_fixed_word() {
+        let body = body_of(&request(&[
+            Message::user("go"),
+            Message::assistant_calling(
+                "",
+                vec![calling("call_7", "check the weather now", "{}", None)],
+            ),
+            Message::tool_result("call_7", "no such tool"),
+        ]));
+        assert_eq!(
+            body["contents"][1]["parts"][0]["functionCall"]["name"],
+            "unknown_tool"
+        );
+        assert_eq!(
+            body["contents"][2]["parts"][0]["functionResponse"]["name"],
+            "unknown_tool"
+        );
+    }
+
     /// The made-up ids restart with the process, so a resumed conversation can hold two calls
     /// under one id. A result answers the call it follows.
     #[test]
