@@ -32246,6 +32246,36 @@ five
             );
         }
 
+        /// DELEGATE-68. A run that has met something untrusted is refused by the integrity gate
+        /// before the call's `total_budget` is read, so a total that would leave a share of zero
+        /// still gets the gate's refusal, which says nothing of the figure. Rejects: a share
+        /// computed, or a zero-share refusal made, ahead of the integrity check.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_fallen_run_is_refused_before_a_calls_total_budget_is_read() {
+            let mut sink = RecordingSink::new();
+            let mut fallen = open_policy(&mut sink).resuming(crate::label::Integrity::Untrusted);
+            let total = a_public_figure(1);
+            let err = fallen
+                .before_delegate_or_wait(
+                    &argument("reader"),
+                    &argument("read it"),
+                    None,
+                    DelegateChoices {
+                        total_budget: Some(&total),
+                        delegates_of_the_call: 3,
+                        ..DelegateChoices::default()
+                    },
+                    None,
+                    None,
+                )
+                .expect_err("a fallen run cannot delegate")
+                .denial;
+            assert_eq!(err.principle, Principle::IntegrityGate);
+            let said = format!("{err}");
+            assert!(!said.contains("total_budget"), "{said}");
+        }
+
         /// DELEGATE-29. A figure the planner wrote from private content is refused, as a private
         /// server list is, and nothing starts.
         #[test]

@@ -441,5 +441,6 @@ nothing in the call said so.
 `verified-by: bravebot_core::policy::a_total_budget_below_the_number_of_delegates_starts_none`
 `verified-by: bravebot_core::policy::a_total_budget_equal_to_the_number_of_delegates_gives_each_one_token`
 `verified-by: bravebot_core::policy::a_private_total_budget_cannot_direct_a_delegate`
+`verified-by: bravebot_core::policy::a_fallen_run_is_refused_before_a_calls_total_budget_is_read`
 `verified-by: bravebot_agent::turn::a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so`
 `verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
