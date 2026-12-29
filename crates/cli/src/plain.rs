@@ -1739,6 +1739,25 @@ impl<C: Confirmer + Send> Turns<C> for Running<'_> {
     }
 }
 
+/// What to say where the service refused the service tier the entry asks for `model`, and only for
+/// a model not in `told`, which it then joins
+/// ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)). The refusal is kept for the process,
+/// so a plain session and a run reading lines would otherwise say it after every turn that followed
+/// it.
+pub(crate) fn a_service_tier_refused_once(
+    config: &Config,
+    model: &str,
+    told: &mut Vec<String>,
+) -> Option<String> {
+    let refused = bravebot_agent::backend::service_tier_in_force(config, model)
+        .is_some_and(|(_, refused)| refused);
+    if !refused || told.iter().any(|held| held == model) {
+        return None;
+    }
+    told.push(model.to_string());
+    Some(t!(session_service_tier_refused).to_string())
+}
+
 impl Running<'_> {
     /// What to say, once, where the service refused the service tier the entry asks for
     /// ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)).
@@ -1747,13 +1766,7 @@ impl Running<'_> {
     /// the tier is not in force. The refusal holds until the process ends, so it is said on the first
     /// turn that finds it and not again.
     fn a_service_tier_refused_this_turn(&mut self) -> Option<String> {
-        let refused = bravebot_agent::backend::service_tier_in_force(self.config, &self.in_force)
-            .is_some_and(|(_, refused)| refused);
-        if !refused || self.service_tier_told.contains(&self.in_force) {
-            return None;
-        }
-        self.service_tier_told.push(self.in_force.clone());
-        Some(t!(session_service_tier_refused).to_string())
+        a_service_tier_refused_once(self.config, &self.in_force, &mut self.service_tier_told)
     }
 
     /// Take down a level the service refused during the turn, and what to say about it.
