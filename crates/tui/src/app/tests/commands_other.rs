@@ -2821,6 +2821,8 @@ fn copy_counts_only_the_replies() {
     let delegate = bravebot_agent::report::DelegateId::nth(1);
     session.delegate_started(bravebot_agent::report::Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id: delegate,
         kind: "checker".to_string(),
         task: "check the notes".to_string(),

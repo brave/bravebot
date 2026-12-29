@@ -412,6 +412,45 @@ fn the_call_being_written_is_reported_and_a_delegates_is_not() {
     );
 }
 
+/// ACP-21: a call a delegate makes crosses with the delegate's number, the capability kind it
+/// holds and the spawning call dispatch gave, which the driver recorded when the delegate started.
+/// The turn's own call carries no `delegate`. Rejects: no field on a delegate's call, the field on
+/// the turn's call, the kind taken from the definition's name, and a parent taken from the call.
+#[test]
+fn a_delegates_call_crosses_with_its_kind_and_spawning_call_and_the_turns_does_not() {
+    use bravebot_agent::report::{Activity, CallId};
+    use bravebot_core::delegate::{DelegateId, Kind};
+
+    let (mut reporter, events) = harness();
+    let spawn = CallId::next();
+    let mut started = delegation(1, "my-definition", "look");
+    started.holds = Kind::Checker;
+    started.spawned_by = Some(spawn);
+    reporter.delegate_started(started);
+
+    reporter.tool_started(Activity::running("Read", "a").for_call(CallId::next()));
+    reporter.reporting_for(Some(DelegateId::nth(1)));
+    reporter.tool_started(Activity::running("Read", "b").for_call(CallId::next()));
+    reporter.reporting_for(Some(DelegateId::nth(9)));
+    reporter.tool_started(Activity::running("Read", "c").for_call(CallId::next()));
+    reporter.reporting_for(None);
+
+    let events = events.lock().expect("not poisoned");
+    let sent: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|e| e.name == "tool.started")
+        .map(|e| &e.data["delegate"])
+        .collect();
+    assert_eq!(
+        sent,
+        vec![
+            &serde_json::Value::Null,
+            &serde_json::json!({ "id": "d1", "kind": "checker", "parentCall": spawn.get() }),
+            &serde_json::Value::Null,
+        ]
+    );
+}
+
 /// VIEW-34: the model's thinking crosses as the words that arrived, in order and untouched. A frame
 /// with none is not an event, and a delegate's is not the turn's.
 #[test]
@@ -463,6 +502,8 @@ fn delegation(n: u32, kind: &str, task: &str) -> bravebot_agent::report::Delegat
     bravebot_agent::report::Delegation {
         id: bravebot_core::delegate::DelegateId::nth(n),
         kind: kind.to_string(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         task: task.to_string(),
         stop: bravebot_core::cancel::DelegateStop::new(),
     }

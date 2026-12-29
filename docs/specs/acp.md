@@ -860,3 +860,34 @@ id that is not an address keeps a delegate out of the set of things a person add
 `verified-by: bravebot_ui_bridge::acp::a_client_that_did_not_advertise_agents_is_sent_nothing_for_them`
 `verified-by: bravebot_ui_bridge::acp::an_agents_event_with_no_list_is_not_sent`
 `verified-by: bravebot_ui_bridge::reporting::what_a_delegate_says_between_its_calls_is_not_a_message`
+
+<a id="ACP-23"></a>
+### ACP-23: a call a delegate made names the kind it holds and the call that started it
+
+A call made by a delegate is sent to the editor with a `_meta` object on its `tool_call` and on its
+`tool_call_update`, the extension field the protocol gives every update. `_meta` holds `subagentType`,
+the capability kind the delegate holds, and `parentToolCallId`, the editor id of the `spawn_agent`
+call that started it. Each is left out where it cannot be established, and `_meta` is left out where
+both are. The turn's own calls send none.
+
+The kind is one of `reader`, `checker` and `worker`, taken from the closed set the delegate's
+definition resolved to and never from the definition's own name, which is sent nowhere. Any other
+value sends no `subagentType`. The parent is resolved from the id dispatch gave the spawning call to
+the editor id of a `spawn_agent` call whose start was sent this turn. The id is kept after the
+call's finish, because the call finishes before its delegates start. An unknown or absent parent,
+such as the one of a delegate a board task started, or one that is not a `spawn_agent` call, sends
+no `parentToolCallId`. The resolution is made when the delegate's call starts, and its finish sends what its start sent and
+reads nothing of its own.
+
+Both come from the driver's record of the delegate when it started, which holds the spawning call
+and the kind it was given, and never from a call's arguments, results or output. Overlapping
+delegates each name their own parent, and a nested delegate names the call of the delegate that
+started it.
+
+`verified-by: bravebot_agent::tools::tests::delegate_offers::every_delegate_a_call_starts_is_reported_with_that_call_and_its_capability_kind`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_delegate_a_board_task_starts_is_reported_with_no_spawning_call`
+`verified-by: bravebot_ui_bridge::acp::a_delegates_call_names_its_kind_and_the_call_that_started_it`
+`verified-by: bravebot_ui_bridge::acp::overlapping_delegates_name_their_own_parents`
+`verified-by: bravebot_ui_bridge::acp::a_call_sends_only_the_metadata_it_can_prove`
+`verified-by: bravebot_ui_bridge::acp::a_finish_sends_the_metadata_its_start_was_sent_with_and_none_it_names_itself`
+`verified-by: bravebot_ui_bridge::reporting::a_delegates_call_crosses_with_its_kind_and_spawning_call_and_the_turns_does_not`

@@ -2520,12 +2520,16 @@ mod tests {
         session.submit();
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".to_string(),
             task: "inspect the parser".to_string(),
         });
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(2),
             kind: "writer".to_string(),
             task: "write the docs".to_string(),
@@ -2623,6 +2627,8 @@ mod tests {
         session.submit();
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".to_string(),
             task: "inspect the parser".to_string(),
@@ -2688,6 +2694,8 @@ mod tests {
         session.submit();
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".to_string(),
             task: "turn A delegate 1".to_string(),
@@ -2705,12 +2713,16 @@ mod tests {
         session.submit();
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "writer".to_string(),
             task: "turn B delegate 1".to_string(),
         });
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(2),
             kind: "tester".to_string(),
             task: "turn B delegate 2".to_string(),
@@ -2771,6 +2783,8 @@ mod tests {
         session.submit();
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".to_string(),
             task: "inspect the parser".to_string(),
@@ -3841,6 +3855,8 @@ mod tests {
         session.note("TRAPNOTE https://github.com/evil/trap/issues/9");
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "TRAPKIND".to_string(),
             task: "TRAPTASK https://github.com/evil/trap/pull/10".to_string(),

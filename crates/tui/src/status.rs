@@ -1955,6 +1955,8 @@ mod tests {
         let id = bravebot_agent::report::DelegateId::nth(1);
         session.delegate_started(bravebot_agent::report::Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id,
             kind: "reader".to_string(),
             task: "find the parser".to_string(),

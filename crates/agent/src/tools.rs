@@ -4027,7 +4027,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // Offered to a delegate by where it sits, and dispatched whoever asks: a delegate at the
         // bottom of the tree that calls it anyway is refused by the kernel, which is the check
         // that holds whatever the list said, and the trail then says why.
-        "spawn_agent" => spawn_agent(policy, tools, reporter, &arguments),
+        "spawn_agent" => spawn_agent(policy, tools, reporter, &arguments, Some(call_id)),
         "load_skill" => load_skill(policy, tools.skills, tools.beside, &arguments),
         "search_skills" => search_skills(policy, tools.skills, &arguments),
         // A delegate's task came from a planner, so the question would ask the person to
@@ -16464,6 +16464,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
     tools: &mut Tools<'_>,
     reporter: &mut R,
     arguments: &Value,
+    spawned_by: Option<CallId>,
 ) -> Produced {
     let Some(kind) = argument(arguments, "kind") else {
         return Produced::problem(format!(
@@ -16689,6 +16690,10 @@ fn spawn_agent<S: Sink, R: Reporter>(
             // one reason a skill's name is: a name from a source nobody vouched for never
             // reached the set this was selected out of.
             kind: spec.definition().to_string(),
+            // The capability kind, from the closed enum the kernel resolved the definition to,
+            // and the call dispatch gave this `spawn_agent`. Neither is read from the call's text.
+            holds: spec.kind(),
+            spawned_by,
             task: asked,
         });
 
@@ -16857,7 +16862,7 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
     if let Some(isolation) = isolation {
         arguments["isolation"] = json!(isolation);
     }
-    let produced = spawn_agent(policy, tools, reporter, &arguments);
+    let produced = spawn_agent(policy, tools, reporter, &arguments, None);
     if produced.delegate.is_empty() {
         return match produced.tree_is_full {
             true => TaskStart::WaitsForAPlace,
