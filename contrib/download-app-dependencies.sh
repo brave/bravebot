@@ -51,7 +51,14 @@ export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cp "$ui/package.json" "$ui/pnpm-lock.yaml" "$ui/pnpm-workspace.yaml" "$work/"
-(cd "$work" && corepack pnpm fetch --frozen-lockfile --ignore-scripts --ignore-pnpmfile)
+# pnpm-workspace.yaml names these patches, and pnpm fails without them.
+cp -R "$ui/patches" "$work/"
+# `pnpm fetch` applies the patches in patches/ to the packages' directories under node_modules/. The
+# node linker decides how pnpm lays out node_modules/. pnpm-workspace.yaml selects the hoisted
+# linker. With it, `pnpm fetch` does not create these directories, and fails. So we use the default,
+# isolated linker here. It only changes the layout in $work, not the packages in <downloads>.
+(cd "$work" && corepack pnpm fetch --frozen-lockfile --ignore-scripts --ignore-pnpmfile \
+    --config.node-linker=isolated)
 
 # Each app is built from Electron's prebuilt runtime: one zip per platform and architecture,
 # published with each Electron release. The electron package on npm does not contain these zips.
