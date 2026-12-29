@@ -2601,6 +2601,24 @@ fn end_a_turn_that_did(
     work: bravebot_agent::Work,
     tokens: u64,
 ) -> Vec<bravebot_session::audit::Stamped> {
+    end_a_turn_with(
+        session,
+        work,
+        tokens,
+        Err(turn::TurnError::Precommit(
+            "the backend said no".to_string(),
+        )),
+    )
+}
+
+/// Fold a turn that ended as `outcome` into the session through `finish_turn`, after the session
+/// was told its requests so far came to `tokens`, and give back the events the turn left.
+fn end_a_turn_with(
+    session: &mut Session,
+    work: bravebot_agent::Work,
+    tokens: u64,
+    outcome: Result<turn::Outcome, turn::TurnError>,
+) -> Vec<bravebot_session::audit::Stamped> {
     session.progressed(bravebot_agent::Spent {
         tokens,
         ..Default::default()
@@ -2617,9 +2635,7 @@ fn end_a_turn_that_did(
         FinishedTurn {
             decisions: None,
             work,
-            outcome: Err(turn::TurnError::Precommit(
-                "the backend said no".to_string(),
-            )),
+            outcome,
             conversation: Conversation::new(),
             sink: Trail::new(),
             servers: None,
@@ -2700,6 +2716,82 @@ fn each_tick_of_a_loop_leaves_its_own_record_of_what_it_did() {
     assert!(
         events[0].starts_with("loop 1 tick 1: 700 tokens, 1 accepted edits"),
         "{events:?}"
+    );
+}
+
+/// LOOP-19: a tick whose turn finished records the tokens the turn reports, and not the running
+/// figure the session held for it. The turn is a real one against a loopback endpoint, which
+/// reports 400 prompt and 20 completion tokens, and the session is told a different figure first.
+/// Rejects: a record fed `None` for a finished turn, which would carry the running figure.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_tick_whose_turn_finished_records_the_tokens_the_turn_reports() {
+    let mut session = Session::new("none");
+    session.start_loop(
+        crate::loops::request("5m check the deploy"),
+        Vec::new(),
+        Vec::new(),
+        crate::state::NamesFrom::nothing(),
+    );
+    let endpoint = a_model_answering_every_request("deployed");
+    let config = Config::from_lookup(|key| match key {
+        "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+        "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+        "BRAVE_AI_CHAT_ENDPOINT" => Some(endpoint.clone()),
+        _ => None,
+    })
+    .expect("config");
+    let workspace = workspace_for_test();
+    let mut conversation = Conversation::new();
+    let completed = bravebot_agent::turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &bravebot_agent::Task::new("check the deploy"),
+        &mut conversation,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::IgnoreReports,
+        &mut bravebot_core::event::RecordingSink::new(),
+        TrustStore::new("/work"),
+        TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    let done = completed
+        .outcome
+        .expect("the turn against the loopback endpoint");
+    let reported = done.tokens;
+    assert!(reported > 0, "the turn reported no tokens");
+    let running = reported + 1_000;
+
+    let events = end_a_turn_with(&mut session, completed.work, running, Ok(done));
+
+    let recorded: Vec<u64> = session
+        .tick_evidence()
+        .iter()
+        .map(|tick| tick.tokens)
+        .collect();
+    assert_eq!(
+        recorded,
+        [reported],
+        "the record did not carry the turn's tokens"
+    );
+    let details: Vec<&str> = events
+        .iter()
+        .filter_map(|stamped| match &stamped.event {
+            bravebot_core::event::Event::GatePassed { gate, detail }
+                if *gate == "loop_evidence" =>
+            {
+                Some(detail.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(details.len(), 1, "{details:?}");
+    assert!(
+        details[0].starts_with(&format!("loop 1 tick 1: {reported} tokens")),
+        "{details:?}"
     );
 }
 
