@@ -14179,6 +14179,11 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
     // test below is of the landing against the workspace root, two paths the driver resolved, and
     // reads nothing of the directory's name.
     let at_the_root = plan.directory.as_path() == tools.workspace.root();
+    // The directory a failure says the line ran in, where this call named none and the line ran
+    // in the one an earlier call named (CMDLINE-12). Nothing at the workspace root, which an
+    // earlier call may have named as `.`: a line there ran where a call naming none would have.
+    let carried_directory =
+        (carried && !at_the_root && !told_directory.is_empty()).then_some(told_directory.clone());
     let in_directory = |line: String, spelled: &str| match at_the_root {
         true => line,
         false => format!("{line} (in {spelled})"),
@@ -14209,8 +14214,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         displayed: &displayed,
         said: &said,
         told_directory: &told_directory,
-        carried_directory: (carried && !told_directory.is_empty())
-            .then_some(told_directory.as_str()),
+        carried_directory: carried_directory.as_deref(),
         label,
         authority: &authority,
         started_revision,
@@ -14293,10 +14297,15 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             // the same request (SANDBOX-17, SANDBOX-29), whether it is the whole of the line or
             // one a `$(...)` it read ran.
             Err(error) => {
-                let text = match not_confined_within(&error) {
+                let mut text = match not_confined_within(&error) {
                     Some(_) => noted_failure_text(policy, tools, &said, &error),
                     None => format!("error: `{said}` did not start: {error}"),
                 };
+                // As for a foreground line that did not start (CMDLINE-12).
+                if let Some(directory) = carried_directory.as_deref() {
+                    text.push(' ');
+                    text.push_str(&crate::report::ran_in_carried_directory(directory));
+                }
                 failed_line_result(text, &error).having_started_a_program()
             }
         };
@@ -14851,9 +14860,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                     },
                     confinement.as_deref(),
                 )
-                .run_in_carried(
-                    (carried && !told_directory.is_empty()).then_some(told_directory.as_str()),
-                )
+                .run_in_carried(carried_directory.as_deref())
             };
             let lines = text.lines().count();
             let mut note = format!("{}, {}", outcome.summary(), tally(lines, "line", "lines"));
@@ -14925,9 +14932,9 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             // Where the line ran in a directory an earlier call named, the failure says so: the
             // planner's own line may have been written for the root, and a path it names fails
             // the same way for want of the directory it expected (CMDLINE-12).
-            if !stopped && carried && !told_directory.is_empty() {
+            if let Some(directory) = carried_directory.as_deref().filter(|_| !stopped) {
                 text.push(' ');
-                text.push_str(&crate::report::ran_in_carried_directory(&told_directory));
+                text.push_str(&crate::report::ran_in_carried_directory(directory));
             }
             let mut produced = failed_line_result(text, &error);
             produced.changed_a_file = changed_a_file;

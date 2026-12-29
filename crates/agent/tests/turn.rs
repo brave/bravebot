@@ -97498,7 +97498,7 @@ fn a_failed_run_after_a_call_in_the_same_reply_that_named_a_directory_says_where
                 "run",
                 r#"{"command":"sed -n p note.txt","directory":"sub"}"#,
             ),
-            ("run", r#"{"command":"sed -n p sub/note.txt"}"#),
+            ("run", r#"{"command":"cat sub/note.txt"}"#),
         ),
         reply_with("done"),
     ]);
@@ -97507,7 +97507,7 @@ fn a_failed_run_after_a_call_in_the_same_reply_that_named_a_directory_says_where
 
     let last = bodies.last().expect("the round after both calls");
     assert!(
-        last.contains("It failed: step 1 exited 2. It ran in 'sub', carried from the last run that named a directory; pass `directory` to change it."),
+        last.contains("It failed: step 1 exited 1. It ran in 'sub', carried from the last run that named a directory; pass `directory` to change it."),
         "the failure did not say it ran in the directory the first call named: {last}"
     );
 }
@@ -97525,11 +97525,8 @@ fn a_failed_run_that_named_its_directory_or_ran_at_the_root_does_not_say_it_was_
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, received) = serve_sequence(vec![
         two_tool_requests(
-            ("run", r#"{"command":"sed -n p missing.txt"}"#),
-            (
-                "run",
-                r#"{"command":"sed -n p missing.txt","directory":"sub"}"#,
-            ),
+            ("run", r#"{"command":"cat missing.txt"}"#),
+            ("run", r#"{"command":"cat missing.txt","directory":"sub"}"#),
         ),
         reply_with("done"),
     ]);
@@ -97538,13 +97535,96 @@ fn a_failed_run_that_named_its_directory_or_ran_at_the_root_does_not_say_it_was_
 
     let last = bodies.last().expect("the round after both calls");
     assert_eq!(
-        last.matches("It failed: step 1 exited 2.").count(),
+        last.matches("It failed: step 1 exited 1.").count(),
         2,
         "both calls were expected to fail: {last}"
     );
     assert!(
         !last.contains("carried from the last run"),
         "a failure that did not run in a carried directory said it did: {last}"
+    );
+}
+
+/// CMDLINE-12: a call that names no directory after one that named the workspace root as `.` runs
+/// at the root, and its failure says nothing of a carried directory, in the foreground or as a
+/// background line that did not start. The regression it rejects is a sentence that is decided by
+/// whether an earlier call named a directory and not by whether the line ran at the root.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_failed_run_at_the_root_after_a_call_that_named_it_as_dot_does_not_say_it_was_carried() {
+    let scratch = Scratch::new("cmdline-12-dot-not-carried");
+    std::fs::write(
+        scratch.path.join("script.sh"),
+        "#!/nonexistent/interpreter-5509\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            scratch.path.join("script.sh"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        two_tool_requests(
+            ("run", r#"{"command":"cat missing.txt","directory":"."}"#),
+            ("run", r#"{"command":"cat missing.txt"}"#),
+        ),
+        two_tool_requests(
+            ("run", r#"{"command":"./script.sh"}"#),
+            ("run", r#"{"command":"./script.sh","background":true}"#),
+        ),
+        reply_with("done"),
+    ]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    let last = bodies.last().expect("the round after the calls");
+    assert_eq!(
+        last.matches("It failed: step 1 exited 1.").count(),
+        2,
+        "both calls of the first round were expected to fail: {last}"
+    );
+    assert!(
+        last.contains("did not start"),
+        "the background line was expected not to start: {last}"
+    );
+    assert!(
+        !last.contains("carried from the last run"),
+        "a failure at the root said it ran in a carried directory: {last}"
+    );
+}
+
+/// CMDLINE-12: a background line that names no directory and could not start in the one a call of
+/// the same reply named says so, as the same line in the foreground does. The regression it
+/// rejects is a background start failure that gives only the error.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_background_line_that_could_not_start_after_a_call_that_named_a_directory_says_where_it_ran() {
+    let scratch = a_workspace_with_a_script_in_sub(
+        "cmdline-12-bg-not-started-carried",
+        "#!/nonexistent/interpreter-5509\n",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        two_tool_requests(
+            ("run", r#"{"command":"cat note.txt","directory":"sub"}"#),
+            ("run", r#"{"command":"./script.sh","background":true}"#),
+        ),
+        reply_with("done"),
+    ]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    let last = bodies.last().expect("the round after both calls");
+    assert!(
+        last.contains("(in sub)` did not start")
+            && last.contains("It ran in 'sub', carried from the last run that named a directory; pass `directory` to change it."),
+        "the background start failure did not say it was to run in the directory the first call named: {last}"
     );
 }
 
@@ -97605,10 +97685,19 @@ fn a_background_jobs_failure_after_a_call_in_the_same_reply_that_named_a_directo
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_job_output_look_at_a_failed_job_after_a_call_that_named_a_directory_says_where_it_ran() {
-    let scratch =
-        a_workspace_with_a_script_in_sub("cmdline-12-job-output-carried", "sleep 2\nexit 2\n");
+    // The job waits for `go`, which the planner stand-in writes as it answers with the look, so
+    // the job cannot end before the turn has built the request that leads to the look. It gives up
+    // after a minute.
+    let scratch = a_workspace_with_a_script_in_sub(
+        "cmdline-12-job-output-carried",
+        "#!/bin/sh\n\
+         n=0\n\
+         while [ ! -e go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\n\
+         exit 2\n",
+    );
+    let release = scratch.path.join("sub").join("go");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    let (endpoint, received) = serve_sequence(vec![
+    let mut replies = vec![
         two_tool_requests(
             (
                 "run",
@@ -97618,10 +97707,19 @@ fn a_job_output_look_at_a_failed_job_after_a_call_that_named_a_directory_says_wh
         ),
         tool_request(
             "job_output",
-            r#"{"job":"job:1","wait_seconds":30,"until_exit":true}"#,
+            r#"{"job":"job:1","wait_seconds":60,"until_exit":true}"#,
         ),
         reply_with("done"),
-    ]);
+    ]
+    .into_iter();
+    let mut round = 0;
+    let (endpoint, received) = serve_rounds(Vec::new(), false, move |_| {
+        round += 1;
+        if round == 2 {
+            std::fs::write(&release, "").expect("write the release file");
+        }
+        replies.next().map(Some)
+    });
 
     let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
 

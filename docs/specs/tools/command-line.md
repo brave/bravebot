@@ -1300,8 +1300,9 @@ A line that fails, and that ran in a directory an earlier call named because its
 says so: the failure gives the directory as told above, says it was carried from the last run that
 named a directory, and says that passing `directory` changes it. That holds for a call that names a
 directory earlier in the same reply, which the later calls of the reply run in unless they name one,
-and for a background job's finish. A line that exited 0, a line that named its own directory and a
-line that ran at the workspace root say nothing of it. What decides the sentence is whether this call
+and for a background job's finish and a background line that did not start. A line that exited 0, a
+line that named its own directory and a line that ran at the workspace root, including after a call
+that named the root as `.`, say nothing of it. What decides the sentence is whether this call
 named a directory, and nothing read from the tree. The `directory` argument's description says the
 directory applies to later calls in the same reply.
 
@@ -1327,6 +1328,8 @@ session somewhere to keep one ([RUN-9](run.md#RUN-9)).
 `verified-by: bravebot_agent::turn::a_background_jobs_failure_after_a_call_in_the_same_reply_that_named_a_directory_says_where_it_ran`
 `verified-by: bravebot_agent::turn::a_job_output_look_at_a_failed_job_after_a_call_that_named_a_directory_says_where_it_ran`
 `verified-by: bravebot_agent::turn::a_line_that_could_not_start_after_a_call_that_named_a_directory_says_where_it_ran`
+`verified-by: bravebot_agent::turn::a_background_line_that_could_not_start_after_a_call_that_named_a_directory_says_where_it_ran`
+`verified-by: bravebot_agent::turn::a_failed_run_at_the_root_after_a_call_that_named_it_as_dot_does_not_say_it_was_carried`
 `verified-by: bravebot_agent::turn::a_run_in_a_directory_typed_with_a_climb_is_told_as_the_workspace_spells_it`
 `verified-by: bravebot_agent::turn::a_cd_stage_is_refused_before_asking_and_the_directory_argument_still_works`
 `verified-by: bravebot_agent::turn::a_ulimit_stage_is_refused_before_asking_and_the_sh_c_form_is_put_to_the_person_as_one_line`
