@@ -10014,6 +10014,29 @@ fn bypass_confinement(prelude: Prelude, home: &Path, root: &Path) -> Confinement
     .with_unasked_writes(true)
 }
 
+/// SANDBOX-28, SANDBOX-36: under bypass on macOS the rows are the entries that exist, and a
+/// directory with many of them is merged into one grant, so a persistence or credential location
+/// that does not exist when the profile is written has no row above it. It is refused by path
+/// anyway, so a stage cannot write it once another process has made it. The regression it
+/// rejects: the refusal made only where a row is above the location.
+#[test]
+fn under_bypass_on_macos_an_absent_persistence_or_credential_location_is_refused_by_path() {
+    let (home, beside) = unasked_places("absent-locations");
+    let root = beside.join("project");
+    let confinement = bypass_confinement(Prelude::MacOs, &home, &root);
+    let policy = confinement.policy(&step("/bin/cat", &["f"]), &root, &[]);
+    for name in [".zshenv", ".zshrc", ".aws"] {
+        let location = home.join(name);
+        assert!(!location.exists(), "{name} exists in the fixture");
+        assert!(
+            policy.unwritable.contains(&location),
+            "{name} is not refused while absent: {:?}",
+            policy.unwritable
+        );
+    }
+    std::fs::remove_dir_all(home.parent().expect("a parent")).ok();
+}
+
 /// SANDBOX-15, SANDBOX-18: a toolchain cache that was moved aside and replaced by a link to
 /// the directory holding the person's keys, or the file that starts their shell, is given no
 /// row, and no row of the stage leads to either. The stage still starts. The same home with

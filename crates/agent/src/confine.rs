@@ -1735,11 +1735,16 @@ impl Confinement {
             if let (true, Some(home)) = (refuses_persistence, self.home.as_deref()) {
                 refused.extend(persistence_locations(home));
             }
+            // Under bypass the rows are the entries that exist, so a location that is absent now has
+            // no row above it, and a merged grant of its directory would cover it once another
+            // process made it. It is refused by path then, present or not (SANDBOX-28).
+            let without_a_request = !unasked_is_empty && self.prelude == Prelude::MacOs;
             for refused in refused {
-                let inside = policy
-                    .writable
-                    .iter()
-                    .any(|row| refused.starts_with(&row.path) && row.path != refused);
+                let inside = without_a_request
+                    || policy
+                        .writable
+                        .iter()
+                        .any(|row| refused.starts_with(&row.path) && row.path != refused);
                 if inside && !policy.unwritable.contains(&refused) {
                     policy = policy.deny_write(refused);
                 }

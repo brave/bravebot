@@ -1984,9 +1984,9 @@ mod argument_tests {
         std::fs::remove_dir_all(&scratch).ok();
     }
 
-    /// The regression it rejects: a listed row at a refused path merged away, which would grant
-    /// the refused path through its directory without the refusal being said again. The
-    /// refusal is a row of its own, so it stays after the grant.
+    /// The regression it rejects: the refusal under the directory missing from the profile, or
+    /// written before the grant, where a later grant of the directory would cover the refused path.
+    /// The refusal comes from `policy.unwritable` and is written after the grant.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_directory_holding_a_refusal_is_granted_with_the_refusal_after_the_grant() {
