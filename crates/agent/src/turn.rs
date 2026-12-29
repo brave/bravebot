@@ -13948,12 +13948,7 @@ mod tests {
                 ran.sent, 2,
                 "the answer and the judge request, and no send-back"
             );
-            assert_eq!(
-                result(&ran).outcome,
-                GoalOutcome::GaveUp {
-                    reason: String::new()
-                }
-            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::JudgeUnavailable);
             assert_eq!(ran.outcome.reply_for_display(), "done");
         }
 
@@ -14003,13 +13998,80 @@ mod tests {
                 ran.sent, 2,
                 "the answer and the judge request, and no send-back"
             );
+            assert_eq!(result(&ran).outcome, GoalOutcome::JudgeUnavailable);
+            assert_eq!(result(&ran).rounds, 0);
+        }
+
+        /// DELEGATE-69: a judge request that fails after a NOT MET the delegate was sent back with
+        /// keeps that reason, since the planner can still act on it.
+        ///
+        /// Rejects: an `Err` arm that gives up with an empty reason.
+        #[test]
+        fn a_failed_judge_request_after_a_reason_gives_up_with_that_reason() {
+            let ran = run_scripted(
+                "goal-fails-after-reason",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                vec![
+                    answers("half"),
+                    answers("NOT MET\nno file"),
+                    answers("again"),
+                    Err(crate::backend::BackendError::from(
+                        bravebot_aichat::ChatError::NoContent,
+                    )),
+                ],
+            );
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: "no file".to_string()
+                }
+            );
+            assert_eq!(result(&ran).rounds, 1);
+        }
+
+        /// DELEGATE-69: an unreadable judge reply after a NOT MET keeps the earlier reason too.
+        #[test]
+        fn an_unreadable_judge_reply_after_a_reason_gives_up_with_that_reason() {
+            let ran = run(
+                "goal-unreadable-after-reason",
+                Some("it is done"),
+                None,
+                &["half", "NOT MET\nno file", "again", "I think it is MET"],
+            );
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: "no file".to_string()
+                }
+            );
+        }
+
+        /// DELEGATE-69: a judge that read fine and said a bare `NOT MET` through the stall gave no
+        /// reason, and the planner is not told it could not be reached.
+        ///
+        /// Rejects: a sentence for an empty reason that blames the judge's availability.
+        #[test]
+        fn a_bare_not_met_is_not_told_as_a_judge_that_could_not_be_reached() {
+            let ran = run(
+                "goal-bare-not-met",
+                Some("it is done"),
+                None,
+                &["one", "NOT MET", "two", "NOT MET", "three", "NOT MET"],
+            );
             assert_eq!(
                 result(&ran).outcome,
                 GoalOutcome::GaveUp {
                     reason: String::new()
                 }
             );
-            assert_eq!(result(&ran).rounds, 0);
+            let (_, told) = crate::turn::delegate_end::goal_sentences(result(&ran));
+            assert!(
+                told.contains("gave no reason") && !told.contains("could not be reached"),
+                "{told}"
+            );
         }
 
         /// A budget the delegate's own answer has already spent leaves nothing for a judge: none

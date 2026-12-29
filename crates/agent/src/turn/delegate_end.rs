@@ -188,14 +188,15 @@ pub(super) fn budget_sentences(
 }
 
 /// How a delegate's goal ended, for the person's note and for the planner (DELEGATE-69): one of
-/// five sentences chosen from the outcome the driver decided, and the count of times the work was
+/// six sentences chosen from the outcome the driver decided, and the count of times the work was
 /// sent back.
 ///
 /// The first value is read by the person and is looked up in the catalog (LOCALE-1), and never
 /// holds the judge's words. The second is read by the planner and stays in the source. It holds the
 /// judge's last reason where the delegate gave up, since that is the one thing the planner can act
 /// on, and says in the same sentence whose words they are: a model's, not the driver's. A reason
-/// that is empty (the judge could not be reached or read) is not printed as an empty quotation.
+/// that is empty (the judge said not met and gave none) is not printed as an empty quotation, and
+/// is told apart from a judge that could not be reached or read, which has a sentence of its own.
 ///
 /// The reason is not an input of anything that is recorded: the trail's record of the delegate's
 /// end names the outcome and the count alone (TRACE-8).
@@ -215,6 +216,13 @@ pub(super) fn goal_sentences(result: &crate::goal::DelegateGoalResult) -> (Strin
         ),
         GoalOutcome::GaveUp { reason } if reason.trim().is_empty() => (
             t!(delegate_goal_gave_up_no_reason, rounds = rounds),
+            format!(
+                " It gave up on its goal after {sent_back} sent back. The judge of the goal said \
+                 it was not met and gave no reason. The goal was not met."
+            ),
+        ),
+        GoalOutcome::JudgeUnavailable => (
+            t!(delegate_goal_judge_unavailable, rounds = rounds),
             format!(
                 " It gave up on its goal after {sent_back} sent back, since the judge of the goal \
                  could not be reached or read, so no reason was given. The goal was not met."
@@ -899,7 +907,7 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    /// DELEGATE-69 (R18-R22, R29-R32). Each of the four ways a delegate's goal ends is its own
+    /// DELEGATE-69 (R18-R22, R29-R32). Each of the six ways a delegate's goal ends is its own
     /// sentence for the planner, with the count of sent-back rounds where there is one, and the
     /// person's clause reads from the catalog and never holds the judge's words.
     ///
@@ -953,10 +961,12 @@ mod tests {
         );
     }
 
-    /// DELEGATE-69. A delegate that gave up with no reason because the judge could not be reached or
-    /// read is told without an empty quotation, and the person's clause says why there is none.
+    /// DELEGATE-69. A delegate that gave up because the judge said not met and gave no reason is
+    /// told without an empty quotation, and the sentences say the judge gave none and do not say it
+    /// could not be reached.
     ///
-    /// Rejects: a sentence that ends `was: "".`, and one that is the same as the reasoned sentence.
+    /// Rejects: a sentence that ends `was: "".`, one that is the same as the reasoned sentence, and
+    /// one that says a judge that answered could not be reached or read.
     #[test]
     fn a_goal_given_up_with_no_reason_is_not_told_with_an_empty_one() {
         for reason in ["", "  "] {
@@ -968,13 +978,37 @@ mod tests {
             });
             assert_eq!(
                 note,
-                "it gave up on its goal after being sent back 0 times, as the judge could not be \
-                 reached or read"
+                "it gave up on its goal after being sent back 0 times, as the judge gave no reason"
             );
             assert!(!told.contains("\"\""), "{told}");
             assert!(!told.contains("was:"), "{told}");
-            assert!(told.contains("no reason was given"), "{told}");
+            assert!(!told.contains("could not be reached"), "{told}");
+            assert!(told.contains("gave no reason"), "{told}");
         }
+    }
+
+    /// DELEGATE-69. A judge that could not be reached, read or trusted, with no reason given
+    /// before, is its own sentence, and its kind on the trail is gave up.
+    ///
+    /// Rejects: the sentence of a judge that answered with no reason, and a kind of its own on the
+    /// trail.
+    #[test]
+    fn a_judge_that_could_not_be_reached_or_read_is_told_as_such() {
+        let (note, told) = goal_sentences(&DelegateGoalResult {
+            outcome: GoalOutcome::JudgeUnavailable,
+            rounds: 1,
+        });
+        assert_eq!(
+            note,
+            "it gave up on its goal after being sent back 1 time, as the judge could not be \
+             reached or read"
+        );
+        assert!(told.contains("could not be reached or read"), "{told}");
+        assert!(!told.contains("\"\"") && !told.contains("was:"), "{told}");
+        assert_eq!(
+            GoalOutcome::JudgeUnavailable.kind(),
+            bravebot_core::delegate::GoalEnded::GaveUp
+        );
     }
 
     /// TRACE-2, TRACE-8 (R37). What the trail is given of a goal's ending is the fixed kind alone:

@@ -2544,8 +2544,13 @@ delegate-goal-gave-up = { $rounds ->
     [one] it gave up on its goal after being sent back { $rounds } time
    *[other] it gave up on its goal after being sent back { $rounds } times
     }
-# The same, where the judge could not be reached or read, so there is no reason to give.
+# The same, where the judge said the goal was not met and gave no reason.
 delegate-goal-gave-up-no-reason = { $rounds ->
+    [one] it gave up on its goal after being sent back { $rounds } time, as the judge gave no reason
+   *[other] it gave up on its goal after being sent back { $rounds } times, as the judge gave no reason
+    }
+# The same, where the judge could not be reached or read, so there is no reason to give.
+delegate-goal-judge-unavailable = { $rounds ->
     [one] it gave up on its goal after being sent back { $rounds } time, as the judge could not be reached or read
    *[other] it gave up on its goal after being sent back { $rounds } times, as the judge could not be reached or read
     }

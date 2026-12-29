@@ -3603,9 +3603,9 @@ A delegate may be given a goal: one condition, in a sentence or two and at most 
 that the delegate's own transcript can show. It is set by the `goal` of the `spawn_agent` call
 ([AGENT-11](tools/spawn-agent.md#AGENT-11)) or by a `goal:` line in its definition, and the call's
 overrides the definition's. A call without one leaves the definition's in force, and a delegate
-with neither has no goal and ends as it always did. In a fan-out one goal applies to every delegate
-the call starts. An empty `goal:` line names none. A `goal:` line longer than a goal may be is a
-definition that does not load, and the notice names its file, as for `budget:`
+with neither has no goal, is never judged and ends when it answers. In a fan-out one goal applies
+to every delegate the call starts. An empty `goal:` line names none. A `goal:` line longer than a
+goal may be is a definition that does not load, and the notice names its file, as for `budget:`
 ([DELEGATE-29](#DELEGATE-29)). The line is read only from a definition a person vouched for
 ([DELEGATE-20](#DELEGATE-20)), the same endorsement its body and its model rest on.
 
@@ -3641,7 +3641,8 @@ whether the delegate is sent back and nothing it may do.
 - `IMPOSSIBLE` ends the goal, and the reason is not kept: the planner is told only that the goal
   can never be met.
 - A first line that is no verdict, an answer the driver may not read and a request that failed
-  each end the goal, as [GOAL-6](goal.md#GOAL-6) says.
+  each end the goal, as [GOAL-6](goal.md#GOAL-6) says. A stop that lands while the judge request
+  is out is a stop, and reports no goal outcome.
 
 No judge is asked once the delegate has no round left to be sent back to: on its limiting round, or
 once its token budget is spent ([DELEGATE-6](#DELEGATE-6), [DELEGATE-29](#DELEGATE-29)). The rounds
@@ -3651,7 +3652,7 @@ lengthen a delegate and the five is a cap beneath the bound and not an addition 
 judge request spends are counted toward the delegate's token budget and its spend, as an advisor's
 are, since the judge reads only what the delegate itself read ([DELEGATE-29](#DELEGATE-29)).
 
-**How it ends, and how the report says so.** One of five outcomes, which the driver writes beside
+**How it ends, and how the report says so.** One of six outcomes, which the driver writes beside
 the report as it writes the bound sentence ([DELEGATE-26](#DELEGATE-26)), so it reaches the
 planner's message and the person's note whether the report is shown or held as a reference
 ([AGENT-4](tools/spawn-agent.md#AGENT-4)):
@@ -3660,7 +3661,8 @@ planner's message and the person's note whether the report is shown or held as a
 |---|---|
 | met | the judge said `MET`, after the number of rounds the sentence gives |
 | can never be met | the judge said `IMPOSSIBLE` |
-| gave up | five send-backs were spent, or three answers in a row ran no tool, or no verdict could be read; the planner's sentence gives the last reason, as the judge's, where there is one |
+| gave up | five send-backs were spent, or three answers in a row ran no tool, or no verdict could be read after the judge had given a reason; the planner's sentence gives the last reason, as the judge's, and where the judge said `NOT MET` and gave none, says it gave none and does not say it could not be reached |
+| gave up, judge unavailable | the judge request failed, its answer could not be read or was held back, or the goal was ignored, and the judge had given no reason earlier; the sentences say the judge could not be reached or read |
 | gave up, no tools left | the delegate had no tools left, on its limiting round or in the wrap-up before its token limit, and the judge had given no reason yet, so no judge was asked; the sentences say so and do not say the judge could not be reached. Where the judge had given a reason earlier, the outcome is gave up with that reason |
 | budget spent | the delegate's token budget was spent before the goal was met |
 

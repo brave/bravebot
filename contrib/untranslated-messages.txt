@@ -194,6 +194,7 @@ fr:delegate-answered-stopped-by-planner
 fr:delegate-goal-budget-spent
 fr:delegate-goal-gave-up
 fr:delegate-goal-gave-up-no-reason
+fr:delegate-goal-judge-unavailable
 fr:delegate-goal-met
 fr:delegate-goal-never
 fr:delegate-goal-no-tools-left

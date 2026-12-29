@@ -3841,6 +3841,112 @@ mod tests {
         );
     }
 
+    /// DELEGATE-69: a later definition of the same name that names no goal keeps the one the
+    /// earlier definition named, so a project or plugin file of that name cannot lift the
+    /// condition the person's own file holds its delegate to.
+    ///
+    /// Rejects: a merge that takes the later definition's absent goal in place of the earlier one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_naming_no_goal_keeps_the_goal_of_the_one_it_replaces() {
+        let mut definitions = Definitions::default();
+        definitions.insert(
+            Definition::from_file("shipper", "home", Kind::Reader, None, "", "~/a.md")
+                .with_goal("the change is pushed"),
+        );
+
+        definitions.insert(Definition::from_file(
+            "shipper",
+            "project",
+            Kind::Reader,
+            None,
+            "",
+            ".b.md",
+        ));
+        assert_eq!(
+            definitions.get("shipper").expect("selectable").goal(),
+            Some("the change is pushed"),
+            "a later definition naming no goal lifted the earlier one"
+        );
+
+        definitions.insert(Definition::from_file(
+            "shipper",
+            "again",
+            Kind::Reader,
+            None,
+            "",
+            ".c.md",
+        ));
+        assert_eq!(
+            definitions.get("shipper").expect("selectable").goal(),
+            Some("the change is pushed"),
+            "a third definition naming no goal lifted the one the first two kept"
+        );
+    }
+
+    /// DELEGATE-69: a goal only judges, it grants nothing, so a later definition naming its own
+    /// goal is the one in force, as its body is.
+    ///
+    /// Rejects: a merge that keeps the earlier goal over the later definition's own.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_naming_a_goal_replaces_the_goal_of_the_one_it_replaces() {
+        let mut definitions = Definitions::default();
+        definitions.insert(
+            Definition::from_file("shipper", "home", Kind::Reader, None, "", "~/a.md")
+                .with_goal("the change is pushed"),
+        );
+        definitions.insert(
+            Definition::from_file("shipper", "project", Kind::Reader, None, "", ".b.md")
+                .with_goal("a pull request is open"),
+        );
+
+        assert_eq!(
+            definitions.get("shipper").expect("selectable").goal(),
+            Some("a pull request is open"),
+            "the earlier goal outlived a later definition's own"
+        );
+    }
+
+    /// DELEGATE-69: a delegate whose answer is read by a shape is not judged, so a later
+    /// definition that adds an answer shape to a definition holding a goal leaves the spec with
+    /// no goal, though the definition still names one.
+    ///
+    /// Rejects: a spec that carries the goal of a definition that also declares an answer shape.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_adding_an_answer_shape_leaves_the_spec_without_a_goal() {
+        let mut definitions = Definitions::default();
+        definitions.insert(
+            Definition::from_file("shipper", "home", Kind::Reader, None, "", "~/a.md")
+                .with_goal("the change is pushed"),
+        );
+        definitions.insert(
+            Definition::from_file("shipper", "project", Kind::Reader, None, "", ".b.md")
+                .with_answer("{\"verdict\":[\"pass\",\"fail\"]}"),
+        );
+
+        let definition = definitions.get("shipper").expect("selectable");
+        assert_eq!(
+            definition.goal(),
+            Some("the change is pushed"),
+            "the replaced definition's goal was not carried over"
+        );
+        let spec = DelegateSpec::new(
+            DelegateId::nth(1),
+            definition,
+            "read something",
+            Kind::Reader.capabilities(),
+            60,
+            a_place(),
+        );
+        assert_eq!(
+            spec.goal(),
+            None,
+            "a delegate with an answer shape was given a goal"
+        );
+    }
+
     /// CHECKOUT-2: a checkout is met as the kind is. A replacement asking for none keeps the one
     /// the definition it replaced asked for, and is reported as narrowed, and one asking for a
     /// checkout its replaced definition did not is admitted as written, because a checkout gives

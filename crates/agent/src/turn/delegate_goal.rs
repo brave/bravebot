@@ -7,8 +7,9 @@
 //! [`crate::goal::DELEGATE_GOAL_MAX_ROUNDS`] times. The judge's tokens count against the
 //! delegate's own budget.
 //!
-//! Which of the four endings happened is the driver's decision from the verdict and the budget.
-//! The judge's reason is kept for the person's sentence and is never written to the audit trail.
+//! Which of the six endings happened is the driver's decision from the verdict and the budget.
+//! The judge's reason goes to the planner's sentence alone: it is never in the person's note and
+//! never written to the audit trail.
 
 use bravebot_aichat::Completion;
 use bravebot_aichat::protocol::Message;
@@ -57,6 +58,40 @@ impl DelegateGoal {
             rounds: self.running.rounds(),
         });
     }
+
+    /// The ending where no verdict was read: the last reason the judge gave where it gave one, so
+    /// the delegate that was sent back with it is told it again, and otherwise that the judge was
+    /// unavailable. A reason that is empty is the judge's own bare `NOT MET`, and stays one.
+    fn without_a_verdict(&self) -> GoalOutcome {
+        match self.running.last_reason() {
+            Some(reason) => GoalOutcome::GaveUp {
+                reason: reason.to_string(),
+            },
+            None => GoalOutcome::JudgeUnavailable,
+        }
+    }
+}
+
+/// Whether the delegate was stopped, by a cancelled turn or by a person's stop of this delegate.
+fn stopped(inputs: &Inputs<'_>) -> bool {
+    inputs.cancel.is_cancelled()
+        || inputs
+            .task
+            .stop
+            .as_ref()
+            .is_some_and(|stop| stop.is_requested())
+}
+
+/// Count what the attempts of a failed judge request that completed cost, which is spent whether or
+/// not the reply was usable.
+fn charge_a_failed_judge(state: &mut State<'_>, failure: &goal::GoalError) {
+    if let goal::GoalError::Chat(backend) = failure
+        && let Some(usage) = backend.completed_usage()
+    {
+        state
+            .account
+            .add_request(crate::outcome::Purpose::Goal, usage);
+    }
 }
 
 /// What to do about an answer.
@@ -101,7 +136,7 @@ fn judge<S: Sink>(
         ..
     } = inputs;
     // Stopped by a person: the run ends as it is, and nothing is judged or spent on it.
-    if cancel.is_cancelled() || task.stop.as_ref().is_some_and(|stop| stop.is_requested()) {
+    if stopped(&inputs) {
         return Ok(Step::Finish);
     }
     let budget = task.delegate.as_ref().and_then(|spec| spec.budget());
@@ -153,18 +188,15 @@ fn judge<S: Sink>(
             assessed.verdict
         }
         Err(failure) => {
-            // What the attempts that completed cost is spent whether or not the reply was usable.
-            if let goal::GoalError::Chat(backend) = &failure
-                && let Some(usage) = backend.completed_usage()
-            {
-                state
-                    .account
-                    .add_request(crate::outcome::Purpose::Goal, usage);
+            charge_a_failed_judge(state, &failure);
+            // A stop that landed while the request was out is a stop, which reports no goal
+            // outcome (DELEGATE-69), and not a judge that could not be reached.
+            if stopped(&inputs) {
+                return Err(TurnError::Cancelled { attempts: None });
             }
             // Nothing the judge could say is known, and what the failure said is not kept.
-            held.end(GoalOutcome::GaveUp {
-                reason: String::new(),
-            });
+            let outcome = held.without_a_verdict();
+            held.end(outcome);
             held.recorded = Some(answer);
             return Ok(Step::Finish);
         }
@@ -178,18 +210,14 @@ fn judge<S: Sink>(
     let outcome = match settled {
         Settled::Met { .. } => GoalOutcome::Met,
         Settled::Impossible { .. } => GoalOutcome::Never,
-        Settled::Unreadable | Settled::Quarantined | Settled::Failed { .. } => {
-            GoalOutcome::GaveUp {
-                reason: String::new(),
-            }
+        // No verdict was read, so the delegate gave up with the last reason it was sent back with.
+        Settled::Unreadable | Settled::Quarantined | Settled::Failed { .. } | Settled::Ignored => {
+            held.without_a_verdict()
         }
         // A stalled delegate has no ending of its own: it gave up, with the last reason.
         Settled::Spent { reason, .. } | Settled::Stalled { reason } => {
             GoalOutcome::GaveUp { reason }
         }
-        Settled::Ignored => GoalOutcome::GaveUp {
-            reason: String::new(),
-        },
         Settled::CarryOn { prompt, .. } => {
             if spent(state) {
                 GoalOutcome::BudgetSpent

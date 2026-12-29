@@ -52,13 +52,20 @@ pub enum GoalOutcome {
     Met,
     /// The judge said nothing further would make the condition hold.
     Never,
-    /// The delegate stopped before the condition held: the sent-back rounds were spent, or the
-    /// judge could not be read or reached, or the delegate had no tools left to do more with and
-    /// the judge had said why it was not met.
+    /// The delegate stopped before the condition held: the sent-back rounds were spent, or three
+    /// answers in a row ran no tool (the stall of GOAL-20), or the judge could not be read or
+    /// reached after it had said why the goal was not met, or the delegate had no tools left to do
+    /// more with and the judge had said why it was not met.
     ///
-    /// `reason` is the judge's last words, or empty where there were none. It is shown to a person
-    /// and goes to no audit trail.
+    /// `reason` is the judge's last words, or empty where the judge said not met and gave none. It
+    /// is quoted to the planner alone: the person's note is from the catalog and holds no reason,
+    /// and it goes to no audit trail.
     GaveUp { reason: String },
+    /// The judge could not be reached, or its answer could not be read or was held back, and it
+    /// had given no reason earlier, so there is none to tell. It is the same kind on the trail as
+    /// [`Self::GaveUp`]. Distinct from a gave up with an empty reason, where the judge was read and
+    /// said not met without saying why.
+    JudgeUnavailable,
     /// The delegate had no tools left to do more with, on its limiting round or in the wrap-up
     /// before its token limit, and the judge had said nothing yet, so none was asked: another
     /// request would be the same answer. It is the same kind on the trail as [`Self::GaveUp`].
@@ -75,7 +82,7 @@ impl GoalOutcome {
         match self {
             Self::Met => GoalEnded::Met,
             Self::Never => GoalEnded::Never,
-            Self::GaveUp { .. } | Self::NoToolsLeft => GoalEnded::GaveUp,
+            Self::GaveUp { .. } | Self::NoToolsLeft | Self::JudgeUnavailable => GoalEnded::GaveUp,
             Self::BudgetSpent => GoalEnded::BudgetSpent,
         }
     }
