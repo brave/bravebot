@@ -16843,7 +16843,7 @@ fn budget_sentence(
 ) -> Option<String> {
     match total {
         Some(total) => {
-            let share = total / asked.max(1) as u64;
+            let share = bravebot_core::policy::share_of_total(total, asked);
             let which = match lowered {
                 [] => "It lowered no delegate's bound.".to_string(),
                 [one] => format!("It lowered the bound of entry {one} of 'each'."),

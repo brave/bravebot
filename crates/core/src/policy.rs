@@ -376,7 +376,7 @@ fn private_delegate_choice(
         (r as int) * (if delegates == 0 { 1int } else { delegates as int }) <= total as int,
         (total as int) < (r as int + 1) * (if delegates == 0 { 1int } else { delegates as int }),
 ))]
-fn share_of_total(total: u64, delegates: usize) -> u64 {
+pub fn share_of_total(total: u64, delegates: usize) -> u64 {
     let count = if delegates == 0 { 1 } else { delegates };
     #[cfg(verus_keep_ghost)]
     proof! {
