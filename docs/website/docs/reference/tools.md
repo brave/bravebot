@@ -1314,7 +1314,7 @@ length, is refused, and nothing starts. A call without it sends no temperature, 
 keeps its own default, and no definition or setting names one.
 
 ```json
-{"kind": "deepseek-flash", "temperature": [0.2, 1.3], "each": ["first idea", "second idea"]}
+{"kind": "worker", "temperature": [0.2, 1.3], "each": ["first idea", "second idea"]}
 ```
 
 It is checked as `model` and `effort` are: read only while the run has met no untrusted content,

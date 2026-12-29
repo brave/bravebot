@@ -850,7 +850,7 @@ fn the_planner_is_offered_a_model_and_an_effort_for_its_delegates() {
     assert!(!required.contains(&json!("model")) && !required.contains(&json!("effort")));
 }
 
-/// AGENT-9. `temperature` is offered as a number or a list, optional, and the driver takes a
+/// AGENT-10. `temperature` is offered as a number or a list, optional, and the driver takes a
 /// number, a list as long as `each`, or a figure written as text, and refuses one outside 0 to 2,
 /// a word, or a list of the wrong length. Rejects: a parser that passes on a figure no service
 /// takes, or a schema that makes the field required.

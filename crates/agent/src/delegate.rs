@@ -1435,7 +1435,9 @@ fn answer_once(
     ];
     // No tools and no servers: `ChatRequest::new` leaves the tool list empty and nothing below
     // adds one, and no server session is passed here (DELEGATE-66).
-    let request = bravebot_aichat::protocol::ChatRequest::new(model, messages).with_effort(effort);
+    let request = bravebot_aichat::protocol::ChatRequest::new(model, messages)
+        .with_effort(effort)
+        .with_temperature(spec.temperature());
     // The delegate's own line and the context line of its one request go in the swarm run's record
     // as a planner loop's do, and a replay supplies the reply in place of the request
     // (DELEGATE-64). Both are decided from the run's record and the delegate's id, never from the

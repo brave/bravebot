@@ -1552,7 +1552,7 @@ pub struct DelegateSpec {
     /// named one. The call's wins.
     effort: Option<String>,
     /// The sampling temperature this delegate's requests ask for, where the call named one
-    /// (AGENT-9). No definition names one, so `None` leaves each service to its own default.
+    /// (AGENT-10). No definition names one, so `None` leaves each service to its own default.
     ///
     /// Kept as the figure's shortest text, since the spec compares as equal and a float does not.
     temperature: Option<String>,
@@ -1700,7 +1700,7 @@ impl DelegateSpec {
     }
 
     /// Ask for the sampling temperature the `spawn_agent` call named, where it named one
-    /// (AGENT-9). Set by the kernel from the call's own field once the integrity gate has passed;
+    /// (AGENT-10). Set by the kernel from the call's own field once the integrity gate has passed;
     /// the caller has already checked the figure is a finite number from 0 to 2.
     pub(crate) fn sampled_at(mut self, temperature: Option<f64>) -> Self {
         self.temperature = temperature.map(|figure| figure.to_string());

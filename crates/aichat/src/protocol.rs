@@ -408,8 +408,8 @@ impl Effort {
 /// serializes as and a test holds the two together.
 pub const EFFORT_FIELD: &str = "reasoning_effort";
 
-/// The name the sampling temperature goes out under, for a caller that has to take it back out of a
-/// body a service refused. A test holds it to the name the field serializes as.
+/// The name the sampling temperature goes out under. A test holds it to the name the field
+/// serializes as. Nothing takes the field back out of a refused body.
 pub const TEMPERATURE_FIELD: &str = "temperature";
 
 #[derive(Debug, Clone, Serialize)]
@@ -2022,7 +2022,7 @@ mod tests {
         assert_eq!(json[EFFORT_FIELD], "xhigh");
     }
 
-    /// AGENT-9. A temperature goes out as `temperature`, the name [`TEMPERATURE_FIELD`] holds,
+    /// AGENT-10. A temperature goes out as `temperature`, the name [`TEMPERATURE_FIELD`] holds,
     /// and a request that names none sends no such field, so a service keeps its own default.
     /// Rejects: a field that is always sent, or sent under another name.
     #[test]

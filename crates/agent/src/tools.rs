@@ -17087,7 +17087,7 @@ fn effort_asked(
 }
 
 /// The sampling temperature a `spawn_agent` call names for each of its `delegates`, where it
-/// names one (AGENT-9).
+/// names one (AGENT-10).
 ///
 /// A number from 0 to 2, or a list as long as `each` of such numbers. A figure written as a string
 /// is taken too. A figure outside that range, or anything that is not a number, is refused here

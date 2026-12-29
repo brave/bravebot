@@ -8495,7 +8495,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
 
         // The temperatures the call names are checked the same way and by the same verified
         // function, in the place of an effort, so a private one anywhere in the call starts none
-        // (AGENT-9).
+        // (AGENT-10).
         if let Some(PrivateChoice::Model(label) | PrivateChoice::Effort(label)) =
             private_delegate_choice(None, temperature, &[], temperatures_of_the_call)
         {
@@ -32124,7 +32124,7 @@ five
             assert_eq!(policy.delegates_started().count(), 0, "{err}");
         }
 
-        /// AGENT-9. A temperature the call names reaches the delegate's spec after the gate, and
+        /// AGENT-10. A temperature the call names reaches the delegate's spec after the gate, and
         /// a private one anywhere in the call's list starts none. Rejects: a gate that drops the
         /// figure, or lets private content decide how a delegate samples.
         #[test]

@@ -648,6 +648,9 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
             Some(_) => None,
         },
         state.swarm_record.as_ref(),
+        task.delegate
+            .as_ref()
+            .and_then(bravebot_core::delegate::DelegateSpec::temperature),
     )?;
     // The size the last reply reported is of the conversation before it was shortened. Kept, the
     // projection below would count a request that is no longer the one that will be sent. The
@@ -2396,6 +2399,8 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     retrieving: Option<Retrieving<'_>>,
     afterwards: Option<AfterCompacting<'_>>,
     record: Option<&crate::swarm_record::SwarmRecord>,
+    // The delegate's sampling temperature, which its summary request asks for too (AGENT-10).
+    temperature: Option<f64>,
 ) -> Result<bool, TurnError> {
     // Before the request rather than after the reply that overflowed. The figure being
     // compared is the last round's, so this is one round late by construction, which is why
@@ -2445,6 +2450,7 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
         let mut chat = crate::processor::Chat::new(config, egress, session)
             .spending(subscription)
             .on(turn_model)
+            .sampled_at(temperature)
             .stoppable_by(cancel);
         // A summary is a model call, so it belongs in the inference figure for the same reason
         // its tokens belong in the total: the turn was waiting on the endpoint for it.

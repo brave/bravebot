@@ -407,3 +407,4 @@ and no cost, so no person approves it.
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_temperature_is_offered_as_a_number_and_checked_before_anything_starts`
 `verified-by: bravebot_core::policy::a_calls_temperature_reaches_the_spec_and_a_private_one_starts_none`
 `verified-by: bravebot_aichat::protocol::a_temperature_is_sent_only_where_one_was_asked_for`
+`verified-by: bravebot_agent::turn::a_calls_temperature_reaches_that_delegates_request_alone`
