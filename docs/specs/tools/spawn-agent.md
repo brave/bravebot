@@ -450,7 +450,7 @@ can spend sixteen million.
 ### AGENT-11: `goal` sets the condition each delegate is judged against, and is read only after the integrity gate
 
 `goal` is optional: a string, a condition in a sentence or two, at most 4,000 characters, that the
-delegate's own transcript can show ([DELEGATE-68](../delegation.md#DELEGATE-68)). Each delegate the
+delegate's own transcript can show ([DELEGATE-69](../delegation.md#DELEGATE-69)). Each delegate the
 call starts carries it in place of its definition's `goal:`, and a call without the field leaves the
 definition's in force. In a fan-out the one goal applies to every delegate the call starts. After
 each round the delegate is judged against it and sent back with the judge's reason while it is not

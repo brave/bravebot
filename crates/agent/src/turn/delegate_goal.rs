@@ -123,7 +123,7 @@ fn judge<S: Sink>(
     }
     // No judge is asked where there is no round left to send the delegate back to: its tools are
     // gone, on its limiting round or in the wrap-up before its token limit, so another request
-    // would be the same answer (DELEGATE-68).
+    // would be the same answer (DELEGATE-69).
     if !state.may_call_tools {
         // The judge's last reason is told where there is one, and the sentence for no tools where
         // there is none, so no sentence says a judge was unreachable that was never asked.

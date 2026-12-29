@@ -302,7 +302,7 @@ watching. These are the figures with no setting. A person may lower every limit 
 `maxDelegateRounds` ([DELEGATE-59](#DELEGATE-59)), which holds each to the smaller of its own figure
 and the setting. The call sets no round bound at all. On the limiting round the delegate loses its
 tools rather than its run, and answers with what it has. [DELEGATE-29](#DELEGATE-29) adds a bound in
-tokens. A goal ([DELEGATE-68](#DELEGATE-68)) adds no round: the rounds a delegate makes after it is
+tokens. A goal ([DELEGATE-69](#DELEGATE-69)) adds no round: the rounds a delegate makes after it is
 sent back for its goal are counted as any round is and come inside this bound, never past it.
 
 A round is one reply of the delegate with its tool calls, however many calls it holds, and the
@@ -398,7 +398,7 @@ fixed category, said to the planner only for a limit, an outage, a silence or a 
 ([BACKEND-37](backends.md#BACKEND-37)): the bound is two counts this driver holds, not a reason
 read off a service's answer.
 
-A delegate with a goal ([DELEGATE-68](#DELEGATE-68)) has the outcome of its goal said in the same
+A delegate with a goal ([DELEGATE-69](#DELEGATE-69)) has the outcome of its goal said in the same
 place and by the same means, beside the bound sentence where the bound also ended it.
 
 **Why this case and not only the answering one.** It is the common way the bound is reached rather
@@ -485,7 +485,7 @@ and keeps the lower, so a project file can lower a person's own budget and canno
 
 The budget is spent when the tokens the delegate's backend reported, those of the delegates it
 collected included, reach it. The tokens of the judge of the delegate's goal
-([DELEGATE-68](#DELEGATE-68)) are counted in both totals, since the judge reads only what the
+([DELEGATE-69](#DELEGATE-69)) are counted in both totals, since the judge reads only what the
 delegate itself read, so a goal cannot spend more than the budget allows. The tokens of a check over
 content nobody vouched for and of a processor are not counted: what a check or a processor writes depends on the content it read,
 which the delegate cannot, so its size must not decide what the delegate is told or when it loses
@@ -495,7 +495,7 @@ with that total. A tool decides which usage is a check's or a processor's, and t
 read to decide it. A processor request that failed after its service reported usage is a
 processor's usage as well. The delegate then loses its tools for its next request and answers
 with what it has, as it does on its limiting round ([DELEGATE-6](#DELEGATE-6)), and its goal, if it
-has one, ends as budget spent without a judge being asked again ([DELEGATE-68](#DELEGATE-68)). It is not asked
+has one, ends as budget spent without a judge being asked again ([DELEGATE-69](#DELEGATE-69)). It is not asked
 the session limit's question
 ([TURN-8](turns.md#TURN-8)): that question goes to a person, and a delegate has none. What an
 advisor spends is counted in both totals, because the advisor is asked from the planner's own

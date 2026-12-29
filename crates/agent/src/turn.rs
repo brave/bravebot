@@ -2165,7 +2165,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     }
                 };
                 // How its goal ended, where it had one the driver judged, beside the report like the
-                // bound sentence so it arrives whether the report is shown or held (DELEGATE-68).
+                // bound sentence so it arrives whether the report is shown or held (DELEGATE-69).
                 let (note, bound) = match delegated.goal.as_ref() {
                     Some(result) => {
                         let (said, told) = delegate_end::goal_sentences(result);
@@ -7862,7 +7862,7 @@ mod tests {
             .collect()
     }
 
-    /// DELEGATE-68. A delegate whose goal was met after two send-backs is joined with the goal told
+    /// DELEGATE-69. A delegate whose goal was met after two send-backs is joined with the goal told
     /// three ways: a sentence to the planner, a clause in the person's note, and an entry in the
     /// trail beside the end of the delegate.
     ///
@@ -7896,7 +7896,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-68 with the report held as a reference. A report the planner may not read is still
+    /// DELEGATE-69 with the report held as a reference. A report the planner may not read is still
     /// joined with the goal sentence beside the reference, so the planner learns how the goal ended
     /// without the words.
     ///
@@ -13475,7 +13475,7 @@ mod tests {
         }
     }
 
-    /// DELEGATE-68: a delegate with a goal is judged from its own transcript before it finishes.
+    /// DELEGATE-69: a delegate with a goal is judged from its own transcript before it finishes.
     /// The judge's reply is scripted straight after the delegate's answer, since the scripted
     /// backend serves replies in the order requests are made. Every reply is 110 tokens.
     mod delegate_goal {
@@ -13923,7 +13923,7 @@ mod tests {
             assert_eq!(result(&ran).rounds, 0);
         }
 
-        /// DELEGATE-68: a judge request that fails says nothing about the goal, so the delegate is
+        /// DELEGATE-69: a judge request that fails says nothing about the goal, so the delegate is
         /// not sent back on a guess. The goal gave up with no reason, since none was read.
         ///
         /// Rejects: an `Err` arm that sends the delegate back, and one that keeps the failure's words
@@ -13957,7 +13957,7 @@ mod tests {
             assert_eq!(ran.outcome.reply_for_display(), "done");
         }
 
-        /// DELEGATE-68, DELEGATE-29: a judge request that failed after its service reported usage
+        /// DELEGATE-69, DELEGATE-29: a judge request that failed after its service reported usage
         /// still cost those tokens, so the delegate's spend and its goal purpose count them.
         ///
         /// Rejects: an `Err` arm that drops the usage of a request that failed.
@@ -13986,7 +13986,7 @@ mod tests {
             assert_eq!(ran.outcome.purposes.of(crate::outcome::Purpose::Goal), 42);
         }
 
-        /// DELEGATE-68, GOAL-6: a judge reply whose first line is no verdict is unreadable, which
+        /// DELEGATE-69, GOAL-6: a judge reply whose first line is no verdict is unreadable, which
         /// ends the goal as gave up with no reason and does not send the delegate back.
         ///
         /// Rejects: a driver that reads an unreadable reply as not met, and one that guesses a

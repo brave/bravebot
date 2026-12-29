@@ -187,7 +187,7 @@ pub(super) fn budget_sentences(
     }
 }
 
-/// How a delegate's goal ended, for the person's note and for the planner (DELEGATE-68): one of
+/// How a delegate's goal ended, for the person's note and for the planner (DELEGATE-69): one of
 /// five sentences chosen from the outcome the driver decided, and the count of times the work was
 /// sent back.
 ///
@@ -899,7 +899,7 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    /// DELEGATE-68 (R18-R22, R29-R32). Each of the four ways a delegate's goal ends is its own
+    /// DELEGATE-69 (R18-R22, R29-R32). Each of the four ways a delegate's goal ends is its own
     /// sentence for the planner, with the count of sent-back rounds where there is one, and the
     /// person's clause reads from the catalog and never holds the judge's words.
     ///
@@ -953,7 +953,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-68. A delegate that gave up with no reason because the judge could not be reached or
+    /// DELEGATE-69. A delegate that gave up with no reason because the judge could not be reached or
     /// read is told without an empty quotation, and the person's clause says why there is none.
     ///
     /// Rejects: a sentence that ends `was: "".`, and one that is the same as the reasoned sentence.

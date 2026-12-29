@@ -46,7 +46,7 @@ command at all, and that only a key press produces one, is [commands.md](command
 
 **A delegate may have a goal of its own.** It is not this goal: a person's `/goal` is judged after
 each turn of the session, and a delegate's is set by the planner's call or a definition and judged
-after each of that delegate's rounds ([DELEGATE-68](delegation.md#DELEGATE-68)). It reuses the
+after each of that delegate's rounds ([DELEGATE-69](delegation.md#DELEGATE-69)). It reuses the
 judge, the three verdict words ([GOAL-4](#GOAL-4)), the driver's sentence that sends the work back
 ([GOAL-7](#GOAL-7)), the gate on reading a verdict ([GOAL-5](#GOAL-5)), the stop on rounds with no
 tool call ([GOAL-20](#GOAL-20)) and the model of [GOAL-19](#GOAL-19). It differs in who sets it

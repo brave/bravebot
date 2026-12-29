@@ -111,7 +111,7 @@ enum Read {
         answer_not_a_shape: bool,
         /// Whether the file wrote both a `goal:` and an `answer:` shape. The definition loads
         /// with the shape and no goal, since an answer with a shape is one request with no round
-        /// to judge (DELEGATE-66, DELEGATE-68).
+        /// to judge (DELEGATE-66, DELEGATE-69).
         goal_with_answer: bool,
     },
     /// Not a definition at all: no `name`, so nothing claimed to be one.
@@ -289,7 +289,7 @@ fn read_definition(text: &str, origin: &str) -> Read {
         }
     }
 
-    // The condition its delegate is judged against (DELEGATE-68). Refused as `budget:` is, since
+    // The condition its delegate is judged against (DELEGATE-69). Refused as `budget:` is, since
     // its author believes it is in force, where it is longer than a goal may be. An empty line
     // names none. Where the file also gives its answer a shape the goal is dropped and said below.
     let mut goal_with_answer = false;
@@ -2673,7 +2673,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-68. A `goal:` line is kept on the definition as the condition it names, trimmed,
+    /// DELEGATE-69. A `goal:` line is kept on the definition as the condition it names, trimmed,
     /// and an absent or empty line names none. Rejects: a reader that drops the key, one that
     /// keeps its quotes or padding, and one that reports the key as unread.
     #[test]
@@ -2696,7 +2696,7 @@ mod tests {
         assert_eq!(read("").goal(), None);
     }
 
-    /// DELEGATE-68. A goal longer than a goal may be is refused like a bad `budget:` and said, so
+    /// DELEGATE-69. A goal longer than a goal may be is refused like a bad `budget:` and said, so
     /// whoever wrote it is not left believing it is in force. Rejects: a reader that truncates
     /// the line or drops it silently.
     #[test]
@@ -2729,7 +2729,7 @@ mod tests {
         assert_eq!(kept.goal().map(str::len), Some(exact.len()));
     }
 
-    /// DELEGATE-66, DELEGATE-68. A file giving its answer a shape and also a goal loads with the
+    /// DELEGATE-66, DELEGATE-69. A file giving its answer a shape and also a goal loads with the
     /// shape and no goal, and says so. Rejects: a reader that keeps both, so a one-request
     /// delegate carries a goal that the kernel then has to refuse at every start.
     #[test]

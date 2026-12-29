@@ -16451,7 +16451,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
         Ok(total_budget) => total_budget,
         Err(refusal) => return Produced::problem(refusal),
     };
-    // One condition for every delegate of the call, as the budget is (DELEGATE-68).
+    // One condition for every delegate of the call, as the budget is (DELEGATE-69).
     let goal = match goal_asked(arguments) {
         Ok(goal) => goal,
         Err(refusal) => return Produced::problem(refusal),
@@ -17151,7 +17151,7 @@ fn total_budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String
 }
 
 /// The condition a `spawn_agent` call judges each of its delegates against, where it names one
-/// (DELEGATE-68).
+/// (DELEGATE-69).
 ///
 /// A non-empty string of at most [`bravebot_core::delegate::MOST_GOAL_CHARS`] characters once
 /// trimmed, which is the condition's own form: it is never rewritten, and it is labelled as the
