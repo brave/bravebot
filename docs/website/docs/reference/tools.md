@@ -1234,17 +1234,8 @@ supplies the task and nothing else. What a delegate is told about itself is a co
 chose, so there is no sentence the planner can write that changes what a delegate *is* rather than
 what it is doing.
 
-**`each` fans one task out**, so the shared half is written once and only the differing part (one
-path per entry, say) is repeated. Every delegate it starts is one like any other: it is approved on
-its own, takes its own number, and holds its own copy of what you vouched for, so a fan-out is
-several runs. A call naming more than eight, or naming none, is
-refused and starts nothing. A call that reaches the turn's ceiling on delegates running at once (64
-unless [`maxRunningDelegates`](../customize/configuration.md#maxrunningdelegates) says otherwise)
-part-way starts the ones that fit and says how many did not start, and why.
-
-```json
-{"kind": "reader", "task": "Review it.", "each": ["a.rs", {"task": "run tests", "kind": "checker"}]}
-```
+A call can start several delegates at once with `each`, described in
+[A fan-out with `each`](#a-fan-out-with-each).
 
 **`mcp_servers` takes servers away from a worker.** Without it a worker holds every server its
 parent may call, less any its [definition](../customize/agents.md) leaves off. With it the worker
@@ -1320,6 +1311,20 @@ The confirmation for a write shows the path and the diff, as it always does, but
 a delegate rather than the turn is asking. With several running, reading only the prompt means
 approving a change whose reason is one of the tasks you did not read.
 :::
+
+## A fan-out with `each`
+
+**`each` fans one task out**, so the shared half is written once and only the differing part (one
+path per entry, say) is repeated. Every delegate it starts is one like any other: it is approved on
+its own, takes its own number, and holds its own copy of what you vouched for, so a fan-out is
+several runs. A call naming more than eight, or naming none, is
+refused and starts nothing. A call that reaches the turn's ceiling on delegates running at once (64
+unless [`maxRunningDelegates`](../customize/configuration.md#maxrunningdelegates) says otherwise)
+part-way starts the ones that fit and says how many did not start, and why.
+
+```json
+{"kind": "reader", "task": "Review it.", "each": ["a.rs", {"task": "run tests", "kind": "checker"}]}
+```
 
 ## A call's total budget
 
