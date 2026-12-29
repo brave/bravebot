@@ -7,6 +7,7 @@
 //! discards, and no request, tool or server is reached.
 
 use bravebot_config::Config;
+use bravebot_core::capability::{Capability, CapabilitySet, ServerAlias};
 use bravebot_core::delegate::{Definitions, Details};
 use bravebot_core::event::NullSink;
 use bravebot_core::policy::{Policy, ReleasePlan};
@@ -37,9 +38,53 @@ pub fn agent_details(
         .get(name)
         .filter(|definition| definition.startable_by_person())?;
     let held = held(session);
-    let direct = direct_tools(config, workspace, definitions, session, name)?;
+    let (direct, direct_held) = direct_tools(config, workspace, definitions, session, name)?;
     let delegated = delegated_tools(config, workspace, definitions, session, name);
-    definitions.details(name, &held, direct, delegated)
+    let mut unsettled = unsettled_servers(session, &direct_held);
+    let delegated = delegated.map(|(tools, delegate_held)| {
+        unsettled.extend(unsettled_servers(session, &delegate_held));
+        tools
+    });
+    let mut details = definitions.details(name, &held, direct, delegated)?;
+    unsettled.sort();
+    unsettled.dedup();
+    details.unsettled_servers = unsettled;
+    Some(details)
+}
+
+/// The tools of the servers `held` grants a call to, from the lists already settled, as a turn
+/// appends them after its own table (`offer.functions()` in the turn). Asks nobody and reaches no
+/// server. A plugin's directory is not hashed again here, so a plugin the turn would stop is still
+/// listed.
+fn servers_tools(config: &Config, session: &Task, held: &CapabilitySet) -> Vec<String> {
+    let Some(mcp) = &session.mcp else {
+        return Vec::new();
+    };
+    if bravebot_core::tool_set::names_only() {
+        return Vec::new();
+    }
+    let mut offer = mcp.offer().holding(&mcp.in_a_turn(held.clone()));
+    if let Some(threshold) = config.defer_mcp_tools_above {
+        offer = offer.deferring_above(threshold);
+    }
+    names_of(&offer.functions())
+}
+
+/// The aliases of servers `held` grants a call to whose list nobody has been asked about, so
+/// their tools are not in the lists above.
+fn unsettled_servers(session: &Task, held: &CapabilitySet) -> Vec<String> {
+    let Some(mcp) = &session.mcp else {
+        return Vec::new();
+    };
+    let held = mcp.in_a_turn(held.clone());
+    mcp.offering()
+        .into_iter()
+        .filter(|(alias, offering)| {
+            matches!(offering, crate::mcp::Offering::Unasked)
+                && held.contains(&Capability::McpCall(ServerAlias::new(alias.as_str())))
+        })
+        .map(|(alias, _)| alias)
+        .collect()
 }
 
 /// What a turn a person addressed to `name` is offered: the planner's table narrowed by the
@@ -50,7 +95,7 @@ fn direct_tools(
     definitions: &Definitions,
     session: &Task,
     name: &str,
-) -> Option<Vec<String>> {
+) -> Option<(Vec<String>, CapabilitySet)> {
     let task = session.clone().addressing(Some(name.to_string()));
     let mut sink = NullSink;
     let mut policy = Policy::begin(
@@ -68,7 +113,7 @@ fn direct_tools(
     let delegates = policy.delegates().clone();
     let advisor = super::advisor_for(&task, config);
     let image_model = super::image_model_for(&task, config);
-    let (_, offered) = offered_tools(
+    let (addressed, offered) = offered_tools(
         &task,
         workspace,
         &delegates,
@@ -80,7 +125,10 @@ fn direct_tools(
         config.offers_web_search(),
     )
     .ok()?;
-    Some(names_of(&offered))
+    let held = addressed.map_or_else(|| held(&task), |addressed| addressed.capabilities().clone());
+    let mut names = names_of(&offered);
+    names.extend(servers_tools(config, session, &held));
+    Some((names, held))
 }
 
 /// What a delegate a planner starts under `name` is offered, from the spec the kernel gives it and
@@ -91,7 +139,7 @@ fn delegated_tools(
     definitions: &Definitions,
     session: &Task,
     name: &str,
-) -> Option<Vec<String>> {
+) -> Option<(Vec<String>, CapabilitySet)> {
     let mut sink = NullSink;
     let mut policy = Policy::begin(
         precommit_routing(session),
@@ -112,7 +160,13 @@ fn delegated_tools(
         )
         .ok()?;
     let in_a_checkout = spec.asks_for_checkout();
-    let task = Task::delegated(spec);
+    let spec_held = spec.capabilities().clone();
+    // A definition with an answer shape is asked once, with no tools and no servers (DELEGATE-66).
+    if spec.answer().is_some() {
+        return Some((Vec::new(), spec_held));
+    }
+    let mut task = Task::delegated(spec).with_permission_mode(session.permission_mode.get());
+    task.quarantine_off = session.quarantine_off;
     let (_, offered) = offered_tools(
         &task,
         workspace,
@@ -131,7 +185,8 @@ fn delegated_tools(
     if in_a_checkout {
         names.retain(|name| name != "lsp");
     }
-    Some(names)
+    names.extend(servers_tools(config, session, &spec_held));
+    Some((names, spec_held))
 }
 
 fn names_of(tools: &[bravebot_aichat::protocol::Tool]) -> Vec<String> {

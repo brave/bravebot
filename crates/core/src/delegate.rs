@@ -1005,6 +1005,9 @@ pub enum Why {
     CapabilityNotHeld(Capability),
     /// The definition's `tools:` line names the tool, and a delegate of its kind does not get it.
     BeyondItsKind,
+    /// The definition declares an `answer:` shape, so its delegate is asked once and is given no
+    /// tools at all (DELEGATE-66).
+    AnswerShape,
     /// Some other rule of the delegate's tool list leaves it out.
     NotOfferedToADelegate,
 }
@@ -1029,6 +1032,9 @@ pub struct Details {
     /// `None` where the definition is for a person alone, so a planner cannot start it.
     pub delegated: Option<RunPreview>,
     pub differences: Vec<Difference>,
+    /// The aliases of servers a run holds whose tool list nobody has been asked about yet, so the
+    /// lists above leave their tools out. Set by the caller, which reads the session's servers.
+    pub unsettled_servers: Vec<String>,
 }
 
 impl Definitions {
@@ -1067,15 +1073,23 @@ impl Definitions {
             writes: writes_of(&held, false),
             write_limited: false,
         };
+        let answers_once = definition.answer().is_some();
         let delegated = delegated_tools.map(|tools| RunPreview {
             tools,
-            writes: writes_of(&held, definition.asks_for_checkout()),
-            write_limited: !definition.write_limits().is_empty(),
+            // A delegate with an answer shape is asked once and cannot write (DELEGATE-66).
+            writes: if answers_once {
+                WritesTo::Nowhere
+            } else {
+                writes_of(&held, definition.asks_for_checkout())
+            },
+            write_limited: !answers_once && !definition.write_limits().is_empty(),
         });
         let beyond = definition.tools_beyond_its_kind();
         let delegate_holds = definition.capabilities();
         let reason = |tool: &str| {
-            if NEVER_DELEGATED.contains(&tool) {
+            if answers_once {
+                Why::AnswerShape
+            } else if NEVER_DELEGATED.contains(&tool) {
                 Why::SessionOnly
             } else if let Some(needs) =
                 gating_capability(tool).filter(|needs| !delegate_holds.contains(needs))
@@ -1119,6 +1133,7 @@ impl Definitions {
             direct,
             delegated,
             differences,
+            unsettled_servers: Vec::new(),
         })
     }
 }

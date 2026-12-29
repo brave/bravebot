@@ -23,10 +23,20 @@ fn resolved_under(
 
 /// The preview of `name`, built as the terminal builds it from the session's own task.
 fn preview(workspace: &Workspace, home: &Scratch, name: &str) -> Option<Details> {
+    preview_from(workspace, home, name, Task::new(""))
+}
+
+/// [`preview`] from a session task that carries `session`'s settings.
+fn preview_from(
+    workspace: &Workspace,
+    home: &Scratch,
+    name: &str,
+    session: Task,
+) -> Option<Details> {
     let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
     trust.trust(".");
     let definitions = resolved_under(workspace, home, trust);
-    let session = Task::new("")
+    let session = session
         .offering_every_tool_in_full()
         .with_home(Some(home.path.clone()));
     bravebot_agent::turn::agent_details(
@@ -41,7 +51,8 @@ fn preview(workspace: &Workspace, home: &Scratch, name: &str) -> Option<Details>
 /// The tools the first request of a turn addressed to `name` offered.
 fn offered_to_an_addressed_turn(workspace: &Workspace, home: &Scratch, name: &str) -> Vec<String> {
     let (endpoint, received) = serve_by_marker(vec![("ADDRESSED-TASK", vec![reply_with("ok")])]);
-    let (requests, _) = run_addressed(workspace, home, &endpoint, &received, name);
+    let task = addressed("ADDRESSED-TASK", home, name);
+    let (requests, _) = run_addressed(workspace, &endpoint, &received, task);
     let [request] = requests.as_slice() else {
         panic!("one request, for one round: {requests:?}");
     };
@@ -50,17 +61,16 @@ fn offered_to_an_addressed_turn(workspace: &Workspace, home: &Scratch, name: &st
 
 fn run_addressed(
     workspace: &Workspace,
-    home: &Scratch,
     endpoint: &str,
     received: &MockRequests,
-    name: &str,
+    task: Task,
 ) -> (Vec<String>, RecordingSink) {
     let mut sink = RecordingSink::new();
     turns::run_cancellable(
         &config_for(endpoint),
         &bravebot_net::Egress::new(),
         workspace,
-        &addressed("ADDRESSED-TASK", home, name),
+        &task,
         &mut bravebot_agent::confirm::ApproveWrites,
         &mut bravebot_agent::report::RecordingReporter::default(),
         &mut sink,
@@ -131,6 +141,8 @@ fn the_preview_lists_what_a_real_addressed_run_and_a_real_delegate_were_offered(
             "kind: worker\ntools: read_file, write_file, run\n",
         ),
         ("everything", "kind: worker\n"),
+        // No `tools:` line, so the delegate would hold `lsp` if it were not given a checkout.
+        ("shipper", "kind: worker\nisolation: checkout\n"),
     ] {
         let scratch = Scratch::new(&format!("details-agree-{name}"));
         let home = Scratch::new(&format!("details-agree-{name}-home"));
@@ -289,4 +301,90 @@ fn an_untrusted_agents_directory_contributes_no_names_to_the_preview() {
             .is_some(),
         "the control, a vouched directory's definition, has no details"
     );
+}
+
+/// ADDRESS-15. The settings a terminal turn begins with that change its list (links kept, quarantine
+/// off) are in the preview when the session carries them, and the preview is the list the run with
+/// the same settings was offered.
+///
+/// Rejects: a preview built from a session task without those settings, which leaves `set_link`
+/// out and lists `vet_content` that a quarantine-off run does not offer.
+#[test]
+fn the_preview_carries_the_settings_a_session_turn_begins_with() {
+    let scratch = Scratch::new("details-settings");
+    let home = Scratch::new("details-settings-home");
+    define(&home, "looker", "kind: reader\n", "DEFINITION-BODY");
+    repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let settings = |task: Task| task.keeping_links(true).with_quarantine_off(true);
+
+    let details = preview_from(&workspace, &home, "looker", settings(Task::new("")))
+        .expect("a definition a person may address");
+    let (endpoint, received) = serve_by_marker(vec![("ADDRESSED-TASK", vec![reply_with("ok")])]);
+    let task = settings(addressed("ADDRESSED-TASK", &home, "looker"));
+    let (requests, _) = run_addressed(&workspace, &endpoint, &received, task);
+    let [request] = requests.as_slice() else {
+        panic!("one request, for one round: {requests:?}");
+    };
+
+    assert_eq!(details.direct.tools, tools_offered_in(request));
+    let without = preview(&workspace, &home, "looker").expect("a definition");
+    assert_ne!(
+        without.direct.tools, details.direct.tools,
+        "the settings changed nothing in the list, so this test shows nothing"
+    );
+}
+
+/// ADDRESS-15, ADDRESS-14. A definition kept for a person has a direct run and no delegated run,
+/// and one kept for a planner has no details at all.
+///
+/// Rejects: a delegated list for a definition no planner may start, and details of a definition a
+/// person may not address.
+#[test]
+fn a_definition_for_a_person_has_no_delegated_run_and_one_for_a_planner_has_no_details() {
+    let scratch = Scratch::new("details-modes");
+    let home = Scratch::new("details-modes-home");
+    define(&home, "personal", "kind: reader\nmode: primary\n", "BODY");
+    define(&home, "plannered", "kind: reader\nmode: subagent\n", "BODY");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let details = preview(&workspace, &home, "personal").expect("a person may address it");
+    assert!(details.delegated.is_none(), "{:?}", details.delegated);
+    assert!(details.differences.is_empty(), "{:?}", details.differences);
+    assert!(
+        preview(&workspace, &home, "plannered").is_none(),
+        "a definition kept for a planner has details"
+    );
+}
+
+/// ADDRESS-15, DELEGATE-66. A definition with an `answer:` shape is asked once with no tools, and
+/// the preview says its delegated run is given none, writes nowhere, and why.
+///
+/// Rejects: a delegated list that is the kind's tools for a delegate which is given none.
+#[test]
+fn a_definition_with_an_answer_shape_is_previewed_as_given_no_tools() {
+    let scratch = Scratch::new("details-answer");
+    let home = Scratch::new("details-answer-home");
+    define(
+        &home,
+        "verdict",
+        "kind: reader\nanswer: {\"verdict\": {\"type\": \"enum\", \"values\": [\"pass\", \"fail\"]}}\n",
+        "SAY-PASS-OR-FAIL",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let details = preview(&workspace, &home, "verdict").expect("a person may address it");
+    let delegated = details.delegated.expect("a planner may start it");
+
+    assert!(delegated.tools.is_empty(), "{:?}", delegated.tools);
+    assert_eq!(delegated.writes, WritesTo::Nowhere);
+    assert!(
+        details
+            .differences
+            .iter()
+            .all(|difference| difference.direct_only && difference.why == Some(Why::AnswerShape)),
+        "{:?}",
+        details.differences
+    );
+    assert!(!details.differences.is_empty());
 }

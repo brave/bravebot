@@ -30,10 +30,15 @@ pub(super) fn show(
     argument: &str,
 ) -> Option<Action> {
     let name = details_request(argument)?;
+    // The settings a turn of this session begins with and that decide its list (`app.rs`,
+    // `turns.rs`), so the preview cannot list a tool the turn does not offer or the reverse.
     let task = with_session_image_model(
         with_session_advisor(Task::new(""), session).with_mcp(session.servers.session.clone()),
         session,
-    );
+    )
+    .keeping_links(true)
+    .with_permission_mode(session.live_permission_mode())
+    .with_quarantine_off(session.quarantine_off());
     match agent_details(config, workspace, definitions, &task, name) {
         Some(details) => {
             for line in lines_of(&details) {
@@ -76,6 +81,12 @@ fn lines_of(details: &Details) -> Vec<String> {
             lines.push(writes_of(false, delegated.writes, delegated.write_limited));
         }
         None => lines.push(t!(agent_details_no_delegated_run).to_string()),
+    }
+    if !details.unsettled_servers.is_empty() {
+        lines.push(t!(
+            agent_details_servers_unsettled,
+            servers = details.unsettled_servers.join(", ")
+        ));
     }
     for difference in &details.differences {
         lines.push(match difference.direct_only {
@@ -121,6 +132,7 @@ fn why_of(why: Option<&Why>) -> String {
             agent_details_why_capability,
             capability = capability.to_string()
         ),
+        Some(Why::AnswerShape) => t!(agent_details_why_answer_shape).to_string(),
         Some(Why::BeyondItsKind) => t!(agent_details_why_beyond_its_kind).to_string(),
         Some(Why::NotOfferedToADelegate) | None => t!(agent_details_why_other).to_string(),
     }

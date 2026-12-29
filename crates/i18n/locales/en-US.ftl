@@ -6563,7 +6563,9 @@ agent-details-difference-delegated = { $tool } is offered to a delegate and not 
 agent-details-why-session-only = it acts on your session, so no delegate is given it
 agent-details-why-capability = a delegate of its kind does not hold { $capability }
 agent-details-why-beyond-its-kind = its tools line names it, and a delegate of its kind does not get it
+agent-details-why-answer-shape = its definition declares an answer shape, so a delegate of it is asked once and is given no tools
 agent-details-why-other = a delegate's tool list leaves it out
+agent-details-servers-unsettled = the tools of { $servers } are not listed, since nobody has been asked about that server's tools yet
 agent-details-unavailable = { $name } cannot be shown: nothing could be worked out about what it would be offered
 agent-no-such-definition = there is no definition called { $name }; this session resolved { $names }
 # Drawn above a reply from an addressed turn. The name is the one the driver matched, never

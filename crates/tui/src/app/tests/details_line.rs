@@ -98,3 +98,45 @@ fn a_line_that_is_not_a_details_request_falls_through_to_the_address() {
         Action::Submit(_)
     ));
 }
+
+/// Rejects: the write-location arms swapped, or a details line that leaves out where each run
+/// writes: a checkout worker writes in the working directory when addressed and in its own checkout
+/// when a planner starts it.
+#[test]
+fn the_details_line_says_where_each_run_writes() {
+    let mut definitions = bravebot_core::delegate::Definitions::default();
+    definitions.insert(
+        bravebot_core::delegate::Definition::from_file(
+            "migrator",
+            "Migrates.",
+            bravebot_core::delegate::Kind::Worker,
+            None,
+            "MIGRATE",
+            "~/.bravebot/agents",
+        )
+        .with_checkout(),
+    );
+    let mut session = Session::new("none");
+
+    assert_eq!(
+        show(
+            &mut session,
+            &a_config_needing_no_sign_in(),
+            &a_workspace(),
+            &definitions,
+            "migrator details",
+        ),
+        Some(Action::Redraw)
+    );
+
+    let said = said_in_the_transcript(&session).join("\n");
+    assert!(
+        said.contains("addressed by you") && said.contains("it writes in your working directory"),
+        "{said}"
+    );
+    assert!(
+        said.contains("started by a planner")
+            && said.contains("it writes in a checkout of its own"),
+        "{said}"
+    );
+}
