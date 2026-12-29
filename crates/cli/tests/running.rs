@@ -17265,6 +17265,52 @@ fn a_run_refuses_a_definition_only_an_untrusted_checkout_holds_and_says_it_count
     );
 }
 
+/// ADDRESS-14. `--agent` naming a definition kept for a planner (`mode: subagent`) is refused as a
+/// name nothing goes by, with and without `--model`, and the names it lists leave that one out. A
+/// run naming a model never asks for the definition's own model, so only this check refuses it.
+///
+/// Rejects: a run check that takes any definition that resolves.
+#[test]
+fn a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_person_may_use() {
+    for extra in [&[][..], &["--model", "openrouter/reasons-only"][..]] {
+        let gateway = a_gateway_listing(r#"["tools"]"#);
+        let scratch = Scratch::new("cli-running-agent-planner-only")
+            .with_settings(&settings_for(&gateway))
+            .with_state(
+                "agents/rule-reviewer.md",
+                &a_definition("rule-reviewer", "kind: reader\n"),
+            )
+            .with_state(
+                "agents/planner-helper.md",
+                &a_definition("planner-helper", "kind: reader\nmode: subagent\n"),
+            );
+        let mut arguments = vec!["--agent", "planner-helper", "--json", "-p", "say something"];
+        arguments.extend_from_slice(extra);
+
+        let output = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{extra:?}: {stderr}");
+        assert!(
+            stdout.contains("there is no definition called planner-helper")
+                && stdout.contains("rule-reviewer"),
+            "{extra:?}: the refusal was not the one for an unknown name: {stdout}"
+        );
+        assert_eq!(
+            stdout.matches("planner-helper").count(),
+            1,
+            "{extra:?}: the list names a definition kept for a planner: {stdout}"
+        );
+        assert!(
+            gateway
+                .asked
+                .recv_timeout(Duration::from_millis(200))
+                .is_err(),
+            "{extra:?}: a definition kept for a planner sent a request"
+        );
+    }
+}
+
 /// A project holding `notes.md`, and a gateway whose model asks to read it and then says it is done.
 ///
 /// The model reads the notes only for a prompt asking it to, so a run with another prompt is a

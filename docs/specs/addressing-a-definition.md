@@ -737,6 +737,12 @@ uses meet as the kind does.
 `verified-by: bravebot_agent::agents::a_mode_line_names_who_may_start_the_definition`
 `verified-by: bravebot_agent::agents::a_mode_word_that_is_no_use_loads_nothing_and_says_so`
 `verified-by: bravebot_agent::agents::a_project_cannot_restore_a_use_a_persons_own_definition_withheld`
+`verified-by: bravebot_core::policy::a_board_task_cannot_name_a_definition_kept_for_a_person`
+`verified-by: bravebot_agent::turn::a_notice_for_a_planner_only_name_lists_no_planner_only_name`
+`verified-by: bravebot_tui::app::tests::naming::a_definition_kept_for_a_planner_is_not_listed_or_addressed_by_agent`
+`verified-by: bravebot_tui::app::tests::naming::the_at_list_leaves_out_a_definition_kept_for_a_planner`
+`verified-by: bravebot_ui_bridge::addressing::the_at_list_leaves_out_a_definition_kept_for_a_planner`
+`verified-by: bravebot_cli::running::a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_person_may_use`
 
 ## Open questions
 
