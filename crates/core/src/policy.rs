@@ -35124,6 +35124,7 @@ five
             for (spawns, kept) in [
                 (Some(vec![]), false),
                 (Some(vec!["nothing-goes-by-this".to_string()]), false),
+                (Some(vec!["person-only".to_string()]), false),
                 (Some(vec!["checker".to_string()]), true),
                 (None, true),
             ] {
@@ -35134,6 +35135,19 @@ five
                     Policy::begin(routing, ReleasePlan::new(), all_capabilities(), &mut sink)
                         .unwrap();
                 let mut definitions = Definitions::default();
+                // ADDRESS-14: a definition kept for a person is installed and no delegate a
+                // planner may start, so a list naming only it leaves nothing to start.
+                definitions.insert(
+                    Definition::from_file(
+                        "person-only",
+                        "for a person",
+                        Kind::Reader,
+                        None,
+                        "",
+                        ".bravebot/agents/person-only.md",
+                    )
+                    .startable_by(true, false),
+                );
                 let mut definition = Definition::from_file(
                     "coordinator",
                     "starts the others",

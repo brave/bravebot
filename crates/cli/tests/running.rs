@@ -17303,13 +17303,24 @@ fn a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_pers
             "{extra:?}: the list names a definition kept for a planner: {stdout}"
         );
         // The refusal comes before any request, and no signal marks the absence of one, so wait a
-        // short fixed time for a request on the channel the gateway sends each POST body to.
+        // short fixed time for a request on the channel the gateway sends each POST body to. The
+        // control below runs an addressable definition against the same gateway and shows that
+        // channel does receive a request, so an empty wait is not an unwatched channel.
         assert!(
             gateway
                 .asked
                 .recv_timeout(Duration::from_millis(200))
                 .is_err(),
             "{extra:?}: a definition kept for a planner sent a request"
+        );
+
+        let mut control = vec!["--agent", "rule-reviewer", "--json", "-p", "say something"];
+        control.extend_from_slice(extra);
+        let _ = bravebot(&scratch.path, AT_A_GATEWAY, &control);
+        assert!(
+            gateway.asked.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "{extra:?}: a definition a person may address sent no request, so the gateway \
+             channel is not one that shows a request"
         );
     }
 }
