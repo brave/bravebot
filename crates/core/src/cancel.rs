@@ -497,7 +497,7 @@ impl DelegateStop {
     ) -> Asked {
         let number = {
             let mut slot = self.question_slot();
-            if slot.closed {
+            if slot.closed || cancelled() || self.is_requested() {
                 return Asked::Released;
             }
             if slot.asked >= MOST_QUESTIONS {
@@ -1187,6 +1187,32 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         cancel.cancel();
         assert_eq!(asking.join().unwrap(), Asked::Released);
+    }
+
+    /// DELEGATE-70. A delegate that has already been asked to stop, or whose turn is already
+    /// cancelled, opens no question: the planner is never woken for one that is released at once.
+    ///
+    /// Rejects a slot opened and `parked` called before the stop or cancel is looked at.
+    #[test]
+    fn a_delegate_already_stopped_or_cancelled_opens_no_question() {
+        let stop = DelegateStop::new();
+        stop.request_by_planner();
+        let mut woken = false;
+        assert_eq!(
+            stop.ask("late".to_string(), || false, |_| woken = true),
+            Asked::Released
+        );
+        assert!(!woken, "the planner was woken for a stopped delegate");
+        assert_eq!(stop.open_question(), None);
+
+        let stop = DelegateStop::new();
+        let mut woken = false;
+        assert_eq!(
+            stop.ask("late".to_string(), || true, |_| woken = true),
+            Asked::Released
+        );
+        assert!(!woken, "the planner was woken for a cancelled turn");
+        assert_eq!(stop.open_question(), None);
     }
 
     /// DELEGATE-70. A fourth question is refused and puts nothing to the planner.

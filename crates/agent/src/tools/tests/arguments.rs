@@ -4852,6 +4852,7 @@ fn a_job_name_is_read_from_a_trusted_context() {
 /// Rejects: answering by starting a new task (the parked call would never return), an answer lost
 /// on the way (the delegate gets `Released` or another text), and an answer copied into the trail.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_planner_answer_continues_the_same_delegate_and_widens_nothing() {
     use bravebot_core::cancel::{Asked, DelegateStop};
     const ANSWER: &str = "use the file named in the task, SECRET-ANSWER-7";
@@ -4912,6 +4913,7 @@ fn a_planner_answer_continues_the_same_delegate_and_widens_nothing() {
 /// Rejects: a stray answer stored for a question asked later, an empty answer accepted, an
 /// over-long answer cut or sent whole, and an answer to an ended or unknown name taken as sent.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_answer_with_no_open_question_or_for_an_ended_delegate_is_refused() {
     use bravebot_core::cancel::{DelegateStop, MOST_ANSWER_CHARACTERS};
     let scratch = Scratch::new("answer-refused");

@@ -22,6 +22,10 @@ struct Called {
 /// Dispatch `name` with `arguments` as delegate 1, a reader, whose tools line is `confined_to` and
 /// whose stop token is `stop`, from a context at `integrity`.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the call's arguments are built for it and owned by it"
+)]
 fn called(
     name: &str,
     arguments: serde_json::Value,
@@ -95,6 +99,7 @@ fn called(
 
 /// Put `question` as `need_input` from a delegate that names it, on its own thread, and give the
 /// planner's side `planner` to run against the same stop token while the call is parked.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn asked_while(question: &str, planner: impl FnOnce(&DelegateStop) + Send) -> Called {
     let stop = DelegateStop::new();
     let theirs = stop.clone();
@@ -115,6 +120,7 @@ fn asked_while(question: &str, planner: impl FnOnce(&DelegateStop) + Send) -> Ca
 }
 
 /// Wait for the question to be open and take it, as the planner's wake would.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn take_the_question(stop: &DelegateStop) -> (usize, String) {
     for _ in 0..2000 {
         if let Some(open) = stop.open_question() {
@@ -163,6 +169,7 @@ fn a_question_from_a_context_that_met_untrusted_content_is_refused_and_opens_not
 /// Rejects: offering it to every delegate, a dispatch arm that reads only the stop token and not
 /// the definition's tools line, and a gate that lets an inherited list carry it.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_delegate_that_does_not_name_need_input_is_not_offered_it() {
     let reader = Kind::from_name("reader").map(|kind| kind.capabilities());
     let reader = reader.expect("a kind");
@@ -221,6 +228,7 @@ fn for_planner_names() -> Vec<String> {
 /// Rejects: an implementation that lets a parked delegate fall back to the person's confirmer, or
 /// that treats an open question as leave to ask the person.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_delegate_waiting_on_an_answer_still_has_ask_user_refused() {
     let mut refusal = None;
     let parked = asked_while("which file?", |stop| {
@@ -250,6 +258,7 @@ fn a_delegate_waiting_on_an_answer_still_has_ask_user_refused() {
 /// Rejects: a result that wraps, truncates or relabels the answer as untrusted, and one that
 /// returns before the answer arrives.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_answer_from_the_planner_is_the_result_of_the_call_under_its_label() {
     let mut seen = None;
     let asked = asked_while("which file should I edit?", |stop| {
@@ -271,6 +280,7 @@ fn an_answer_from_the_planner_is_the_result_of_the_call_under_its_label() {
 /// Rejects: a trail line that quotes the question or the answer, which would put text a planner or
 /// a delegate wrote into the audit record.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_question_and_its_answer_are_recorded_by_delegate_number_without_words() {
     let asked = asked_while("the-secret-question-words", |stop| {
         take_the_question(stop);

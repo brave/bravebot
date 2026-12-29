@@ -3542,7 +3542,9 @@ is typing or while a correction waits, so they need to know which lines went unr
 `job_output` naming a delegate that is still working answers with the driver's counts and no word
 of the delegate's: how many whole minutes it has run, how many rounds of tool calls it has begun,
 how many calls ran a program, how many changed a file, and the built-in tool it is inside, where
-it is inside one. The answer says that the counts do not show whether the delegate is stuck or
+it is inside one. The tool's description says only that the answer holds the driver's counts of how
+far the delegate has got, to keep the tool list under its size bound; the list of counts is the
+answer's. The answer says that the counts do not show whether the delegate is stuck or
 nearly done, that what it found arrives in its report, and how to end it early. A delegate whose
 report has been collected, and a number nothing started, are answered as
 [RUN-14](tools/run.md) says.
@@ -3890,6 +3892,7 @@ under its label and not as the driver's own words.
 
 `verified-by: bravebot_core::cancel::an_unanswered_question_is_released_by_the_stop`
 `verified-by: bravebot_core::cancel::an_unanswered_question_is_released_by_a_cancel`
+`verified-by: bravebot_core::cancel::a_delegate_already_stopped_or_cancelled_opens_no_question`
 `verified-by: bravebot_core::cancel::the_fourth_question_is_refused`
 `verified-by: bravebot_core::cancel::an_answer_with_no_open_question_is_refused`
 `verified-by: bravebot_agent::tools::tests::need_input::a_question_from_a_context_that_met_untrusted_content_is_refused_and_opens_nothing`
