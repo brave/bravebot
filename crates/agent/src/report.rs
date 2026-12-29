@@ -952,8 +952,8 @@ impl Outcome {
 
     /// This outcome with the statuses of the two streams it was read from.
     ///
-    /// The outcome itself where both were read to the end, so an ordinary run is described
-    /// exactly as it was before capture was tracked.
+    /// The outcome itself where both were read to the end, so a run read to its end carries no
+    /// notice.
     #[must_use]
     pub fn with_capture(self, stdout: crate::exec::Capture, stderr: crate::exec::Capture) -> Self {
         match stdout.failed() || stderr.failed() {
@@ -2528,10 +2528,11 @@ mod tests {
         crate::exec::Capture::Failed { read }
     }
 
-    /// A run whose streams were both read to the end is described exactly as before capture was
-    /// tracked (RUN-13). Wrapping every outcome rejects here.
+    /// A run whose streams were both read to the end carries no notice that its output is
+    /// incomplete, and is described in the words of the outcome alone (RUN-13). Wrapping every
+    /// outcome rejects here.
     #[test]
-    fn a_run_read_to_its_end_is_described_as_it_always_was() {
+    fn a_run_read_to_its_end_carries_no_incomplete_notice() {
         use crate::exec::Capture::Complete;
         for outcome in [
             Outcome::Succeeded,

@@ -1134,13 +1134,13 @@ by `job_output` is told the same way as a run in the foreground.
 read is only part of what the program printed, the sentence says that the output is incomplete,
 which stream (standard output or standard error) and how many bytes of it were read, and it still
 says how the run ended in the same words as above. The exit codes and signals are read apart from the
-pipes and are the same whether a read failed or not, and the run is judged by them as before. The
+pipes and are the same whether a read failed or not, and the run is judged by them either way. The
 sentence is never "It exited 0." standing alone as though the output were whole. It holds no byte the
 program printed and no text of the error: the failure is a fact the driver observed on the pipe. A
-run whose pipes were read to their end is told exactly as before. The line the person watching reads
-says the output is incomplete too ([OUTPUT-1](read-output.md#OUTPUT-1) says what that does to
-reading it). A substitution whose standard output could not be read to its end fails, so the line
-does not run on a value the program did not finish printing.
+run whose pipes were read to their end carries no notice that its output is incomplete. The line
+the person watching reads says the output is incomplete too ([OUTPUT-1](read-output.md#OUTPUT-1)
+says what that does to reading it). A substitution whose standard output could not be read to its
+end fails, so the line does not run on a value the program did not finish printing.
 
 **Why.** A program's own bytes do not say whether it did what it was asked. A test run prints much
 the same lines whether it passed or failed, a command that fails silently prints nothing at all,
@@ -1173,7 +1173,7 @@ where it also cannot tell success from failure.
 `verified-by: bravebot_agent::exec::captures_are_told_together`
 `verified-by: bravebot_agent::exec::a_failed_stderr_read_does_not_fail_stdout`
 `verified-by: bravebot_agent::exec::a_substitution_whose_output_could_not_be_read_to_the_end_fails_and_the_line_does_not_run`
-`verified-by: bravebot_agent::report::a_run_read_to_its_end_is_described_as_it_always_was`
+`verified-by: bravebot_agent::report::a_run_read_to_its_end_carries_no_incomplete_notice`
 `verified-by: bravebot_agent::report::a_failed_capture_is_described_as_incomplete_and_keeps_how_the_run_ended`
 `verified-by: bravebot_agent::report::the_summary_of_a_failed_capture_says_so`
 `verified-by: bravebot_agent::tools::tests::arguments::a_background_line_joined_with_or_is_refused_so_no_job_has_a_handled_step`

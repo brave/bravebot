@@ -2918,9 +2918,9 @@ mod tests {
     }
 
     /// A read that fails after some bytes is a pipe that was not read to its end. Taking the error
-    /// for the end of the stream (`Err(_) => break`) leaves the drain `Complete`, which is what
-    /// let a cut-short capture pass as the whole of what a program printed. The drain still
-    /// finishes, so the grace wait of a run does not hang on it, and keeps the part it read.
+    /// for the end of the stream (`Err(_) => break`) leaves the drain `Complete`, and a cut-short
+    /// capture then passes as the whole of what a program printed. The drain still finishes, so
+    /// the grace wait of a run does not hang on it, and keeps the part it read.
     #[test]
     fn a_failed_read_is_recorded_beside_the_end_of_the_stream() {
         let drain = Drain::reading(Script::new(vec![
@@ -2939,8 +2939,8 @@ mod tests {
         );
     }
 
-    /// A pipe that ends is `Complete`, however much it held, so an ordinary run is told as it
-    /// always was (RUN-13). Marking every drain failed rejects here.
+    /// A pipe that ends is `Complete`, however much it held, so a run read to its end carries no
+    /// notice that its output is incomplete (RUN-13). Marking every drain failed rejects here.
     #[test]
     fn a_stream_read_to_its_end_is_complete() {
         for steps in [
@@ -2954,9 +2954,8 @@ mod tests {
         }
     }
 
-    /// A read a signal cut short has read nothing and is asked again. Ending the stream on it (the
-    /// old behaviour) loses the bytes after it; recording it as a failure marks a sound capture
-    /// incomplete.
+    /// A read a signal cut short has read nothing and is asked again. Ending the stream on it loses
+    /// the bytes after it; recording it as a failure marks a sound capture incomplete.
     #[test]
     fn an_interrupted_read_is_asked_again() {
         let drain = Drain::reading(Script::new(vec![

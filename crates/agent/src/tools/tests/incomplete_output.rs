@@ -82,8 +82,8 @@ fn a_run_asking_to_read_incomplete_output_is_not_given_it() {
     }
 }
 
-/// The same route releases whole output as before, so the refusal above is the mark's and is not
-/// a change to the route. Bypass without auto-vetting is the mode that releases with no question.
+/// The same route releases whole output, so the refusal above is the mark's. Bypass without
+/// auto-vetting is the mode that releases with no question.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_run_asking_to_read_whole_output_is_still_given_it() {

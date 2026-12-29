@@ -26193,8 +26193,8 @@ five
         }
     }
 
-    /// The same slot, not marked, is released as before, so the refusal is the mark's and not a
-    /// change to every release (R10, R16). Refusing every slot rejects here.
+    /// The same slot, not marked, is released, so the refusal is the mark's and not a refusal of
+    /// every release (R10, R16). Refusing every slot rejects here.
     #[test]
     fn output_read_to_its_end_is_still_released() {
         let mut sink = RecordingSink::new();
