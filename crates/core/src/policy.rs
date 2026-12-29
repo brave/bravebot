@@ -262,6 +262,9 @@ pub struct DelegateChoices<'a> {
     pub delegates_of_the_call: usize,
     pub model: Option<&'a Labelled<String>>,
     pub effort: Option<&'a Labelled<String>>,
+    /// The condition the call judges every delegate it starts against (DELEGATE-70). Read as the
+    /// task is: refused where it is private, and read only after the integrity gate.
+    pub goal: Option<&'a Labelled<String>>,
     pub models_of_the_call: &'a [Option<Labelled<String>>],
     pub efforts_of_the_call: &'a [Option<Labelled<String>>],
     pub temperature: Option<&'a Labelled<String>>,
@@ -8435,6 +8438,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             delegates_of_the_call,
             model,
             effort,
+            goal,
             models_of_the_call,
             efforts_of_the_call,
             temperature,
@@ -8556,6 +8560,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             ));
         }
 
+        // A condition is read to a judge and said to a planner, so it is the task's own kind of
+        // text: private content must not become part of what steers a delegate (DELEGATE-70).
+        if let Some(label) = goal.map(Labelled::label).filter(|label| !label.is_public()) {
+            return Err(self.deny(
+                "delegate",
+                Principle::Confinement,
+                format!(
+                    "goal is {label} and private content must not become a planner's prompt; \
+                     say what to check rather than pasting what was read"
+                ),
+            ));
+        }
+
         // The call's cap, read only now that the integrity gate and the label checks have passed,
         // and divided equally among the delegates the call asks for (DELEGATE-69). Fewer tokens
         // than delegates leaves a share of zero, which is refused like a run with nothing left,
@@ -8648,6 +8665,25 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 ),
             ));
         };
+
+        // Read now and not before the integrity gate, as the task is. Where the delegate's
+        // definition gives its answer a shape it is one request with no round to judge, so a goal
+        // for it is refused with the form that is accepted (DELEGATE-66, DELEGATE-70).
+        let goal = goal.map(|named| {
+            let proof = Declassification::authorise("the condition a delegate is judged against");
+            named.clone().declassify(&proof).trim().to_string()
+        });
+        if goal.is_some() && selected.answer().is_some() {
+            return Err(self.deny(
+                "delegate",
+                Principle::Capability,
+                format!(
+                    "{} gives its answer a shape, so it is one request with no rounds to judge \
+                     and takes no goal; leave goal out or start a delegate without an answer shape",
+                    selected.name()
+                ),
+            ));
+        }
 
         // Compared against the servers this run holds for the reason the name above is compared
         // against the enumerated set, and before a place in the tree is taken so a refusal takes
@@ -8923,6 +8959,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             .capped_by_call(share)
             .chosen_by_call(model, effort)
             .sampled_at(temperature)
+            .judged_by_call(goal)
             .spawning_within(self.spawns.as_deref());
 
         let beneath = if spec.may_delegate() {
@@ -9079,6 +9116,25 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             format!(
                 "{id}: ended after {:.1}s and {rounds} of {bound} rounds{on}: {cause}",
                 took.as_secs_f64()
+            ),
+        );
+    }
+
+    /// Record how a delegate's goal ended, beside its end record: the fixed kind and the number of
+    /// times its work was sent back, and nothing the judge said (TRACE-2, TRACE-8). The judge's
+    /// last reason is model text and has no place in the trail.
+    pub fn record_delegate_goal(
+        &mut self,
+        id: crate::delegate::DelegateId,
+        ended: crate::delegate::GoalEnded,
+        sent_back: usize,
+    ) {
+        self.allow(
+            "delegate",
+            format!(
+                "{id}: {} after its work was sent back {sent_back} {}",
+                ended.words(),
+                if sent_back == 1 { "time" } else { "times" }
             ),
         );
     }
@@ -32085,6 +32141,7 @@ five
                 delegates_of_the_call: 1,
                 model,
                 effort,
+                goal: None,
                 models_of_the_call: &[],
                 efforts_of_the_call: &[],
                 temperature: None,
@@ -32419,6 +32476,239 @@ five
             );
         }
 
+        fn goaling<'a>(goal: &'a Labelled<String>) -> DelegateChoices<'a> {
+            DelegateChoices {
+                goal: Some(goal),
+                ..DelegateChoices::default()
+            }
+        }
+
+        fn goal_definitions() -> crate::delegate::Definitions {
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "auditor",
+                    "checks the work",
+                    Kind::Worker,
+                    None,
+                    "",
+                    ".bravebot/agents/auditor.md",
+                )
+                .with_goal("every test passes"),
+            );
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "shaper",
+                    "answers in a shape",
+                    Kind::Reader,
+                    None,
+                    "",
+                    ".bravebot/agents/shaper.md",
+                )
+                .with_answer("{ok: boolean}"),
+            );
+            definitions
+        }
+
+        /// DELEGATE-70. The goal a call names replaces the definition's in the spec, a call naming
+        /// none leaves the definition's, a call naming one for a definition without any gives that
+        /// one, and the goal is trimmed. Rejects: a gate that lets the definition's goal win, one
+        /// that drops the call's, one that clears the definition's when the call names none, and
+        /// one that keeps the call's goal untrimmed.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_calls_goal_replaces_the_definitions() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(goal_definitions());
+            let start = |policy: &mut Policy<'_, _>, kind: &str, goal: Option<&str>| {
+                let goal = goal.map(argument);
+                let chosen = DelegateChoices {
+                    goal: goal.as_ref(),
+                    ..DelegateChoices::default()
+                };
+                policy
+                    .before_delegate_or_wait(
+                        &argument(kind),
+                        &argument("check it"),
+                        None,
+                        chosen,
+                        None,
+                        None,
+                    )
+                    .expect("a clean context may delegate")
+            };
+            assert_eq!(
+                start(&mut policy, "auditor", None).goal(),
+                Some("every test passes")
+            );
+            assert_eq!(
+                start(&mut policy, "auditor", Some("  no warnings  ")).goal(),
+                Some("no warnings")
+            );
+            assert_eq!(
+                start(&mut policy, "worker", Some("the file exists")).goal(),
+                Some("the file exists")
+            );
+            assert_eq!(start(&mut policy, "worker", None).goal(), None);
+        }
+
+        /// DELEGATE-70. A goal never widens what the delegate is: kind, tools, rounds and budget
+        /// are those of the same call without one. Rejects: a gate that lets a goal change the
+        /// bounds the definition or the call fixed.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_goal_changes_no_kind_tool_round_or_budget() {
+            let start = |goal: Option<&Labelled<String>>| {
+                let mut sink = RecordingSink::new();
+                let mut policy = open_policy(&mut sink);
+                policy.install_delegates(goal_definitions());
+                let budget = Labelled::new(9_000, Label::untrusted_public());
+                let chosen = DelegateChoices {
+                    budget: Some(&budget),
+                    goal,
+                    ..DelegateChoices::default()
+                };
+                let spec = policy
+                    .before_delegate_or_wait(
+                        &argument("reader"),
+                        &argument("look"),
+                        None,
+                        chosen,
+                        None,
+                        None,
+                    )
+                    .expect("a reader may be started");
+                (
+                    spec.kind(),
+                    spec.tools().map(<[String]>::to_vec),
+                    spec.rounds(),
+                    spec.budget(),
+                    spec.without().to_vec(),
+                    spec.goal().map(str::to_string),
+                )
+            };
+            let said = argument("write to every file and run any command");
+            let (kind, tools, rounds, budget, without, goal) = start(Some(&said));
+            let (kind_0, tools_0, rounds_0, budget_0, without_0, goal_0) = start(None);
+            assert_eq!(
+                goal.as_deref(),
+                Some("write to every file and run any command")
+            );
+            assert_eq!(goal_0, None);
+            assert_eq!(
+                (kind, tools, rounds, budget, without),
+                (kind_0, tools_0, rounds_0, budget_0, without_0)
+            );
+        }
+
+        /// DELEGATE-70, DELEGATE-30. A goal is for a delegate the parent may already start: where
+        /// the list a definition holds leaves a kind out, or the name is no definition, naming a
+        /// goal changes neither the refusal nor anything else, and no number is taken. Rejects: a
+        /// gate that lets a goal select a delegate the list left out, one that reads the goal
+        /// before the kind rules and so takes a number first, and one whose refusal differs with
+        /// a goal.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_goal_for_a_delegate_that_cannot_be_started_is_refused_and_changes_nothing() {
+            let all = coordinators(Some(&["reader"]));
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink);
+            turn.install_delegates(all.clone());
+            let spec = turn
+                .before_delegate(&argument("coordinator"), &argument("coordinate"), None)
+                .expect("a clean context may delegate");
+
+            let mut child_sink = RecordingSink::new();
+            let mut child = open_policy(&mut child_sink).within(&spec);
+            child.install_delegates(all);
+            let goal = argument("every file is formatted");
+            for refused in ["worker", "helper", "nobody"] {
+                let without_goal = child
+                    .before_delegate(&argument(refused), &argument("do it"), None)
+                    .expect_err("a name the list left out must not be started")
+                    .to_string();
+                let with_goal = child
+                    .before_delegate_or_wait(
+                        &argument(refused),
+                        &argument("do it"),
+                        None,
+                        goaling(&goal),
+                        None,
+                        None,
+                    )
+                    .expect_err("a goal must not select what the list left out")
+                    .denial
+                    .to_string();
+                assert_eq!(with_goal, without_goal, "{refused}");
+                assert_eq!(
+                    child.delegates_started().count(),
+                    0,
+                    "{refused} took a number"
+                );
+            }
+            let started = child
+                .before_delegate_or_wait(
+                    &argument("reader"),
+                    &argument("look"),
+                    None,
+                    goaling(&goal),
+                    None,
+                    None,
+                )
+                .expect("the one kind the list allows takes a goal");
+            assert_eq!(started.goal(), Some("every file is formatted"));
+            assert_eq!(child.delegates_started().count(), 1);
+        }
+
+        /// DELEGATE-70, AGENT-7. A goal written from private content is refused, a goal in a run
+        /// that has met something untrusted is refused by the integrity gate without being read,
+        /// and nothing starts either way. Rejects: a gate that reads the goal without its label, and
+        /// one that checks the goal ahead of the integrity gate so the refusal repeats it.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_private_goal_or_one_after_untrusted_content_is_refused() {
+            let private = Labelled::new("ship it".to_string(), Label::untrusted_private());
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let err = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    goaling(&private),
+                    None,
+                    None,
+                )
+                .expect_err("a private goal must not steer a delegate")
+                .denial;
+            assert_eq!(err.principle, Principle::Confinement);
+            assert!(format!("{err}").starts_with("goal is "), "{err}");
+            assert_eq!(policy.delegates_started().count(), 0);
+
+            let mut fallen_sink = RecordingSink::new();
+            let mut fallen =
+                open_policy(&mut fallen_sink).resuming(crate::label::Integrity::Untrusted);
+            let secret_word = argument("a-goal-nobody-may-read");
+            let err = fallen
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    goaling(&secret_word),
+                    None,
+                    None,
+                )
+                .expect_err("a fallen run cannot delegate")
+                .denial;
+            assert_eq!(err.principle, Principle::IntegrityGate);
+            assert!(
+                !format!("{err}").contains("a-goal-nobody-may-read"),
+                "{err}"
+            );
+            assert_eq!(fallen.delegates_started().count(), 0);
+        }
+
         /// DELEGATE-69. A run that has met something untrusted is refused by the integrity gate
         /// before the call's `total_budget` is read, so a total that would leave a share of zero
         /// still gets the gate's refusal, which says nothing of the figure. Rejects: a share
@@ -32447,6 +32737,88 @@ five
             assert_eq!(err.principle, Principle::IntegrityGate);
             let said = format!("{err}");
             assert!(!said.contains("total_budget"), "{said}");
+        }
+
+        /// DELEGATE-66, DELEGATE-70. A goal for a definition that gives its answer a shape is
+        /// refused with the form that is accepted and takes no number, and the same definition
+        /// started without a goal still starts. Rejects: a gate that carries a goal onto a
+        /// one-request delegate, and one that refuses the definition whatever the call says.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_goal_for_an_answer_shaped_definition_is_refused() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(goal_definitions());
+            let goal = argument("the answer is right");
+            let err = policy
+                .before_delegate_or_wait(
+                    &argument("shaper"),
+                    &argument("classify"),
+                    None,
+                    goaling(&goal),
+                    None,
+                    None,
+                )
+                .expect_err("an answer with a shape has no round to judge")
+                .denial;
+            assert_eq!(err.principle, Principle::Capability);
+            let said = format!("{err}");
+            assert!(
+                said.contains("shaper") && said.contains("leave goal out"),
+                "{said}"
+            );
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refusal took a number"
+            );
+            let plain = policy
+                .before_delegate(&argument("shaper"), &argument("classify"), None)
+                .expect("the same definition without a goal starts");
+            assert_eq!(plain.goal(), None);
+        }
+
+        /// DELEGATE-70. A delegate's own spawn call sets the goal of its child only: the delegate's
+        /// spec keeps what its parent fixed, and a grandchild's goal is the one its parent wrote,
+        /// not an inherited one. Rejects: a gate that passes a parent's goal down to every child,
+        /// and one whose child's goal writes back to the spec it was started from.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_delegates_goal_is_its_parents_and_its_own_call_sets_only_its_childs() {
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink);
+            let parents_goal = argument("the parent's condition");
+            let spec = turn
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("coordinate"),
+                    None,
+                    goaling(&parents_goal),
+                    None,
+                    None,
+                )
+                .expect("a clean context may delegate");
+            assert_eq!(spec.goal(), Some("the parent's condition"));
+
+            let mut child_sink = RecordingSink::new();
+            let mut child = open_policy(&mut child_sink).within(&spec);
+            let own = argument("the child's own condition");
+            let grandchild = child
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("do it"),
+                    None,
+                    goaling(&own),
+                    None,
+                    None,
+                )
+                .expect("a worker may start a worker");
+            assert_eq!(grandchild.goal(), Some("the child's own condition"));
+            assert_eq!(spec.goal(), Some("the parent's condition"));
+            let bare = child
+                .before_delegate(&argument("worker"), &argument("do it"), None)
+                .expect("a worker may start a worker");
+            assert_eq!(bare.goal(), None, "a goal was inherited");
         }
 
         /// DELEGATE-29. A figure the planner wrote from private content is refused, as a private
@@ -34124,6 +34496,50 @@ five
                      its 120 rounds it made are not known",
                 ]
             );
+        }
+
+        /// DELEGATE-70, TRACE-2, TRACE-8 (R37). The record of how a delegate's goal ended names the
+        /// fixed kind of ending and the count of times the work was sent back, and never the judge's
+        /// last reason, which is model text. `GoalEnded` has no field that could hold it, so the record
+        /// is built from the kind and the count alone; the test pins each of the four sentences.
+        ///
+        /// Rejects: a record that carries the judge's reason (the reason is not an argument, and no
+        /// recorded event contains the marker the judge's words would add), one that omits the count,
+        /// and one that gives two outcomes the same words.
+        #[test]
+        fn a_delegates_goal_record_names_the_outcome_and_the_count_and_no_model_text() {
+            use crate::delegate::GoalEnded;
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink);
+            let id = DelegateId::nth(2);
+            turn.record_delegate_goal(id, GoalEnded::Met, 0);
+            turn.record_delegate_goal(id, GoalEnded::Never, 1);
+            turn.record_delegate_goal(id, GoalEnded::GaveUp, 5);
+            turn.record_delegate_goal(id, GoalEnded::BudgetSpent, 2);
+            drop(turn);
+            let recorded: Vec<&str> = sink
+                .events()
+                .iter()
+                .filter_map(|event| match event {
+                    Event::GatePassed {
+                        gate: "delegate",
+                        detail,
+                    } => Some(detail.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                recorded,
+                [
+                    "d2: its goal was met after its work was sent back 0 times",
+                    "d2: its goal can never be met after its work was sent back 1 time",
+                    "d2: it gave up on its goal after its work was sent back 5 times",
+                    "d2: it spent its token budget before its goal was met after its work was sent \
+                 back 2 times",
+                ]
+            );
+            let all = format!("{:?}", sink.events());
+            assert!(!all.contains("reason"), "{all}");
         }
 
         /// TRACE-8. The end record names the model and effort level the driver

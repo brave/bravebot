@@ -714,8 +714,12 @@ impl Reporter for BridgeReporter {
     /// Empty where it went straight from one call to the next, which the engine still
     /// reports. There is nothing to draw for it, and an interface that made a bubble per
     /// empty narration would show a row of blank messages.
+    ///
+    /// A delegate's is dropped, as its `composing` and `thinking` are: what it writes between its
+    /// calls is drawn nowhere ([WATCH-6](../../../docs/specs/watching.md#WATCH-6)), and a client
+    /// that took it for the turn's own words would show the planner saying what it never said.
     fn narration(&mut self, text: String) {
-        if text.trim().is_empty() {
+        if text.trim().is_empty() || self.reporting_for.is_some() {
             return;
         }
         self.say("narration", json!({ "text": text }));

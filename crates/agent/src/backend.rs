@@ -759,10 +759,21 @@ pub(crate) mod scripted {
         static SESSIONS: RefCell<Vec<Option<String>>> = const { RefCell::new(Vec::new()) };
         static LEVELS: RefCell<Vec<Option<Option<bravebot_aichat::protocol::Effort>>>> =
             const { RefCell::new(Vec::new()) };
+        static AFTER: RefCell<Option<Afterwards>> = const { RefCell::new(None) };
+    }
+
+    /// What a test has run as a given scripted reply is served: which reply, and what to run.
+    type Afterwards = (usize, Box<dyn FnOnce()>);
+
+    /// Run `then` once, as the `nth` scripted reply (counting from 1) is served, so a test can make
+    /// something happen while that request is out, such as a stop. Forgotten by the next [`script`].
+    pub(crate) fn after_request(nth: usize, then: impl FnOnce() + 'static) {
+        AFTER.with(|after| *after.borrow_mut() = Some((nth, Box::new(then))));
     }
 
     /// Answer the next requests on this thread with `replies`, and forget what was asked before.
     pub(crate) fn script(replies: Vec<Result<Completion, BackendError>>) {
+        AFTER.with(|after| *after.borrow_mut() = None);
         REPLIES.with(|scripted| *scripted.borrow_mut() = Some(replies.into()));
         ASKED.with(|asked| asked.borrow_mut().clear());
         THOUGHT.with(|thought| thought.borrow_mut().clear());
@@ -842,6 +853,20 @@ pub(crate) mod scripted {
                     .borrow_mut()
                     .push(serde_json::to_string(request).expect("a request serialises"))
             });
+            let served = ASKED.with(|asked| asked.borrow().len());
+            let due = AFTER.with(|after| {
+                let mut after = after.borrow_mut();
+                match after.take() {
+                    Some((nth, then)) if nth == served => Some(then),
+                    held => {
+                        *after = held;
+                        None
+                    }
+                }
+            });
+            if let Some(then) = due {
+                then();
+            }
             Some(reply)
         })
     }

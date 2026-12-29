@@ -20,7 +20,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [processors.md](processors.md) | `PROC` | 17 | the one component that reads untrusted content, and what it may do with it |
 | [vetting.md](vetting.md) | `CHECK` | 16 | checking quarantined content for an injection attempt before every prompt that would promote it, so a person deciding has a second opinion |
 | [quarantine-off.md](quarantine-off.md) | `QUARANTINE` | 7 | a person turning quarantine off for the sessions they start: the key in the home settings file and the launch flag, a value fixed when the session starts, what the planner then receives and what stays in force, delegates, and how the session says so |
-| [grounding.md](grounding.md) | `GROUND` | 6 | counting what a delegate or a goal's turns actually ran and wrote, and telling the planner and the goal judge (proposed: not built) |
+| [grounding.md](grounding.md) | `GROUND` | 7 | counting what a delegate or a goal's turns actually ran and wrote, and telling the planner and the goal judge |
 | [delegation.md](delegation.md) | `DELEGATE` | 71 | a second planner, narrower than the first, and what crosses back from one |
 | [addressing-a-definition.md](addressing-a-definition.md) | `ADDRESS` | 14 | running one of those definitions yourself, in place of describing the work and hoping the planner picks it |
 | [definition-memory.md](definition-memory.md) | `MEMORY` | 14 | what a definition keeps between conversations, which checkout it works in, and the desktop's bots as definitions (the desktop's bots proposed, not built) |
@@ -94,7 +94,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [diagnostic-log.md](diagnostic-log.md) | `DIAG` | 11 | a file of hosts, statuses, counts and fixed words, never content, for a person to attach to a bug report, and the bug report that names it, from the terminal or the desktop app, the level the desktop window sets, and a failure of the desktop window's page |
 | [trace.md](trace.md) | `TRACE` | 13 | what is recorded about every decision the system makes, what that record may contain, and the view of the request a turn built |
 | [localization.md](localization.md) | `LOCALE` | 9 | every word said to a person, which of them change with the reader's language, and the phone's words written once and said in Rust |
-| [acp.md](acp.md) | `ACP` | 21 | an editor hosting a session over the Agent Client Protocol: what a prompt, an attachment and an answer may carry, what a failed turn says, the settings keys a new session names, how a waiting task is shown, what a finished write and command send the editor, the two commands an editor may run where the person turned them on, the model, mode and effort level an editor picks as the session's options, the ways to sign in it is offered as authentication methods, a compaction and the program's notices sent as such to a client that advertised them, what a usage update and the session's title send, the kind and the path a started call names, and the retry status of a request waiting to be sent again |
+| [acp.md](acp.md) | `ACP` | 22 | an editor hosting a session over the Agent Client Protocol: what a prompt, an attachment and an answer may carry, what a failed turn says, the settings keys a new session names, how a waiting task is shown, what a finished write and command send the editor, the two commands an editor may run where the person turned them on, the model, mode and effort level an editor picks as the session's options, the ways to sign in it is offered as authentication methods, a compaction and the program's notices sent as such to a client that advertised them, what a usage update and the session's title send, the kind and the path a started call names, the retry status of a request waiting to be sent again, and the session's agents sent as a list to a client that advertised them |
 | [layering.md](layering.md) | `LAYER` | 6 | which crate is allowed to do what |
 | [releases.md](releases.md) | `RELEASE` | 22 | what names a version, what starts a release, and what an installer trusts about what it fetched |
 | [updates.md](updates.md) | `UPDATE` | 12 | learning that a newer version is out, and the line or link that installs it |
@@ -119,7 +119,7 @@ the routing-versus-content split they share.
 | [tools/write-file.md](tools/write-file.md) | `WRITE` | 10 | `write_file` |
 | [tools/edit-file.md](tools/edit-file.md) | `EDIT` | 9 | `edit_file` |
 | [tools/spawn-processor.md](tools/spawn-processor.md) | `SPAWN` | 6 | `spawn_processor` |
-| [tools/spawn-agent.md](tools/spawn-agent.md) | `AGENT` | 11 | `spawn_agent` |
+| [tools/spawn-agent.md](tools/spawn-agent.md) | `AGENT` | 12 | `spawn_agent` |
 | [tools/run.md](tools/run.md) | `RUN` | 30 | `run` |
 | [tools/command-line.md](tools/command-line.md) | `CMDLINE` | 18 | `run`'s command line, compiled rather than interpreted |
 | [tools/read-output.md](tools/read-output.md) | `OUTPUT` | 6 | `read_output` |
