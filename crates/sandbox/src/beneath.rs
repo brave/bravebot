@@ -365,6 +365,11 @@ pub enum Kind {
     Other,
 }
 
+/// Whether a [`Listed`] is held on a descriptor, so a directory replaced by a link after it was
+/// listed is refused. Where it is `false` every directory is read by path and such a link is
+/// followed (LIST-6), and a caller that reports a listing says so.
+pub const ANCHORED: bool = cfg!(unix);
+
 /// A directory open for listing.
 ///
 /// On Unix its names are read from a descriptor held on it, and a directory beneath it is opened

@@ -2742,7 +2742,7 @@ Accepted deliberately. Do not "fix" one without changing this spec first.
   write and a streamed write, the `list_files` walk, and the walk a status makes of the working
   tree. A directory replaced by a link after the resolve is refused ([TRUST-10](#TRUST-10),
   [LIST-6](tools/list-files.md#LIST-6), [GIT-8](tools/read-git.md#GIT-8)). On Windows these go by
-  path, and such a link is followed. On Unix the git object store and the ref store are the
+  path, and such a link is followed; a listing says so in its result. On Unix the git object store and the ref store are the
   exceptions, and both are opened by path. The pack, index and loose-object files under
   `.git/objects` are opened by path, so a link swapped in there is followed (#5532). Loose refs
   and `packed-refs` are read by path through gix_ref's file store, so a link swapped in under

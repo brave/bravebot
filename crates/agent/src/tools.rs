@@ -187,6 +187,11 @@ pub struct Output {
     /// `incomplete` is. Independent of `incomplete`: a listing both cut by a cap and stopped by the
     /// clock has both set. A fact about the walk and never a name (LIST-4).
     pub timed_out: bool,
+    /// Whether a listing's walk read its directories by path because the system cannot anchor a
+    /// walk to the directories it opened, so a directory replaced by a link while it ran may have
+    /// been followed (LIST-6). Beside the reference for the reason `incomplete` is, and
+    /// independent of it: it is a fact about the system, a boolean and never a name.
+    pub unanchored: bool,
     /// How many symbolic links the walk behind this result met and did not enter. A number and
     /// never a name, beside the reference for the reason `incomplete` is: a notice written into a
     /// quarantined body reaches nobody who could act on it.
@@ -2100,6 +2105,8 @@ struct Produced {
     incomplete: bool,
     /// Whether a listing's walk stopped at the time budget, as [`Output::timed_out`].
     timed_out: bool,
+    /// Whether a listing's walk read its directories by path, as [`Output::unanchored`].
+    unanchored: bool,
     /// How many symbolic links the walk behind this result did not enter, as [`Output::links`].
     links: usize,
     /// How many lines of a search were cut, as [`Output::shortened`].
@@ -2295,6 +2302,7 @@ impl Produced {
             entries: None,
             incomplete: false,
             timed_out: false,
+            unanchored: false,
             links: 0,
             shortened: 0,
             unmatched: None,
@@ -2579,6 +2587,12 @@ impl Produced {
     /// Say a listing's walk stopped at the time budget, whoever ends up being allowed to read it.
     fn timed_out(mut self, timed_out: bool) -> Self {
         self.timed_out = timed_out;
+        self
+    }
+
+    /// Say a listing's walk read its directories by path, whoever ends up being allowed to read it.
+    fn unanchored(mut self, unanchored: bool) -> Self {
+        self.unanchored = unanchored;
         self
     }
 
@@ -3248,6 +3262,14 @@ pub(crate) fn map_links_clause(links: usize) -> String {
 /// How a listing that ran out of time is narrowed, in the words both its body and the sentence
 /// beside a quarantined one end with. Fixed words and no name (LIST-4).
 pub(crate) const LISTING_NARROWING: &str = "narrow it with a directory, a pattern or a depth";
+
+/// What a listing says where its walk read directories by path because the system cannot anchor it
+/// to open directories, so a directory replaced by a link while it ran may have been followed.
+/// The body and the sentence beside a quarantined listing's references say it in these words.
+/// Fixed words and no name (LIST-6).
+pub(crate) const UNANCHORED_LISTING_SAID: &str = "(this system reads a listing's directories by \
+    path, so a directory replaced by a link while this listing ran may have been followed and \
+    this listing may name files outside the tree it was asked for; treat it as unchecked)";
 
 /// What a listing says when its `pattern` selected no file. Fixed words, with the advice of
 /// [`reads_as_an_unsupported_glob`] where the pattern leans on syntax the matcher does not have.
@@ -4407,6 +4429,7 @@ fn output_of(
         entries: produced.entries,
         incomplete: produced.incomplete,
         timed_out: produced.timed_out,
+        unanchored: produced.unanchored,
         links: produced.links,
         shortened: produced.shortened,
         unmatched: produced.unmatched,
@@ -7045,18 +7068,20 @@ fn list_files<S: Sink>(
             // the same question `present` would ask a moment later.
             // Shape, not content, and released for the same reason as the count below: a planner
             // handed exactly the cap with nothing said about it reads a sample as the whole tree.
-            let (truncated, unreadable, links, timed_out) = {
+            let (truncated, unreadable, links, timed_out, unanchored) = {
                 let shaped = policy.render_in_place("list_files", &listing, |listing| {
                     (
                         listing.truncated,
                         listing.unreadable,
                         listing.links,
                         listing.timed_out,
+                        listing.unanchored,
                     )
                 });
                 let proof = policy.authorise_display_release(
                     "whether a listing hit its cap, ran out of time, left out a directory it \
-                     could not open, or did not enter symbolic links, and how many",
+                     could not open, was read by path where the system cannot anchor it, or \
+                     did not enter symbolic links, and how many",
                 );
                 shaped.declassify(&proof)
             };
@@ -7127,6 +7152,7 @@ fn list_files<S: Sink>(
                         .of_content()
                         .capped(incomplete)
                         .timed_out(timed_out)
+                        .unanchored(unanchored)
                         .linked(links)
                         // A listing that ran out of time did not look at the whole tree, so its
                         // empty selection is not the pattern's doing and the time sentence says
@@ -7166,6 +7192,7 @@ fn list_files<S: Sink>(
                     .of_content()
                     .capped(incomplete)
                     .timed_out(timed_out)
+                    .unanchored(unanchored)
                     .linked(links)
             }
         }
@@ -7202,6 +7229,10 @@ pub(crate) fn left_out_clause(files: usize, directories: usize, more: bool) -> S
 /// A listing as the planner reads it where it may: one entry a line, a directory with a trailing
 /// slash, and the driver's sentences about a cap, a pattern that matched nothing, a directory that
 /// could not be opened and links not entered. Rendered inside the kernel under the listing's label.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sentence for each way a listing can be incomplete, in the order it is said"
+)]
 fn render_listing<S: Sink>(
     policy: &mut Policy<'_, S>,
     listing: &Labelled<Listing>,
@@ -7243,6 +7274,7 @@ fn render_listing<S: Sink>(
             links: listing.links,
             partly_listed: Vec::new(),
             timed_out: listing.timed_out,
+            unanchored: listing.unanchored,
         };
         // An empty walk that ran out of time says so in place of `(no files)`, which would read as
         // an empty directory. Where links were met the sentence for them already says the directory
@@ -7311,6 +7343,10 @@ fn render_listing<S: Sink>(
             body.push_str(&format!(
                 "\n\n(this listing ran out of time and is incomplete; {LISTING_NARROWING})"
             ));
+        }
+        if listing.unanchored {
+            // A fact about the system and no name (LIST-2, LIST-6).
+            body.push_str(&format!("\n\n{UNANCHORED_LISTING_SAID}"));
         }
         // Not said of a walk that ran out of time: it did not look at the whole tree, so the
         // pattern selecting nothing is not what the empty answer is about.

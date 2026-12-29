@@ -81,7 +81,7 @@ guards:
       - crates/agent/src/turn.rs: 7
       - crates/agent/src/turn/round_steps.rs: 1
       - crates/agent/src/vet.rs: 2
-      - crates/agent/src/workspace.rs: 8
+      - crates/agent/src/workspace.rs: 11
       - crates/voice/src/session.rs: 2
       - crates/agent/tests/audited_environment.rs: 1
       - crates/agent/tests/workspace.rs: 76
@@ -122,7 +122,7 @@ guards:
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
       - crates/session/src/audit.rs: 2
       - crates/agent/src/turn.rs: 19
-      - crates/agent/src/workspace.rs: 44
+      - crates/agent/src/workspace.rs: 49
       - crates/core/src/board.rs: 8
       - crates/tui/src/app/tests/board.rs: 1
       - crates/tui/tests/sessions.rs: 4

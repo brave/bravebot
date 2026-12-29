@@ -6178,6 +6178,9 @@ where
                 // Beside the references for the same reason, so a listing that ran out of time
                 // does not reach the planner looking like the whole tree.
                 let timed_out = sentences::listing_timed_out_note(output.timed_out, " ");
+                // And a listing read by path where the system cannot anchor a walk, which may have
+                // followed a link swapped in while it ran (LIST-6).
+                let unanchored = sentences::listing_unanchored_note(output.unanchored, " ");
                 // A count and no names, in the sentence every quarantined walk result shares.
                 let linked = sentences::links_note(&output.tool, output.links);
                 // The pattern's own sentence, which the tool wrote from the pattern the planner
@@ -6198,7 +6201,7 @@ where
                 let listed = |described: &str| {
                     format!(
                         "{TOOL_RESULT_PREFIX}{} could not be shown to you. Its {} entries are \
-             quarantined, one reference each.{capped}{timed_out}{linked}{unmatched}{read_instead}\n\n{described}",
+             quarantined, one reference each.{capped}{timed_out}{unanchored}{linked}{unmatched}{read_instead}\n\n{described}",
                         output.tool,
                         references.len(),
                     )
@@ -6886,6 +6889,8 @@ where
                         // A listing that ran out of time did not stop at a cap, and has its own
                         // sentence, said beside the cap's where both cut it.
                         let timed_out = sentences::listing_timed_out_note(output.timed_out, "\n\n");
+                        let unanchored =
+                            sentences::listing_unanchored_note(output.unanchored, "\n\n");
                         let linked = sentences::links_note(&output.tool, output.links);
                         // The lines a search cut, as a count. Said beside the reference because a
                         // sentence in the body reaches nobody who may not read it (SEARCH-16).
@@ -6981,7 +6986,7 @@ where
                         );
                         let composed = |described: &str, advice: &str| {
                             format!(
-                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{linked}{shortened}{unmatched}{left_out}{fetched_as_text}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
+                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{unanchored}{linked}{shortened}{unmatched}{left_out}{fetched_as_text}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
                                 output.tool,
                             )
                         };
@@ -16970,6 +16975,68 @@ mod tests {
                 told[0]
             );
             std::fs::remove_dir_all(scratch).unwrap();
+        }
+
+        /// LIST-6: a quarantined listing whose walk was read by path says so beside its references,
+        /// in both arms that name them (one reference per entry, and one for a kept-back listing).
+        /// The regression it rejects: the fact carried only for a listing the planner may read, so
+        /// a quarantined listing that may have followed a swapped link reads as checked.
+        #[test]
+        fn a_quarantined_listing_read_by_path_says_so_beside_its_references() {
+            let (scratch, workspace) = workspace("together-listing-unanchored");
+            workspace.list_as_if_unanchored();
+
+            let round = take(
+                &workspace,
+                &[("list_files", r#"{"directory":"m1"}"#)],
+                &Cancel::new(),
+                &mut crate::confirm::ApproveWrites,
+            );
+            round.outcome.as_ref().unwrap();
+            let told = results(&round.requests[1]);
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(
+                told[0].contains("quarantined, one reference each."),
+                "this is not the quarantined case: {}",
+                told[0]
+            );
+            assert!(
+                told[0].contains("This system reads a listing's directories by path"),
+                "{}",
+                told[0]
+            );
+            std::fs::remove_dir_all(scratch).unwrap();
+
+            let kept = kept_back_listing_by_path("together-kept-unanchored");
+            assert!(
+                !kept.contains("quarantined, one reference each."),
+                "this is not the kept-back arm: {kept}"
+            );
+            assert!(
+                kept.contains("This system reads a listing's directories by path"),
+                "{kept}"
+            );
+        }
+
+        /// A kept-back listing of `m1` on a walk read by path.
+        fn kept_back_listing_by_path(scratch_name: &str) -> String {
+            let (scratch, workspace) = workspace(scratch_name);
+            workspace.list_as_if_unanchored();
+            let task = Task::new("look around")
+                .with_permission_mode(crate::PermissionMode::Bypass)
+                .with_output_cap(Some(8));
+            let round = take_as(
+                &workspace,
+                &[("list_files", r#"{"directory":"m1","read":true}"#)],
+                &task,
+                &Cancel::new(),
+                &mut crate::confirm::ApproveWrites,
+            );
+            round.outcome.as_ref().unwrap();
+            let told = results(&round.requests[1]);
+            std::fs::remove_dir_all(scratch).unwrap();
+            assert_eq!(told.len(), 1, "{told:?}");
+            told.into_iter().next().unwrap_or_default()
         }
 
         /// A listing kept back after `read: true` is one reference, as the output cap forces here

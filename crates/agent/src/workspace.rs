@@ -329,6 +329,10 @@ pub struct Workspace {
     /// How many entries a listing's walk takes before its clock reads as run out, for a test.
     #[cfg(test)]
     clock_runs_out_after: Arc<Mutex<Option<usize>>>,
+    /// Whether a listing reports that its walk was not anchored, as one does where the system
+    /// cannot hold a directory open and open each one beneath it, for a test on a system that can.
+    #[cfg(test)]
+    listings_unanchored: Arc<Mutex<bool>>,
     /// How many walks for the names of a hard-linked file finish before every later one stops as
     /// at the search cap, for a test.
     #[cfg(all(test, unix))]
@@ -656,6 +660,8 @@ impl Workspace {
             while_descending: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             clock_runs_out_after: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            listings_unanchored: Arc::new(Mutex::new(false)),
             #[cfg(all(test, unix))]
             link_walks_left: Arc::new(Mutex::new(None)),
             root_made: ScratchDirectory::observed(canonical.clone()),
@@ -2759,6 +2765,29 @@ impl Workspace {
         *locked(&self.link_walks_left) = Some(walks);
     }
 
+    /// Have every listing report that its walk was not anchored, as one does where the system
+    /// cannot hold a directory open, so the sentence for it is tested on a system that can.
+    #[cfg(test)]
+    pub(crate) fn list_as_if_unanchored(&self) {
+        *locked(&self.listings_unanchored) = true;
+    }
+
+    /// Whether a listing's walk reads its directories by path (LIST-6).
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::unused_self,
+            reason = "only a test makes a workspace report its listings unanchored"
+        )
+    )]
+    fn listing_is_unanchored(&self) -> bool {
+        #[cfg(test)]
+        if *locked(&self.listings_unanchored) {
+            return true;
+        }
+        !bravebot_sandbox::beneath::ANCHORED
+    }
+
     /// The clock of a listing's walk: the search time, so `search.maxSeconds` applies (LIST-4).
     fn listing_clock(&self) -> Clock {
         #[cfg(test)]
@@ -3915,6 +3944,7 @@ impl Workspace {
             let unreadable = collected.unreadable;
             let links = collected.links;
             let timed_out = collected.clock.timed_out;
+            let unanchored = self.listing_is_unanchored();
             let mut partly_listed = std::mem::take(&mut collected.partly_listed);
             found.sort();
             stopped_at.sort();
@@ -3978,6 +4008,7 @@ impl Workspace {
                     links,
                     partly_listed,
                     timed_out,
+                    unanchored,
                 },
                 label,
             ))
@@ -5545,6 +5576,8 @@ impl Workspace {
         };
         // The directory a resolve answered, opened with no link at any component, so one on the way
         // replaced by a link since the resolve is refused rather than listed (LIST-6).
+        #[cfg(test)]
+        self.hold_while_descending(shown);
         let listed = bravebot_sandbox::beneath::Listed::root(directory).map_err(unlisted)?;
         self.walk_listed(
             &listed, directory, shown, wanted, remaining, limit, rules, collected,
@@ -14833,6 +14866,168 @@ mod tests {
             matches.iter().all(|found| !found.text.contains("secret")),
             "the search read the file outside: {:?}",
             matches.iter().map(|found| &found.text).collect::<Vec<_>>()
+        );
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// A project holding `sub/inside.txt` and `fenced/deep/inside.txt`, and a directory outside it
+    /// holding `outside-secret.txt` and `deep.log`, for the swaps below. Returns the scratch
+    /// directory, the project and the outside directory.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn project_and_outside(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let scratch = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&scratch).ok();
+        let (project, outside) = (scratch.join("project"), scratch.join("outside"));
+        std::fs::create_dir_all(project.join("sub")).expect("sub");
+        std::fs::create_dir_all(project.join("fenced/deep")).expect("fenced");
+        std::fs::create_dir_all(&outside).expect("outside");
+        std::fs::write(project.join("sub/inside.txt"), "inside\n").expect("inside");
+        std::fs::write(project.join("fenced/deep/inside.txt"), "inside\n").expect("fenced");
+        std::fs::write(outside.join("outside-secret.txt"), "secret\n").expect("secret");
+        std::fs::write(outside.join("deep.log"), "secret\n").expect("log");
+        (scratch, project, outside)
+    }
+
+    /// LIST-6: the directory a listing is asked for, replaced by a link to a directory outside
+    /// after the resolve and before the walk opens it, is not listed through the link. The
+    /// regression it rejects: the root opened by following a link, which lists the outside
+    /// directory under the inside one's name.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_listing_does_not_follow_its_root_swapped_for_a_link_after_the_resolve() {
+        let (scratch, project, outside) = project_and_outside("list-root-swapped");
+        let workspace = Workspace::new(&project).expect("workspace");
+        let sub = project.join("sub");
+        workspace.hold_descents(move |named| {
+            if named == "sub" && !sub.is_symlink() {
+                std::fs::remove_dir_all(&sub).expect("remove sub");
+                std::os::unix::fs::symlink(&outside, &sub).expect("link sub");
+            }
+        });
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = reading_policy(&workspace, &mut sink);
+        let listed = workspace.list(
+            &mut policy,
+            &Labelled::trusted("sub".to_string()),
+            None,
+            None,
+        );
+        assert!(workspace.root().join("sub").is_symlink(), "never swapped");
+        let named = listed.map_or_else(
+            |_| Vec::new(),
+            |listing| {
+                let proof = policy.authorise_content_release("test", "paths");
+                listing.declassify(&proof).files
+            },
+        );
+        assert!(
+            named.iter().all(|file| !file.contains("outside")),
+            "the listing named a file outside through its root: {named:?}"
+        );
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// LIST-6, SEARCH-9: a directory beneath one a rule fences, replaced by a link to a directory
+    /// outside while the search checks whether the pattern selects anything there, is not entered.
+    /// The outside directory holds a file the pattern selects and the inside one does not, so the
+    /// answer is that the rule withheld nothing. The regression it rejects: the check descending
+    /// by path, which follows the link and reports a withheld file, so a pattern that selects
+    /// nothing in the tree is told to the planner as a rule's doing.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_check_beneath_a_fenced_directory_does_not_follow_a_directory_swapped_for_a_link() {
+        let (scratch, project, outside) = project_and_outside("fenced-swapped");
+        let workspace = Workspace::new(&project).expect("workspace");
+        let deep = project.join("fenced/deep");
+        workspace.hold_descents(move |named| {
+            if named == "fenced/deep" && !deep.is_symlink() {
+                std::fs::remove_dir_all(&deep).expect("remove deep");
+                std::os::unix::fs::symlink(&outside, &deep).expect("link deep");
+            }
+        });
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = denying_reads(&mut sink, "fenced/**");
+        let needles = [Labelled::trusted("secret".to_string())];
+        let found = workspace
+            .grep(
+                &mut policy,
+                &needles,
+                &Labelled::trusted(".".to_string()),
+                Some(&Labelled::trusted("**/*.log".to_string())),
+                true,
+                1,
+            )
+            .expect("search");
+        assert!(
+            workspace.root().join("fenced/deep").is_symlink(),
+            "never swapped"
+        );
+        let proof = policy.authorise_content_release("test", "matches");
+        let found = found.declassify(&proof);
+        assert!(
+            !found.withheld,
+            "the check followed a link out of the fenced directory"
+        );
+        assert!(found.matches.is_empty(), "{:?}", found.matches);
+        std::fs::remove_dir_all(scratch).ok();
+    }
+
+    /// LIST-6: a walk reads its directories by path where the system cannot anchor it, and a
+    /// listing says so as a fact apart from the unreadable-directory flag; where it can, it says
+    /// nothing. The regressions it rejects: the fact set on a system that anchors, which makes
+    /// every listing read as unchecked, and the fact folded into `unreadable`, which says a
+    /// directory could not be opened where every one did.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_listing_says_when_its_walk_is_not_anchored_and_only_then() {
+        let scratch = crate::testutil::scratch_dir("list-unanchored");
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(scratch.join("sub")).expect("sub");
+        std::fs::write(scratch.join("sub/a.txt"), "a\n").expect("a");
+        let workspace = Workspace::new(&scratch).expect("workspace");
+        let list = |workspace: &Workspace| {
+            let mut sink = bravebot_core::RecordingSink::new();
+            let mut trust = bravebot_core::TrustStore::new(workspace.root());
+            trust.trust(".");
+            let mut routing = bravebot_core::Routing::new();
+            routing.insert_trusted("task", "list");
+            let mut policy = Policy::begin(
+                routing,
+                bravebot_core::ReleasePlan::new(),
+                bravebot_core::CapabilitySet::from_iter([Capability::FileRead]),
+                &mut sink,
+            )
+            .expect("policy")
+            .with_file_authority(bravebot_core::file_authority::FileAuthority::new(trust));
+            let listing = workspace
+                .list(&mut policy, &Labelled::trusted(".".to_string()), None, None)
+                .expect("list");
+            let proof = policy.authorise_content_release("test", "paths");
+            listing.declassify(&proof)
+        };
+
+        let anchored = list(&workspace);
+        assert_eq!(anchored.files, ["sub/a.txt"]);
+        assert_eq!(
+            anchored.unanchored,
+            !bravebot_sandbox::beneath::ANCHORED,
+            "the fact does not follow the system"
+        );
+
+        workspace.list_as_if_unanchored();
+        let unanchored = list(&workspace);
+        assert!(unanchored.unanchored);
+        assert!(
+            !unanchored.unreadable,
+            "the fact was set as a directory that did not open"
+        );
+        assert!(!unanchored.truncated);
+        assert_eq!(
+            unanchored.files, anchored.files,
+            "the fact changed what is listed"
         );
         std::fs::remove_dir_all(scratch).ok();
     }

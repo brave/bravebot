@@ -284,6 +284,15 @@ result says how many links it did not enter, as a number, and a directory made o
 said not to be empty. That holds when the names are quarantined, where the count comes beside the
 references. To see what is behind a link, list the directory it points to by its own name.
 
+On Unix a walk opens each directory from the directory above it and follows no link, so a directory
+replaced by a link while the walk runs is not entered and is counted as a directory that could not be
+read. On a system that cannot do that, which is Windows, the walk reads each directory by path and
+may follow such a link. The listing then says so: its result says that a directory replaced by a link
+while it ran may have been followed, that it may name files outside the tree it was asked for, and
+that it is unchecked. The sentence comes beside the references when the names are quarantined, and
+the `list_files` step of a [plan](../using/manifest-mode.md) says the list is unchecked. It is a fact
+about the system and holds no name. A listing on Unix says nothing of it.
+
 The glob is literal and the matcher does not backtrack. Matching is case-sensitive, and a brace
 group such as `{r,R}eadme*` covers both cases. A call with a `pattern` whose result holds no file
 says so, and names a character class, an extended glob or a leading `!` as syntax the matcher does
