@@ -260,8 +260,8 @@ enum Entry {
         ///
         /// A fact about the pipe that the driver recorded when a read failed, never derived from
         /// the bytes. Only meaningful beside `from_command`, and no label changes with it: the
-        /// bytes stay quarantined exactly as they were. It decides one thing, that `read_output`
-        /// refuses to release them as the program's whole output.
+        /// bytes stay quarantined exactly as they were. Neither `read_output` nor `vet_content`
+        /// releases them as the program's whole output while it is set.
         incomplete: bool,
         /// The media type, where this slot holds a picture rather than text.
         ///
