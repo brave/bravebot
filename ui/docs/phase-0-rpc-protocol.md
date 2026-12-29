@@ -1506,6 +1506,8 @@ nothing else, so a client draws it beside the call or not at all.
 
 `call` is the id the engine gives a dispatch, taken from a counter and never from the call or the reply. It is the same on a call's `tool.started` and `tool.finished` and unique within the process, so a client pairs a finish with its start by `call` alone, never by `verb` or `target`, which can be content from outside. It is `null` on a line no dispatch made, which no finish ends.
 
+A call a delegate made also carries `delegate: { id, kind, parentCall }` on `tool.started` and `tool.finished` ([ACP-23](../../docs/specs/acp.md#ACP-23)): the delegate's number, the capability kind it holds (`reader`, `checker` or `worker`, never the definition's name), and the `call` of the `spawn_agent` call that started it, or `null` where a board's task did. The driver records all three when the delegate starts. The turn's own calls have no `delegate`.
+
 `note: null` means the call is still running — that is what distinguishes an unfinished
 line from one that finished with nothing to say, and the client must render the two
 differently.

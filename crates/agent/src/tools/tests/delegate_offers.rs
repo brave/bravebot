@@ -1121,6 +1121,92 @@ fn an_effort_that_names_no_level_is_refused_before_anything_starts() {
     );
 }
 
+/// ACP-23. Every delegate one `spawn_agent` call starts is reported with the id dispatch gave that
+/// call and with the capability kind its definition resolved to, for two calls of different kinds.
+/// Rejects: a `Delegation` that carries no spawning call, one that carries the call of a different
+/// spawn, one that carries the definition's name as the kind, and one that holds a fixed kind.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn every_delegate_a_call_starts_is_reported_with_that_call_and_its_capability_kind() {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::delegate::Kind;
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = Scratch::new("delegate-parent-call");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "fan a task out");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead]),
+        &mut sink,
+    )
+    .expect("policy");
+    policy.install_model_names(tier_words());
+    let mut reporter = crate::report::RecordingReporter::default();
+    let first = crate::report::CallId::next();
+    let second = crate::report::CallId::next();
+    for (call, task, kind) in [(first, "x", "reader"), (second, "y", "checker")] {
+        with_tools(&workspace, |tools| {
+            spawn_agent(
+                &mut policy,
+                tools,
+                &mut reporter,
+                &json!({ "kind": kind, "task": task, "each": ["a", "b"] }),
+                Some(call),
+            )
+        });
+    }
+    let seen: Vec<_> = reporter
+        .delegated
+        .iter()
+        .map(|delegation| (delegation.spawned_by, delegation.holds))
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            (Some(first), Kind::Reader),
+            (Some(first), Kind::Reader),
+            (Some(second), Kind::Checker),
+            (Some(second), Kind::Checker),
+        ]
+    );
+}
+
+/// ACP-23. A delegate a board's task starts has no spawning call, so it is reported with none.
+/// Rejects: `start_task` minting a call id of its own for the delegate.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_a_board_task_starts_is_reported_with_no_spawning_call() {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = Scratch::new("delegate-board-no-parent");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "fan a task out");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead]),
+        &mut sink,
+    )
+    .expect("policy");
+    policy.install_model_names(tier_words());
+    let mut reporter = crate::report::RecordingReporter::default();
+    let started = with_tools(&workspace, |tools| {
+        start_task(&mut policy, tools, &mut reporter, "reader", None, "x", &[])
+    });
+    assert!(matches!(started, TaskStart::Started(_)));
+    assert_eq!(reporter.delegated.len(), 1);
+    assert_eq!(reporter.delegated[0].spawned_by, None);
+}
+
 /// AGENT-9. One call's `model` and `effort` reach every delegate it fans out over, in
 /// the spec each delegate is seeded with. Rejects: `spawn_agent` ignoring the fields, and passing
 /// them to the first delegate of the call only.
@@ -1156,6 +1242,7 @@ fn every_delegate_of_a_call_runs_on_the_model_and_effort_it_named() {
                 "model": "opus",
                 "effort": "xhigh"
             }),
+            None,
         )
     });
     let ran: Vec<(Option<String>, Option<String>)> = produced
@@ -1213,6 +1300,7 @@ fn one_call_runs_each_delegate_on_its_own_model_and_effort() {
                 "model": ["opus", "sonnet", "haiku"],
                 "effort": ["low", "high", "max"]
             }),
+            None,
         )
     });
     let ran: Vec<(Option<String>, Option<String>)> = produced
@@ -1268,6 +1356,7 @@ fn one_call_runs_each_delegate_at_its_own_temperature() {
                 "each": ["a", "b"],
                 "temperature": [0.2, 1.3]
             }),
+            None,
         )
     });
     let ran: Vec<Option<f64>> = produced
@@ -1321,6 +1410,7 @@ fn delegates_ran_on(arguments: &Value) -> Vec<(Option<String>, Option<String>)> 
             tools,
             &mut crate::report::IgnoreReports,
             arguments,
+            None,
         )
     });
     produced
@@ -1493,7 +1583,7 @@ fn a_list_with_one_name_a_call_may_not_give_starts_no_delegate() {
         policy.install_model_names(tier_words());
         let mut reporter = crate::report::RecordingReporter::default();
         let produced = with_tools(&workspace, |tools| {
-            spawn_agent(&mut policy, tools, &mut reporter, &arguments)
+            spawn_agent(&mut policy, tools, &mut reporter, &arguments, None)
         });
         let proof = policy.authorise_display_release("test inspects the tool result");
         let told = produced.text.clone().declassify(&proof);
@@ -1646,6 +1736,7 @@ fn goals_of(arguments: &Value) -> (Vec<Option<String>>, String, bool) {
             tools,
             &mut crate::report::IgnoreReports,
             arguments,
+            None,
         )
     });
     let proof = policy.authorise_display_release("test inspects the tool result");
@@ -1815,6 +1906,7 @@ fn a_goal_for_a_kind_the_parent_may_not_start_is_refused_like_the_same_call_with
                 tools,
                 &mut crate::report::IgnoreReports,
                 &arguments,
+                None,
             )
         });
         let proof = child.authorise_display_release("test inspects the tool result");

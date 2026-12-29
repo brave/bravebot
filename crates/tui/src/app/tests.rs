@@ -373,6 +373,8 @@ fn scroller_over_two_delegates() -> Session {
     for (n, task) in [(1, "find the parser"), (2, "write the docs")] {
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(n),
             kind: "reader".to_string(),
             task: task.to_string(),
@@ -391,6 +393,8 @@ fn at_rest_over_two_delegates() -> (Session, ratatui::buffer::Buffer) {
     for (n, task) in [(1, "find the parser"), (2, "write the docs")] {
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(n),
             kind: "reader".to_string(),
             task: task.to_string(),
@@ -413,6 +417,8 @@ fn at_rest_over_a_delegate_in_each_of_two_turns() -> (Session, ratatui::buffer::
         session.transcript.push(crate::state::Entry::user(prompt));
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".to_string(),
             task: task.to_string(),

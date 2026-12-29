@@ -1204,6 +1204,8 @@ mod no_session {
         let id = DelegateId::nth(1);
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id,
             kind: "checker".to_string(),
             task: "run the build".to_string(),
@@ -2729,6 +2731,8 @@ mod modes_over_the_layout {
         let id = DelegateId::nth(1);
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id,
             kind: "checker".to_string(),
             task: "run the build".to_string(),

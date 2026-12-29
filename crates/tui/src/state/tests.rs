@@ -68,6 +68,8 @@ mod delegates {
         let id = DelegateId::nth(session.delegates().len() as u32 + 1);
         session.delegate_started(bravebot_agent::report::Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id,
             kind: kind.to_string(),
             task: task.to_string(),
@@ -2225,6 +2227,8 @@ mod delegates {
         let id = DelegateId::nth(number);
         session.delegate_started(bravebot_agent::report::Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id,
             kind: "reader".to_string(),
             task: task.to_string(),
@@ -9387,6 +9391,8 @@ fn an_interjection_after_a_delegate_started_does_not_unlink_its_task() {
     s.submit().expect("submitted");
     s.delegate_started(Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id: DelegateId::nth(1),
         kind: "reader".to_string(),
         task: "inspect the parser".to_string(),
@@ -10570,6 +10576,8 @@ mod progress {
         s.start_activity(Activity::running("Delegate", "a task").of_tool("spawn_agent"));
         s.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".into(),
             task: "a task".into(),
@@ -10616,12 +10624,16 @@ mod progress {
         s.start_activity(Activity::running("Delegate", "fan-out").of_tool("spawn_agent"));
         s.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".into(),
             task: "task 1".into(),
         });
         s.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(2),
             kind: "reader".into(),
             task: "task 2".into(),
@@ -10668,6 +10680,8 @@ mod progress {
         s.start_activity(Activity::running("Delegate", "task").of_tool("spawn_agent"));
         s.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".into(),
             task: "task".into(),
@@ -11349,6 +11363,8 @@ mod progress {
     fn a_stopping_turn_says_how_many_delegates_it_waits_on() {
         let delegate = |n| Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(n),
             kind: "reader".into(),
             task: format!("task {n}"),

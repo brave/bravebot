@@ -514,3 +514,72 @@ fn every_row_the_bridge_writes_reads_on_the_phone() {
         })
     ));
 }
+
+/// A delegate's call, as `BridgeReporter` writes it to a session's view, reads on the phone running
+/// and finished, though its event carries the delegate an editor is sent (ACP-23). Rejects: either
+/// arm of the view keeping the `delegate` key in the row.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegates_call_reads_on_the_phone_as_the_view_writes_it() {
+    use bravebot_agent::report::{CallId, Delegation, Reporter};
+    use bravebot_core::delegate::{DelegateId, Kind};
+    use bravebot_ui_bridge::emit::Emitter;
+    use bravebot_ui_bridge::turn::BridgeReporter;
+    use bravebot_ui_bridge::view::{Acting, Update};
+    use std::sync::{Arc, Mutex};
+
+    let updates = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&updates);
+    let emitter = Emitter::new(Box::new(move |event| {
+        if event.name == "session.view.update" {
+            sink.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(event.data);
+        }
+    }));
+    emitter.start_view("s1", true).expect("the view starts");
+    emitter.view_started(
+        "s1",
+        1,
+        1,
+        serde_json::json!({"text": "go"}),
+        Acting::Nobody,
+    );
+    let mut reporter = BridgeReporter::new(emitter, "s1");
+    reporter.delegate_started(Delegation {
+        id: DelegateId::nth(1),
+        kind: "my-definition".into(),
+        holds: Kind::Checker,
+        spawned_by: Some(CallId::next()),
+        task: "look".into(),
+        stop: bravebot_core::cancel::DelegateStop::new(),
+    });
+    let call = CallId::next();
+    reporter.reporting_for(Some(DelegateId::nth(1)));
+    reporter.tool_started(Activity::running("read", "src/main.rs").for_call(call));
+    reporter.tool_finished(
+        Activity::running("read", "src/main.rs")
+            .for_call(call)
+            .done("412 lines"),
+    );
+    reporter.reporting_for(None);
+
+    let updates = updates
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rows: Vec<Row> = updates
+        .iter()
+        .map(|data| serde_json::from_value::<Update>(data.clone()).expect("an update"))
+        .flat_map(|update| update.rows)
+        .filter(|row| row.kind == RowKind::Activity)
+        .collect();
+    let events: Vec<Option<&str>> = rows.iter().map(|row| row.event.as_deref()).collect();
+    assert_eq!(events, [Some("tool.started"), Some("tool.finished")]);
+    for written in &rows {
+        assert!(
+            matches!(rows::shows(written), Shows::Activity(_)),
+            "the phone could not read a delegate's row: {}",
+            written.data
+        );
+    }
+}

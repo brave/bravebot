@@ -1267,6 +1267,13 @@ pub struct Delegation {
     /// Which definition it is: the name the planner selected, which is its kind's own name
     /// where nothing was defined.
     pub kind: String,
+    /// The kind of delegate it is, out of the enumerated set the definition's kind selects from.
+    /// Kept beside `kind` because a definition's name is not one of the three names of the set.
+    pub holds: bravebot_core::delegate::Kind,
+    /// The `spawn_agent` call, by the id dispatch gave it, that started this delegate. `None` for
+    /// a delegate no call started, such as one a board's task started. Driver-minted, never read
+    /// from a call's text.
+    pub spawned_by: Option<CallId>,
     /// What it was asked to do.
     pub task: String,
     /// The token that asks this delegate to stop, and no other and not the turn (DELEGATE-25).

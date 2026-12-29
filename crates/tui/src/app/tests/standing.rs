@@ -98,6 +98,8 @@ fn enter(session: &mut Session, state: State) {
             if session.delegates().is_empty() {
                 session.delegate_started(Delegation {
                     stop: Default::default(),
+                    holds: bravebot_core::delegate::Kind::Reader,
+                    spawned_by: None,
                     id: DelegateId::nth(1),
                     kind: "reader".to_string(),
                     task: "find the parser".to_string(),
