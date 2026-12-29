@@ -10155,6 +10155,18 @@ fn read_output<S: Sink, C: Confirmer, R: Reporter>(
         ));
     }
 
+    // A slot the driver could only partly read is refused before anything else is answered about
+    // its size, so one left empty by a pipe read that failed is not reported as a program that
+    // printed nothing (RUN-24, OUTPUT-1). From the driver's record that a read failed; no byte of
+    // the slot is looked at.
+    if tools.slots.is_incomplete(&slot) {
+        return Produced::problem(format!(
+            "refused: {slot} holds only part of what the program printed, because its output \
+             could not be read to the end, so it cannot be read as the whole. Do not ask for it \
+             again. Run the command again, or say in your reply what you needed from it."
+        ));
+    }
+
     // A slot that holds no bytes has nothing for a check to read or for anybody to be asked about,
     // so no check is made and nothing is released (RUN-24). Answered from the figure the slot
     // states for its reference, which the planner was shown, so no byte is read to decide. The
@@ -19525,6 +19537,9 @@ mod tests {
     /// OUTPUT-1: the routes that release command output refuse a slot the driver could only
     /// partly read.
     mod incomplete_output;
+    /// OUTPUT-1 and RUN-24: `read_output` and `vet_content` refuse a slot the driver could only
+    /// partly read, an empty one included.
+    mod incomplete_release;
     /// RECALL-4 to RECALL-8: the `remember` tool, called against a state directory of its own.
     #[cfg(unix)]
     mod remember;
