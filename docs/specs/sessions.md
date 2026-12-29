@@ -114,9 +114,13 @@ The record keeps the next reference number and whether any text or choice slot w
 A resume or fork keeps both. Reserving a name for an answer the planner could see advances the
 number without occupying a slot. Only a session that occupied a slot gets a note on each resume
 that the old references no longer work. The note covers the whole reserved range and is not saved.
-For older records without the flag, a nonzero counter still triggers the note. So a session saved
-and resumed after every turn sends requests that each begin with every message of the one before,
-apart from the cache marks, which move to the newest message.
+For older records without the flag, a nonzero counter still triggers the note. The note is put
+after the saved messages on each resume and left out when the session is saved again, so a session
+that gets no note, and is saved and resumed after every turn, sends requests that each begin with
+every message of the one before, apart from the cache marks, which move to the newest message. In
+a session that gets the note, the first request after a resume holds the saved messages and then
+the new note, so it differs from the last request before the resume from where that request's note
+stood.
 
 A rewind point is the one part of a record built from bytes no message carried: it keeps what the
 files a turn wrote over held, read off the disk rather than out of the conversation, so a later
