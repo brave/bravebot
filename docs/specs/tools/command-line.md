@@ -1296,6 +1296,15 @@ look elsewhere. A bare name is looked for on `$PATH` and an absolute path names 
 their refusals name no directory. What decides the sentence is the planner's line and whether this
 call named a directory, and nothing read from the tree.
 
+A line that fails, and that ran in a directory an earlier call named because its own call named none,
+says so: the failure gives the directory as told above, says it was carried from the last run that
+named a directory, and says that passing `directory` changes it. That holds for a call that names a
+directory earlier in the same reply, which the later calls of the reply run in unless they name one,
+and for a background job's finish. A line that exited 0, a line that named its own directory and a
+line that ran at the workspace root say nothing of it. What decides the sentence is whether this call
+named a directory, and nothing read from the tree. The `directory` argument's description says the
+directory applies to later calls in the same reply.
+
 The carrying lasts a turn. It is not written into the session record, so the next turn starts at the
 root again. That is short of what this clause describes, and is left to the change that gives a
 session somewhere to keep one ([RUN-9](run.md#RUN-9)).
@@ -1313,6 +1322,8 @@ session somewhere to keep one ([RUN-9](run.md#RUN-9)).
 `verified-by: bravebot_agent::turn::a_carried_directory_is_told_as_typed_and_not_where_a_link_led`
 `verified-by: bravebot_agent::turn::a_carried_directory_that_is_gone_is_told_as_typed_and_not_where_a_link_led`
 `verified-by: bravebot_agent::turn::a_run_refusal_for_a_removed_directory_names_it_as_typed_and_not_where_a_link_led`
+`verified-by: bravebot_agent::turn::a_failed_run_after_a_call_in_the_same_reply_that_named_a_directory_says_where_it_ran`
+`verified-by: bravebot_agent::turn::a_failed_run_that_named_its_directory_or_ran_at_the_root_does_not_say_it_was_carried`
 `verified-by: bravebot_agent::turn::a_run_in_a_directory_typed_with_a_climb_is_told_as_the_workspace_spells_it`
 `verified-by: bravebot_agent::turn::a_cd_stage_is_refused_before_asking_and_the_directory_argument_still_works`
 `verified-by: bravebot_agent::turn::a_ulimit_stage_is_refused_before_asking_and_the_sh_c_form_is_put_to_the_person_as_one_line`

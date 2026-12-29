@@ -97480,6 +97480,74 @@ fn a_relative_program_not_found_inside_a_substitution_says_where_it_was_looked_f
     );
 }
 
+/// CMDLINE-12: a call that names no directory runs in the one a call of the same reply named,
+/// and its failure says so. The regression it rejects is a failure that reports only the exit
+/// status, which leaves a planner that wrote the second line for the workspace root to work out
+/// that the line ran in `sub`.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_failed_run_after_a_call_in_the_same_reply_that_named_a_directory_says_where_it_ran() {
+    let scratch = Scratch::new("cmdline-12-same-reply-carried");
+    std::fs::create_dir_all(scratch.path.join("sub")).unwrap();
+    std::fs::write(scratch.path.join("sub").join("note.txt"), "one\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        two_tool_requests(
+            (
+                "run",
+                r#"{"command":"sed -n p note.txt","directory":"sub"}"#,
+            ),
+            ("run", r#"{"command":"sed -n p sub/note.txt"}"#),
+        ),
+        reply_with("done"),
+    ]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    let last = bodies.last().expect("the round after both calls");
+    assert!(
+        last.contains("It failed: step 1 exited 2. It ran in 'sub', carried from the last run that named a directory; pass `directory` to change it."),
+        "the failure did not say it ran in the directory the first call named: {last}"
+    );
+}
+
+/// CMDLINE-12: the sentence about a carried directory belongs to a call that did not name one. The
+/// regressions it rejects are a sentence added to every failure that ran away from the root, and
+/// one added to a failure at the root.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_failed_run_that_named_its_directory_or_ran_at_the_root_does_not_say_it_was_carried() {
+    let scratch = Scratch::new("cmdline-12-not-carried");
+    std::fs::create_dir_all(scratch.path.join("sub")).unwrap();
+    std::fs::write(scratch.path.join("sub").join("note.txt"), "one\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        two_tool_requests(
+            ("run", r#"{"command":"sed -n p missing.txt"}"#),
+            (
+                "run",
+                r#"{"command":"sed -n p missing.txt","directory":"sub"}"#,
+            ),
+        ),
+        reply_with("done"),
+    ]);
+
+    let bodies = bodies_of_a_turn_approving_runs_once(&workspace, &endpoint, &received);
+
+    let last = bodies.last().expect("the round after both calls");
+    assert_eq!(
+        last.matches("It failed: step 1 exited 2.").count(),
+        2,
+        "both calls were expected to fail: {last}"
+    );
+    assert!(
+        !last.contains("carried from the last run"),
+        "a failure that did not run in a carried directory said it did: {last}"
+    );
+}
+
 /// CMDLINE-12: A call may name a directory to run in, inside the workspace.
 /// Absent one, a line runs where the last one ran, and the first runs at the workspace root.
 #[test]

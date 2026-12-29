@@ -793,6 +793,12 @@ pub enum Outcome {
         /// marks and the exit codes, never from what the stage printed. Left out of
         /// [`Outcome::summary`], which is the person's few words.
         hardened_python: bool,
+        /// The directory the line ran in, as the planner typed it, where the call named none and
+        /// the line ran in the one an earlier call named (CMDLINE-12). Set from the driver's record
+        /// of which call named the directory, never from what a stage printed. Left out of
+        /// [`Outcome::summary`], which is the person's few words and is shown the directory
+        /// anyway.
+        carried_directory: Option<String>,
     },
     /// It outstayed the limit and was stopped, with what it had run for by then.
     Stopped(std::time::Duration),
@@ -855,6 +861,15 @@ const HARDENED_PYTHON_FAILED: &str = "Bravebot started python with -P, so the sc
      not on the module path; if the failure is an import error, set PYTHONPATH to that directory \
      or run with `env PYTHONPATH=.`.";
 
+/// What the planner is told where a failed line ran in a directory an earlier call named and this
+/// call did not (CMDLINE-12). `told` is the directory as the planner typed it.
+pub(crate) fn ran_in_carried_directory(told: &str) -> String {
+    format!(
+        "It ran in '{told}', carried from the last run that named a directory; pass `directory` \
+         to change it."
+    )
+}
+
 /// A whole number of seconds with its unit, pluralised.
 ///
 /// Every duration these sentences quote goes through here, so none of them can say "1 seconds".
@@ -877,6 +892,27 @@ fn stopped_steps(steps: &[usize]) -> String {
 }
 
 impl Outcome {
+    /// This outcome, told with the directory its line ran in where that directory was carried from
+    /// an earlier call. Only a failure says it: a line that exited 0 did what the planner asked
+    /// wherever it ran. `told` is the directory as the planner typed it, `None` at the workspace
+    /// root, where there is nothing to say.
+    pub fn run_in_carried(self, told: Option<&str>) -> Self {
+        match self {
+            Self::Failed {
+                detail,
+                confinement,
+                hardened_python,
+                ..
+            } => Self::Failed {
+                detail,
+                confinement,
+                hardened_python,
+                carried_directory: told.map(str::to_string),
+            },
+            other => other,
+        }
+    }
+
     /// How the caller is told it ended.
     ///
     /// A whole sentence rather than the few words a row has room for, and said beside output the
@@ -897,8 +933,13 @@ impl Outcome {
                 detail,
                 confinement,
                 hardened_python,
+                carried_directory,
             } => {
                 let mut said = format!("It failed: {detail}.");
+                if let Some(directory) = carried_directory {
+                    said.push(' ');
+                    said.push_str(&ran_in_carried_directory(directory));
+                }
                 if *hardened_python {
                     said.push(' ');
                     said.push_str(HARDENED_PYTHON_FAILED);

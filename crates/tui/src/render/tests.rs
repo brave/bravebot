@@ -728,6 +728,7 @@ mod delegates {
                 detail: "step 1 exited 101".to_string(),
                 confinement: None,
                 hardened_python: false,
+                carried_directory: None,
             },
         );
         session.watch_outputs();
@@ -804,6 +805,7 @@ mod delegates {
                 detail: "step 1 exited 101".to_string(),
                 confinement: None,
                 hardened_python: false,
+                carried_directory: None,
             },
         );
         session.watch_outputs();
@@ -920,6 +922,7 @@ mod delegates {
                     detail: "exited with code 2".to_string(),
                     confinement: None,
                     hardened_python: false,
+                    carried_directory: None,
                 },
                 "exited with code 2",
             ),

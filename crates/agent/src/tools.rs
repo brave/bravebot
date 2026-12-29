@@ -1191,6 +1191,9 @@ struct Job {
     /// What its programs were confined to, where they were, told with a failure so the planner
     /// reads a refusal as the sandbox's and not the file's.
     confinement: Option<String>,
+    /// The directory the line ran in as the planner typed it, where the call named none and the
+    /// line ran in one an earlier call named (CMDLINE-12), told with a failure.
+    carried_directory: Option<String>,
     /// The workspace tree as the line found it, compared once when the job's end is learned
     /// (GROUND-1). `None` once compared, so a job is counted as a write at most once, by whichever
     /// route reports its end first.
@@ -1596,6 +1599,7 @@ impl Jobs {
                 stopped_by_the_person: None,
                 stopped_by_a_signal: None,
                 confinement: None,
+                carried_directory: None,
                 tree: None,
             },
         );
@@ -1647,6 +1651,14 @@ impl Jobs {
     pub(crate) fn record_look(&mut self, name: &str, reference: String) {
         if let Some(job) = self.running.get_mut(name) {
             job.looks.push(reference);
+        }
+    }
+
+    /// Record the directory the job named ran in, where an earlier call named it, for the account
+    /// of a failed finish.
+    fn ran_in_carried(&mut self, name: &str, told: Option<&str>) {
+        if let Some(job) = self.running.get_mut(name) {
+            job.carried_directory = told.map(str::to_string);
         }
     }
 
@@ -1709,6 +1721,7 @@ impl Jobs {
                     },
                     job.confinement.as_deref(),
                 )
+                .run_in_carried(job.carried_directory.as_deref())
             } else {
                 continue;
             };
@@ -1810,7 +1823,8 @@ impl Jobs {
                             hardened: job.running.hardened(),
                         },
                         job.confinement.as_deref(),
-                    ),
+                    )
+                    .run_in_carried(job.carried_directory.as_deref()),
                 }
             } else if job.stop.is_requested() {
                 let ran_for = job.running.ran_for();
@@ -1989,6 +2003,7 @@ fn how_it_ended(ended: &StepsEnded<'_>, confinement: Option<&str>) -> crate::rep
             detail,
             confinement: confinement.map(str::to_string),
             hardened_python: a_hardened_step_exited_nonzero(ended),
+            carried_directory: None,
         }
     } else if !handled.is_empty() {
         crate::report::Outcome::Handled { detail: handled }
@@ -12969,6 +12984,9 @@ struct JobStart<'a> {
     said: &'a str,
     /// The directory the line ran in, spelled as the planner typed it.
     told_directory: &'a str,
+    /// `told_directory` where the call named none and the line ran in the one an earlier call
+    /// named (CMDLINE-12), and `None` otherwise, including at the workspace root.
+    carried_directory: Option<&'a str>,
     label: Label,
     authority: &'a bravebot_core::file_authority::FileAuthority,
     started_revision: u64,
@@ -13015,6 +13033,7 @@ fn start_the_job<S: Sink, R: Reporter>(
             )
         }),
     );
+    tools.jobs.ran_in_carried(&name, job.carried_directory);
     tools.jobs.tree_found(&name, tree);
     if let Some(after) = job.moved_after {
         match job.move_cause {
@@ -14190,6 +14209,8 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         displayed: &displayed,
         said: &said,
         told_directory: &told_directory,
+        carried_directory: (carried && !told_directory.is_empty())
+            .then_some(told_directory.as_str()),
         label,
         authority: &authority,
         started_revision,
@@ -14830,6 +14851,9 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                     },
                     confinement.as_deref(),
                 )
+                .run_in_carried(
+                    (carried && !told_directory.is_empty()).then_some(told_directory.as_str()),
+                )
             };
             let lines = text.lines().count();
             let mut note = format!("{}, {}", outcome.summary(), tally(lines, "line", "lines"));
@@ -14897,7 +14921,14 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 &plan.directory,
                 (!at_the_root).then_some(told_directory.as_str()),
             );
-            let text = noted_failure_text(policy, tools, &said, &error);
+            let mut text = noted_failure_text(policy, tools, &said, &error);
+            // Where the line ran in a directory an earlier call named, the failure says so: the
+            // planner's own line may have been written for the root, and a path it names fails
+            // the same way for want of the directory it expected (CMDLINE-12).
+            if !stopped && carried && !told_directory.is_empty() {
+                text.push(' ');
+                text.push_str(&crate::report::ran_in_carried_directory(&told_directory));
+            }
             let mut produced = failed_line_result(text, &error);
             produced.changed_a_file = changed_a_file;
             match stopped {
@@ -15903,6 +15934,7 @@ fn job_output<S: Sink, R: Reporter>(
             },
             job.confinement.as_deref(),
         )
+        .run_in_carried(job.carried_directory.as_deref())
     } else if kill {
         crate::report::Outcome::Stopped(ran_for)
     } else {

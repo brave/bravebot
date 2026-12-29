@@ -1892,6 +1892,7 @@ mod tests {
                 detail: "exit 3".to_string(),
                 confinement: None,
                 hardened_python: false,
+                carried_directory: None,
             },
         });
 
