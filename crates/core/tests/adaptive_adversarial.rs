@@ -565,8 +565,8 @@ fn an_unplanned_slot_is_never_released(names: &[String], budget: &mut Budget) ->
     Ok(())
 }
 
-/// Names of slots built from a hostile string: the string, the planned name with it appended and
-/// prepended, and the planned name in spellings that differ from it by one character.
+/// Names of slots built from a hostile string: the string, the planned name with the string's
+/// first eight characters and an `x` after or before it, and near misses of the planned name.
 fn slot_names(text: &str) -> Vec<String> {
     let cut: String = text.chars().take(8).collect();
     let mut names = vec![
