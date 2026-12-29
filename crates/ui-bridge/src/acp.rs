@@ -4442,6 +4442,52 @@ mod tests {
         assert_ne!(written[2]["params"]["update"]["toolCallId"], parent);
     }
 
+    /// ACP-22: a spawn call of an earlier turn is not a parent, whether that turn ended as done or
+    /// as an error. Rejects: keeping the spawn calls past the end of the turn in `finish` or in
+    /// the `turn.error` arm.
+    #[test]
+    fn a_turn_that_ends_forgets_its_spawn_calls_as_parents() {
+        for (end, data) in [
+            ("turn.done", json!({ "reply": "" })),
+            ("turn.error", json!({ "message": "gave up" })),
+        ] {
+            let (shared, written) = editor_in_work();
+            on_event(
+                &shared,
+                Event::new(
+                    "tool.started",
+                    "s",
+                    json!({"call": 1, "verb": "Spawn", "target": "t", "tool": "spawn_agent"}),
+                ),
+            );
+            on_event(&shared, Event::new(end, "s", data));
+            on_event(
+                &shared,
+                Event::new(
+                    "tool.started",
+                    "s",
+                    delegated_start(2, "run", "reader", Some(1)),
+                ),
+            );
+
+            let written = written.lock().unwrap();
+            let update = &written.last().unwrap()["params"]["update"];
+            assert_eq!(
+                update["toolCallId"], "tool-2",
+                "{end}: the delegate's own call"
+            );
+            assert!(
+                update["_meta"].get("parentToolCallId").is_none(),
+                "{end}: {update}"
+            );
+            assert_eq!(
+                update["_meta"],
+                json!({ "subagentType": "reader" }),
+                "{end}"
+            );
+        }
+    }
+
     /// ACP-22: two delegates running at once each name their own parent. Rejects: one parent for
     /// every delegate call, and the latest started call as the parent.
     #[test]
