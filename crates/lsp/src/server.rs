@@ -993,6 +993,11 @@ impl Server {
         launched
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one sequential launch: resolve the spec, point the ecosystem's index variable, \
+                  spawn the process and build the server from it"
+    )]
     fn start(
         spec: Spec,
         resolved: &Path,
@@ -5595,6 +5600,8 @@ done
     /// Every other language still has exactly one candidate, so it is left out: this clause only
     /// changes Python's resolution.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn python_resolution_is_pyright_first_then_ty() {
         let pyright = (
             "pyright-langserver",
