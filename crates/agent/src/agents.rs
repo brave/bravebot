@@ -3037,7 +3037,10 @@ mod tests {
         );
     }
 
-    /// ADDRESS-14: a replacement that loses a use is told which, beside any other narrowing.
+    /// ADDRESS-14: a replacement that loses a use is told which, beside any other narrowing. An
+    /// author told only about the kind or the tools would go on believing their file still
+    /// allowed a person or a planner to start the definition, when the one it replaced took that
+    /// use away.
     #[test]
     fn a_replacement_that_loses_a_use_is_told_which() {
         let said = |no_person: bool, no_planner: bool| {

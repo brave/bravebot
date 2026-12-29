@@ -302,7 +302,9 @@ mod tests {
     }
 
     /// ADDRESS-14. A name only a planner may start is refused as a name nothing holds is, and the
-    /// refusal lists only the names a person may address.
+    /// refusal lists only the names a person may address. A list naming the planner-only
+    /// definition would invite a person to pick one that is then refused, and addressing it would
+    /// let a person into a definition its author kept for a planner.
     #[test]
     fn a_name_only_a_planner_may_start_is_not_one_a_person_addresses() {
         use bravebot_core::delegate::{Definition, Kind};
