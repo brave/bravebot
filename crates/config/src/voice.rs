@@ -5,16 +5,20 @@
 //! the block is read from the person's own file and the file `--settings` names, and never from a
 //! checkout's (BACKEND-24). A value here is a word, a boolean or a number and nothing else: this
 //! crate only reads it, and the voice crate checks it against what it can speak before any
-//! connection is made. The three `vad` figures are read from a JSON number only, as the file
-//! spelled it, and the rest from a non-blank string or a boolean.
+//! connection is made. The three `vad` figures are read from a JSON number only and kept as the
+//! parsed number's text form (`0.80` is kept as `0.8`, `3e2` as `300.0`), and the rest from a
+//! non-blank string or a boolean.
 
 use crate::settings::{flag, word};
 
-/// The number under `key` in `block`, spelled as the file spelled it, or `None` where the key is
-/// absent or holds anything that is not a JSON number: a string, a boolean, `null`, an array.
+/// The number under `key` in `block`, as the text form of the parsed number, or `None` where the
+/// key is absent or holds anything that is not a JSON number: a string, a boolean, `null`, an
+/// array.
 ///
-/// The text is kept, not a float, so the type stays comparable and the voice crate reads the
-/// figure and checks its range before any connection is made.
+/// The text form is not the file's spelling: `0.80` becomes `0.8` and `3e2` becomes `300.0`. The
+/// text is kept, not a float, so the type stays comparable and the voice crate reads the figure
+/// and checks its range before any connection is made. A refusal of a figure quotes this text
+/// form.
 fn number(block: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<String> {
     match block.get(key) {
         Some(serde_json::Value::Number(figure)) => Some(figure.to_string()),
@@ -49,8 +53,9 @@ pub(crate) const READ: &[&str] = &[
 /// (`halfDuplex`) or a JSON number (`vadThreshold`, `vadPrefixPaddingMs`, `vadSilenceMs`).
 ///
 /// `None` is a key the files did not state, so the environment or the built-in value answers.
-/// Every field is a word or a figure as the file spelled it but for its edges. The type also holds
-/// the choices a person makes during a session, which rank above the files and the environment.
+/// Every field is a word as the file spelled it but for its edges, or a figure as the parsed
+/// number's text form. The type also holds the choices a person makes during a session, which rank
+/// above the files and the environment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VoiceSettings {
     /// The realtime protocol to speak, by the name the voice crate gives it.
@@ -71,14 +76,16 @@ pub struct VoiceSettings {
     /// (the service judges whether the person has finished) or `manual` (push to talk, with server
     /// detection off). The voice crate checks the word.
     pub vad_mode: Option<String>,
-    /// The speech threshold of server detection, a number as the file spelled it. The voice crate
-    /// checks the range.
+    /// The speech threshold of server detection, as the parsed number's text form. The voice
+    /// crate checks the range and a refusal quotes that form.
     pub vad_threshold: Option<String>,
-    /// The audio kept from before speech starts, in milliseconds, as the file spelled it. The voice
-    /// crate checks that it is a whole number in range.
+    /// The audio kept from before speech starts, in milliseconds, as the parsed number's text
+    /// form. The voice crate checks that it is a whole number in range and a refusal quotes that
+    /// form.
     pub vad_prefix_padding_ms: Option<String>,
-    /// The silence that ends a turn under server detection, in milliseconds, as the file spelled
-    /// it. The voice crate checks that it is a whole number in range.
+    /// The silence that ends a turn under server detection, in milliseconds, as the parsed
+    /// number's text form. The voice crate checks that it is a whole number in range and a refusal
+    /// quotes that form.
     pub vad_silence_ms: Option<String>,
     /// What the model answers with: `audio` or `text`. The voice crate checks the word.
     pub output_modality: Option<String>,

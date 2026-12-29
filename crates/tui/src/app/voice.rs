@@ -1072,6 +1072,64 @@ mod tests {
         assert_eq!(system_lines(&session), [t!(voice_off_hint).to_string()]);
     }
 
+    /// F10 pressed while the assistant is working discards the open push-to-talk turn.
+    ///
+    /// Rejects a while-working dispatch that does not handle the discard action, which leaves the
+    /// turn open until the work ends, and one that commits the turn.
+    #[test]
+    fn f10_while_the_assistant_works_discards_the_open_turn() {
+        let config = Config::from_lookup(|name| match name {
+            "SERVICES_KEY_AICHAT" => Some("test-key".to_string()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".to_string()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://example.invalid".to_string()),
+            _ => None,
+        })
+        .unwrap();
+        let (mut session, sent, _mic) = listening_push_to_talk_session();
+        let discarded = t!(voice_talk_discarded).to_string();
+        let mut needs_draw = false;
+        let mut wait_for = |session: &mut Session, what: &str, done: &dyn Fn(&Session) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !done(session) {
+                assert!(Instant::now() < deadline, "{what}");
+                drain_voice_events(session, &mut needs_draw);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let clears = |sent: &Sent| {
+            sent.lock()
+                .unwrap()
+                .iter()
+                .filter(|c| **c == ClientCommand::ClearAudio)
+                .count()
+        };
+
+        toggle_talk(&mut session);
+        assert!(session.voice().talking);
+        wait_for(&mut session, "the turn was not opened", &|_| {
+            clears(&sent) == 1
+        });
+
+        assert!(try_carry_out_while_working(
+            &mut session,
+            &config,
+            &Action::DiscardVoiceTalk
+        ));
+
+        assert!(!session.voice().talking);
+        wait_for(&mut session, "the discard was not reported", &|session| {
+            system_lines(session).contains(&discarded)
+        });
+        wait_for(&mut session, "the buffer was not cleared", &|_| {
+            clears(&sent) == 2
+        });
+        stop_voice(&mut session);
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [ClientCommand::ClearAudio, ClientCommand::ClearAudio]
+        );
+    }
+
     /// `/voice discard` is the same action as F10, and the usage line lists it.
     ///
     /// Rejects a command word that is not accepted, and a usage list that leaves it out.
@@ -1197,6 +1255,9 @@ mod tests {
         // F10 after a turn that captured audio.
         toggle_talk(&mut session);
         assert!(session.voice().talking);
+        wait_for(&mut session, "the turn was not opened", &|_| {
+            clears(&sent) == 1
+        });
         mic.lock()
             .unwrap()
             .extend(vec![2_i16; bravebot_voice::SAMPLE_RATE as usize / 10]);

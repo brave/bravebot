@@ -2746,6 +2746,7 @@ untested wire code. The transcription model stays the provider's default and has
 `verified-by: bravebot_voice::session::discarding_with_no_turn_open_does_nothing`
 `verified-by: bravebot_voice::session::a_server_detection_session_ignores_discard`
 `verified-by: bravebot_tui::app::voice::f10_discards_the_turn_and_does_nothing_with_voice_off`
+`verified-by: bravebot_tui::app::voice::f10_while_the_assistant_works_discards_the_open_turn`
 `verified-by: bravebot_tui::app::voice::voice_discard_is_a_command_word_and_is_listed`
 `verified-by: bravebot_tui::app::voice::a_discard_on_a_server_detection_session_says_how_to_turn_push_to_talk_on`
 `verified-by: bravebot_tui::app::voice::a_discard_with_no_turn_open_says_so_and_sends_nothing`
