@@ -16468,7 +16468,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let Some(kind) = argument(arguments, "kind") else {
         return Produced::problem(format!(
             "error: 'kind' is required and must be one of {}",
-            policy.delegates().names().join(", ")
+            policy.delegates().for_a_planner().names().join(", ")
         ));
     };
     let tasks = match tasks_in(arguments) {

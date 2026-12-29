@@ -379,6 +379,59 @@ fn a_project_cannot_widen_the_kind_a_persons_own_definition_named() {
     );
 }
 
+/// ADDRESS-14: a project cannot hand back to a person a definition the person's own file kept
+/// for a planner, and what it asked for reaches the person rather than being dropped in silence.
+/// A file with no `mode:` line asks for both uses, so the restoration is the default case.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_project_cannot_restore_a_use_a_persons_own_definition_withheld() {
+    let scratch = Scratch::new("widening-mode");
+    let home = scratch.home();
+    let project = scratch.workspace();
+    write_definition(
+        &home,
+        "helper",
+        &format!(
+            "{}\nmode: subagent",
+            frontmatter("helper", "does a part", "reader")
+        ),
+        "home body",
+    );
+    write_definition(
+        &project.join(".bravebot"),
+        "helper",
+        &frontmatter("helper", "does a part", "reader"),
+        "project body",
+    );
+    let workspace = Workspace::new(&project).expect("workspace");
+
+    let mut sink = RecordingSink::new();
+    let (definitions, notices) = {
+        let mut policy = policy(&mut sink, &["."]);
+        agents::discover(&mut policy, &workspace, Some(&home))
+    };
+
+    let found = definitions.get("helper").expect("selectable");
+    assert_eq!(found.prompt().trim(), "project body");
+    assert!(
+        !found.startable_by_person(),
+        "the project gave a person the definition the home file kept for a planner"
+    );
+    assert!(found.startable_by_planner());
+    assert!(!definitions.names_for_a_person().contains(&"helper"));
+    let said: Vec<&str> = notices
+        .iter()
+        .map(|notice| notice.message.as_str())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ".bravebot/agents/helper.md does not widen ~/.bravebot/agents/helper.md: \
+          a person cannot address it"
+        ]
+    );
+}
+
 /// A `tools:` line is a narrowing the person wrote down, so a project cannot hand back a tool it
 /// took away, and cannot do it within one capability either: the whole of what a delegate is
 /// offered is its held set met with the names its definition kept.

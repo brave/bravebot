@@ -6674,6 +6674,10 @@ delegate-memory-in-home =
 # value is that file's own words, both from a vouched-for file. "isolation", "checkout" and
 # "worktree" are the key and its values, and stay as they are.
 delegate-isolation-not-read = { $definition } is loaded without a checkout: its isolation line says { $value }, and only checkout and worktree ask for one
+# A definition's mode line names none of primary, subagent and all, so the definition is not loaded:
+# loading it for both uses would give the one its author meant to withhold. The definition is its
+# file's path. "mode", "primary", "subagent" and "all" are the key and its values, and stay as they are.
+delegate-mode-not-a-use = { $definition } is not loaded: its mode line must be primary, subagent or all
 # A definition's effort line names none of the five levels, so the definition loads and its
 # delegate asks for the level the spawning turn runs at. The definition is its file's path and the
 # effort is that file's own words, both from a vouched-for file. The levels are this program's own
