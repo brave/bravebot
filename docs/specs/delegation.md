@@ -302,7 +302,7 @@ watching. These are the figures with no setting. A person may lower every limit 
 `maxDelegateRounds` ([DELEGATE-59](#DELEGATE-59)), which holds each to the smaller of its own figure
 and the setting. The call sets no round bound at all. On the limiting round the delegate loses its
 tools rather than its run, and answers with what it has. [DELEGATE-29](#DELEGATE-29) adds a bound in
-tokens. A goal ([DELEGATE-69](#DELEGATE-69)) adds no round: the rounds a delegate makes after it is
+tokens. A goal ([DELEGATE-70](#DELEGATE-70)) adds no round: the rounds a delegate makes after it is
 sent back for its goal are counted as any round is and come inside this bound, never past it.
 
 A round is one reply of the delegate with its tool calls, however many calls it holds, and the
@@ -398,7 +398,7 @@ fixed category, said to the planner only for a limit, an outage, a silence or a 
 ([BACKEND-37](backends.md#BACKEND-37)): the bound is two counts this driver holds, not a reason
 read off a service's answer.
 
-A delegate with a goal ([DELEGATE-69](#DELEGATE-69)) has the outcome of its goal said in the same
+A delegate with a goal ([DELEGATE-70](#DELEGATE-70)) has the outcome of its goal said in the same
 place and by the same means, beside the bound sentence where the bound also ended it.
 
 **Why this case and not only the answering one.** It is the common way the bound is reached rather
@@ -485,7 +485,7 @@ and keeps the lower, so a project file can lower a person's own budget and canno
 
 The budget is spent when the tokens the delegate's backend reported, those of the delegates it
 collected included, reach it. The tokens of the judge of the delegate's goal
-([DELEGATE-69](#DELEGATE-69)) are counted in both totals, since the judge reads only what the
+([DELEGATE-70](#DELEGATE-70)) are counted in both totals, since the judge reads only what the
 delegate itself read, so a goal cannot spend more than the budget allows. The tokens of a check over
 content nobody vouched for and of a processor are not counted: what a check or a processor writes depends on the content it read,
 which the delegate cannot, so its size must not decide what the delegate is told or when it loses
@@ -495,7 +495,7 @@ with that total. A tool decides which usage is a check's or a processor's, and t
 read to decide it. A processor request that failed after its service reported usage is a
 processor's usage as well. The delegate then loses its tools for its next request and answers
 with what it has, as it does on its limiting round ([DELEGATE-6](#DELEGATE-6)), and its goal, if it
-has one, ends as budget spent without a judge being asked again ([DELEGATE-69](#DELEGATE-69)). It is not asked
+has one, ends as budget spent without a judge being asked again ([DELEGATE-70](#DELEGATE-70)). It is not asked
 the session limit's question
 ([TURN-8](turns.md#TURN-8)): that question goes to a person, and a delegate has none. What an
 advisor spends is counted in both totals, because the advisor is asked from the planner's own
@@ -815,7 +815,7 @@ made, whether a program ran after its last write (or that it made no writes), an
 wrote, at most ten with how many more, never whether anything passed ([GROUND-2](grounding.md#GROUND-2), [CHECKOUT-18](checkouts.md#CHECKOUT-18));
 how its goal ended, how many times it was sent back, and for a
 goal it gave up the judge's last reason, quoted and said to be the judge's words and not the
-driver's ([DELEGATE-69](#DELEGATE-69)); that its scratch directory was removed, where the driver made
+driver's ([DELEGATE-70](#DELEGATE-70)); that its scratch directory was removed, where the driver made
 one for it alone ([DELEGATE-34](#DELEGATE-34)); and how long the delegate ran and how long the turn has run
 since the prompt, each in whole minutes.
 
@@ -2285,7 +2285,7 @@ recorded `stopped` and not `finished`, because its report says it may not be fin
 compares two counts it holds with the two bounds and does not read the report, so a task that depends
 on it does not start on work that may be half done.
 
-A delegate that has a goal ([DELEGATE-69](#DELEGATE-69)) whose outcome is anything but met is
+A delegate that has a goal ([DELEGATE-70](#DELEGATE-70)) whose outcome is anything but met is
 recorded `stopped` as well, and not `finished`, so a task that depends on it does not start on work
 the judge did not accept. A delegate whose goal was met is recorded `finished`. The driver reads the
 outcome it reached and not the report.
@@ -3231,7 +3231,7 @@ next across the whole file. The kinds are:
   stated, so a retried attempt that stated usage added to a final reply that stated none is
   unstated. The planner's requests are not in the file. `purpose` is a fixed
   word: `planner` for a delegate's round reply, and for any other request the delegate's context
-  paid for, `compaction`, `processor`, `check`, `server`, `advisor`, `image` or `goal` (the judge of a delegate's goal, DELEGATE-69). A line with no
+  paid for, `compaction`, `processor`, `check`, `server`, `advisor`, `image` or `goal` (the judge of a delegate's goal, DELEGATE-70). A line with no
   `purpose` is a round reply. A line is written when the request was counted, so for a delegate
   whose `request` lines all hold counts, the sum of `tokens` over the `request` lines whose `at_ms`
   is no later than a time is the delegate's usage up to it. A delegate with a `request` line that
@@ -3260,7 +3260,7 @@ fails the run.
 
 **Replay.** The environment variable `BRAVEBOT_SWARM_REPLAY`, set to the path of a record, makes
 the delegates of the run take their answers from it. The planner still calls its model. No model
-request is sent for a delegate. No judge of a delegate's goal is asked either: a replayed delegate with a goal is sent back, with no judge request, no spend and a fixed sentence of the driver's as the user turn, while answers are still recorded for it, and finishes with its last recorded answer, reporting no goal outcome ([DELEGATE-69](#DELEGATE-69)). Answers are taken in order, for each delegate number. The
+request is sent for a delegate. No judge of a delegate's goal is asked either: a replayed delegate with a goal is sent back, with no judge request, no spend and a fixed sentence of the driver's as the user turn, while answers are still recorded for it, and finishes with its last recorded answer, reporting no goal outcome ([DELEGATE-70](#DELEGATE-70)). Answers are taken in order, for each delegate number. The
 replayed answer is adopted as model output, so the kernel labels it as it labels any reply, and
 the stored label is only an upper bound: the result carries the meet of the two, never a better
 label than either ([LABEL-7](labels.md#LABEL-7)). An untrusted recorded answer has no words in the
@@ -3604,12 +3604,12 @@ has asked for sixteen million without being told.
 `verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
 
-<a id="DELEGATE-69"></a>
-### DELEGATE-69: a delegate may have a goal, a condition its own transcript must show before it is let go
+<a id="DELEGATE-70"></a>
+### DELEGATE-70: a delegate may have a goal, a condition its own transcript must show before it is let go
 
 A delegate may be given a goal: one condition, in a sentence or two and at most 4,000 characters,
 that the delegate's own transcript can show. It is set by the `goal` of the `spawn_agent` call
-([AGENT-11](tools/spawn-agent.md#AGENT-11)) or by a `goal:` line in its definition, and the call's
+([AGENT-12](tools/spawn-agent.md#AGENT-12)) or by a `goal:` line in its definition, and the call's
 overrides the definition's. A call without one leaves the definition's in force, and a delegate
 with neither has no goal, is never judged and ends when it answers. In a fan-out one goal applies
 to every delegate the call starts. An empty `goal:` line names none. A `goal:` line longer than a
@@ -3658,7 +3658,9 @@ a delegate makes after it is sent back are rounds of its own bound. They are cou
 [DELEGATE-6](#DELEGATE-6) as any round is and come inside it, never past it, so a goal does not
 lengthen a delegate and the five is a cap beneath the bound and not an addition to it. The tokens a
 judge request spends are counted toward the delegate's token budget and its spend, as an advisor's
-are, since the judge reads only what the delegate itself read ([DELEGATE-29](#DELEGATE-29)).
+are, since the judge reads only what the delegate itself read ([DELEGATE-29](#DELEGATE-29)). A
+share of a call's `total_budget` ([DELEGATE-69](#DELEGATE-69)) is a delegate's own token budget, so
+the judge's tokens are counted against the share and a goal cannot spend what the call capped.
 
 **How it ends, and how the report says so.** One of six outcomes, which the driver writes beside
 the report as it writes the bound sentence ([DELEGATE-26](#DELEGATE-26)), so it reaches the

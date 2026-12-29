@@ -187,7 +187,7 @@ pub(super) fn budget_sentences(
     }
 }
 
-/// How a delegate's goal ended, for the person's note and for the planner (DELEGATE-69): one of
+/// How a delegate's goal ended, for the person's note and for the planner (DELEGATE-70): one of
 /// six outcomes, chosen from the outcome the driver decided, and the count of times the work was
 /// sent back.
 ///
@@ -689,7 +689,7 @@ pub(super) fn used_its_bound(ran: Option<(Duration, usize)>, limit: Limit, token
 }
 
 /// Whether a delegate that came back with a report had a goal the judge did not accept: one that
-/// was set and whose outcome is anything but met (DELEGATE-38, DELEGATE-69). Decided from the
+/// was set and whose outcome is anything but met (DELEGATE-38, DELEGATE-70). Decided from the
 /// outcome the driver reached, never from the report. Such a delegate is not recorded `finished`,
 /// so a task that depends on it does not start on work the judge did not accept.
 pub(super) fn goal_not_met(goal: Option<&crate::goal::DelegateGoalResult>) -> bool {
@@ -915,7 +915,7 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    /// DELEGATE-69 (R18-R22, R29-R32). Each of the six ways a delegate's goal ends is its own
+    /// DELEGATE-70 (R18-R22, R29-R32). Each of the six ways a delegate's goal ends is its own
     /// sentence for the planner, with the count of sent-back rounds where there is one, and the
     /// person's clause reads from the catalog and never holds the judge's words.
     ///
@@ -969,7 +969,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-69. A delegate that gave up because the judge said not met and gave no reason is
+    /// DELEGATE-70. A delegate that gave up because the judge said not met and gave no reason is
     /// told without an empty quotation, and the sentences say the judge gave none and do not say it
     /// could not be reached.
     ///
@@ -995,7 +995,7 @@ mod tests {
         }
     }
 
-    /// DELEGATE-69. A judge that could not be reached, read or trusted, with no reason given
+    /// DELEGATE-70. A judge that could not be reached, read or trusted, with no reason given
     /// before, is its own sentence, and its kind on the trail is gave up.
     ///
     /// Rejects: the sentence of a judge that answered with no reason, and a kind of its own on the

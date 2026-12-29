@@ -446,11 +446,11 @@ can spend sixteen million.
 `verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
 
-<a id="AGENT-11"></a>
-### AGENT-11: `goal` sets the condition each delegate is judged against, and is read only after the integrity gate
+<a id="AGENT-12"></a>
+### AGENT-12: `goal` sets the condition each delegate is judged against, and is read only after the integrity gate
 
 `goal` is optional: a string, a condition in a sentence or two, at most 4,000 characters, that the
-delegate's own transcript can show ([DELEGATE-69](../delegation.md#DELEGATE-69)). Each delegate the
+delegate's own transcript can show ([DELEGATE-70](../delegation.md#DELEGATE-70)). Each delegate the
 call starts carries it in place of its definition's `goal:`, and a call without the field leaves the
 definition's in force. In a fan-out the one goal applies to every delegate the call starts. After
 each round the delegate is judged against it and sent back with the judge's reason while it is not

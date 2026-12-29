@@ -4,7 +4,7 @@
 // You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! A delegate started with a goal is judged through a whole turn, and the planner is told how the
-//! goal ended (DELEGATE-69).
+//! goal ended (DELEGATE-70).
 //!
 //! The unit tests of the turn drive `turn::delegated` and the join separately. This one goes
 //! through `delegate::run`, which is the only place the outcome's goal result is carried from the

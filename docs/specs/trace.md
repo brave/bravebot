@@ -488,7 +488,7 @@ ok      delegate: d1: ended after 2.0s and 4 of 60 rounds on claude-opus at effo
 
 The cause comes from which way the result came back, the run's round count and the failure's
 category. None of it is text a service or a tool produced, so the entry holds no content (TRACE-2).
-A delegate that has a goal ([DELEGATE-69](delegation.md#DELEGATE-69)) also has it recorded, as
+A delegate that has a goal ([DELEGATE-70](delegation.md#DELEGATE-70)) also has it recorded, as
 an entry of its own that names the delegate by its number: one at the end of the goal, giving its
 outcome (met, can never be met, gave up or budget spent) and the number of rounds it took. No
 entry is made for each judgement. The reason the judge gave is model text and the condition is

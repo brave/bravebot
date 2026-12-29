@@ -46,7 +46,7 @@ command at all, and that only a key press produces one, is [commands.md](command
 
 **A delegate may have a goal of its own.** It is not this goal: a person's `/goal` is judged after
 each turn of the session, and a delegate's is set by the planner's call or a definition and judged
-after each of that delegate's rounds ([DELEGATE-69](delegation.md#DELEGATE-69)). It reuses the
+after each of that delegate's rounds ([DELEGATE-70](delegation.md#DELEGATE-70)). It reuses the
 judge, the three verdict words ([GOAL-4](#GOAL-4)), the driver's sentence that sends the work back
 ([GOAL-7](#GOAL-7)), the gate on reading a verdict ([GOAL-5](#GOAL-5)), the stop on rounds with no
 tool call ([GOAL-20](#GOAL-20)) and the model of [GOAL-19](#GOAL-19). It differs in who sets it
@@ -579,7 +579,7 @@ model that answered. The judge is still offered no tools and still gets one roun
   observation that satisfies it, so it spends all ten rounds and gives up. Nothing here can tell
   such a condition from one that is merely not met yet, and nothing warns about it in advance. A
   delegate's goal is warned about in the description of the call that sets it
-  ([AGENT-11](tools/spawn-agent.md#AGENT-11)), and a person's `/goal` is not.
+  ([AGENT-12](tools/spawn-agent.md#AGENT-12)), and a person's `/goal` is not.
 - **A wait costs a round of tools every deadline.** A `run` is killed at five minutes, or at ten if
   it asked for the longest deadline it may have, so waiting for something slower than that is
   `sleep` and another look, repeatedly, and each look is

@@ -23,7 +23,7 @@ guards:
       - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
       - crates/agent/src/swarm_record.rs: 1
-      - crates/agent/src/tools.rs: 37
+      - crates/agent/src/tools.rs: 38
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/work_items.rs: 1
@@ -88,7 +88,7 @@ guards:
       - crates/core/tests/adaptive_adversarial.rs: 5
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 99
+      - crates/core/src/policy.rs: 100
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/elicitation.rs: 1
       - crates/mcp/tests/http.rs: 8
@@ -142,7 +142,7 @@ guards:
       - crates/core/src/value.rs: 6
   - symbol: Declassification::authorise
     sites:
-      - crates/core/src/policy.rs: 92
+      - crates/core/src/policy.rs: 93
   - symbol: SlotStore::path_of
     sites:
       - crates/core/src/policy.rs: 5

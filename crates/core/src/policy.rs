@@ -262,7 +262,7 @@ pub struct DelegateChoices<'a> {
     pub delegates_of_the_call: usize,
     pub model: Option<&'a Labelled<String>>,
     pub effort: Option<&'a Labelled<String>>,
-    /// The condition the call judges every delegate it starts against (DELEGATE-69). Read as the
+    /// The condition the call judges every delegate it starts against (DELEGATE-70). Read as the
     /// task is: refused where it is private, and read only after the integrity gate.
     pub goal: Option<&'a Labelled<String>>,
     pub models_of_the_call: &'a [Option<Labelled<String>>],
@@ -8536,7 +8536,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         }
 
         // A condition is read to a judge and said to a planner, so it is the task's own kind of
-        // text: private content must not become part of what steers a delegate (DELEGATE-69).
+        // text: private content must not become part of what steers a delegate (DELEGATE-70).
         if let Some(label) = goal.map(Labelled::label).filter(|label| !label.is_public()) {
             return Err(self.deny(
                 "delegate",
@@ -8630,7 +8630,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
 
         // Read now and not before the integrity gate, as the task is. Where the delegate's
         // definition gives its answer a shape it is one request with no round to judge, so a goal
-        // for it is refused with the form that is accepted (DELEGATE-66, DELEGATE-69).
+        // for it is refused with the form that is accepted (DELEGATE-66, DELEGATE-70).
         let goal = goal.map(|named| {
             let proof = Declassification::authorise("the condition a delegate is judged against");
             named.clone().declassify(&proof).trim().to_string()
@@ -32372,7 +32372,7 @@ five
             definitions
         }
 
-        /// DELEGATE-69. The goal a call names replaces the definition's in the spec, a call naming
+        /// DELEGATE-70. The goal a call names replaces the definition's in the spec, a call naming
         /// none leaves the definition's, a call naming one for a definition without any gives that
         /// one, and the goal is trimmed. Rejects: a gate that lets the definition's goal win, one
         /// that drops the call's, one that clears the definition's when the call names none, and
@@ -32415,7 +32415,7 @@ five
             assert_eq!(start(&mut policy, "worker", None).goal(), None);
         }
 
-        /// DELEGATE-69. A goal never widens what the delegate is: kind, tools, rounds and budget
+        /// DELEGATE-70. A goal never widens what the delegate is: kind, tools, rounds and budget
         /// are those of the same call without one. Rejects: a gate that lets a goal change the
         /// bounds the definition or the call fixed.
         #[test]
@@ -32464,7 +32464,7 @@ five
             );
         }
 
-        /// DELEGATE-69, DELEGATE-30. A goal is for a delegate the parent may already start: where
+        /// DELEGATE-70, DELEGATE-30. A goal is for a delegate the parent may already start: where
         /// the list a definition holds leaves a kind out, or the name is no definition, naming a
         /// goal changes neither the refusal nor anything else, and no number is taken. Rejects: a
         /// gate that lets a goal select a delegate the list left out, one that reads the goal
@@ -32523,7 +32523,7 @@ five
             assert_eq!(child.delegates_started().count(), 1);
         }
 
-        /// DELEGATE-69, AGENT-7. A goal written from private content is refused, a goal in a run
+        /// DELEGATE-70, AGENT-7. A goal written from private content is refused, a goal in a run
         /// that has met something untrusted is refused by the integrity gate without being read,
         /// and nothing starts either way. Rejects: a gate that reads the goal without its label, and
         /// one that checks the goal ahead of the integrity gate so the refusal repeats it.
@@ -32601,7 +32601,7 @@ five
             assert!(!said.contains("total_budget"), "{said}");
         }
 
-        /// DELEGATE-66, DELEGATE-69. A goal for a definition that gives its answer a shape is
+        /// DELEGATE-66, DELEGATE-70. A goal for a definition that gives its answer a shape is
         /// refused with the form that is accepted and takes no number, and the same definition
         /// started without a goal still starts. Rejects: a gate that carries a goal onto a
         /// one-request delegate, and one that refuses the definition whatever the call says.
@@ -32640,7 +32640,7 @@ five
             assert_eq!(plain.goal(), None);
         }
 
-        /// DELEGATE-69. A delegate's own spawn call sets the goal of its child only: the delegate's
+        /// DELEGATE-70. A delegate's own spawn call sets the goal of its child only: the delegate's
         /// spec keeps what its parent fixed, and a grandchild's goal is the one its parent wrote,
         /// not an inherited one. Rejects: a gate that passes a parent's goal down to every child,
         /// and one whose child's goal writes back to the spec it was started from.
@@ -34360,7 +34360,7 @@ five
             );
         }
 
-        /// DELEGATE-69, TRACE-2, TRACE-8 (R37). The record of how a delegate's goal ended names the
+        /// DELEGATE-70, TRACE-2, TRACE-8 (R37). The record of how a delegate's goal ended names the
         /// fixed kind of ending and the count of times the work was sent back, and never the judge's
         /// last reason, which is model text. `GoalEnded` has no field that could hold it, so the record
         /// is built from the kind and the count alone; the test pins each of the four sentences.

@@ -1606,7 +1606,7 @@ fn goals_of(arguments: &Value) -> (Vec<Option<String>>, String, bool) {
     (goals, told, produced.failed)
 }
 
-/// DELEGATE-69. The `goal` a call names is the one every delegate of the call carries, `each`
+/// DELEGATE-70. The `goal` a call names is the one every delegate of the call carries, `each`
 /// included, in place of the definition's; a call naming none leaves the definition's, and a
 /// definition with none leaves none. Rejects: a handler that drops the field, one that gives it to
 /// the first delegate of a fan-out only, one where the definition's goal wins, and one that
@@ -1643,7 +1643,7 @@ fn a_calls_goal_reaches_every_delegate_in_place_of_the_definitions() {
     );
 }
 
-/// DELEGATE-69. A goal that is not a non-empty string of at most the cap is refused with the form
+/// DELEGATE-70. A goal that is not a non-empty string of at most the cap is refused with the form
 /// that is accepted, and no delegate starts. Rejects: a parser that reads an empty or padded-blank
 /// goal as none, one that stringifies a number or list, one that cuts a long goal to the cap, and
 /// one that starts the delegate before it has read the field.
@@ -1679,7 +1679,7 @@ fn a_goal_that_is_not_a_condition_is_refused_and_starts_nothing() {
     );
 }
 
-/// DELEGATE-66, DELEGATE-69. A goal named for a definition that gives its answer a shape is
+/// DELEGATE-66, DELEGATE-70. A goal named for a definition that gives its answer a shape is
 /// refused in words that name the accepted form, and the same call without the goal starts.
 /// Rejects: a handler that carries the goal onto a one-request delegate, and one that refuses the
 /// definition whatever the call says.
@@ -1696,7 +1696,7 @@ fn a_goal_for_an_answer_shaped_definition_is_refused_in_the_call() {
     assert!(!failed && goals == [None], "{told}");
 }
 
-/// DELEGATE-69, DELEGATE-30. A goal for a delegate the parent may not start changes nothing: the
+/// DELEGATE-70, DELEGATE-30. A goal for a delegate the parent may not start changes nothing: the
 /// refusal is the one the same call has without the goal, and no delegate starts. Rejects: a
 /// handler that lets a goal select a name the parent's list left out, and one whose refusal
 /// differs once a goal is named.
@@ -1782,7 +1782,7 @@ fn a_goal_for_a_kind_the_parent_may_not_start_is_refused_like_the_same_call_with
     assert!(!allowed.1 && allowed.2 == 1, "{}", allowed.0);
 }
 
-/// DELEGATE-69. The planner is offered `goal` as an optional string, and no tool a delegate
+/// DELEGATE-70. The planner is offered `goal` as an optional string, and no tool a delegate
 /// holds can write one: the schemas of every other tool carry no `goal` field that sets a
 /// delegate's own. Rejects: a schema without the field, one that requires it, and a second tool
 /// (a board write, a message) that takes a `goal` for the caller's own run.
@@ -1821,7 +1821,7 @@ fn only_spawn_agent_offers_a_goal_and_it_is_optional() {
     }
 }
 
-/// DELEGATE-69, AGENT-11 (R23, R24, R29-R33 description half). The description of `goal` warns the
+/// DELEGATE-70, AGENT-12 (R23, R24, R29-R33 description half). The description of `goal` warns the
 /// planner of what the judge sees and of what burns the rounds: only the delegate's own transcript
 /// (commands run, writes made, its text), a judgement after each round, at most five sent-back
 /// rounds, the judge's tokens counted against the budget, and that a condition the transcript

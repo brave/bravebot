@@ -165,7 +165,7 @@ const REPLAYED_SEND_BACK: &str = "Carry on.";
 
 /// What a delegate answered from a replay does with an answer: it is sent back, with no judge
 /// asked and no spend, while answers are still recorded for it, and it finishes where none are, with
-/// no goal outcome (DELEGATE-64, DELEGATE-69). The queue is finite, so the sends back end.
+/// no goal outcome (DELEGATE-64, DELEGATE-70). The queue is finite, so the sends back end.
 fn replayed_answer<S: Sink>(
     state: &mut State<'_>,
     policy: &mut Policy<'_, S>,
@@ -211,7 +211,7 @@ fn judge<S: Sink>(
     // A delegate answered from a replay is sent to no model, and the judge is one, so no judge is
     // asked and nothing is spent on one. The delegate is sent back while answers are still
     // recorded for it, so that its later rounds replay, and finishes at its last recorded answer
-    // with no goal outcome, as one that was never judged does (DELEGATE-64, DELEGATE-69). The end
+    // with no goal outcome, as one that was never judged does (DELEGATE-64, DELEGATE-70). The end
     // of the turn records the answer it finishes with.
     if crate::swarm_record::replays(state.swarm_record.as_ref(), policy) {
         return replayed_answer(state, policy, conversation, completion);
@@ -235,7 +235,7 @@ fn judge<S: Sink>(
     }
     // No judge is asked where there is no round left to send the delegate back to: its tools are
     // gone, on its limiting round or in the wrap-up before its token limit, so another request
-    // would be the same answer (DELEGATE-69).
+    // would be the same answer (DELEGATE-70).
     if !state.may_call_tools {
         let outcome = held.without_tools();
         held.end(outcome);
@@ -258,7 +258,7 @@ fn judge<S: Sink>(
         Err(failure) => {
             charge_a_failed_judge(state, policy, &failure);
             // A stop that landed while the request was out is a stop, which reports no goal
-            // outcome (DELEGATE-69), and not a judge that could not be reached.
+            // outcome (DELEGATE-70), and not a judge that could not be reached.
             if stopped(&inputs) {
                 return Err(TurnError::Cancelled { attempts: None });
             }

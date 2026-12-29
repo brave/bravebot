@@ -375,7 +375,7 @@ pub struct Definition {
     /// may not take it away.
     budget: Option<u64>,
     /// The condition its delegate is judged against after each round, where the definition names
-    /// one (DELEGATE-69). The call's own condition takes its place.
+    /// one (DELEGATE-70). The call's own condition takes its place.
     ///
     /// `None` is no goal. Held to [`MOST_GOAL_CHARS`] where it is set, never read as a command,
     /// and carried to no delegate whose definition gives its answer a shape, which is one request
@@ -620,7 +620,7 @@ impl Definition {
     }
 
     /// The condition its delegate is judged against, where the definition names one
-    /// (DELEGATE-69).
+    /// (DELEGATE-70).
     pub fn goal(&self) -> Option<&str> {
         self.goal.as_deref()
     }
@@ -1283,7 +1283,7 @@ impl DelegateId {
 /// number.
 pub const TURN_NUMBER: &str = "turn";
 
-/// The most characters a delegate's goal may hold, as a task is held (DELEGATE-69).
+/// The most characters a delegate's goal may hold, as a task is held (DELEGATE-70).
 pub const MOST_GOAL_CHARS: usize = 4_000;
 
 /// Whether `condition` can be a goal: something once trimmed, and no more than
@@ -1637,7 +1637,7 @@ pub struct DelegateSpec {
     /// Whether its share of the call's `total_budget` lowered `budget` (DELEGATE-69).
     lowered_by_total: bool,
     /// The condition it is judged against after each round, where the call or its definition named
-    /// one (DELEGATE-69). The call's wins.
+    /// one (DELEGATE-70). The call's wins.
     ///
     /// Fixed by [`crate::policy::Policy::before_delegate_or_wait`] from the parent's call and a
     /// definition in the trusted set, and read by nothing that can write it: no method of the spec
@@ -1786,7 +1786,7 @@ impl DelegateSpec {
     }
 
     /// Judge it against the condition the `spawn_agent` call named, in place of its definition's,
-    /// where the call named one (DELEGATE-69). `None` leaves the definition's.
+    /// where the call named one (DELEGATE-70). `None` leaves the definition's.
     ///
     /// Set by the kernel from the call's own field once the integrity gate has passed, never from
     /// a word a delegate or a processor wrote.
@@ -1955,7 +1955,7 @@ impl DelegateSpec {
     }
 
     /// The condition it is judged against after each round, where the call or its definition named
-    /// one (DELEGATE-69). `None` is a delegate that ends when it answers.
+    /// one (DELEGATE-70). `None` is a delegate that ends when it answers.
     ///
     /// A condition is never an instruction to the kernel: it is read to the judge and said back to
     /// the delegate, and it widens no kind, tool, server, checkout, round bound or budget.
@@ -3841,7 +3841,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-69: a later definition of the same name that names no goal keeps the one the
+    /// DELEGATE-70: a later definition of the same name that names no goal keeps the one the
     /// earlier definition named, so a project or plugin file of that name cannot lift the
     /// condition the person's own file holds its delegate to.
     ///
@@ -3884,7 +3884,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-69: a goal only judges, it grants nothing, so a later definition naming its own
+    /// DELEGATE-70: a goal only judges, it grants nothing, so a later definition naming its own
     /// goal is the one in force, as its body is.
     ///
     /// Rejects: a merge that keeps the earlier goal over the later definition's own.
@@ -3908,7 +3908,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-69: a delegate whose answer is read by a shape is not judged, so a later
+    /// DELEGATE-70: a delegate whose answer is read by a shape is not judged, so a later
     /// definition that adds an answer shape to a definition holding a goal leaves the spec with
     /// no goal, though the definition still names one.
     ///

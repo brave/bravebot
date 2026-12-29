@@ -199,7 +199,7 @@ No new row is needed in [LABEL-8](labels.md#LABEL-8). The counts are bravebot's 
 <a id="GROUND-7"></a>
 ### GROUND-7: a delegate's goal judge is given the delegate's own record
 
-The judge of a delegate's goal ([DELEGATE-69](delegation.md#DELEGATE-69)) is given the same paragraph as [GROUND-4](#GROUND-4) gives a session's: how many commands the delegate ran and how many writes it made since it started, whether a command ran after the last write, and that the counts are bravebot's own and say nothing about what a command did. They are the counts of that delegate alone, which the driver already keeps for its note ([GROUND-1](#GROUND-1)), and not those of the planner or of any other delegate. Each judgement reads the totals so far.
+The judge of a delegate's goal ([DELEGATE-70](delegation.md#DELEGATE-70)) is given the same paragraph as [GROUND-4](#GROUND-4) gives a session's: how many commands the delegate ran and how many writes it made since it started, whether a command ran after the last write, and that the counts are bravebot's own and say nothing about what a command did. They are the counts of that delegate alone, which the driver already keeps for its note ([GROUND-1](#GROUND-1)), and not those of the planner or of any other delegate. Each judgement reads the totals so far.
 
 **Why.** A delegate that says its tests pass and ran no command is the first case this spec names, and a goal that sends it back on the strength of its own sentence would settle it on the same claim. The verdict still decides ([GROUND-5](#GROUND-5)), and the sentence is fixed text and numbers ([GROUND-6](#GROUND-6)).
 
