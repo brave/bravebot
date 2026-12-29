@@ -892,10 +892,8 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
                 state.answering(&completion.calls),
             )?;
             // A question the planner was shown and left unanswered is declined, so its delegate
-            // goes on rather than waiting on a wake that cannot come (DELEGATE-70).
-            for working in delegates.iter() {
-                working.stop.decline_seen_question();
-            }
+            // goes on rather than waiting on a wake that cannot come (DELEGATE-71).
+            super::decline_seen_questions(delegates);
             // Asked again when the first delegate ends or a line is typed, while the others
             // keep working (DELEGATE-17). A stop falls back to joining every delegate, so the
             // turn still does not end while one works.
@@ -3018,6 +3016,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         conversation.board().message_fields(),
     );
     let inherited = super::Inherited {
+        parent_may_answer: super::Inherited::may_answer(&state.offered),
         tools: team_tools,
         system: system.clone().without_trusted("kept facts"),
     };
@@ -3427,6 +3426,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         }
     }
     let inherited = super::Inherited {
+        parent_may_answer: super::Inherited::may_answer(&state.offered),
         tools: state.offered.clone(),
         system: next_system.without_trusted("kept facts"),
     };

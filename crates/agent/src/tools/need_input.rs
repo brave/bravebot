@@ -2,11 +2,13 @@
 //! planner's answer is the call's result (issue 5682).
 //!
 //! The question is held on the delegate's [`DelegateStop`] and the call blocks until the planner
-//! answers, the stop is asked for, or the turn is cancelled. At most [`MOST_QUESTIONS`] are put,
-//! each at most [`MOST_QUESTION_CHARACTERS`] long. A context that has read content it does not
-//! trust may not ask at all, so a question cannot carry what an injected page told it to say, and
-//! nothing is opened. The trail records the delegate's number and the question's number and never
-//! a word of either side's text.
+//! answers, the stop is asked for, the turn is cancelled, the turn closes its questions because it
+//! will answer no more, or the planner is shown the question and replies without answering it. At
+//! most [`MOST_QUESTIONS`] are put, each at most [`MOST_QUESTION_CHARACTERS`] long. A context that
+//! has read content it does not trust, or holds private content, may not ask at all, so a question
+//! cannot carry what an injected page told it to say or private words to the planner, and nothing
+//! is opened. A private answer is held by the delegate's context from then on. The trail records
+//! the delegate's number and the question's number and never a word of either side's text.
 //!
 //! [`DelegateStop`]: bravebot_core::cancel::DelegateStop
 //! [`MOST_QUESTIONS`]: bravebot_core::cancel::MOST_QUESTIONS
@@ -66,6 +68,8 @@ pub(super) fn need_input<S: Sink>(
     match asked {
         Asked::Answered(text, label) => {
             policy.record_delegate_answer(id, asked_number.get(), true);
+            // The words reach this context, so it holds what they held (DELEGATE-71).
+            policy.heard_from_the_planner(label);
             Produced::new(
                 bravebot_core::value::Labelled::new(text, label),
                 "the planner's answer",

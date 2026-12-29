@@ -3875,7 +3875,9 @@ when that delegate has no open question and when it has ended.
 
 The answer is the result of the delegate's call, carrying the confidentiality of the planner's
 context at the moment it answers (its own words, so trusted), so a planner holding private content
-does not hand it to the delegate as public. The delegate carries on with the same conversation. It changes none of the delegate's kind, tools, servers,
+does not hand it to the delegate as public. The delegate's context holds that confidentiality from
+then on, as it holds what any private result it read held. The delegate carries on with the same
+conversation. It changes none of the delegate's kind, tools, servers,
 budget or checkout: delegation creates no authority ([DELEGATE-2](#DELEGATE-2)). Rounds and tokens
 keep counting through the wait and after it, against the bounds the delegate began with.
 
@@ -3888,13 +3890,18 @@ leaves a question it was shown unanswered (the turn then goes on), and the call 
 fixed sentence saying the planner did not answer. The delegate still asks no person, and `ask_user`
 stays refused to it while it waits ([DELEGATE-12](#DELEGATE-12)). A question is held on the asking
 delegate's own stop and read by the list of the turn that started it, so a delegate started by a
-delegate asks the delegate that started it. (The tests show that stops of separate delegates do not
-see each other's questions; they do not exercise the driver's wiring of a whole tree.)
+delegate asks the delegate that started it.
+
+`need_input` is offered only where the turn that starts the delegate was offered `job_output`, the
+tool that answers it. A delegate started by a reader, or by a planner run without the shell, is not
+offered it, and a call to it is answered as a tool that does not exist. A delegate that inherits its
+parent's list does not keep a `need_input` that was on it unless its own definition names the tool.
 
 The trail records a `delegate_question` entry when a question is put and a `delegate_answer` entry
 when it is answered or released, each naming the delegate number and the count of questions asked
 ("question N of 3"; a release before any question was put names no count), and neither holding any
-word of the question or the answer. A turn that takes no planner reply, such as a board retry, declines a question the planner was shown after each wake, so its delegate goes on.
+word of the question or the answer. A turn that takes no planner reply, such as a board retry, tells
+the planner of a question after each wake and declines it, so its delegate goes on.
 
 **Why.** A delegate missing one fact either guesses or ends and is started again with the
 conversation lost. Parking it for one question keeps what it has read and spent, while the planner,
@@ -3903,9 +3910,7 @@ which can reach the person, supplies the fact.
 **Known costs.** Parking holds the delegate's thread while the planner is slow to answer. The
 delegate is lost if the session ends, which is not a resume: a delegate that exited stays exited
 (issue #3433 is not built). A question is always from a public, trusted context, so it is quoted as
-the delegate's words. `job_output` needs the shell capability, and the offer of `need_input` does
-not know its parent's: a delegate started by a reader or by a `--no-shell` planner may be told to
-answer with a tool that parent cannot call, and its question then waits for its stop.
+the delegate's words.
 
 `verified-by: bravebot_core::cancel::an_unanswered_question_is_released_by_the_stop`
 `verified-by: bravebot_core::cancel::an_unanswered_question_is_released_by_a_cancel`
@@ -3920,6 +3925,8 @@ answer with a tool that parent cannot call, and its question then waits for its 
 `verified-by: bravebot_agent::tools::tests::need_input::a_question_from_a_context_holding_private_content_is_refused_and_opens_nothing`
 `verified-by: bravebot_agent::tools::tests::need_input::an_answer_from_a_private_planner_context_is_private_to_the_delegate`
 `verified-by: bravebot_agent::turn::an_inherited_list_gains_need_input_only_for_a_definition_that_names_it`
+`verified-by: bravebot_agent::turn::the_turn_wakes_when_a_delegate_puts_a_question`
+`verified-by: bravebot_agent::turn::joining_every_delegate_releases_one_parked_on_a_question`
 `verified-by: bravebot_agent::turn::a_question_shown_in_a_run_with_no_planner_reply_is_declined_so_the_delegate_goes_on`
 `verified-by: bravebot_agent::turn::the_planner_is_told_in_the_drivers_words_that_a_delegate_stopped_to_ask`
 `verified-by: bravebot_agent::tools::tests::arguments::a_planner_answer_continues_the_same_delegate_and_widens_nothing`

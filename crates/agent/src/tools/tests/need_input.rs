@@ -16,17 +16,14 @@ struct Called {
     said: String,
     trusted: bool,
     private: bool,
+    /// Whether the delegate's own context holds private content once the call returned.
+    context_private: bool,
     confirmer_questions: usize,
     gates: Vec<(String, String)>,
 }
 
 /// Dispatch `name` with `arguments` as delegate 1, a reader, whose tools line is `confined_to` and
 /// whose stop token is `stop`, from a context at `integrity`.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "the call's arguments are built for it and owned by it"
-)]
 fn called(
     name: &str,
     arguments: serde_json::Value,
@@ -104,6 +101,8 @@ fn called_holding(
             &call,
         )
     });
+    // Read before `told` lets the words in, so it is what the call itself left the context holding.
+    let context_private = policy.context_confidentiality() != Confidentiality::Public;
     let said = told(&mut policy, &output.text);
     let trusted = output.text.label().integrity == Integrity::Trusted;
     let private = output.text.label().confidentiality != Confidentiality::Public;
@@ -120,6 +119,7 @@ fn called_holding(
         said,
         trusted,
         private,
+        context_private,
         confirmer_questions: confirmer.asked,
         gates,
     }
@@ -183,7 +183,7 @@ fn take_the_question(stop: &DelegateStop) -> (usize, String) {
     panic!("the delegate never put its question");
 }
 
-/// DELEGATE-70: a blank question, an over-long one, and one from a delegate already asked to stop
+/// DELEGATE-71: a blank question, an over-long one, and one from a delegate already asked to stop
 /// are each refused in the driver's words and open nothing; a fourth question is refused as past
 /// the limit.
 ///
@@ -387,6 +387,7 @@ fn an_answer_from_the_planner_is_the_result_of_the_call_under_its_label() {
     assert_eq!(asked.said, "edit b.txt");
     assert!(asked.trusted, "the answer was not under the trusted label");
     assert!(!asked.private, "a public planner's answer was private");
+    assert!(!asked.context_private, "a public answer raised the context");
 }
 
 /// A planner whose context holds private content answers: the delegate's call result carries that
@@ -405,6 +406,10 @@ fn an_answer_from_a_private_planner_context_is_private_to_the_delegate() {
     assert!(
         asked.private,
         "the answer lost the planner's confidentiality"
+    );
+    assert!(
+        asked.context_private,
+        "the delegate's context did not hold the private answer"
     );
 }
 

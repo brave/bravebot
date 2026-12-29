@@ -197,6 +197,17 @@ pub enum GoalHeld {
 pub struct Inherited {
     pub tools: Vec<bravebot_aichat::protocol::Tool>,
     pub system: crate::request_view::Prompt,
+    /// Whether the turn that started the delegate was offered `job_output`, the one tool that
+    /// answers a delegate's question. Read from that turn's own list, so a delegate of a reader or
+    /// of a `--no-shell` planner is not offered `need_input` (DELEGATE-71).
+    pub parent_may_answer: bool,
+}
+
+impl Inherited {
+    /// Whether `tools` holds `job_output`, which is what [`Inherited::parent_may_answer`] records.
+    pub fn may_answer(tools: &[bravebot_aichat::protocol::Tool]) -> bool {
+        tools.iter().any(|tool| tool.function.name == "job_output")
+    }
 }
 
 /// What a turn is asked to do.

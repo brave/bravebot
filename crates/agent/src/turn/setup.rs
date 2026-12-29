@@ -187,16 +187,14 @@ pub(super) fn offered_tools<S: Sink>(
     };
     if let Some(inherited) = &task.inherited {
         let mut offered = inherited.tools.clone();
-        // The inherited list is the turn's own, which holds no way to stop and ask; a definition
-        // that names `need_input` is given it all the same (DELEGATE-70).
+        // The inherited list is the parent's own, so it may hold `need_input` where the parent was
+        // offered it. It is taken out, and given back only to a definition that names it and whose
+        // parent can answer with `job_output` (DELEGATE-71).
         let names_need_input = spec
             .tools()
             .is_some_and(|named| named.iter().any(|tool| tool == "need_input"));
-        if names_need_input
-            && !offered
-                .iter()
-                .any(|tool| tool.function.name == "need_input")
-        {
+        offered.retain(|tool| tool.function.name != "need_input");
+        if names_need_input && inherited.parent_may_answer {
             tools::offer_need_input(&mut offered);
         }
         return Ok((None, offered));

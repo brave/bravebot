@@ -3929,7 +3929,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
                 && !loads_a_tool
                 && (name.starts_with("mcp__") || is_a_dispatched_tool_name(&name))
                 // Not offered unless the definition names it, and then it is not refused here: a
-                // delegate without it is answered as a tool that does not exist (DELEGATE-70).
+                // delegate without it is answered as a tool that does not exist (DELEGATE-71).
                 && name != "need_input"
                 && !(matches!(strip_namespace(&name), "write_file" | "edit_file")
                     && !delegate
@@ -4233,7 +4233,13 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
                 && tools.delegate.is_some()
                 && tools
                     .confined_to
-                    .is_some_and(|named| named.iter().any(|t| t == "need_input")) =>
+                    .is_some_and(|named| named.iter().any(|t| t == "need_input"))
+                // Not on the delegate's own list where its parent cannot answer (DELEGATE-71).
+                && tools.offered.is_none_or(|offered| {
+                    offered
+                        .iter()
+                        .any(|tool| tool.function.name == "need_input")
+                }) =>
         {
             need_input::need_input(policy, tools, &arguments)
         }
@@ -15791,7 +15797,7 @@ fn call_server_tool<S: Sink, C: Confirmer, R: Reporter>(
     produced
 }
 
-/// The planner's answer to a delegate that stopped to ask it a question (DELEGATE-70). The answer
+/// The planner's answer to a delegate that stopped to ask it a question (DELEGATE-71). The answer
 /// is the planner's own text and reaches the parked delegate as the result of its call. What the
 /// planner is told is the driver's fixed words and the limit it broke, never the delegate's text.
 fn answer_a_delegate<S: Sink>(

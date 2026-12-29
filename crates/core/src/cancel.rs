@@ -1178,7 +1178,7 @@ mod tests {
         assert!(!a_planners_line_is_private(Confidentiality::Public));
     }
 
-    /// DELEGATE-70. A question nobody answers is released by the delegate's stop, and then no answer
+    /// DELEGATE-72. A question nobody answers is released by the delegate's stop, and then no answer
     /// can be given to it.
     ///
     /// Rejects a wait that outlives the stop, and an answer accepted for a question already closed.
@@ -1199,7 +1199,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-70. A turn that is cancelled releases a parked question too.
+    /// DELEGATE-71. A turn that is cancelled releases a parked question too.
     #[test]
     fn an_unanswered_question_is_released_by_a_cancel() {
         let stop = DelegateStop::new();
@@ -1226,7 +1226,7 @@ mod tests {
         assert_eq!(asking.join().unwrap(), Asked::Released);
     }
 
-    /// DELEGATE-70. A delegate that has already been asked to stop, or whose turn is already
+    /// DELEGATE-71. A delegate that has already been asked to stop, or whose turn is already
     /// cancelled, opens no question: the planner is never woken for one that is released at once.
     ///
     /// Rejects a slot opened and `parked` called before the stop or cancel is looked at.
@@ -1236,7 +1236,7 @@ mod tests {
         stop.request_by_planner();
         let mut woken = false;
         assert_eq!(
-            stop.ask("late".to_string(), || false, |_| woken = true),
+            stop.ask("late".to_string(), after_ten_seconds(), |_| woken = true),
             Asked::Released
         );
         assert!(!woken, "the planner was woken for a stopped delegate");
@@ -1252,7 +1252,7 @@ mod tests {
         assert_eq!(stop.open_question(), None);
     }
 
-    /// DELEGATE-70. A fourth question is refused and puts nothing to the planner.
+    /// DELEGATE-71. A fourth question is refused and puts nothing to the planner.
     ///
     /// Rejects a bound that counts answered questions only, and one that opens the slot anyway.
     #[test]
@@ -1275,13 +1275,13 @@ mod tests {
             );
         }
         assert_eq!(
-            stop.ask("one more".to_string(), || false, |_| ()),
+            stop.ask("one more".to_string(), after_ten_seconds(), |_| ()),
             Asked::PastLimit
         );
         assert_eq!(planner.open_question(), None);
     }
 
-    /// DELEGATE-70. An answer where no question is open is refused, as are an empty one and one past
+    /// DELEGATE-71. An answer where no question is open is refused, as are an empty one and one past
     /// the bound.
     ///
     /// Rejects an answer stored for a question not yet asked, which a later question would read.
