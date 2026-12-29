@@ -2004,8 +2004,9 @@ pub(crate) fn fail_the_next_drain() {
 }
 
 /// Make the next drain started on this thread fail its first read, so nothing of the pipe is read,
-/// for a test of a run or a job whose output read failed before any byte arrived (RUN-24).
-#[cfg(test)]
+/// for a test of a run or a job whose output read failed before any byte arrived (RUN-24). Only
+/// tests that run on Unix call it.
+#[cfg(all(test, unix))]
 pub(crate) fn fail_the_first_read_of_the_next_drain() {
     NEXT_DRAIN_FAILS.with(|fails| fails.set(1));
 }
