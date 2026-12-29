@@ -363,6 +363,41 @@ fn private_delegate_choice(
     None
 }
 
+/// What each delegate of a call gets of its `total_budget`: the total divided by the number of
+/// delegates the call asks for, rounded down, counting a call of none as one (DELEGATE-68).
+///
+/// The contract states what the cap is for: every delegate carries the share, so all of them
+/// together carry no more than the total (`share * delegates <= total`), and the share is the
+/// largest figure for which that holds, so none of the total is left unshared beyond the
+/// remainder of the division.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        (r as int) * (if delegates == 0 { 1int } else { delegates as int }) <= total as int,
+        (total as int) < (r as int + 1) * (if delegates == 0 { 1int } else { delegates as int }),
+))]
+fn share_of_total(total: u64, delegates: usize) -> u64 {
+    let count = if delegates == 0 { 1 } else { delegates };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let n = count as int;
+        let t = total as int;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(t, n);
+        vstd::arithmetic::div_mod::lemma_mod_bound(t, n);
+        assert((t / n) * n <= t) by (nonlinear_arith)
+            requires
+                t == n * (t / n) + t % n,
+                0 <= t % n,
+        ;
+        assert(t < (t / n + 1) * n) by (nonlinear_arith)
+            requires
+                t == n * (t / n) + t % n,
+                t % n < n,
+        ;
+    }
+    total / count as u64
+}
+
 /// What a run has left to give a delegate, both read from the driver: the tokens under its own
 /// budget and the time under a person's limit in seconds. `None` is no bound of that kind.
 #[derive(Debug, Clone, Copy)]
@@ -8502,7 +8537,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         // so the delegates never carry more between them than the call was allowed.
         let share = total_budget.map(|figure| {
             let proof = Declassification::authorise("a call's total token budget");
-            figure.clone().declassify(&proof) / delegates_of_the_call.max(1) as u64
+            share_of_total(figure.clone().declassify(&proof), delegates_of_the_call)
         });
         if share == Some(0) {
             return Err(self.deny(

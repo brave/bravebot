@@ -430,10 +430,10 @@ or that at least one has none and the sum is not bounded.
 
 A value that is not a count of tokens above zero is refused naming `total_budget`, and nothing
 starts. The figure must be public and is read only after the integrity gate has passed, as `budget`
-is. Credits are not accepted. A delegate's own delegates stay inside what it has left, as before.
+is. Credits are not accepted. A delegate's own delegates stay inside what it has left.
 
-**Why.** `budget` is per delegate, so a fan-out of eight at `2m` can spend sixteen million and
-nothing in the call said so.
+**Why.** `budget` is per delegate, so without a cap on the whole call a fan-out of eight at `2m`
+can spend sixteen million.
 
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_total_budget_that_is_not_a_count_of_tokens_is_refused`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_planner_is_offered_a_total_budget_for_a_call`
