@@ -93958,16 +93958,22 @@ fn a_planner_can_send_advice_to_a_running_delegate() {
     std::fs::write(scratch.path.join("notes.txt"), "a line\n").expect("write the file");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
 
-    // The delegate is not answered until the planner's third request, which follows the send.
+    // Two markers for the planner, so that the request carrying the send is a run of its own.
+    // That request is answered only once the delegate has asked once, so the delegate's first
+    // request is made before any advice exists. The delegate is answered only once the planner
+    // has asked after the send, so its next request is the first that can carry the advice.
     let (endpoint, received, held) = serve_by_marker_in(
         vec![
             (
+                "SPAWN-THE-DELEGATE",
+                vec![tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"READ-THE-NOTES-WITH-ADVICE"}"#,
+                )],
+            ),
+            (
                 "SEND-ADVICE-TO-THE-DELEGATE",
                 vec![
-                    tool_request(
-                        "spawn_agent",
-                        r#"{"kind":"reader","task":"READ-THE-NOTES-WITH-ADVICE"}"#,
-                    ),
                     tool_request(
                         "job_output",
                         r#"{"job":"d1","send":"TRY-THE-OTHER-FILE-FIRST"}"#,
@@ -93984,11 +93990,18 @@ fn a_planner_can_send_advice_to_a_running_delegate() {
                 ],
             ),
         ],
-        Order::After {
-            held: "READ-THE-NOTES-WITH-ADVICE",
-            after: "SEND-ADVICE-TO-THE-DELEGATE",
-            asked: 3,
-        },
+        Order::StagedAll(&[
+            (
+                "SEND-ADVICE-TO-THE-DELEGATE",
+                "READ-THE-NOTES-WITH-ADVICE",
+                1,
+            ),
+            (
+                "READ-THE-NOTES-WITH-ADVICE",
+                "SEND-ADVICE-TO-THE-DELEGATE",
+                2,
+            ),
+        ]),
     );
     let config = config_for(&endpoint);
     let egress = bravebot_net::Egress::new();
@@ -93999,7 +94012,7 @@ fn a_planner_can_send_advice_to_a_running_delegate() {
         &config,
         &egress,
         &workspace,
-        &Task::new("SEND-ADVICE-TO-THE-DELEGATE"),
+        &Task::new("SPAWN-THE-DELEGATE SEND-ADVICE-TO-THE-DELEGATE"),
         &mut bravebot_agent::confirm::Unattended,
         &mut reporter,
         &mut sink,
@@ -94009,15 +94022,15 @@ fn a_planner_can_send_advice_to_a_running_delegate() {
     .expect("turn runs");
     assert!(
         held.load(Ordering::SeqCst),
-        "the delegate was answered before the planner had sent, so this proves nothing"
+        "the send came before the delegate's first request, or the delegate was answered before \
+         the send, so this proves nothing"
     );
 
     let asked = every_request(&received);
     let delegates: Vec<&String> = asked
         .iter()
         .filter(|body| {
-            body.contains("READ-THE-NOTES-WITH-ADVICE")
-                && !body.contains("SEND-ADVICE-TO-THE-DELEGATE")
+            body.contains("READ-THE-NOTES-WITH-ADVICE") && !body.contains("SPAWN-THE-DELEGATE")
         })
         .collect();
     let framed = "Advice from the planner that started you, not from the person.";
@@ -94030,20 +94043,27 @@ fn a_planner_can_send_advice_to_a_running_delegate() {
         !first.contains("Guidance from the person"),
         "the advice was framed as the person's: {first}"
     );
-    let tools_of = |body: &str| {
+    let field_of = |body: &str, field: &str| {
         serde_json::from_str::<serde_json::Value>(body)
             .ok()
-            .and_then(|value| value.get("tools").cloned())
+            .and_then(|value| value.get(field).cloned())
     };
-    let before = delegates.iter().find_map(|body| tools_of(body));
+    let earliest = delegates.first().expect("the delegate never asked");
     assert!(
-        before.is_some(),
-        "the delegate's request holds no tool list"
+        !earliest.contains("TRY-THE-OTHER-FILE-FIRST"),
+        "the delegate's first request already holds the advice, so it shows nothing of before: \
+         {earliest}"
     );
-    assert!(
-        delegates.iter().all(|body| tools_of(body) == before),
-        "the advice changed the delegate's tool list"
-    );
+    for field in ["tools", "model"] {
+        let before = field_of(earliest, field);
+        assert!(before.is_some(), "the delegate's request holds no {field}");
+        let after = field_of(first, field);
+        assert_eq!(after, before, "the advice changed the delegate's {field}");
+        assert!(
+            delegates.iter().all(|body| field_of(body, field) == before),
+            "the delegate's {field} changed"
+        );
+    }
     assert_eq!(
         details_of(sink.events(), "delegate_message"),
         ["planner to d1: sent"],
@@ -94057,7 +94077,7 @@ fn a_planner_can_send_advice_to_a_running_delegate() {
     assert!(
         asked
             .iter()
-            .filter(|body| body.contains("SEND-ADVICE-TO-THE-DELEGATE"))
+            .filter(|body| body.contains("SPAWN-THE-DELEGATE"))
             .all(|body| !body.contains(framed)),
         "the planner was shown the delegate's framing of the advice"
     );

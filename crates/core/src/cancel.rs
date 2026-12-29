@@ -21,6 +21,9 @@ use crate::label::Confidentiality;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// A one-way flag asking a turn to stop.
 ///
 /// Cheap to clone: every clone refers to the same flag, which is how the interface signals a turn
@@ -255,6 +258,44 @@ impl GuidanceLine {
 /// DELEGATE-45 gives the messages of a team.
 pub const MOST_PLANNER_MESSAGES: usize = 10;
 
+/// Whether a line of the planner's advice is held (DELEGATE-71): text that is not blank and is at
+/// most 4,000 characters, for a run that has not ended, that the planner has sent fewer than
+/// `most` lines over the run, and that has fewer than eight lines waiting unread.
+///
+/// [`DelegateStop::send_by_planner`] asks this under the inbox's lock and holds the line only on
+/// `true`.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> !blank,
+        r ==> characters <= 4000,
+        r ==> !ended,
+        r ==> sent < most,
+        r ==> waiting < 8,
+        (!blank && characters <= 4000 && !ended && sent < most && waiting < 8) ==> r,
+))]
+fn a_planner_line_is_held(
+    blank: bool,
+    characters: usize,
+    ended: bool,
+    sent: usize,
+    waiting: usize,
+    most: usize,
+) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    !blank && characters <= 4_000 && !ended && sent < most && waiting < 8
+}
+
+/// Whether a line of the planner's advice is marked as from a private planner (DELEGATE-71):
+/// exactly when the planner's context held private content when it sent it.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (holds == Confidentiality::Private),
+))]
+fn a_planners_line_is_private(holds: Confidentiality) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    holds == Confidentiality::Private
+}
+
 /// Why the planner's message was not held (DELEGATE-71).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotHeld {
@@ -309,28 +350,38 @@ impl DelegateStop {
         text: &str,
         planner_holds: Confidentiality,
     ) -> Result<(), NotHeld> {
-        if text.trim().is_empty() {
-            return Err(NotHeld::Blank);
-        }
+        let blank = text.trim().is_empty();
         let keys: Vec<char> = text.chars().collect();
-        if keys.len() > 4_000 {
-            return Err(NotHeld::TooLong);
-        }
         let mut inbox = self.inbox();
-        if inbox.returned.is_some() {
-            return Err(NotHeld::Ended);
-        }
-        if inbox.sent_by_planner >= MOST_PLANNER_MESSAGES {
-            return Err(NotHeld::TooMany);
-        }
-        if inbox.waiting.len() >= 8 {
-            return Err(NotHeld::Full);
+        let ended = inbox.returned.is_some();
+        let (sent, waiting) = (inbox.sent_by_planner, inbox.waiting.len());
+        if !a_planner_line_is_held(
+            blank,
+            keys.len(),
+            ended,
+            sent,
+            waiting,
+            MOST_PLANNER_MESSAGES,
+        ) {
+            // Which bound refused it, for the planner's answer. Whether it is held is decided
+            // above and nowhere else.
+            return Err(if blank {
+                NotHeld::Blank
+            } else if keys.len() > 4_000 {
+                NotHeld::TooLong
+            } else if ended {
+                NotHeld::Ended
+            } else if sent >= MOST_PLANNER_MESSAGES {
+                NotHeld::TooMany
+            } else {
+                NotHeld::Full
+            });
         }
         inbox.sent_by_planner += 1;
         inbox.waiting.push(GuidanceLine(
             keys,
             true,
-            planner_holds == Confidentiality::Private,
+            a_planners_line_is_private(planner_holds),
         ));
         Ok(())
     }
@@ -873,5 +924,65 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![true, false]
         );
+    }
+
+    /// DELEGATE-71: whether a line is held is decided in one place, and each bound refuses at its
+    /// edge and not before it.
+    ///
+    /// Rejects a hold decision that drops or shifts one of the bounds of
+    /// `a_planner_line_is_held`.
+    #[test]
+    fn each_bound_of_a_planners_line_refuses_at_its_edge() {
+        let most = MOST_PLANNER_MESSAGES;
+        assert!(a_planner_line_is_held(
+            false,
+            4_000,
+            false,
+            most - 1,
+            7,
+            most
+        ));
+        assert!(!a_planner_line_is_held(
+            true,
+            4_000,
+            false,
+            most - 1,
+            7,
+            most
+        ));
+        assert!(!a_planner_line_is_held(
+            false,
+            4_001,
+            false,
+            most - 1,
+            7,
+            most
+        ));
+        assert!(!a_planner_line_is_held(
+            false,
+            4_000,
+            true,
+            most - 1,
+            7,
+            most
+        ));
+        assert!(!a_planner_line_is_held(false, 4_000, false, most, 7, most));
+        assert!(!a_planner_line_is_held(
+            false,
+            4_000,
+            false,
+            most - 1,
+            8,
+            most
+        ));
+    }
+
+    /// DELEGATE-71: a line is marked private exactly when the planner held private content.
+    ///
+    /// Rejects advice from a private planner that the delegate takes as public.
+    #[test]
+    fn a_private_planners_line_is_marked_private_and_a_public_ones_is_not() {
+        assert!(a_planners_line_is_private(Confidentiality::Private));
+        assert!(!a_planners_line_is_private(Confidentiality::Public));
     }
 }

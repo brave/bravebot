@@ -1470,6 +1470,34 @@ mutation: a_team_message_fits lets a message one character over the bound throug
 file: crates/core/src/policy.rs
 replace: fields <= most && text <= most - fields => fields <= most && text <= most - fields + 1
 
+mutation: a_planner_line_is_held holds blank advice
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && !ended && sent < most && waiting < 8 => characters <= 4_000 && !ended && sent < most && waiting < 8
+
+mutation: a_planner_line_is_held holds advice one character over the bound
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && !ended && sent < most && waiting < 8 => !blank && characters <= 4_001 && !ended && sent < most && waiting < 8
+
+mutation: a_planner_line_is_held holds advice for a run that has ended
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && !ended && sent < most && waiting < 8 => !blank && characters <= 4_000 && sent < most && waiting < 8
+
+mutation: a_planner_line_is_held lets the planner send one message more than the count
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && !ended && sent < most && waiting < 8 => !blank && characters <= 4_000 && !ended && sent <= most && waiting < 8
+
+mutation: a_planner_line_is_held holds a ninth unread line
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && !ended && sent < most && waiting < 8 => !blank && characters <= 4_000 && !ended && sent < most && waiting <= 8
+
+mutation: a_planner_line_is_held refuses advice that fits every bound
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && !ended && sent < most && waiting < 8 => !blank && characters < 4_000 && !ended && sent < most && waiting < 8
+
+mutation: a_planners_line_is_private marks a private planner's advice public
+file: crates/core/src/cancel.rs
+replace: holds == Confidentiality::Private => holds == Confidentiality::Public
+
 mutation: label_typed_fields releases typed fields public whatever the sender held
 file: crates/core/src/policy.rs
 replace: let field_label = Label::new(Integrity::Trusted, was.confidentiality); => let field_label = Label::new(Integrity::Trusted, Confidentiality::Public);

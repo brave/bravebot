@@ -3832,6 +3832,8 @@ start another, throwing away its work.
 `verified-by: bravebot_core::cancel::nothing_is_held_for_an_ended_run_and_unread_advice_is_not_the_persons`
 `verified-by: bravebot_core::cancel::a_planners_line_is_marked_as_the_planners`
 `verified-by: bravebot_core::cancel::a_planners_line_keeps_what_the_planner_held`
+`verified-by: bravebot_core::cancel::each_bound_of_a_planners_line_refuses_at_its_edge`
+`verified-by: bravebot_core::cancel::a_private_planners_line_is_marked_private_and_a_public_ones_is_not`
 `verified-by: bravebot_agent::tools::tests::arguments::a_send_whose_text_is_read_by_a_fallen_planner_is_refused_by_its_own_gate`
 `verified-by: bravebot_agent::tools::tests::arguments::a_send_holds_what_the_planner_held_when_it_sent`
 `verified-by: bravebot_agent::delegate::unread_planner_advice_is_counted_in_the_trail_and_the_persons_line_still_returns`
