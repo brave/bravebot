@@ -1332,6 +1332,12 @@ not delegate ([DELEGATE-7](#DELEGATE-7)); `lsp` in a checkout; and a name outsid
 call the other tools it was given. The trail records one denial. A refused call asks nobody and
 reaches no arm, so no effect is reached ([ROUTE-5](routing.md#ROUTE-5)).
 
+A name no tool has, built in or on a server this run reaches, is not among those refused above: it
+is answered `error: no such tool '<name>'`, the same answer a planner's own call to it would get.
+Dispatch checks the name against the table of names it matches on before this refusal is computed,
+so a name outside that table never reaches it, names it as unknown instead of as one the kind may
+not call, and the trail records no `delegate_tools` denial.
+
 `load_tool` is in the parent's list, and whether a delegate may call it depends on what the
 delegate holds: it may where its own tool offer has deferred tools to load, and not otherwise. The
 driver decides this once, from the delegate's own offer, and uses the answer both to leave

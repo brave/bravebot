@@ -3893,12 +3893,17 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         .workspace
         .hold_bypass_reach(tools.reach_facts().for_call(policy, tools.workspace, &name));
     // The kind of the delegate whose turn this is, where its kind may not call the tool named.
-    // Computed before the match so the arm below holds a plain boolean guard.
+    // Computed before the match so the arm below holds a plain boolean guard. `server_tool` is
+    // `None` alike for a name no server offers at all and for a server tool this delegate's own
+    // offer dropped (its definition or capabilities hold a narrower set of servers than the
+    // team's), so an `mcp__` name is let through here too: team_may_call decides whether this
+    // delegate reaches that server, and a real tool outside its reach still gets DELEGATE-35's
+    // refusal rather than falling to "no such tool".
     let refused_to_delegate = match tools.delegate {
         Some(delegate)
             if server_tool.is_none()
                 && !loads_a_tool
-                && is_a_dispatched_tool_name(&name)
+                && (name.starts_with("mcp__") || is_a_dispatched_tool_name(&name))
                 && !(matches!(strip_namespace(&name), "write_file" | "edit_file")
                     && !delegate
                         .capabilities

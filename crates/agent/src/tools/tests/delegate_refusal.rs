@@ -443,9 +443,7 @@ fn a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_de
 }
 
 /// DELEGATE-35 refuses only the names its own list enumerates. `gating_capability` answers `None`
-/// alike for a name no tool has and for a real tool this kind cannot reach, so without a check
-/// against the tool table first, a name no tool has was refused the same way as one on the list,
-/// which says a kind may not call a tool and so implies the name is real.
+/// alike for a name no tool has and for a real tool this kind cannot reach.
 ///
 /// Rejects a dispatch that still reads an unknown name as one its kind may not call.
 #[test]
