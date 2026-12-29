@@ -15668,6 +15668,148 @@ mod tests {
         asked
     }
 
+    /// One turn of `replies` in a workspace nobody vouched for, in which the first pipe the driver
+    /// reads fails part way through, with the requests it sent and whether the trail marked a slot
+    /// as holding only part of what a program printed.
+    #[cfg(unix)]
+    fn a_turn_whose_first_pipe_read_fails(
+        name: &str,
+        replies: Vec<Result<bravebot_aichat::Completion, crate::backend::BackendError>>,
+    ) -> (Vec<String>, bool) {
+        let scratch = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(&scratch).unwrap();
+        let workspace = Workspace::new(&scratch).unwrap();
+        let config = Config::from_lookup(|key| match key {
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9/never-asked".into()),
+            _ => None,
+        })
+        .unwrap();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        crate::backend::scripted::script(replies);
+        crate::exec::fail_the_next_drain();
+        let outcome = resume(
+            &config,
+            &Egress::new(),
+            &workspace,
+            &Task::new("run it"),
+            &mut Conversation::new(),
+            &mut crate::confirm::ApproveRuns,
+            &mut crate::report::RecordingReporter::default(),
+            &mut sink,
+            TrustStore::new(workspace.root()),
+            TrustedPrograms::new(),
+            None,
+            &Cancel::new(),
+        )
+        .outcome;
+        let asked = crate::backend::scripted::asked();
+        crate::backend::scripted::clear();
+        outcome.unwrap();
+        let marked = sink.events().iter().any(|event| {
+            matches!(event, bravebot_core::event::Event::GatePassed { gate: "slot", detail }
+                if detail.contains("holds only part of what the program printed"))
+        });
+        (asked, marked)
+    }
+
+    /// The refusal `read_output` gives `reference` where it holds part of a program's output.
+    #[cfg(unix)]
+    fn refused_as_part(reference: &str) -> String {
+        format!("refused: {reference} holds only part of what the program printed")
+    }
+
+    /// OUTPUT-1 through the real pipes. A foreground run whose output read fails part way is
+    /// quarantined as incomplete, and `read_output` refuses the reference. Without the capture
+    /// beside the outcome of `run`, or without the turn marking the slot, the reference reads as
+    /// the whole of what the program printed.
+    #[cfg(unix)]
+    #[test]
+    fn a_foreground_run_whose_pipe_read_failed_is_not_read_as_the_whole() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-foreground",
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'echo first; sleep 0.3; echo second'"}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("read_output", r#"{"ref":"ref:1"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the run's slot was not marked incomplete");
+        assert_eq!(asked.len(), 3, "the turn did not make three requests");
+        assert!(asked[2].contains(&refused_as_part("ref:1")), "{}", asked[2]);
+    }
+
+    /// OUTPUT-1 for a job whose end a `job_output` look reports: the look's slot is marked
+    /// incomplete and `read_output` refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_pipe_read_failed_is_not_read_as_the_whole_from_its_look() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-job-look",
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'echo first; sleep 0.3; echo second'","background":true}"#,
+                    )],
+                    None,
+                ),
+                said(
+                    "",
+                    &[(
+                        "job_output",
+                        r#"{"job":"job:1","wait_seconds":20,"until_exit":true}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("read_output", r#"{"ref":"ref:3"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the look's slot was not marked incomplete");
+        assert_eq!(asked.len(), 4, "the turn did not make four requests");
+        assert!(asked[3].contains(&refused_as_part("ref:3")), "{}", asked[3]);
+    }
+
+    /// OUTPUT-1 for a job whose end the turn finds between rounds: the slot of its account is
+    /// marked incomplete and `read_output` refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_pipe_read_failed_is_not_read_as_the_whole_from_its_end_between_rounds() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-job-end",
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'echo first; sleep 0.3; echo second'","background":true}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("run", r#"{"command":"sleep 2"}"#)], None),
+                said("", &[("read_output", r#"{"ref":"ref:4"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the end's slot was not marked incomplete");
+        assert_eq!(asked.len(), 4, "the turn did not make four requests");
+        assert!(asked[3].contains(&refused_as_part("ref:4")), "{}", asked[3]);
+    }
+
     /// The first request of a second turn handed `loops`, after a first turn that started `job:1`
     /// and left it running, and, where `exits`, after the job's steps have exited.
     #[cfg(unix)]
