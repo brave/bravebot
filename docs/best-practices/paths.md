@@ -376,11 +376,11 @@ if !clear_of_every_refused_location(&canonical, home, moved) {
 
 **Why:** four functions decide which locations are refused, and each one names its own. #2176 added
 the credential check to `judged_directory` and did not add the persistence check that
-`judged_request` and `judged_socket` have. A remembered grant is judged by name each time it is
-used, so a link made after the person agreed leads the next stage to a location the first check
-would have refused ([#4821](https://github.com/brave/bravebot/issues/4821), after #2914 and #3834
-closed the same hole for `request_path`). A fix that closes the one judge that was reported leaves
-the others that disagree with it.
+`judged_request` and `judged_socket` have, until #5297 added it for a write. A remembered grant is
+judged by name each time it is used, so a link made after the person agreed leads the next stage to
+a location the first check would have refused ([#4821](https://github.com/brave/bravebot/issues/4821),
+after #2914 and #3834 closed the same hole for `request_path`). A fix that closes the one judge
+that was reported leaves the others that disagree with it.
 
 ---
 

@@ -364,10 +364,16 @@ pub fn requested_reach(
 /// `~/.ssh` or `~/.bravebot` or inside either, not `~/.config`, `~/.cache` or `~/Library` whole,
 /// and a link judged by where it leads. It is also refused where it is, or lies inside, a credential
 /// location of the base's table (`~/.aws`, `~/.gnupg`, a browser profile), as `--add-dir` refuses
-/// it. `~/.bravebot` is the exception for a read (`write` unset) of an entry of it that a stage
+/// it, and for a write where it is, or lies inside, a persistence location (a shell startup file's
+/// directory, `~/.config/autostart`, `~/Library/LaunchAgents`, the desktop's applications
+/// directory), as `request_path` refuses it; a read of one is allowed (SANDBOX-18, SANDBOX-28).
+/// `~/.bravebot` is the exception for a read (`write` unset) of an entry of it that a stage
 /// reads ([`readable_state_locations`](crate::base::readable_state_locations)), which is judged like
 /// any other directory; a write there is refused. It must also be a directory that exists, since a
-/// grant of a path nothing is at reads as a grant of whatever is created there later.
+/// grant of a path nothing is at reads as a grant of whatever is created there later. A grant that
+/// keeps the directory's device and inode ([`Grant::directory`] in `bravebot-agent`) compares them
+/// with the directory this returns, and on Linux the row is opened without following a link in its
+/// last component, so a name relinked after this returns is not followed either.
 pub fn judged_directory(
     named: &Path,
     home: &Path,
@@ -377,6 +383,7 @@ pub fn judged_directory(
     judged(named, true, home, moved, !write)
         .filter(|path| path.is_dir())
         .filter(|path| !crate::rules::inside_a_credential_location_for(path, home, moved, write))
+        .filter(|path| !write || !crate::rules::inside_a_persistence_location(path, home))
 }
 
 /// The socket a stage's `SSH_AUTH_SOCK` names, as the sandbox will be told it, or `None` where the
@@ -2432,6 +2439,49 @@ mod tests {
                         "{spelled:?} write={write}"
                     );
                 }
+            }
+            assert!(
+                judged_directory(&beside, &home, None, true).is_some(),
+                "{beside:?}"
+            );
+        }
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// A remembered directory that is written is refused at every persistence location and inside
+    /// one, typed or reached by a link, as `--add-dir` and `request_path` refuse it (SANDBOX-18,
+    /// SANDBOX-30, #5297); a read of the same name is not refused, and a neighbour that only shares
+    /// a prefix is not. The places come from `persistence_locations`, so a place added to the table
+    /// is tried without a change here. The regression it rejects: a judgement that tests the
+    /// credential locations alone, which lets a name relinked to `~/.config/autostart` take a
+    /// write row and plant a file that runs at the next login.
+    #[cfg(unix)]
+    #[test]
+    fn a_written_directory_at_or_inside_a_persistence_location_is_refused() {
+        use std::os::unix::fs::symlink;
+        let home = scratch_dir("directory-persistence-locations");
+        std::fs::remove_dir_all(&home).ok();
+        let places = crate::rules::persistence_locations(&home);
+        assert!(!places.is_empty());
+        for (at, name) in places.iter().zip(0..) {
+            // A place that is a file in a real home is made a directory here: the directory is
+            // what is named.
+            let inner = at.join("inner");
+            std::fs::create_dir_all(&inner).unwrap();
+            let beside = PathBuf::from(format!("{}x", at.display()));
+            std::fs::create_dir_all(&beside).unwrap();
+            let link = home.join(format!("link-{name}"));
+            symlink(at, &link).unwrap();
+            for spelled in [at, &inner, &link] {
+                assert_eq!(
+                    judged_directory(spelled, &home, None, true),
+                    None,
+                    "{spelled:?} write"
+                );
+                assert!(
+                    judged_directory(spelled, &home, None, false).is_some(),
+                    "{spelled:?} read"
+                );
             }
             assert!(
                 judged_directory(&beside, &home, None, true).is_some(),

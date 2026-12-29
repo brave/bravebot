@@ -46697,6 +46697,7 @@ fn a_grant_that_is_not_lent_to_a_vouched_line_does_not_ask_about_it() {
             allowed: "2026-10-07".to_string(),
             lifetime: bravebot_agent::reach::Lifetime::Always,
             workspace: bravebot_agent::reach::Workspace::of(root),
+            identity: None,
         }
     };
     for distractor in [

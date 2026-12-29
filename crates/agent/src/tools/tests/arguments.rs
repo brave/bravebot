@@ -564,6 +564,7 @@ fn remembered_reach_comes_from_the_state_directory_for_the_session_that_has_one(
         allowed: "2026-10-07".to_string(),
         lifetime,
         workspace: Some(here.clone()),
+        identity: None,
     };
     assert!(Store::new(&state.path).allow(&grant(Lifetime::Session("mine".into()))));
     for directory in [
@@ -653,6 +654,7 @@ fn a_directory_a_remembered_grant_lets_a_stage_write_is_in_the_unproven_set() {
         allowed: "2026-10-07".to_string(),
         lifetime: Lifetime::Session(session.to_string()),
         workspace: Some(here.clone()),
+        identity: crate::workspace::PathReach::identity_at(&directory.path),
     };
     let store = Store::new(&state.path);
     assert!(store.allow(&grant(&written, true, "mine")));

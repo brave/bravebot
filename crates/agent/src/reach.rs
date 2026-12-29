@@ -34,6 +34,7 @@
 
 use crate::granted::WrittenPath;
 use crate::trusted::Identity;
+use crate::workspace::PathReach;
 use bravebot_core::command::Step;
 use bravebot_i18n::t;
 use bravebot_sandbox::scope::{Address, Scope, judged_directory};
@@ -140,6 +141,12 @@ pub struct Grant {
     /// checkout's own files decide the behaviour of (`make`, `npm run`, `sh script.sh`), so an
     /// answer about one checkout's `make check` is not one about the next checkout's.
     pub workspace: Option<Workspace>,
+    /// The device and inode of the directory a person allowed, read without following a link where
+    /// the grant was made, for a [`Reached::Directory`] (SANDBOX-23). `None` for a scope, and for a
+    /// directory on a platform that reports none. A grant with none is not pinned, as a
+    /// [`crate::workspace::PathReach`] with none is not; the record never holds one for a
+    /// directory on a platform that reports an inode ([`Written::into_grant`]).
+    pub identity: Option<(u64, u64)>,
 }
 
 /// The operation word of an argument vector: its first argument, unless that is an option.
@@ -256,7 +263,9 @@ impl Grant {
         shape_name(&self.binary, self.operation.as_deref())
     }
 
-    /// Whether `other` is the same grant, whatever day it was allowed.
+    /// Whether `other` is the same grant, whatever day it was allowed and whichever directory was
+    /// at the name then, so a grant made again for the name replaces the one before it and a
+    /// removal takes both.
     fn same_as(&self, other: &Self) -> bool {
         self.binary == other.binary
             && self.operation == other.operation
@@ -266,11 +275,21 @@ impl Grant {
             && self.workspace == other.workspace
     }
 
-    /// The directory to open, judged again against `home` now. A link that has since been pointed
-    /// at `~/.ssh` is refused here whatever it was when it was allowed.
+    /// The directory to open, judged again against `home` now, or `None` where it is refused. A
+    /// link that has since been pointed at `~/.ssh`, or for a write at a persistence location, is
+    /// refused here whatever it was when it was allowed, as is a name that now leads to another
+    /// directory than the one allowed, by its device and inode (SANDBOX-23).
     pub fn directory(&self, home: &Path, state: Option<&Path>) -> Option<PathBuf> {
         match &self.reached {
-            Reached::Directory(path) => judged_directory(path, home, state, self.write),
+            Reached::Directory(path) => {
+                let judged = judged_directory(path, home, state, self.write)?;
+                match self.identity {
+                    Some(approved) => {
+                        (PathReach::identity_at(&judged) == Some(approved)).then_some(judged)
+                    }
+                    None => Some(judged),
+                }
+            }
             Reached::Scope(_) => None,
         }
     }
@@ -328,6 +347,9 @@ struct Written {
     allowed: String,
     session: Option<String>,
     workspace: Option<WrittenWorkspace>,
+    /// The device and inode of `directory` when it was allowed. A line from before this field has
+    /// none, and for a directory on a platform that reports an inode it grants nothing.
+    identity: Option<(u64, u64)>,
 }
 
 /// The key a person chose at a run prompt for the repositories of one owner on one host, which a
@@ -433,6 +455,7 @@ impl Written {
                 root: WrittenPath::of(&workspace.root),
                 identity: workspace.identity,
             }),
+            identity: grant.identity,
         })
     }
 
@@ -442,6 +465,9 @@ impl Written {
             (None, Some(path)) => {
                 let path = PathBuf::from(path);
                 path.is_absolute().then_some(())?;
+                // A directory line from before the identity was recorded names a directory
+                // nobody can say was the one allowed, so it grants nothing where an inode exists.
+                (self.identity.is_some() || !cfg!(unix)).then_some(())?;
                 Reached::Directory(path)
             }
             _ => return None,
@@ -477,6 +503,7 @@ impl Written {
                     None => Lifetime::Always,
                 },
                 workspace,
+                identity: self.identity,
             },
         ))
     }
@@ -639,6 +666,10 @@ fn grants_for(
     lifetime: Lifetime,
     here: Option<Workspace>,
 ) -> Option<Vec<Grant>> {
+    let identity = match reached {
+        Reached::Directory(path) => PathReach::identity_at(path),
+        Reached::Scope(_) => None,
+    };
     let mut made: Vec<Grant> = Vec::new();
     for key in keys {
         let operation = operation_of(key.args);
@@ -654,6 +685,7 @@ fn grants_for(
             allowed: today.to_string(),
             lifetime: lifetime.clone(),
             workspace,
+            identity,
         };
         if !made.iter().any(|held| held.same_as(&grant)) {
             made.push(grant);
@@ -1128,11 +1160,16 @@ mod tests {
             allowed: "2026-10-07".to_string(),
             lifetime,
             workspace: None,
+            identity: None,
         }
     }
 
     /// A grant of `reached` to `binary` bound to the checkout at `root`.
     fn bound_grant(binary: &str, reached: Reached, lifetime: Lifetime, root: &Path) -> Grant {
+        let identity = match &reached {
+            Reached::Directory(path) => PathReach::identity_at(path),
+            Reached::Scope(_) => None,
+        };
         Grant {
             binary: PathBuf::from(binary),
             operation: None,
@@ -1141,6 +1178,7 @@ mod tests {
             allowed: "2026-10-07".to_string(),
             lifetime,
             workspace: Some(Workspace::of(root).expect("an identity")),
+            identity,
         }
     }
 
@@ -1604,6 +1642,90 @@ mod tests {
         std::os::unix::fs::symlink(place.profile.join(".ssh"), &named).expect("link");
 
         assert_eq!(held[0].directory(&place.profile, None), None);
+    }
+
+    /// A write grant is refused at `/reach` time for each persistence location and for a directory
+    /// inside one, with the sentence a credential directory gets, and nothing is written; the same
+    /// names for a read are accepted. The places come from `persistence_locations` and the
+    /// credential rows, so a place added to either is tried without a change here. The regression
+    /// it rejects: a grant-time judgement that tests credential locations alone, which keeps a
+    /// `~/.config/autostart` row for a command that then writes a file that runs at the next login.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_write_grant_of_a_persistence_location_is_refused_and_a_read_is_not() {
+        let place = Place::new("persistence-grant");
+        for at in bravebot_sandbox::rules::persistence_locations(&place.profile) {
+            std::fs::create_dir_all(at.join("inner")).expect("a persistence directory");
+            for named in [at.clone(), at.join("inner")] {
+                let entry = named.display().to_string();
+                let refused = t!(reach_refused_entry, entry = entry.as_str()).to_string();
+                assert_eq!(
+                    place.say("s", &format!("{entry} write -- make")),
+                    refused,
+                    "{entry} write"
+                );
+                assert_ne!(
+                    place.say("s", &format!("{entry} -- make")),
+                    refused,
+                    "{entry} read"
+                );
+            }
+        }
+        assert!(
+            place.held("s").iter().all(|grant| !grant.write),
+            "a write grant was kept: {:?}",
+            place.held("s")
+        );
+    }
+
+    /// A directory that was allowed is bound to the device and inode it had then: a name replaced
+    /// by another directory, or relinked to one that is not refused anyway, gets no row, the same
+    /// name untouched keeps it, and a line written before the identity was kept grants nothing.
+    /// The regressions they reject: a grant that keeps the name alone, which hands a program
+    /// whatever directory is later put at it, and a line without an identity read as a grant.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_directory_is_bound_to_the_directory_that_was_allowed() {
+        let place = Place::new("bound-directory");
+        let named = place.profile.join("shared");
+        let other = place.profile.join("other");
+        std::fs::create_dir(&named).expect("shared");
+        std::fs::create_dir(&other).expect("other");
+        place.say("s", &format!("{} write -- ls", named.display()));
+        let held = place.held("s");
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].directory(&place.profile, None), Some(named.clone()));
+
+        // The original is moved aside and kept, not removed: a filesystem may give a directory
+        // made right after one was removed the inode that one had, which is the same directory
+        // to an identity of device and inode.
+        std::fs::rename(&named, place.profile.join("moved-aside")).expect("move aside");
+        std::fs::create_dir(&named).expect("another directory");
+        assert_eq!(held[0].directory(&place.profile, None), None, "replaced");
+
+        std::fs::remove_dir(&named).expect("remove");
+        std::os::unix::fs::symlink(&other, &named).expect("link");
+        assert_eq!(held[0].directory(&place.profile, None), None, "relinked");
+
+        // The record carries the identity, and a line without one grants nothing.
+        let store = Store::new(&place.home);
+        let text = std::fs::read_to_string(store.path()).expect("record");
+        assert!(text.contains("\"identity\""), "{text}");
+        let without: Vec<String> = text
+            .lines()
+            .map(|line| {
+                let mut value: serde_json::Value = serde_json::from_str(line).expect("json");
+                value.as_object_mut().expect("object").remove("identity");
+                value.to_string()
+            })
+            .collect();
+        assert_eq!(without.len(), text.lines().count());
+        std::fs::write(store.path(), without.join("\n") + "\n").expect("seed");
+        assert!(
+            store.read(Some("s"), &place.profile).is_empty(),
+            "a directory line with no identity granted a row"
+        );
     }
 
     /// Write is a directory's alone, and a line with an assignment in front of a stage is refused.
