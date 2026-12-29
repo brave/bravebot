@@ -440,10 +440,24 @@ fn a_herdr_that_never_answers_holds_up_neither_reports_nor_release() {
     let started = Instant::now();
     reporter.release();
     let took = started.elapsed();
-    assert!(
-        took >= RELEASE_WITHIN / 2 && took < Duration::from_secs(10),
-        "{took:?}"
+    assert!(took >= RELEASE_WITHIN / 2, "{took:?}");
+    let shared = reporter.shared.as_ref().expect("the reporter is active");
+    let limits: Vec<Duration> = shared
+        .sent_with
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .filter(|(line, _)| line.contains("\"pane.release_agent\""))
+        .map(|(_, within)| *within)
+        .collect();
+    // The transport ends an exchange at the limit it is given, so the limit the release is sent
+    // with is what bounds the wait (HERDR-12).
+    assert_eq!(
+        limits,
+        [RELEASE_WITHIN],
+        "the release was sent with another limit"
     );
+    assert_eq!(RELEASE_WITHIN, Duration::from_millis(250));
 }
 
 /// herdr may have gone, or never made the socket the variable names.

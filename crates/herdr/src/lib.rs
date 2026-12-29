@@ -150,6 +150,9 @@ struct Shared {
     wanted: Mutex<Wanted>,
     changed: Condvar,
     last_seq: Mutex<u64>,
+    /// Each request line sent, with the limit it was sent with, in the order they were sent.
+    #[cfg(test)]
+    sent_with: Mutex<Vec<(String, Duration)>>,
 }
 
 /// What herdr should be told, and how much of it has been taken to send.
@@ -190,6 +193,8 @@ impl Reporter {
                 wanted: Mutex::new(Wanted::default()),
                 changed: Condvar::new(),
                 last_seq: Mutex::new(0),
+                #[cfg(test)]
+                sent_with: Mutex::new(Vec::new()),
             })),
             _ => None,
         };
@@ -255,7 +260,7 @@ impl Reporter {
                 "seq": seq,
             },
         });
-        send(&shared.socket, &request.to_string(), RELEASE_WITHIN);
+        shared.send(&request.to_string(), RELEASE_WITHIN);
     }
 }
 
@@ -306,8 +311,18 @@ impl Shared {
                 };
                 self.report_line(*state, message.as_deref(), wanted.resume.as_ref())
             };
-            send(&self.socket, &line, REPORT_WITHIN);
+            self.send(&line, REPORT_WITHIN);
         }
+    }
+
+    /// Sends `line` to this pane's herdr, waiting at most `within`.
+    fn send(&self, line: &str, within: Duration) {
+        #[cfg(test)]
+        self.sent_with
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((line.to_string(), within));
+        send(&self.socket, line, within);
     }
 
     fn report_line(&self, state: State, message: Option<&str>, resume: Option<&Resume>) -> String {
