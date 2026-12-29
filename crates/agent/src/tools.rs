@@ -7976,7 +7976,10 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
         Some(&reach),
     ) {
         Ok(landed) => {
-            workspace.record_write((destination == Destination::Named).then_some(&shown_path));
+            workspace.record_write(
+                (destination == Destination::Named).then_some(&shown_path),
+                &landed,
+            );
             let Reviewed {
                 note,
                 changes,
@@ -8165,7 +8168,7 @@ fn write_a_picture<S: Sink, C: Confirmer>(
     );
     match outcome {
         Ok(landed) => {
-            workspace.record_write(Some(&shown_path));
+            workspace.record_write(Some(&shown_path), &landed);
             let verb = if replaces { "replaced" } else { "created" };
             confirmed(
                 format!(
@@ -9237,7 +9240,10 @@ fn edit_file<S: Sink, C: Confirmer>(
         Ok(landed) => {
             // The spelling recorded is the one opened, which after a respelling is not the one
             // typed and is the one that names the file (as `read_file` records at READ-11).
-            workspace.record_write((destination == Destination::Named).then_some(&proposed_path));
+            workspace.record_write(
+                (destination == Destination::Named).then_some(&proposed_path),
+                &landed,
+            );
             let Reviewed {
                 note,
                 changes,
@@ -14692,7 +14698,9 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             .iter()
             .any(|refused| refused.key == destination.key);
         if !refused && std::fs::symlink_metadata(&destination.resolved).is_ok() {
-            tools.workspace.record_write(Some(&destination.told));
+            tools
+                .workspace
+                .record_write_beyond_own(Some(&destination.told));
         }
     }
     // Spent, on the reading that the line ran. What it exited with does not enter into it, because
@@ -15532,7 +15540,7 @@ fn download_url<S: Sink, C: Confirmer>(
 
     match (outcome, stopped) {
         (Ok(landed), _) => {
-            workspace.record_write(Some(&shown_path));
+            workspace.record_write(Some(&shown_path), &landed);
             // The stream's own count of what it moved: nothing here measured the released chunks.
             let written = stream.handed_back();
             let verb = if replaces { "replaced" } else { "created" };

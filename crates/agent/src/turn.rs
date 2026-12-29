@@ -1366,7 +1366,7 @@ impl Batch {
 
 /// What a run has done to the workspace it works in, which TURN-4's question and closing line
 /// report on.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Worked {
     /// The round a file there first became different from how the run found it, where one did.
     changed_at: Option<usize>,
@@ -1388,6 +1388,11 @@ pub(crate) struct Worked {
     /// record by `adopt`: it says what is true of the delegate collected, and only in the
     /// sentence beside its report (DELEGATE-34).
     pub(crate) own_scratch: bool,
+    /// The names this run wrote in its workspace, as the driver recorded them, set by the thread
+    /// of a delegate from its workspace when it ends (GROUND-2). Not taken back into a parent's
+    /// record by `adopt`: it says what is true of the delegate collected, and only in the
+    /// sentence beside its report.
+    pub(crate) written: crate::workspace::Candidates,
 }
 
 impl Worked {
@@ -1429,7 +1434,7 @@ impl Worked {
 
     /// Count what a delegate did in this run's workspace as this run's own, from the round it was
     /// taken back in, since that is when this run learns a file changed.
-    fn adopt(&mut self, round: usize, delegate: Worked) {
+    fn adopt(&mut self, round: usize, delegate: &Worked) {
         if delegate.changed_at.is_some() {
             self.changed_at.get_or_insert(round);
         }
@@ -1446,7 +1451,7 @@ impl Worked {
 
     /// Count a program a delegate ran in a checkout holding this run's changes as this run's own,
     /// and nothing it changed there.
-    fn adopt_run(&mut self, delegate: Worked) {
+    fn adopt_run(&mut self, delegate: &Worked) {
         self.ran_a_program |= delegate.ran_a_program;
         self.work.then(crate::outcome::Work {
             commands: delegate.work.commands,
@@ -2161,9 +2166,11 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 // After what limited or stopped it and before the report, so the planner reads it
                 // whether it is given the words or a reference to them (GROUND-2).
                 let (note, bound) = match work {
-                    Some((work, session_writes, in_checkout)) => {
+                    Some((work, session_writes, in_checkout, written)) => {
                         let (said, told) =
                             delegate_end::work_sentences(work, session_writes, in_checkout);
+                        let told =
+                            format!("{told}{}", delegate_end::written_sentences(work, &written));
                         (
                             delegate_end::joined_by_semicolon(note, &said),
                             format!("{bound}{told}"),
@@ -2249,9 +2256,11 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 // A delegate that stopped or failed did what it did all the same. One whose thread
                 // died handed back nothing, so nothing is said (GROUND-2).
                 let (note, done) = match work {
-                    Some((work, session_writes, in_checkout)) => {
+                    Some((work, session_writes, in_checkout, written)) => {
                         let (said, told) =
                             delegate_end::work_sentences(work, session_writes, in_checkout);
+                        let told =
+                            format!("{told}{}", delegate_end::written_sentences(work, &written));
                         (delegate_end::joined_by_semicolon(note, &said), told)
                     }
                     None => (note, String::new()),
@@ -7908,7 +7917,7 @@ mod tests {
     fn a_delegate_that_failed_is_still_said_to_have_done_what_it_did() {
         let (told, note) = collected_with(Came::Failed, BUILT);
         assert!(
-            told.contains("It ran 2 commands and made 1 write in the project."),
+            told.contains("It ran 2 commands and made 1 write in the project. A program ran after its last write."),
             "{told}"
         );
         assert!(
@@ -7917,6 +7926,7 @@ mod tests {
         );
         let (told, note) = collected_with(Came::Lost, BUILT);
         assert!(!told.contains(" ran "), "{told}");
+        assert!(!told.contains("A program ran after"), "{told}");
         assert!(!note.contains(" ran "), "{note}");
         // DELEGATE-9. Its thread handed back no duration, so none is said, and the turn's minutes
         // still are. Rejects a lost delegate given a duration it did not measure (`It ran for`)
@@ -7993,7 +8003,7 @@ mod tests {
         };
         let mut turn = Worked::default();
         turn.count(0, false, true, false, false);
-        turn.adopt(1, delegate);
+        turn.adopt(1, &delegate);
         assert_eq!(
             turn.work,
             crate::outcome::Work {
@@ -8006,7 +8016,7 @@ mod tests {
         );
         let mut turn = Worked::default();
         turn.count(0, true, false, false, false);
-        turn.adopt_run(Worked {
+        turn.adopt_run(&Worked {
             work: BUILT,
             ..Worked::default()
         });
@@ -8040,20 +8050,20 @@ mod tests {
         };
         let mut turn = Worked::default();
         turn.count(0, false, true, false, false);
-        turn.adopt(1, left_running);
+        turn.adopt(1, &left_running);
         assert!(turn.work.last_command_not_ended);
         assert_eq!(turn.work.commands, 2);
 
         let mut turn = Worked::default();
         turn.count(0, false, true, false, false);
-        turn.adopt_run(left_running);
+        turn.adopt_run(&left_running);
         assert!(turn.work.last_command_not_ended);
         assert_eq!(turn.work.commands, 2);
 
         let mut turn = Worked::default();
         turn.count(0, false, true, false, true);
-        turn.adopt(1, Worked::default());
-        turn.adopt_run(Worked::default());
+        turn.adopt(1, &Worked::default());
+        turn.adopt_run(&Worked::default());
         assert!(turn.work.last_command_not_ended);
     }
 
@@ -8087,10 +8097,10 @@ mod tests {
         };
         let mut turn = Worked::default();
         turn.count_session_write();
-        turn.adopt(1, delegate);
+        turn.adopt(1, &delegate);
         assert_eq!(turn.session_writes, 3);
         assert_eq!(turn.work, crate::outcome::Work::default());
-        turn.adopt_run(delegate);
+        turn.adopt_run(&delegate);
         assert_eq!(turn.session_writes, 3);
     }
 
