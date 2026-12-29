@@ -68,6 +68,17 @@ a typed line has. A slash word in them is text for the model, and no command run
 `acp.slashCommands` is on and the word is one of the closed list [ACP-13](#ACP-13) names. With the
 setting off, absent, or turned on only in a file inside the checkout, every slash word is text.
 
+**A block for the person alone.** A text block whose `annotations.audience` names `user` and does
+not name `assistant` is for the editor's screen. It is left out of the words before its text is
+read, so it is not sent to the model and cannot be a command. The audience list is protocol metadata
+the editor wrote, and it is read only to leave a block out: it does not vouch for any other
+content, and a block that names `assistant` or has no audience is the typed words as before. A
+prompt whose blocks are all left out, and has no picture or link either, is refused with invalid
+parameters and starts no turn.
+
+`verified-by: bravebot_ui_bridge::acp::a_user_only_command_is_neither_run_nor_sent_to_the_model`
+`verified-by: bravebot_ui_bridge::acp::a_later_user_only_block_is_left_out_and_a_shared_one_is_kept`
+`verified-by: bravebot_ui_bridge::acp::a_prompt_of_user_only_blocks_is_refused`
 `verified-by: bravebot_ui_bridge::acp::a_slash_word_in_a_prompt_is_text`
 `verified-by: bravebot_ui_bridge::acp::a_status_word_is_text_when_the_setting_is_off`
 `verified-by: bravebot_ui_bridge::acp::a_word_that_is_not_a_listed_name_reaches_the_model`
@@ -397,7 +408,9 @@ or a space ([CMD-2](commands.md#CMD-2)). The text is trimmed first, as the termi
 so a leading space or a trailing newline does not stop a command, and the one function that reads
 it is `bravebot_core::slash_word::argument_to`, which the terminal's command table calls too. The
 argument is the rest, trimmed. `/status` takes none, so `/status` followed by words is text. `/statuses`, `/model` and a name not in the list are text
-and go to the model as a prompt does, and so is a listed name that is not in the first block.
+and go to the model as a prompt does, and so is a listed name that is not in the first block. A first
+block for the person alone ([ACP-1](#ACP-1)) is not read, and the block after it is not the first:
+only the first block the editor sent can be a command.
 `/compact` takes the argument as the focus ([CMD-34](commands.md#CMD-34)). The table that
 advertises the commands is the table the dispatch reads, so a word is run only if it was advertised.
 
@@ -443,6 +456,8 @@ field is empty, as the emptiness check of `say()` is.
 `verified-by: bravebot_core::slash_word::a_command_without_an_argument_is_not_typed_when_words_follow`
 `verified-by: bravebot_ui_bridge::acp::a_status_word_is_text_when_the_setting_is_off`
 `verified-by: bravebot_ui_bridge::acp::a_command_in_a_later_block_is_text`
+`verified-by: bravebot_ui_bridge::acp::a_user_only_command_is_neither_run_nor_sent_to_the_model`
+`verified-by: bravebot_ui_bridge::acp::a_prompt_of_user_only_blocks_is_refused`
 `verified-by: bravebot_ui_bridge::acp::a_command_while_a_prompt_runs_is_refused_like_a_second_prompt`
 `verified-by: bravebot_ui_bridge::acp::an_editor_selects_three_modes_and_bypass_is_refused`
 `verified-by: bravebot_config::settings::only_a_boolean_true_under_acp_turns_the_slash_commands_on`
