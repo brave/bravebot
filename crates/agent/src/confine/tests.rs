@@ -7173,10 +7173,16 @@ fn a_remembered_directory_is_given_no_row_once_its_name_leads_to_a_persistence_l
     let top = crate::testutil::scratch_dir("confine-remembered-relinked");
     let _ = std::fs::remove_dir_all(&top);
     let places = bravebot_sandbox::rules::persistence_locations(&top.join("home"));
+    // Every credential row is made a directory, `.bash_history` and `.claude.json` among them, so
+    // that a name relinked to it is a directory the grant could open and only the gate refuses it.
     for refused in places
         .iter()
         .cloned()
-        .chain([top.join("home/.ssh"), top.join("home/.aws")])
+        .chain(bravebot_sandbox::base::credential_locations(
+            Prelude::Linux,
+            &top.join("home"),
+            None,
+        ))
     {
         std::fs::create_dir_all(refused.join("inner")).expect("a refused directory");
     }
@@ -7198,10 +7204,13 @@ fn a_remembered_directory_is_given_no_row_once_its_name_leads_to_a_persistence_l
         .with_grants(grants)
     };
     let at = |path: &Path| path.to_str().expect("utf-8").to_string();
-    let refused: Vec<PathBuf> = places
-        .iter()
-        .cloned()
-        .chain([home.join(".ssh"), home.join(".aws")])
+    let refused: Vec<PathBuf> = bravebot_sandbox::rules::persistence_locations(&home)
+        .into_iter()
+        .chain(bravebot_sandbox::base::credential_locations(
+            Prelude::Linux,
+            &home,
+            None,
+        ))
         .collect();
 
     // Allowed while each name is an ordinary directory, as `/reach <name> write -- make` allows it.

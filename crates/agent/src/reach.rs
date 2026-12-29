@@ -1654,9 +1654,10 @@ mod tests {
 
     /// A write grant is refused at `/reach` time for each persistence location and for a directory
     /// inside one, with the sentence a credential directory gets, and nothing is written; the same
-    /// names for a read are accepted. The places come from `persistence_locations` and the
-    /// credential rows, so a place added to either is tried without a change here. The regression
-    /// it rejects: a grant-time judgement that tests credential locations alone, which keeps a
+    /// names for a read are accepted. The places come from `persistence_locations`, so a place
+    /// added there is tried without a change here. A credential row is refused for a read as well,
+    /// which `a_directory_that_holds_a_key_or_does_not_exist_is_refused` covers. The regression it
+    /// rejects: a grant-time judgement that tests credential locations alone, which keeps a
     /// `~/.config/autostart` row for a command that then writes a file that runs at the next login.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
