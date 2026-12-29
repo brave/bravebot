@@ -81674,6 +81674,136 @@ fn one_call_can_fan_a_task_out_over_several_delegates() {
     }
 }
 
+/// DELEGATE-69: a call's `total_budget` is divided equally among its delegates, and the result the
+/// planner reads names the cap, the share and the entries of `each` the share lowered. Given to each
+/// whole, three delegates under 3000 could spend 9000.
+///
+/// The call carries 3000 for three delegates, so each carries 1000.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so() {
+    let scratch = Scratch::new("delegate-total-budget");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "CAP-THESE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"SHARED","total_budget":3000,"each":["CAP-ALPHA","CAP-BETA","CAP-GAMMA"]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        ("CAP-ALPHA", vec![reply_with("alpha")]),
+        ("CAP-BETA", vec![reply_with("beta")]),
+        ("CAP-GAMMA", vec![reply_with("gamma")]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("CAP-THESE"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+
+    let approved: Vec<String> = sink
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            Event::GatePassed { gate, detail } if *gate == "delegate" => Some(detail.clone()),
+            _ => None,
+        })
+        .collect();
+    for id in ["d1 ", "d2 ", "d3 "] {
+        assert!(
+            approved
+                .iter()
+                .any(|d| d.starts_with(id) && d.contains("rounds and 1000 tokens")),
+            "{id}was not given a third of the call's total: {approved:?}"
+        );
+    }
+    let bodies = every_request(&received);
+    assert!(
+        bodies.iter().any(|body| body.contains(
+            "total_budget of 3000 tokens was divided equally among its 3 delegates, a share of \
+             1000 tokens each"
+        ) && body
+            .contains("lowered the bounds of entries 1, 2, 3 of 'each'")),
+        "the planner was not told the cap, the share and the entries it lowered"
+    );
+}
+
+/// DELEGATE-69: a call that names no `total_budget`, from a run with no budget of its own, is told
+/// the most its delegates may spend between them, and told when it is not bounded. A call left
+/// silent leaves the planner believing a fan-out of eight at 2m is cheap.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them() {
+    let scratch = Scratch::new("delegate-budget-sum");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "SUM-THESE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"SHARED","budget":5000,"each":["SUM-ALPHA","SUM-BETA"]}"#,
+                ),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"SHARED","each":["SUM-GAMMA"]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        ("SUM-ALPHA", vec![reply_with("alpha")]),
+        ("SUM-BETA", vec![reply_with("beta")]),
+        ("SUM-GAMMA", vec![reply_with("gamma")]),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+
+    turns::run(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("SUM-THESE"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut sink,
+    )
+    .expect("turn runs");
+
+    let bodies = every_request(&received);
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body.contains("may spend at most 10000 tokens")),
+        "the planner was not told the sum of the budgets it asked for"
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body.contains("what they may spend between them is not bounded")),
+        "the planner was not told that a delegate with no budget leaves the sum unbounded"
+    );
+}
+
 /// The first request of each delegate of `call`, with the marker of the entry it was given.
 ///
 /// A delegate's first request is the one whose conversation holds the task and nothing after it:

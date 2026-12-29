@@ -1285,6 +1285,20 @@ a delegate rather than the turn is asking. With several running, reading only th
 approving a change whose reason is one of the tasks you did not read.
 :::
 
+## A call's total budget
+
+`total_budget` caps what one [`spawn_agent`](#spawn_agent) call's delegates may spend between them,
+where `budget` bounds each one alone. Eight delegates at a `budget` of `2m` may spend `16m`, and a
+`total_budget` of `4m` holds them to `4m`. It is divided equally among the call's delegates, rounded
+down, and each carries the least of its share, the call's `budget`, its definition's budget and what
+its parent has left, so the cap only lowers a bound and never raises one. A total below the number
+of delegates leaves a share of zero and is refused, naming `total_budget`, and nothing starts. A
+figure taken from private content is refused too.
+
+The call's result names the cap, the share and the entries of `each` the share lowered. A call that
+names no cap, from a run with no budget of its own, is told the sum of the budgets its delegates
+carry, or that the sum is not bounded where one has none.
+
 ## A delegate's model and effort
 
 A [`spawn_agent`](#spawn_agent) call's `model` names the model each delegate runs on, and `effort`

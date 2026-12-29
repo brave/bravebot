@@ -1941,6 +1941,12 @@ fn table(
                                         request counts the whole conversation, so 2m is about \
                                         thirty requests, not 2m tokens of reading."
                     },
+                    "total_budget": {
+                        "type": "string",
+                        "description": "Most tokens for the call, e.g. 2m, split equally \
+                                        among delegates; each delegate's own budget still \
+                                        applies."
+                    },
                     "model": {
                         "anyOf": [
                             {"type": "string"},

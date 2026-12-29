@@ -1597,3 +1597,15 @@ replace: !decoded && !carried => !decoded
 mutation: a_slot_may_be_an_effects_input refuses a slot that is neither a decoding nor a carried copy
 file: crates/core/src/slot.rs
 replace: !decoded && !carried => false
+
+mutation: share_of_total gives each delegate of a call the whole total, so the delegates carry the total once each
+file: crates/core/src/policy.rs
+replace: total / count as u64 => total
+
+mutation: share_of_total gives each delegate one token more than an equal share, so the delegates together carry more than the total
+file: crates/core/src/policy.rs
+replace: total / count as u64 => total / count as u64 + 1
+
+mutation: share_of_total divides by one more than the delegates, so each gets less than the largest equal share
+file: crates/core/src/policy.rs
+replace: total / count as u64 => total / (count as u64 + 1)

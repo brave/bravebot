@@ -3551,6 +3551,38 @@ paragraph is about ten tokens longer on each planner request.
 `verified-by: bravebot_agent::turn::the_planner_is_sent_the_single_context_guidance_ahead_of_the_instruction_to_spawn`
 `verified-by: bravebot_agent::delegate::a_delegate_above_the_bottom_is_told_to_start_in_its_own_context`
 
+<a id="DELEGATE-69"></a>
+### DELEGATE-69: a call may cap what its delegates spend between them, and is told what they may
+
+A `spawn_agent` call may carry `total_budget`, a figure of tokens for the whole call
+([AGENT-11](tools/spawn-agent.md#AGENT-11)). The kernel divides it by the number of delegates the
+call asks for, rounded down, and gates each delegate with that share as it gates the call's
+`budget`: the delegate carries the least of its definition's figure, the call's per-delegate
+figure, the share, and its parent's share of what the parent has left
+([DELEGATE-29](#DELEGATE-29), unchanged). The share only lowers a bound, so a delegate whose
+bounds are already below it keeps them. A total that divides to zero refuses the delegate, as a
+parent with nothing left does, and nothing starts. The figure must be public and is read only
+after the integrity gate has passed, as a private `budget` is refused.
+
+The driver says in the call's result what it did: the cap, the share, and the entries of `each`,
+counted from one, whose bound the share lowered. Where the run holds no budget of its own and the
+call names no `total_budget`, the result says what the delegates may spend between them, the sum of
+the figures the kernel left them with, or that one has none and the sum is not bounded. The sum is
+read from the delegates' budgets after the gate, and nothing a delegate wrote.
+
+**Why.** [DELEGATE-29](#DELEGATE-29) bounds each delegate and a parent's remainder, but a run with
+no budget of its own has no bound on one fan-out, so a planner asking for eight delegates at `2m`
+has asked for sixteen million without being told.
+
+`verified-by: bravebot_core::policy::a_total_budget_is_divided_among_the_delegates_of_the_call`
+`verified-by: bravebot_core::policy::a_total_budget_below_the_number_of_delegates_starts_none`
+`verified-by: bravebot_core::policy::a_total_budget_equal_to_the_number_of_delegates_gives_each_one_token`
+`verified-by: bravebot_core::policy::a_private_total_budget_cannot_direct_a_delegate`
+`verified-by: bravebot_core::policy::a_fallen_run_is_refused_before_a_calls_total_budget_is_read`
+`verified-by: bravebot_agent::turn::a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so`
+`verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
+
 ## Known costs
 
 - **A definition is trusted exactly as far as a configuration file somebody pasted is.** That is
