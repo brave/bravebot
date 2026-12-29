@@ -411,3 +411,35 @@ and no cost, so no person approves it.
 `verified-by: bravebot_agent::turn::a_calls_temperature_reaches_that_delegates_request_alone`
 `verified-by: bravebot_agent::turn::a_calls_temperature_reaches_a_shaped_delegates_one_request`
 `verified-by: bravebot_agent::turn::a_calls_temperature_reaches_that_delegates_compaction_request`
+
+<a id="AGENT-11"></a>
+### AGENT-11: `total_budget` caps what one call's delegates may spend between them
+
+`total_budget` is optional and takes the figures `budget` takes ([AGENT-7](#AGENT-7)): a count of
+tokens above zero, as a number or in `/limit`'s words. The driver divides it equally among the
+delegates the call asks for, rounded down, and each carries the least of its definition's `budget:`,
+the call's `budget`, its share, and what its parent has left under its own
+([DELEGATE-68](../delegation.md#DELEGATE-68)). The cap only lowers: a call whose bounds add up to
+more than it is not refused but lowered to the shares, and a bound already below the share is kept.
+A total below the number of delegates leaves a share of zero and is refused, and nothing starts.
+
+The call's result names the cap, the share each delegate carries and which entries of `each`, from
+one, had their bound lowered by the share. A call with no `total_budget`, from a run holding no
+budget of its own, is told in the same place the sum of the budgets its delegates were left with,
+or that at least one has none and the sum is not bounded.
+
+A value that is not a count of tokens above zero is refused naming `total_budget`, and nothing
+starts. The figure must be public and is read only after the integrity gate has passed, as `budget`
+is. Credits are not accepted. A delegate's own delegates stay inside what it has left, as before.
+
+**Why.** `budget` is per delegate, so a fan-out of eight at `2m` can spend sixteen million and
+nothing in the call said so.
+
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_total_budget_that_is_not_a_count_of_tokens_is_refused`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_planner_is_offered_a_total_budget_for_a_call`
+`verified-by: bravebot_core::policy::a_total_budget_is_divided_among_the_delegates_of_the_call`
+`verified-by: bravebot_core::policy::a_total_budget_below_the_number_of_delegates_starts_none`
+`verified-by: bravebot_core::policy::a_total_budget_equal_to_the_number_of_delegates_gives_each_one_token`
+`verified-by: bravebot_core::policy::a_private_total_budget_cannot_direct_a_delegate`
+`verified-by: bravebot_agent::turn::a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so`
+`verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`

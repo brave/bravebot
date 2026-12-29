@@ -16439,6 +16439,10 @@ fn spawn_agent<S: Sink, R: Reporter>(
         Ok(budget) => budget,
         Err(refusal) => return Produced::problem(refusal),
     };
+    let total_budget = match total_budget_asked(arguments) {
+        Ok(total_budget) => total_budget,
+        Err(refusal) => return Produced::problem(refusal),
+    };
     // One value per delegate, in the order of `tasks` (AGENT-9).
     let models = match model_asked(arguments, tasks.len()) {
         Ok(models) => models,
@@ -16471,6 +16475,11 @@ fn spawn_agent<S: Sink, R: Reporter>(
     );
     produced.wake_after = wake_after;
     let mut started = Vec::new();
+    // What each started delegate was left carrying after the gate, in the order they started, and
+    // the 1-based entries of the call whose bound the share of `total_budget` lowered
+    // (DELEGATE-68).
+    let mut budgets: Vec<Option<u64>> = Vec::new();
+    let mut lowered: Vec<usize> = Vec::new();
     // Each checkout's number, the commit it holds and what was carried into it, in the order they
     // were made.
     let mut checkouts: Vec<(String, String, Option<crate::workspace::Carried>)> = Vec::new();
@@ -16499,6 +16508,8 @@ fn spawn_agent<S: Sink, R: Reporter>(
             keeping.as_ref(),
             bravebot_core::policy::DelegateChoices {
                 budget: budget.as_ref(),
+                total_budget: total_budget.as_ref(),
+                delegates_of_the_call: tasks.len(),
                 model: models
                     .as_ref()
                     .and_then(|models| models.get(n))
@@ -16633,6 +16644,10 @@ fn spawn_agent<S: Sink, R: Reporter>(
 
         kind_name = spec.definition().to_string();
         started.push(id.to_string());
+        budgets.push(spec.budget());
+        if spec.lowered_by_total() {
+            lowered.push(n + 1);
+        }
         // Every delegate of one call names one kind and starts from this run's one set, so what
         // one was started without is what each was (DELEGATE-33).
         without = spec.without().to_vec();
@@ -16687,6 +16702,16 @@ fn spawn_agent<S: Sink, R: Reporter>(
             started.len(),
             stopping = offered::STOPPING_A_DELEGATE
         )
+    };
+    let body = match budget_sentence(
+        budget_figure(arguments, "total_budget").ok().flatten(),
+        tasks.len(),
+        &lowered,
+        &budgets,
+        tools.budget_left.is_some(),
+    ) {
+        Some(said) => format!("{body} {said}"),
+        None => body,
     };
     let body = match started_without_sentence(&without, started.len()) {
         Some(said) => format!("{body} {said}"),
@@ -16799,6 +16824,60 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
             })
             .collect(),
     )
+}
+
+/// One sentence on what a call's delegates may spend between them, or nothing where there is
+/// nothing to add (DELEGATE-68).
+///
+/// With a `total_budget` it names the cap, the share each delegate got and the 1-based entries of
+/// `each` whose bound the share lowered. With none, and a run that holds no budget of its own to
+/// bound them, it gives the sum of the figures the delegates were left carrying, or says that
+/// some carries none so the sum is not bounded. Built from the figures the kernel left each
+/// delegate with, and from nothing a delegate or a definition file wrote.
+fn budget_sentence(
+    total: Option<u64>,
+    asked: usize,
+    lowered: &[usize],
+    budgets: &[Option<u64>],
+    parent_has_budget: bool,
+) -> Option<String> {
+    match total {
+        Some(total) => {
+            let share = total / asked.max(1) as u64;
+            let which = match lowered {
+                [] => "It lowered no delegate's bound.".to_string(),
+                [one] => format!("It lowered the bound of entry {one} of 'each'."),
+                several => format!(
+                    "It lowered the bounds of entries {} of 'each'.",
+                    several
+                        .iter()
+                        .map(usize::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            };
+            Some(format!(
+                "The call's total_budget of {total} tokens was divided equally among its {asked} \
+                 delegates, a share of {share} tokens each, and a delegate's own bound still \
+                 applies where it is lower. {which}"
+            ))
+        }
+        None if parent_has_budget || budgets.is_empty() => None,
+        None => match budgets
+            .iter()
+            .try_fold(0_u64, |sum, each| each.map(|each| sum.saturating_add(each)))
+        {
+            Some(sum) => Some(format!(
+                "Between them these delegates may spend at most {sum} tokens, the sum of their \
+                 budgets. Pass total_budget to cap a call as a whole."
+            )),
+            None => Some(
+                "At least one of these delegates has no token budget, so what they may spend \
+                 between them is not bounded. Pass budget or total_budget to bound a call."
+                    .to_string(),
+            ),
+        },
+    }
 }
 
 /// One sentence naming what the delegates of a call were started without, or nothing where they
@@ -17045,7 +17124,15 @@ fn servers_kept(arguments: &Value) -> Result<Option<Labelled<Vec<String>>>, Stri
 /// `2m`. Only the shape is checked here: the kernel takes the least of this, the definition's and
 /// what the run has left, once the integrity gate has passed.
 fn budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
-    Ok(budget_figure(arguments)?
+    Ok(budget_figure(arguments, "budget")?
+        .map(|figure| Labelled::new(figure, bravebot_core::label::Label::untrusted_public())))
+}
+
+/// The token budget a `spawn_agent` call sets for the whole of the call, where it names one
+/// (DELEGATE-68). Read like `budget`; the kernel divides it equally among the call's delegates
+/// once the integrity gate has passed.
+fn total_budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
+    Ok(budget_figure(arguments, "total_budget")?
         .map(|figure| Labelled::new(figure, bravebot_core::label::Label::untrusted_public())))
 }
 
@@ -17226,18 +17313,19 @@ fn wake_after_asked(arguments: &Value) -> Result<usize, String> {
         })
 }
 
-/// The figure a call's `budget` field names, where it names one.
-fn budget_figure(arguments: &Value) -> Result<Option<u64>, String> {
-    let figure = match arguments.get("budget") {
+/// The figure a call's `field` (`budget` or `total_budget`) names, where it names one.
+fn budget_figure(arguments: &Value, field: &str) -> Result<Option<u64>, String> {
+    let figure = match arguments.get(field) {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::Number(number)) => number.as_u64().filter(|figure| *figure > 0),
         Some(Value::String(written)) => bravebot_config::limit::parse_count(written),
         Some(_) => None,
     };
     figure.map(Some).ok_or_else(|| {
-        "error: 'budget' must be a count of tokens above zero, such as 500000 or \"500k\"; leave \
-         it out to set none"
-            .to_string()
+        format!(
+            "error: '{field}' must be a count of tokens above zero, such as 500000 or \"500k\"; \
+             leave it out to set none"
+        )
     })
 }
 

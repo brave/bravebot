@@ -254,6 +254,12 @@ impl std::error::Error for Denial {}
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DelegateChoices<'a> {
     pub budget: Option<&'a Labelled<u64>>,
+    /// The most tokens the whole call may give its delegates between them, divided equally among
+    /// the `delegates_of_the_call` it starts (DELEGATE-68). Read as `budget` is.
+    pub total_budget: Option<&'a Labelled<u64>>,
+    /// How many delegates the call asks for, this one included; the divisor of `total_budget`.
+    /// Zero is read as one.
+    pub delegates_of_the_call: usize,
     pub model: Option<&'a Labelled<String>>,
     pub effort: Option<&'a Labelled<String>>,
     pub models_of_the_call: &'a [Option<Labelled<String>>],
@@ -8365,6 +8371,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     ) -> Gated<crate::delegate::DelegateSpec> {
         let DelegateChoices {
             budget,
+            total_budget,
+            delegates_of_the_call,
             model,
             effort,
             models_of_the_call,
@@ -8470,6 +8478,40 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 format!(
                     "budget is {label}, and private content must not decide how much a \
                      delegate may spend; name a figure rather than pasting what was read"
+                ),
+            ));
+        }
+
+        if let Some(label) = total_budget
+            .map(Labelled::label)
+            .filter(|label| !label.is_public())
+        {
+            return Err(self.deny(
+                "delegate",
+                Principle::Confinement,
+                format!(
+                    "total_budget is {label}, and private content must not decide how much a \
+                     call's delegates may spend; name a figure rather than pasting what was read"
+                ),
+            ));
+        }
+
+        // The call's cap, read only now that the integrity gate and the label checks have passed,
+        // and divided equally among the delegates the call asks for (DELEGATE-68). Fewer tokens
+        // than delegates leaves a share of zero, which is refused like a run with nothing left,
+        // so the delegates never carry more between them than the call was allowed.
+        let share = total_budget.map(|figure| {
+            let proof = Declassification::authorise("a call's total token budget");
+            figure.clone().declassify(&proof) / delegates_of_the_call.max(1) as u64
+        });
+        if share == Some(0) {
+            return Err(self.deny(
+                "delegate",
+                Principle::Capability,
+                format!(
+                    "total_budget is fewer tokens than the call has delegates ({}), which leaves \
+                     each a share of zero; raise it, or ask for fewer delegates",
+                    delegates_of_the_call.max(1)
                 ),
             ));
         }
@@ -8805,6 +8847,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             .limited_to(limits)
             .started_without(without)
             .budgeted_to(asked)
+            .capped_by_call(share)
             .chosen_by_call(model, effort)
             .sampled_at(temperature)
             .spawning_within(self.spawns.as_deref());
@@ -31865,6 +31908,8 @@ five
         ) -> DelegateChoices<'a> {
             DelegateChoices {
                 budget: None,
+                total_budget: None,
+                delegates_of_the_call: 1,
                 model,
                 effort,
                 models_of_the_call: &[],
@@ -32252,6 +32297,156 @@ five
                 })
                 .collect();
             assert_eq!(budgets, [Some(30_000); 3]);
+        }
+
+        /// DELEGATE-68. A call's `total_budget` is divided equally, rounded down, among the
+        /// delegates it asks for, and each carries the least of that share, the call's per-delegate
+        /// figure, its definition's and what its parent has left. The cap only lowers. Rejects:
+        /// giving each delegate the whole total, rounding up, and a cap that raises a smaller
+        /// bound.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_total_budget_is_divided_among_the_delegates_of_the_call() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(a_definition_budgeted_at(Some(900)));
+
+            let budget_of = |policy: &mut Policy<'_, RecordingSink>,
+                             kind: &str,
+                             total: u64,
+                             delegates: usize,
+                             each: Option<u64>,
+                             left: Option<u64>| {
+                let total = a_public_figure(total);
+                let each = each.map(a_public_figure);
+                policy
+                    .before_delegate_or_wait(
+                        &argument(kind),
+                        &argument("do it"),
+                        None,
+                        DelegateChoices {
+                            budget: each.as_ref(),
+                            total_budget: Some(&total),
+                            delegates_of_the_call: delegates,
+                            ..DelegateChoices::default()
+                        },
+                        left,
+                        None,
+                    )
+                    .expect("a delegate may be started")
+            };
+
+            // Three delegates under 1000 get 333 each, not 1000 and not 334.
+            let spec = budget_of(&mut policy, "reader", 1_000, 3, None, None);
+            assert_eq!(spec.budget(), Some(333));
+            assert!(spec.lowered_by_total());
+            // A smaller figure of the call's own is kept, and the share did not lower it.
+            let spec = budget_of(&mut policy, "reader", 1_000, 3, Some(100), None);
+            assert_eq!(spec.budget(), Some(100));
+            assert!(!spec.lowered_by_total());
+            // A cap above the definition's figure leaves the definition's.
+            let spec = budget_of(&mut policy, "migrator", 9_000, 2, None, None);
+            assert_eq!(spec.budget(), Some(900));
+            assert!(!spec.lowered_by_total());
+            // The cap lowers a definition's figure too.
+            let spec = budget_of(&mut policy, "migrator", 1_000, 2, None, None);
+            assert_eq!(spec.budget(), Some(500));
+            assert!(spec.lowered_by_total());
+            // What the parent has left, when lower, is the least.
+            let spec = budget_of(&mut policy, "reader", 1_000, 2, None, Some(200));
+            assert_eq!(spec.budget(), Some(200));
+            assert!(!spec.lowered_by_total());
+        }
+
+        /// DELEGATE-68. A total equal to the number of delegates leaves each a share of one token,
+        /// which starts them, where one fewer leaves zero and starts none. Rejects: a refusal one
+        /// delegate too early.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_total_budget_equal_to_the_number_of_delegates_gives_each_one_token() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let total = a_public_figure(3);
+            let spec = policy
+                .before_delegate_or_wait(
+                    &argument("reader"),
+                    &argument("read it"),
+                    None,
+                    DelegateChoices {
+                        total_budget: Some(&total),
+                        delegates_of_the_call: 3,
+                        ..DelegateChoices::default()
+                    },
+                    None,
+                    None,
+                )
+                .expect("a share of one token may start a delegate");
+            assert_eq!(spec.budget(), Some(1));
+        }
+
+        /// DELEGATE-68. A total below the number of delegates leaves a share of zero and is
+        /// refused, as a parent with nothing left is, and the refusal takes no number. Rejects: a
+        /// zero budget handed to a delegate, which would end at once.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_total_budget_below_the_number_of_delegates_starts_none() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let total = a_public_figure(2);
+
+            let err = policy
+                .before_delegate_or_wait(
+                    &argument("reader"),
+                    &argument("read it"),
+                    None,
+                    DelegateChoices {
+                        total_budget: Some(&total),
+                        delegates_of_the_call: 3,
+                        ..DelegateChoices::default()
+                    },
+                    None,
+                    None,
+                )
+                .expect_err("a share of zero must not start a delegate");
+            assert_eq!(err.denial.principle, Principle::Capability);
+            assert!(
+                format!("{}", err.denial).contains("total_budget"),
+                "{}",
+                err.denial
+            );
+            assert_eq!(policy.delegates_started().count(), 0);
+        }
+
+        /// DELEGATE-68. A total written from private content is refused as a private figure is,
+        /// and one written after the run met something untrusted is refused by the integrity
+        /// gate, which says nothing of the figure. Rejects: reading the figure before the gate
+        /// and a total that private content may set.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_private_total_budget_cannot_direct_a_delegate() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+
+            let private = Labelled::new(5_000, Label::untrusted_private());
+            let err = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        total_budget: Some(&private),
+                        delegates_of_the_call: 2,
+                        ..DelegateChoices::default()
+                    },
+                    None,
+                    None,
+                )
+                .expect_err("a private figure must not steer a delegate");
+            assert_eq!(err.denial.principle, Principle::Confinement);
+            let said = format!("{}", err.denial);
+            assert!(said.contains("total_budget"), "{said}");
+            assert!(!said.contains("5000"), "{said}");
+            assert_eq!(policy.delegates_started().count(), 0);
         }
 
         /// DELEGATE-29. A child is held to what its parent has left, so a parent cannot exceed its

@@ -752,7 +752,7 @@ fn a_budget_that_is_not_a_count_of_tokens_is_refused() {
         (json!("750000"), 750_000),
     ] {
         assert_eq!(
-            budget_figure(&json!({ "budget": written })),
+            budget_figure(&json!({ "budget": written }), "budget"),
             Ok(Some(tokens)),
             "{written}"
         );
@@ -781,6 +781,91 @@ fn a_budget_that_is_not_a_count_of_tokens_is_refused() {
             .unwrap_or_else(|| panic!("{malformed} was taken for a budget"));
         assert!(refused.contains("must be a count of tokens"), "{refused}");
     }
+}
+
+/// DELEGATE-68. The call's `total_budget` takes the figures `budget` does, and anything else is
+/// refused naming `total_budget` rather than `budget`, so a malformed cap never reaches the
+/// kernel as "no cap". Rejects: a parser that ignores the field, one that reads `budget`'s value
+/// in its place, and a refusal that names the wrong field.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_total_budget_that_is_not_a_count_of_tokens_is_refused() {
+    assert!(matches!(
+        total_budget_asked(&json!({"task": "t"})),
+        Ok(None)
+    ));
+    assert!(matches!(
+        total_budget_asked(&json!({"total_budget": null})),
+        Ok(None)
+    ));
+    assert!(
+        matches!(total_budget_asked(&json!({"budget": "2m"})), Ok(None)),
+        "a per-delegate budget was read as the call's cap"
+    );
+    for (written, tokens) in [
+        (json!(40_000), 40_000),
+        (json!("500k"), 500_000),
+        (json!("2m"), 2_000_000),
+    ] {
+        let labelled = total_budget_asked(&json!({ "total_budget": written }))
+            .expect("a count")
+            .expect("named");
+        assert_eq!(
+            budget_figure(&json!({ "total_budget": written }), "total_budget"),
+            Ok(Some(tokens)),
+            "{written}"
+        );
+        assert_eq!(
+            labelled.label(),
+            bravebot_core::label::Label::untrusted_public(),
+            "labelled other than as a planner's argument"
+        );
+    }
+    for malformed in [
+        json!(0),
+        json!(-5),
+        json!(1.5),
+        json!("0"),
+        json!("lots"),
+        json!("3 credits"),
+        json!([5]),
+        json!(true),
+    ] {
+        let refused = total_budget_asked(&json!({ "total_budget": malformed }))
+            .err()
+            .unwrap_or_else(|| panic!("{malformed} was taken for a total budget"));
+        assert!(
+            refused.contains("'total_budget' must be a count of tokens"),
+            "{refused}"
+        );
+    }
+}
+
+/// DELEGATE-68. The planner reads a `total_budget` property that says it is for the whole call,
+/// divided equally, and that each delegate's own budget still applies. Rejects: a schema without
+/// the property, which no planner writes, and one that does not say the cap only lowers.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_planner_is_offered_a_total_budget_for_a_call() {
+    let described = available(
+        Scheduling::ArrangingALook,
+        Arming::Unavailable,
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    )
+    .into_iter()
+    .find(|t| t.function.name == "spawn_agent")
+    .expect("spawn_agent is offered")
+    .function
+    .parameters["properties"]["total_budget"]["description"]
+        .to_string();
+    assert!(
+        described.contains("Most tokens for the whole call")
+            && described.contains("divided equally among its delegates")
+            && described.contains("this only lowers it"),
+        "{described}"
+    );
 }
 
 /// AGENT-9. The planner is offered `model` and `effort`, neither required, each as one string or

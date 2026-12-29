@@ -1142,6 +1142,7 @@ of capabilities, and gets back one report.
 | `each` | optional; starts one delegate per entry, each told `task` followed by its own entry. One call starts at most eight; a further call with the same `task` starts more |
 | `mcp_servers` | optional; the [MCP servers](../customize/mcp-servers.md) a `worker` keeps, out of the ones its parent may call. `[]` keeps none |
 | `budget` | optional; the most tokens each delegate may spend, as `500000`, `500k` or `2m`. Every request counts the whole conversation so far, so a figure buys a few dozen requests, not a few dozen thousand tokens of reading: `2m` is about thirty requests at 70k tokens each. It can only lower the budget a [definition](../customize/agents.md) sets |
+| `total_budget` | optional; the most tokens the whole call may give its delegates between them, in the same forms as `budget`. It is divided equally among the call's delegates, rounded down, and each carries the least of its share, `budget` and what its definition sets, so it can only lower them. A total below the number of delegates is refused. The call's result says the share and which entries of `each` it lowered |
 | `wake_after` | optional; how many of this call's delegates have to end before the planner is asked again, 1 unless given. A figure at or above the number of delegates the call starts means all of them |
 | `isolation` | optional; `checkout` gives each delegate [a checkout of its own](../customize/agents.md#a-checkout-of-its-own) to work in, and `checkout_with_changes` also copies into it the changes your working tree has now |
 
@@ -1221,11 +1222,14 @@ never adds a server.
 **`budget` stops a delegate at a spend.** A delegate that has used its budget in tokens loses its
 tools for its next request and answers with what it has, and the report arrives with a sentence
 saying the budget was spent and the work may not be finished. A call's figure never raises the
-budget its definition sets, and in a fan-out it applies to each delegate separately. A delegate that
-starts delegates of its own gives them at most what it has left, divided between the ones one call
-starts, and what a child spends counts against it. One with nothing left starts none. A request that
-has started finishes, so a delegate can pass its budget by one request. A check of unvouched content
-and a processor's answer do not count. The figure is tokens only, never credits.
+budget its definition sets, and in a fan-out it applies to each delegate separately. `total_budget`
+caps the whole call instead: it is divided equally among the call's delegates, and the call's result
+says the share each carries. A call that names no cap, from a run with no budget of its own, is told
+the sum of the budgets its delegates carry, or that the sum is not bounded where one has none. A
+delegate that starts delegates of its own gives them at most what it has left, divided between the
+ones one call starts, and what a child spends counts against it. One with nothing left starts none.
+A request that has started finishes, so a delegate can pass its budget by one request. A check of
+unvouched content and a processor's answer do not count. The figure is tokens only, never credits.
 
 **`isolation: checkout` keeps delegates out of your working tree.** Each delegate works in a new
 checkout of the last commit, so delegates writing at the same time do not edit or build in one tree.
