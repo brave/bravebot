@@ -1048,8 +1048,10 @@ impl Definitions {
         definition.servers = servers;
         definition.spawns = meet(definition.spawns.as_deref(), existing.spawns.as_deref());
         definition.checkout |= existing.checkout;
-        definition.by_person &= existing.by_person;
-        definition.by_planner &= existing.by_planner;
+        definition.by_person =
+            crate::policy::a_replacement_keeps_a_use(existing.by_person, definition.by_person);
+        definition.by_planner =
+            crate::policy::a_replacement_keeps_a_use(existing.by_planner, definition.by_planner);
         *existing = definition;
 
         if named == loaded

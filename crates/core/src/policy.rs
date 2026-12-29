@@ -7938,7 +7938,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             let Some(named) = self
                 .delegates
                 .get(&kind)
-                .filter(|spec| spec.startable_by_planner())
+                .filter(|spec| {
+                    a_definition_may_be_started(
+                        spec.startable_by_person(),
+                        spec.startable_by_planner(),
+                        false,
+                    )
+                })
                 .map(|spec| spec.kind())
             else {
                 return Err(self.no_such_board_kind(&id, &kind));
@@ -8604,7 +8610,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         let Some(selected) = self
             .delegates
             .get(&name)
-            .filter(|spec| spec.startable_by_planner())
+            .filter(|spec| {
+                a_definition_may_be_started(
+                    spec.startable_by_person(),
+                    spec.startable_by_planner(),
+                    false,
+                )
+            })
             .cloned()
         else {
             if self.delegates.for_a_planner().is_empty() {
@@ -9090,7 +9102,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         let Some(selected) = self
             .delegates
             .get(&name)
-            .filter(|spec| spec.startable_by_person())
+            .filter(|spec| {
+                a_definition_may_be_started(
+                    spec.startable_by_person(),
+                    spec.startable_by_planner(),
+                    true,
+                )
+            })
             .cloned()
         else {
             return Err(self.deny(
@@ -13946,6 +13964,45 @@ fn a_team_may_act(swarm: bool, integrity: Integrity) -> bool {
 /// Fixed, so it is the same whatever name was refused.
 pub const NEXT_TURN: &str = "a definition file written or changed during \
     this turn is offered from the next turn, so start the delegate then";
+
+/// Whether a definition that was replaced and the one that replaces it both allow a use, so the
+/// replacement does (ADDRESS-14). A later definition never gives back a use an earlier one took
+/// away, and never takes one the earlier one did not have, so the two are met.
+///
+/// [`Definitions::insert`](crate::delegate::Definitions::insert) asks this once for a person's
+/// use and once for a planner's. It reads two flags and no word of a file.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> earlier,
+        r ==> later,
+        (earlier && later) ==> r,
+))]
+pub(crate) fn a_replacement_keeps_a_use(earlier: bool, later: bool) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    earlier && later
+}
+
+/// Whether a definition may be started by the one asking (ADDRESS-14): a person's start reads the
+/// flag for a person and a planner's start reads the flag for a planner, and neither reads the
+/// other's.
+///
+/// `address`, `before_delegate` and the board check ask this of each definition a name resolves
+/// to, before anything else is read of it, and refuse a name for which it is false.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> (by_a_person ==> for_a_person),
+        r ==> (!by_a_person ==> for_a_planner),
+        (by_a_person && for_a_person) ==> r,
+        (!by_a_person && for_a_planner) ==> r,
+))]
+pub(crate) fn a_definition_may_be_started(
+    for_a_person: bool,
+    for_a_planner: bool,
+    by_a_person: bool,
+) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    (by_a_person && for_a_person) || (!by_a_person && for_a_planner)
+}
 
 /// The sentence a team send is refused with where a typed field is not one the board declares or
 /// its value does not fit (DELEGATE-43). Fixed, so it is the same whatever the send held.
