@@ -42555,8 +42555,12 @@ fn a_quarantined_run_where_a_check_answers_for_the_person_does_not_say_a_user_de
             );
         }
         assert!(
-            !advice.contains("read: true"),
-            "a call that did not ask to read was told about an argument it did not pass: {advice}"
+            advice.contains(
+                "To have what a command prints come back in the result that ran it, call run \
+                 with read: true."
+            ),
+            "a run that did not ask to read was not told that read: true would have returned \
+             it: {advice}"
         );
         said.push(advice);
     }
