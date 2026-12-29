@@ -10,8 +10,8 @@
 //!   hands the resulting summary back to the voice session to speak aloud.
 
 use crate::command_table::{
-    VOICE_MODEL, VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_OUTPUT, VOICE_PROVIDER, VOICE_STATUS,
-    VOICE_TALK, VOICE_VOICE, VOICE_VOICES,
+    VOICE_DISCARD, VOICE_MODEL, VOICE_MUTE, VOICE_OFF, VOICE_ON, VOICE_OUTPUT, VOICE_PROVIDER,
+    VOICE_STATUS, VOICE_TALK, VOICE_VOICE, VOICE_VOICES,
 };
 use crate::state::{Entry, Session};
 use bravebot_config::Config;
@@ -250,6 +250,7 @@ pub(super) fn handle_voice_command(session: &mut Session, config: &Config, argum
         }
         VOICE_MUTE => toggle_mute(session),
         VOICE_TALK => toggle_talk(session),
+        VOICE_DISCARD => discard_talk(session),
         VOICE_STATUS => report_voice_status(session),
         other => {
             session
@@ -414,6 +415,29 @@ pub(super) fn toggle_talk(session: &mut Session) {
     }
 }
 
+/// Discard the open push-to-talk turn (`F10` or `/voice discard`): what it captured is dropped and
+/// nothing is sent. The session says so in an event once it has done it.
+pub(super) fn discard_talk(session: &mut Session) {
+    let Some(handle) = session.voice_handle() else {
+        session.transcript.push(Entry::system(t!(voice_off_hint)));
+        return;
+    };
+    if !handle.push_to_talk() {
+        session
+            .transcript
+            .push(Entry::system(t!(voice_talk_not_manual)));
+        return;
+    }
+    if !session.voice().talking {
+        session
+            .transcript
+            .push(Entry::system(t!(voice_discard_nothing_open)));
+        return;
+    }
+    handle.discard_turn();
+    session.set_voice_talking(false);
+}
+
 /// Dispatch a voice action (`/voice`, F7 toggle, F8 mute), returning `true` if handled.
 pub(super) fn try_carry_out_while_working(
     session: &mut Session,
@@ -435,6 +459,10 @@ pub(super) fn try_carry_out_while_working(
         }
         crate::app::Action::ToggleVoiceTalk => {
             session.answer_while_working(toggle_talk);
+            true
+        }
+        crate::app::Action::DiscardVoiceTalk => {
+            session.answer_while_working(discard_talk);
             true
         }
         _ => false,
@@ -543,6 +571,9 @@ pub(super) fn begin_voice_with_no_sound_device(session: &mut Session) -> std::ne
         noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
         half_duplex: false,
         vad_mode: Default::default(),
+        vad_threshold: 0.5,
+        vad_prefix_padding_ms: 300,
+        vad_silence_ms: 500,
         output_modality: bravebot_voice::config::OutputModality::Audio,
         input_device: None,
         output_device: None,
@@ -647,6 +678,27 @@ pub(super) fn drain_voice_events(
     apply_voice_events(session, events, needs_draw)
 }
 
+/// Write the stop of a voice session that ended on its own, and leave voice off. The stop is
+/// written here and not by `stop_voice`.
+fn write_ended_stop(session: &mut Session) {
+    let (model, persona) = session
+        .voice_handle()
+        .map(|handle| (handle.model().to_string(), handle.voice().to_string()))
+        .unwrap_or_default();
+    let provider_id = session.voice_session_id().map(str::to_string);
+    session.queue_held_voice_start();
+    session.queue_voice_line(bravebot_session::sessions::VoiceLine::boundary(
+        bravebot_session::sessions::VoiceKind::Stop,
+        &model,
+        &persona,
+        provider_id.as_deref(),
+        Some("ended"),
+    ));
+    session.clear_voice_session_id();
+    *session.voice_handle_mut() = None;
+    session.set_voice_off();
+}
+
 /// Apply `events` to `session`, the way the loop does for those it drains: transcript, queued
 /// record lines and the state of the call. Returns the task the voice model asked for, if one.
 fn apply_voice_events(
@@ -722,6 +774,11 @@ fn apply_voice_events(
                     .transcript
                     .push(Entry::system(t!(voice_talk_nothing_sent)));
             }
+            VoiceEvent::TurnDiscarded => {
+                session
+                    .transcript
+                    .push(Entry::system(t!(voice_talk_discarded)));
+            }
             VoiceEvent::Stopped => {
                 stopped = true;
             }
@@ -730,23 +787,7 @@ fn apply_voice_events(
     }
 
     if stopped {
-        // The session ended on its own, so the stop is written here and not by `stop_voice`.
-        let (model, persona) = session
-            .voice_handle()
-            .map(|handle| (handle.model().to_string(), handle.voice().to_string()))
-            .unwrap_or_default();
-        let provider_id = session.voice_session_id().map(str::to_string);
-        session.queue_held_voice_start();
-        session.queue_voice_line(bravebot_session::sessions::VoiceLine::boundary(
-            bravebot_session::sessions::VoiceKind::Stop,
-            &model,
-            &persona,
-            provider_id.as_deref(),
-            Some("ended"),
-        ));
-        session.clear_voice_session_id();
-        *session.voice_handle_mut() = None;
-        session.set_voice_off();
+        write_ended_stop(session);
     }
 
     // What the voice connection's gates decided since the last pass, kept with the trail Ctrl-T shows.
@@ -892,6 +933,28 @@ mod tests {
         fn set_muted(&mut self, _muted: bool) {}
     }
 
+    type SharedSamples = std::sync::Arc<std::sync::Mutex<Vec<i16>>>;
+
+    /// A listening push-to-talk session over a recording provider and a [`SharedMic`], with the
+    /// commands it was sent and the microphone's samples.
+    fn listening_push_to_talk_session() -> (Session, Sent, SharedSamples) {
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        let sent: Sent = Sent::default();
+        let mic = SharedSamples::default();
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with_push_to_talk(
+            Box::new(RecordingProvider {
+                events: VecDeque::new(),
+                sent: sent.clone(),
+            }),
+            Box::new(SharedMic(mic.clone())),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+        session.apply_voice_event(&VoiceEvent::StateChanged(VoiceState::Listening));
+        (session, sent, mic)
+    }
+
     /// On a push-to-talk session F9 opens a turn and the next press ends it, and a turn that
     /// captured audio is committed and reported as sent. No turn opens while connecting or muted,
     /// and a lost connection closes the open one.
@@ -987,6 +1050,221 @@ mod tests {
             reason: "dropped".to_string(),
         });
         assert!(!session.voice().talking);
+        stop_voice(&mut session);
+    }
+
+    /// F10 discards the open push-to-talk turn, idle and mid-turn, and with voice off it only says
+    /// voice is off.
+    ///
+    /// Rejects an F10 that is unbound, and a discard that changes the talking flag or asks the
+    /// service for anything with no session.
+    #[test]
+    fn f10_discards_the_turn_and_does_nothing_with_voice_off() {
+        let mut session = test_session();
+        let f10 = KeyEvent::new(KeyCode::F(10), KeyModifiers::NONE);
+        assert_eq!(handle_key(&mut session, f10), Action::DiscardVoiceTalk);
+        assert_eq!(
+            handle_key_while_working(&mut session, f10),
+            Action::DiscardVoiceTalk
+        );
+        discard_talk(&mut session);
+        assert!(!session.voice().talking);
+        assert_eq!(system_lines(&session), [t!(voice_off_hint).to_string()]);
+    }
+
+    /// `/voice discard` is the same action as F10, and the usage line lists it.
+    ///
+    /// Rejects a command word that is not accepted, and a usage list that leaves it out.
+    #[test]
+    fn voice_discard_is_a_command_word_and_is_listed() {
+        let mut session = test_session();
+        for ch in "/voice discard".chars() {
+            handle_key(
+                &mut session,
+                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            );
+        }
+        assert_eq!(
+            handle_key(
+                &mut session,
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
+            ),
+            Action::Voice(VOICE_DISCARD.to_string())
+        );
+        assert!(t!(voice_unknown_option, option = "x").contains(&format!("| {VOICE_DISCARD} |")));
+    }
+
+    /// A session with server detection answers a discard with how to turn push to talk on, and
+    /// sends nothing.
+    ///
+    /// Rejects a discard that reaches the service in `server` mode.
+    #[test]
+    fn a_discard_on_a_server_detection_session_says_how_to_turn_push_to_talk_on() {
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        session.apply_voice_event(&VoiceEvent::StateChanged(VoiceState::Listening));
+        let sent: Sent = Sent::default();
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with(
+            Box::new(RecordingProvider {
+                events: VecDeque::new(),
+                sent: sent.clone(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+
+        discard_talk(&mut session);
+
+        assert_eq!(
+            system_lines(&session),
+            [t!(voice_talk_not_manual).to_string()]
+        );
+        stop_voice(&mut session);
+        assert!(
+            sent.lock().unwrap().is_empty(),
+            "{:?}",
+            sent.lock().unwrap()
+        );
+    }
+
+    /// A push-to-talk session with no turn open answers a discard with a message and sends nothing.
+    ///
+    /// Rejects a discard that clears the service's buffer when there is no turn.
+    #[test]
+    fn a_discard_with_no_turn_open_says_so_and_sends_nothing() {
+        let mut session = test_session();
+        session.set_voice_active("gpt-realtime".to_string(), "alloy".to_string());
+        session.apply_voice_event(&VoiceEvent::StateChanged(VoiceState::Listening));
+        let sent: Sent = Sent::default();
+        *session.voice_handle_mut() = Some(VoiceHandle::start_with_push_to_talk(
+            Box::new(RecordingProvider {
+                events: VecDeque::new(),
+                sent: sent.clone(),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        ));
+
+        discard_talk(&mut session);
+
+        assert_eq!(
+            system_lines(&session),
+            [t!(voice_discard_nothing_open).to_string()]
+        );
+        stop_voice(&mut session);
+        assert!(
+            sent.lock().unwrap().is_empty(),
+            "{:?}",
+            sent.lock().unwrap()
+        );
+    }
+
+    /// On a push-to-talk session a discard ends the open turn without sending it, by F10 or by
+    /// `/voice discard`, and a later turn is sent whole. The transcript says the turn was discarded.
+    ///
+    /// Rejects a discard that commits what was said, one that leaves the talking flag set, and one
+    /// the transcript does not report.
+    #[test]
+    fn a_discard_ends_the_open_turn_without_sending_it() {
+        let config = Config::from_lookup(|name| match name {
+            "SERVICES_KEY_AICHAT" => Some("test-key".to_string()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".to_string()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("https://example.invalid".to_string()),
+            _ => None,
+        })
+        .unwrap();
+        let (mut session, sent, mic) = listening_push_to_talk_session();
+        let discarded = t!(voice_talk_discarded).to_string();
+        let mut needs_draw = false;
+        let mut wait_for = |session: &mut Session, what: &str, done: &dyn Fn(&Session) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !done(session) {
+                assert!(Instant::now() < deadline, "{what}");
+                drain_voice_events(session, &mut needs_draw);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let clears = |sent: &Sent| {
+            sent.lock()
+                .unwrap()
+                .iter()
+                .filter(|c| **c == ClientCommand::ClearAudio)
+                .count()
+        };
+
+        // F10 after a turn that captured audio.
+        toggle_talk(&mut session);
+        assert!(session.voice().talking);
+        mic.lock()
+            .unwrap()
+            .extend(vec![2_i16; bravebot_voice::SAMPLE_RATE as usize / 10]);
+        wait_for(&mut session, "the audio was not sent", &|_| {
+            sent.lock()
+                .unwrap()
+                .iter()
+                .any(|c| matches!(c, ClientCommand::SendAudio(_)))
+        });
+        discard_talk(&mut session);
+        assert!(!session.voice().talking);
+        wait_for(&mut session, "the discard was not reported", &|session| {
+            system_lines(session).contains(&discarded)
+        });
+        wait_for(&mut session, "the buffer was not cleared", &|_| {
+            clears(&sent) == 2
+        });
+
+        // `/voice discard` after a second turn.
+        toggle_talk(&mut session);
+        wait_for(&mut session, "the turn was not opened", &|_| {
+            clears(&sent) == 3
+        });
+        handle_voice_command(&mut session, &config, VOICE_DISCARD);
+        assert!(!session.voice().talking);
+        wait_for(&mut session, "the buffer was not cleared", &|_| {
+            clears(&sent) == 4
+        });
+        wait_for(
+            &mut session,
+            "the second discard was not reported",
+            &|session| {
+                system_lines(session)
+                    .iter()
+                    .filter(|line| **line == discarded)
+                    .count()
+                    == 2
+            },
+        );
+
+        // A turn after a discard is sent whole.
+        toggle_talk(&mut session);
+        wait_for(&mut session, "the turn was not opened", &|_| {
+            clears(&sent) == 5
+        });
+        let audio = vec![3_i16; bravebot_voice::SAMPLE_RATE as usize / 10];
+        mic.lock().unwrap().extend(&audio);
+        toggle_talk(&mut session);
+        wait_for(&mut session, "the turn was not sent", &|_| {
+            sent.lock()
+                .unwrap()
+                .contains(&ClientCommand::RequestResponse)
+        });
+        let sent_now = sent.lock().unwrap().clone();
+        assert_eq!(
+            sent_now,
+            [
+                ClientCommand::ClearAudio,
+                ClientCommand::SendAudio(vec![2; bravebot_voice::SAMPLE_RATE as usize / 10]),
+                ClientCommand::ClearAudio,
+                ClientCommand::ClearAudio,
+                ClientCommand::ClearAudio,
+                ClientCommand::ClearAudio,
+                ClientCommand::SendAudio(audio),
+                ClientCommand::CommitAudio,
+                ClientCommand::RequestResponse,
+            ]
+        );
         stop_voice(&mut session);
     }
 
@@ -1673,6 +1951,9 @@ mod tests {
             noise_reduction: bravebot_voice::config::NoiseReduction::NearField,
             half_duplex: false,
             vad_mode: Default::default(),
+            vad_threshold: 0.5,
+            vad_prefix_padding_ms: 300,
+            vad_silence_ms: 500,
             output_modality: bravebot_voice::config::OutputModality::Audio,
             input_device: None,
             output_device: None,

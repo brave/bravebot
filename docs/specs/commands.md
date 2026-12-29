@@ -2651,16 +2651,19 @@ the reply exists bound what leaves without the program reading the reply.
 <a id="CMD-37"></a>
 ### CMD-37: a voice session's provider, endpoint, model and voice come from the person's own settings, the environment or a choice made in the session, and a name the provider does not have is refused before any connection
 
-The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds ten keys.
+The `voice` block of `~/.bravebot/settings.json` and of the file `--settings` names holds thirteen keys.
 `provider`, `endpoint`, `model` and `voice` are each a non-blank string. `noiseReduction` is a
 non-blank string, one of `near_field`, `far_field` and `off`, compared without regard to case, and a
 word that is none of them is refused with the list before any connection. It defaults to `near_field`.
 `halfDuplex` is a boolean, and a string or a number states nothing. It defaults to `false`. Both are
 the person's answer to the assistant's voice being heard by the microphone ([CMD-36](#CMD-36)).
-`vadMode` is a non-blank string, `server` or `manual`, compared without regard to case, and a word
-that is neither is refused with the list before any connection. It defaults to `server`, which keeps
-the service's own detection of speech (threshold 0.5, 300 ms of padding, 500 ms of silence). `manual`
-is push to talk: the session update sends `turn_detection: null`, the microphone is sent only between
+`vadMode` is a non-blank string, `server`, `semantic` or `manual`, compared without regard to case,
+and a word that is none of them is refused with the list before any connection. It defaults to
+`server`, which keeps the service's own detection of speech, by the three figures below. `semantic`
+has the service decide that the person has finished from what was said, and the session update
+sends `turn_detection` as `{"type": "semantic_vad"}` with no figures. `manual` is the mode with no
+detection by the service, which is push to talk: the session update sends `turn_detection: null`,
+the microphone is sent only between
 the start and the end of a turn, the start sends `input_audio_buffer.clear`, and the end sends the
 remaining audio, `input_audio_buffer.commit` and `response.create`, in that order. The terminal
 reports no key release, so `F9` or `/voice talk` starts a turn and the next press ends it; a session
@@ -2669,7 +2672,19 @@ interrupts the reply as speech does under `server`, and so does a reply that sta
 turn that captured under 100 ms of audio sends neither the commit nor `response.create`, and the
 person is told nothing was sent. No turn starts while the microphone is muted or the session is
 connecting, and the person is told why. A lost connection closes an open turn. The start message of
-a `manual` session says to press `F9`.
+a `manual` session says to press `F9`. `F10` or `/voice discard` throws away the open turn: it stops
+capturing and sends `input_audio_buffer.clear` only, so nothing is committed and no response is
+requested, and the person is told the turn was dropped. With no turn open, or in a session not
+started with `manual`, it sends nothing and says so.
+`vadThreshold`, `vadPrefixPaddingMs` and `vadSilenceMs` set the figures of `server` detection and are
+sent as `threshold`, `prefix_padding_ms` and `silence_duration_ms`. `vadThreshold` is a JSON number
+from 0.0 to 1.0 and defaults to 0.5. `vadPrefixPaddingMs` is a whole number of milliseconds from 0 to
+10000 and defaults to 300. `vadSilenceMs` is the same and defaults to 500. The two millisecond keys
+take a whole number, and a value written with a fraction, such as 300.5, is refused. A string, a
+boolean or a null states nothing. A figure outside its range is refused, naming its key, before any
+connection, and is neither clamped nor replaced by the default. The three figures are checked in
+every mode, so one outside its range refuses a `semantic` or `manual` session too, although only
+`server` sends them.
 `inputDevice` and `outputDevice` are each a non-blank string naming the microphone and the speaker
 to open, and a blank string, a number or a boolean states none. Unstated, the side uses the system
 default device ([CMD-38](#CMD-38)).
@@ -2687,7 +2702,7 @@ lists the words.
 Each key is settled on its own, strongest first: a choice made in this session with `/voice provider`, `/voice model`, `/voice
 voice` or `/voice output`, which is kept for the session and written nowhere; the variable `BRAVEBOT_VOICE_PROVIDER`,
 `BRAVEBOT_VOICE_ENDPOINT`, `BRAVEBOT_VOICE_MODEL` or `BRAVEBOT_VOICE_NAME`; the block; the provider's
-default. `noiseReduction`, `halfDuplex`, `vadMode`, `outputModality`, `inputDevice` and `outputDevice` have no variable, and `/voice output` is the only one with a `/voice` word. The others are read from
+default. `noiseReduction`, `halfDuplex`, `vadMode`, `vadThreshold`, `vadPrefixPaddingMs`, `vadSilenceMs`, `outputModality`, `inputDevice` and `outputDevice` have no variable, and `/voice output` is the only one with a `/voice` word that sets a key. The others are read from
 the block only. A project or local settings file naming the block is ignored and reported
 ([BACKEND-24](backends.md#BACKEND-24)).
 
@@ -2719,6 +2734,21 @@ untested wire code. The transcription model stays the provider's default and has
 `verified-by: bravebot_voice::config::vad_mode_defaults_to_server_and_is_checked`
 `verified-by: bravebot_voice::openai::the_session_update_turns_server_detection_off_for_push_to_talk`
 `verified-by: bravebot_voice::openai::the_manual_turn_commands_are_encoded`
+`verified-by: bravebot_config::voice::the_vad_number_keys_are_read_from_a_json_number_only`
+`verified-by: bravebot_voice::config::semantic_is_a_vad_mode`
+`verified-by: bravebot_voice::config::vad_numbers_default_and_a_stated_figure_in_range_is_kept`
+`verified-by: bravebot_voice::config::a_vad_number_out_of_range_is_refused_by_key`
+`verified-by: bravebot_voice::openai::the_session_update_carries_the_configured_server_detection_numbers`
+`verified-by: bravebot_voice::openai::the_session_update_uses_semantic_detection_without_the_server_numbers`
+`verified-by: bravebot_voice::openai::the_session_update_pairs_each_detection_mode_with_each_output_modality`
+`verified-by: bravebot_voice::session::discarding_a_turn_clears_the_audio_and_the_next_turn_still_commits`
+`verified-by: bravebot_voice::session::discarding_with_no_turn_open_does_nothing`
+`verified-by: bravebot_voice::session::a_server_detection_session_ignores_discard`
+`verified-by: bravebot_tui::app::voice::f10_discards_the_turn_and_does_nothing_with_voice_off`
+`verified-by: bravebot_tui::app::voice::voice_discard_is_a_command_word_and_is_listed`
+`verified-by: bravebot_tui::app::voice::a_discard_on_a_server_detection_session_says_how_to_turn_push_to_talk_on`
+`verified-by: bravebot_tui::app::voice::a_discard_with_no_turn_open_says_so_and_sends_nothing`
+`verified-by: bravebot_tui::app::voice::a_discard_ends_the_open_turn_without_sending_it`
 `verified-by: bravebot_voice::session::push_to_talk_sends_audio_only_inside_a_turn_and_then_commits`
 `verified-by: bravebot_voice::session::the_last_captured_audio_is_sent_before_the_turn_is_committed`
 `verified-by: bravebot_voice::session::a_turn_with_too_little_audio_is_neither_committed_nor_answered`

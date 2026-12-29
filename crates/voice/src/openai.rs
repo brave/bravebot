@@ -499,10 +499,11 @@ pub fn build_session_update(config: &VoiceConfig) -> Value {
     let turn_detection = match config.vad_mode {
         VadMode::Server => json!({
             "type": "server_vad",
-            "threshold": 0.5,
-            "prefix_padding_ms": 300,
-            "silence_duration_ms": 500
+            "threshold": config.vad_threshold,
+            "prefix_padding_ms": config.vad_prefix_padding_ms,
+            "silence_duration_ms": config.vad_silence_ms
         }),
+        VadMode::Semantic => json!({ "type": "semantic_vad" }),
         VadMode::Manual => Value::Null,
     };
     let modalities = match config.output_modality {
@@ -876,6 +877,9 @@ mod tests {
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
             vad_mode: Default::default(),
+            vad_threshold: 0.5,
+            vad_prefix_padding_ms: 300,
+            vad_silence_ms: 500,
             output_modality: crate::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
@@ -959,6 +963,9 @@ mod tests {
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
             vad_mode: Default::default(),
+            vad_threshold: 0.5,
+            vad_prefix_padding_ms: 300,
+            vad_silence_ms: 500,
             output_modality: crate::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
@@ -1245,6 +1252,9 @@ mod tests {
             noise_reduction: crate::config::NoiseReduction::NearField,
             half_duplex: false,
             vad_mode: Default::default(),
+            vad_threshold: 0.5,
+            vad_prefix_padding_ms: 300,
+            vad_silence_ms: 500,
             output_modality: crate::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
@@ -1281,6 +1291,9 @@ mod tests {
             noise_reduction,
             half_duplex: false,
             vad_mode: Default::default(),
+            vad_threshold: 0.5,
+            vad_prefix_padding_ms: 300,
+            vad_silence_ms: 500,
             output_modality: crate::config::OutputModality::Audio,
             input_device: None,
             output_device: None,
@@ -1329,6 +1342,47 @@ mod tests {
         let manual =
             build_session_update(&config)["session"]["audio"]["input"]["turn_detection"].clone();
         assert_eq!(manual, Value::Null);
+    }
+
+    /// Server detection sends the threshold, prefix padding and silence the configuration holds.
+    ///
+    /// Rejects a session update that keeps the built-in figures whatever the configuration says,
+    /// and one that swaps the padding and the silence.
+    #[test]
+    fn the_session_update_carries_the_configured_server_detection_numbers() {
+        use crate::config::NoiseReduction;
+        let mut config = echo_config(NoiseReduction::NearField);
+        config.vad_threshold = 0.8;
+        config.vad_prefix_padding_ms = 120;
+        config.vad_silence_ms = 900;
+        assert_eq!(
+            build_session_update(&config)["session"]["audio"]["input"]["turn_detection"],
+            json!({"type": "server_vad", "threshold": 0.8, "prefix_padding_ms": 120, "silence_duration_ms": 900})
+        );
+    }
+
+    /// Semantic detection is `semantic_vad` with none of the server figures, and push to talk stays
+    /// null whatever figures are configured.
+    ///
+    /// Rejects a semantic session that sends `server_vad` or the server numbers, which the service
+    /// does not take for that type, and a manual session that sends them.
+    #[test]
+    fn the_session_update_uses_semantic_detection_without_the_server_numbers() {
+        use crate::config::{NoiseReduction, VadMode};
+        let mut config = echo_config(NoiseReduction::NearField);
+        config.vad_threshold = 0.8;
+        config.vad_prefix_padding_ms = 120;
+        config.vad_silence_ms = 900;
+        config.vad_mode = VadMode::Semantic;
+        assert_eq!(
+            build_session_update(&config)["session"]["audio"]["input"]["turn_detection"],
+            json!({"type": "semantic_vad"})
+        );
+        config.vad_mode = VadMode::Manual;
+        assert_eq!(
+            build_session_update(&config)["session"]["audio"]["input"]["turn_detection"],
+            Value::Null
+        );
     }
 
     /// The manual turn commands are encoded as the realtime API names them.
@@ -1383,6 +1437,42 @@ mod tests {
                 text: "hi".to_string()
             })
         );
+    }
+
+    /// Every detection mode is sent with every output modality, and one setting does not change the
+    /// other.
+    ///
+    /// Rejects a session update where the output modality follows the detection mode, or the
+    /// detection follows the output modality, for any of the six pairs.
+    #[test]
+    fn the_session_update_pairs_each_detection_mode_with_each_output_modality() {
+        use crate::config::{NoiseReduction, VadMode};
+        for (mode, detection) in [
+            (
+                VadMode::Server,
+                json!({"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 500}),
+            ),
+            (VadMode::Semantic, json!({"type": "semantic_vad"})),
+            (VadMode::Manual, Value::Null),
+        ] {
+            for (modality, output) in [
+                (OutputModality::Audio, json!(["audio"])),
+                (OutputModality::Text, json!(["text"])),
+            ] {
+                let mut config = echo_config(NoiseReduction::NearField);
+                config.vad_mode = mode;
+                config.output_modality = modality;
+                let update = build_session_update(&config);
+                assert_eq!(
+                    update["session"]["audio"]["input"]["turn_detection"], detection,
+                    "{mode:?} {modality:?}"
+                );
+                assert_eq!(
+                    update["session"]["output_modalities"], output,
+                    "{mode:?} {modality:?}"
+                );
+            }
+        }
     }
 
     /// `remain_silent` is declared after `run_task` and `cancel_task`, its call is read as a request

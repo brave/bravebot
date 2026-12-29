@@ -3,10 +3,24 @@
 //!
 //! The endpoint decides where a credential is sent and the model is sent the microphone audio, so
 //! the block is read from the person's own file and the file `--settings` names, and never from a
-//! checkout's (BACKEND-24). A value here is a word and nothing else: this crate only reads it, and
-//! the voice crate checks it against what it can speak before any connection is made.
+//! checkout's (BACKEND-24). A value here is a word, a boolean or a number and nothing else: this
+//! crate only reads it, and the voice crate checks it against what it can speak before any
+//! connection is made. The three `vad` figures are read from a JSON number only, as the file
+//! spelled it, and the rest from a non-blank string or a boolean.
 
 use crate::settings::{flag, word};
+
+/// The number under `key` in `block`, spelled as the file spelled it, or `None` where the key is
+/// absent or holds anything that is not a JSON number: a string, a boolean, `null`, an array.
+///
+/// The text is kept, not a float, so the type stays comparable and the voice crate reads the
+/// figure and checks its range before any connection is made.
+fn number(block: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<String> {
+    match block.get(key) {
+        Some(serde_json::Value::Number(figure)) => Some(figure.to_string()),
+        _ => None,
+    }
+}
 
 /// The key that holds the block.
 ///
@@ -23,16 +37,20 @@ pub(crate) const READ: &[&str] = &[
     "noiseReduction",
     "halfDuplex",
     "vadMode",
+    "vadThreshold",
+    "vadPrefixPaddingMs",
+    "vadSilenceMs",
     "outputModality",
     "inputDevice",
     "outputDevice",
 ];
 
-/// What the `voice` block said, a field for each key that said a non-blank string.
+/// What the `voice` block said, a field for each key that said a non-blank string, a boolean
+/// (`halfDuplex`) or a JSON number (`vadThreshold`, `vadPrefixPaddingMs`, `vadSilenceMs`).
 ///
 /// `None` is a key the files did not state, so the environment or the built-in value answers.
-/// Every field is a word as the file spelled it but for its edges. The type also holds the choices a
-/// person makes during a session, which rank above the files and the environment.
+/// Every field is a word or a figure as the file spelled it but for its edges. The type also holds
+/// the choices a person makes during a session, which rank above the files and the environment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VoiceSettings {
     /// The realtime protocol to speak, by the name the voice crate gives it.
@@ -49,9 +67,19 @@ pub struct VoiceSettings {
     /// Whether the microphone is withheld from the service while the assistant speaks. Off where
     /// no source states it, because it also stops the person interrupting the assistant by voice.
     pub half_duplex: Option<bool>,
-    /// How the end of a spoken turn is found: `server` (the service detects speech) or `manual`
-    /// (push to talk). The voice crate checks the word.
+    /// How the end of a spoken turn is found: `server` (the service detects speech), `semantic`
+    /// (the service judges whether the person has finished) or `manual` (push to talk, with server
+    /// detection off). The voice crate checks the word.
     pub vad_mode: Option<String>,
+    /// The speech threshold of server detection, a number as the file spelled it. The voice crate
+    /// checks the range.
+    pub vad_threshold: Option<String>,
+    /// The audio kept from before speech starts, in milliseconds, as the file spelled it. The voice
+    /// crate checks that it is a whole number in range.
+    pub vad_prefix_padding_ms: Option<String>,
+    /// The silence that ends a turn under server detection, in milliseconds, as the file spelled
+    /// it. The voice crate checks that it is a whole number in range.
+    pub vad_silence_ms: Option<String>,
     /// What the model answers with: `audio` or `text`. The voice crate checks the word.
     pub output_modality: Option<String>,
     /// The microphone to open, as the person names it. Unstated means the system default. The voice
@@ -75,6 +103,9 @@ impl VoiceSettings {
             noise_reduction: word(block, "noiseReduction"),
             half_duplex: flag(block, "halfDuplex"),
             vad_mode: word(block, "vadMode"),
+            vad_threshold: number(block, "vadThreshold"),
+            vad_prefix_padding_ms: number(block, "vadPrefixPaddingMs"),
+            vad_silence_ms: number(block, "vadSilenceMs"),
             output_modality: word(block, "outputModality"),
             input_device: word(block, "inputDevice"),
             output_device: word(block, "outputDevice"),
@@ -96,6 +127,12 @@ impl VoiceSettings {
             (self.noise_reduction.is_some(), "voice.noiseReduction"),
             (self.half_duplex.is_some(), "voice.halfDuplex"),
             (self.vad_mode.is_some(), "voice.vadMode"),
+            (self.vad_threshold.is_some(), "voice.vadThreshold"),
+            (
+                self.vad_prefix_padding_ms.is_some(),
+                "voice.vadPrefixPaddingMs",
+            ),
+            (self.vad_silence_ms.is_some(), "voice.vadSilenceMs"),
             (self.output_modality.is_some(), "voice.outputModality"),
             (self.input_device.is_some(), "voice.inputDevice"),
             (self.output_device.is_some(), "voice.outputDevice"),
@@ -176,6 +213,37 @@ mod tests {
         assert_eq!(stated.names().collect::<Vec<_>>(), ["voice.vadMode"]);
         assert!(read(r#"{"voice": {"vadMode": true}}"#).is_empty());
         assert!(read(r#"{"voice": {"vadMode": " "}}"#).is_empty());
+    }
+
+    /// The three server detection numbers are read from a JSON number only. A string, a boolean,
+    /// `null` and an array state nothing, so `"0.8"` is no threshold.
+    ///
+    /// Rejects a reader that coerces a string to a number, which would accept a value the person
+    /// wrote as text, and one that drops the key, which would lose a stated figure.
+    #[test]
+    fn the_vad_number_keys_are_read_from_a_json_number_only() {
+        let stated = read(
+            r#"{"voice": {"vadThreshold": 0.8, "vadPrefixPaddingMs": 200, "vadSilenceMs": 900}}"#,
+        );
+        assert_eq!(stated.vad_threshold.as_deref(), Some("0.8"));
+        assert_eq!(stated.vad_prefix_padding_ms.as_deref(), Some("200"));
+        assert_eq!(stated.vad_silence_ms.as_deref(), Some("900"));
+        assert_eq!(
+            stated.names().collect::<Vec<_>>(),
+            [
+                "voice.vadThreshold",
+                "voice.vadPrefixPaddingMs",
+                "voice.vadSilenceMs"
+            ]
+        );
+
+        for text in [
+            r#"{"voice": {"vadThreshold": "0.8", "vadPrefixPaddingMs": "200", "vadSilenceMs": "900"}}"#,
+            r#"{"voice": {"vadThreshold": true, "vadPrefixPaddingMs": null, "vadSilenceMs": [500]}}"#,
+        ] {
+            let nothing = read(text);
+            assert!(nothing.is_empty(), "{text}: {nothing:?}");
+        }
     }
 
     /// `outputModality` is a word: a string states it and a boolean states nothing.
