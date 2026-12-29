@@ -1149,6 +1149,28 @@ fn a_withdrawal_names_only_a_listed_memory_and_is_refused_where_nothing_is_writt
     std::fs::remove_dir_all(&fixture.root).expect("cleanup");
 }
 
+/// MEMORY-15. A withdrawal the state directory cannot record is reported as not recorded, and the
+/// memory stays offered.
+///
+/// Rejects: a note that says the memory was withdrawn when the write failed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_withdrawal_that_cannot_be_recorded_says_so() {
+    let fixture = Withdrawing::new("bravebot-withdraw-failed");
+    std::fs::write(fixture.state.join("withdrawn"), "not a directory").expect("scratch");
+
+    let said = fixture.run("keeper", true);
+    assert_eq!(
+        said,
+        [t!(memory_withdraw_failed, name = "keeper").to_string()]
+    );
+    assert!(
+        !fixture.withdrawn("keeper"),
+        "a failed write was read as withdrawn"
+    );
+    std::fs::remove_dir_all(&fixture.root).expect("cleanup");
+}
+
 /// A project with one definition that keeps a memory and one that does not, and a state directory.
 struct Withdrawing {
     root: std::path::PathBuf,
