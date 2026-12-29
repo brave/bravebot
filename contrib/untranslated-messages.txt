@@ -191,6 +191,13 @@ fr:cost-served-label
 fr:cost-served-requests
 fr:cost-served-split
 fr:delegate-answered-stopped-by-planner
+fr:delegate-goal-budget-spent
+fr:delegate-goal-gave-up
+fr:delegate-goal-gave-up-no-reason
+fr:delegate-goal-met
+fr:delegate-goal-never
+fr:delegate-goal-not-a-condition
+fr:delegate-goal-with-answer
 fr:delegate-model-unconfigured
 fr:delegate-stopped-by-planner-narration
 fr:desktop-accounts-gateway-key-file-unusable

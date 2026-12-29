@@ -28,6 +28,7 @@ guards:
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/work_items.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
+      - crates/agent/src/tools/tests/delegate_offers.rs: 2
       - crates/agent/src/turn.rs: 7
       - crates/agent/src/workspace.rs: 53
       - crates/agent/src/workspace/durability_tests.rs: 2
@@ -44,7 +45,7 @@ guards:
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
       - crates/core/src/board.rs: 4
-      - crates/core/src/policy.rs: 191
+      - crates/core/src/policy.rs: 193
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/adaptive_adversarial.rs: 6
@@ -70,7 +71,7 @@ guards:
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/recall.rs: 1
       - crates/agent/src/tools/tests/arguments.rs: 1
-      - crates/agent/src/tools/tests/delegate_offers.rs: 2
+      - crates/agent/src/tools/tests/delegate_offers.rs: 4
       - crates/agent/src/tools/tests/editing.rs: 5
       - crates/agent/src/tools/tests/questions.rs: 1
       - crates/agent/src/tools/tests/scheduling.rs: 3
@@ -118,7 +119,7 @@ guards:
       - crates/agent/src/tools/tests/todos.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
       - crates/session/src/audit.rs: 2
-      - crates/agent/src/turn.rs: 13
+      - crates/agent/src/turn.rs: 17
       - crates/agent/src/workspace.rs: 44
       - crates/core/src/board.rs: 8
       - crates/tui/src/app/tests/board.rs: 1

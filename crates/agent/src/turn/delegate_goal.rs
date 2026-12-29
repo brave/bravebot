@@ -1,0 +1,200 @@
+//! The judge a delegate with a goal answers to before it may finish.
+//!
+//! A delegate's goal is a condition its parent or its definition set. When the delegate answers,
+//! the driver puts the condition and the delegate's own transcript to the same judge `/goal` uses.
+//! Where the condition holds the delegate finishes. Where it does not, the judge's reason goes
+//! back as a user turn and the delegate runs another round, up to
+//! [`crate::goal::DELEGATE_GOAL_MAX_ROUNDS`] times. The judge's tokens count against the
+//! delegate's own budget.
+//!
+//! Which of the four endings happened is the driver's decision from the verdict and the budget.
+//! The judge's reason is kept for the person's sentence and is never written to the audit trail.
+
+use bravebot_aichat::Completion;
+use bravebot_aichat::protocol::Message;
+use bravebot_core::event::Sink;
+use bravebot_core::policy::Policy;
+use bravebot_core::value::Labelled;
+
+use super::{Inputs, State, TurnError, record_answer};
+use crate::conversation::{Composed, Conversation};
+use crate::goal::{self, DelegateGoalResult, GoalOutcome, Settled};
+use crate::request_view::Provenance;
+
+/// The goal of the delegate this turn is, and what became of it.
+pub(super) struct DelegateGoal {
+    /// The condition and the rounds sent back so far.
+    running: goal::Running,
+    /// The answer, once it has been put into the conversation for the judge to read and the turn is
+    /// over, so the end of the turn does not record it a second time.
+    pub(super) recorded: Option<Labelled<String>>,
+    /// How the goal ended, once it has.
+    pub(super) result: Option<DelegateGoalResult>,
+    /// The tool calls the delegate has made since it was last judged, a count the driver holds.
+    /// Taken at each judgement, so a round that made none is idle (GOAL-20).
+    pub(super) calls: usize,
+}
+
+impl DelegateGoal {
+    /// The goal a delegate was given, if it was given one.
+    pub(super) fn of(task: &super::Task) -> Option<Self> {
+        let condition = task.delegate.as_ref()?.goal()?;
+        Some(Self {
+            running: goal::Running::begin_capped(
+                condition.to_string(),
+                0,
+                goal::DELEGATE_GOAL_MAX_ROUNDS,
+            ),
+            recorded: None,
+            result: None,
+            calls: 0,
+        })
+    }
+
+    fn end(&mut self, outcome: GoalOutcome) {
+        self.result = Some(DelegateGoalResult {
+            outcome,
+            rounds: self.running.rounds(),
+        });
+    }
+}
+
+/// What to do about an answer.
+pub(super) enum Step {
+    /// The delegate is finished: take this answer as its report.
+    Finish,
+    /// The reason went back as a user turn: ask the delegate again.
+    SendBack,
+}
+
+/// Judge a delegate's answer against its goal, where it has one.
+///
+/// A delegate with no goal finishes, with nothing recorded and nothing asked.
+pub(super) fn after_an_answer<S: Sink>(
+    inputs: Inputs<'_>,
+    state: &mut State<'_>,
+    policy: &mut Policy<'_, S>,
+    conversation: &mut Conversation,
+    completion: &Completion,
+) -> Result<Step, TurnError> {
+    let Some(mut held) = state.goal.take() else {
+        return Ok(Step::Finish);
+    };
+    let step = judge(inputs, state, policy, conversation, completion, &mut held);
+    state.goal = Some(held);
+    step
+}
+
+fn judge<S: Sink>(
+    inputs: Inputs<'_>,
+    state: &mut State<'_>,
+    policy: &mut Policy<'_, S>,
+    conversation: &mut Conversation,
+    completion: &Completion,
+    held: &mut DelegateGoal,
+) -> Result<Step, TurnError> {
+    let Inputs {
+        config,
+        egress,
+        task,
+        cancel,
+        ..
+    } = inputs;
+    // Stopped by a person: the run ends as it is, and nothing is judged or spent on it.
+    if cancel.is_cancelled() || task.stop.as_ref().is_some_and(|stop| stop.is_requested()) {
+        return Ok(Step::Finish);
+    }
+    let budget = task.delegate.as_ref().and_then(|spec| spec.budget());
+    let spent =
+        |state: &State<'_>| budget.is_some_and(|most| state.account.budgeted_tokens >= most);
+
+    // The judge reads the answer as part of the transcript, so it goes in first. Where the delegate
+    // is sent back it stays there, as any earlier answer does.
+    let answer = record_answer(
+        policy,
+        conversation,
+        &completion.content,
+        state.answering(&[]),
+    )?;
+    if spent(state) {
+        held.end(GoalOutcome::BudgetSpent);
+        held.recorded = Some(answer);
+        return Ok(Step::Finish);
+    }
+    // No judge is asked where there is no round left to send the delegate back to: its tools are
+    // gone, on its limiting round or in the wrap-up before its token limit, so another request
+    // would be the same answer (DELEGATE-68).
+    if !state.may_call_tools {
+        held.end(GoalOutcome::GaveUp {
+            reason: String::new(),
+        });
+        held.recorded = Some(answer);
+        return Ok(Step::Finish);
+    }
+
+    let check = goal::Check::of(conversation, held.running.condition(), state.worked.work);
+    let mut chat = crate::processor::Chat::new(config, egress, task.account_session())
+        .spending(state.subscription.as_mut())
+        .on(state.turn_model.as_deref())
+        .stoppable_by(cancel);
+    let judged = goal::assess(policy, &mut chat, check);
+    let verdict = match judged {
+        Ok(assessed) => {
+            // The judge's request is the delegate's own spend, so its budget counts it.
+            state
+                .account
+                .add_request(crate::outcome::Purpose::Goal, assessed.usage);
+            assessed.verdict
+        }
+        Err(_) => {
+            // Nothing the judge could say is known, and what the failure said is not kept.
+            held.end(GoalOutcome::GaveUp {
+                reason: String::new(),
+            });
+            held.recorded = Some(answer);
+            return Ok(Step::Finish);
+        }
+    };
+
+    // The calls the delegate made since it was last judged, so that three answers in a row with
+    // none stop it, as they stop `/goal` (GOAL-20).
+    let tool_calls = std::mem::take(&mut held.calls);
+    let mut slot = Some(held.running.clone());
+    let settled = goal::settle(&mut slot, Ok(verdict), tool_calls);
+    let outcome = match settled {
+        Settled::Met { .. } => GoalOutcome::Met,
+        Settled::Impossible { .. } => GoalOutcome::Never,
+        Settled::Unreadable | Settled::Quarantined | Settled::Failed { .. } => {
+            GoalOutcome::GaveUp {
+                reason: String::new(),
+            }
+        }
+        // A stalled delegate has no ending of its own: it gave up, with the last reason.
+        Settled::Spent { reason, .. } | Settled::Stalled { reason } => {
+            GoalOutcome::GaveUp { reason }
+        }
+        Settled::Ignored => GoalOutcome::GaveUp {
+            reason: String::new(),
+        },
+        Settled::CarryOn { prompt, .. } => {
+            if spent(state) {
+                GoalOutcome::BudgetSpent
+            } else {
+                // Only a round actually sent back is counted.
+                if let Some(running) = slot {
+                    held.running = running;
+                }
+                conversation.push_composed_from(
+                    Message::user(prompt),
+                    Composed::Notice,
+                    Provenance::Driver,
+                );
+                return Ok(Step::SendBack);
+            }
+        }
+    };
+    // `settle` ends a goal that was not sent back, so the rounds are the ones sent.
+    held.end(outcome);
+    held.recorded = Some(answer);
+    Ok(Step::Finish)
+}

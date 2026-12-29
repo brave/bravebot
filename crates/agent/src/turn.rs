@@ -37,6 +37,7 @@ use crate::workspace::Workspace;
 
 mod cutting;
 mod delegate_end;
+mod delegate_goal;
 mod hooked;
 mod prompts;
 mod result;
@@ -2163,6 +2164,18 @@ fn collect_delegates<S: Sink, R: Reporter>(
                         (note, format!("{bound}{told}"))
                     }
                 };
+                // How its goal ended, where it had one the driver judged, beside the report like the
+                // bound sentence so it arrives whether the report is shown or held (DELEGATE-68).
+                let (note, bound) = match delegated.goal.as_ref() {
+                    Some(result) => {
+                        let (said, told) = delegate_end::goal_sentences(result);
+                        (
+                            delegate_end::joined_by_semicolon(note, &said),
+                            format!("{bound}{told}"),
+                        )
+                    }
+                    None => (note, bound),
+                };
                 // After what limited or stopped it and before the report, so the planner reads it
                 // whether it is given the words or a reference to them (GROUND-2).
                 let (note, bound) = match work {
@@ -3097,6 +3110,9 @@ struct State<'s> {
     /// The answer the planner gave while its list still had tasks open, which the reply is shown
     /// after instead of the planner writing it again (TURN-12). Carried, released for display only.
     held_answer: Option<Labelled<String>>,
+    /// The goal of this delegate and what became of it, where it was given one. A turn that is not
+    /// a delegate has none, and every question about one answers as it did before goals existed.
+    goal: Option<delegate_goal::DelegateGoal>,
     worked: Worked,
     may_call_tools: bool,
     /// Whether a delegate has been warned that it is near its token budget (DELEGATE-29).
@@ -4588,6 +4604,7 @@ where
         // Which reminders the driver has already put to the planner this turn.
         reminded: round_steps::Reminded::default(),
         held_answer: None,
+        goal: delegate_goal::DelegateGoal::of(task),
         // The round a file on disk first became different from how this turn found it, where one
         // did, and whether a program has been run since the turn began.
         //
@@ -4788,13 +4805,17 @@ where
         None => display,
     };
 
-    // The answer joins the conversation the way an answer given between calls does.
-    let answer = record_answer(
-        policy,
-        conversation,
-        &completion.content,
-        state.answering(&[]),
-    )?;
+    // The answer joins the conversation the way an answer given between calls does. A delegate
+    // whose goal was judged put it there for the judge to read, and it goes in once.
+    let answer = match state.goal.as_mut().and_then(|held| held.recorded.take()) {
+        Some(answer) => answer,
+        None => record_answer(
+            policy,
+            conversation,
+            &completion.content,
+            state.answering(&[]),
+        )?,
+    };
     // Decided through `Policy::read_trusted_content` while the policy is still open, only when
     // requested for a `--quiet` scheduled run so ordinary turns emit no extra audit event
     // (SCHEDULE-9).
@@ -4857,6 +4878,7 @@ where
             spent: state.account.tokens,
             rounds: state.steps,
         }),
+        goal: state.goal.and_then(|held| held.result),
     })
 }
 
@@ -5343,8 +5365,40 @@ where
                 continue;
             }
             round_steps::AfterReply::Continue => continue,
-            round_steps::AfterReply::Answer => break completion,
-            round_steps::AfterReply::RunTheCalls => {}
+            round_steps::AfterReply::Answer => {
+                match delegate_goal::after_an_answer(
+                    inputs,
+                    state,
+                    policy,
+                    conversation,
+                    &completion,
+                )? {
+                    delegate_goal::Step::Finish => break completion,
+                    delegate_goal::Step::SendBack => {
+                        // A round sent back for the goal is a round of the delegate's own bound
+                        // (DELEGATE-6), counted as any round is.
+                        state.steps += 1;
+                        if let Some(stop) = &task.stop {
+                            stop.note_rounds(state.steps);
+                        }
+                        round_steps::limit_the_tools(
+                            &mut state.may_call_tools,
+                            task,
+                            state.steps,
+                            state.account.budgeted_tokens,
+                            reporter,
+                            conversation,
+                        );
+                        continue;
+                    }
+                }
+            }
+            round_steps::AfterReply::RunTheCalls => {
+                // The calls this round made, for the idle rule of a delegate's goal (GOAL-20).
+                if let Some(held) = state.goal.as_mut() {
+                    held.calls += completion.calls.len();
+                }
+            }
         }
 
         state.steps += 1;
@@ -7709,6 +7763,7 @@ mod tests {
                         cache_misses: Default::default(),
                         budgeted_tokens: 0,
                         requests: 0,
+                        goal: None,
                     }),
                 };
                 (
@@ -8222,6 +8277,7 @@ mod tests {
                             cache_misses: Default::default(),
                             budgeted_tokens: 0,
                             requests: 0,
+                            goal: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -8340,6 +8396,7 @@ mod tests {
                                     cache_misses: Default::default(),
                                     budgeted_tokens: 0,
                                     requests: 0,
+                                    goal: None,
                                 }),
                             },
                             vouched: handed,
@@ -8463,6 +8520,7 @@ mod tests {
                                 cache_misses: Default::default(),
                                 budgeted_tokens: tokens,
                                 requests: 0,
+                                goal: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -8613,6 +8671,7 @@ mod tests {
                                 cache_misses: Default::default(),
                                 budgeted_tokens: 0,
                                 requests: 0,
+                                goal: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -8746,6 +8805,7 @@ mod tests {
                             cache_misses: Default::default(),
                             budgeted_tokens: 0,
                             requests: 0,
+                            goal: None,
                         }),
                         false => Err(TurnError::Cancelled { attempts: None }),
                     };
@@ -9011,6 +9071,7 @@ mod tests {
                             cache_misses: Default::default(),
                             budgeted_tokens: 1100,
                             requests: 1,
+                            goal: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -9115,6 +9176,7 @@ mod tests {
                                     cache_misses: Default::default(),
                                     budgeted_tokens: 0,
                                     requests: 0,
+                                    goal: None,
                                 }),
                                 vouched: handed,
                                 notices: Vec::new(),
@@ -9238,6 +9300,7 @@ mod tests {
                                         cache_misses: Default::default(),
                                         budgeted_tokens: 0,
                                         requests: 0,
+                                        goal: None,
                                     }),
                                     vouched: handed,
                                     notices: Vec::new(),
@@ -9406,6 +9469,7 @@ mod tests {
                                 cache_misses: Default::default(),
                                 budgeted_tokens: 0,
                                 requests: 0,
+                                goal: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -9578,6 +9642,7 @@ mod tests {
                                 cache_misses: Default::default(),
                                 budgeted_tokens: 500,
                                 requests: 1,
+                                goal: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -9734,6 +9799,7 @@ mod tests {
                             cache_misses: Default::default(),
                             budgeted_tokens,
                             requests,
+                            goal: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -13310,6 +13376,417 @@ mod tests {
                 Answering::Task,
                 "the command line outranks a definition's model, and so the plan model"
             );
+        }
+    }
+
+    /// DELEGATE-68: a delegate with a goal is judged from its own transcript before it finishes.
+    /// The judge's reply is scripted straight after the delegate's answer, since the scripted
+    /// backend serves replies in the order requests are made. Every reply is 110 tokens.
+    mod delegate_goal {
+        use super::ceiling::said;
+        use super::fallback::configured;
+        use super::*;
+        use crate::backend::scripted;
+        use crate::goal::{DelegateGoalResult, GoalOutcome};
+
+        struct Ran {
+            outcome: Outcome,
+            sent: usize,
+            /// The body of each request, in order.
+            asked: Vec<String>,
+        }
+
+        type Replies = Vec<Result<bravebot_aichat::Completion, crate::backend::BackendError>>;
+
+        /// Run a reader with `goal` and, where given, a token `budget`, against `replies` of text.
+        fn run(name: &str, goal: Option<&str>, budget: Option<u64>, replies: &[&str]) -> Ran {
+            run_scripted(
+                name,
+                "reader",
+                goal,
+                budget,
+                None,
+                replies
+                    .iter()
+                    .map(|text| said(text, &[], None))
+                    .collect::<Vec<_>>(),
+            )
+        }
+
+        /// Run a delegate of `kind` with `goal`, a token `budget` and a round bound where given,
+        /// against `replies`, which may ask for tool calls.
+        fn run_scripted(
+            name: &str,
+            kind: &str,
+            goal: Option<&str>,
+            budget: Option<u64>,
+            rounds: Option<usize>,
+            replies: Replies,
+        ) -> Ran {
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "look it up");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+                &mut sink,
+            )
+            .unwrap();
+            let goal = goal.map(|goal| Labelled::trusted(goal.to_string()));
+            let budget = budget.map(Labelled::trusted);
+            let spec = policy
+                .before_delegate_or_wait(
+                    &Labelled::trusted(kind.to_string()),
+                    &Labelled::trusted("look it up".to_string()),
+                    None,
+                    bravebot_core::policy::DelegateChoices {
+                        budget: budget.as_ref(),
+                        goal: goal.as_ref(),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+            let scratch = crate::testutil::scratch_dir(name);
+            std::fs::remove_dir_all(&scratch).ok();
+            std::fs::create_dir_all(&scratch).unwrap();
+            let workspace = Workspace::new(&scratch).unwrap();
+            let mut trust = TrustStore::new("/work");
+            trust.trust(".");
+            scripted::script(replies);
+            let mut task = Task::delegated(spec);
+            if rounds.is_some() {
+                task.rounds = rounds;
+            }
+            let outcome = super::delegated(
+                &configured(None),
+                &Egress::new(),
+                &workspace,
+                &task,
+                &mut Conversation::new(),
+                &mut crate::confirm::ApproveWrites,
+                &mut crate::report::RecordingReporter::default(),
+                &mut bravebot_core::event::RecordingSink::new(),
+                trust,
+                TrustedPrograms::new(),
+                &Cancel::new(),
+                &mut Vouched {
+                    trust: TrustStore::new("/work"),
+                    programs: TrustedPrograms::new(),
+                },
+                &mut Vec::new(),
+                &mut 0,
+                &mut Worked::default(),
+                None,
+                None,
+            );
+            let outcome = outcome.unwrap();
+            let asked = scripted::asked();
+            let sent = asked.len();
+            scripted::clear();
+            Ran {
+                outcome,
+                sent,
+                asked,
+            }
+        }
+
+        /// A reply that calls `list_files`, so a round of the delegate's own is made.
+        fn looks() -> Result<bravebot_aichat::Completion, crate::backend::BackendError> {
+            said("", &[("list_files", r#"{"directory":"."}"#)], None)
+        }
+
+        fn answers(
+            text: &str,
+        ) -> Result<bravebot_aichat::Completion, crate::backend::BackendError> {
+            said(text, &[], None)
+        }
+
+        fn result(ran: &Ran) -> &DelegateGoalResult {
+            ran.outcome.goal.as_ref().unwrap()
+        }
+
+        #[test]
+        fn a_delegate_without_a_goal_is_not_judged() {
+            let ran = run("goal-none", None, None, &["done"]);
+            assert!(ran.outcome.goal.is_none());
+            assert_eq!(ran.sent, 1, "only the delegate's own request went out");
+            assert_eq!(ran.outcome.purposes.of(crate::outcome::Purpose::Goal), 0);
+        }
+
+        #[test]
+        fn a_goal_met_the_first_time_finishes_with_the_answer() {
+            let ran = run(
+                "goal-met",
+                Some("it is done"),
+                None,
+                &["done", "MET\nit is"],
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::Met);
+            assert_eq!(result(&ran).rounds, 0);
+            assert_eq!(ran.outcome.reply_for_display(), "done");
+        }
+
+        #[test]
+        fn a_goal_not_met_sends_the_work_back_and_is_then_met() {
+            let ran = run(
+                "goal-then-met",
+                Some("it is done"),
+                None,
+                &["half", "NOT MET\nno file", "all", "MET\nthere"],
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::Met);
+            assert_eq!(result(&ran).rounds, 1);
+            assert_eq!(ran.sent, 4);
+            assert_eq!(ran.outcome.reply_for_display(), "all");
+        }
+
+        #[test]
+        fn a_goal_never_met_gives_up_after_the_cap_with_the_last_reason() {
+            // A tool call in every round, so the idle rule of GOAL-20 does not end it first.
+            let mut replies = Vec::new();
+            for _ in 0..=5 {
+                replies.extend([looks(), answers("again"), answers("NOT MET\nstill nothing")]);
+            }
+            let count = replies.len();
+            let ran = run_scripted(
+                "goal-cap",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                replies,
+            );
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: "still nothing".to_string()
+                }
+            );
+            assert_eq!(result(&ran).rounds, 5, "five send-backs and no more");
+            assert_eq!(
+                ran.sent, 18,
+                "six rounds of a call, an answer and a judgement"
+            );
+            assert_eq!(ran.sent, count);
+        }
+
+        /// The work goes back as a user turn that names the condition and the judge's reason, and
+        /// the judge is asked in a request of its own, so neither is lost to a scripted reply.
+        #[test]
+        fn the_work_is_sent_back_with_the_condition_and_the_judges_reason() {
+            let ran = run(
+                "goal-sent-back",
+                Some("it is done"),
+                None,
+                &[
+                    "half",
+                    "NOT MET\nno file named out.txt",
+                    "all",
+                    "MET\nthere",
+                ],
+            );
+            assert_eq!(ran.sent, 4);
+            let again = &ran.asked[2];
+            assert!(
+                again.contains("The stopping condition for this session has not been met")
+                    && again.contains("it is done")
+                    && again.contains("What is missing: no file named out.txt"),
+                "{again}"
+            );
+            assert!(
+                !ran.asked[0].contains("The stopping condition for this session"),
+                "the first request is the delegate's own"
+            );
+        }
+
+        /// GOAL-20 for a delegate: three answers in a row that made no tool call since it was sent
+        /// back end the goal as gave up with the last reason, and it is not sent back a third time.
+        #[test]
+        fn a_delegate_that_answers_with_no_tool_call_three_times_in_a_row_gives_up() {
+            let ran = run(
+                "goal-stalled",
+                Some("it is done"),
+                None,
+                &[
+                    "one",
+                    "NOT MET\nnothing yet",
+                    "two",
+                    "NOT MET\nnothing yet",
+                    "three",
+                    "NOT MET\nstill nothing",
+                    "four",
+                    "NOT MET\nnever asked",
+                ],
+            );
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: "still nothing".to_string()
+                }
+            );
+            assert_eq!(result(&ran).rounds, 2, "sent back twice, not a third time");
+            assert_eq!(ran.sent, 6, "three answers and three judgements");
+            assert_eq!(ran.outcome.reply_for_display(), "three");
+        }
+
+        /// A round that made a tool call is not idle, so it clears the count of idle answers.
+        #[test]
+        fn a_round_with_a_tool_call_clears_the_idle_count() {
+            let ran = run_scripted(
+                "goal-not-idle",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                vec![
+                    answers("one"),
+                    answers("NOT MET\nnothing yet"),
+                    answers("two"),
+                    answers("NOT MET\nnothing yet"),
+                    looks(),
+                    answers("three"),
+                    answers("NOT MET\nnothing yet"),
+                    answers("four"),
+                    answers("MET\nthere"),
+                ],
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::Met);
+            assert_eq!(result(&ran).rounds, 3);
+            assert_eq!(ran.sent, 9);
+        }
+
+        /// No judge is asked on the limiting round: the delegate has no tools and no round to be
+        /// sent back to, so its answer is its report and the goal gave up with no reason.
+        #[test]
+        fn no_judge_is_asked_on_the_limiting_round() {
+            let ran = run_scripted(
+                "goal-limiting-round",
+                "reader",
+                Some("it is done"),
+                None,
+                Some(1),
+                vec![looks(), answers("what I have"), answers("MET\nnever asked")],
+            );
+            assert_eq!(ran.sent, 2, "the round and the answer, and no judge");
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: String::new()
+                }
+            );
+            assert_eq!(ran.outcome.purposes.of(crate::outcome::Purpose::Goal), 0);
+            assert_eq!(ran.outcome.reply_for_display(), "what I have");
+        }
+
+        /// DELEGATE-6: a round sent back for the goal is a round of the bound. With a bound of two a
+        /// goal never met is judged twice, then the delegate loses its tools and answers unjudged,
+        /// where the five send-backs beneath the bound would have made twelve requests.
+        #[test]
+        fn rounds_sent_back_for_the_goal_come_inside_the_delegates_bound() {
+            let ran = run_scripted(
+                "goal-bound",
+                "reader",
+                Some("it is done"),
+                None,
+                Some(2),
+                vec![
+                    answers("one"),
+                    answers("NOT MET\nno"),
+                    answers("two"),
+                    answers("NOT MET\nno"),
+                    answers("three"),
+                    answers("NOT MET\nnever asked"),
+                ],
+            );
+            assert_eq!(ran.sent, 5, "three answers and two judgements");
+            assert_eq!(result(&ran).rounds, 2);
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: String::new()
+                }
+            );
+            assert_eq!(ran.outcome.reply_for_display(), "three");
+        }
+
+        /// GROUND-7: the judge of a delegate's goal reads that delegate's own counts of the
+        /// commands it ran and the writes it made, which are bravebot's and not the delegate's.
+        #[test]
+        fn the_judge_of_a_delegates_goal_is_given_that_delegates_own_counts() {
+            let ran = run_scripted(
+                "goal-counts",
+                "worker",
+                Some("it is written"),
+                None,
+                None,
+                vec![
+                    answers("nothing yet"),
+                    answers("NOT MET\nnothing written"),
+                    said(
+                        "",
+                        &[("write_file", r#"{"path":"out.txt","contents":"one\n"}"#)],
+                        None,
+                    ),
+                    answers("written"),
+                    answers("MET\nthere"),
+                ],
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::Met);
+            assert_eq!(ran.sent, 5);
+            let first = &ran.asked[1];
+            assert!(
+                first.contains("bravebot counted 0 commands run and 0 writes made"),
+                "{first}"
+            );
+            let second = &ran.asked[4];
+            assert!(
+                second.contains("bravebot counted 0 commands run and 1 write made"),
+                "{second}"
+            );
+        }
+
+        #[test]
+        fn a_goal_the_judge_calls_impossible_stops_at_once() {
+            let ran = run(
+                "goal-never",
+                Some("it is done"),
+                None,
+                &["no", "IMPOSSIBLE\nthe file cannot exist"],
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::Never);
+            assert_eq!(result(&ran).rounds, 0);
+        }
+
+        /// A budget the delegate's own answer has already spent leaves nothing for a judge: none
+        /// is asked, and the goal ended as budget spent.
+        #[test]
+        fn no_judge_is_asked_once_the_answer_has_spent_the_budget() {
+            let ran = run(
+                "goal-budget-before",
+                Some("it is done"),
+                Some(100),
+                &["half", "MET\nnever asked"],
+            );
+            assert_eq!(ran.sent, 1, "the answer and no judge");
+            assert_eq!(result(&ran).outcome, GoalOutcome::BudgetSpent);
+            assert_eq!(ran.outcome.purposes.of(crate::outcome::Purpose::Goal), 0);
+        }
+
+        /// The judge's request is the delegate's own spend: 110 tokens for the answer and 110 for
+        /// the check cross a budget of 200, so no second round is asked.
+        #[test]
+        fn the_judges_tokens_count_against_the_delegates_budget() {
+            let ran = run(
+                "goal-budget",
+                Some("it is done"),
+                Some(200),
+                &["half", "NOT MET\nno file", "all", "MET\nthere"],
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::BudgetSpent);
+            assert_eq!(ran.sent, 2);
         }
     }
 

@@ -1947,6 +1947,18 @@ fn table(
                                         among delegates; each delegate's own budget still \
                                         applies."
                     },
+                    "goal": {
+                        "type": "string",
+                        "description": "A condition each delegate is judged against after \
+                                        each round, and sent back with the reason while it is \
+                                        not met, at most 5 times. The judge sees only the \
+                                        delegate's own transcript: the commands it ran, the \
+                                        writes it made and its text, so write a condition that \
+                                        shows there, such as a command that exited 0. One the \
+                                        transcript cannot show, such as \"the code is clean\", \
+                                        will not be met and burns the rounds. The judge's tokens \
+                                        count against the budget."
+                    },
                     "model": {
                         "anyOf": [
                             {"type": "string"},

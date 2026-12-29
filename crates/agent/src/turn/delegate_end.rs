@@ -187,6 +187,57 @@ pub(super) fn budget_sentences(
     }
 }
 
+/// How a delegate's goal ended, for the person's note and for the planner (DELEGATE-68): one of
+/// four sentences chosen from the outcome the driver decided, and the count of times the work was
+/// sent back.
+///
+/// The first value is read by the person and is looked up in the catalog (LOCALE-1), and never
+/// holds the judge's words. The second is read by the planner and stays in the source. It holds the
+/// judge's last reason where the delegate gave up, since that is the one thing the planner can act
+/// on, and says in the same sentence whose words they are: a model's, not the driver's. A reason
+/// that is empty (the judge could not be reached or read) is not printed as an empty quotation.
+///
+/// The reason is not an input of anything that is recorded: the trail's record of the delegate's
+/// end names the outcome and the count alone (TRACE-8).
+pub(super) fn goal_sentences(result: &crate::goal::DelegateGoalResult) -> (String, String) {
+    use crate::goal::GoalOutcome;
+    let rounds = result.rounds;
+    let sent_back = tools::tally(rounds, "round", "rounds");
+    match &result.outcome {
+        GoalOutcome::Met => (
+            t!(delegate_goal_met, rounds = rounds),
+            format!(" Its goal was met, after {sent_back} sent back."),
+        ),
+        GoalOutcome::Never => (
+            t!(delegate_goal_never).to_string(),
+            " Its goal can never be met, so the same goal on the same task will not get further."
+                .to_string(),
+        ),
+        GoalOutcome::GaveUp { reason } if reason.trim().is_empty() => (
+            t!(delegate_goal_gave_up_no_reason, rounds = rounds),
+            format!(
+                " It gave up on its goal after {sent_back} sent back, since the judge of the goal \
+                 could not be reached or read, so no reason was given. The goal was not met."
+            ),
+        ),
+        GoalOutcome::GaveUp { reason } => (
+            t!(delegate_goal_gave_up, rounds = rounds),
+            format!(
+                " It gave up on its goal after {sent_back} sent back. The goal was not met. The \
+                 last reason the judge of the goal gave, which is a model's text from the \
+                 delegate's side and not the driver's, was: \"{}\".",
+                reason.trim()
+            ),
+        ),
+        GoalOutcome::BudgetSpent => (
+            t!(delegate_goal_budget_spent).to_string(),
+            " It spent its token budget before its goal was met, so the goal was not met and the \
+             same task will not get further."
+                .to_string(),
+        ),
+    }
+}
+
 /// The person's note and the planner's message for a delegate that ended without answering.
 ///
 /// The first value is read by the person and is looked up in the catalog (LOCALE-1). The second is
@@ -658,6 +709,26 @@ pub(super) struct Joined {
     )>,
 }
 
+/// Retire the checkout a delegate worked in, if it had one, and record its removal.
+fn retire_checkout<S: Sink>(
+    checkout: Option<&std::sync::Arc<crate::workspace::CheckoutInfo>>,
+    policy: &mut Policy<'_, S>,
+) -> Option<(
+    crate::workspace::Retired,
+    std::sync::Arc<crate::workspace::CheckoutInfo>,
+)> {
+    let retired =
+        checkout.map(|checkout| (checkout.retire(&policy.file_authority()), checkout.clone()));
+    if let Some((crate::workspace::Retired::Removed, checkout)) = &retired {
+        crate::workspace::record_checkout(
+            policy.sink(),
+            crate::workspace::Happened::Removed,
+            checkout.path(),
+        );
+    }
+    retired
+}
+
 /// Join a delegate's thread and take back what it decided, how long it waited and how it ended.
 ///
 /// Nothing here reads a report: the presentation of one stays with `collect_delegates`.
@@ -780,20 +851,17 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
         finish,
         ran_on.as_ref(),
     );
+    // How its goal ended is recorded beside the end: the kind and the count, never the judge's
+    // reason (TRACE-8).
+    if let Ok(delegated) = &delegated
+        && let Some(result) = &delegated.goal
+    {
+        policy.record_delegate_goal(id, result.outcome.kind(), result.rounds);
+    }
 
     // After the decisions it made are taken back, so a rule that distrusts a path survives the
     // withdrawal of the rest (CHECKOUT-12).
-    let retired = working
-        .checkout
-        .as_ref()
-        .map(|checkout| (checkout.retire(&policy.file_authority()), checkout.clone()));
-    if let Some((crate::workspace::Retired::Removed, checkout)) = &retired {
-        crate::workspace::record_checkout(
-            policy.sink(),
-            crate::workspace::Happened::Removed,
-            checkout.path(),
-        );
-    }
+    let retired = retire_checkout(working.checkout.as_ref(), policy);
 
     Joined {
         id,
@@ -816,13 +884,120 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
 #[cfg(test)]
 mod tests {
     use super::{
-        StoppedBy, apply_checkout_clause, scratch_sentences, stuck_checkout, time_sentences,
-        unfinished_account, whole_minutes, work_sentences,
+        StoppedBy, apply_checkout_clause, goal_sentences, scratch_sentences, stuck_checkout,
+        time_sentences, unfinished_account, whole_minutes, work_sentences,
     };
+    use crate::goal::{DelegateGoalResult, GoalOutcome};
     use crate::tools::{Beside, Named};
     use bravebot_core::delegate::{DelegateId, Finish};
     use std::path::Path;
     use std::time::Duration;
+
+    /// DELEGATE-68 (R18-R22, R29-R32). Each of the four ways a delegate's goal ends is its own
+    /// sentence for the planner, with the count of sent-back rounds where there is one, and the
+    /// person's clause reads from the catalog and never holds the judge's words.
+    ///
+    /// Rejects: one sentence for every outcome, a met goal told as not met (or the reverse), the
+    /// round count left out or in the wrong plural, the person's clause carrying the judge's reason
+    /// (the reason is model text and the person's note is built from the catalog alone), a reason
+    /// left out of the planner's sentence, and one printed unlabelled as the driver's own words.
+    #[test]
+    fn each_way_a_goal_ends_is_its_own_sentence_with_its_count() {
+        let said = |outcome, rounds| goal_sentences(&DelegateGoalResult { outcome, rounds });
+
+        let (note, told) = said(GoalOutcome::Met, 2);
+        assert_eq!(note, "its goal was met after being sent back 2 times");
+        assert_eq!(told, " Its goal was met, after 2 rounds sent back.");
+        assert_eq!(
+            said(GoalOutcome::Met, 0).0,
+            "its goal was met without being sent back"
+        );
+        assert_eq!(
+            said(GoalOutcome::Met, 1).0,
+            "its goal was met after being sent back 1 time"
+        );
+
+        let (note, told) = said(GoalOutcome::Never, 1);
+        assert_eq!(note, "its goal can never be met");
+        assert!(told.starts_with(" Its goal can never be met"), "{told}");
+
+        let (note, told) = said(
+            GoalOutcome::GaveUp {
+                reason: "no test run shows a pass".to_string(),
+            },
+            5,
+        );
+        assert_eq!(note, "it gave up on its goal after being sent back 5 times");
+        assert!(!note.contains("no test run"), "the person's note: {note}");
+        assert!(
+            told.starts_with(" It gave up on its goal after 5 rounds sent back."),
+            "{told}"
+        );
+        assert!(
+            told.contains("a model's text from the delegate's side")
+                && told.ends_with("was: \"no test run shows a pass\"."),
+            "{told}"
+        );
+
+        let (note, told) = said(GoalOutcome::BudgetSpent, 3);
+        assert_eq!(note, "it spent its token budget before its goal was met");
+        assert!(
+            told.starts_with(" It spent its token budget before its goal was met"),
+            "{told}"
+        );
+    }
+
+    /// DELEGATE-68. A delegate that gave up with no reason because the judge could not be reached or
+    /// read is told without an empty quotation, and the person's clause says why there is none.
+    ///
+    /// Rejects: a sentence that ends `was: "".`, and one that is the same as the reasoned sentence.
+    #[test]
+    fn a_goal_given_up_with_no_reason_is_not_told_with_an_empty_one() {
+        for reason in ["", "  "] {
+            let (note, told) = goal_sentences(&DelegateGoalResult {
+                outcome: GoalOutcome::GaveUp {
+                    reason: reason.to_string(),
+                },
+                rounds: 0,
+            });
+            assert_eq!(
+                note,
+                "it gave up on its goal after being sent back 0 times, as the judge could not be \
+                 reached or read"
+            );
+            assert!(!told.contains("\"\""), "{told}");
+            assert!(!told.contains("was:"), "{told}");
+            assert!(told.contains("no reason was given"), "{told}");
+        }
+    }
+
+    /// TRACE-2, TRACE-8 (R37). What the trail is given of a goal's ending is the fixed kind alone:
+    /// two endings that differ only in the judge's words are the same kind.
+    ///
+    /// Rejects: a kind that holds the reason, which would put model text in the audit trail.
+    #[test]
+    fn the_kind_the_trail_records_holds_none_of_the_judges_words() {
+        let gave_up = |reason: &str| GoalOutcome::GaveUp {
+            reason: reason.to_string(),
+        };
+        assert_eq!(gave_up("one thing").kind(), gave_up("another").kind());
+        assert_eq!(
+            gave_up("").kind(),
+            bravebot_core::delegate::GoalEnded::GaveUp
+        );
+        assert_eq!(
+            GoalOutcome::Met.kind(),
+            bravebot_core::delegate::GoalEnded::Met
+        );
+        assert_eq!(
+            GoalOutcome::Never.kind(),
+            bravebot_core::delegate::GoalEnded::Never
+        );
+        assert_eq!(
+            GoalOutcome::BudgetSpent.kind(),
+            bravebot_core::delegate::GoalEnded::BudgetSpent
+        );
+    }
 
     /// TOOL-6. A kept checkout's note names `apply_checkout` only where the collecting turn's own
     /// list holds it, since a delegate cannot call the tool and a sentence may not name a

@@ -374,6 +374,14 @@ pub struct Definition {
     /// than taken over, since a figure only restricts and a later definition may lower it and
     /// may not take it away.
     budget: Option<u64>,
+    /// The condition its delegate is judged against after each round, where the definition names
+    /// one (DELEGATE-68). The call's own condition takes its place.
+    ///
+    /// `None` is no goal. Held to [`MOST_GOAL_CHARS`] where it is set, never read as a command,
+    /// and carried to no delegate whose definition gives its answer a shape, which is one request
+    /// with no round to judge (DELEGATE-66). A later definition of the same name that names none
+    /// keeps the one it replaced.
+    goal: Option<String>,
     /// The shape its delegate's answer is read by, as the canonical text of one shape in the
     /// SERVERS-33 grammar, where the person's own definition file declared one (DELEGATE-65).
     ///
@@ -434,6 +442,7 @@ impl Definition {
             spawns: None,
             rounds: None,
             budget: None,
+            goal: None,
             answer: None,
             memory: false,
             checkout: false,
@@ -465,6 +474,7 @@ impl Definition {
             spawns: None,
             rounds: None,
             budget: None,
+            goal: None,
             answer: None,
             memory: false,
             checkout: false,
@@ -606,6 +616,19 @@ impl Definition {
     /// Hold its delegate to this many tokens, beyond which it loses its tools and answers.
     pub fn with_budget(mut self, tokens: u64) -> Self {
         self.budget = Some(tokens);
+        self
+    }
+
+    /// The condition its delegate is judged against, where the definition names one
+    /// (DELEGATE-68).
+    pub fn goal(&self) -> Option<&str> {
+        self.goal.as_deref()
+    }
+
+    /// Judge its delegate against this condition. The caller has trimmed it and held it to
+    /// [`MOST_GOAL_CHARS`]; a word outside that is not a goal, so it is dropped here too.
+    pub fn with_goal(mut self, condition: &str) -> Self {
+        self.goal = Some(condition.trim().to_string()).filter(|goal| is_a_goal(goal));
         self
     }
 
@@ -1000,6 +1023,9 @@ impl Definitions {
         if definition.answer.is_none() {
             definition.answer = existing.answer.take();
         }
+        if definition.goal.is_none() {
+            definition.goal = existing.goal.take();
+        }
         definition.kind = loaded;
         definition.writes = writes;
         definition.tools = tools;
@@ -1256,6 +1282,16 @@ impl DelegateId {
 /// `parse` refuses zero. The word is not `d` and digits, so it is never read back as a delegate's
 /// number.
 pub const TURN_NUMBER: &str = "turn";
+
+/// The most characters a delegate's goal may hold, as a task is held (DELEGATE-68).
+pub const MOST_GOAL_CHARS: usize = 4_000;
+
+/// Whether `condition` can be a goal: something once trimmed, and no more than
+/// [`MOST_GOAL_CHARS`] characters.
+pub fn is_a_goal(condition: &str) -> bool {
+    let condition = condition.trim();
+    !condition.is_empty() && condition.chars().count() <= MOST_GOAL_CHARS
+}
 
 /// How a planner names one when it asks about it again, and how a record names the run it
 /// belongs to.
@@ -1600,6 +1636,13 @@ pub struct DelegateSpec {
     budget: Option<u64>,
     /// Whether its share of the call's `total_budget` lowered `budget` (DELEGATE-69).
     lowered_by_total: bool,
+    /// The condition it is judged against after each round, where the call or its definition named
+    /// one (DELEGATE-68). The call's wins.
+    ///
+    /// Fixed by [`crate::policy::Policy::before_delegate_or_wait`] from the parent's call and a
+    /// definition in the trusted set, and read by nothing that can write it: no method of the spec
+    /// is reachable from the delegate's tools, and nothing it reads is parsed for one.
+    goal: Option<String>,
     /// The place it holds in its tree, and through it the tree, which is the one the delegates it
     /// spawns draw on.
     ///
@@ -1651,6 +1694,10 @@ impl DelegateSpec {
             rounds,
             budget: definition.budget(),
             lowered_by_total: false,
+            goal: definition
+                .goal()
+                .filter(|_| definition.answer().is_none())
+                .map(str::to_string),
             place: std::sync::Arc::new(place),
             holds: Confidentiality::Public,
         }
@@ -1735,6 +1782,18 @@ impl DelegateSpec {
     /// the caller has already checked the figure is a finite number from 0 to 2.
     pub(crate) fn sampled_at(mut self, temperature: Option<f64>) -> Self {
         self.temperature = temperature.map(|figure| figure.to_string());
+        self
+    }
+
+    /// Judge it against the condition the `spawn_agent` call named, in place of its definition's,
+    /// where the call named one (DELEGATE-68). `None` leaves the definition's.
+    ///
+    /// Set by the kernel from the call's own field once the integrity gate has passed, never from
+    /// a word a delegate or a processor wrote.
+    pub(crate) fn judged_by_call(mut self, goal: Option<String>) -> Self {
+        if goal.is_some() {
+            self.goal = goal;
+        }
         self
     }
 
@@ -1895,6 +1954,15 @@ impl DelegateSpec {
         self.budget
     }
 
+    /// The condition it is judged against after each round, where the call or its definition named
+    /// one (DELEGATE-68). `None` is a delegate that ends when it answers.
+    ///
+    /// A condition is never an instruction to the kernel: it is read to the judge and said back to
+    /// the delegate, and it widens no kind, tool, server, checkout, round bound or budget.
+    pub fn goal(&self) -> Option<&str> {
+        self.goal.as_deref()
+    }
+
     /// The delegate as the audit trail describes it: what it is and what it holds, never the
     /// task, which can be long.
     pub fn describe(&self) -> String {
@@ -1978,6 +2046,34 @@ pub enum Finish {
     /// Its thread ended without handing anything back, so neither its time nor its rounds are
     /// known.
     Lost,
+}
+
+/// How a delegate's goal ended, as the trail names it: a fixed kind and nothing the judge said.
+///
+/// The judge's last reason is model text, so the record carries the kind and a count of rounds and
+/// never the reason (TRACE-2, TRACE-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoalEnded {
+    /// The judge said the condition held.
+    Met,
+    /// The judge said the condition could never hold.
+    Never,
+    /// The delegate stopped before the condition held.
+    GaveUp,
+    /// The delegate's token budget was spent before the condition held.
+    BudgetSpent,
+}
+
+impl GoalEnded {
+    /// The fixed words the trail uses.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Met => "its goal was met",
+            Self::Never => "its goal can never be met",
+            Self::GaveUp => "it gave up on its goal",
+            Self::BudgetSpent => "it spent its token budget before its goal was met",
+        }
+    }
 }
 
 /// The routing field a person's line names a definition under, where the line addressed one.

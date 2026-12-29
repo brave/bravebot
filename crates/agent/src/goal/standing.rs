@@ -32,12 +32,58 @@ const RESUME: &str = "resume";
 /// getting a condition wrong is ten turns rather than an afternoon.
 pub const MAX_ROUNDS: usize = 10;
 
+/// How many times the goal of a delegate may send its work back before the delegate gives up.
+///
+/// A delegate runs inside its parent's budget, so it gets half the rounds a session goal does.
+pub const DELEGATE_GOAL_MAX_ROUNDS: usize = 5;
+
 /// How many rounds in a row may make no tool call before the goal stops sending the work back.
 ///
 /// A turn that answers the judge in prose without running anything is sent back again with the
 /// whole conversation, and nothing about the next round makes it likelier to run something. Three
 /// leaves room for one reply that was only a question or a summary.
 pub const MAX_IDLE_ROUNDS: usize = 3;
+
+/// How a delegate's goal ended, decided by the driver from what the judge said and what the
+/// delegate had left, never from anything the delegate wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GoalOutcome {
+    /// The judge said the condition holds.
+    Met,
+    /// The judge said nothing further would make the condition hold.
+    Never,
+    /// The delegate stopped before the condition held: the sent-back rounds were spent, the judge
+    /// could not be read or reached, or the delegate had no tools left to do more with.
+    ///
+    /// `reason` is the judge's last words, or empty where there were none. It is shown to a person
+    /// and goes to no audit trail.
+    GaveUp { reason: String },
+    /// The delegate's token budget was spent, the judge's own requests counted, before the
+    /// condition held.
+    BudgetSpent,
+}
+
+impl GoalOutcome {
+    /// The fixed kind the trail records, which holds none of the judge's words.
+    pub fn kind(&self) -> bravebot_core::delegate::GoalEnded {
+        use bravebot_core::delegate::GoalEnded;
+        match self {
+            Self::Met => GoalEnded::Met,
+            Self::Never => GoalEnded::Never,
+            Self::GaveUp { .. } => GoalEnded::GaveUp,
+            Self::BudgetSpent => GoalEnded::BudgetSpent,
+        }
+    }
+}
+
+/// What a delegate's goal came to, for the sentence that reports the delegate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelegateGoalResult {
+    /// How it ended.
+    pub outcome: GoalOutcome,
+    /// How many times the work was sent back, at most [`DELEGATE_GOAL_MAX_ROUNDS`].
+    pub rounds: usize,
+}
 
 /// What a verdict of not-yet comes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +156,8 @@ pub struct Running {
     /// Whether a turn was running when the goal was armed. Its work began before the goal, so it
     /// is left out of the record.
     skip_the_running_turn: bool,
+    /// How many times the work may be sent back before the goal gives up.
+    cap: usize,
 }
 
 impl Running {
@@ -129,6 +177,16 @@ impl Running {
             tokens_at_start: tokens,
             record: Work::default(),
             skip_the_running_turn: mid_turn,
+            cap: MAX_ROUNDS,
+        }
+    }
+
+    /// Arm the goal of a delegate: the same goal, with `cap` as the most it may send the work
+    /// back. Nothing before the delegate began is in its record.
+    pub fn begin_capped(condition: String, tokens: u64, cap: usize) -> Self {
+        Self {
+            cap,
+            ..Self::begin(condition, tokens, false)
         }
     }
 
@@ -198,7 +256,7 @@ impl Running {
 
     /// How many more times the work may be sent back.
     pub fn left(&self) -> usize {
-        MAX_ROUNDS.saturating_sub(self.rounds)
+        self.cap.saturating_sub(self.rounds)
     }
 
     /// Record a verdict of not-yet, and say what to do about it.

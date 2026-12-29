@@ -488,6 +488,12 @@ ok      delegate: d1: ended after 2.0s and 4 of 60 rounds on claude-opus at effo
 
 The cause comes from which way the result came back, the run's round count and the failure's
 category. None of it is text a service or a tool produced, so the entry holds no content (TRACE-2).
+A delegate that has a goal ([DELEGATE-68](delegation.md#DELEGATE-68)) also has it recorded, as
+an entry of its own that names the delegate by its number: one at the end of the goal, giving its
+outcome (met, can never be met, gave up or budget spent) and the number of rounds it took. No
+entry is made for each judgement. The reason the judge gave is model text and the condition is
+the planner's, so neither is recorded, nor any word of the transcript: the entry holds numbers and
+words from a fixed set (TRACE-2).
 The entry keeps the category alone. Which part of a request a transport failure ended (the
 connection, the wait for the reply to begin, or the gap between two pieces of it) is said to the
 planner and in the person's note ([DELEGATE-26](delegation.md#DELEGATE-26)) and is not recorded.
@@ -517,6 +523,8 @@ for a different response: raise the bound, retry, or nothing.
 `verified-by: bravebot_agent::turn::delegate_end::the_note_for_a_delegate_that_did_not_finish_is_said_in_the_chosen_catalog`
 `verified-by: bravebot_agent::turn::delegate_end::the_rest_of_a_delegate_s_note_is_said_in_the_chosen_catalog`
 `verified-by: bravebot_agent::turn::a_delegate_that_ended_on_a_limit_an_outage_a_silence_or_a_stopped_reply_is_told_to_the_planner`
+`verified-by: bravebot_agent::turn::delegate_end::the_kind_the_trail_records_holds_none_of_the_judges_words`
+`verified-by: bravebot_core::policy::a_delegates_goal_record_names_the_outcome_and_the_count_and_no_model_text`
 
 <a id="TRACE-9"></a>
 ### TRACE-9: `/request` shows the request already built, each span with where its words came from

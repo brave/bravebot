@@ -470,6 +470,9 @@ pub struct Outcome {
     /// answer came back, which is above `most` where that request went past it. A caller that
     /// reads any answer as a finished run reads this to tell the two apart.
     pub limit_reached: Option<LimitReached>,
+    /// How a delegate's goal ended, where this turn was a delegate with one (DELEGATE-68). The
+    /// driver's own decision from the judge's verdict and the delegate's budget.
+    pub goal: Option<crate::goal::DelegateGoalResult>,
 }
 
 impl Outcome {
