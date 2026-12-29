@@ -1307,8 +1307,8 @@ mod tests {
         for directory in [&home, &here, &there] {
             std::fs::create_dir_all(directory).unwrap();
         }
-        let here = Workspace::new(&here).expect("a workspace");
-        let there = Workspace::new(&there).expect("a workspace");
+        let here = Workspace::new(&here).unwrap();
+        let there = Workspace::new(&there).unwrap();
         let withdrawn =
             |workspace: &Workspace, name: &str| is_withdrawn(workspace, Some(&home), name);
 
@@ -1376,7 +1376,7 @@ mod tests {
         };
         assert_eq!(stands(trusted), Standing::Kept);
 
-        let workspace = Workspace::new(&root).expect("a workspace");
+        let workspace = Workspace::new(&root).unwrap();
         withdraw(&workspace, &home, "notes").unwrap();
         assert_eq!(stands(trusted), Standing::Withdrawn);
         assert_eq!(stands(distrusted), Standing::Withheld);
@@ -1404,7 +1404,7 @@ mod tests {
         let root = scratch.path.join("work");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&root).unwrap();
-        let workspace = Workspace::new(&root).expect("a workspace");
+        let workspace = Workspace::new(&root).unwrap();
         let (record, memory) = withdrawal_for(&home, &workspace, "keeper");
         std::fs::create_dir_all(record.path.parent().unwrap()).unwrap();
         let elsewhere = serde_json::json!({"directory": "/elsewhere", "path": memory});
@@ -1425,7 +1425,7 @@ mod tests {
     /// MEMORY-12: what `/memory` lists for a directory holding one definition that keeps a memory
     /// and one that does not.
     fn listed_in(root: &Path, home: &Path, distrusting: bool) -> Vec<Listed> {
-        let workspace = Workspace::new(root).expect("a workspace");
+        let workspace = Workspace::new(root).unwrap();
         let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
         trust.trust(".");
         if distrusting {
