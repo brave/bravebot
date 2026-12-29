@@ -8942,8 +8942,7 @@ mod coverage_tests {
                 "conversation": conversation.snapshot()
             }))
             .unwrap();
-            let parent_state =
-                State::resumed(root, &record, TrustStore::new(root)).expect("the record is free");
+            let parent_state = State::resumed(root, &record, TrustStore::new(root)).unwrap();
             let mut bridge = Bridge::new(Box::new(|_| {}));
             if asking {
                 bridge = bridge.opening_in_ask();
