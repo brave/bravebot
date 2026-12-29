@@ -32,12 +32,14 @@ that untrusted content never reaches the driver or the planner is
 ## Clauses
 
 <a id="AUTO-1"></a>
-### AUTO-1: the key, `--auto`, the person's own setting and the desktop window's menu reach auto, and nothing else does
+### AUTO-1: the key, `--auto`, the person's own setting, the desktop window's menu and the plan prompt reach auto, and nothing else does
 
 The mode key stops on auto between planning and bypassing, so the press after planning lands in auto
 and the one after that in bypassing where that is reachable, or in accepting runs first where the
 sandbox mode is `off` ([MODE-5](permission-modes.md#MODE-5), [MODE-15](permission-modes.md#MODE-15)).
-A click on the mode under the box moves it the same way ([MOUSE-14](mouse.md#MOUSE-14)). `--auto` opens a
+A click on the mode under the box moves it the same way ([MOUSE-14](mouse.md#MOUSE-14)). The prompt
+that ends plan mode offers auto as a choice in the terminal client and the desktop window, the
+clients that have a key or a menu to leave it, and in no other ([MODE-14](permission-modes.md#MODE-14)). `--auto` opens a
 one-shot run in it, and opens a session in it where the line starts one in the terminal (a bare
 `bravebot`, `-i`, `--fork`, `--from-pr`, `--resume` and `--continue` with no task). It is refused
 beside `--dangerously-skip-permissions` and `--accept-edits`, and on a line that starts neither, such

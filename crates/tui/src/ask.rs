@@ -2961,7 +2961,7 @@ mod tests {
                 "- step {i:02}. edit `src/cache.rs` and **test** it\n"
             ));
         }
-        bravebot_core::ask::prompt(&bravebot_agent::plan_approval::question(&plan))
+        bravebot_core::ask::prompt(&bravebot_agent::plan_approval::question(&plan, true))
     }
 
     /// Every choice of the plan prompt and the keys stay on screen however long the plan is
@@ -2975,6 +2975,7 @@ mod tests {
         for label in [
             t!(agent_plan_approval_accept_edits),
             t!(agent_plan_approval_ask),
+            t!(agent_plan_approval_auto),
             t!(agent_plan_approval_keep_planning),
         ] {
             assert!(screen.contains(label), "{label} is off the box:\n{screen}");
@@ -3108,7 +3109,7 @@ mod tests {
     fn a_fenced_block_in_a_question_is_drawn_as_written() {
         let plan = "Run this:\n```\nlet area = w*h*2; // **not bold**\n```\nThen **test** it.";
         let rows = screen_rows(
-            &bravebot_core::ask::prompt(&bravebot_agent::plan_approval::question(plan)),
+            &bravebot_core::ask::prompt(&bravebot_agent::plan_approval::question(plan, false)),
             80,
             24,
         );
@@ -3149,7 +3150,7 @@ mod tests {
         }
         plan.push_str("Then **test** it.\n");
         let rows = screen_rows(
-            &bravebot_core::ask::prompt(&bravebot_agent::plan_approval::question(&plan)),
+            &bravebot_core::ask::prompt(&bravebot_agent::plan_approval::question(&plan, false)),
             100,
             40,
         );

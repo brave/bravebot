@@ -1367,7 +1367,9 @@ path that a link carries out. So does a path whose directory is, or lies inside,
 credential or persistence location, since `/add-dir` refuses to open one ([SANDBOX-18](sandboxing.md#SANDBOX-18))
 and, for a write, `request_path` refuses to lend one ([PATHREQ-7](tools/request-path.md#PATHREQ-7)). A read of a
 file there is offered the drop alone, a write is offered the unconfined line alone where the
-session accepts one, and a name for the directory itself is offered nothing.
+session accepts one, and a name for the directory itself is offered no route to it, though the
+refusal still names the credential or persistence reason rather than the bare one a path that
+offers nothing elsewhere gets, so the planner can tell this refusal from one bypass would lift.
 An absolute path that is written inside the working directory or an opened directory, with each `..`
 taken out, and whose destination is in neither, or is in the working directory while it is written in an
 opened directory, is one a link carried out. The file tools refuse it
@@ -1475,6 +1477,7 @@ tree makes of it then, and a pull in between can turn a directory on it into a l
 `verified-by: bravebot_agent::workspace::a_refusal_that_opening_a_directory_would_not_cure_offers_nothing`
 `verified-by: bravebot_agent::workspace::a_refusal_inside_a_credential_location_offers_no_directory_to_open`
 `verified-by: bravebot_agent::workspace::a_refusal_inside_a_persistence_location_offers_no_directory_to_open`
+`verified-by: bravebot_agent::tools::tests::confinement::a_credential_directory_named_exactly_is_given_the_credential_remedy_not_nothing`
 `verified-by: bravebot_agent::workspace::an_absolute_path_inside_the_workspace_is_refused_by_saying_it_is_inside`
 `verified-by: bravebot_agent::workspace::a_path_that_leaves_the_workspace_is_still_refused_as_leaving_it`
 `verified-by: bravebot_agent::turn::a_read_naming_the_working_directory_in_full_is_told_to_name_it_relative`
