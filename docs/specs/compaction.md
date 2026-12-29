@@ -738,6 +738,7 @@ asking about. A wrong guess costs one request, bounded by the turn's flag.
 `verified-by: bravebot_agent::turn::pictures_read_by_two_names_are_both_sent`
 `verified-by: bravebot_agent::turn::two_spellings_of_one_name_are_one_picture`
 `verified-by: bravebot_agent::turn::one_relative_name_read_from_two_directories_is_two_pictures`
+`verified-by: bravebot_agent::workspace::a_picture_key_tells_two_directories_apart_that_a_lossy_name_would_join`
 `verified-by: bravebot_agent::turn::a_pdf_read_again_is_left_out_and_a_picture_beside_it_is_not`
 `verified-by: bravebot_agent::conversation::a_picture_read_again_is_left_out_whatever_sits_between_the_reads`
 `verified-by: bravebot_agent::conversation::pictures_of_different_names_and_unnamed_pictures_are_all_sent`
