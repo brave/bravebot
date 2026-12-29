@@ -2574,6 +2574,7 @@ mod tests {
                 detail: "step 1 exited with status 3".to_string(),
                 confinement: None,
                 hardened_python: false,
+                carried_directory: None,
             },
         ] {
             let said = (outcome.describe(), outcome.summary());
@@ -2592,6 +2593,7 @@ mod tests {
             detail: "step 1 exited with status 3".to_string(),
             confinement: None,
             hardened_python: false,
+            carried_directory: None,
         };
         let said = failed
             .clone()
