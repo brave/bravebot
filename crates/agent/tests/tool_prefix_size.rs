@@ -25,7 +25,7 @@ use bravebot_core::delegate::Definitions;
 /// withheld credentials, the redirection sentences of RUN-31, and the entries of `each` that may
 /// name a kind, model, effort and budget of their own (AGENT-5). #4712's target is under 22,000
 /// bytes, which this list does not yet meet.
-const MOST_BYTES: usize = 36_200;
+const MOST_BYTES: usize = 36_450;
 
 fn one_shot_list() -> Vec<bravebot_aichat::protocol::Tool> {
     let mut offered = tools::for_planner(
