@@ -17829,7 +17829,12 @@ fn propose_plan<S: Sink, C: Confirmer>(
         );
     }
 
-    let series = policy.label_model_output("propose_plan", Series::new(vec![question(plan)]));
+    // Fixed when the client made the handle, so no key and nothing the planner says moves it.
+    let auto_reachable = tools.permission_mode.auto_reachable();
+    let series = policy.label_model_output(
+        "propose_plan",
+        Series::new(vec![question(plan, auto_reachable)]),
+    );
     let canonical = policy.render_in_place("propose_plan", &series, |s| ask::canonical_series(&s));
     if let Err(denial) = policy.before_asking("propose_plan", &canonical) {
         return Produced::problem(format!(
@@ -17847,7 +17852,7 @@ fn propose_plan<S: Sink, C: Confirmer>(
         Ok(text) => text,
         Err(denial) => return Produced::problem(format!("refused: {denial}")),
     };
-    let outcome = match approval(answers.first()) {
+    let outcome = match approval(answers.first(), auto_reachable) {
         Approval::LeaveFor(mode) => {
             // Applies to the rest of this turn, as any change of mode does (MODE-8).
             tools

@@ -1003,6 +1003,35 @@ fn the_scope_of_a_new_session_is_the_scope_session_new_opens_with() {
     }
 }
 
+/// MODE-14, AUTO-1: a session of the window can be taken into auto, so its plan prompt offers
+/// auto, and a session of a bridge built with `opening_in_ask` (the ACP server and the local host)
+/// cannot, so its prompt does not. The faults it rejects are a handle that says it reaches auto
+/// whatever the bridge, and one that never does.
+#[test]
+fn a_session_says_it_reaches_auto_unless_its_bridge_opens_every_session_asking() {
+    let project = tempfile::tempdir().unwrap();
+    let project = project.path().canonicalize().unwrap();
+    for (asking, reaches) in [(false, true), (true, false)] {
+        let mut bridge = Bridge::new(Box::new(|_| {})).not_putting_project_questions();
+        if asking {
+            bridge = bridge.opening_in_ask();
+        }
+        let opened = bridge
+            .dispatch(&Request {
+                id: 1,
+                method: "session.new".into(),
+                params: json!({"directory": project.display().to_string()}),
+            })
+            .unwrap();
+        let handle = opened["session"].as_str().unwrap().to_string();
+        assert_eq!(
+            bridge.open[&handle].permission_mode.auto_reachable(),
+            reaches,
+            "asking {asking}"
+        );
+    }
+}
+
 /// What a bridge said, in order: each event's name, and each moment it told its scope watch of.
 #[derive(Debug, Clone, PartialEq)]
 enum Said {

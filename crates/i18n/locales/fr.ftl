@@ -5328,6 +5328,8 @@ agent-plan-approval-accept-edits = Oui, accepter les modifications
 agent-plan-approval-accept-edits-detail = Quitter le mode plan et exécuter le plan. Les écritures passent sans demander ; les commandes sont toujours demandées.
 agent-plan-approval-ask = Oui, demander avant chaque modification
 agent-plan-approval-ask-detail = Quitter le mode plan et exécuter le plan, en demandant avant chaque écriture et chaque commande.
+agent-plan-approval-auto = Oui, et utiliser le mode automatique
+agent-plan-approval-auto-detail = Quitter le mode plan et exécuter le plan. Un modèle répond aux questions sur les commandes et les téléchargements qu'il peut traiter ; les écritures et les autres questions sont toujours posées.
 agent-plan-approval-keep-planning = Non, continuer à planifier
 ## La question qui demande d'accepter un producteur et son relecteur avant le début de certaines tâches d'un tableau d'équipe
 agent-team-acceptance-header = Tableau d'équipe

@@ -1655,7 +1655,8 @@ impl Session {
             suggestion: None,
             // Asking, which is what a session has always done. `starting_in_bypass` moves it; the
             // key reaches bypass from there unless a layer made it unreachable (MODE-5).
-            permission_mode: bravebot_agent::LiveMode::default(),
+            // The key reaches auto in this client, so the plan prompt offers it (MODE-14, AUTO-1).
+            permission_mode: bravebot_agent::LiveMode::default().reaching_auto(true),
             bypass_reachable: true,
             began_in_bypass: false,
             // No subscription until a caller says otherwise, which is what a build with no premium

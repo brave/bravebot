@@ -644,6 +644,16 @@ fn proposed(
     untrusted: bool,
     reply: Vec<Answer>,
 ) -> (crate::PermissionMode, String, Vec<Asking>) {
+    proposed_where(mode, untrusted, reply, false)
+}
+
+/// As [`proposed`], for a client that can take the session into auto where `auto_reachable`.
+fn proposed_where(
+    mode: crate::PermissionMode,
+    untrusted: bool,
+    reply: Vec<Answer>,
+    auto_reachable: bool,
+) -> (crate::PermissionMode, String, Vec<Asking>) {
     let scratch = super::arguments::Scratch::new("propose-plan");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let mut sink = RecordingSink::new();
@@ -662,7 +672,7 @@ fn proposed(
         reply,
     };
     let (after, text) = super::arguments::with_tools(&workspace, |tools| {
-        tools.permission_mode = crate::LiveMode::new(mode);
+        tools.permission_mode = crate::LiveMode::new(mode).reaching_auto(auto_reachable);
         let produced = propose_plan(
             &mut policy,
             tools,
@@ -689,6 +699,38 @@ fn approving_a_plan_leaves_plan_mode_for_the_mode_chosen() {
     assert_eq!(proposed(Plan, false, vec![Answer::Chosen(vec![1])]).0, Ask);
 }
 
+/// MODE-14, AUTO-1: where the client can take the session into auto, the prompt has auto as its
+/// third choice and choosing it leaves plan mode for auto; where it cannot, the prompt has no such
+/// choice and the index that would be auto keeps planning. The regressions it rejects: the choice
+/// drawn for a client that cannot leave auto (an ACP or host session, a background session), and
+/// the choice mapped to another mode.
+#[test]
+fn auto_is_offered_only_where_the_client_can_reach_it_and_chosen_by_name() {
+    use crate::PermissionMode::{Auto, Plan};
+    let (mode, told, seen) = proposed_where(Plan, false, vec![Answer::Chosen(vec![2])], true);
+    assert_eq!(mode, Auto);
+    assert!(told.contains("approved the plan"), "{told}");
+    assert_eq!(seen[0].prompts[0].rows.len(), 4);
+    let (mode, told, seen) = proposed_where(Plan, false, vec![Answer::Chosen(vec![2])], false);
+    assert_eq!(mode, Plan);
+    assert!(!told.contains("approved the plan"), "{told}");
+    assert_eq!(seen[0].prompts[0].rows.len(), 3);
+    let (mode, _, _) = proposed_where(Plan, false, vec![Answer::Chosen(vec![3])], true);
+    assert_eq!(mode, Plan, "keep planning is the last choice");
+    let (mode, _, _) = proposed_where(Plan, false, vec![Answer::Typed("auto".into())], true);
+    assert_eq!(mode, Plan, "a typed reply never chooses a mode");
+}
+
+/// MODE-14: a plan from an untrusted context is refused where auto is offered too.
+#[test]
+fn a_plan_from_an_untrusted_context_is_refused_where_auto_is_offered() {
+    use crate::PermissionMode::Plan;
+    let (after, told, seen) = proposed_where(Plan, true, vec![Answer::Chosen(vec![2])], true);
+    assert_eq!(after, Plan);
+    assert!(told.starts_with("refused:"), "{told}");
+    assert!(seen.is_empty());
+}
+
 /// MODE-14: the same plan proposed again is a new prompt. An interface remembers an answer
 /// by key, so a key repeated for an identical plan would answer the second proposal from
 /// the first approval. Rejects: a prompt keyed by the plan alone.
@@ -699,7 +741,7 @@ fn the_same_plan_proposed_again_is_put_under_a_new_key() {
     let (_, _, second) = proposed(Plan, false, vec![Answer::Chosen(vec![0])]);
     assert_eq!(first[0].prompts[0].question, second[0].prompts[0].question);
     assert_ne!(first[0].prompts[0].key, second[0].prompts[0].key);
-    let plan = crate::plan_approval::question("1. edit a.rs");
+    let plan = crate::plan_approval::question("1. edit a.rs", false);
     assert_ne!(
         first[0].prompts[0].key,
         bravebot_core::ask::canonical(&plan)

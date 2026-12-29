@@ -242,6 +242,14 @@ impl Open {
         self
     }
 
+    /// Say whether the client behind this session can take it into auto and out of it again, which
+    /// the prompt of `propose_plan` offers auto by (MODE-14). The bridge of an editor's ACP server and
+    /// the local host cannot, and the window can (AUTO-1).
+    fn reaching_auto(mut self, reachable: bool) -> Self {
+        self.permission_mode = self.permission_mode.reaching_auto(reachable);
+        self
+    }
+
     /// Whether the session can take a turn or a manifest run now: the trust question and the
     /// questions after it are answered, and nothing is running.
     fn ready_for_work(&self) -> Result<(), Failure> {
@@ -1071,7 +1079,8 @@ impl Bridge {
                 opening.keeping,
                 auto_vetting,
             )
-            .starting_in(self.opening_mode(&directory)),
+            .starting_in(self.opening_mode(&directory))
+            .reaching_auto(!self.opening_in_ask),
         );
         self.ask_about_trust(&handle);
         let rules = self.open_under_rules(&handle, None);
@@ -1167,6 +1176,7 @@ impl Bridge {
             self.auto_vetting(project),
         )
         .starting_in(self.opening_mode(project))
+        .reaching_auto(!self.opening_in_ask)
     }
 
     /// The scope a session `session.new` opened on `directory` now would hold before anything is
@@ -1995,7 +2005,8 @@ impl Bridge {
                 // and the notice at its top says what the parent opened under.
                 auto_vetting,
             )
-            .starting_in(opening_mode),
+            .starting_in(opening_mode)
+            .reaching_auto(!self.opening_in_ask),
         );
         self.ask_about_trust(&child);
         // The parent's, not read again, for the reason auto-vetting is: a fork carries on the
