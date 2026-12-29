@@ -3354,6 +3354,25 @@ closed sets: the fields from the concession the driver gave up, the backend from
 sent the request. Neither is read from a reply, a header or an address, and the request count still
 includes every request sent, concessions among them.
 
+Every backend takes a tool name of 1 to 64 letters, digits, `_` and `-` and refuses the whole
+request for another, so each wire spells the name of every call it sends through one function that
+returns the name where it fits and the fixed word `unknown_tool` where it does not
+([TOOL-3](tools/tool-surface.md#TOOL-3)). The result that answers the call is matched by the call's
+id, and where a wire matches by name (Gemini), by the same spelled name. A name is never cut to
+fit.
+
+A refused failure whose turn got no answer, after an earlier turn that got none was refused as
+written on another model, ends with a different next step: another model refused the same
+conversation, so the stored conversation may be what is refused. It names `/compact`, which replaces
+the conversation with a summary, or a new session, and `bravebot doctor`, and does not name `/model`.
+The inputs are the category, the status class, the model names the person configured or chose, and
+whether the turn got an answer, all of which the driver holds. Nothing the service wrote is read.
+The driver keeps the names of the models that refused a turn that got no answer, in memory and not in
+the record, and forgets them when a turn gets an answer. The sentence is fixed text of the
+catalog, and the commands in it are typed unchanged in every language. The same
+model refusing twice is not marked, since that says nothing about the conversation. The note to the
+planner does not hold it.
+
 The line also names the model the turn ran on, after the backend: the name the person configured
 or chose (the turn's `model` setting, or the configured default), as the driver holds it. It is
 not the name sent on the wire, which a gateway may map to another, and it is never taken from a
@@ -3631,6 +3650,20 @@ planner.
 `verified-by: bravebot_session::sessions::a_failure_with_no_account_in_it_keeps_its_category_line_its_status_and_its_count`
 `verified-by: bravebot_session::sessions::a_refused_request_names_its_backend_and_the_fields_the_retries_left_out`
 `verified-by: bravebot_session::sessions::a_refused_request_names_the_model_the_turn_ran_on`
+`verified-by: bravebot_session::sessions::a_repeated_refusal_names_compacting_or_a_new_session_and_a_first_refusal_does_not`
+`verified-by: bravebot_session::refused_in_french::a_refused_request_is_said_in_the_chosen_catalog_and_names_the_same_commands`
+`verified-by: bravebot_agent::turn::a_refusal_that_repeats_on_another_model_is_marked_and_the_first_is_not`
+`verified-by: bravebot_agent::turn::a_refusal_that_repeats_on_the_same_model_is_not_marked`
+`verified-by: bravebot_agent::turn::an_answered_turn_clears_the_refusals_met`
+`verified-by: bravebot_agent::turn::a_turn_refused_after_it_was_answered_is_not_marked_and_forgets_the_refusals_met`
+`verified-by: bravebot_aichat::client::a_restored_call_with_a_name_no_backend_takes_is_sent_under_the_fixed_word`
+`verified-by: bravebot_aichat::conversation::a_call_named_outside_the_wire_pattern_is_spelled_under_the_fixed_word_with_its_id`
+`verified-by: bravebot_aichat::protocol::a_tool_name_outside_the_pattern_is_replaced_in_every_call_of_a_body`
+`verified-by: bravebot_aichat::anthropic::protocol::a_call_stored_under_a_name_no_wire_takes_is_sent_under_the_fixed_word`
+`verified-by: bravebot_aichat::generate_content::protocol::a_call_stored_under_a_name_no_wire_takes_is_sent_under_the_fixed_word`
+`verified-by: bravebot_aichat::ollama_chat::protocol::a_call_stored_under_a_name_no_wire_takes_is_sent_under_the_fixed_word`
+`verified-by: bravebot_aichat::responses::protocol::a_call_stored_under_a_name_no_wire_takes_is_sent_under_the_fixed_word`
+`verified-by: bravebot_bedrock::protocol::a_call_stored_under_a_name_no_wire_takes_is_sent_under_the_fixed_word`
 `verified-by: bravebot_session::sessions::a_refusal_reported_in_the_reply_says_which_one_and_that_no_status_came`
 `verified-by: bravebot_ui_bridge::failure_tests::the_window_is_sent_the_agents_line_for_a_refusal_reported_in_the_reply`
 `verified-by: bravebot_session::sessions::an_unrecognised_failure_is_said_in_its_own_sentence_with_the_refused_next_step`

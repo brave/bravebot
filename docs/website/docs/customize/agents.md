@@ -263,7 +263,9 @@ number of rounds when it starts a delegate: only the definition can.
 **`budget` stops a delegate at a spend.** Rounds are a poor measure of cost, since one round can
 send a large context. `budget` is a number of tokens, and a delegate that has spent it loses its
 tools and answers with what it has. The planner and you are told the budget was spent and the work
-may not be finished. The planner can lower a definition's budget for one call with the `budget`
+may not be finished. A delegate that starts delegates of its own pays for them from its own budget:
+the tokens its delegates spend count against it, and it gives them at most three quarters of what it
+has not spent, so it keeps the rest for its own edits and report. The planner can lower a definition's budget for one call with the `budget`
 field of [`spawn_agent`](../reference/tools.md#spawn_agent) and cannot raise it. The value is a count
 of tokens above zero, so `0`, `lots` or `3 credits` means the file does not load and the turn names
 it. A project definition of a name you defined keeps the lower of the two budgets.

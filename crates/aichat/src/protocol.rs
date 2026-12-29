@@ -262,6 +262,60 @@ pub struct ToolCallRequest {
     pub extra_content: Option<Value>,
 }
 
+/// The name a call is stored and sent under when the name a model wrote is not one a wire takes.
+///
+/// Not the name of any tool this program offers, so a call stored under it is never dispatched
+/// again, and a result that answers it is matched by id.
+pub const UNKNOWN_TOOL: &str = "unknown_tool";
+
+/// The longest tool name every wire takes (Bedrock and Anthropic stop at 64).
+const MOST_TOOL_NAME: usize = 64;
+
+/// Whether `name` is one every wire here takes as a tool name: 1 to 64 letters, digits, `_` and `-`.
+pub fn is_wire_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MOST_TOOL_NAME
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+/// `name` where a wire takes it, and [`UNKNOWN_TOOL`] where it does not.
+///
+/// The only decision made from the name is whether it fits the pattern. The result is one of two
+/// values, `name` unchanged or a fixed word, and the text of a name that does not fit goes nowhere.
+/// A name is never cut to fit, since a cut name could name another tool.
+pub fn wire_tool_name(name: &str) -> &str {
+    if is_wire_tool_name(name) {
+        name
+    } else {
+        UNKNOWN_TOOL
+    }
+}
+
+/// Put [`wire_tool_name`] on every tool call in a chat completions body.
+///
+/// A conversation read back from a record, or built by an earlier version, may hold a call whose
+/// name no wire takes, and the service refuses the whole request for it.
+pub fn spell_tool_names(body: &mut Value) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for message in messages {
+        let Some(calls) = message.get_mut("tool_calls").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for call in calls {
+            let Some(name) = call.pointer_mut("/function/name") else {
+                continue;
+            };
+            if name.as_str().is_some_and(|n| !is_wire_tool_name(n)) {
+                *name = Value::String(UNKNOWN_TOOL.to_string());
+            }
+        }
+    }
+}
+
 /// Take `extra_content` out of every tool call in a request body.
 ///
 /// For a service that does not take it, which either ignores the member or refuses the request for
@@ -2984,6 +3038,53 @@ mod tests {
         assert_eq!(calls[0]["id"], "a");
         assert_eq!(calls[1]["id"], "b");
         assert!(calls[0].get("extra_content").is_none());
+    }
+
+    /// A call stored under a name no chat completions service takes is sent under the fixed word,
+    /// with its id, and a name that fits is left as it is. The name is never cut to fit.
+    #[test]
+    fn a_tool_name_outside_the_pattern_is_replaced_in_every_call_of_a_body() {
+        let long = "a".repeat(65);
+        let fits = "b".repeat(64);
+        let mut body = serde_json::json!({"messages": [
+            {"role": "assistant", "tool_calls": [
+                {"id": "a", "type": "function", "function": {"name": "check the weather", "arguments": "{}"}},
+                {"id": "b", "type": "function", "function": {"name": "functions.read", "arguments": "{}"}},
+                {"id": "c", "type": "function", "function": {"name": long, "arguments": "{}"}},
+                {"id": "d", "type": "function", "function": {"name": fits, "arguments": "{}"}},
+                {"id": "e", "type": "function", "function": {"name": "read_file-2", "arguments": "{}"}}
+            ]},
+            {"role": "tool", "tool_call_id": "a", "content": "no such tool"}
+        ]});
+        spell_tool_names(&mut body);
+        let calls = &body["messages"][0]["tool_calls"];
+        for (at, id) in ["a", "b", "c"].into_iter().enumerate() {
+            assert_eq!(calls[at]["id"], id);
+            assert_eq!(calls[at]["function"]["name"], UNKNOWN_TOOL, "{id}");
+        }
+        assert_eq!(calls[3]["function"]["name"], fits.as_str());
+        assert_eq!(calls[4]["function"]["name"], "read_file-2");
+        assert_eq!(body["messages"][1]["tool_call_id"], "a");
+    }
+
+    /// A wire refuses the whole request for a tool name outside its pattern, so the fixed word is
+    /// chosen by exactly this check: a boundary that is too wide sends a name the wire refuses, and
+    /// one that is too narrow replaces a name the wire takes. The samples sit on both sides of each
+    /// limit (64 and 65 characters, `.`, `:`, `/` and a non-ASCII letter).
+    #[test]
+    fn a_name_is_taken_by_a_wire_only_as_one_to_sixty_four_letters_digits_underscores_and_hyphens()
+    {
+        for fits in [
+            "a",
+            "read_file",
+            "mcp__weather__get-forecast",
+            "z".repeat(64).as_str(),
+        ] {
+            assert!(is_wire_tool_name(fits), "{fits}");
+        }
+        for refused in ["", "a b", "a.b", "a:b", "é", "a/b", "z".repeat(65).as_str()] {
+            assert!(!is_wire_tool_name(refused), "{refused}");
+        }
     }
 
     #[test]

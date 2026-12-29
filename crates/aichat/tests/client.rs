@@ -570,6 +570,81 @@ fn a_completion_round_trips() {
     );
 }
 
+/// BACKEND-37: a conversation restored from a record can hold a call stored under a name no
+/// backend takes, and the service refuses the whole request for it. The chat completions request
+/// sends such a call under the fixed word and keeps its id, so the result that answers it still
+/// matches, and sends a name that fits as written.
+///
+/// The regression it rejects: sending the stored name, which leaves the session refused on every
+/// model until a compaction drops the call.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_restored_call_with_a_name_no_backend_takes_is_sent_under_the_fixed_word() {
+    let (endpoint, received) = serve(REPLY);
+    let config = config_for(&endpoint);
+    let egress = Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::WebFetch]),
+        &mut sink,
+    )
+    .expect("policy");
+
+    let call = |id: &str, name: &str| bravebot_aichat::protocol::ToolCallRequest {
+        id: id.into(),
+        kind: "function".into(),
+        function: bravebot_aichat::protocol::ToolCallRequestFunction {
+            name: name.into(),
+            arguments: "{}".into(),
+        },
+        extra_content: None,
+    };
+    let request = ChatRequest::new(
+        DEFAULT_MODEL,
+        vec![
+            Message::user("go"),
+            Message::assistant_calling(
+                "",
+                vec![
+                    call("call_prefixed", "functions.read_file"),
+                    call("call_spaced", "read file"),
+                    call("call_fits", "read_file"),
+                ],
+            ),
+            Message::tool_result("call_prefixed", "no such tool"),
+            Message::tool_result("call_spaced", "no such tool"),
+            Message::tool_result("call_fits", "contents"),
+        ],
+    )
+    .with_tools(reading_tool());
+
+    AichatClient::new(&config, &egress)
+        .complete(&mut policy, &request)
+        .expect("completion succeeds");
+
+    let sent = json_of(&received.recv().expect("request captured"));
+    let calls = &sent["messages"][1]["tool_calls"];
+    let sent_as: Vec<_> = (0..3)
+        .map(|i| {
+            (
+                calls[i]["id"].as_str().unwrap_or_default(),
+                calls[i]["function"]["name"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sent_as,
+        [
+            ("call_prefixed", "unknown_tool"),
+            ("call_spaced", "unknown_tool"),
+            ("call_fits", "read_file"),
+        ],
+        "a call was sent under a name its stored name did not decide: {sent}"
+    );
+}
+
 /// The server rejects anything without a matching signature, so the headers must be
 /// present and in the exact form it verifies.
 #[test]
