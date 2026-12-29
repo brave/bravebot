@@ -127,6 +127,22 @@ fn a_board_with_a_cycle_an_unknown_dependency_a_repeated_id_or_a_bad_kind_is_ref
     }
 }
 
+/// DELEGATE-3. A task naming a kind outside the list is refused with the sentence that says a
+/// definition written during the turn is offered from the next turn, as `spawn_agent` is.
+///
+/// Rejects: a team_board refusal that names the kinds and not when a new definition is offered.
+#[test]
+fn a_board_task_of_an_unknown_kind_is_told_a_new_definition_is_offered_next_turn() {
+    let mut bad_kind = tasks(&[("a", &[])]);
+    bad_kind["tasks"][0]["kind"] = json!("written-this-turn");
+    let (answer, board) = board_call(&bad_kind, true, Integrity::Trusted, |_| {});
+    assert!(
+        answer.contains("offered from the next turn"),
+        "the refusal does not say when a new definition is offered: {answer}"
+    );
+    assert!(board.is_none());
+}
+
 /// TEAMBOARD-3, DELEGATE-37. The same board a clean context writes is refused from a context that
 /// has met untrusted content, and the refusal names none of the board.
 ///
