@@ -3928,6 +3928,9 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
             if server_tool.is_none()
                 && !loads_a_tool
                 && (name.starts_with("mcp__") || is_a_dispatched_tool_name(&name))
+                // Not offered unless the definition names it, and then it is not refused here: a
+                // delegate without it is answered as a tool that does not exist (DELEGATE-70).
+                && name != "need_input"
                 && !(matches!(strip_namespace(&name), "write_file" | "edit_file")
                     && !delegate
                         .capabilities

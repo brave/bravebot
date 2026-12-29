@@ -6326,13 +6326,20 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
-    /// Record how a delegate's question ended. A word and the delegate's number, nothing the
-    /// planner wrote.
-    pub fn record_delegate_answer(&mut self, id: crate::delegate::DelegateId, answered: bool) {
+    /// Record how a delegate's question ended. A word, the delegate's number and which question it
+    /// was, nothing the planner wrote. `n` is `None` for a stop that came before the question
+    /// was put, which has no number.
+    pub fn record_delegate_answer(
+        &mut self,
+        id: crate::delegate::DelegateId,
+        n: Option<usize>,
+        answered: bool,
+    ) {
         let how = if answered { "answered" } else { "unanswered" };
+        let which = n.map_or_else(String::new, |n| format!(", question {n} of 3"));
         self.allow(
             "delegate_answer",
-            format!("planner to delegate {id}: {how}"),
+            format!("planner to delegate {id}: {how}{which}"),
         );
     }
 

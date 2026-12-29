@@ -186,7 +186,16 @@ pub(super) fn offered_tools<S: Sink>(
         return Ok((addressed, offered));
     };
     if let Some(inherited) = &task.inherited {
-        return Ok((None, inherited.tools.clone()));
+        let mut offered = inherited.tools.clone();
+        // The inherited list is the turn's own, which holds no way to stop and ask; a definition
+        // that names `need_input` is given it all the same (DELEGATE-70).
+        let names_need_input = spec
+            .tools()
+            .is_some_and(|named| named.iter().any(|tool| tool == "need_input"));
+        if names_need_input && !offered.iter().any(|tool| tool.function.name == "need_input") {
+            tools::offer_need_input(&mut offered);
+        }
+        return Ok((None, offered));
     }
     let mut offered = tools::for_delegate(
         spec.capabilities(),

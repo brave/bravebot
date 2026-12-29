@@ -2088,6 +2088,15 @@ fn a_delegate_is_asking(delegates: &[Working<'_>]) -> bool {
         .any(|working| working.stop.has_unseen_question())
 }
 
+/// Decline each question the planner was shown and has not answered, so its delegate goes on
+/// rather than waiting on a wake that cannot come (DELEGATE-70). A run that takes no planner
+/// reply, such as a board retry or release, calls this after each wake for that reason.
+fn decline_seen_questions(delegates: &[Working<'_>]) {
+    for working in delegates {
+        working.stop.decline_seen_question();
+    }
+}
+
 /// Tell the planner, in the driver's own words, of each delegate that stopped to ask it a question,
 /// and say so to the person. A question is told once, and it ends no delegate (DELEGATE-70).
 fn tell_of_questions<R: Reporter>(
@@ -5241,6 +5250,9 @@ where
                     state.team_pools.has_tickets(),
                     &|| state.team_pools.granted_since_start_pass(),
                 );
+                // No planner reply comes in this run, so a question the delegate put and the
+                // planner was shown is declined and the delegate goes on (DELEGATE-70).
+                decline_seen_questions(delegates);
                 continue;
             }
             state.may_call_tools = false;
@@ -7154,6 +7166,37 @@ mod tests {
                 "a delegate parked on a question has not ended"
             );
             stop.answer("the first one").unwrap();
+        });
+    }
+
+    /// DELEGATE-70: in a run that takes no planner reply (a board retry or release), a question
+    /// the planner was shown is declined after the wake, so the delegate goes on. A question not
+    /// yet shown is left alone.
+    ///
+    /// Rejects: a board run that tells a delegate's question and then parks it forever.
+    #[test]
+    fn a_question_shown_in_a_run_with_no_planner_reply_is_declined_so_the_delegate_goes_on() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (working, go, parked) =
+                a_delegate_that_asks(scope, 4, "worker", stop.clone(), "which file?");
+            let delegates = vec![working];
+            go.send(()).unwrap();
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+
+            decline_seen_questions(&delegates);
+            assert!(stop.open_question().is_some(), "not shown yet, so kept");
+
+            let mut conversation = Conversation::new();
+            let mut reporter = crate::report::RecordingReporter::default();
+            tell_of_questions(&delegates, &mut conversation, &mut reporter);
+            decline_seen_questions(&delegates);
+            let began = Instant::now();
+            while !delegates[0].handle.is_finished() {
+                assert!(began.elapsed() < Duration::from_secs(10), "still parked");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(stop.open_question(), None);
         });
     }
 
@@ -17323,5 +17366,61 @@ mod tests {
         config.image_model = Some("openai/gpt-image-1".to_string());
         let off = Task::new("draw").with_image_model(Some(String::new()));
         assert_eq!(check_offer(&off, &config), (false, false));
+    }
+
+    /// A delegate started with the turn's inherited list is still offered `need_input` when its
+    /// definition names it, and is not when it does not (DELEGATE-70).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_inherited_list_gains_need_input_only_for_a_definition_that_names_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let offers = |tools_named: Vec<String>| -> bool {
+            let mut definitions = bravebot_core::delegate::Definitions::default();
+            definitions.insert(bravebot_core::delegate::Definition::from_file(
+                "asker",
+                "asks",
+                bravebot_core::delegate::Kind::Reader,
+                Some(tools_named),
+                "",
+                "test",
+            ));
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "look it up");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::from_iter([Capability::FileRead]),
+                &mut sink,
+            )
+            .expect("policy");
+            policy.install_delegates(definitions.clone());
+            let trusted = |text: &str| Labelled::trusted(text.to_string());
+            let spec = policy
+                .before_delegate(&trusted("asker"), &trusted("look it up"), None)
+                .expect("a trusted run may delegate");
+            let mut task = Task::new("look it up");
+            task.delegate = Some(spec);
+            task.inherited = Some(Inherited {
+                tools: Vec::new(),
+                system: crate::request_view::Prompt::default(),
+            });
+            let (_, offered) = setup::offered_tools(
+                &task,
+                &workspace,
+                &definitions,
+                None,
+                None,
+                tools::Scheduling::NoLaterLook,
+                crate::watch::Arming::Unavailable,
+                &mut policy,
+                false,
+            )
+            .expect("offered_tools");
+            offered.iter().any(|t| t.function.name == "need_input")
+        };
+        assert!(offers(vec!["read_file".into(), "need_input".into()]));
+        assert!(!offers(vec!["read_file".into()]));
     }
 }

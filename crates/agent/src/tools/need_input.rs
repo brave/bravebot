@@ -48,14 +48,18 @@ pub(super) fn need_input<S: Sink>(
     };
     let id = call.id;
     let cancel = tools.cancel;
+    let asked_number = std::cell::Cell::new(None);
     let asked = stop.ask(
         question.to_string(),
         || cancel.is_cancelled(),
-        |n| policy.record_delegate_question(id, n),
+        |n| {
+            asked_number.set(Some(n));
+            policy.record_delegate_question(id, n);
+        },
     );
     match asked {
         Asked::Answered(text) => {
-            policy.record_delegate_answer(id, true);
+            policy.record_delegate_answer(id, asked_number.get(), true);
             Produced::new(
                 bravebot_core::value::Labelled::trusted(text),
                 "the planner's answer",
@@ -63,7 +67,7 @@ pub(super) fn need_input<S: Sink>(
             )
         }
         Asked::Released => {
-            policy.record_delegate_answer(id, false);
+            policy.record_delegate_answer(id, asked_number.get(), false);
             Produced::problem(
                 "The planner did not answer before you were stopped. Continue with what you have \
                  or report what you could not settle.",

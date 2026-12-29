@@ -201,8 +201,8 @@ fn a_delegate_that_does_not_name_need_input_is_not_offered_it() {
         Some(&["read_file"]),
         Integrity::Trusted,
     );
-    assert!(
-        refused.said.contains("may not call need_input"),
+    assert_eq!(
+        refused.said, "error: no such tool 'need_input'",
         "{}",
         refused.said
     );
@@ -300,7 +300,7 @@ fn a_question_and_its_answer_are_recorded_by_delegate_number_without_words() {
     );
     assert!(
         trail.contains(&format!(
-            "delegate_answer: planner to delegate {id}: answered"
+            "delegate_answer: planner to delegate {id}: answered, question 1 of 3"
         )),
         "{trail:?}"
     );

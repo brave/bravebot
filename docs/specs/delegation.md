@@ -3878,8 +3878,9 @@ stays refused to it while it waits ([DELEGATE-12](#DELEGATE-12)). The question g
 delegate's direct parent only, so a delegate started by a delegate asks the delegate that started it.
 
 The trail records a `delegate_question` entry when a question is put and a `delegate_answer` entry
-when it is answered or released, each naming the delegate number and the count of questions asked,
-and neither holding any word of the question or the answer.
+when it is answered or released, each naming the delegate number and the count of questions asked
+("question N of 3"; a release before any question was put names no count), and neither holding any
+word of the question or the answer. A turn that takes no planner reply, such as a board retry, declines a question the planner was shown after each wake, so its delegate goes on.
 
 **Why.** A delegate missing one fact either guesses or ends and is started again with the
 conversation lost. Parking it for one question keeps what it has read and spent, while the planner,
@@ -3900,6 +3901,8 @@ under its label and not as the driver's own words.
 `verified-by: bravebot_agent::tools::tests::need_input::a_delegate_waiting_on_an_answer_still_has_ask_user_refused`
 `verified-by: bravebot_agent::tools::tests::need_input::an_answer_from_the_planner_is_the_result_of_the_call_under_its_label`
 `verified-by: bravebot_agent::tools::tests::need_input::a_question_and_its_answer_are_recorded_by_delegate_number_without_words`
+`verified-by: bravebot_agent::turn::an_inherited_list_gains_need_input_only_for_a_definition_that_names_it`
+`verified-by: bravebot_agent::turn::a_question_shown_in_a_run_with_no_planner_reply_is_declined_so_the_delegate_goes_on`
 `verified-by: bravebot_agent::turn::the_planner_is_told_in_the_drivers_words_that_a_delegate_stopped_to_ask`
 `verified-by: bravebot_agent::tools::tests::arguments::a_planner_answer_continues_the_same_delegate_and_widens_nothing`
 `verified-by: bravebot_agent::tools::tests::arguments::an_answer_with_no_open_question_or_for_an_ended_delegate_is_refused`
