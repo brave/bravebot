@@ -47,6 +47,7 @@ use crate::workspace::{Listing, Page, Paging, Workspace};
 mod image_generate;
 mod link;
 mod message;
+mod need_input;
 mod recall;
 mod team_board;
 mod wait_for_message;
@@ -63,12 +64,12 @@ use offered::checkouts_share_refs;
 use offered::state_withheld;
 pub use offered::{
     Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
-    for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_propose_plan,
-    offer_propose_rule, offer_recall, offer_remember, offer_set_link, offer_team_board,
-    offer_team_message, offer_team_tools, offer_tool_loader, offer_wait_for_message,
-    offer_web_search, offer_work_items, state_confinement, state_read_output_answer,
-    state_run_expansions, state_vet_content_answer, state_watching_route, state_what_is_beside,
-    state_what_is_held, state_withheld_variables, team_may_call,
+    for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_need_input,
+    offer_propose_plan, offer_propose_rule, offer_recall, offer_remember, offer_set_link,
+    offer_team_board, offer_team_message, offer_team_tools, offer_tool_loader,
+    offer_wait_for_message, offer_web_search, offer_work_items, state_confinement,
+    state_read_output_answer, state_run_expansions, state_vet_content_answer, state_watching_route,
+    state_what_is_beside, state_what_is_held, state_withheld_variables, team_may_call,
 };
 
 /// The argument every tool takes saying why the call is being made.
@@ -473,6 +474,8 @@ pub struct DelegateCall<'a> {
     pub in_checkout: bool,
     /// The delegate's kind, as named in the refusal.
     pub kind: &'a str,
+    /// The delegate's number, which the trail names a question by.
+    pub id: bravebot_core::delegate::DelegateId,
 }
 
 /// Everything a tool works with that is not the policy.
@@ -744,6 +747,9 @@ pub struct Tools<'a> {
     ///
     /// Read by dispatch as well as by the tool list, for the reason `messaging` is.
     pub team: Option<crate::messages::Team>,
+    /// The token a delegate that names `need_input` parks its question on, or `None` for a turn
+    /// that has none. Read by dispatch, which refuses the tool where it is `None`.
+    pub stop: Option<bravebot_core::cancel::DelegateStop>,
 }
 
 /// A host list a unit test sets for the runs on its thread, read in place of the settled one.
@@ -4215,6 +4221,18 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // the board (DELEGATE-42). Any other delegate was refused above.
         "message_session" if tools.delegated && tools.team.is_some() && policy.swarm() => {
             message::team_message(policy, tools, reporter, &arguments)
+        }
+        // A delegate whose definition names `need_input` may put one question to the planner and
+        // wait for its answer. Any other call is answered as an unknown name.
+        "need_input"
+            if tools.delegated
+                && tools.stop.is_some()
+                && tools.delegate.is_some()
+                && tools
+                    .confined_to
+                    .is_some_and(|named| named.iter().any(|t| t == "need_input")) =>
+        {
+            need_input::need_input(policy, tools, &arguments)
         }
         // A delegate that is a task of a shared-goal board may wait for a message from another
         // (DELEGATE-57). A delegate of an explicit-tasks board, and anything else, is answered as an
@@ -15770,6 +15788,38 @@ fn call_server_tool<S: Sink, C: Confirmer, R: Reporter>(
     produced
 }
 
+/// The planner's answer to a delegate that stopped to ask it a question (DELEGATE-70). The answer
+/// is the planner's own text and reaches the parked delegate as the result of its call. What the
+/// planner is told is the driver's fixed words and the limit it broke, never the delegate's text.
+fn answer_a_delegate<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    id: bravebot_core::delegate::DelegateId,
+    stop: &bravebot_core::cancel::DelegateStop,
+    answer: &str,
+) -> Produced {
+    use bravebot_core::cancel::AnswerRefused;
+    match stop.answer(answer) {
+        Ok(()) => {
+            let _ = &policy;
+            Produced::new(
+                Labelled::trusted(format!("{id} has your answer and continues.")),
+                String::new(),
+                format!("answered {id}"),
+            )
+        }
+        Err(AnswerRefused::NoOpenQuestion) => {
+            Produced::problem(format!("refused: {id} has no open question to answer."))
+        }
+        Err(AnswerRefused::Empty) => Produced::problem(format!(
+            "refused: the answer to {id} is empty, so it was not sent."
+        )),
+        Err(AnswerRefused::TooLong) => Produced::problem(format!(
+            "refused: the answer to {id} is over {} characters, so it was not sent.",
+            bravebot_core::cancel::MOST_ANSWER_CHARACTERS
+        )),
+    }
+}
+
 /// What a planner is told of a delegate that is still working, and what happens when it asks that
 /// one be stopped (DELEGATE-67).
 ///
@@ -15979,7 +16029,22 @@ fn job_output<S: Sink, R: Reporter>(
             .iter()
             .find(|(id, _)| id.to_string() == name)
         {
+            if let Some(answer) = arguments.get("answer").and_then(Value::as_str) {
+                if kill {
+                    return Produced::problem(format!(
+                        "refused: answer and kill cannot be given together; {id} was not stopped \
+                         and was not answered."
+                    ));
+                }
+                return answer_a_delegate(policy, *id, stop, answer);
+            }
             return about_a_running_delegate(policy, *id, stop, kill, wait.is_some());
+        }
+        if arguments.get("answer").is_some() {
+            return Produced::problem(format!(
+                "refused: '{name}' is not a delegate that is running, so there is no question \
+                 to answer."
+            ));
         }
         // Started, not still running: the kernel does not know which have been collected, so
         // the answer has to hold whether the report is still to come or already above.
@@ -19437,6 +19502,9 @@ mod tests {
 
     /// A delegate naming a tool its kind lacks is refused at dispatch.
     mod delegate_refusal;
+
+    /// `need_input`: a delegate puts one question to the planner and waits for the answer.
+    mod need_input;
 
     /// The descriptions of the tools, which name only the tools the list holds.
     mod tool_descriptions;

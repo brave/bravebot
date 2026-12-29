@@ -59,6 +59,12 @@ fn the_one_shot_tool_list_fits_its_budget() {
         25,
         "the one-shot list is not the 25 tools it was measured on"
     );
+    assert!(
+        offered
+            .iter()
+            .all(|tool| tool.function.name != "need_input"),
+        "the planner's list holds need_input, which only a delegate that names it is offered"
+    );
     let mut sizes: Vec<(String, usize, usize, usize)> = offered
         .iter()
         .map(|tool| {

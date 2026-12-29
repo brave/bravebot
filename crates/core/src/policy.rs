@@ -6317,6 +6317,25 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that a delegate put its `n`th question to the planner. Numbers only: the trail
+    /// carries no word of the question.
+    pub fn record_delegate_question(&mut self, id: crate::delegate::DelegateId, n: usize) {
+        self.allow(
+            "delegate_question",
+            format!("delegate {id}: asked, question {n} of 3"),
+        );
+    }
+
+    /// Record how a delegate's question ended. A word and the delegate's number, nothing the
+    /// planner wrote.
+    pub fn record_delegate_answer(&mut self, id: crate::delegate::DelegateId, answered: bool) {
+        let how = if answered { "answered" } else { "unanswered" };
+        self.allow(
+            "delegate_answer",
+            format!("planner to delegate {id}: {how}"),
+        );
+    }
+
     /// Record that the session had spent its limit, what the person was asked, and what came of it
     /// (TURN-8).
     ///

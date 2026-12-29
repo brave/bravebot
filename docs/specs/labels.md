@@ -103,6 +103,7 @@ guards:
       - crates/agent/src/connectors.rs: 1
       - crates/agent/src/saturation.rs: 1
       - crates/agent/src/tools/message.rs: 4
+      - crates/agent/src/tools/need_input.rs: 1
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/wait_for_message.rs: 1
       - crates/agent/src/tools/work_items.rs: 3

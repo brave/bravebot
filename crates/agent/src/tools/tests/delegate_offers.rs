@@ -2397,6 +2397,7 @@ fn the_names_a_delegate_is_told_it_cannot_call_are_the_names_dispatch_refuses() 
                         may_delegate,
                         in_checkout,
                         kind,
+                        id: bravebot_core::delegate::DelegateId::nth(1),
                     });
                     dispatch(
                         &mut policy,

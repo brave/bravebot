@@ -165,6 +165,56 @@ pub struct DelegateStop {
     honoured: Arc<AtomicBool>,
     guidance: Arc<std::sync::Mutex<GuidanceInbox>>,
     progress: Arc<Progress>,
+    questions: Arc<Questions>,
+}
+
+/// The most questions one delegate may put to the planner that started it.
+pub const MOST_QUESTIONS: usize = 3;
+/// The most characters in one question a delegate puts to the planner.
+pub const MOST_QUESTION_CHARACTERS: usize = 1_000;
+/// The most characters in the planner's answer to a delegate's question.
+pub const MOST_ANSWER_CHARACTERS: usize = 4_000;
+
+/// How a delegate's question ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    /// The planner answered, with this text.
+    Answered(String),
+    /// The delegate was stopped or its turn was cancelled before an answer came, so the question
+    /// is closed.
+    Released,
+    /// The delegate had already asked [`MOST_QUESTIONS`] questions, so nothing was put to anyone.
+    PastLimit,
+}
+
+/// Why the planner's answer was not taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerRefused {
+    /// The answer held no text.
+    Empty,
+    /// The answer held more than [`MOST_ANSWER_CHARACTERS`] characters.
+    TooLong,
+    /// The delegate has no open question, because it asked none, was answered already, or ended.
+    NoOpenQuestion,
+}
+
+#[derive(Debug, Default)]
+struct QuestionSlot {
+    /// How many questions have been accepted, which the bound counts.
+    asked: usize,
+    /// The open question's text and whether the planner has been shown it.
+    open: Option<(String, bool)>,
+    answer: Option<String>,
+    /// Set where the planner declined the open question; the delegate's wait reads and clears it.
+    released: bool,
+    /// Set when the turn will not answer any more, so every question is closed at once.
+    closed: bool,
+}
+
+#[derive(Debug, Default)]
+struct Questions {
+    slot: std::sync::Mutex<QuestionSlot>,
+    changed: std::sync::Condvar,
 }
 
 const NOBODY: u8 = 0;
@@ -422,6 +472,123 @@ impl DelegateStop {
             .as_mut()
             .map(std::mem::take)
             .unwrap_or_default()
+    }
+}
+
+impl DelegateStop {
+    fn question_slot(&self) -> std::sync::MutexGuard<'_, QuestionSlot> {
+        self.questions
+            .slot
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Delegate side: put `question` to the planner and wait for the answer.
+    ///
+    /// Past [`MOST_QUESTIONS`] nothing is put to anyone. Otherwise the question is held open,
+    /// `parked` is called with its number (1 for the first), and the call blocks on a condition
+    /// variable until the planner answers, the stop is asked for, or `cancelled` says the turn is
+    /// cancelled. A release closes the question, so a later answer is refused.
+    pub fn ask(
+        &self,
+        question: String,
+        cancelled: impl Fn() -> bool,
+        parked: impl FnOnce(usize),
+    ) -> Asked {
+        let number = {
+            let mut slot = self.question_slot();
+            if slot.closed {
+                return Asked::Released;
+            }
+            if slot.asked >= MOST_QUESTIONS {
+                return Asked::PastLimit;
+            }
+            slot.asked += 1;
+            slot.open = Some((question, false));
+            slot.answer = None;
+            slot.released = false;
+            slot.asked
+        };
+        parked(number);
+        let mut slot = self.question_slot();
+        loop {
+            if let Some(answer) = slot.answer.take() {
+                slot.open = None;
+                return Asked::Answered(answer);
+            }
+            if cancelled() || self.is_requested() || slot.closed || slot.released {
+                slot.open = None;
+                slot.released = false;
+                return Asked::Released;
+            }
+            // A cancel is a flag nobody signals this variable for, so the wait is short.
+            slot = self
+                .questions
+                .changed
+                .wait_timeout(slot, std::time::Duration::from_millis(50))
+                .unwrap_or_else(|error| error.into_inner())
+                .0;
+        }
+    }
+
+    /// Planner side: the open question with its number, once, or `None` where there is none or the
+    /// planner has been shown it already.
+    pub fn open_question(&self) -> Option<(usize, String)> {
+        let mut slot = self.question_slot();
+        let number = slot.asked;
+        match slot.open.as_mut() {
+            Some((text, seen)) if !*seen => {
+                *seen = true;
+                Some((number, text.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Planner side: whether a question is open that the planner has not been shown. Reads and
+    /// changes nothing, so a wait can poll it.
+    pub fn has_unseen_question(&self) -> bool {
+        matches!(self.question_slot().open, Some((_, false)))
+    }
+
+    /// Planner side: close the open question the planner was shown and left unanswered, so the
+    /// delegate's wait ends. Returns whether one was closed. A question not yet shown is left.
+    pub fn decline_seen_question(&self) -> bool {
+        let mut slot = self.question_slot();
+        let shown = matches!(slot.open, Some((_, true))) && slot.answer.is_none();
+        if shown {
+            slot.released = true;
+            self.questions.changed.notify_all();
+        }
+        shown
+    }
+
+    /// Planner side: the turn will answer no more, so the open question and every later one end
+    /// at once without an answer. Returns whether a question was open and unanswered.
+    pub fn close_questions(&self) -> bool {
+        let mut slot = self.question_slot();
+        slot.closed = true;
+        let was_open = slot.open.is_some() && slot.answer.is_none();
+        self.questions.changed.notify_all();
+        was_open
+    }
+
+    /// Planner side: answer the open question. Refused when the text is empty or past
+    /// [`MOST_ANSWER_CHARACTERS`], and when no question is open.
+    pub fn answer(&self, text: &str) -> Result<(), AnswerRefused> {
+        if text.trim().is_empty() {
+            return Err(AnswerRefused::Empty);
+        }
+        if text.chars().count() > MOST_ANSWER_CHARACTERS {
+            return Err(AnswerRefused::TooLong);
+        }
+        let mut slot = self.question_slot();
+        if slot.open.is_none() || slot.answer.is_some() {
+            return Err(AnswerRefused::NoOpenQuestion);
+        }
+        slot.answer = Some(text.to_string());
+        self.questions.changed.notify_all();
+        Ok(())
     }
 }
 
@@ -984,5 +1151,92 @@ mod tests {
     fn a_private_planners_line_is_marked_private_and_a_public_ones_is_not() {
         assert!(a_planners_line_is_private(Confidentiality::Private));
         assert!(!a_planners_line_is_private(Confidentiality::Public));
+    }
+
+    /// DELEGATE-70. A question nobody answers is released by the delegate's stop, and then no answer
+    /// can be given to it.
+    ///
+    /// Rejects a wait that outlives the stop, and an answer accepted for a question already closed.
+    #[test]
+    fn an_unanswered_question_is_released_by_the_stop() {
+        let stop = DelegateStop::new();
+        let planner = stop.clone();
+        let asking = std::thread::spawn(move || stop.ask("which?".to_string(), || false, |_| ()));
+        let seen = loop {
+            if let Some(seen) = planner.open_question() {
+                break seen;
+            }
+            std::thread::yield_now();
+        };
+        assert_eq!(seen, (1, "which?".to_string()));
+        assert_eq!(planner.open_question(), None, "a question was shown twice");
+        planner.request_by_planner();
+        assert_eq!(asking.join().unwrap(), Asked::Released);
+        assert_eq!(planner.answer("late"), Err(AnswerRefused::NoOpenQuestion));
+    }
+
+    /// DELEGATE-70. A turn that is cancelled releases a parked question too.
+    #[test]
+    fn an_unanswered_question_is_released_by_a_cancel() {
+        let stop = DelegateStop::new();
+        let cancel = Cancel::new();
+        let waiting = cancel.clone();
+        let asking = std::thread::spawn(move || {
+            stop.ask("x".to_string(), || waiting.is_cancelled(), |_| ())
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        cancel.cancel();
+        assert_eq!(asking.join().unwrap(), Asked::Released);
+    }
+
+    /// DELEGATE-70. A fourth question is refused and puts nothing to the planner.
+    ///
+    /// Rejects a bound that counts answered questions only, and one that opens the slot anyway.
+    #[test]
+    fn the_fourth_question_is_refused() {
+        let stop = DelegateStop::new();
+        let planner = stop.clone();
+        for turn in 1..=MOST_QUESTIONS {
+            let asking = {
+                let stop = stop.clone();
+                std::thread::spawn(move || stop.ask(format!("q{turn}"), || false, |_| ()))
+            };
+            let seen = loop {
+                if let Some(seen) = planner.open_question() {
+                    break seen;
+                }
+                std::thread::yield_now();
+            };
+            assert_eq!(seen.0, turn);
+            assert_eq!(planner.answer("a"), Ok(()));
+            assert_eq!(asking.join().unwrap(), Asked::Answered("a".to_string()));
+        }
+        assert_eq!(
+            stop.ask("one more".to_string(), || false, |_| ()),
+            Asked::PastLimit
+        );
+        assert_eq!(planner.open_question(), None);
+    }
+
+    /// DELEGATE-70. An answer where no question is open is refused, as are an empty one and one past
+    /// the bound.
+    ///
+    /// Rejects an answer stored for a question not yet asked, which a later question would read.
+    #[test]
+    fn an_answer_with_no_open_question_is_refused() {
+        let stop = DelegateStop::new();
+        assert_eq!(stop.answer("hello"), Err(AnswerRefused::NoOpenQuestion));
+        assert_eq!(stop.answer("  "), Err(AnswerRefused::Empty));
+        let long = "x".repeat(MOST_ANSWER_CHARACTERS + 1);
+        assert_eq!(stop.answer(&long), Err(AnswerRefused::TooLong));
+        let asking = {
+            let stop = stop.clone();
+            std::thread::spawn(move || stop.ask("q".to_string(), || false, |_| ()))
+        };
+        while stop.open_question().is_none() {
+            std::thread::yield_now();
+        }
+        assert_eq!(stop.answer("yes"), Ok(()));
+        assert_eq!(asking.join().unwrap(), Asked::Answered("yes".to_string()));
     }
 }

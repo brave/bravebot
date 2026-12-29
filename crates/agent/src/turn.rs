@@ -707,6 +707,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             board: None,
             running_delegates: Vec::new(),
             team: None,
+            stop: None,
         },
         confirmer,
         id,
@@ -1347,6 +1348,8 @@ struct Working<'scope> {
     #[cfg(test)]
     join_started: Option<std::sync::mpsc::Sender<()>>,
     id: DelegateId,
+    /// The name of its kind or definition, which the notice that it stopped to ask is said with.
+    kind: String,
     /// What it started from, so only what a person answered inside it is taken back.
     seeded: Vouched,
     /// The checkout it works in, where it was given one (CHECKOUT-15).
@@ -2063,6 +2066,7 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     waits.begin_wait();
     while !cancel.is_cancelled()
         && !a_call_has_enough_ended(delegates)
+        && !a_delegate_is_asking(delegates)
         && !a_typed_line_wakes(task, &arrival, seen)
         && !pool_woke()
     {
@@ -2074,6 +2078,41 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     }
     waits.note_typed(arrival.typed());
     false
+}
+
+/// Whether a running delegate has put the planner a question it has not been shown (DELEGATE-70).
+/// A flag the driver holds, set by the delegate's `need_input` call; no text is read.
+fn a_delegate_is_asking(delegates: &[Working<'_>]) -> bool {
+    delegates
+        .iter()
+        .any(|working| working.stop.has_unseen_question())
+}
+
+/// Tell the planner, in the driver's own words, of each delegate that stopped to ask it a question,
+/// and say so to the person. A question is told once, and it ends no delegate (DELEGATE-70).
+fn tell_of_questions<R: Reporter>(
+    delegates: &[Working<'_>],
+    conversation: &mut Conversation,
+    reporter: &mut R,
+) {
+    for working in delegates {
+        if let Some((n, question)) = working.stop.open_question() {
+            let text = delegate_end::asked_account(&working.kind, working.id, n, &question);
+            conversation.push_composed_from(
+                Message::user(text),
+                Composed::Notice,
+                Provenance::Driver,
+            );
+            reporter.notice(
+                t!(
+                    delegate_stopped_to_ask,
+                    id = working.id.to_string(),
+                    kind = working.kind.as_str()
+                )
+                .to_string(),
+            );
+        }
+    }
 }
 
 /// What the planner is told of a delegate's report, and what the person is shown of it.
@@ -2153,6 +2192,14 @@ fn collect_delegates<S: Sink, R: Reporter>(
     // this turn's list holds it too (TOOL-6).
     beside: tools::Beside,
 ) -> Result<usize, TurnError> {
+    tell_of_questions(delegates, conversation, reporter);
+    // Joining every delegate means the turn answers no more, so a delegate parked on a question
+    // is released rather than waited for (DELEGATE-70).
+    if wait {
+        for working in delegates.iter() {
+            working.stop.close_questions();
+        }
+    }
     let mut collected = 0;
     while let Some(at) = delegates
         .iter()
@@ -5635,6 +5682,7 @@ where
                         may_delegate,
                         in_checkout: workspace.checkout().is_some(),
                         kind: spec.kind().as_str(),
+                        id: spec.id(),
                     }),
                     hooks,
                     plugin_hooks,
@@ -6988,6 +7036,177 @@ mod tests {
             .expect("a trusted run may delegate")
     }
 
+    /// A vouched copy for a `Working` that is only listed and never collected.
+    fn a_seed() -> Vouched {
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "ask the planner");
+        let policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::default(),
+            &mut sink,
+        )
+        .unwrap();
+        policy.vouched()
+    }
+
+    /// A listed delegate whose thread waits for `go`, then stops in `stop.ask(question)` as a
+    /// delegate in `need_input` does, and finishes once the question is answered or closed. It
+    /// reports `parked` when the question is open. A wait of ten seconds is the most it holds a
+    /// failing test for.
+    fn a_delegate_that_asks<'scope>(
+        scope: &'scope std::thread::Scope<'scope, '_>,
+        id: u32,
+        kind: &str,
+        stop: bravebot_core::cancel::DelegateStop,
+        question: &'static str,
+    ) -> (Working<'scope>, mpsc::Sender<()>, mpsc::Receiver<()>) {
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let (parked_tx, parked_rx) = mpsc::channel::<()>();
+        let seeded = a_seed();
+        let seeded_for_worker = seeded.clone();
+        let asking = stop.clone();
+        let handle = scope.spawn(move || {
+            let began = Instant::now();
+            go_rx.recv_timeout(Duration::from_secs(10)).ok();
+            asking.ask(
+                question.to_string(),
+                || began.elapsed() > Duration::from_secs(10),
+                |_| {
+                    parked_tx.send(()).ok();
+                },
+            );
+            (
+                crate::delegate::Ended {
+                    delegated: Err(TurnError::Cancelled { attempts: None }),
+                    vouched: seeded_for_worker,
+                    notices: Vec::new(),
+                    rounds: 0,
+                    took: Duration::ZERO,
+                    worked: Default::default(),
+                    ran_on: None,
+                },
+                crate::outcome::Spent::default(),
+                Vec::new(),
+                Vec::new(),
+            )
+        });
+        let working = Working {
+            join_started: None,
+            kind: kind.to_string(),
+            id: DelegateId::nth(id),
+            seeded,
+            checkout: None,
+            rounds: 60,
+            budget: None,
+            stop,
+            batch: super::Batch::alone(DelegateId::nth(id)),
+            handle,
+        };
+        (working, go_tx, parked_rx)
+    }
+
+    /// DELEGATE-70: a delegate parked in `need_input` is told to the planner once, in the driver's
+    /// own sentence built from the kind, the number and the question count, and it is not one of
+    /// the delegates that have ended.
+    ///
+    /// Rejects: telling the planner from report text (the sentence differs from
+    /// `asked_account`), telling the same question on every look, and counting the asker as
+    /// ended, which would collect it and drop its question.
+    #[test]
+    fn the_planner_is_told_in_the_drivers_words_that_a_delegate_stopped_to_ask() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (working, go, parked) =
+                a_delegate_that_asks(scope, 3, "reader", stop.clone(), "which file is meant?");
+            let delegates = vec![working];
+            assert!(!a_delegate_is_asking(&delegates), "nothing asked yet");
+            go.send(()).unwrap();
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(a_delegate_is_asking(&delegates));
+
+            let mut conversation = Conversation::new();
+            let mut reporter = crate::report::RecordingReporter::default();
+            tell_of_questions(&delegates, &mut conversation, &mut reporter);
+            let expected = delegate_end::asked_account(
+                "reader",
+                DelegateId::nth(3),
+                1,
+                "which file is meant?",
+            );
+            assert_eq!(conversation.messages().len(), 1);
+            let stored = &conversation.messages()[0];
+            assert_eq!(stored.message.content.text(), expected);
+            assert!(matches!(stored.source, Some(Provenance::Driver)));
+            assert!(
+                expected.contains("reader") && expected.contains(&DelegateId::nth(3).to_string())
+            );
+            assert_eq!(reporter.notices.len(), 1, "the person is told as well");
+
+            tell_of_questions(&delegates, &mut conversation, &mut reporter);
+            assert_eq!(conversation.messages().len(), 1, "a question is told once");
+            assert_eq!(reporter.notices.len(), 1);
+            assert!(!a_delegate_is_asking(&delegates), "shown, so no wake");
+            assert_eq!(delegates.len(), 1, "the asker is still listed");
+            assert!(
+                !a_call_has_enough_ended(&delegates),
+                "a delegate parked on a question has not ended"
+            );
+            stop.answer("the first one").unwrap();
+        });
+    }
+
+    /// DELEGATE-70: a delegate of a delegate puts its question to its direct parent only. This tests
+    /// the routing by the per-delegate handle: each `Working` list holds the stop of the delegates
+    /// that one turn started, so the grandchild's question is on the grandchild's stop and is read
+    /// by the list of the child's turn, and the root's list holds only the child.
+    ///
+    /// Rejects: a question routed to the root, such as one shared stop for a whole tree.
+    #[test]
+    fn a_delegate_of_a_delegate_asks_only_its_direct_parent() {
+        let child_stop = bravebot_core::cancel::DelegateStop::new();
+        let grandchild_stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (grandchild, grandchild_go, grandchild_parked) = a_delegate_that_asks(
+                scope,
+                2,
+                "reader",
+                grandchild_stop.clone(),
+                "grandchild question",
+            );
+            let (child, child_go, child_parked) =
+                a_delegate_that_asks(scope, 1, "worker", child_stop.clone(), "child question");
+            let childs_own_list = vec![grandchild];
+            let roots_list = vec![child];
+
+            grandchild_go.send(()).unwrap();
+            grandchild_parked
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            assert!(a_delegate_is_asking(&childs_own_list));
+            assert!(
+                !a_delegate_is_asking(&roots_list),
+                "the root must not see its grandchild's question"
+            );
+            assert!(child_stop.open_question().is_none());
+
+            child_go.send(()).unwrap();
+            child_parked.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(a_delegate_is_asking(&roots_list));
+            assert_eq!(
+                child_stop.open_question(),
+                Some((1, "child question".to_string()))
+            );
+            assert_eq!(
+                grandchild_stop.open_question(),
+                Some((1, "grandchild question".to_string()))
+            );
+            child_stop.answer("ok").unwrap();
+            grandchild_stop.answer("ok").unwrap();
+        });
+    }
+
     /// INSTR-16: the person is told of a rule once, and a delegate does not use the telling up. A
     /// delegate's notices are not said, so one that took the telling would leave the turn that
     /// started it, which adds the same rule a round later, with nothing to say.
@@ -7637,6 +7856,7 @@ mod tests {
             });
             let mut delegates = vec![Working {
                 join_started: Some(joining_tx),
+                kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded,
                 checkout: None,
@@ -7721,6 +7941,7 @@ mod tests {
             let mut delegates = vec![
                 Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -7732,6 +7953,7 @@ mod tests {
                 },
                 Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(2),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -7905,6 +8127,7 @@ mod tests {
             });
             let mut delegates = vec![Working {
                 join_started: None,
+                kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
                 checkout: None,
@@ -8489,6 +8712,7 @@ mod tests {
             });
             let mut delegates = vec![Working {
                 join_started: None,
+                kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
                 checkout: None,
@@ -8615,6 +8839,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(300));
                 let mut delegates = vec![Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -8731,6 +8956,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -8950,6 +9176,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -9091,6 +9318,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -9203,6 +9431,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -9352,6 +9581,7 @@ mod tests {
             });
             let mut delegates = vec![Working {
                 join_started: None,
+                kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
                 checkout: None,
@@ -9458,6 +9688,7 @@ mod tests {
                     });
                     Working {
                         join_started: None,
+                        kind: String::new(),
                         id: DelegateId::nth(1 + at as u32),
                         seeded: seeded.clone(),
                         checkout: None,
@@ -9583,6 +9814,7 @@ mod tests {
                         });
                         Working {
                             join_started: None,
+                            kind: String::new(),
                             id: DelegateId::nth(1 + at as u32),
                             seeded: seeded.clone(),
                             checkout: None,
@@ -9753,6 +9985,7 @@ mod tests {
                 });
                 Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(n),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -9927,6 +10160,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -10090,6 +10324,7 @@ mod tests {
             }
             let mut delegates = vec![Working {
                 join_started: None,
+                kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
                 checkout: None,

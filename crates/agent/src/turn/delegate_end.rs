@@ -157,6 +157,22 @@ pub(super) fn answered_sentences(
     (note, stopped, bound_text)
 }
 
+/// What the planner is told when a running delegate has stopped to put it a question (DELEGATE-70).
+///
+/// The sentences are the driver's own and stay in the source. `question` is the delegate's text,
+/// already presented under the label its context earned (DELEGATE-8), and `n` is the number of the
+/// question the driver counted. Nothing here reads the question, and the sentence is built from
+/// the kind the delegate was started as, its number and that count alone.
+pub(super) fn asked_account(kind: &str, id: DelegateId, n: usize, question: &str) -> String {
+    format!(
+        "The {kind} delegate {id} stopped to ask you one question and is waiting for your answer. \
+         It asked: \"{question}\" Answer it with job_output naming {id} and answer, after putting \
+         it to the person with ask_user if you cannot answer it yourself; it continues with its \
+         conversation and its limits as they were. Question {n} of {}.",
+        bravebot_core::cancel::MOST_QUESTIONS
+    )
+}
+
 /// What a spent token budget adds beside a delegate's report: a clause for the person's note, read
 /// from the catalog (LOCALE-1), and a sentence for the planner, which stays in the source. Both
 /// are empty where the delegate carried no budget or stayed under it.

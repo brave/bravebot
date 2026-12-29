@@ -178,6 +178,7 @@ pub(super) fn with_tools_over<R>(
         board: None,
         running_delegates: Vec::new(),
         team: None,
+        stop: None,
         remembering: None,
         budget_left: None,
         deadline: None,
@@ -4842,6 +4843,139 @@ fn a_job_name_is_read_from_a_trusted_context() {
         "the job name was released for a screen and compared from that: {:?}",
         sink.events()
     );
+}
+
+/// DELEGATE-70: the planner's answer reaches the one delegate that is parked, as the result of its
+/// own `need_input` call, and starts nothing. The planner is told the driver's fixed sentence, the
+/// delegate's own handle is the one that was answered, and the answer's text is in no trail event.
+///
+/// Rejects: answering by starting a new task (the parked call would never return), an answer lost
+/// on the way (the delegate gets `Released` or another text), and an answer copied into the trail.
+#[test]
+fn a_planner_answer_continues_the_same_delegate_and_widens_nothing() {
+    use bravebot_core::cancel::{Asked, DelegateStop};
+    const ANSWER: &str = "use the file named in the task, SECRET-ANSWER-7";
+    let scratch = Scratch::new("answer-continues");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = policy(&mut sink);
+    let stop = DelegateStop::new();
+    let id = bravebot_core::delegate::DelegateId::nth(1);
+    let (parked_tx, parked_rx) = std::sync::mpsc::channel::<()>();
+    let (said, started) = std::thread::scope(|scope| {
+        let asking = stop.clone();
+        let delegate = scope.spawn(move || {
+            asking.ask(
+                "which file?".to_string(),
+                || false,
+                |_| {
+                    parked_tx.send(()).unwrap();
+                },
+            )
+        });
+        parked_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the delegate parked");
+        let produced = with_tools(&workspace, |tools| {
+            tools.running_delegates.push((id, stop.clone()));
+            job_output(
+                &mut policy,
+                tools,
+                &mut crate::report::IgnoreReports,
+                &json!({"job": "d1", "answer": ANSWER}),
+            )
+        });
+        let said = told(&mut policy, &produced.text);
+        assert_eq!(
+            delegate.join().unwrap(),
+            Asked::Answered(ANSWER.to_string()),
+            "the parked call did not return the planner's words"
+        );
+        (said, policy.delegates_started().count())
+    });
+    assert_eq!(said, format!("{id} has your answer and continues."));
+    assert_eq!(started, 0, "an answer started a delegate");
+    assert!(
+        stop.open_question().is_none(),
+        "the question is closed once answered"
+    );
+    assert!(
+        !format!("{:?}", sink.events()).contains("SECRET-ANSWER-7"),
+        "the answer is in the trail: {:?}",
+        sink.events()
+    );
+}
+
+/// DELEGATE-70: an answer that cannot be delivered is refused in the driver's words and nothing is
+/// sent: none open, empty, past the limit, or addressed to a name that is not a running delegate.
+///
+/// Rejects: a stray answer stored for a question asked later, an empty answer accepted, an
+/// over-long answer cut or sent whole, and an answer to an ended or unknown name taken as sent.
+#[test]
+fn an_answer_with_no_open_question_or_for_an_ended_delegate_is_refused() {
+    use bravebot_core::cancel::{DelegateStop, MOST_ANSWER_CHARACTERS};
+    let scratch = Scratch::new("answer-refused");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = policy(&mut sink);
+    let stop = DelegateStop::new();
+    let id = bravebot_core::delegate::DelegateId::nth(1);
+    let too_long = "x".repeat(MOST_ANSWER_CHARACTERS + 1);
+    let mut said_to = |name: &str, answer: &str| {
+        let produced = with_tools(&workspace, |tools| {
+            tools.running_delegates.push((id, stop.clone()));
+            job_output(
+                &mut policy,
+                tools,
+                &mut crate::report::IgnoreReports,
+                &json!({"job": name, "answer": answer}),
+            )
+        });
+        told(&mut policy, &produced.text)
+    };
+
+    let none_open = said_to("d1", "an answer");
+    assert!(
+        none_open.starts_with("refused:") && none_open.contains("no open question"),
+        "{none_open}"
+    );
+    let empty = said_to("d1", "  ");
+    assert!(
+        empty.starts_with("refused:") && empty.contains("is empty"),
+        "{empty}"
+    );
+    let long = said_to("d1", &too_long);
+    assert!(
+        long.starts_with("refused:") && long.contains(&MOST_ANSWER_CHARACTERS.to_string()),
+        "{long}"
+    );
+    let unknown = said_to("d9", "an answer");
+    assert!(
+        unknown.contains("is not a delegate that is running"),
+        "{unknown}"
+    );
+    // A refused answer left nothing behind for a question asked later.
+    assert!(!stop.has_unseen_question());
+    let (parked_tx, parked_rx) = std::sync::mpsc::channel::<()>();
+    let later = std::thread::scope(|scope| {
+        let asking = stop.clone();
+        let delegate = scope.spawn(move || {
+            asking.ask(
+                "a later question".to_string(),
+                || false,
+                |_| {
+                    parked_tx.send(()).unwrap();
+                },
+            )
+        });
+        parked_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("parked");
+        assert!(stop.has_unseen_question(), "a stray answer closed it");
+        stop.close_questions();
+        delegate.join().unwrap()
+    });
+    assert_eq!(later, bravebot_core::cancel::Asked::Released);
 }
 
 /// The same property for a name the driver minted. That the driver handed the name out
