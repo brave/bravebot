@@ -89,7 +89,7 @@ The task comes from a context holding nothing an attacker wrote. The delegate ca
 conversation it came from. A person can later type guidance for that delegate
 ([DELEGATE-52](../delegation.md#DELEGATE-52)). The spawning planner's only further input to the
 delegate is advice sent with `job_output` and `send`, which the delegate reads as the planner's and
-not the person's ([DELEGATE-70](../delegation.md#DELEGATE-70)). A compaction of the delegate's conversation sends the task
+not the person's ([DELEGATE-71](../delegation.md#DELEGATE-71)). A compaction of the delegate's conversation sends the task
 again after the summary ([COMPACT-19](../compaction.md#COMPACT-19)).
 
 `verified-by: bravebot_core::policy::a_private_task_cannot_direct_a_delegate`

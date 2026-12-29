@@ -802,7 +802,7 @@ impl Drop for EndsItsTask<'_> {
             record_guidance(self.sink, self.id, length, false, "returned");
         }
         // The planner's own lines are not given to the person: only how many went unread is
-        // recorded, with no words (DELEGATE-70).
+        // recorded, with no words (DELEGATE-71).
         for _ in 0..self.stop.planner_messages_unread() {
             self.sink.emit(bravebot_core::event::Event::GatePassed {
                 gate: "delegate_message",
@@ -1913,7 +1913,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-70. Advice the delegate never read is dropped and counted: the trail has one
+    /// DELEGATE-71. Advice the delegate never read is dropped and counted: the trail has one
     /// `delegate_message` entry naming the delegate and none of the words, and the person's own
     /// line comes back to them unchanged.
     ///

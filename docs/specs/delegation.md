@@ -2025,8 +2025,11 @@ nothing leaves the delegate in the same state, so the tool is never usable with 
 kinds.
 
 A name selects out of the set and adds nothing to it, and a name nothing in the set goes by
-selects nothing. The turn says so with the rest of what it says about what it found, naming the
-definition and the name, as it does for a skill ([DELEGATE-23](#DELEGATE-23)).
+selects nothing. So does the name of a definition whose `mode:` line keeps it for a person
+([ADDRESS-14](addressing-a-definition.md#ADDRESS-14)): no planner starts it, and `spawn_agent`
+neither offers it nor lists it in a refusal. The turn says so with the rest of what it says about
+what it found, naming the definition and the name, as it does for a skill
+([DELEGATE-23](#DELEGATE-23)).
 
 **It only narrows, at every depth.** The list is carried to the delegates that delegate starts and
 to theirs, met with each one's own, so a delegate a coordinator was allowed to start holds no more
@@ -2047,6 +2050,7 @@ the set down and never add to it, so it grants nothing ([DELEGATE-19](#DELEGATE-
 
 `verified-by: bravebot_agent::agents::a_definition_reads_the_delegates_it_may_start`
 `verified-by: bravebot_agent::agents::a_spawns_name_nothing_resolved_is_said_once`
+`verified-by: bravebot_agent::agents::a_spawns_name_only_a_person_may_start_is_said`
 `verified-by: bravebot_core::delegate::selecting_by_name_keeps_only_the_names_and_adds_none`
 `verified-by: bravebot_core::delegate::a_later_definition_cannot_widen_the_spawn_list_of_the_one_it_replaces`
 `verified-by: bravebot_core::policy::a_delegate_listing_reader_is_refused_a_worker_and_offered_only_reader`
@@ -3611,8 +3615,8 @@ has asked for sixteen million without being told.
 `verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
 
-<a id="DELEGATE-70"></a>
-### DELEGATE-70: a planner may send advice to a running delegate
+<a id="DELEGATE-71"></a>
+### DELEGATE-71: a planner may send advice to a running delegate
 
 `job_output` with a `send` string naming a delegate that is still working holds that text for the
 delegate in the inbox of [DELEGATE-52](#DELEGATE-52), marked as sent by the planner. The delegate

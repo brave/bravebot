@@ -588,7 +588,7 @@ task up. When a compaction takes the task out of the request, the summary messag
 byte for byte as the kernel gave it to the delegate: no trimming, no truncation, no paraphrase and
 no cap on its size. The task is the whole of what the spawning planner told the delegate when it
 started it ([AGENT-2](tools/spawn-agent.md#AGENT-2)). A person may type guidance for that delegate
-later, and the planner may send advice ([DELEGATE-70](delegation.md#DELEGATE-70)); the delegate
+later, and the planner may send advice ([DELEGATE-71](delegation.md#DELEGATE-71)); the delegate
 receives either at its next round boundary as a separate message
 ([DELEGATE-52](delegation.md#DELEGATE-52)). The copy of the task excludes both.
 The delegate has no tool that brings the task back. A task in the part that is kept is sent as it was

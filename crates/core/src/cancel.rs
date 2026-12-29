@@ -212,7 +212,7 @@ pub struct DelegateProgress {
 
 /// Text entered one key at a time. No attachment, reference or routing fields.
 ///
-/// A line is the person's unless the planner that started the delegate sent it (DELEGATE-70), and
+/// A line is the person's unless the planner that started the delegate sent it (DELEGATE-71), and
 /// that is a flag the driver sets, never one the text can carry.
 #[derive(Default, Clone)]
 pub struct GuidanceLine(Vec<char>, bool, bool);
@@ -244,17 +244,17 @@ impl GuidanceLine {
         self.1
     }
 
-    /// Whether the planner held private content when it sent the line (DELEGATE-70).
+    /// Whether the planner held private content when it sent the line (DELEGATE-71).
     pub fn from_a_private_planner(&self) -> bool {
         self.2
     }
 }
 
-/// The most messages one planner may send one delegate over its run (DELEGATE-70), the figure
+/// The most messages one planner may send one delegate over its run (DELEGATE-71), the figure
 /// DELEGATE-45 gives the messages of a team.
 pub const MOST_PLANNER_MESSAGES: usize = 10;
 
-/// Why the planner's message was not held (DELEGATE-70).
+/// Why the planner's message was not held (DELEGATE-71).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotHeld {
     Blank,
@@ -276,7 +276,7 @@ struct GuidanceInbox {
     returned: Option<Vec<GuidanceLine>>,
     /// Messages the planner has had held for this delegate, read or not.
     sent_by_planner: usize,
-    /// Planner messages unread when the run ended. Dropped, and only counted (DELEGATE-70).
+    /// Planner messages unread when the run ended. Dropped, and only counted (DELEGATE-71).
     unread_from_planner: usize,
 }
 
@@ -297,7 +297,7 @@ impl DelegateStop {
         Ok(())
     }
 
-    /// Hold one line of advice from the planner that started this delegate (DELEGATE-70).
+    /// Hold one line of advice from the planner that started this delegate (DELEGATE-71).
     ///
     /// Held only while the run is open, for text that is not blank and fits 4,000 characters, at
     /// most [`MOST_PLANNER_MESSAGES`] times over the run, and while fewer than eight lines wait
@@ -726,7 +726,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-70, R5. Blank text and text over 4,000 characters are refused whole.
+    /// DELEGATE-71, R5. Blank text and text over 4,000 characters are refused whole.
     ///
     /// Rejects a send that holds a blank line, one that holds 4,001 characters, and one that counts
     /// bytes and so refuses 4,000 multi-byte characters.
@@ -753,7 +753,7 @@ mod tests {
         assert_eq!(stop.take_guidance().len(), 1);
     }
 
-    /// DELEGATE-70, R6. At most ten messages are sent to one delegate over its run, even when each
+    /// DELEGATE-71, R6. At most ten messages are sent to one delegate over its run, even when each
     /// was read before the next, and the refusal holds nothing.
     ///
     /// Rejects no count bound, and a bound counted over the unread lines only.
@@ -780,7 +780,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-70, R6. At most eight lines wait unread, counting the person's, and a refused
+    /// DELEGATE-71, R6. At most eight lines wait unread, counting the person's, and a refused
     /// message is not held.
     ///
     /// Rejects a planner queue beside the person's that lets sixteen wait, and a refusal that still
@@ -806,7 +806,7 @@ mod tests {
         assert_eq!(stop.take_guidance().len(), 8, "a ninth line was held");
     }
 
-    /// DELEGATE-70, R4. Once the run has ended nothing is held, and the planner's unread lines are
+    /// DELEGATE-71, R4. Once the run has ended nothing is held, and the planner's unread lines are
     /// counted and never returned to the person.
     ///
     /// Rejects a send accepted after the run ended, and an unread planner line handed to the person
@@ -832,7 +832,7 @@ mod tests {
         assert!(!returned[0].by_planner(), "advice went back to the person");
     }
 
-    /// DELEGATE-70. A line says whether the planner held private content when it sent it.
+    /// DELEGATE-71. A line says whether the planner held private content when it sent it.
     ///
     /// Rejects a line that forgets what the planner held.
     #[test]
@@ -851,7 +851,7 @@ mod tests {
         assert!(!GuidanceLine::default().from_a_private_planner());
     }
 
-    /// DELEGATE-70, R2. A line the planner sent says so, and one the person typed does not.
+    /// DELEGATE-71, R2. A line the planner sent says so, and one the person typed does not.
     ///
     /// Rejects a planner line framed as the person's words.
     #[test]

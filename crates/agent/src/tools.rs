@@ -15745,7 +15745,7 @@ fn about_a_running_delegate<S: Sink>(
     )
 }
 
-/// Hand one running delegate a line of advice from the planner that started it (DELEGATE-70).
+/// Hand one running delegate a line of advice from the planner that started it (DELEGATE-71).
 ///
 /// The text is read through the gate every planner argument passes, so a planner whose context has
 /// met untrusted content is refused. The target is looked up among the delegates this turn started
@@ -15839,7 +15839,7 @@ fn job_output<S: Sink, R: Reporter>(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    // Advice for a delegate is handled before anything is waited for or read (DELEGATE-70).
+    // Advice for a delegate is handled before anything is waited for or read (DELEGATE-71).
     if let Some(advice) = argument(arguments, "send") {
         return send_to_a_delegate(policy, tools, &name, &advice, kill);
     }
@@ -16534,7 +16534,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let Some(kind) = argument(arguments, "kind") else {
         return Produced::problem(format!(
             "error: 'kind' is required and must be one of {}",
-            policy.delegates().names().join(", ")
+            policy.delegates().for_a_planner().names().join(", ")
         ));
     };
     let tasks = match tasks_in(arguments) {

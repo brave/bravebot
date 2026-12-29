@@ -69456,6 +69456,57 @@ fn a_name_this_session_did_not_resolve_sends_nothing_and_lists_what_it_did() {
     );
 }
 
+/// ADDRESS-14. A turn naming a definition kept for a planner (`mode: subagent`) spends nothing,
+/// and the notice the person sees lists the names a person may address, not the planner-only one.
+///
+/// Rejects: a notice built from every definition's name.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_notice_for_a_planner_only_name_lists_no_planner_only_name() {
+    let scratch = Scratch::new("address-planner-only");
+    let home = Scratch::new("address-planner-only-home");
+    define(&home, "rule-reviewer", "kind: reader\n", "REVIEW");
+    define(
+        &home,
+        "planner-helper",
+        "kind: reader\nmode: subagent\n",
+        "HELP",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) =
+        serve_by_marker(vec![("ADDRESSED-TASK", vec![reply_with("helped")])]);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    let ran = turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &addressed("ADDRESSED-TASK", &home, "planner-helper"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+
+    assert!(
+        matches!(ran, Err(bravebot_agent::turn::TurnError::Precommit(_))),
+        "a definition kept for a planner ran as a person's turn"
+    );
+    assert_eq!(
+        received.try_iter().count(),
+        0,
+        "a definition kept for a planner spent a request"
+    );
+    let said = "there is no definition called planner-helper; this session resolved reader, \
+                checker, worker, rule-reviewer";
+    assert!(
+        reporter.notices.iter().any(|notice| notice == said),
+        "the person was not told only what they could have typed: {:?}",
+        reporter.notices
+    );
+}
+
 /// ADDRESS-11. A definition's model needing a sign-in is not swapped for the session's, which
 /// would spend past a boundary the definition drew: nothing is sent and the person is told which
 /// definition asked for which model.
@@ -93887,7 +93938,7 @@ fn a_planner_can_see_how_far_a_delegate_has_got_and_stop_it() {
     );
 }
 
-/// DELEGATE-70, R1, R2, R7, R8 through a real turn. The planner sends advice to its running
+/// DELEGATE-71, R1, R2, R7, R8 through a real turn. The planner sends advice to its running
 /// delegate: the delegate's next request carries it as a driver-framed user message naming the
 /// planner and not the person, the delegate's tool list and model are the ones it had, and the
 /// trail names the message by delegate number with none of its words.
@@ -127924,6 +127975,94 @@ fn a_delegate_whose_spawns_names_resolve_to_nothing_is_not_offered_spawn_agent()
     );
 }
 
+/// ADDRESS-14, DELEGATE-30. A delegate whose `spawns:` line names only a definition kept for a
+/// person (`mode: primary`) has no delegate a planner may start, so it is told it cannot delegate
+/// and is refused a call to `spawn_agent`, as one whose line names nothing is. Through the whole
+/// turn, because the brief and the refusal are built from the same answer as the tool list.
+///
+/// Rejects: a delegate that decides whether it may delegate from a set holding a definition a
+/// planner may not start, which would offer it `spawn_agent` with no kind to start.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_whose_spawns_names_only_person_definitions_is_not_offered_spawn_agent() {
+    let scratch = Scratch::new("delegate-spawns-primary");
+    let home = Scratch::new("delegate-spawns-primary-home");
+    define(
+        &home,
+        "for-a-person",
+        "kind: reader\nmode: primary\n",
+        "PERSON",
+    );
+    define(
+        &home,
+        "coordinator-person",
+        "kind: worker\nspawns: for-a-person\n",
+        "COORDINATE-PERSON",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "PLAN-THE-PERSON-COORDINATOR",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"coordinator-person","task":"PERSON-TASK"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("delegate finished"),
+            ],
+        ),
+        (
+            "PERSON-TASK",
+            vec![
+                tool_request("spawn_agent", r#"{"kind":"reader","task":"NEVER-STARTED"}"#),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("PLAN-THE-PERSON-COORDINATOR").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let requests: Vec<String> = received.try_iter().collect();
+    let delegate = requests
+        .iter()
+        .find(|body| body.contains("PERSON-TASK") && !body.contains("PLAN-THE-PERSON-COORDINATOR"))
+        .expect("the delegate never ran");
+    let brief = serde_json::from_str::<serde_json::Value>(delegate).expect("a request")["messages"]
+        [1]
+    .to_string();
+    assert!(
+        brief.contains("You cannot delegate"),
+        "a delegate with only a definition kept for a person to start was told it may delegate"
+    );
+    assert!(
+        requests.iter().any(|body| body.contains("PERSON-TASK")
+            && body.contains("delegate may not call spawn_agent; it can call the other tools")),
+        "a call to spawn_agent by a delegate with nothing a planner may start was not refused"
+    );
+    assert_eq!(
+        reporter.delegated.len(),
+        1,
+        "only the coordinator should have started"
+    );
+}
+
 /// DELEGATE-30. A definition a person addresses is offered `spawn_agent` with the kinds its
 /// `spawns:` line names and no others, and none at all where the line names no delegate that
 /// resolved, as a delegate in that state is. Through the whole turn, because the planner's list
@@ -128000,6 +128139,73 @@ fn an_addressed_definition_is_offered_spawn_agent_only_with_delegates_it_may_sta
     assert!(
         whole.contains(r#""enum":["reader","checker","worker""#),
         "a definition naming no spawns was not offered the whole set: {whole}"
+    );
+}
+
+/// ADDRESS-14, DELEGATE-30. A definition a person addresses whose `spawns:` line names only
+/// definitions kept for a person (`mode: primary`) has no delegate a planner may start, so it is
+/// offered no `spawn_agent`, as one naming nothing is. A line that also names a delegate a planner
+/// may start still offers that one and not the person's. Through the whole turn, because a count
+/// of the whole set instead of the set a planner may start would offer a tool whose `kind`
+/// enumeration is empty, which some providers reject.
+///
+/// Rejects: a turn that decides whether to offer `spawn_agent` from a set that holds a definition
+/// a planner may not start.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_addressed_definition_spawning_only_person_definitions_is_not_offered_spawn_agent() {
+    let scratch = Scratch::new("address-spawns-primary");
+    let home = Scratch::new("address-spawns-primary-home");
+    define(
+        &home,
+        "for-a-person",
+        "kind: reader\nmode: primary\n",
+        "PERSON",
+    );
+    define(
+        &home,
+        "lists-primary",
+        "kind: worker\nspawns: for-a-person\n",
+        "LISTS-PRIMARY",
+    );
+    define(
+        &home,
+        "lists-primary-and-reader",
+        "kind: worker\nspawns: for-a-person, reader\n",
+        "LISTS-BOTH",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        ("TASK-PRIMARY", vec![reply_with("done")]),
+        ("TASK-BOTH", vec![reply_with("done")]),
+    ]);
+    let offered = |task: &str, name: &str| {
+        addressed_once(
+            &endpoint,
+            &received,
+            &workspace,
+            &addressed(task, &home, name),
+        )
+    };
+
+    let only = offered("TASK-PRIMARY", "lists-primary");
+    assert!(
+        !only.contains(r#""name":"spawn_agent""#),
+        "spawn_agent was offered with only a definition kept for a person to start"
+    );
+    assert!(
+        !only.contains(r#""enum":[]"#),
+        "a tool was offered with an empty enumeration"
+    );
+    assert!(
+        only.contains(r#""name":"read_file""#),
+        "the rest of the turn's tools were not offered"
+    );
+
+    let both = offered("TASK-BOTH", "lists-primary-and-reader");
+    assert!(
+        both.contains(r#""enum":["reader"]"#),
+        "the kinds offered were not the one a planner may start: {both:.300}"
     );
 }
 

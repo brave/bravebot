@@ -1216,7 +1216,7 @@ fn address(
     attached: Vec<crate::state::Attached>,
     names_of_the_line: crate::state::NamesFrom,
 ) -> Action {
-    let names = definitions.names().join(", ");
+    let names = definitions.names_for_a_person().join(", ");
     let (name, task) = argument
         .split_once(char::is_whitespace)
         .map_or((argument, ""), |(name, task)| (name, task.trim()));

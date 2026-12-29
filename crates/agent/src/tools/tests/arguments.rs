@@ -5592,7 +5592,7 @@ fn send_to_d1(
     (produced.failed, told(policy, &produced.text))
 }
 
-/// DELEGATE-70, R1, R8. A planner's `send` on a running delegate holds one line for it, marked as
+/// DELEGATE-71, R1, R8. A planner's `send` on a running delegate holds one line for it, marked as
 /// the planner's, and the trail names the delegate and none of the words.
 ///
 /// Rejects a `send` that is ignored (nothing held), a line held as the person's, and a trail entry
@@ -5626,7 +5626,7 @@ fn a_planner_send_holds_one_marked_line_and_the_trail_has_no_words() {
     );
 }
 
-/// DELEGATE-70, R3. A planner whose context has met untrusted content cannot send, and nothing is
+/// DELEGATE-71, R3. A planner whose context has met untrusted content cannot send, and nothing is
 /// held.
 ///
 /// Rejects a send with no integrity gate.
@@ -5652,7 +5652,7 @@ fn a_planner_that_met_untrusted_content_cannot_send() {
     assert!(trail_of(&sink, "delegate_message").is_empty());
 }
 
-/// DELEGATE-70, R3. The `send` text is read through the gate on its own: with the job name already
+/// DELEGATE-71, R3. The `send` text is read through the gate on its own: with the job name already
 /// accepted, a planner whose context has met untrusted content is refused by the text's gate, the
 /// refusal names the context falling, and nothing is held.
 ///
@@ -5691,7 +5691,7 @@ fn a_send_whose_text_is_read_by_a_fallen_planner_is_refused_by_its_own_gate() {
     assert!(trail_of(&sink, "delegate_message").is_empty());
 }
 
-/// DELEGATE-70, DELEGATE-44. A send from a planner that holds private content is held with that
+/// DELEGATE-71, DELEGATE-44. A send from a planner that holds private content is held with that
 /// confidentiality, so the delegate that reads it is made private, and one from a planner that
 /// holds none is held as public.
 ///
@@ -5721,7 +5721,7 @@ fn a_send_holds_what_the_planner_held_when_it_sent() {
     }
 }
 
-/// DELEGATE-70, R4. A number that is not a delegate the planner has running is refused, and no
+/// DELEGATE-71, R4. A number that is not a delegate the planner has running is refused, and no
 /// line is held for any delegate; a send with `kill` is refused and stops nothing.
 ///
 /// Rejects a lookup that accepts any name, and a send that also carries out a kill.
@@ -5750,7 +5750,7 @@ fn a_send_to_an_unknown_number_or_with_kill_is_refused_and_holds_nothing() {
     assert!(!stop.is_requested(), "the kill was carried out");
 }
 
-/// DELEGATE-70, R5, R6. The tool refuses blank text, text over 4,000 characters, the eleventh
+/// DELEGATE-71, R5, R6. The tool refuses blank text, text over 4,000 characters, the eleventh
 /// message and the ninth unread line, each with nothing held.
 ///
 /// Rejects a tool that skips the bounds the inbox holds, and one that holds a refused line.
@@ -5860,7 +5860,7 @@ fn send_while(
     (produced.failed, told(policy, &produced.text))
 }
 
-/// DELEGATE-70, R4. A delegate this planner started and no longer holds as running is refused
+/// DELEGATE-71, R4. A delegate this planner started and no longer holds as running is refused
 /// with the reason, and a delegate whose inbox has closed because its run ended is refused as
 /// ended; neither holds a line or leaves a trail entry.
 ///
@@ -5902,7 +5902,7 @@ fn a_send_to_a_delegate_that_has_ended_is_refused_and_holds_nothing() {
     assert!(trail_of(&sink, "delegate_message").is_empty());
 }
 
-/// DELEGATE-70, R7. A message held for a delegate asks nothing of it: its stop is not requested
+/// DELEGATE-71, R7. A message held for a delegate asks nothing of it: its stop is not requested
 /// and the counts of its work are as they were.
 ///
 /// Rejects a send that also stops the delegate, or counts as one of its rounds, commands or

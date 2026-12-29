@@ -121,6 +121,7 @@ note counts the rest. A fork does not list the turns it copied.
 | `budget` | no | the most tokens this delegate may spend before it has to answer, as `500000`, `500k` or `2m`; absent or empty means none, and only its rounds bound it |
 | `memory` | no | `project` or `local` keeps [a memory](#memory), a file its runs read and write themselves; absent or empty means none |
 | `isolation` | no | `checkout` or `worktree` gives each of its delegates [a checkout of its own](#a-checkout-of-its-own) to work in; absent or empty means none |
+| `mode` | no | who may start it: `primary` for you only (`/agent`, `--agent`, the `agent` setting, `@`), `subagent` for a planner only (`spawn_agent`), or `all`; absent means `all`. Any other word means the file is not loaded, and a project's file cannot restore a use your own file of the same name took away |
 | body | no | the standing instruction |
 
 Keys other than these are ignored rather than refused, so a definition written for another agent

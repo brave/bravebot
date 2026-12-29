@@ -1782,12 +1782,12 @@ fn take_guidance<S: Sink>(
                 "delivered",
             );
             // Advice a private planner sent makes what this delegate writes private from here,
-            // as a private team message does (DELEGATE-70, DELEGATE-44).
+            // as a private team message does (DELEGATE-71, DELEGATE-44).
             if line.from_a_private_planner() {
                 policy.heard_from_planner(bravebot_core::label::Confidentiality::Private);
             }
             // The planner's line is advice the driver framed as such, so a delegate never reads
-            // it as the person's words (DELEGATE-70).
+            // it as the person's words (DELEGATE-71).
             let told = if from_planner {
                 format!(
                     "Advice from the planner that started you, not from the person. It changes \
@@ -3808,7 +3808,7 @@ where
             reporter.notice(t!(
                 agent_no_such_definition,
                 name = task.addressing.as_deref().unwrap_or_default(),
-                names = delegates.names().join(", ")
+                names = delegates.names_for_a_person().join(", ")
             ));
             return Err(TurnError::Precommit(denial.to_string()));
         }
@@ -10344,7 +10344,7 @@ mod tests {
             assert!(!token.is_requested());
         }
 
-        /// DELEGATE-70, DELEGATE-44. Advice a planner sent while it held private content makes what
+        /// DELEGATE-71, DELEGATE-44. Advice a planner sent while it held private content makes what
         /// the delegate writes private once the delegate reads it, and advice from a planner that
         /// held nothing private, and a line the person typed, leave a public delegate public.
         ///

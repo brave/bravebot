@@ -54,7 +54,7 @@ const WORKSPACE_AGENTS: &str = ".bravebot/agents";
 
 /// Every key [`read_definition`] reads. Any other key a file declares is carried out on the
 /// definition as unread (DELEGATE-19).
-const READ: [&str; 15] = [
+const READ: [&str; 16] = [
     "name",
     "description",
     "kind",
@@ -70,6 +70,7 @@ const READ: [&str; 15] = [
     "answer",
     "memory",
     "isolation",
+    "mode",
 ];
 
 /// Whether an unread key is one another agent reads as a restriction on its subagent: the tools it
@@ -123,6 +124,10 @@ enum Read {
     NotACount,
     /// A definition whose `budget:` is not a count of tokens above zero, which is also not loaded.
     NotABudget,
+    /// A definition whose `mode:` is none of `primary`, `subagent` and `all`, which is also not
+    /// loaded: its author believes a use is taken away, and loading it for both would give the one
+    /// they meant to withhold (ADDRESS-14).
+    NotAMode,
     /// A definition declaring an `answer:` shape in a file that is not the person's own: a
     /// plugin's or the project's (DELEGATE-65). Not loaded, since the shape decides what of a
     /// delegate's answer is released and only the person may decide that.
@@ -314,6 +319,22 @@ fn read_definition(text: &str, origin: &str) -> Read {
             "checkout" | "worktree" => definition = definition.with_checkout(),
             other => no_checkout = Some(other.to_string()),
         }
+    }
+
+    // Which uses it allows (ADDRESS-14). Refused rather than read as `all` where the word is not
+    // one of the three, because the line's only purpose is to withhold a use, and a misspelt word
+    // that withheld nothing would be the outcome its author did not write.
+    if let Some(written) = declared
+        .get("mode")
+        .map(|m| m.trim())
+        .filter(|m| !m.is_empty())
+    {
+        definition = match written {
+            "primary" => definition.startable_by(true, false),
+            "subagent" => definition.startable_by(false, true),
+            "all" => definition,
+            _ => return Read::NotAMode,
+        };
     }
 
     // A key nothing above reads. The definition still loads, so one written for another agent
@@ -1089,7 +1110,7 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
             }
         }
         Read::NotOne => return,
-        refused @ (Read::NotACount | Read::NotABudget | Read::AnswerNotOwned) => {
+        refused @ (Read::NotACount | Read::NotABudget | Read::NotAMode | Read::AnswerNotOwned) => {
             notices.extend(refusal(&refused, origin).map(Notice::from_message));
             return;
         }
@@ -1103,6 +1124,7 @@ fn refusal(read: &Read, origin: &str) -> Option<String> {
     match read {
         Read::NotACount => Some(t!(delegate_rounds_not_a_count, definition = origin)),
         Read::NotABudget => Some(t!(delegate_budget_not_a_count, definition = origin)),
+        Read::NotAMode => Some(t!(delegate_mode_not_a_use, definition = origin)),
         Read::AnswerNotOwned => Some(t!(delegate_answer_not_owned, definition = origin)),
         _ => None,
     }
@@ -1195,6 +1217,12 @@ fn narrowed(origin: &str, narrowing: &Narrowing) -> String {
     }
     if narrowing.given_a_checkout {
         said.push("its delegate is given a checkout of its own".to_string());
+    }
+    if narrowing.no_longer_for_a_person {
+        said.push("a person cannot address it".to_string());
+    }
+    if narrowing.no_longer_for_a_planner {
+        said.push("a planner cannot start it".to_string());
     }
     for limit in &narrowing.writes_confined_to {
         said.push(match limit.as_slice() {
@@ -1293,12 +1321,15 @@ pub fn servers_not_found(definitions: &Definitions, reached: &[String]) -> Vec<N
 /// Such a name selects nothing, as a `skills:` name nothing found does, and silence would leave a
 /// misspelt name reading as a delegate the definition may start.
 pub fn spawns_not_found(definitions: &Definitions) -> Vec<Notice> {
+    // A name only a person may start is one no planner starts, so it is said as one nothing found
+    // (ADDRESS-14).
+    let startable = definitions.for_a_planner();
     definitions
         .iter()
         .filter_map(|definition| {
             let mut missing: Vec<&str> = Vec::new();
             for name in definition.spawns()? {
-                if definitions.get(name).is_none() && !missing.contains(&name.as_str()) {
+                if startable.get(name).is_none() && !missing.contains(&name.as_str()) {
                     missing.push(name);
                 }
             }
@@ -1713,6 +1744,7 @@ mod tests {
             Read::NotOne => panic!("not read as a definition at all"),
             Read::NotACount => panic!("skipped: its rounds are not a count"),
             Read::NotABudget => panic!("skipped: its budget is not a count of tokens"),
+            Read::NotAMode => panic!("skipped: its mode is not primary, subagent or all"),
             Read::AnswerNotOwned => panic!("skipped: its answer shape is not the person's"),
             Read::Skipped(why) => panic!("skipped: {why}"),
         }
@@ -2339,6 +2371,8 @@ mod tests {
                     confined_to: None,
                     servers_confined_to: Some(servers.iter().map(|s| s.to_string()).collect()),
                     given_a_checkout: false,
+                    no_longer_for_a_person: false,
+                    no_longer_for_a_planner: false,
                     writes_confined_to: Vec::new(),
                     replaced: "home.md".to_string(),
                 },
@@ -2777,6 +2811,67 @@ mod tests {
         }
     }
 
+    /// What a file with one `mode:` line is admitted as: whether a person may address it and a
+    /// planner may start it, or none where it is not loaded, and what its author is told.
+    fn admitted_with_mode(line: &str) -> (Option<(bool, bool)>, Vec<String>) {
+        let origin = ".bravebot/agents/helper.md";
+        let mut definitions = Definitions::default();
+        let mut notices = Vec::new();
+        admit(
+            read_definition(
+                &format!("---\nname: helper\ndescription: d\nkind: reader\n{line}---\n\nbody\n"),
+                origin,
+            ),
+            origin,
+            &mut definitions,
+            &mut notices,
+        );
+        (
+            definitions
+                .get("helper")
+                .map(|d| (d.startable_by_person(), d.startable_by_planner())),
+            notices.into_iter().map(|notice| notice.message).collect(),
+        )
+    }
+
+    /// ADDRESS-14: a swapped or ignored word would offer a definition to the starter its author
+    /// withheld it from, so a person or a planner would run what it was meant never to start.
+    /// `primary` is for a person, `subagent` for a planner, `all` and no line for both.
+    #[test]
+    fn a_mode_line_names_who_may_start_the_definition() {
+        for (line, uses) in [
+            ("", (true, true)),
+            ("mode: all\n", (true, true)),
+            ("mode: primary\n", (true, false)),
+            ("mode: subagent\n", (false, true)),
+            ("mode:   subagent  \n", (false, true)),
+        ] {
+            assert_eq!(
+                admitted_with_mode(line),
+                (Some(uses), Vec::new()),
+                "{line:?}"
+            );
+        }
+    }
+
+    /// ADDRESS-14: a word that is none of the three loads nothing and says so, so a misspelt
+    /// `subagent` does not leave a definition meant to be withheld from a person addressable.
+    #[test]
+    fn a_mode_word_that_is_no_use_loads_nothing_and_says_so() {
+        for word in ["Primary", "sub-agent", "both", "true"] {
+            let (loaded, said) = admitted_with_mode(&format!("mode: {word}\n"));
+            assert_eq!(loaded, None, "{word}");
+            assert_eq!(
+                said,
+                vec![
+                    ".bravebot/agents/helper.md is not loaded: its mode line must be primary, subagent or all"
+                        .to_string()
+                ],
+                "{word}"
+            );
+        }
+    }
+
     /// What a worker's file with one `isolation:` line is admitted as, and what its author is
     /// told of it.
     fn admitted_with_isolation(line: &str) -> (Option<bool>, Vec<String>) {
@@ -2923,6 +3018,8 @@ mod tests {
                     confined_to: None,
                     servers_confined_to: None,
                     given_a_checkout: true,
+                    no_longer_for_a_person: false,
+                    no_longer_for_a_planner: false,
                     writes_confined_to: Vec::new(),
                     replaced: "home.md".to_string(),
                 },
@@ -2937,6 +3034,67 @@ mod tests {
             said(Kind::Worker, Kind::Checker),
             "project.md does not widen home.md: it names kind worker and is loaded as a checker, \
              and its delegate is given a checkout of its own"
+        );
+    }
+
+    /// ADDRESS-14: a replacement that loses a use is told which, beside any other narrowing. An
+    /// author told only about the kind or the tools would go on believing their file still
+    /// allowed a person or a planner to start the definition, when the one it replaced took that
+    /// use away.
+    #[test]
+    fn a_replacement_that_loses_a_use_is_told_which() {
+        let said = |no_person: bool, no_planner: bool| {
+            narrowed(
+                "project.md",
+                &Narrowing {
+                    named: Kind::Reader,
+                    loaded: Kind::Reader,
+                    confined_to: None,
+                    servers_confined_to: None,
+                    given_a_checkout: false,
+                    no_longer_for_a_person: no_person,
+                    no_longer_for_a_planner: no_planner,
+                    writes_confined_to: Vec::new(),
+                    replaced: "home.md".to_string(),
+                },
+            )
+        };
+
+        assert_eq!(
+            said(true, false),
+            "project.md does not widen home.md: a person cannot address it"
+        );
+        assert_eq!(
+            said(false, true),
+            "project.md does not widen home.md: a planner cannot start it"
+        );
+        assert_eq!(
+            said(true, true),
+            "project.md does not widen home.md: a person cannot address it, and a planner cannot \
+             start it"
+        );
+    }
+
+    /// ADDRESS-14: a `spawns:` name only a person may start is said as one nothing found, since
+    /// no planner starts it.
+    #[test]
+    fn a_spawns_name_only_a_person_may_start_is_said() {
+        let mut definitions = Definitions::default();
+        definitions.insert(definition_of(
+            "---\nname: coordinator\ndescription: coordinates\nkind: worker\nspawns: reader, \
+             helper\n---\n\nbody\n",
+        ));
+        definitions.insert(definition_of(
+            "---\nname: helper\ndescription: d\nkind: reader\nmode: primary\n---\n\nbody\n",
+        ));
+        let said: Vec<String> = spawns_not_found(&definitions)
+            .into_iter()
+            .map(|notice| notice.message)
+            .collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].contains("helper") && !said[0].contains("reader"),
+            "{said:?}"
         );
     }
 

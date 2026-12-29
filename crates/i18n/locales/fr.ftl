@@ -4703,6 +4703,8 @@ delegate-memory-in-home =
     }
 delegate-isolation-not-read =
     { $definition } est chargé sans copie de travail à part : sa ligne isolation indique { $value }, et seuls checkout et worktree en demandent une
+delegate-mode-not-a-use =
+    { $definition } n'est pas chargé : sa ligne mode doit valoir primary, subagent ou all
 delegate-effort-not-a-level =
     { $definition } demande l'effort { $effort }, qui n'est aucun de { $levels }, donc son délégué garde l'effort du tour qui le lance
 delegate-writes-not-read =

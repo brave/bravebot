@@ -3579,6 +3579,9 @@ pub fn state_vet_content_answer(tools: &mut [Tool], answer: &str) {
 /// Replace which names `spawn_agent` accepts, and what each is for, with the kinds this turn
 /// resolved. Nothing where the list does not offer the tool.
 fn offer_kinds(tools: &mut [Tool], delegates: &bravebot_core::delegate::Definitions) {
+    // Only the definitions a planner may start, so one kept for a person is never offered or
+    // named in the enumeration (ADDRESS-14).
+    let delegates = &delegates.for_a_planner();
     let Some(spawn) = tools
         .iter_mut()
         .find(|tool| tool.function.name == "spawn_agent")
