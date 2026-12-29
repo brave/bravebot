@@ -52,12 +52,17 @@ pub enum GoalOutcome {
     Met,
     /// The judge said nothing further would make the condition hold.
     Never,
-    /// The delegate stopped before the condition held: the sent-back rounds were spent, the judge
-    /// could not be read or reached, or the delegate had no tools left to do more with.
+    /// The delegate stopped before the condition held: the sent-back rounds were spent, or the
+    /// judge could not be read or reached, or the delegate had no tools left to do more with and
+    /// the judge had said why it was not met.
     ///
     /// `reason` is the judge's last words, or empty where there were none. It is shown to a person
     /// and goes to no audit trail.
     GaveUp { reason: String },
+    /// The delegate had no tools left to do more with, on its limiting round or in the wrap-up
+    /// before its token limit, and the judge had said nothing yet, so none was asked: another
+    /// request would be the same answer. It is the same kind on the trail as [`Self::GaveUp`].
+    NoToolsLeft,
     /// The delegate's token budget was spent, the judge's own requests counted, before the
     /// condition held.
     BudgetSpent,
@@ -70,7 +75,7 @@ impl GoalOutcome {
         match self {
             Self::Met => GoalEnded::Met,
             Self::Never => GoalEnded::Never,
-            Self::GaveUp { .. } => GoalEnded::GaveUp,
+            Self::GaveUp { .. } | Self::NoToolsLeft => GoalEnded::GaveUp,
             Self::BudgetSpent => GoalEnded::BudgetSpent,
         }
     }

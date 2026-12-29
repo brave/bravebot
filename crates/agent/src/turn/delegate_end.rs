@@ -188,7 +188,7 @@ pub(super) fn budget_sentences(
 }
 
 /// How a delegate's goal ended, for the person's note and for the planner (DELEGATE-68): one of
-/// four sentences chosen from the outcome the driver decided, and the count of times the work was
+/// five sentences chosen from the outcome the driver decided, and the count of times the work was
 /// sent back.
 ///
 /// The first value is read by the person and is looked up in the catalog (LOCALE-1), and never
@@ -228,6 +228,12 @@ pub(super) fn goal_sentences(result: &crate::goal::DelegateGoalResult) -> (Strin
                  delegate's side and not the driver's, was: \"{}\".",
                 reason.trim()
             ),
+        ),
+        GoalOutcome::NoToolsLeft => (
+            t!(delegate_goal_no_tools_left).to_string(),
+            " It gave up on its goal because it had no tools left to do more work, and no judge of \
+             the goal was asked. The goal was not met."
+                .to_string(),
         ),
         GoalOutcome::BudgetSpent => (
             t!(delegate_goal_budget_spent).to_string(),

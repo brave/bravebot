@@ -125,9 +125,15 @@ fn judge<S: Sink>(
     // gone, on its limiting round or in the wrap-up before its token limit, so another request
     // would be the same answer (DELEGATE-68).
     if !state.may_call_tools {
-        held.end(GoalOutcome::GaveUp {
-            reason: String::new(),
-        });
+        // The judge's last reason is told where there is one, and the sentence for no tools where
+        // there is none, so no sentence says a judge was unreachable that was never asked.
+        let outcome = match held.running.last_reason() {
+            Some(reason) => GoalOutcome::GaveUp {
+                reason: reason.to_string(),
+            },
+            None => GoalOutcome::NoToolsLeft,
+        };
+        held.end(outcome);
         held.recorded = Some(answer);
         return Ok(Step::Finish);
     }
@@ -146,7 +152,15 @@ fn judge<S: Sink>(
                 .add_request(crate::outcome::Purpose::Goal, assessed.usage);
             assessed.verdict
         }
-        Err(_) => {
+        Err(failure) => {
+            // What the attempts that completed cost is spent whether or not the reply was usable.
+            if let goal::GoalError::Chat(backend) = &failure
+                && let Some(usage) = backend.completed_usage()
+            {
+                state
+                    .account
+                    .add_request(crate::outcome::Purpose::Goal, usage);
+            }
             // Nothing the judge could say is known, and what the failure said is not kept.
             held.end(GoalOutcome::GaveUp {
                 reason: String::new(),

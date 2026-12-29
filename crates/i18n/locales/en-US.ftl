@@ -2549,6 +2549,8 @@ delegate-goal-gave-up-no-reason = { $rounds ->
     [one] it gave up on its goal after being sent back { $rounds } time, as the judge could not be reached or read
    *[other] it gave up on its goal after being sent back { $rounds } times, as the judge could not be reached or read
     }
+# The same, where the delegate had no tools left, so no judge was asked and there is no reason.
+delegate-goal-no-tools-left = it gave up on its goal as it had no tools left to do more with, so no judge was asked
 delegate-goal-budget-spent = it spent its token budget before its goal was met
 
 # What the delegate did. `commands` and `writes` are the two counts below, `place` is one of the

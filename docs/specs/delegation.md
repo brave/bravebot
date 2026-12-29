@@ -3651,7 +3651,7 @@ lengthen a delegate and the five is a cap beneath the bound and not an addition 
 judge request spends are counted toward the delegate's token budget and its spend, as an advisor's
 are, since the judge reads only what the delegate itself read ([DELEGATE-29](#DELEGATE-29)).
 
-**How it ends, and how the report says so.** One of four outcomes, which the driver writes beside
+**How it ends, and how the report says so.** One of five outcomes, which the driver writes beside
 the report as it writes the bound sentence ([DELEGATE-26](#DELEGATE-26)), so it reaches the
 planner's message and the person's note whether the report is shown or held as a reference
 ([AGENT-4](tools/spawn-agent.md#AGENT-4)):
@@ -3661,6 +3661,7 @@ planner's message and the person's note whether the report is shown or held as a
 | met | the judge said `MET`, after the number of rounds the sentence gives |
 | can never be met | the judge said `IMPOSSIBLE` |
 | gave up | five send-backs were spent, or three answers in a row ran no tool, or no verdict could be read; the planner's sentence gives the last reason, as the judge's, where there is one |
+| gave up, no tools left | the delegate had no tools left, on its limiting round or in the wrap-up before its token limit, and the judge had given no reason yet, so no judge was asked; the sentences say so and do not say the judge could not be reached. Where the judge had given a reason earlier, the outcome is gave up with that reason |
 | budget spent | the delegate's token budget was spent before the goal was met |
 
 The planner's sentence is fixed text and the number of rounds. For a goal that gave up with a
@@ -3704,6 +3705,7 @@ watching it.
 `verified-by: bravebot_agent::turn::a_delegate_that_answers_with_no_tool_call_three_times_in_a_row_gives_up`
 `verified-by: bravebot_agent::turn::a_round_with_a_tool_call_clears_the_idle_count`
 `verified-by: bravebot_agent::turn::no_judge_is_asked_on_the_limiting_round`
+`verified-by: bravebot_agent::turn::a_judge_request_that_fails_still_counts_the_tokens_it_cost`
 `verified-by: bravebot_agent::turn::rounds_sent_back_for_the_goal_come_inside_the_delegates_bound`
 `verified-by: bravebot_agent::turn::the_judge_of_a_delegates_goal_is_given_that_delegates_own_counts`
 `verified-by: bravebot_agent::turn::a_goal_the_judge_calls_impossible_stops_at_once`

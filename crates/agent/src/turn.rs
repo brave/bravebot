@@ -13810,7 +13810,8 @@ mod tests {
         }
 
         /// No judge is asked on the limiting round: the delegate has no tools and no round to be
-        /// sent back to, so its answer is its report and the goal gave up with no reason.
+        /// sent back to, so its answer is its report and the goal gave up for want of tools, which
+        /// the sentences say instead of saying the judge could not be reached.
         #[test]
         fn no_judge_is_asked_on_the_limiting_round() {
             let ran = run_scripted(
@@ -13822,11 +13823,17 @@ mod tests {
                 vec![looks(), answers("what I have"), answers("MET\nnever asked")],
             );
             assert_eq!(ran.sent, 2, "the round and the answer, and no judge");
+            assert_eq!(result(&ran).outcome, GoalOutcome::NoToolsLeft);
+            let (note, told) = crate::turn::delegate_end::goal_sentences(result(&ran));
             assert_eq!(
-                result(&ran).outcome,
-                GoalOutcome::GaveUp {
-                    reason: String::new()
-                }
+                note,
+                "it gave up on its goal as it had no tools left to do more with, so no judge was asked"
+            );
+            assert!(
+                told.contains(
+                    "had no tools left to do more work, and no judge of the goal was asked"
+                ) && !told.contains("could not be reached"),
+                "{told}"
             );
             assert_eq!(ran.outcome.purposes.of(crate::outcome::Purpose::Goal), 0);
             assert_eq!(ran.outcome.reply_for_display(), "what I have");
@@ -13857,8 +13864,9 @@ mod tests {
             assert_eq!(
                 result(&ran).outcome,
                 GoalOutcome::GaveUp {
-                    reason: String::new()
-                }
+                    reason: "no".to_string()
+                },
+                "the last reason the judge gave, since no judge was asked on the limiting round"
             );
             assert_eq!(ran.outcome.reply_for_display(), "three");
         }
@@ -13947,6 +13955,35 @@ mod tests {
                 }
             );
             assert_eq!(ran.outcome.reply_for_display(), "done");
+        }
+
+        /// DELEGATE-68, DELEGATE-29: a judge request that failed after its service reported usage
+        /// still cost those tokens, so the delegate's spend and its goal purpose count them.
+        ///
+        /// Rejects: an `Err` arm that drops the usage of a request that failed.
+        #[test]
+        fn a_judge_request_that_fails_still_counts_the_tokens_it_cost() {
+            let usage = bravebot_aichat::protocol::Usage {
+                prompt_tokens: 40,
+                completion_tokens: 2,
+                ..Default::default()
+            };
+            let ran = run_scripted(
+                "goal-judge-fails-usage",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                vec![
+                    answers("done"),
+                    Err(
+                        crate::backend::BackendError::from(bravebot_aichat::ChatError::NoContent)
+                            .counted(1, Some(usage), None),
+                    ),
+                ],
+            );
+            assert_eq!(ran.sent, 2);
+            assert_eq!(ran.outcome.purposes.of(crate::outcome::Purpose::Goal), 42);
         }
 
         /// DELEGATE-68, GOAL-6: a judge reply whose first line is no verdict is unreadable, which
