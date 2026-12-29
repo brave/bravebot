@@ -775,3 +775,31 @@ could approve, and never from anything the call returned.
 `verified-by: bravebot_ui_bridge::acp::a_call_whose_tool_names_no_file_sends_no_locations`
 `verified-by: bravebot_ui_bridge::acp::a_call_with_namesafile_true_and_an_empty_target_sends_no_locations`
 `verified-by: bravebot_ui_bridge::wire::a_call_naming_a_file_sends_its_tool_and_names_a_file_under_those_names`
+
+<a id="ACP-21"></a>
+### ACP-21: a request waiting to be sent again sends the editor its attempt and the times of the next try and of giving up, and the status is cleared when the wait or the prompt ends
+
+When a `phase` event carries a wait to send a request again, the session is sent a
+`session_info_update` whose `_meta` holds `bravebot/retry`: the `attempt` that follows the wait, `nextRetryAt`
+and `givesUpAt`. Both are UTC times (`2026-10-28T09:30:00Z`) found by adding the milliseconds the
+bridge sent to the bridge's own clock and rounding up to the second. `givesUpAt` is `null` where a count
+and not a window decides how long the request goes on. A wait whose figures differ from the last
+one sent is sent again, though the phase has not changed. A `phase` event names the delegate it
+belongs to, or null for the turn's own, and each run's wait is kept apart, so the end of one run's
+wait, by its next phase or by its delegate finishing, does not clear another's: the status shown is
+that of a run that still waits. Nothing the service wrote is sent, and the update has no error
+object.
+
+The status is cleared by an update whose `bravebot/retry` is `null`, sent once, when no run waits
+any longer, and before the prompt is answered whether the turn ended well, ended in an error
+or was stopped, so a turn that fails while it waits does not leave the status showing. A session
+that was not told a wait is sent no such update.
+
+The figures are counts and timers the driver kept ([BACKEND-54](backends.md#BACKEND-54)) and are
+read as numbers, so none is cut ([ACP-6](#ACP-6)) and nothing is decided from a reply.
+
+`verified-by: bravebot_ui_bridge::acp::a_retry_status_is_the_attempt_and_the_two_times_worked_out_from_the_clock`
+`verified-by: bravebot_ui_bridge::acp::each_retry_is_sent_and_the_next_phase_clears_the_status_once`
+`verified-by: bravebot_ui_bridge::acp::a_turn_that_never_waited_sends_no_retry_update`
+`verified-by: bravebot_ui_bridge::acp::a_turn_that_ends_while_waiting_clears_the_status_before_the_prompt_answers`
+`verified-by: bravebot_ui_bridge::acp::one_runs_wait_ending_does_not_clear_another_runs_status`
