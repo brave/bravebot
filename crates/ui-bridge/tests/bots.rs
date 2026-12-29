@@ -826,3 +826,58 @@ fn a_turn_folder_checked_through_the_bridge_allows_only_the_three() {
     .expect_err("a directory is required");
     assert_eq!(missing.code, ErrorCode::BadRequest);
 }
+
+/// MEMORY-15, BOT-15. A consolidation or carry-over turn asked for a folder where the definition's
+/// memory is withdrawn is not written: the answer is a null prompt and `withdrawn: true`. Another
+/// folder, and a request that names none, still get the turn.
+///
+/// Rejects: a bridge that writes the turn for a withdrawn folder, and one that treats a withdrawal
+/// in one folder as a withdrawal in every folder.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_asked_for_a_folder_where_the_memory_is_withdrawn_is_not_written() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let state = bravebot_agent::home::directory().expect("the state directory");
+    let root = bravebot_agent::home::profile()
+        .expect("the profile")
+        .join("withdrawn-folders");
+    let (here, there) = (root.join("here"), root.join("there"));
+    for folder in [&here, &there] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let workspace = bravebot_agent::Workspace::new(&here).unwrap();
+    bravebot_agent::memory::withdraw(&workspace, &state, "keeper").unwrap();
+    let mut bridge = bridge();
+    for (kind, extra) in [("compaction", None), ("carry-over", Some("keeper"))] {
+        let mut params = json!({"definition": "keeper", "kind": kind, "folder": here});
+        if let Some(slug) = extra {
+            params["slug"] = json!(slug);
+        }
+        let answer = call(&mut bridge, "bot.consolidation_turn", params).unwrap();
+        assert_eq!(answer["prompt"], Value::Null, "{kind}: {answer}");
+        assert_eq!(answer["withdrawn"], json!(true), "{kind}: {answer}");
+
+        let mut params = json!({"definition": "keeper", "kind": kind, "folder": there});
+        if let Some(slug) = extra {
+            params["slug"] = json!(slug);
+        }
+        let answer = call(&mut bridge, "bot.consolidation_turn", params).unwrap();
+        let prompt = answer["prompt"]
+            .as_str()
+            .expect("a turn for the other folder");
+        assert!(
+            prompt.contains(".bravebot/memory/keeper.md"),
+            "{kind}: {prompt}"
+        );
+        assert_eq!(answer.get("withdrawn"), None, "{kind}: {answer}");
+    }
+    let answer = call(
+        &mut bridge,
+        "bot.consolidation_turn",
+        json!({"definition": "keeper", "kind": "compaction"}),
+    )
+    .unwrap();
+    assert!(answer["prompt"].is_string(), "{answer}");
+}

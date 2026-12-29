@@ -310,6 +310,41 @@ test('a consolidation turn is refused when the definition or the prompt is missi
   } finally { rmSync(profile, { recursive: true, force: true }) }
 })
 
+test('a consolidation turn for a folder where the memory is withdrawn is no turn, and the folder is sent', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'bravebot-consolidation-withdrawn-'))
+  const file = fakeBots()
+  const { consolidationTurn } = load(profile, file)
+  try {
+    const bundle = loadMain(
+      "export * from './src/main/bots'\nexport { useBotsBridge } from './src/main/bot-store'\n",
+      { app: { getPath: () => profile } },
+    )
+    const seen = []
+    bundle.useBotsBridge(async (method, params) => {
+      seen.push([method, params])
+      return method === 'bot.consolidation_turn' ? { prompt: null, withdrawn: true } : null
+    })
+    const bot = { slug: 'web-dev', definition: 'web-dev-2' }
+    assert.equal(await bundle.consolidationTurn('compaction', bot, '/work/site'), null)
+    assert.equal(await bundle.consolidationTurn('carry-over', bot, '/work/site'), null)
+    assert.deepEqual(
+      seen.filter(([method]) => method === 'bot.consolidation_turn').map(([, params]) => params.folder),
+      ['/work/site', '/work/site'],
+      'the folder the turn would be sent in was not asked about',
+    )
+    const prompt = await consolidationTurn('compaction', bot)
+    assert.equal(typeof prompt, 'string')
+    assert.equal(
+      file.calls.filter(([method]) => method === 'bot.consolidation_turn').every(([, params]) => !('folder' in params)),
+      true,
+      'a call with no folder named one',
+    )
+    const index = readFileSync(join(import.meta.dirname, '..', 'src', 'main', 'index.ts'), 'utf8')
+    assert.ok(/withdrawn && kind === 'carry-over'\)\s*owedCarryOver\.add\(session\)/.test(index), 'a withdrawn carry-over is not left owed')
+    assert.ok(/consolidationTurn\(kind, held, rootForSession\(session\)/.test(index), 'the window does not name the folder')
+  } finally { rmSync(profile, { recursive: true, force: true }) }
+})
+
 test('ui/src no longer holds the migration copies, the briefing, or the quiet counters', () => {
   const names = ['migrateBot', 'owesCarryOver', 'oldMemoryFolder', 'groundText', 'seedProjectMemory', 'nudgeDue', 'noteBotNudged', 'noteBotMemory', 'keepingMemoryMark']
   const groundCall = /\bground\(/
