@@ -2466,8 +2466,9 @@ fn fan_out(arguments: &Value) -> FannedOut {
     fan_out_in(arguments, false)
 }
 
-/// [`fan_out`], in a git repository with one commit when `repository` is set and with a `builder`
-/// definition beside `migrator` that asks for a checkout of its own (CHECKOUT-2).
+/// [`fan_out`], in a git repository with one commit when `repository` is set, and with a `builder`
+/// definition beside `migrator` that asks for a checkout of its own (CHECKOUT-2), which a call
+/// outside a repository cannot be given.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn fan_out_in(arguments: &Value, repository: bool) -> FannedOut {
     use super::arguments::{Scratch, with_tools};
@@ -2530,18 +2531,18 @@ fn fan_out_in(arguments: &Value, repository: bool) -> FannedOut {
         let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
         trust.trust(".");
         policy = policy.with_trust(trust);
-        definitions.insert(
-            Definition::from_file(
-                "builder",
-                "builds in a checkout",
-                Kind::Checker,
-                None,
-                "",
-                ".bravebot/agents/builder.md",
-            )
-            .with_checkout(),
-        );
     }
+    definitions.insert(
+        Definition::from_file(
+            "builder",
+            "builds in a checkout",
+            Kind::Checker,
+            None,
+            "",
+            ".bravebot/agents/builder.md",
+        )
+        .with_checkout(),
+    );
     policy.install_delegates(definitions);
     policy.install_model_names(tier_words());
     let mut reporter = crate::report::RecordingReporter::default();
@@ -3221,6 +3222,32 @@ fn a_call_where_several_delegates_have_a_checkout_says_so_in_the_plural() {
     assert!(told.contains(" are not your working directory"), "{told}");
     assert!(told.contains(" works in your working directory"), "{told}");
     assert!(!told.contains(" works in a checkout of commit "), "{told}");
+}
+
+/// CHECKOUT-2, CHECKOUT-4, AGENT-5. A reader beside a definition that asks for a checkout, in a
+/// directory that is not a repository, starts neither: the checkout the second entry needs is made
+/// before the first delegate starts, so its refusal leaves the reader unstarted and unshown.
+/// Rejects: an implementation that starts the entries before the one whose checkout cannot be made.
+#[test]
+fn a_checkout_that_cannot_be_made_for_a_later_entry_starts_no_delegate() {
+    let arguments = json!({
+        "kind": "reader", "task": "t",
+        "each": [{"kind": "reader"}, {"kind": "builder"}]
+    });
+    let ran = fan_out_in(&arguments, false);
+    assert!(ran.failed, "{}", ran.told);
+    assert!(
+        ran.told
+            .contains("The builder definition asks for a checkout of its own."),
+        "{}",
+        ran.told
+    );
+    assert!(
+        ran.started.is_empty(),
+        "a delegate was started: {:?}",
+        ran.started
+    );
+    assert_eq!(ran.shown, 0, "a delegate was shown");
 }
 
 /// AGENT-5. An entry cannot set a `temperature`, which belongs to the call; one that does is

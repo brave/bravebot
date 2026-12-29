@@ -1432,6 +1432,15 @@ impl DelegateId {
         })
     }
 
+    /// The delegate `by` places after this one among those its parent spawned, which is the
+    /// number the driver gives the `by`th delegate approved after it.
+    pub fn later_sibling(self, by: u32) -> Self {
+        let mut path = self.path;
+        let last = self.depth() - 1;
+        path[last] = path[last].saturating_add(by);
+        Self { path, ..self }
+    }
+
     /// How far below the turn it sits: one for a delegate the turn itself spawned.
     pub fn depth(self) -> usize {
         usize::from(self.depth)

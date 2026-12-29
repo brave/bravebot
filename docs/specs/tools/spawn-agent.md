@@ -185,10 +185,12 @@ entry names is read more loosely than the call's own field would be. A refusal a
 (an entry that is neither a string nor an object, an unknown key, an unknown kind, a model outside
 the set a call may name, a malformed or private budget) names the entry's position, counting from 1,
 and is made before any delegate starts, so a call with one bad entry starts none. The checkout rule
-is read for every entry before the first delegate starts, so a reader entry under the call's
-`isolation`, or an entry whose definition asks for a checkout where none can be made (the planner
-already works in one, or the sandbox is read-only), is refused naming the entry and starts none,
-however many entries came before it. The limit of
+is read for every entry before the first delegate starts, and so is every checkout the call needs,
+which is made then in the order of the entries. A reader entry under the call's `isolation`, an
+entry whose definition asks for a checkout where none can be made (the planner already works in
+one, the sandbox is read-only, or the working directory is not a repository `read_git` would
+open) is refused naming the entry and starts none, however many entries came before it, and the
+checkouts already made for the call are removed. The limit of
 eight delegates is the same whatever the entries are. Where the entries name different kinds, the
 result lists the kinds, as a comma list with `and` before the last when there are three or more.
 
@@ -226,6 +228,7 @@ field turning one sentence into an unbounded number of runs at once is worth a b
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_result_names_each_kind_when_entries_differ`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_result_lists_three_kinds_with_commas`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_reader_entry_refused_for_isolation_starts_no_delegate`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_checkout_that_cannot_be_made_for_a_later_entry_starts_no_delegate`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_temperature_is_refused`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_of_another_type_is_refused_naming_it_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_a_task_that_is_not_text_is_refused_and_starts_none`

@@ -17075,6 +17075,9 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let mut reviewers: Vec<String> = Vec::new();
     let mut unreviewed: Vec<String> = Vec::new();
     let mut rest_refused: Option<String> = None;
+    // The checkout made for each entry of the call, in the order of `tasks`, taken as its delegate
+    // starts. One left when the loop ends belongs to a delegate that did not start.
+    let mut prepared: Vec<Option<crate::workspace::Workspace>> = Vec::new();
 
     for (n, entry) in tasks.iter().enumerate() {
         let task = &entry.task;
@@ -17146,93 +17149,49 @@ fn spawn_agent<S: Sink, R: Reporter>(
         let id = spec.id();
 
         // Every entry's checkout rule is settled once the first delegate is approved and before
-        // any starts, so an entry refused for it (a reader asked to be isolated, say) starts
-        // none rather than leaving the entries before it running (AGENT-5, CHECKOUT-1). It is
-        // read after the gate, which has compared every kind an entry names.
-        if n == 0
-            && let Err((cause, refusal)) = checkouts_wanted_by_every_entry(arguments, policy, tools)
-        {
-            policy.withdraw_delegate(spec, &cause, tasks.len());
-            return Produced::problem(refusal);
-        }
-
-        // Compared only once the gate above has passed, which is when this run has met nothing a
-        // name could be steered by (CHECKOUT-1).
-        let wanted = match wants_checkout(
-            arguments,
-            spec.definition(),
-            spec.kind(),
-            spec.asks_for_checkout(),
-            tools,
-        ) {
-            Ok(wanted) => wanted,
-            // Approved by the gate and refused here, so it starts nothing and takes no place
-            // under the turn's ceiling (DELEGATE-7).
-            Err((cause, refusal)) => {
-                policy.withdraw_delegate(spec, &cause, tasks.len() - started.len());
-                if started.is_empty() {
-                    return Produced::problem(refusal);
-                }
-                rest_refused = Some(refusal);
-                break;
-            }
-        };
-        let with_changes = wanted.as_ref().is_some_and(|wanted| wanted.with_changes);
-        let made = match wanted.map(|wanted| wanted.place) {
-            None => None,
-            Some(place) => match match place {
-                CheckoutPlace::State(state) => tools.workspace.checkout_for_cause_as(
-                    policy,
-                    state,
-                    id,
-                    checkout_reader(tools.beside),
-                ),
-                CheckoutPlace::Temporary => {
-                    tools.workspace.checkout_in_temporary_directory_cause_as(
-                        policy,
-                        id,
-                        checkout_reader(tools.beside),
-                    )
-                }
-            } {
-                Ok(made) => {
-                    if let Some(checkout) = made.checkout() {
-                        crate::workspace::record_checkout(
-                            policy.sink(),
-                            crate::workspace::Happened::Made,
-                            checkout.path(),
-                        );
-                    }
-                    if with_changes {
-                        let plan = plan.get_or_insert_with(|| tools.workspace.plan_carry(policy));
-                        tools.workspace.carry_into(
-                            policy,
-                            plan,
-                            &made,
-                            crate::workspace::CarryBound::FIXED,
-                        );
-                    }
-                    Some(made)
-                }
-                Err((cause, refusal)) => {
-                    // Said as the definition's, since the call that met the refusal may not have
-                    // asked.
-                    let refusal = match spec.asks_for_checkout() {
-                        true => format!(
-                            "The {} definition asks for a checkout of its own. {refusal}",
-                            spec.definition()
-                        ),
-                        false => refusal,
-                    };
-                    policy.withdraw_delegate(spec, &cause, tasks.len() - started.len());
-                    if started.is_empty() {
+        // any starts, and every checkout the call needs is made then, so an entry refused for it
+        // (a reader asked to be isolated, a repository that cannot be checked out) starts none
+        // rather than leaving the entries before it running (AGENT-5, CHECKOUT-1, CHECKOUT-4).
+        // The rule is read after the gate, which has compared every kind an entry names. The
+        // delegates of one call are numbered one after another, so the number each checkout is
+        // made for is known before the gate has approved its delegate.
+        if n == 0 {
+            let wanted =
+                match checkouts_wanted_by_every_entry(arguments, policy, tools, tasks.len()) {
+                    Ok(wanted) => wanted,
+                    Err((cause, refusal)) => {
+                        policy.withdraw_delegate(spec, &cause, tasks.len());
                         return Produced::problem(refusal);
                     }
-                    rest_refused = Some(refusal);
-                    break;
+                };
+            for (at, wanted) in wanted.into_iter().enumerate() {
+                let Some(wanted) = wanted else {
+                    prepared.push(None);
+                    continue;
+                };
+                match make_checkout(
+                    policy,
+                    tools,
+                    &wanted,
+                    id.later_sibling(u32::try_from(at).unwrap_or(u32::MAX)),
+                    &mut plan,
+                ) {
+                    Ok(made) => prepared.push(Some(made)),
+                    Err((cause, refusal)) => {
+                        for made in prepared.iter().flatten() {
+                            discard_checkout(policy, made);
+                        }
+                        let refusal = match arguments.get("each") {
+                            Some(_) => format!("{refusal} This is entry {} of 'each'.", at + 1),
+                            None => refusal,
+                        };
+                        policy.withdraw_delegate(spec, &cause, tasks.len());
+                        return Produced::problem(refusal);
+                    }
                 }
-            },
-        };
+            }
+        }
+        let made = prepared.get_mut(n).and_then(Option::take);
 
         // The task is released for a screen the way the target of any other call is. A person
         // watching several delegates has nothing else to tell them apart by.
@@ -17378,6 +17337,9 @@ fn spawn_agent<S: Sink, R: Reporter>(
             unreviewed.push(format!("{id}: {why}"));
         }
         produced = produced.delegating(id, seeded);
+    }
+    for made in prepared.iter().flatten() {
+        discard_checkout(policy, made);
     }
 
     // Started rather than finished. The turn hears about the report when there is one, and in the
@@ -17826,37 +17788,43 @@ fn wants_checkout<'a>(
     Ok(Some(Wanted {
         place,
         with_changes,
+        asked_by: None,
     }))
 }
 
-/// Whether the checkout rule of [`wants_checkout`] would refuse any delegate of the call, read
-/// for every entry of `each` before the first delegate starts (AGENT-5, CHECKOUT-1).
+/// The checkout rule of [`wants_checkout`] read for every delegate of the call, in the order of
+/// its entries, before the first delegate starts (AGENT-5, CHECKOUT-1).
 ///
 /// An entry names its own kind, so a reader after a worker is refused here and not after the
 /// worker has started. A kind the policy holds no definition for is skipped, but never one the
 /// call could start: the gate has compared every kind an entry names and the call's own kind
 /// whenever an entry inherits it, and refused an unknown one by name already. A refusal says which
-/// entry it is for, whether the entry names its kind or takes the call's, except a value of
-/// `isolation` that is not one: that is the call's own and the same for every entry.
-fn checkouts_wanted_by_every_entry<S: Sink>(
+/// entry it is for where the call has `each`, whether the entry names its kind or takes the call's,
+/// except a value of `isolation` that is not one: that is the call's own and the same for every
+/// entry.
+fn checkouts_wanted_by_every_entry<'a, S: Sink>(
     arguments: &Value,
     policy: &Policy<'_, S>,
-    tools: &Tools<'_>,
-) -> Result<(), (CheckoutRefusal, String)> {
+    tools: &Tools<'a>,
+    delegates: usize,
+) -> Result<Vec<Option<Wanted<'a>>>, (CheckoutRefusal, String)> {
     let entries = arguments
         .get("each")
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
     let call_kind = arguments.get("kind").and_then(Value::as_str);
-    for (at, entry) in entries.iter().enumerate() {
-        let named = entry
-            .get("kind")
+    let mut wanted = Vec::with_capacity(delegates);
+    for at in 0..delegates {
+        let named = entries
+            .get(at)
+            .and_then(|entry| entry.get("kind"))
             .and_then(Value::as_str)
             .map_or(call_kind, Some);
         let Some(definition) = named.and_then(|name| policy.delegates().get(name)) else {
+            wanted.push(None);
             continue;
         };
-        wants_checkout(
+        let asked = wants_checkout(
             arguments,
             definition.name(),
             definition.kind(),
@@ -17865,10 +17833,78 @@ fn checkouts_wanted_by_every_entry<S: Sink>(
         )
         .map_err(|(cause, said)| match cause {
             CheckoutRefusal::UnknownIsolation => (cause, said),
+            cause if entries.is_empty() => (cause, said),
             cause => (cause, format!("{said}; this is entry {} of 'each'", at + 1)),
         })?;
+        wanted.push(asked.map(|mut asked| {
+            asked.asked_by = definition
+                .asks_for_checkout()
+                .then(|| definition.name().to_string());
+            asked
+        }));
     }
-    Ok(())
+    Ok(wanted)
+}
+
+/// Make the checkout `wanted` for the delegate `id`, and carry the working directory's uncommitted
+/// changes into it where the call asked (CHECKOUT-23). `plan` is read once for the call.
+fn make_checkout<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    tools: &Tools<'_>,
+    wanted: &Wanted<'_>,
+    id: bravebot_core::delegate::DelegateId,
+    plan: &mut Option<crate::workspace::CarryPlan>,
+) -> Result<Workspace, (CheckoutRefusal, String)> {
+    let made = match wanted.place {
+        CheckoutPlace::State(state) => {
+            tools
+                .workspace
+                .checkout_for_cause_as(policy, state, id, checkout_reader(tools.beside))
+        }
+        CheckoutPlace::Temporary => tools.workspace.checkout_in_temporary_directory_cause_as(
+            policy,
+            id,
+            checkout_reader(tools.beside),
+        ),
+    }
+    .map_err(|(cause, refusal)| {
+        // Said as the definition's, since the call that met the refusal may not have asked.
+        match &wanted.asked_by {
+            Some(definition) => (
+                cause,
+                format!("The {definition} definition asks for a checkout of its own. {refusal}"),
+            ),
+            None => (cause, refusal),
+        }
+    })?;
+    if let Some(checkout) = made.checkout() {
+        crate::workspace::record_checkout(
+            policy.sink(),
+            crate::workspace::Happened::Made,
+            checkout.path(),
+        );
+    }
+    if wanted.with_changes {
+        let plan = plan.get_or_insert_with(|| tools.workspace.plan_carry(policy));
+        tools
+            .workspace
+            .carry_into(policy, plan, &made, crate::workspace::CarryBound::FIXED);
+    }
+    Ok(made)
+}
+
+/// Remove a checkout made for a delegate that did not start, which nothing was done in (CHECKOUT-15).
+fn discard_checkout<S: Sink>(policy: &mut Policy<'_, S>, made: &Workspace) {
+    let Some(checkout) = made.checkout() else {
+        return;
+    };
+    if checkout.retire(&policy.file_authority()) == crate::workspace::Retired::Removed {
+        crate::workspace::record_checkout(
+            policy.sink(),
+            crate::workspace::Happened::Removed,
+            checkout.path(),
+        );
+    }
 }
 
 /// A checkout a delegate is to be given.
@@ -17876,6 +17912,8 @@ struct Wanted<'a> {
     place: CheckoutPlace<'a>,
     /// Whether the working directory's uncommitted changes are carried into it (CHECKOUT-23).
     with_changes: bool,
+    /// The definition whose own request this is, where the call did not ask.
+    asked_by: Option<String>,
 }
 
 /// Where a checkout is made (CHECKOUT-6).

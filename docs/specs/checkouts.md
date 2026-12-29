@@ -136,6 +136,7 @@ Built.
 `verified-by: bravebot_agent::turn::a_delegate_given_a_checkout_writes_there_and_not_in_the_working_directory`
 `verified-by: bravebot_agent::turn::a_spawn_asking_for_a_checkout_it_may_not_have_starts_nothing`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_call_where_only_some_delegates_have_a_checkout_names_which`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_checkout_that_cannot_be_made_for_a_later_entry_starts_no_delegate`
 
 <a id="CHECKOUT-2"></a>
 ### CHECKOUT-2: a definition may ask for a checkout, and a later definition cannot take one away
