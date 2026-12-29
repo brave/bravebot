@@ -189,9 +189,8 @@ with network. Then pass the directory it filled to `app-bundles`, or to `app-tar
 what the Windows bundles need as well, for `app-bundles-windows` and `app-tars-windows`:
 
 ```sh
-mkdir ui-files && cp ui/package.json ui/pnpm-lock.yaml ui/pnpm-workspace.yaml ui-files/
-contrib/download-app-dependencies.sh ui-files downloads   # with network
-make app-tars APP_DOWNLOADS=downloads                     # without
+contrib/download-app-dependencies.sh downloads   # with network
+make app-tars APP_DOWNLOADS=downloads            # without
 ```
 
 The release build works this way, so that it never runs bravebot's code with network. The

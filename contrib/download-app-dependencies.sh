@@ -8,25 +8,24 @@
 # This script performs step 1 for the Mac and Windows apps, which `make app-tars` and
 # `make app-tars-windows` build. It must not run any other file of this repository, and may only use
 # node, npm, corepack and POSIX tools. The release build runs only approved versions of this script.
-# If you change it, then the release build must be updated.
+# If you change it, then someone must approve the new version before the release build runs it.
 #
 # Usage:
 #
-#   contrib/download-app-dependencies.sh <ui> <downloads>
+#   contrib/download-app-dependencies.sh <downloads>
 #   make app-tars app-tars-windows APP_DOWNLOADS=<downloads>
 #
-# where <ui> holds copies of ui/package.json, ui/pnpm-lock.yaml and ui/pnpm-workspace.yaml, and
-# <downloads> is the directory to fill, which `make app-tars` and `make app-tars-windows` then build
-# from.
+# where <downloads> is the directory to fill, which `make app-tars` and `make app-tars-windows` then
+# build from. The script reads the checkout it is in, and does not write to it.
 set -eu
 
-if [ $# -ne 2 ]; then
-    echo "usage: $0 <ui> <downloads>" >&2
+if [ $# -ne 1 ]; then
+    echo "usage: $0 <downloads>" >&2
     exit 2
 fi
-ui="$(realpath -- "$1")"
-mkdir -p "$2"
-downloads="$(realpath -- "$2")"
+ui="$(dirname -- "$(realpath -- "$0")")/../ui"
+mkdir -p "$1"
+downloads="$(realpath -- "$1")"
 
 version="$(sed -nE 's/^  electron@([^:(]*):$/\1/p' "$ui/pnpm-lock.yaml")"
 case "$version" in
