@@ -114,7 +114,9 @@ The record keeps the next reference number and whether any text or choice slot w
 A resume or fork keeps both. Reserving a name for an answer the planner could see advances the
 number without occupying a slot. Only a session that occupied a slot gets a note on each resume
 that the old references no longer work. The note covers the whole reserved range and is not saved.
-For older records without the flag, a nonzero counter still triggers the note.
+For older records without the flag, a nonzero counter still triggers the note. So a session saved
+and resumed after every turn sends requests that each begin with every message of the one before,
+apart from the cache marks, which move to the newest message.
 
 A rewind point is the one part of a record built from bytes no message carried: it keeps what the
 files a turn wrote over held, read off the disk rather than out of the conversation, so a later
@@ -144,6 +146,7 @@ route; [SESSION-44](#SESSION-44) pins that no path leads from the field into a r
 `verified-by: bravebot_session::sessions::a_file_in_a_distrusted_directory_on_a_drive_letter_is_not_vouched_for`
 `verified-by: bravebot_agent::turn::the_trail_records_the_slot_and_the_path_rather_than_the_content`
 `verified-by: bravebot_agent::conversation::reservations_alone_add_no_note_on_repeated_resume`
+`verified-by: bravebot_agent::turn::each_request_after_a_resume_begins_with_every_message_of_the_one_before`
 `verified-by: bravebot_agent::conversation::a_resumed_conversation_is_told_its_references_are_dead`
 `verified-by: bravebot_agent::conversation::a_single_dead_reference_is_named_on_its_own`
 `verified-by: bravebot_agent::conversation::resuming_a_resumed_session_does_not_repeat_the_note`

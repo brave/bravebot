@@ -12114,6 +12114,139 @@ fn a_resumed_transcript_shows_what_the_planner_was_given_of_each_message() {
     );
 }
 
+/// Where the messages of `later` stop agreeing with those of `earlier`, as the index of the first
+/// message that differs and the byte offset inside it, or `None` when `later` begins with every
+/// message of `earlier`. Holds no text of either request, so a failure that reports it prints no
+/// prompt and no file contents.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn first_difference_in_messages(earlier: &str, later: &str) -> Option<(usize, usize)> {
+    let messages_of = |body: &str| -> Vec<String> {
+        let request: serde_json::Value = serde_json::from_str(body).expect("a JSON request");
+        request["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .map(|message| {
+                // A cache mark moves to the newest message on every request, and a marked
+                // message carries its text as a list of parts. The marks are compared on their
+                // own (BACKEND-32), so what is compared here is the message without one.
+                let mut message = message.clone();
+                if let Some(parts) = message["content"].as_array().cloned() {
+                    let text: Vec<&str> = parts
+                        .iter()
+                        .filter_map(|part| part["text"].as_str())
+                        .collect();
+                    if text.len() == parts.len() {
+                        message["content"] = serde_json::Value::String(text.concat());
+                    }
+                }
+                message.to_string()
+            })
+            .collect()
+    };
+    let (earlier, later) = (messages_of(earlier), messages_of(later));
+    for (at, before) in earlier.iter().enumerate() {
+        let Some(after) = later.get(at) else {
+            return Some((at, 0));
+        };
+        if before != after {
+            let offset = before
+                .bytes()
+                .zip(after.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            return Some((at, offset));
+        }
+    }
+    None
+}
+
+/// The prefix a provider can reuse only grows. A session that is saved and resumed in a new process
+/// after every turn sends, on each request, every message of the one before it unchanged, so a
+/// resume adds no note that changes the front of the request and a cache read that began at the
+/// front reaches as far as the last request did. A visible answer reserves a reference name without
+/// occupying a slot, and that alone must not make a resume say the old references are dead
+/// ([SESSION-2](docs/specs/sessions.md)); the 0.26.0 request grew by a note on every resume and so
+/// each turn wrote the note's tokens again (#5232). The file is trusted, so what the first turn
+/// reads is not quarantined.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn each_request_after_a_resume_begins_with_every_message_of_the_one_before() {
+    let scratch = Scratch::new("resume-prefix");
+    std::fs::write(scratch.path.join("notes.txt"), "SYNTHETIC-NOTES-LINE").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request("read_file", r#"{"path":"notes.txt"}"#),
+        reply_with("first answer"),
+        reply_with("second answer"),
+        reply_with("third answer"),
+        reply_with("fourth answer"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    for (turn_number, prompt) in [
+        "what is in notes.txt?",
+        "first question",
+        "second question",
+        "third question",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if turn_number > 0 {
+            // The record on disk and a new process, as `--resume <id>` does.
+            let saved = serde_json::to_string(&conversation.snapshot()).expect("serialises");
+            conversation = bravebot_agent::Conversation::restored(
+                serde_json::from_str(&saved).expect("reads"),
+            );
+        }
+        turn::resume(
+            &config,
+            &egress,
+            &workspace,
+            &Task::new(prompt),
+            &mut conversation,
+            &mut bravebot_agent::confirm::Unattended,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut sink,
+            trusting_the_workspace(),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("the turn runs");
+    }
+
+    let bodies: Vec<String> = received.try_iter().collect();
+    assert_eq!(bodies.len(), 5, "a tool round, then one request per turn");
+    for (at, pair) in bodies.windows(2).enumerate() {
+        let (earlier, later) = (&pair[0], &pair[1]);
+        if let Some((message, offset)) = first_difference_in_messages(earlier, later) {
+            panic!(
+                "request {} (of {} bytes) does not begin with every message of request {} (of {} \
+                 bytes): the first difference is in message {message} at byte {offset}",
+                at + 1,
+                later.len(),
+                at,
+                earlier.len()
+            );
+        }
+        assert!(
+            later.len() > earlier.len(),
+            "request {} is no longer than request {}: {} and {} bytes",
+            at + 1,
+            at,
+            later.len(),
+            earlier.len()
+        );
+    }
+}
+
 /// MSG-7, MSG-8: the frame is a message of its own, apart from the person's prompt, and a message
 /// that names a file, starts with a bang or a slash, or looks like a command is carried and quoted
 /// like any other text: no file is attached for it and nothing runs.
