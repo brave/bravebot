@@ -346,6 +346,34 @@ class CheckTargets(unittest.TestCase):
                     expected = expected[:expected.index(failing) + 1] if failing else expected
                     self.assertEqual(self.log.read_text().splitlines(), expected)
 
+    def test_a_release_refuses_module_copies_that_differ_between_architectures_before_it_builds(self):
+        """The desktop of each platform ships one WebAssembly session client. Copies made for the two
+        architectures that are not the same bytes are refused before the app is built, whichever of
+        the module and its loader differs, and identical copies go on to the build."""
+        names = ("bravebot_session_wasm_bg.wasm", "bravebot_session_wasm.js",
+                 "bravebot_session_wasm.d.ts", "bravebot_session_wasm_bg.wasm.d.ts")
+        for differing in (None, *names):
+            with self.subTest(differing=differing):
+                dist = self.root / "dist"
+                shutil.rmtree(dist, ignore_errors=True)
+                dist.mkdir()
+                for arch in ("arm64", "amd64"):
+                    for tool in ("bravebot-rpc", "bravebot-ui-files", "bravebot-acp"):
+                        (dist / f"{tool}-linux-{arch}").write_text("tool")
+                    copy = dist / f"session-wasm-linux-{arch}"
+                    copy.mkdir()
+                    for name in names:
+                        (copy / name).write_text("same" if name != differing or arch == "arm64" else "other")
+                result = self.run_make("app-bundles-linux")
+                calls = self.log.read_text().splitlines()
+                if differing is None:
+                    self.assertTrue(any(call.startswith("pnpm install") for call in calls), result.stderr)
+                    self.assertTrue((dist / "session-wasm" / names[0]).exists())
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"{differing} in dist/session-wasm-linux-amd64 is not the one in dist/session-wasm-linux-arm64", result.stderr)
+                    self.assertEqual(calls, [], "nothing was built after the refusal")
+
     def test_linux_drivers_run_under_a_virtual_display_in_order_and_preserve_their_failure(self):
         """CI has no desktop display, so the two drivers that seed the bridge run under a virtual
         display, from `ui/` where their scripts are. A failed project-actions driver must be reported
