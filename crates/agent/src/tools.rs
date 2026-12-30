@@ -15235,7 +15235,8 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             produced.changed_a_file = changed_a_file;
             produced.command_failed = !ran.succeeded();
             // PROCMEM-3: the line as the planner wrote it, its exit status and the driver's own
-            // record of what changed. A line the person stopped says nothing about the check.
+            // record of what changed. A line stopped at its deadline or by a stopped stage did not
+            // finish, so it says nothing about the check. A cancelled one does not get here.
             if tools.procedures && ran.stopped.is_none() {
                 let check = crate::procedures::signal::Ran {
                     directory: plan.directory.clone(),

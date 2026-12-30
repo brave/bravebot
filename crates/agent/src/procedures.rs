@@ -78,7 +78,7 @@ pub enum Found {
 pub enum Refused {
     /// No file by this name, or a name that is not one.
     Missing,
-    /// The file has no `check:` line, no body, or is longer than [`MOST_BYTES`].
+    /// The file is not UTF-8, has no `check:` line or no body, or is longer than [`MOST_BYTES`].
     NotARecord,
     /// Another record is approved for the same check in this project.
     Taken(String),
@@ -161,15 +161,26 @@ impl Store {
     /// The file's text, where `name` is a name and the file is a regular file no longer than a
     /// record.
     pub fn text(&self, name: &str) -> Option<String> {
+        self.read(name).ok()
+    }
+
+    /// [`Store::text`], telling a name with no file from a file that cannot be a record.
+    fn read(&self, name: &str) -> Result<String, Refused> {
         if !is_a_name(name) {
-            return None;
+            return Err(Refused::Missing);
         }
         let path = self.path(name);
-        let found = std::fs::symlink_metadata(&path).ok()?;
-        if !found.is_file() || found.len() > MOST_BYTES as u64 {
-            return None;
+        let found = std::fs::symlink_metadata(&path).map_err(|_| Refused::Missing)?;
+        if !found.is_file() {
+            return Err(Refused::Missing);
         }
-        std::fs::read_to_string(path).ok()
+        if found.len() > MOST_BYTES as u64 {
+            return Err(Refused::NotARecord);
+        }
+        std::fs::read_to_string(path).map_err(|error| match error.kind() {
+            io::ErrorKind::InvalidData => Refused::NotARecord,
+            _ => Refused::Missing,
+        })
     }
 
     /// The names of the files that could be records, sorted.
@@ -222,7 +233,7 @@ impl Store {
         })
     }
 
-    /// Whether `name` is approved in this project and its file is as it was then.
+    /// Whether the file `decision` names still has the bytes it had when decided.
     pub fn is_unchanged(&self, decision: &Decision) -> bool {
         self.text(&decision.name)
             .is_some_and(|text| digest_of(&text) == decision.digest)
@@ -230,7 +241,7 @@ impl Store {
 
     /// Approve the record `name` for this project, as its file is now.
     pub fn approve(&self, name: &str) -> Result<Record, Refused> {
-        let text = self.text(name).ok_or(Refused::Missing)?;
+        let text = self.read(name)?;
         let record = parse(&text).ok_or(Refused::NotARecord)?;
         if let Some(other) = self.decisions().into_iter().find(|d| {
             d.state == State::Approved
@@ -250,15 +261,16 @@ impl Store {
         Ok(record)
     }
 
-    /// Record that the person turned down the record `name`, which is not approved.
+    /// Record that the person turned down the record `name`. An approved one is revoked, which
+    /// does not need its file.
     pub fn reject(&self, name: &str) -> Result<(), Refused> {
-        let text = self.text(name).ok_or(Refused::Missing)?;
         if self
             .decision(name)
             .is_some_and(|d| d.state == State::Approved)
         {
             return self.revoke(name);
         }
+        let text = self.read(name)?;
         let check = parse(&text).map(|record| record.check).unwrap_or_default();
         self.keep(&Decision {
             name: name.to_string(),
@@ -323,9 +335,9 @@ pub fn command(store: Option<&Store>, writable: bool, argument: &str) -> Vec<Str
     let words: Vec<&str> = argument.split_whitespace().collect();
     match words.as_slice() {
         [] => listing(store),
-        [SHOW, name] => match store.text(name) {
-            Some(text) => vec![store.path(name).display().to_string(), text],
-            None => vec![refusal(name, Refused::Missing)],
+        [SHOW, name] => match store.read(name) {
+            Ok(text) => vec![store.path(name).display().to_string(), text],
+            Err(why) => vec![refusal(name, why)],
         },
         [verb @ (APPROVE | REJECT | REVOKE), name] => {
             if !writable {
@@ -532,6 +544,47 @@ mod tests {
             Some(State::Rejected)
         );
         assert_eq!(here.found("make test"), None);
+        std::fs::remove_dir_all(&state).expect("clean");
+    }
+
+    /// PROCMEM-2, PROCMEM-5. A file that is there and is not a record is refused as one, so the
+    /// person is told what a record needs and not that the file is missing.
+    #[test]
+    fn a_file_that_is_not_a_record_is_refused_as_one() {
+        let state = state("not-a-record");
+        let here = store(&state, "here");
+        let long = format!("---\ncheck: make test\n---\n{}", "x".repeat(MOST_BYTES));
+        write(&here, "malformed", "Regenerate the schema first.\n");
+        write(&here, "long", &long);
+        std::fs::write(here.path("binary"), b"\xff\n").expect("record");
+        for name in ["malformed", "long", "binary"] {
+            assert!(
+                matches!(here.approve(name), Err(Refused::NotARecord)),
+                "{name}"
+            );
+        }
+        for name in ["long", "binary"] {
+            assert!(
+                matches!(here.reject(name), Err(Refused::NotARecord)),
+                "{name}"
+            );
+            assert_eq!(
+                command(Some(&here), true, &format!("show {name}")),
+                [refusal(name, Refused::NotARecord)]
+            );
+        }
+        assert!(matches!(here.approve("absent"), Err(Refused::Missing)));
+        assert!(here.decisions().is_empty());
+
+        write(&here, "grown", RECORD);
+        here.approve("grown").expect("approve");
+        write(&here, "grown", &long);
+        here.reject("grown")
+            .expect("reject an approved one that grew");
+        assert_eq!(
+            here.decision("grown").map(|d| d.state),
+            Some(State::Revoked)
+        );
         std::fs::remove_dir_all(&state).expect("clean");
     }
 

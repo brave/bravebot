@@ -1991,12 +1991,10 @@ fn in_the_stores(state: &Path, path: &Path) -> bool {
     linked
         || spellings.iter().any(|state| {
             path == state.join("AGENTS.md")
-                || ["facts", "projects", "ctr", "procedures"]
-                    .into_iter()
-                    .any(|store| {
-                        path.strip_prefix(state.join(store))
-                            .is_ok_and(|rest| rest.components().next().is_some())
-                    })
+                || ["facts", "projects", "ctr"].into_iter().any(|store| {
+                    path.strip_prefix(state.join(store))
+                        .is_ok_and(|rest| rest.components().next().is_some())
+                })
         })
 }
 
@@ -10144,6 +10142,18 @@ mod tests {
             );
         }
         assert!(super::in_the_stores(Path::new("/state"), path));
+    }
+
+    /// PROCMEM-2. Nothing in bravebot writes a procedure record or a decision on one, so no kept
+    /// backup read from a session record may name either.
+    #[test]
+    fn a_session_record_cannot_put_back_a_procedure_record() {
+        for name in ["procedures/schema.md", "procedures/decisions"] {
+            assert!(
+                !super::in_the_stores(Path::new("/state"), &Path::new("/state").join(name)),
+                "{name}"
+            );
+        }
     }
 
     /// TRUST-2, RECALL-5. A backup that is not marked kept but names a path with a `..` is not

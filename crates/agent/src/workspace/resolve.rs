@@ -513,7 +513,7 @@ impl Workspace {
     /// a path lands on them: the facts, `projects`, which holds each project's `rules.md`, facts
     /// and records, and `ctr`, the records kept for every project.
     pub(crate) fn stores_in(state: &Path) -> Vec<PathBuf> {
-        ["facts", "projects", "ctr", "procedures"]
+        ["facts", "projects", "ctr"]
             .into_iter()
             .map(|name| destination(&state.join(name)).unwrap_or_else(|| state.join(name)))
             .collect()
@@ -521,20 +521,23 @@ impl Workspace {
 
     /// What under `state` the file tools refuse, as a path lands on it: the fact, rule and
     /// condition record stores of
-    /// [`Workspace::stores_in`], the one file `~/.bravebot/AGENTS.md` that holds the person's rules
-    /// for every project, and `sessions`, which holds every session's record (RECALL-8).
+    /// [`Workspace::stores_in`], `procedures`, which holds the person's procedure records and their
+    /// decisions on them, the one file `~/.bravebot/AGENTS.md` that holds the person's rules for
+    /// every project, and `sessions`, which holds every session's record (RECALL-8, PROCMEM-2).
+    /// A rewind writes back into `stores_in` alone, since nothing in bravebot writes a procedure
+    /// record.
     pub(crate) fn refused_in(state: &Path) -> Vec<PathBuf> {
         let mut refused = Self::stores_in(state);
         refused.extend(
-            [crate::preamble::AGENTS_FILE, "sessions"]
+            ["procedures", crate::preamble::AGENTS_FILE, "sessions"]
                 .into_iter()
                 .map(|name| destination(&state.join(name)).unwrap_or_else(|| state.join(name))),
         );
         refused
     }
 
-    /// Whether a resolved path is in the person's fact, rule or condition record stores, is their
-    /// home rules file, or is in the session records (RECALL-8).
+    /// Whether a resolved path is in the person's fact, rule, condition record or procedure record
+    /// stores, is their home rules file, or is in the session records (RECALL-8).
     pub(crate) fn in_the_stores(&self, resolved: &Path) -> bool {
         within_stores(&self.stores, resolved)
     }

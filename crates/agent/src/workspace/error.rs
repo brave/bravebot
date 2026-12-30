@@ -161,7 +161,8 @@ impl WorkspaceError {
                 ..
             } => format!(
                 "'{named}' is in the state directory, which holds the person's own rules, \
-                 facts and condition records and is closed to the file tools; refusing to touch \
+                 facts, condition records and procedure records and is closed to the file tools; \
+                 refusing to touch \
                  it. Do not retry, and \
                  do not look for another way to the same file: work without it, or say in your \
                  reply what you needed it for"
@@ -548,7 +549,8 @@ impl Remedy {
         match self {
             Self::Nothing => "none",
             Self::StateDirectory => {
-                "none, since it is in the person's own rules, facts or condition records"
+                "none, since it is in the person's own rules, facts, condition records or \
+                 procedure records"
             }
             Self::StateDirectorySessions => {
                 "none, since it is in the session records; a program run starts still reads them"

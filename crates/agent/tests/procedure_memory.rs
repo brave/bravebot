@@ -260,6 +260,58 @@ fn a_repaired_check_is_reported_and_writes_no_record() {
     assert!(!notices.contains("passed after a change"), "{notices}");
 }
 
+/// PROCMEM-3, PROCMEM-4. A line stopped at its deadline did not finish: no record follows it, and
+/// its passing later is not the repair of a failure.
+#[cfg(unix)]
+#[test]
+fn a_line_stopped_at_its_deadline_is_not_a_failed_check() {
+    let place = Place::new("stopped");
+    let line = "test -e built.txt || sleep 30; cat built.txt";
+    std::fs::write(
+        place.store().path("schema"),
+        format!("---\ncheck: {line}\n---\n{BODY}\n"),
+    )
+    .expect("record");
+    place.store().approve("schema").expect("approve");
+    let workspace = place.workspace();
+    let stopped = (
+        "run",
+        serde_json::json!({"command": line, "deadline_seconds": 1}),
+    );
+    let finished = ("run", serde_json::json!({"command": line}));
+    let (sent, notices) = place.turn(&workspace, true, &[stopped, repair(), finished]);
+    assert!(sent[1].contains("stopped"), "not stopped: {}", sent[1]);
+    assert!(!sent.concat().contains(BODY), "{notices}");
+    assert!(!notices.contains("passed after a change"), "{notices}");
+}
+
+/// PROCMEM-3. What a stopped line changed is still a change, so a check that failed before it and
+/// passes after it was repaired.
+#[cfg(unix)]
+#[test]
+fn a_change_made_by_a_stopped_line_counts_toward_a_repair() {
+    let place = Place::new("stopped-change");
+    let workspace = place.workspace();
+    let stopped = (
+        "run",
+        serde_json::json!({"command": "touch built.txt; sleep 30", "deadline_seconds": 5}),
+    );
+    let (_, notices) = place.turn(&workspace, true, &[check(), stopped, check()]);
+    assert!(notices.contains("passed after a change"), "{notices}");
+}
+
+/// PROCMEM-3. A repair is noted within one session: `/clear` and `/resume` forget which checks
+/// were failing.
+#[test]
+fn a_failure_is_forgotten_when_the_session_ends() {
+    let place = Place::new("ended");
+    let mut workspace = place.workspace();
+    place.turn(&workspace, true, &[check()]);
+    workspace.end_session();
+    let (_, notices) = place.turn(&workspace, true, &[repair(), check()]);
+    assert!(!notices.contains("passed after a change"), "{notices}");
+}
+
 /// PROCMEM-3. A check that passes with no change since it failed is not a repair.
 #[test]
 fn a_check_that_passes_without_a_change_is_not_reported() {

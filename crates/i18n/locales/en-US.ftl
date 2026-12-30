@@ -1077,30 +1077,6 @@ doctor-settings-ctr-memory-ignored =
     ctrMemory in { $path } is not obeyed: condition records are turned on only by ~/.bravebot/settings.json and the file --settings names
 doctor-settings-procedure-memory-ignored =
     procedureMemory in { $path } is not obeyed: procedure records are turned on only by ~/.bravebot/settings.json and the file --settings names
-
-## Procedure records (PROCMEM). Every line is shown to the person and none reaches the planner.
-
-procedures-off = Procedure records are off. Set "procedureMemory": true in ~/.bravebot/settings.json to use them.
-procedures-takes = /procedures takes no argument, or show, approve, reject or revoke followed by a record's name.
-procedures-no-home = There is no state directory, so there are no procedure records.
-procedures-incognito = This session writes nothing to the state directory, so nothing was decided.
-procedures-none = No procedure records. A record is a Markdown file you write in { $directory }.
-procedures-missing = { $name }: no record file by that name.
-procedures-not-a-record = { $name }: not a record. It needs a front matter block with a check: line, a body, and at most { $most } bytes.
-procedures-taken = { $name }: not approved, because { $other } is already approved for the same check. Revoke that one first.
-procedures-not-approved = { $name }: not approved in this project, so there is nothing to revoke.
-procedures-failed = { $name }: the decision could not be saved: { $problem }
-procedures-approved = Approved { $name }. It is offered when this check fails in this project: { $check }
-procedures-rejected = Rejected { $name }. It is not offered.
-procedures-revoked = Revoked { $name }. It is no longer offered.
-procedures-state-approved = approved
-procedures-state-changed = approved, then changed or removed; not offered until approved again
-procedures-state-rejected = rejected
-procedures-state-revoked = revoked
-procedures-state-unapproved = not approved
-procedures-offered = Offered the procedure record { $name } after a failed check.
-procedures-changed-notice = The procedure record { $name } changed since you approved it, so it was not offered. /procedures show { $name } prints it.
-procedures-transition = A failed check passed after a change: { $check }. You can write how it was repaired in { $directory } and approve it with /procedures approve.
 # A checkout's file arrives with the clone and is content, so it cannot choose how many messages a
 # team's board accepts; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-message-allowance-ignored =
@@ -1359,6 +1335,30 @@ doctor-network-file-detail = { $names } from { $path }
 doctor-network-file-ignored = ignored
 doctor-network-file-ignored-detail = { $name } in { $path } is a checkout's file, so it decides nothing
 
+
+## Procedure records (PROCMEM). Every line is shown to the person and none reaches the planner.
+
+procedures-off = Procedure records are off. Set "procedureMemory": true in ~/.bravebot/settings.json to use them.
+procedures-takes = /procedures takes no argument, or show, approve, reject or revoke followed by a record's name.
+procedures-no-home = There is no state directory, so there are no procedure records.
+procedures-incognito = This session writes nothing to the state directory, so nothing was decided.
+procedures-none = No procedure records. A record is a Markdown file you write in { $directory }.
+procedures-missing = { $name }: no record file by that name.
+procedures-not-a-record = { $name }: not a record. It needs a front matter block with a check: line, a body, and at most { $most } bytes of UTF-8 text.
+procedures-taken = { $name }: not approved, because { $other } is already approved for the same check. Revoke that one first.
+procedures-not-approved = { $name }: not approved in this project, so there is nothing to revoke.
+procedures-failed = { $name }: the decision could not be saved: { $problem }
+procedures-approved = Approved { $name }. It is offered when this check fails in this project: { $check }
+procedures-rejected = Rejected { $name }. It is not offered.
+procedures-revoked = Revoked { $name }. It is no longer offered.
+procedures-state-approved = approved
+procedures-state-changed = approved, then changed or removed; not offered until approved again
+procedures-state-rejected = rejected
+procedures-state-revoked = revoked
+procedures-state-unapproved = not approved
+procedures-offered = Offered the procedure record { $name } after a failed check.
+procedures-changed-notice = The procedure record { $name } changed since you approved it, so it was not offered. /procedures show { $name } prints it.
+procedures-transition = A failed check passed after a change: { $check }. You can write how it was repaired in { $directory } and approve it with /procedures approve.
 
 ## A permission rule this build could not act on
 

@@ -34,6 +34,9 @@ A record is `<state>/procedures/<name>.md`, a regular file of at most 4000 bytes
 
 `verified-by: bravebot_agent::procedures::a_record_states_a_check_and_a_body_and_is_private_unless_it_says`
 `verified-by: bravebot_agent::procedures::a_name_cannot_leave_the_directory`
+`verified-by: bravebot_agent::procedures::a_file_that_is_not_a_record_is_refused_as_one`
+`verified-by: bravebot_agent::rewind::a_kept_backup_is_not_put_back_into_the_procedure_records`
+`verified-by: bravebot_session::sessions::a_session_record_cannot_put_back_a_procedure_record`
 `verified-by: bravebot_agent::workspace::a_walk_over_a_workspace_holding_home_finds_nothing_in_the_stores`
 `verified-by: bravebot_agent::workspace::a_rewind_cannot_reach_the_fact_store`
 `verified-by: bravebot_agent::tools::tests::arguments::a_redirection_reading_from_the_stores_is_refused_before_it_runs`
@@ -42,13 +45,17 @@ A record is `<state>/procedures/<name>.md`, a regular file of at most 4000 bytes
 <a id="PROCMEM-3"></a>
 ### PROCMEM-3: a repaired check is noted from exit statuses and changes alone
 
-A check is a foreground `run` line in the directory it ran in. It is repaired when it exited non-zero, a file then changed, and the same line in the same directory exited zero, all in one session. The driver reads the exit status and its own record of changes, never what the program printed. The person is told once for each check and where a record would go. The planner is told nothing and no record is written.
+A check is a foreground `run` line in the directory it ran in. It is repaired when it exited non-zero, a file then changed, and the same line in the same directory exited zero, all in one session. A line stopped at its deadline or by a stopped stage, or moved to the background, neither failed nor passed, though what a stopped one changed still counts as a change. The driver reads the exit status and its own record of changes, never what the program printed. The person is told once for each check and where a record would go. The planner is told nothing and no record is written.
 
 `verified-by: bravebot_agent::procedures::signal::a_repair_is_a_failure_a_change_and_a_pass`
 `verified-by: bravebot_agent::procedures::signal::nothing_else_is_a_repair`
 `verified-by: bravebot_agent::procedures::signal::another_runs_change_counts_and_a_repair_is_reported_once`
 `verified-by: bravebot_agent::procedure_memory::a_repaired_check_is_reported_and_writes_no_record`
 `verified-by: bravebot_agent::procedure_memory::a_check_that_passes_without_a_change_is_not_reported`
+`verified-by: bravebot_agent::procedure_memory::a_line_stopped_at_its_deadline_is_not_a_failed_check`
+`verified-by: bravebot_agent::procedure_memory::a_change_made_by_a_stopped_line_counts_toward_a_repair`
+`verified-by: bravebot_agent::procedure_memory::a_failure_is_forgotten_when_the_session_ends`
+`verified-by: bravebot_agent::procedures::signal::a_directory_that_is_not_utf8_is_not_its_lossy_lookalike`
 
 <a id="PROCMEM-4"></a>
 ### PROCMEM-4: only the approved bytes are given, only for their own check

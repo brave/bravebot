@@ -119,6 +119,29 @@ mod tests {
         assert_eq!(checks.ran(&elsewhere, false), Seen::Nothing);
     }
 
+    /// PROCMEM-3, PATH-003. Two directories that differ only in bytes a lossy rendering would
+    /// merge are two checks.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_is_not_utf8_is_not_its_lossy_lookalike() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let raw = PathBuf::from(OsStr::from_bytes(b"/w-\xff"));
+        let alike = PathBuf::from("/w-\u{FFFD}");
+        let at = |directory: &PathBuf, passed| Ran {
+            directory: directory.clone(),
+            ..run("t", passed)
+        };
+        let mut checks = Checks::default();
+        assert_eq!(checks.ran(&at(&raw, false), false), Seen::NewlyFailed);
+        checks.changed();
+        assert_eq!(checks.ran(&at(&alike, true), false), Seen::Nothing);
+        assert!(checks.is_failing(&raw, "t"));
+        assert!(!checks.is_failing(&alike, "t"));
+        assert_eq!(checks.ran(&at(&raw, true), false), Seen::Repaired);
+    }
+
     /// PROCMEM-3. A run that changes a file repairs other checks, and a check is reported once.
     #[test]
     fn another_runs_change_counts_and_a_repair_is_reported_once() {
