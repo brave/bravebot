@@ -1715,6 +1715,10 @@ fn a_bad_entry_of_agents_is_refused() {
             r#""kind": "reader", "name": "y""#,
             "--agents x was refused: ",
         ),
+        (
+            r#""kind": "reader", "answer": "{\"ok\": {\"type\": \"boolean\"}}""#,
+            "--agents x was skipped: an answer shape is read only from ",
+        ),
     ] {
         let refused = entry(fields).expect_err(fields);
         assert!(refused.starts_with(sentence), "{fields}: {refused}");

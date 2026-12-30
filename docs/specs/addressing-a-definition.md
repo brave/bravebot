@@ -856,7 +856,9 @@ the rest of what they named, and widens none of it, and the person is told where
 plugin's definition of the name is not taken. A turn addressed to an entry, or a delegate started
 under one, holds no more than the session does ([ADDRESS-7](#ADDRESS-7)).
 
-`memory` and `isolation` are refused, since each names a path on disk. The value is read and checked
+`memory` and `isolation` are refused, since each names a path on disk. An `answer` shape is refused,
+as one in a project's file is, since a definition file declares one only in `~/.bravebot/agents`
+([DELEGATE-65](delegation.md#DELEGATE-65)). The value is read and checked
 once, before any turn, by the loader a file goes through, and one bad entry ends the run with the
 sentence a file gets for the same fault. A value of a JSON type a key does not take is such a fault,
 since dropping it would drop a limit. The exception is `mcpServers` written as an object, or as an

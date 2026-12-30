@@ -154,8 +154,8 @@ enum Read {
     /// loaded: its author believes a use is taken away, and loading it for both would give the one
     /// they meant to withhold (ADDRESS-14).
     NotAMode,
-    /// A definition declaring an `answer:` shape in a file that is not the person's own: a
-    /// plugin's or the project's (DELEGATE-65). Not loaded, since the shape decides what of a
+    /// A definition declaring an `answer:` shape in a file that is not the person's own, a
+    /// plugin's or the project's, or in an entry of `--agents` (DELEGATE-65). Not loaded, since the shape decides what of a
     /// delegate's answer is released and only the person may decide that.
     AnswerNotOwned,
     /// A definition whose `validate:` is longer than a command may be, or whose `repairs:` is not
@@ -1285,7 +1285,8 @@ fn given_entry(name: &str, entry: &serde_json::Value) -> Result<(String, Read), 
         }
     }
     declared.insert("name".to_string(), name.to_string());
-    let read = read_declared(&declared, body, &origin);
+    // An entry is not a file in `~/.bravebot/agents`, so it declares no answer shape.
+    let read = owned_only(read_declared(&declared, body, &origin));
     Ok((origin, read))
 }
 
@@ -1362,12 +1363,12 @@ fn discover_workspace<S: Sink>(
     }
 }
 
-/// What a file read from a directory that is not the person's own turned out to be: the same,
-/// except that a definition declaring an `answer:` shape is refused (DELEGATE-65) and a
-/// `validate:` line is dropped (DELEGATE-74). The shape decides what of a delegate's answer
-/// reaches the planner and the command is one the driver runs, so both are taken only from
-/// `~/.bravebot/agents`, as SERVERS-33 takes a result shape only from the person's own file.
-/// A definition naming an external worker is refused for the same reason (WORKER-8).
+/// What a file read from a directory that is not the person's own, or an entry of `--agents`,
+/// turned out to be: the same, except that a definition declaring an `answer:` shape is refused
+/// (DELEGATE-65) and a `validate:` line is dropped (DELEGATE-74). The shape decides what of a
+/// delegate's answer reaches the planner and the command is one the driver runs, so both are taken
+/// only from `~/.bravebot/agents`, as SERVERS-33 takes a result shape only from the person's own
+/// file. A definition naming an external worker is refused for the same reason (WORKER-8).
 fn owned_only(read: Read) -> Read {
     match read {
         Read::NotAWorker => Read::WorkerNotOwned,

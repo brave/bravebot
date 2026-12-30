@@ -6985,9 +6985,9 @@ delegate-goal-with-answer = { $definition } loaded with no goal: a definition th
 # A definition's answer line is not a shape the result-shape grammar reads, so the definition loaded
 # with no answer shape. The definition is its file's path. "answer" is the key and stays as it is.
 delegate-answer-not-a-shape = { $definition } loaded with no answer shape: its answer line is not a shape of fields, each an enum, a number or integer in a range, a boolean, an id, or a short list of these
-# A definition outside the person's own ~/.bravebot/agents (a plugin's or the project's) declared an
-# answer shape, so the file did not load. The definition is its file's path. "answer" and the path
-# are typed and stay as they are.
+# A definition outside the person's own ~/.bravebot/agents (a plugin's, the project's or an entry of
+# --agents) declared an answer shape, so it did not load. The definition is its file's path, or for an
+# entry "--agents " and its name. "answer" and the path are typed and stay as they are.
 delegate-answer-not-owned = { $definition } was skipped: an answer shape is read only from a definition in ~/.bravebot/agents
 # A definition outside the person's own ~/.bravebot/agents (a plugin's or the project's) had an
 # "acp" line, which hands a task to an external agent, so the file did not load. The definition is
