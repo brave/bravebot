@@ -59,7 +59,7 @@ lands.
 | | |
 |---|---|
 | Tools | its parent's list, as built when the delegate was spawned ([DELEGATE-35](#DELEGATE-35)); what it may call is what its capabilities reach, and a way to delegate only above the bottom of the tree. A call outside that is refused at dispatch |
-| Memory | none of its parent's exchange: it begins with the task it was given, and, where its definition keeps a memory, with where that memory is, which it reads itself ([MEMORY-4](definition-memory.md#MEMORY-4)) |
+| Memory | none of its parent's exchange: it begins with the task it was given and the references it was handed ([DELEGATE-74](#DELEGATE-74)), and, where its definition keeps a memory, with where that memory is, which it reads itself ([MEMORY-4](definition-memory.md#MEMORY-4)) |
 | Conversation | a loop of its own, bounded; one request with no tools and no servers where its definition declares an answer shape ([DELEGATE-66](#DELEGATE-66)) |
 | Reads | whatever its capabilities and the paths a person vouched for allow |
 | Writes | files, each shown to a person first, and slots in a quarantine of its own |
@@ -4156,6 +4156,55 @@ read a report and make the next call, and copies the report into that call's wor
 `verified-by: bravebot_agent::tools::tests::delegate_offers::an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_waiting_entry_is_not_started_or_checked_out_and_keeps_its_share`
 
+<a id="DELEGATE-74"></a>
+### DELEGATE-74: a delegate holds the references its parent handed it, under names of its own, and is not told where they came from
+
+Each delegate a `spawn_agent` call starts holds every reference the call names in `references`
+([AGENT-13](tools/spawn-agent.md#AGENT-13)), a waiting entry's delegate
+([DELEGATE-73](#DELEGATE-73)) included. It holds the parent's slot itself under a name minted in its
+own conversation, not a copy. The bytes, the label, the file the slot stands for, where an answer
+about it may be written and whether it may be an effect's input are the parent's. A handed slot is
+not command output for the delegate, so releasing what a command printed stays with the run that
+ran it.
+
+After its task the delegate is told, for each, its name, "reference N of M that your parent handed
+you", its size, its label and whether it is a file or a picture. It is never told the parent's name
+for the slot, its origin or its path, and a refusal about where an answer may go says "a file your
+parent named".
+
+A kernel gate accepts the ids before any delegate starts. It refuses a private id, a context that
+has met untrusted content, more than `MOST_TEAM_REFERENCES` (8) ids, one named twice, and an id
+under which the parent holds no content, such as a processor's choice or a directory. One bad id
+starts no delegate and hands over nothing, and the refusal names its position. The gate reads what
+kind of slot an id names and no byte of it.
+
+A file the parent holds but has not read is read at the call, into the parent's slot, under the
+rules any read of a slot goes through. The person's line for the call says which files were read,
+whether or not a delegate then started.
+
+A delegate that would work in a checkout, by `isolation` or by its definition, is not handed
+references and the call is refused: a handed file is a file of the working directory.
+
+A delegate reads and writes through a handed reference as it would one of its own, and may hand it on
+to a delegate of its own on the same terms.
+
+**Why.** A parent working in a directory nobody vouched for holds references and no filenames. The
+delegate had to list and read its way back to the same file, which cost rounds and tokens and could
+end at a different one.
+
+**Why the slot is shared.** A copy keeps a label and text, which is why a message between tasks
+refuses a picture and an unread file ([DELEGATE-45](#DELEGATE-45)). A parent hands over files, and
+the delegate has to hold them as files.
+
+`verified-by: bravebot_core::policy::a_reference_is_handed_to_a_delegate_without_saying_where_it_came_from`
+`verified-by: bravebot_core::slot::a_handed_slot_is_the_same_bytes_with_the_same_restrictions_under_a_new_name`
+`verified-by: bravebot_core::slot::a_handed_slot_is_not_command_output_and_an_unread_one_is_not_handed`
+`verified-by: bravebot_agent::turn::a_delegate_reads_the_reference_it_was_handed_and_is_not_told_the_files_name`
+`verified-by: bravebot_agent::turn::a_delegate_reads_and_writes_through_the_reference_it_was_handed`
+`verified-by: bravebot_agent::turn::a_delegate_hands_a_reference_on_to_a_delegate_of_its_own`
+`verified-by: bravebot_agent::turn::an_entry_that_waits_is_handed_the_references_of_its_call`
+`verified-by: bravebot_agent::turn::a_call_that_cannot_hand_its_references_starts_no_delegate`
+
 ## Known costs
 
 - **An entry that waits for an isolated worker does not see the worker's files.** Each checkout is
@@ -4205,15 +4254,9 @@ read a report and make the next call, and copies the report into that call's wor
   and the person hears so afterwards. Checking first would mean the driver holding the endpoint's
   roster, which only the interface fetches.
 
-- **A parent cannot hand a reference to a delegate it starts.** A parent working in a directory
-  nobody vouched for holds references and no filenames, and `spawn_agent` has no argument for
-  passing one on: quarantines do not cross, so a name from one would resolve to nothing or, worse,
-  to something else. A delegate has to list and read its way to the same file itself, which costs a
-  round and the tokens of a listing. Sharing one quarantine between the two would fix that and
-  would put a second place for every reference to resolve, which is the more expensive mistake.
-  Between the tasks of one board a message does carry references ([DELEGATE-45](#DELEGATE-45)),
-  by copying the slot into the receiver's quarantine under a name minted there, so the quarantines
-  stay apart. A parent and the delegate it starts have no such message.
+- **A delegate tells handed references apart by their order.** A handed reference carries no name,
+  since the name it had may be a file's, so a task that hands over more than one has to say what each
+  is for by its position ([DELEGATE-74](#DELEGATE-74)).
 
 - **A reference from a sender that met untrusted content is accepted by a gate that accepts a
   fallen context.** The gate that accepts a reference for a tool refuses such a context, because

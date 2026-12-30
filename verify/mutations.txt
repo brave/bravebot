@@ -1554,6 +1554,14 @@ mutation: a_reference_may_be_carried carries an id whose name is private
 file: crates/core/src/policy.rs
 replace: held && name.confidentiality == Confidentiality::Public => held
 
+mutation: a_slot_may_be_handed hands a name that holds no text
+file: crates/core/src/policy.rs
+replace: text && !directory => !directory
+
+mutation: a_slot_may_be_handed hands a directory
+file: crates/core/src/policy.rs
+replace: text && !directory => text
+
 mutation: a_reference_list_fits lets a list one reference over the cap through
 file: crates/core/src/policy.rs
 replace: count <= most => count <= most + 1

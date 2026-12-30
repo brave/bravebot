@@ -218,8 +218,9 @@ crates/core/src/policy.rs::a_replacement_keeps_a_use: r => ensures r ==> earlier
 crates/core/src/policy.rs::a_definition_may_be_started: r => ensures r ==> (by_a_person ==> for_a_person), r ==> (!by_a_person ==> for_a_planner), (by_a_person && for_a_person) ==> r, (!by_a_person && for_a_planner) ==> r,
 crates/core/src/policy.rs::a_team_send_is_allowed: r => ensures r ==> swarm, r ==> fields_fit, (r && integrity != Integrity::Trusted) ==> !worded, (fields_fit && swarm && (integrity == Integrity::Trusted || !worded)) ==> r,
 crates/core/src/policy.rs::a_team_message_fits: r => ensures r ==> text <= most, r ==> fields <= most, r ==> text + fields <= most, (text + fields <= most) ==> r,
-crates/core/src/policy.rs::a_reference_list_fits: r => ensures r ==> count <= most, (count <= most) ==> r,
 crates/core/src/policy.rs::names_an_earlier_entry: r => ensures r ==> 1 <= after && after <= at, (1 <= after && after <= at) ==> r,
+crates/core/src/policy.rs::a_reference_list_fits: r => ensures r ==> count <= most, (count <= most) ==> r,
+crates/core/src/policy.rs::a_slot_may_be_handed: r => ensures r ==> text, r ==> !directory, (text && !directory) ==> r,
 crates/core/src/policy.rs::a_reference_is_new: r => ensures r ==> !repeated, (!repeated) ==> r,
 crates/core/src/policy.rs::a_slot_may_be_carried: r => ensures r ==> text, r ==> !picture, r ==> !unread, r ==> !decoded, r ==> anywhere, (text && !picture && !unread && !decoded && anywhere) ==> r,
 crates/core/src/policy.rs::a_reference_may_be_carried: r => ensures r ==> held, r ==> name.confidentiality == Confidentiality::Public, (held && name.confidentiality == Confidentiality::Public) ==> r,
@@ -509,6 +510,8 @@ crates/core/src/remembered.rs::every_required_used: assumes requires
 crates/core/src/slot.rs::SlotId: assumes external_body
 crates/core/src/slot.rs::clone: assumes external
 crates/core/src/slot.rs::as_str: assumes external_body
+crates/core/src/slot.rs::HandedSlot: assumes external_body
+crates/core/src/slot.rs::clone: assumes external
 crates/core/src/slot.rs::SlotStore: assumes external_body
 crates/core/src/spec.rs::ExPathBuf: assumes external_type_specification
 crates/core/src/spec.rs::ExPathBuf: assumes external_body

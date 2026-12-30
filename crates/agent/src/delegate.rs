@@ -775,6 +775,9 @@ pub struct Seeded {
     /// report that read untrusted content reaches it as a reference and not as words
     /// (DELEGATE-40). Never read by the driver.
     pub reports: Vec<(String, &'static str, bravebot_core::value::Labelled<String>)>,
+    /// The slots its parent's call named in `references`, each held under a name this delegate
+    /// mints for itself (DELEGATE-74). Never read by the driver.
+    pub handed: Vec<bravebot_core::HandedSlot>,
     /// What it sends and receives messages with where it is a task of a team (DELEGATE-42). Set by
     /// the driver as it starts the task, and `None` for every other delegate.
     pub team: Option<crate::messages::Team>,
@@ -1108,6 +1111,7 @@ pub fn seed<S: Sink>(
         swarm_record: None,
         inherited: None,
         reports: Vec::new(),
+        handed: Vec::new(),
         team: None,
         deadline: None,
         pool_ticket: None,
@@ -1374,6 +1378,7 @@ pub fn run(
     task.swarm_record = seeded.swarm_record.clone();
     task.inherited = seeded.inherited.clone();
     task.dependency_reports = seeded.reports.clone();
+    task.handed = seeded.handed.clone();
     task.team = seeded
         .team
         .clone()

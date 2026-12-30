@@ -1170,8 +1170,9 @@ of capabilities, and gets back one report.
 | Parameter | |
 |---|---|
 | `kind` | `reader`, `checker` or `worker`, or the name of a [definition](../customize/agents.md). Only the kinds the run's own capabilities reach are offered: a `checker` is not offered the `worker`, and a `spawns:` line in a definition narrows the list further |
-| `task` | the whole of what the spawning planner tells the delegate; a person may type guidance for one running delegate later, which it reads at its next round |
+| `task` | all the spawning planner tells the delegate besides `references`; a person may type guidance for one running delegate later, which it reads at its next round |
 | `each` | optional; starts one delegate per entry, each told `task` followed by its own entry. An entry is a string or an object of `task`, `kind`, `model`, `effort`, `budget` and `after`; a key left out takes the call's value, and a refusal names the entry and starts none. `after` makes an entry wait for an earlier one (see [A fan-out with `each`](#a-fan-out-with-each)). One call starts at most eight; a further call with the same `task` starts more |
+| `references` | optional; the planner's references for the delegates to hold. See [Handing references to a delegate](#handing-references-to-a-delegate) |
 | `mcp_servers` | optional; the [MCP servers](../customize/mcp-servers.md) a `worker` keeps, out of the ones its parent may call. `[]` keeps none |
 | `budget` | optional; the most tokens each delegate may spend, as `500000`, `500k` or `2m`. Every request counts the whole conversation so far, so a figure buys a few dozen requests, not a few dozen thousand tokens of reading: `2m` is about thirty requests at 70k tokens each. It can only lower the budget a [definition](../customize/agents.md) sets |
 | `wake_after` | optional; how many of this call's delegates have to end before the planner is asked again, 1 unless given. A figure at or above the number of delegates the call starts means all of them |
@@ -1230,7 +1231,7 @@ working tree consistent and report what is left.
 
 A delegate holds its kind's capabilities **narrowed by its parent's**, so delegation redistributes
 authority and never creates it, and a kind asking for more gets a delegate without it. The planner
-supplies the task and nothing else. What a delegate is told about itself is a constant its kind
+supplies the task and any `references` it hands over, and nothing else. What a delegate is told about itself is a constant its kind
 chose, so there is no sentence the planner can write that changes what a delegate *is* rather than
 what it is doing.
 
@@ -1336,6 +1337,14 @@ and checkout come from the call, never from the report.
 ```json
 {"kind": "worker", "task": "Do your step.", "each": ["write notes.txt with three lines", {"task": "count the lines of notes.txt", "kind": "checker", "after": 1}]}
 ```
+
+## Handing references to a delegate
+
+`references` names up to eight of the planner's references, such as `["ref:0"]`, for every delegate
+of the call to hold. The delegate reads each under a name of its own and is not told a file's name or
+where a reference came from, so `task` says what each is for by its place in the list. A file the
+planner had only listed is read when the call is made, and the line on your screen says which. It is
+not available to a delegate that works in a checkout.
 
 ## A call's total budget
 

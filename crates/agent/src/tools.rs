@@ -17073,6 +17073,11 @@ fn spawn_entries<S: Sink, R: Reporter>(
         Some(late) => at == late.at,
         None => tasks.get(at).is_some_and(|entry| entry.after.is_none()),
     };
+    // Accepted, read and handed before any delegate starts, so a bad id starts none (DELEGATE-74).
+    let (handed, read_to_hand) = match hand_over(policy, tools, arguments) {
+        Ok(handed) => handed,
+        Err(refusal) => return Produced::problem(refusal),
+    };
     // The position and number of each delegate started here.
     let mut positions: Vec<(usize, crate::report::DelegateId)> = Vec::new();
 
@@ -17167,10 +17172,11 @@ fn spawn_entries<S: Sink, R: Reporter>(
         ) {
             Ok(spec) => spec,
             Err(unapproved) if started.is_empty() => {
-                return Produced {
+                let refused = Produced {
                     tree_is_full: unapproved.tree_is_full,
                     ..Produced::problem(format!("refused: {}", unapproved.denial))
                 };
+                return refused_after_reading(refused, &read_to_hand);
             }
             // Only what changes from one delegate to the next can refuse partway through a
             // fan-out: the tree filling up, and the time left running down to the reserve. The
@@ -17198,9 +17204,21 @@ fn spawn_entries<S: Sink, R: Reporter>(
                     Ok(wanted) => wanted,
                     Err((cause, refusal)) => {
                         policy.withdraw_delegate(spec, &cause, tasks.len());
-                        return Produced::problem(refusal);
+                        return refused_after_reading(Produced::problem(refusal), &read_to_hand);
                     }
                 };
+            // A handed reference names what is in the working directory: its address and whether
+            // a write would leave the file as it was are both about that tree.
+            if !handed.is_empty() && wanted.iter().any(Option::is_some) {
+                let cause = bravebot_core::delegate::CheckoutRefusal::HandedReferences;
+                policy.withdraw_delegate(spec, &cause, tasks.len());
+                let refused = Produced::problem(
+                    "error: 'references' cannot be given to a delegate that works in a checkout. \
+                     Leave out isolation, or leave out references and let the delegate find its \
+                     files in the checkout.",
+                );
+                return refused_after_reading(refused, &read_to_hand);
+            }
             for (at, wanted) in wanted.into_iter().enumerate() {
                 // A waiting entry's checkout is made when it starts, so it holds what was
                 // written while the entry waited.
@@ -17323,6 +17341,7 @@ fn spawn_entries<S: Sink, R: Reporter>(
             crate::delegate::seed(policy, spec, tools.remembering.filter(|_| made.is_none()));
         seeded.stop = stop;
         seeded.deadline = tools.deadline;
+        seeded.handed = handed.clone();
         let named = started_as.last().cloned().unwrap_or_default();
         match made.as_ref().is_some_and(|made| made.checkout().is_some()) {
             true => in_a_checkout.push(named),
@@ -17567,6 +17586,7 @@ fn spawn_entries<S: Sink, R: Reporter>(
     } else {
         format!("{} {kind_name} delegates started", started.len())
     };
+    let note = note_after_reading(note, &read_to_hand);
 
     produced.text = Labelled::trusted(body);
     produced.origin = format!("a {kind_name} delegate");
@@ -18508,6 +18528,75 @@ fn when_asked_again(started: usize, wake_after: usize, typed_lines_wake: bool) -
          again as each of the rest reports."
             .to_string()
     }
+}
+
+/// The ids a call hands its delegates, each as the planner wrote it (DELEGATE-74).
+fn references_asked(arguments: &Value) -> Result<Vec<Labelled<String>>, String> {
+    let refusal = || "error: 'references' must be a list of reference ids, as in [\"ref:0\"]";
+    match arguments.get("references") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(ids)) => ids
+            .iter()
+            .map(|id| {
+                let id = id.as_str().ok_or_else(|| refusal().to_string())?;
+                Ok(Labelled::new(
+                    id.to_string(),
+                    bravebot_core::label::Label::untrusted_public(),
+                ))
+            })
+            .collect(),
+        Some(_) => Err(refusal().to_string()),
+    }
+}
+
+/// The slots a call hands its delegates, and the files read to fill them.
+///
+/// The kernel accepts the ids. A file still waiting to be read is read here, into this run's own
+/// slot and through the gates any consumer of a slot goes through, so there is one copy of it and
+/// every holder of the name finds the same bytes.
+fn hand_over<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    arguments: &Value,
+) -> Result<(Vec<bravebot_core::HandedSlot>, Vec<String>), String> {
+    let named = references_asked(arguments)?;
+    if named.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let accepted = policy
+        .accept_references_for_delegate(&named, tools.slots)
+        .map_err(|denial| format!("refused: {denial}"))?;
+    let opened = materialise(
+        policy,
+        tools.workspace,
+        tools.slots,
+        "spawn_agent",
+        accepted.slots(),
+    )?;
+    let handed = policy
+        .hand_references(&accepted, tools.slots)
+        .map_err(|denial| format!("refused: {denial}"))?;
+    Ok((handed, opened))
+}
+
+/// The person's line for a `spawn_agent` call, naming the files read to hand them over. A read is
+/// theirs to know of whether or not a delegate then started (DELEGATE-74).
+fn note_after_reading(note: String, read: &[String]) -> String {
+    if read.is_empty() {
+        return note;
+    }
+    let read = format!("after reading {} to hand over", read.join(", "));
+    if note.is_empty() {
+        read
+    } else {
+        format!("{note}, {read}")
+    }
+}
+
+/// A `spawn_agent` refusal made after the files it hands over were read.
+fn refused_after_reading(mut refused: Produced, read: &[String]) -> Produced {
+    refused.note = note_after_reading(refused.note, read);
+    refused
 }
 
 /// How many of a `spawn_agent` call's delegates have to end before the planner is asked again

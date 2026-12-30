@@ -12,7 +12,8 @@ documented-by: docs/website/docs/reference/tools.md
 
 The call that starts a delegated agent. `kind`, `mcp_servers`, `budget`, `model` and `effort` are
 routing; `task`, the text of `each` and `goal` are content, and the `kind`, `model`, `effort` and
-`budget` of an `each` object are routing as the call's are. `model` selects from names a person
+`budget` of an `each` object are routing as the call's are. `references` is routing
+([AGENT-13](#AGENT-13)). `model` selects from names a person
 wrote before the turn ([AGENT-9](#AGENT-9)). The call answers as soon as the kernel has approved
 it, and the report follows later. What a delegate is, what it may do and how long it may live is
 [delegation.md](../delegation.md); this spec is the call surface.
@@ -94,8 +95,8 @@ quarantine, but the delegate is handed the same reference ([RUN-14](run.md#RUN-1
 
 The task comes from a context holding nothing an attacker wrote. The delegate cannot see the
 conversation it came from. A person can later type guidance for that delegate
-([DELEGATE-52](../delegation.md#DELEGATE-52)). The spawning planner's only further input to the
-delegate is advice sent with `job_output` and `send`, which the delegate reads as the planner's and
+([DELEGATE-52](../delegation.md#DELEGATE-52)). Besides the references the call hands
+([AGENT-13](#AGENT-13)), the spawning planner's only further input to the delegate is advice sent with `job_output` and `send`, which the delegate reads as the planner's and
 not the person's ([DELEGATE-71](../delegation.md#DELEGATE-71)). A compaction of the delegate's conversation sends the task
 again after the summary ([COMPACT-19](../compaction.md#COMPACT-19)).
 
@@ -567,3 +568,19 @@ The rounds and tokens it costs come inside the delegate's own bounds
 `verified-by: bravebot_core::policy::a_private_goal_or_one_after_untrusted_content_is_refused`
 `verified-by: bravebot_core::policy::a_goal_for_a_delegate_that_cannot_be_started_is_refused_and_changes_nothing`
 `verified-by: bravebot_core::policy::a_delegates_goal_is_its_parents_and_its_own_call_sets_only_its_childs`
+
+<a id="AGENT-13"></a>
+### AGENT-13: `references` names the planner's own references for each delegate of the call to hold
+
+`references` is optional: a list of reference ids, as in `["ref:0", "ref:3"]`. It selects which
+quarantined content another planner holds, which makes it routing. It applies to the call, so every
+delegate the call starts is handed all of them, and an entry of `each` cannot name its own. A value
+that is not a list of strings is refused, as are the lists
+[DELEGATE-74](../delegation.md#DELEGATE-74) says the kernel does not accept, and nothing starts.
+
+The ids are accepted, and any unread file among them is read, before the delegate gate is asked. A
+call the gate then refuses has still read the file, and the person is told so.
+
+`verified-by: bravebot_agent::turn::a_delegate_reads_the_reference_it_was_handed_and_is_not_told_the_files_name`
+`verified-by: bravebot_agent::turn::an_entry_that_waits_is_handed_the_references_of_its_call`
+`verified-by: bravebot_agent::turn::a_call_that_cannot_hand_its_references_starts_no_delegate`

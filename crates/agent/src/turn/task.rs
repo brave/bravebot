@@ -713,6 +713,9 @@ pub struct Task {
     /// delegate by the kernel's gate after its task, so a report that read untrusted content
     /// reaches it as a reference. Empty for every other turn.
     pub dependency_reports: Vec<(String, &'static str, bravebot_core::value::Labelled<String>)>,
+    /// The slots the call that started this delegate named in `references` (DELEGATE-74). Each is
+    /// held under a name minted here and described after the task. Empty for every other turn.
+    pub(crate) handed: Vec<bravebot_core::HandedSlot>,
     /// What a delegate that is a task of a team holds to send and receive messages with
     /// (DELEGATE-42, DELEGATE-44). Set by the driver when it starts the task and `None` for every
     /// other turn.
@@ -859,6 +862,7 @@ impl Task {
             images: Vec::new(),
             piped: None,
             dependency_reports: Vec::new(),
+            handed: Vec::new(),
             team: None,
             mcp_prompt: None,
             event_read: None,

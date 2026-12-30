@@ -1924,6 +1924,17 @@ pub(crate) fn output_label(facts: OutputFacts, opaque: Label) -> (Label, OutputR
     (opaque, OutputRoad::Opaque)
 }
 
+/// The ids [`Policy::accept_references_for_delegate`] let through, and only that method makes one.
+#[derive(Debug)]
+pub struct AcceptedReferences(Vec<SlotId>);
+
+impl AcceptedReferences {
+    /// The names, for reading the file behind one that is still waiting on it.
+    pub fn slots(&self) -> &[SlotId] {
+        &self.0
+    }
+}
+
 /// The reference monitor for exactly one turn.
 ///
 /// Not `Clone`. [`Policy::finish`] takes `self`, so a policy cannot outlive its turn. The one copy
@@ -14128,6 +14139,132 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         Ok(SlotId::new(name))
     }
 
+    /// Accept the reference ids a `spawn_agent` call named in `references`, for the delegates it
+    /// starts to hold (DELEGATE-74).
+    ///
+    /// Each id passes [`Policy::accept_reference`], so the name is public and the context has met
+    /// nothing untrusted. It must name text `own` holds: a processor's choice is not text, and a
+    /// directory a listing stopped at has nothing behind it. A list longer than a message's, or
+    /// one naming an id twice, is refused. All or nothing, and a refusal names the position of an
+    /// id and nothing about the slot.
+    pub fn accept_references_for_delegate(
+        &mut self,
+        named: &[Labelled<String>],
+        own: &crate::slot::SlotStore,
+    ) -> Gated<AcceptedReferences> {
+        let refused = |policy: &mut Self, why: String| {
+            policy.deny(
+                "reference",
+                Principle::Confinement,
+                format!("spawn_agent.references: {why}, so no delegate was started"),
+            )
+        };
+        if !a_reference_list_fits(named.len(), crate::message::MOST_TEAM_REFERENCES) {
+            let most = crate::message::MOST_TEAM_REFERENCES;
+            return Err(refused(
+                self,
+                format!("a call hands at most {most} references"),
+            ));
+        }
+        let mut accepted: Vec<SlotId> = Vec::with_capacity(named.len());
+        for (index, name) in named.iter().enumerate() {
+            let place = index + 1;
+            let slot = self.accept_reference("spawn_agent", "references", name)?;
+            if !a_reference_is_new(accepted.contains(&slot)) {
+                return Err(refused(
+                    self,
+                    format!("reference {place} repeats an earlier one"),
+                ));
+            }
+            if !a_slot_may_be_handed(own.holds_text(&slot), own.names_a_directory(&slot)) {
+                return Err(refused(
+                    self,
+                    format!(
+                        "reference {place} names no content you hold that can be handed over (a \
+                         processor's choice and a directory are not content)"
+                    ),
+                ));
+            }
+            accepted.push(slot);
+        }
+        Ok(AcceptedReferences(accepted))
+    }
+
+    /// The accepted slots themselves, for the delegates of the call to hold. Each must be filled
+    /// by now: the caller reads the file behind one that was not, through the gates any consumer
+    /// of a slot goes through.
+    pub fn hand_references(
+        &mut self,
+        accepted: &AcceptedReferences,
+        own: &crate::slot::SlotStore,
+    ) -> Gated<Vec<crate::slot::HandedSlot>> {
+        accepted
+            .0
+            .iter()
+            .map(|slot| {
+                let handed = own.hand(slot).ok_or_else(|| {
+                    self.deny(
+                        "reference",
+                        Principle::Confinement,
+                        format!("spawn_agent.references: {slot} holds nothing yet"),
+                    )
+                })?;
+                self.allow(
+                    "reference",
+                    format!("{slot} may be held by the delegates of this spawn_agent call"),
+                );
+                Ok(handed)
+            })
+            .collect()
+    }
+
+    /// Hold a slot this run's parent handed over, under a name minted here, and describe it for
+    /// the opening of the run (DELEGATE-74).
+    ///
+    /// The description is fixed words, the new name, the slot's place in the call's list, the counts
+    /// and the label. It never says where the slot came from: its origin and path may be a file's name out of a listing nobody
+    /// vouched for.
+    pub fn receive_reference(
+        &mut self,
+        slot: SlotId,
+        handed: &crate::slot::HandedSlot,
+        place: usize,
+        of: usize,
+        slots: &mut crate::slot::SlotStore,
+    ) -> Gated<crate::reference::Reference> {
+        let measured = slots.receive(slot.clone(), handed).map_err(|e| Denial {
+            principle: Principle::Confinement,
+            message: format!("{slot} could not be handed over: {e}"),
+        })?;
+        let Some(label) = slots.label_of(&slot) else {
+            return Err(self.deny(
+                "reference",
+                Principle::Confinement,
+                format!("{slot} holds nothing"),
+            ));
+        };
+        self.sink.emit(Event::SlotWritten {
+            slot: slot.clone(),
+            label,
+        });
+        let is_a_file = slots.path_of(&slot, &PathAuthority::mint()).is_some();
+        let media = slots.picture_of(&slot).map(str::to_string);
+        let mut reference = crate::reference::Reference::new(
+            slot,
+            format!("reference {place} of {of} that your parent handed you"),
+            measured.lines,
+            measured.bytes,
+            label,
+        );
+        if is_a_file {
+            reference.kind = crate::reference::Kind::File;
+        }
+        if let Some(media) = media {
+            reference = reference.of_a_picture(media);
+        }
+        Ok(self.made_here(reference))
+    }
+
     /// Accept the reference ids a delegate of a team named in a message's `refs` field, and resolve
     /// each, once and now, to a copy of the slot it names in the sender's own quarantine `own`
     /// (DELEGATE-45).
@@ -14704,6 +14841,19 @@ pub fn names_an_earlier_entry(after: u64, at: u64) -> bool {
 fn a_reference_list_fits(count: usize, most: usize) -> bool {
     // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
     count <= most
+}
+
+/// Whether a slot may be handed to a delegate: it holds text, and it does not stand for a
+/// directory (DELEGATE-74).
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> text,
+        r ==> !directory,
+        (text && !directory) ==> r,
+))]
+fn a_slot_may_be_handed(text: bool, directory: bool) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    text && !directory
 }
 
 /// Whether an id is new to its message: it does not repeat an earlier one, so a slot is copied
@@ -31381,6 +31531,116 @@ five
 
         fn ids(named: &[Labelled<String>]) -> crate::message::CarriedReferences {
             crate::message::CarriedReferences::new(named.to_vec())
+        }
+
+        /// DELEGATE-74. A `spawn_agent` call's ids are accepted only for text the caller's own
+        /// store holds, at most a message's count of them and none twice, and only while the context
+        /// has met nothing untrusted. What the receiver is told of one is its place, a name minted
+        /// there, the counts and the label.
+        ///
+        /// Rejects: a gate that accepts an unknown name, a choice, a repeat, a longer list, a
+        /// private name or a tainted context, one that accepts a list in part, a refusal that says
+        /// anything of the slot, and a description built from where the slot came from.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_reference_is_handed_to_a_delegate_without_saying_where_it_came_from() {
+            let mut own = a_store_holding(Label::untrusted_public(), "THE-SENDERS-PAGE");
+            own.defer(
+                SlotId::new("ref:1"),
+                "NAME-FROM-A-LISTING.md",
+                Label::untrusted_private(),
+            )
+            .expect("reserved");
+            own.store_choice(
+                SlotId::new("ref:2"),
+                Labelled::new(1u8, Label::untrusted_public()),
+            )
+            .expect("a choice");
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+
+            let accepted = policy
+                .accept_references_for_delegate(&[argument("ref:0"), argument("ref:1")], &own)
+                .expect("text the sender holds, read or not");
+            assert_eq!(accepted.slots().len(), 2);
+            assert!(
+                policy.hand_references(&accepted, &own).is_err(),
+                "a slot with no bytes yet was handed"
+            );
+
+            let too_many = vec![argument("ref:0"); crate::message::MOST_TEAM_REFERENCES + 1];
+            for (named, said) in [
+                (
+                    vec![argument("ref:0"), argument("ref:9")],
+                    "reference 2 names no",
+                ),
+                (vec![argument("ref:2")], "reference 1 names no"),
+                (
+                    vec![argument("ref:0"), argument("ref:0")],
+                    "reference 2 repeats",
+                ),
+                (too_many, "at most"),
+            ] {
+                let refused = policy
+                    .accept_references_for_delegate(&named, &own)
+                    .expect_err("refused");
+                assert!(refused.to_string().contains(said), "{refused}");
+                assert!(!refused.to_string().contains("NAME-FROM"), "{refused}");
+            }
+            let private = Labelled::new("ref:0".to_string(), Label::untrusted_private());
+            assert!(
+                policy
+                    .accept_references_for_delegate(&[private], &own)
+                    .is_err()
+            );
+
+            // Read by now, under a path the sender's own planner was never shown.
+            let mut filled = crate::slot::SlotStore::new();
+            filled
+                .writer_for(SlotId::new("ref:1"), Label::untrusted_private())
+                .expect("a writer")
+                .write("BODY")
+                .expect("written");
+            filled.set_home(
+                &SlotId::new("ref:1"),
+                crate::slot::Home::Only {
+                    path: "NAME-FROM-A-LISTING.md".to_string(),
+                    named_by: SlotId::new("ref:1"),
+                },
+            );
+            let accepted = policy
+                .accept_references_for_delegate(&[argument("ref:1")], &filled)
+                .expect("accepted");
+            let handed = policy.hand_references(&accepted, &filled).expect("handed");
+            let mut receiver = crate::slot::SlotStore::new();
+            let told = policy
+                .receive_reference(SlotId::new("ref:0"), &handed[0], 1, 1, &mut receiver)
+                .expect("received")
+                .describe();
+            assert!(
+                told.starts_with(
+                    "[ref:0] reference 1 of 1 that your parent handed you (1 lines, 4 bytes, \
+                     (U,priv))"
+                ),
+                "{told}"
+            );
+            assert!(!told.contains("NAME-FROM"), "{told}");
+
+            // The answer may still go over that file only, and a refusal does not say the name the
+            // sender had for it.
+            let home = receiver.home_of(&SlotId::new("ref:0"), &PathAuthority::mint());
+            assert!(
+                matches!(&home, crate::slot::Home::Only { named_by, .. } if *named_by != SlotId::new("ref:1")),
+                "where the answer may be written was lost, or names the sender's slot"
+            );
+
+            policy.absorb(Integrity::Untrusted);
+            assert!(
+                policy
+                    .accept_references_for_delegate(&[argument("ref:0")], &own)
+                    .is_err(),
+                "a tainted context chose what a delegate holds"
+            );
         }
 
         /// DELEGATE-45. A reference id is accepted for a message only through

@@ -72941,6 +72941,358 @@ fn an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_reque
     }
 }
 
+/// One turn in `workspace` with nothing vouched for. Returns every request and what the person
+/// was shown.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_handing_references(
+    workspace: &Workspace,
+    rules: Vec<(&'static str, Vec<String>)>,
+) -> (Vec<String>, bravebot_agent::report::RecordingReporter) {
+    let (endpoint, received) = serve_by_marker(rules);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        workspace,
+        &Task::new("ASK-HANDED"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new("/work"),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+    (every_request(&received), reporter)
+}
+
+/// DELEGATE-74. A reference named in `references` is held by the delegate under its own id, so a
+/// processor there reads the file the parent found. Nothing the delegate is told says where it
+/// came from, and the person is told the file was read to hand it over.
+///
+/// Rejects: a delegate that starts with nothing and has to find the file again, a description or
+/// a task that carries the file's name or bytes into the delegate's planner, a name that resolves
+/// to other bytes in the delegate, and a file read with no line saying so.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_reads_the_reference_it_was_handed_and_is_not_told_the_files_name() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-reference");
+    std::fs::write(scratch.path.join(HOSTILE_NAME), "HANDED-BYTES\n").expect("written");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (requests, reporter) = a_turn_handing_references(
+        &workspace,
+        vec![
+            (
+                "ASK-HANDED",
+                vec![
+                    tool_request("list_files", r#"{"directory":"."}"#),
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"HANDED-TASK","references":["ref:1"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "HANDED-TASK",
+                vec![
+                    tool_request(
+                        "spawn_processor",
+                        r#"{"instruction":"PROCESS-HANDED","reads":["ref:0"]}"#,
+                    ),
+                    reply_with("REPORTED"),
+                ],
+            ),
+            ("PROCESS-HANDED", vec![reply_with("an answer")]),
+        ],
+    );
+
+    let delegate: Vec<&String> = requests
+        .iter()
+        .filter(|body| body.contains("HANDED-TASK") && !body.contains("ASK-HANDED"))
+        .collect();
+    assert_eq!(delegate.len(), 2, "{requests:#?}");
+    assert!(
+        delegate[0].contains("[ref:0] reference 1 of 1 that your parent handed you"),
+        "{}",
+        delegate[0]
+    );
+    for body in requests
+        .iter()
+        .filter(|body| !body.contains("PROCESS-HANDED") || body.contains("HANDED-TASK"))
+    {
+        assert!(!body.contains("HOSTILE"), "a planner read the name: {body}");
+        assert!(
+            !body.contains("HANDED-BYTES"),
+            "a planner read the file: {body}"
+        );
+    }
+    assert!(
+        requests.iter().any(|body| !body.contains("HANDED-TASK")
+            && body.contains("PROCESS-HANDED")
+            && body.contains("HANDED-BYTES")),
+        "the processor was not given the file"
+    );
+    assert!(
+        reporter.finished.iter().any(|activity| activity
+            .note
+            .as_deref()
+            .is_some_and(|note| note.contains("after reading") && note.contains(HOSTILE_NAME))),
+        "{:?}",
+        reporter.finished
+    );
+}
+
+/// DELEGATE-74, DELEGATE-73. An entry the driver starts later is handed the same references as the
+/// one that started with the call.
+///
+/// Rejects: handing over at the call only, or to the first entry only.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_entry_that_waits_is_handed_the_references_of_its_call() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-to-a-chain");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (requests, _) = a_turn_handing_references(
+        &workspace,
+        vec![
+            (
+                "ASK-HANDED",
+                vec![
+                    tool_request("list_files", r#"{"directory":"."}"#),
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"DO","references":["ref:1"],"each":["HANDED-FIRST",{"task":"HANDED-LATER","after":1}]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            ("HANDED-LATER", vec![reply_with("LATER-REPORT")]),
+            ("HANDED-FIRST", vec![reply_with("FIRST-REPORT")]),
+        ],
+    );
+
+    for marker in ["HANDED-FIRST", "HANDED-LATER"] {
+        assert!(
+            requests.iter().any(|body| !body.contains("ASK-HANDED")
+                && body.contains(marker)
+                && body.contains("reference 1 of 1 that your parent handed you")),
+            "{marker} was handed nothing: {requests:#?}"
+        );
+    }
+}
+
+/// DELEGATE-74. A call naming a reference the planner does not hold, or handing references to a
+/// delegate that would work in a checkout, starts no delegate.
+///
+/// Rejects: dropping the bad id and starting anyway, and an address out of the working directory
+/// held by a delegate whose files are another tree's.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_call_that_cannot_hand_its_references_starts_no_delegate() {
+    for (call, said, read) in [
+        (
+            r#"{"kind":"reader","task":"NEVER-STARTED","references":["ref:1","ref:9"]}"#,
+            "reference 2 names no content you hold",
+            false,
+        ),
+        (
+            r#"{"kind":"reader","task":"NEVER-STARTED","references":"ref:1"}"#,
+            "must be a list of reference ids",
+            false,
+        ),
+        (
+            r#"{"kind":"worker","task":"NEVER-STARTED","references":["ref:1"],"isolation":"checkout"}"#,
+            "cannot be given to a delegate that works in a checkout",
+            true,
+        ),
+        (
+            r#"{"kind":"nobody","task":"NEVER-STARTED","references":["ref:1"]}"#,
+            "refused: ",
+            true,
+        ),
+    ] {
+        let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-refused");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (requests, reporter) = a_turn_handing_references(
+            &workspace,
+            vec![(
+                "ASK-HANDED",
+                vec![
+                    tool_request("list_files", r#"{"directory":"."}"#),
+                    tool_request("spawn_agent", call),
+                    reply_with("done"),
+                ],
+            )],
+        );
+        assert_eq!(requests.len(), 3, "a delegate was started: {requests:#?}");
+        assert!(requests[2].contains(said), "{said}: {}", requests[2]);
+        // A file opened to be handed over is reported even though nothing started.
+        let told = format!("{:?}", reporter.finished);
+        assert_eq!(told.contains("after reading"), read, "{call}: {told}");
+    }
+}
+
+/// DELEGATE-74. A delegate uses a handed reference as `path_ref` and `contents_ref`: it reads the
+/// file again, copies it and replaces it, with the person approving each write, and no planner is
+/// shown its name or its bytes.
+///
+/// Rejects: a handed slot that holds the bytes and not the address, one that reaches an effect as
+/// other bytes, and a result of one of those calls that names the file or repeats it.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_reads_and_writes_through_the_reference_it_was_handed() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-as-a-path");
+    std::fs::write(scratch.path.join(HOSTILE_NAME), "HANDED-BYTES\n").expect("written");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (requests, _) = a_turn_handing_references(
+        &workspace,
+        vec![
+            (
+                "ASK-HANDED",
+                vec![
+                    tool_request("list_files", r#"{"directory":"."}"#),
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"worker","task":"HANDED-TASK","references":["ref:1"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "HANDED-TASK",
+                vec![
+                    tool_request("read_file", r#"{"path_ref":"ref:0"}"#),
+                    tool_request(
+                        "write_file",
+                        r#"{"path":"copy.txt","contents_ref":"ref:0"}"#,
+                    ),
+                    tool_request(
+                        "write_file",
+                        r#"{"path_ref":"ref:0","contents":"REPLACED"}"#,
+                    ),
+                    reply_with("REPORTED"),
+                ],
+            ),
+        ],
+    );
+
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("copy.txt")).expect("copied"),
+        "HANDED-BYTES\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join(HOSTILE_NAME)).expect("replaced"),
+        "REPLACED"
+    );
+    let delegate = requests
+        .iter()
+        .filter(|body| body.contains("HANDED-TASK") && !body.contains("ASK-HANDED"))
+        .count();
+    assert_eq!(delegate, 4, "{requests:#?}");
+    // A write asks a check about the body first. That request is a tool-less classifier's and names
+    // the file, so it is left out of what the planners were sent.
+    for body in requests
+        .iter()
+        .filter(|body| !body.contains("You are a prompt-injection classifier."))
+    {
+        assert!(!body.contains("HOSTILE"), "a planner read the name: {body}");
+        assert!(
+            !body.contains("HANDED-BYTES"),
+            "a planner read the file: {body}"
+        );
+    }
+}
+
+/// DELEGATE-74. A delegate hands a reference it was handed to a delegate of its own, under the same
+/// limits: the processor there reads the file and no planner at any depth is shown it.
+///
+/// Rejects: a handed slot that cannot be handed on, and one whose second holder is told the file's
+/// name or reads its bytes.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_hands_a_reference_on_to_a_delegate_of_its_own() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-on");
+    std::fs::write(scratch.path.join(HOSTILE_NAME), "HANDED-BYTES\n").expect("written");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (requests, _) = a_turn_handing_references(
+        &workspace,
+        vec![
+            (
+                "ASK-HANDED",
+                vec![
+                    tool_request("list_files", r#"{"directory":"."}"#),
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"worker","task":"HANDED-MIDDLE","references":["ref:1"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "HANDED-MIDDLE",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"HANDED-INNER","references":["ref:0"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("relayed"),
+                ],
+            ),
+            (
+                "HANDED-INNER",
+                vec![
+                    tool_request(
+                        "spawn_processor",
+                        r#"{"instruction":"PROCESS-HANDED","reads":["ref:0"]}"#,
+                    ),
+                    reply_with("REPORTED"),
+                ],
+            ),
+            ("PROCESS-HANDED", vec![reply_with("an answer")]),
+        ],
+    );
+
+    let inner: Vec<&String> = requests
+        .iter()
+        .filter(|body| body.contains("HANDED-INNER") && !body.contains("HANDED-MIDDLE"))
+        .collect();
+    assert_eq!(inner.len(), 2, "{requests:#?}");
+    assert!(
+        inner[0].contains("[ref:0] reference 1 of 1 that your parent handed you"),
+        "{}",
+        inner[0]
+    );
+    // The processor's request is the only one that is nobody's planner.
+    let (processor, planners): (Vec<&String>, Vec<&String>) = requests
+        .iter()
+        .partition(|body| body.contains("PROCESS-HANDED") && !body.contains("HANDED-INNER"));
+    assert!(
+        processor.iter().any(|body| body.contains("HANDED-BYTES")),
+        "the processor was not given the file: {requests:#?}"
+    );
+    for body in planners {
+        assert!(!body.contains("HOSTILE"), "a planner read the name: {body}");
+        assert!(
+            !body.contains("HANDED-BYTES"),
+            "a planner read the file: {body}"
+        );
+    }
+}
+
 /// DELEGATE-73, DELEGATE-37. An entry whose dependency did not finish is not started, neither is
 /// one waiting for that entry, and the planner is told which.
 ///

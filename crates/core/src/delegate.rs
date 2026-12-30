@@ -1798,6 +1798,9 @@ pub enum CheckoutRefusal {
     AlreadyInCheckout,
     /// The sandbox mode is `read-only`, and a checkout writes an entry into the repository.
     ReadOnlySandbox,
+    /// The call hands references, which name what is in the working directory and not in a
+    /// checkout of it.
+    HandedReferences,
     /// The directory for checkouts would sit inside the working directory.
     InsideWorkingDirectory,
     /// A directory opened beside the working directory holds the working directory.
@@ -1819,6 +1822,7 @@ impl CheckoutRefusal {
             Self::Reader => "reader-has-no-checkout",
             Self::AlreadyInCheckout => "already-in-a-checkout",
             Self::ReadOnlySandbox => "read-only-sandbox",
+            Self::HandedReferences => "handed-references",
             Self::InsideWorkingDirectory => "inside-working-directory",
             Self::OpenedHoldsWorkingDirectory(_) => "opened-directory-holds-working-directory",
             Self::OpenedHoldsCheckouts(_) => "opened-directory-holds-checkouts",

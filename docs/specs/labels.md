@@ -23,7 +23,7 @@ guards:
       - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
       - crates/agent/src/swarm_record.rs: 1
-      - crates/agent/src/tools.rs: 39
+      - crates/agent/src/tools.rs: 40
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/need_input.rs: 1
       - crates/agent/src/tools/team_board.rs: 2
@@ -47,7 +47,7 @@ guards:
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
       - crates/core/src/board.rs: 5
-      - crates/core/src/policy.rs: 207
+      - crates/core/src/policy.rs: 209
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/adaptive_adversarial.rs: 6
@@ -148,7 +148,7 @@ guards:
       - crates/core/src/policy.rs: 93
   - symbol: SlotStore::path_of
     sites:
-      - crates/core/src/policy.rs: 5
+      - crates/core/src/policy.rs: 6
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::verbatim_of
     sites:
@@ -156,7 +156,7 @@ guards:
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::home_of
     sites:
-      - crates/core/src/policy.rs: 2
+      - crates/core/src/policy.rs: 3
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::origin_of
     sites:
@@ -326,7 +326,7 @@ guards:
   - symbol: Policy::accept_reference
     sites:
       - crates/agent/src/tools.rs: 1
-      - crates/core/src/policy.rs: 4
+      - crates/core/src/policy.rs: 5
   - symbol: Policy::accept_reference_for_message
     sites:
       - crates/agent/src/delegate.rs: 1
@@ -822,6 +822,9 @@ file or holding a decoding, since the copy keeps only the label. It does not
 refuse a context that has met something untrusted, because the copy is only written into the
 receiver's quarantine under the slot's own label, so a caller that passed it another delegate's
 store or used a copy as a destination, a `path_ref` or a release would change what it decides.
+`Policy::accept_references_for_delegate` asks `accept_reference` of each id a `spawn_agent` call
+lists in `references` ([DELEGATE-74](delegation.md#DELEGATE-74)), so the same two refusals hold for
+the slots a delegate is handed.
 
 `verified-by: bravebot_agent::tools::tests::activity::a_call_line_names_its_reference_inside_the_kernel`
 `verified-by: bravebot_agent::tools::tests::todos::a_task_list_is_named_inside_the_reshape_that_builds_it`

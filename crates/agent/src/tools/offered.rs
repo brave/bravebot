@@ -1991,8 +1991,15 @@ fn table(
                     },
                     "task": {
                         "type": "string",
-                        "description": "All it will know: it sees nothing of yours. Name \
-                                        paths, commands and what to report."
+                        "description": "All it will know besides references. Name paths, \
+                                        commands and what to report."
+                    },
+                    "references": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Ids you hold, e.g. ref:0, handed to every delegate. It \
+                                        is told their order, not your ids: say in task what \
+                                        each is. Not with a checkout."
                     },
                     "each": {
                         "type": "array",

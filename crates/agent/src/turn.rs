@@ -4620,6 +4620,23 @@ where
     {
         said.push_str(crate::delegate::checkout_notice(checkout).trim_end());
     }
+    // What a delegate was handed by reference is said with its task, as its checkout is, so a
+    // compaction that sends the task again sends it too (DELEGATE-74). Each description is the
+    // kernel's: fixed words, a name minted here, the counts and the label.
+    for (place, handed) in (1..).zip(&task.handed) {
+        let slot = conversation.next_reference();
+        let reference = policy
+            .receive_reference(
+                slot,
+                handed,
+                place,
+                task.handed.len(),
+                conversation.quarantine(),
+            )
+            .map_err(|d| TurnError::Precommit(d.to_string()))?;
+        said.push_str("\n\n");
+        said.push_str(&reference.describe());
+    }
     // Nothing was typed, attached or pasted: a provider that requires content in every user
     // message would refuse the request this would otherwise add an empty one to, and the turn
     // already has something to say from the piped input or the context files above. A command
