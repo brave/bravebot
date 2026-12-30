@@ -213,7 +213,7 @@ fn a_delegate_a_skill_moved_to_another_model_is_not_recorded() {
     assert!(fixture.recorded().is_empty());
 }
 
-/// DELEGATE-74: a definition that answers in a declared shape runs no check, and the person is
+/// DELEGATE-75: a definition that answers in a declared shape runs no check, and the person is
 /// told.
 ///
 /// Rejects: a check run after an answer that had no tools, and the entry refusing the delegate.

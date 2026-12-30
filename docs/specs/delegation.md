@@ -4275,7 +4275,7 @@ is kept ([CHECKOUT-15](checkouts.md#CHECKOUT-15)), and as the last command that 
 failed-command loop reads ([OPEN-1](open-loops.md#OPEN-1)).
 
 Only how the check ended is read ([RUN-13](tools/run.md#RUN-13)). Besides that accounting it goes
-three places: a fixed sentence after the delegate's report, for the planner and the person; a
+three places: a fixed sentence before the delegate's report, for the planner and the person; a
 `delegate_check` event in the trail; and, where the check ran to its end, one line holding the
 definition's name, the model and `pass`, appended to `delegate-outcomes/` under the person's state
 directory for the working directory. No incognito session writes the line. What the check prints

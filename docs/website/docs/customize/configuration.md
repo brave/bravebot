@@ -1073,7 +1073,7 @@ pool name refuses the whole board. A pool grants no permission and does not lift
 ```
 
 For the delegate definition `fixer`, give a program and its arguments. When a `fixer` delegate
-finishes, bravebot runs that check in its workspace and says after the delegate's report whether it
+finishes, bravebot runs that check in its workspace and says before the delegate's report whether it
 passed or failed, and on which model. It does not retry the delegate or change its model. A delegate
 that was stopped, or that ended with an error, is not checked.
 

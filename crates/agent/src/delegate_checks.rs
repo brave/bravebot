@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(mode(&path(&home, root)), 0o600);
     }
 
-    /// DELEGATE-74: the check runs the words the person wrote, so no character of one is read as
+    /// DELEGATE-75: the check runs the words the person wrote, so no character of one is read as
     /// shell syntax, a pattern or a variable.
     ///
     /// Rejects: words joined with spaces, and a quote inside a word left to end its quoting.
