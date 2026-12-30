@@ -21981,6 +21981,257 @@ fn bravebot_logs_prints_what_a_running_session_kept_without_attaching() {
     host.wait().ok();
 }
 
+/// What a `--plain` line comes to when it is typed in `cwd` with nothing at the terminal but the
+/// end of its input: the status, and everything the terminal showed.
+#[cfg(unix)]
+fn a_plain_line_in(home: &ShortHome, cwd: &Path, arguments: &[&str]) -> (Option<i32>, String) {
+    let output = in_a_terminal_run(&home.0, Some(cwd), AT_A_GATEWAY, arguments);
+    let (transcript, _) = said(&output);
+    (output.status.code(), transcript)
+}
+
+/// Whether `transcript` is a session in lines of its own, which puts the startup question, and not
+/// one that joined a running session.
+#[cfg(unix)]
+fn started_its_own(transcript: &str) -> bool {
+    transcript.contains("trust this directory?") && !transcript.contains("Attached to")
+}
+
+/// BG-20: `--plain` in the directory of a running session attaches to it, and `--fresh` or an
+/// incognito session starts its own there. The regressions it rejects are a new session started
+/// over the running one, a flag that is accepted and still attaches, and an incognito session that
+/// reads the roster.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_plain_session_joins_the_one_running_in_its_directory_unless_fresh_or_incognito() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, socket) = a_started_host(&home, &gateway, "{}");
+    let work = home.0.join("work");
+
+    for arguments in [
+        &["--plain", "--fresh"][..],
+        &["--safe", "--plain", "--fresh"][..],
+        &["--incognito", "--plain"][..],
+    ] {
+        let (status, transcript) = a_plain_line_in(&home, &work, arguments);
+        assert_eq!(status, Some(0), "{arguments:?}: {transcript}");
+        assert!(started_its_own(&transcript), "{arguments:?}: {transcript}");
+        assert!(
+            !transcript.contains("already running"),
+            "{arguments:?}: {transcript}"
+        );
+    }
+
+    // Each line is typed once what it answers has been drawn, so the reply asserted on is one the
+    // session wrote after this terminal joined it.
+    let mut terminal = in_a_terminal_command(&home.0, Some(&work), AT_A_GATEWAY, &["--plain"]);
+    let mut joined = terminal
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("script runs the built binary in a terminal");
+    let mut keys = joined.stdin.take().expect("the terminal's input");
+    let mut screen = joined.stdout.take().expect("the terminal's output");
+    let (drew, drawn) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut chunk = [0u8; 1024];
+        while let Ok(read @ 1..) = screen.read(&mut chunk) {
+            drew.send(chunk[..read].to_vec()).ok();
+        }
+    });
+    let mut bytes = Vec::new();
+    for (typed, then) in [
+        ("", "trust this directory?"),
+        ("y\n", "all done"),
+        ("/detach\n", "Detached from"),
+    ] {
+        keys.write_all(typed.as_bytes()).expect("type a line");
+        while !String::from_utf8_lossy(&bytes).contains(then) {
+            let Ok(chunk) = drawn.recv_timeout(Duration::from_secs(60)) else {
+                joined.kill().ok();
+                panic!("never drew {then:?}: {}", String::from_utf8_lossy(&bytes));
+            };
+            bytes.extend(chunk);
+        }
+    }
+    // The input stays open until the terminal's output ends, so a client that went on to read
+    // another line is reported here and does not hang the test.
+    loop {
+        match drawn.recv_timeout(Duration::from_secs(60)) {
+            Ok(chunk) => bytes.extend(chunk),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                joined.kill().ok();
+                panic!(
+                    "never ended after /detach: {}",
+                    String::from_utf8_lossy(&bytes)
+                );
+            }
+        }
+    }
+    let status = joined.wait().expect("the join ends");
+    drop(keys);
+    reader.join().expect("the reader ends");
+    let transcript = String::from_utf8_lossy(&bytes);
+    assert_eq!(status.code(), Some(0), "{transcript}");
+    for said in [
+        "Session 3f2a9c1e is already running in this directory",
+        "bravebot --plain --fresh",
+        "Attached to",
+    ] {
+        assert!(transcript.contains(said), "{said:?}: {transcript}");
+    }
+
+    let mut held = std::os::unix::net::UnixStream::connect(&socket).expect("attach");
+    writeln!(held, "{}\nattach", a_token(&socket)).expect("attach");
+    let mut answer = String::new();
+    BufReader::new(&mut held)
+        .read_line(&mut answer)
+        .expect("an answer");
+    assert_eq!(answer.trim(), "ok");
+    let (status, transcript) = a_plain_line_in(&home, &work, &["--plain"]);
+    assert_ne!(status, Some(0), "{transcript}");
+    assert!(
+        transcript.contains("A terminal is attached to fix the build already."),
+        "{transcript}"
+    );
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "{transcript}"
+    );
+    drop(held);
+
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
+}
+
+/// BG-20: a session running in another directory, or in the parent of this one, is not joined, and
+/// neither is one that has stopped. The regressions it rejects are a match on any running session,
+/// a match on a directory above, and a stopped session started again.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plain_session_starts_its_own_where_nothing_runs_in_its_directory() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, _socket) = a_started_host(&home, &gateway, "{}");
+    let work = home.0.join("work");
+    let below = work.join("below");
+    let elsewhere = home.0.join("elsewhere");
+    for directory in [&below, &elsewhere] {
+        std::fs::create_dir_all(directory).expect("a directory to start in");
+    }
+
+    for cwd in [&elsewhere, &below] {
+        let (status, transcript) = a_plain_line_in(&home, cwd, &["--plain"]);
+        assert_eq!(status, Some(0), "{cwd:?}: {transcript}");
+        assert!(started_its_own(&transcript), "{cwd:?}: {transcript}");
+    }
+
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
+    let (status, transcript) = a_plain_line_in(&home, &work, &["--plain"]);
+    assert_eq!(status, Some(0), "{transcript}");
+    assert!(started_its_own(&transcript), "{transcript}");
+
+    // A roster that cannot be listed starts a session too.
+    let jobs = home.0.join(".bravebot").join("jobs");
+    std::fs::remove_dir_all(&jobs).expect("the roster is removed");
+    std::fs::write(&jobs, "not a directory").expect("a file in its place");
+    let (status, transcript) = a_plain_line_in(&home, &work, &["--plain"]);
+    assert_eq!(status, Some(0), "{transcript}");
+    assert!(started_its_own(&transcript), "{transcript}");
+}
+
+/// BG-20: where a running session would not work under a flag the line carried, the line says so,
+/// names the flag and starts its own, and where two are running neither is joined and both ids are
+/// named. The regressions it rejects are a flag dropped on the way into a session, a line refused
+/// for a flag a new session applies, and one of two sessions chosen for the person.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plain_session_joins_neither_of_two_and_none_with_a_flag_it_would_drop() {
+    const OTHER: &str = "11112222-2222-4222-8222-222222222222";
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, _socket) = a_started_host(&home, &gateway, "{}");
+    let work = home.0.join("work");
+    let settings = home.0.join("extra.json");
+    std::fs::write(&settings, "{}").expect("a settings file");
+    let settings = settings.to_str().expect("a path of text").to_string();
+
+    for (arguments, flag) in [
+        (&["--safe", "--plain"][..], "--safe"),
+        (
+            &["--settings", settings.as_str(), "--plain"][..],
+            "--settings",
+        ),
+        (
+            &["--dangerously-skip-permissions", "--plain"][..],
+            "--dangerously-skip-permissions",
+        ),
+        (&["--agent", "helper", "--plain"][..], "--agent"),
+        (
+            &["--append-system-prompt", "briefly", "--plain"][..],
+            "--append-system-prompt",
+        ),
+    ] {
+        let (_, transcript) = a_plain_line_in(&home, &work, arguments);
+        let said = format!(
+            "Session 3f2a9c1e is running in this directory, and joining it would not apply \
+             {flag}, so this starts a new session."
+        );
+        assert!(transcript.contains(&said), "{flag}: {transcript}");
+        assert!(!transcript.contains("Attached to"), "{flag}: {transcript}");
+        // No agent of that name exists, so that line's new session ends at the name.
+        if flag != "--agent" {
+            assert!(transcript.contains(" in lines, "), "{flag}: {transcript}");
+        }
+    }
+
+    let (mut second, _other) = a_started_host_for(&home, &gateway, "{}", &[], OTHER);
+    let (status, transcript) = a_plain_line_in(&home, &work, &["--plain"]);
+    assert_eq!(status, Some(2), "{transcript}");
+    assert!(
+        transcript
+            .contains("More than one session is running in this directory: 11112222, 3f2a9c1e."),
+        "{transcript}"
+    );
+    assert!(!transcript.contains("Attached to"), "{transcript}");
+
+    for id in ["3f2a9c1e", "11112222"] {
+        let _ = bravebot(&home.0, &[], &["sessions", "stop", id]);
+    }
+    host.wait().ok();
+    second.wait().ok();
+}
+
+/// BG-20, CLI-14: a `--plain` line with a pipe on standard input is refused as a session in lines
+/// is, although a session is running where it was typed. The regression it rejects is a pipe's
+/// lines sent to the session as the person's.
+#[cfg(unix)]
+#[test]
+fn a_piped_plain_session_is_refused_and_joins_nothing() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, _socket) = a_started_host(&home, &gateway, "{}");
+
+    let output = bravebot_started_in(&home.0, &home.0.join("work"), AT_A_GATEWAY, &["--plain"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("-p"), "{stderr}");
+    assert!(!stderr.contains("already running"), "{stderr}");
+
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
+}
+
 /// BG-1, BG-9, BG-10: the process that starts a stopped session again reads the earlier conversation
 /// back from the record, does not put the startup question a second time, and takes the next
 /// prompt with the earlier turn in the request.

@@ -595,6 +595,36 @@ impl Roster {
         seen
     }
 
+    /// The ids of the running sessions started in `here`, in order of id (BG-20).
+    ///
+    /// Made from [`Roster::facts`] alone, so no name and no prompt has a say in the answer. Both
+    /// paths are resolved on the file system at lookup, so two spellings of one directory match. A
+    /// stored path that is relative or no longer resolves matches nothing.
+    ///
+    /// An entry holds its directory as text, so bytes that were not text are stored as U+FFFD and
+    /// the stored path can spell another directory. A stored path holding that character matches
+    /// nothing.
+    pub fn live_in(&self, here: &Path) -> Vec<String> {
+        let (Ok(here), Ok(entries)) = (here.canonicalize(), std::fs::read_dir(&self.root)) else {
+            return Vec::new();
+        };
+        let mut ids: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let id = entry.file_name().into_string().ok()?;
+                let facts = self.facts(&id)?;
+                let there = Path::new(&facts.directory);
+                (facts.live
+                    && !facts.directory.contains(char::REPLACEMENT_CHARACTER)
+                    && there.is_absolute()
+                    && there.canonicalize().is_ok_and(|there| there == here))
+                .then_some(id)
+            })
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
     /// The entry named by `typed`, which is an id or the start of exactly one.
     pub fn find(&self, typed: &str) -> Result<Seen, Lookup> {
         if let Some(found) = self.get(typed) {
@@ -1485,6 +1515,91 @@ mod tests {
 
     const A: &str = "11111111-1111-4111-8111-111111111111";
     const B: &str = "11112222-2222-4222-8222-222222222222";
+
+    /// BG-20: a session matches where it is running and its directory is the one asked about,
+    /// whatever it last said it was doing and however either path is spelled. The regressions it
+    /// rejects are a dead entry that matches, a live state that does not, paths compared as text,
+    /// a directory beneath or above that matches, and a relative stored path read from wherever
+    /// the caller happens to be.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_running_session_is_found_by_its_directory_and_nothing_else_is() {
+        let (dir, roster) = roster();
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(work.join("below")).expect("a directory");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&work, &link).expect("a link");
+        let entry = |id: &str, directory: &Path, state: State| {
+            let mut job = Job::starting(id.to_string(), directory, "fix the build", Mode::Ask);
+            job.state = state;
+            roster.publish(&job).expect("published");
+        };
+        assert!(roster.live_in(&work).is_empty());
+
+        for state in [
+            State::Working,
+            State::NeedsInput,
+            State::Idle,
+            State::Stopped,
+            State::Interrupted,
+        ] {
+            entry(A, &work, state);
+            assert!(
+                roster.live_in(&work).is_empty(),
+                "{state:?} with no process"
+            );
+            let lease = roster.claim(A).expect("claim").expect("held by nobody");
+            assert_eq!(roster.live_in(&work), [A], "{state:?} with a process");
+            drop(lease);
+        }
+
+        entry(A, &link, State::Idle);
+        let _first = roster.claim(A).expect("claim").expect("held by nobody");
+        assert_eq!(roster.live_in(&work), [A], "stored through a link");
+        assert!(roster.live_in(&work.join("below")).is_empty());
+        assert!(roster.live_in(dir.path()).is_empty());
+        assert!(roster.live_in(&dir.path().join("gone")).is_empty());
+
+        entry(B, &work, State::Working);
+        let _second = roster.claim(B).expect("claim").expect("held by nobody");
+        assert_eq!(roster.live_in(&link), [A, B], "asked through a link");
+
+        entry(B, Path::new("."), State::Idle);
+        let here = std::env::current_dir().expect("a working directory");
+        assert!(roster.live_in(&here).is_empty(), "a relative stored path");
+
+        let replaced = dir.path().join("work\u{FFFD}");
+        std::fs::create_dir(&replaced).expect("a directory");
+        entry(B, &replaced, State::Idle);
+        assert!(
+            roster.live_in(&replaced).is_empty(),
+            "a stored path that may stand for other bytes"
+        );
+    }
+
+    /// BG-20: a directory whose name is not text and the directory its lossy rendering spells are
+    /// two directories, and a session in one is not found from the other. The regression it rejects
+    /// is a match made on the rendering an entry stores. Linux, because APFS refuses such a name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_session_in_a_directory_that_is_not_text_is_not_found_from_its_lookalike() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let (dir, roster) = roster();
+        let bytes = dir.path().join(std::ffi::OsStr::from_bytes(b"work\xff"));
+        let lookalike = dir.path().join("work\u{FFFD}");
+        for directory in [&bytes, &lookalike] {
+            std::fs::create_dir(directory).expect("a directory");
+        }
+        let job = Job::starting(A.to_string(), &bytes, "fix the build", Mode::Ask);
+        roster.publish(&job).expect("published");
+        let _lease = roster.claim(A).expect("claim").expect("held by nobody");
+
+        assert!(roster.live_in(&lookalike).is_empty(), "from the lookalike");
+        assert!(roster.live_in(&bytes).is_empty(), "from its own directory");
+    }
 
     /// BG-4: the roster holds exactly the named fields, so a reader of the file can check that
     /// nothing else is in it.

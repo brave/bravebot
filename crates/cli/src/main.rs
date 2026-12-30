@@ -762,14 +762,29 @@ fn main() -> ExitCode {
             // `fork_named` instead.
             None => fail(Ending::Argument, t!(cli_fork_needs_a_name)),
         },
-        // A session in lines, which takes nothing from the terminal (CLI-14). On its own, because
-        // it starts a session rather than describing one: the flags that compose with every way of
-        // starting are the ones taken out above, and everything else on this list is another way of
-        // starting.
-        Some("--plain") => match args.len() {
-            1 => plain::session(skip_permissions, launch.agent, launch.prompts),
-            _ => refused_with_the_usage(as_json, t!(cli_plain_takes_nothing_else)),
-        },
+        // A session in lines, which takes nothing from the terminal (CLI-14). On its own but for
+        // `--fresh`, because it starts a session rather than describing one: the flags that compose
+        // with every way of starting are the ones taken out above, and everything else on this list
+        // is another way of starting.
+        Some("--plain") => {
+            let fresh = args.get(1).map(String::as_str) == Some("--fresh");
+            if args.len() != 1 + usize::from(fresh) {
+                return refused_with_the_usage(as_json, t!(cli_plain_takes_nothing_else));
+            }
+            // A session already running here is joined instead, unless a new one was asked for
+            // (BG-20). It was started without these flags, so a line holding one is not joined.
+            let not_taken = carried
+                .as_deref()
+                .or(skip_permissions.then_some(bypass_flag))
+                .or(launch.agent.is_some().then_some("--agent"))
+                .or(flag_named(&launch.prompts));
+            let joined = if fresh {
+                None
+            } else {
+                background::attach_in_this_directory(not_taken)
+            };
+            joined.unwrap_or_else(|| plain::session(skip_permissions, launch.agent, launch.prompts))
+        }
         // The task flags may lead: `bravebot -p "task"` and `bravebot --mode manifest "task"`
         // would otherwise be caught below as unknown options.
         Some(flag) if TASK_FLAGS.contains(&flag) => run_task(

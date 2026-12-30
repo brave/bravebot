@@ -35,7 +35,7 @@ cli-tagline =
 cli-usage-heading = Utilisation :
 cli-usage-interactive = Démarrer une session interactive
 cli-usage-interactive-prompt = Démarrer une session interactive et envoyer l'invite comme premier tour
-cli-usage-plain = Démarrer une session en lignes, sans rien prendre au terminal
+cli-usage-plain = Session en lignes, rejoint celle d'ici sauf avec --fresh
 cli-usage-task = Exécuter une seule tâche
 cli-usage-piped = ... avec une entrée redirigée, jamais fiable
 cli-usage-resume = Reprendre une session dans ce répertoire
@@ -107,9 +107,12 @@ cli-plain-needs-a-terminal =
 # Dit lorsque --plain est donné à côté d'une autre manière de démarrer. Il démarre une session
 # plutôt qu'il ne la décrit, donc il n'y a rien à combiner avec lui.
 cli-plain-takes-nothing-else =
-    --plain démarre une session et ne prend aucun autre argument. --incognito,
-    --dangerously-skip-permissions, --settings et --agent vont avec lui ; tout le reste est une
-    autre manière de démarrer.
+    --plain démarre une session et ne prend aucun autre argument que --fresh, écrit après lui.
+    --incognito, --dangerously-skip-permissions, --settings et --agent vont avec lui ; tout le reste
+    est une autre manière de démarrer.
+plain-joining = La session { $id } est déjà en cours dans ce répertoire, ce terminal la rejoint donc. Pour démarrer plutôt une nouvelle session : bravebot --plain --fresh
+plain-several-running = Plusieurs sessions sont en cours dans ce répertoire : { $ids }. Rejoignez-en une avec bravebot attach <id>, ou démarrez-en une nouvelle avec bravebot --plain --fresh.
+plain-running-not-joined = La session { $id } est en cours dans ce répertoire, et la rejoindre n'appliquerait pas { $flag }, une nouvelle session démarre donc. Pour rejoindre celle en cours, retirez { $flag }.
 # Dit lorsque la question de démarrage n'est pas posée parce qu'une session antérieure ici a reçu
 # l'ordre de retenir la réponse (TRUST-23). Une session en lignes n'a pas de commandes à barre
 # oblique, donc les moyens de se faire reposer la question sont ceux qu'elle peut nommer.

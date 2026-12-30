@@ -544,6 +544,10 @@ the end of your input and a session that ended leave for the shell instead. A fo
 closed ends with exit status 129, the status a shell reports for a program ended by a hangup, even
 where the closing terminal sent no signal.
 
+[`bravebot --plain`](../reference/cli.md#--plain) typed in the directory a running background session
+was started in joins that session as `attach` does, so you do not have to look up its id.
+`bravebot --plain --fresh` starts a new session instead.
+
 A session with nothing running and no terminal attached for an hour is stopped, and the next `attach`
 or `reply` starts it again from its record, asking. A background session's
 process, whether `--bg` started it or `reply`, `attach` or the supervisor started it again, ends
