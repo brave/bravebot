@@ -4079,6 +4079,9 @@ where
         offers_vet_content,
         processors,
         tools::Beside::on(&offered),
+        offered
+            .iter()
+            .any(|tool| tool.function.name == "need_input"),
         memory,
     );
     let system_text = system.text();
@@ -4256,6 +4259,9 @@ where
                 processors,
                 spec.budget().is_some(),
                 &cannot_call,
+                offered
+                    .iter()
+                    .any(|tool| tool.function.name == "need_input"),
             )),
             Composed::Written,
             Provenance::Driver,
@@ -7224,9 +7230,10 @@ mod tests {
                 1,
                 "the question was not told"
             );
+            // Well under the asker's ten second release, so only the decline ends it in time.
             let began = Instant::now();
             while !delegates[0].handle.is_finished() {
-                assert!(began.elapsed() < Duration::from_secs(10), "still parked");
+                assert!(began.elapsed() < Duration::from_secs(3), "still parked");
                 std::thread::sleep(Duration::from_millis(5));
             }
             assert_eq!(stop.open_question(), None);

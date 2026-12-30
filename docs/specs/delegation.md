@@ -1325,17 +1325,23 @@ A delegate whose definition declares an `answer` shape is the exception to this 
 no tool list and not the parent's system message, and its own prefix is the same on every call of
 its definition ([DELEGATE-66](#DELEGATE-66)).
 
-A delegate whose definition's `tools:` line names `need_input` is the other exception. Its tool
-list is the parent's with `need_input` appended ([DELEGATE-72](#DELEGATE-72)), so its prefix matches
-the parent's only up to the end of the parent's tools: the cache cost is that the system message and
-messages after the tool list are not shared with the parent or with delegates of other
-definitions. A delegate of a definition that does not name it is sent the parent's list unchanged.
+A delegate whose definition's `tools:` line names `need_input` is the other exception. Where its
+parent was offered `job_output`, its tool list is the parent's with `need_input` appended
+([DELEGATE-72](#DELEGATE-72)), so its prefix matches the parent's only up to the end of the parent's
+tools: the cache cost is that the system message and messages after the tool list are not shared
+with the parent or with delegates of other definitions. Where the parent was not offered
+`job_output`, nothing is appended. Every inheriting delegate's list has a `need_input` the parent's
+list held taken out first, so a delegate of a definition that does not name it, started by a
+delegate that was offered it, is sent the parent's list without that tool, and its prefix shares
+nothing with the parent's after the tool that was removed. Apart from these two changes, a delegate
+of a definition that does not name it is sent the parent's list unchanged.
 `bravebot_agent::turn::an_inherited_list_gains_need_input_only_for_a_definition_that_names_it` shows
 the list gains it for that definition alone.
 
 The tool list is the parent's, so it holds tools the delegate's kind may not call. What a delegate
-may call is decided at dispatch, not by the list, as the next paragraphs say. Nothing is added to
-or removed from a list to make two lists alike, and a nested delegate or a delegate of another
+may call is decided at dispatch, not by the list, as the next paragraphs say. Apart from
+`need_input` as the paragraph above says, nothing is added to or removed from a list to make two
+lists alike, and a nested delegate or a delegate of another
 definition gets its parent's list as built when it was spawned. The definition's `tools:` line
 ([DELEGATE-19](#DELEGATE-19)) is enforced by refusal and does not narrow the list.
 
@@ -3526,7 +3532,8 @@ and the interface signals when it cannot take another character.
 At the next round boundary the driver takes the waiting lines once, in order, each as a user
 message identifying the person as its source. The driver makes no decision from their words.
 They change no task, kind, tools, MCP servers, budget, checkout, approvals or routing.
-The delegate still has nobody to ask. Its report still passes through [DELEGATE-8](#DELEGATE-8).
+The delegate still has nobody to ask, apart from the planner a delegate offered `need_input` may
+put a question to ([DELEGATE-72](#DELEGATE-72)). Its report still passes through [DELEGATE-8](#DELEGATE-8).
 
 The run closes its inbox before collection, including on failure or cancellation. A later send
 returns the line to its sender. Unread lines come back to the person with that delegate's result,
@@ -3896,6 +3903,10 @@ delegate asks the delegate that started it.
 tool that answers it. A delegate started by a reader, or by a planner run without the shell, is not
 offered it, and a call to it is answered as a tool that does not exist. A delegate that inherits its
 parent's list does not keep a `need_input` that was on it unless its own definition names the tool.
+A delegate offered it is told in its system prompt and in the first message that it may call
+`need_input` with one question for the agent that started it, in place of the sentence other
+delegates get saying nobody can answer a question. It is still told that it is not talking to a
+person.
 
 The trail records a `delegate_question` entry when a question is put and a `delegate_answer` entry
 when it is answered or released, each naming the delegate number and the count of questions asked
@@ -3909,8 +3920,7 @@ which can reach the person, supplies the fact.
 
 **Known costs.** Parking holds the delegate's thread while the planner is slow to answer. The
 delegate is lost if the session ends, which is not a resume: a delegate that exited stays exited
-(issue #3433 is not built). A question is always from a public, trusted context, so it is quoted as
-the delegate's words.
+(issue #3433 is not built).
 
 `verified-by: bravebot_core::cancel::an_unanswered_question_is_released_by_the_stop`
 `verified-by: bravebot_core::cancel::an_unanswered_question_is_released_by_a_cancel`
@@ -3925,6 +3935,9 @@ the delegate's words.
 `verified-by: bravebot_agent::tools::tests::need_input::a_question_from_a_context_holding_private_content_is_refused_and_opens_nothing`
 `verified-by: bravebot_agent::tools::tests::need_input::an_answer_from_a_private_planner_context_is_private_to_the_delegate`
 `verified-by: bravebot_agent::turn::an_inherited_list_gains_need_input_only_for_a_definition_that_names_it`
+`verified-by: bravebot_agent::tools::tests::need_input::a_need_input_left_off_the_delegates_list_is_refused_and_opens_nothing`
+`verified-by: bravebot_agent::tools::tests::arguments::an_answer_from_a_private_planner_reaches_the_delegate_labelled_private`
+`verified-by: bravebot_agent::delegate::a_delegate_offered_need_input_is_told_it_may_ask_its_parent`
 `verified-by: bravebot_agent::turn::the_turn_wakes_when_a_delegate_puts_a_question`
 `verified-by: bravebot_agent::turn::joining_every_delegate_releases_one_parked_on_a_question`
 `verified-by: bravebot_agent::turn::a_question_shown_in_a_run_with_no_planner_reply_is_declined_so_the_delegate_goes_on`

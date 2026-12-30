@@ -79,8 +79,8 @@ pub(super) fn need_input<S: Sink>(
         Asked::Released => {
             policy.record_delegate_answer(id, asked_number.get(), false);
             Produced::problem(
-                "The planner did not answer before you were stopped. Continue with what you have \
-                 or report what you could not settle.",
+                "The planner did not answer your question. Continue with what you have or report \
+                 what you could not settle.",
             )
         }
         Asked::PastLimit => Produced::problem(

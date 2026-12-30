@@ -4911,6 +4911,58 @@ fn a_planner_answer_continues_the_same_delegate_and_widens_nothing() {
     );
 }
 
+/// DELEGATE-72: an answer given through `job_output` by a planner whose context holds private
+/// content reaches the delegate labelled private, so the delegate holds it as private.
+///
+/// Rejects: a `job_output` arm that hands the delegate `Label::trusted_public()` whatever the
+/// planner held.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answer_from_a_private_planner_reaches_the_delegate_labelled_private() {
+    use bravebot_core::cancel::{Asked, DelegateStop};
+    use bravebot_core::label::Confidentiality;
+    let scratch = Scratch::new("answer-private");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = policy(&mut sink).holding(Confidentiality::Private);
+    let stop = DelegateStop::new();
+    let id = bravebot_core::delegate::DelegateId::nth(1);
+    let (parked_tx, parked_rx) = std::sync::mpsc::channel::<()>();
+    let answered = std::thread::scope(|scope| {
+        let asking = stop.clone();
+        let delegate = scope.spawn(move || {
+            let began = std::time::Instant::now();
+            asking.ask(
+                "which file?".to_string(),
+                move || began.elapsed() > std::time::Duration::from_secs(10),
+                |_| {
+                    parked_tx.send(()).unwrap();
+                },
+            )
+        });
+        parked_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the delegate parked");
+        with_tools(&workspace, |tools| {
+            tools.running_delegates.push((id, stop.clone()));
+            job_output(
+                &mut policy,
+                tools,
+                &mut crate::report::IgnoreReports,
+                &json!({"job": "d1", "answer": "the second one"}),
+            )
+        });
+        delegate.join().unwrap()
+    });
+    match answered {
+        Asked::Answered(text, label) => {
+            assert_eq!(text, "the second one");
+            assert_eq!(label.confidentiality, Confidentiality::Private);
+        }
+        other => panic!("the delegate was not answered: {other:?}"),
+    }
+}
+
 /// DELEGATE-72: an answer and a kill given together are refused whole: the delegate is neither
 /// answered nor stopped, and its question stays open for a later call.
 ///

@@ -497,6 +497,7 @@ pub(super) fn system_prompt(
     vetting_offered: bool,
     processors: crate::delegate::Processors,
     beside: crate::tools::Beside,
+    may_ask: bool,
     memory: impl Fn(bool, &str) -> String,
 ) -> Prompt {
     let mode = started_in.instruction().unwrap_or_default();
@@ -508,7 +509,7 @@ pub(super) fn system_prompt(
         Some(spec) => {
             system.push(
                 Provenance::Driver,
-                crate::delegate::prompt_for_beside(
+                crate::delegate::prompt_for_asking(
                     spec.capabilities(),
                     spec.prompt(),
                     &memory(spec.keeps_memory(), spec.definition()),
@@ -516,6 +517,7 @@ pub(super) fn system_prompt(
                     processors,
                     spec.budget().is_some(),
                     beside,
+                    may_ask,
                 ),
             );
             // A checkout's commit and path are said with the task, in the first user message, and

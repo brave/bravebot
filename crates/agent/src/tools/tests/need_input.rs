@@ -38,10 +38,12 @@ fn called(
         confined_to,
         integrity,
         Confidentiality::Public,
+        None,
     )
 }
 
-/// [`called`] from a context that already holds `held`.
+/// [`called`] from a context that already holds `held`, with the delegate's own list `offered`
+/// where one is given.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(
     clippy::needless_pass_by_value,
@@ -54,6 +56,7 @@ fn called_holding(
     confined_to: Option<&[&str]>,
     integrity: Integrity,
     held_private: Confidentiality,
+    offered: Option<&[Tool]>,
 ) -> Called {
     let scratch = Scratch::new("need-input");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
@@ -64,6 +67,8 @@ fn called_holding(
         let names: Vec<String> = names.iter().map(|name| (*name).to_string()).collect();
         &*Box::leak(names.into_boxed_slice())
     });
+    let offered: Option<&'static [Tool]> =
+        offered.map(|tools| &*Box::leak(tools.to_vec().into_boxed_slice()));
     let call: ToolCall = serde_json::from_value(serde_json::json!({
         "id": "a",
         "function": {"name": name, "arguments": arguments.to_string()}
@@ -86,6 +91,7 @@ fn called_holding(
         tools.delegated = true;
         tools.stop = stop;
         tools.confined_to = confined;
+        tools.offered = offered;
         tools.delegate = Some(DelegateCall {
             capabilities: held,
             may_delegate: false,
@@ -220,8 +226,8 @@ fn a_blank_long_or_late_question_is_refused_and_opens_nothing() {
     stopped.request_by_planner();
     assert_eq!(
         ask(&stopped, "too late?"),
-        "The planner did not answer before you were stopped. Continue with what you have or \
-         report what you could not settle."
+        "The planner did not answer your question. Continue with what you have or report what \
+         you could not settle."
     );
     assert_eq!(stopped.open_question(), None);
 
@@ -273,6 +279,42 @@ fn a_question_from_a_context_that_met_untrusted_content_is_refused_and_opens_not
         "{:?}",
         asked.gates
     );
+}
+
+/// DELEGATE-72: a delegate whose definition names `need_input` but whose own list lacks it, because
+/// its parent cannot answer, is refused at dispatch as for a tool that does not exist, and no
+/// question opens.
+///
+/// Rejects: a dispatch arm that checks only the definition's tools line and not the list the
+/// delegate was given.
+#[test]
+fn a_need_input_left_off_the_delegates_list_is_refused_and_opens_nothing() {
+    let reader = Kind::from_name("reader").map(|kind| kind.capabilities());
+    let reader = reader.unwrap_or_else(|| panic!("a kind"));
+    let without: Vec<Tool> = for_delegate(
+        &reader,
+        Some(&["read_file".to_string()]),
+        None,
+        crate::exec::Deadlines::BUILT_IN,
+    );
+    assert!(
+        !without
+            .iter()
+            .any(|tool| tool.function.name == "need_input"),
+        "the list under test holds need_input"
+    );
+    let stop = DelegateStop::new();
+    let refused = called_holding(
+        "need_input",
+        serde_json::json!({"question": "may I?", "why": "test"}),
+        Some(stop.clone()),
+        Some(&["need_input"]),
+        Integrity::Trusted,
+        Confidentiality::Public,
+        Some(&without),
+    );
+    assert_eq!(refused.said, "error: no such tool 'need_input'");
+    assert_eq!(stop.open_question(), None, "the refusal opened a question");
 }
 
 /// A delegate whose definition does not name `need_input` is offered no such tool, is refused at
@@ -427,6 +469,7 @@ fn a_question_from_a_context_holding_private_content_is_refused_and_opens_nothin
         Some(&["need_input"]),
         Integrity::Trusted,
         Confidentiality::Private,
+        None,
     );
     assert_eq!(
         asked.said,

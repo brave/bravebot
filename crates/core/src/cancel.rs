@@ -1186,13 +1186,17 @@ mod tests {
     fn an_unanswered_question_is_released_by_the_stop() {
         let stop = DelegateStop::new();
         let planner = stop.clone();
-        let asking =
-            std::thread::spawn(move || stop.ask("which?".to_string(), after_ten_seconds(), |_| ()));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            done_tx
+                .send(stop.ask("which?".to_string(), after_ten_seconds(), |_| ()))
+                .ok()
+        });
         let seen = wait_for_question(&planner);
         assert_eq!(seen, (1, "which?".to_string()));
         assert_eq!(planner.open_question(), None, "a question was shown twice");
         planner.request_by_planner();
-        assert_eq!(asking.join().unwrap(), Asked::Released);
+        assert_eq!(released_soon(&done_rx), Asked::Released);
         assert_eq!(
             planner.answer("late", Label::trusted_public()),
             Err(AnswerRefused::NoOpenQuestion)
@@ -1207,14 +1211,16 @@ mod tests {
         let waiting = cancel.clone();
         let (parked_tx, parked_rx) = std::sync::mpsc::channel::<()>();
         let timeout = after_ten_seconds();
-        let asking = std::thread::spawn(move || {
-            stop.ask(
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let asked = stop.ask(
                 "x".to_string(),
                 || waiting.is_cancelled() || timeout(),
                 |_| {
                     parked_tx.send(()).ok();
                 },
-            )
+            );
+            done_tx.send(asked).ok()
         });
         assert!(
             parked_rx
@@ -1223,7 +1229,15 @@ mod tests {
             "the delegate never parked"
         );
         cancel.cancel();
-        assert_eq!(asking.join().unwrap(), Asked::Released);
+        assert_eq!(released_soon(&done_rx), Asked::Released);
+    }
+
+    /// What `ask` returned, taken within three seconds: well under the ten second fallback of
+    /// [`after_ten_seconds`], so a wait that ignores the release fails here instead of being
+    /// released by the fallback.
+    fn released_soon(done: &std::sync::mpsc::Receiver<Asked>) -> Asked {
+        done.recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap_or_else(|_| panic!("the question was not released within three seconds"))
     }
 
     /// DELEGATE-72. A delegate that has already been asked to stop, or whose turn is already
