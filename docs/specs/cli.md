@@ -3870,5 +3870,6 @@ session ([HERDR-10](herdr.md#HERDR-10)).
 `verified-by: bravebot_cli::main::a_manifest_run_is_refused_the_flags_it_cannot_take_in_order`
 `verified-by: bravebot_cli::resume_flags::an_agents_value_is_repeated_and_its_file_made_absolute`
 `verified-by: bravebot_cli::resume_line::a_session_started_with_agents_prints_the_flag_on_the_line`
+`verified-by: bravebot_cli::resume_line::a_session_given_agents_is_neither_reopened_by_herdr_nor_handed_over`
 `verified-by: bravebot_cli::running::bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal`
 `verified-by: bravebot_cli::running::a_link_that_asks_for_more_or_is_switched_off_starts_nothing`

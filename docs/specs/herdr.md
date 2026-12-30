@@ -232,6 +232,7 @@ no command is sent for that session ([HERDR-5](#HERDR-5)).
 `verified-by: bravebot_tui::herdr::a_path_the_command_line_denied_is_carried`
 `verified-by: bravebot_tui::herdr::a_session_run_safe_or_locked_is_reopened_so`
 `verified-by: bravebot_tui::herdr::a_session_given_definitions_is_sent_no_command`
+`verified-by: bravebot_cli::resume_line::a_session_given_agents_is_neither_reopened_by_herdr_nor_handed_over`
 
 <a id="HERDR-11"></a>
 ### HERDR-11: an incognito session tells herdr no command
