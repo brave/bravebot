@@ -30836,6 +30836,11 @@ fn a_repair_is_asked_of_the_named_processor_model() {
     let repair: serde_json::Value = serde_json::from_str(&asked[1]).expect("a JSON body");
     assert_eq!(repair["model"], "small-rewriter", "{repair}");
     assert!(repair.get("response_format").is_none(), "{repair}");
+    assert!(
+        stderr.contains("openrouter/small-rewriter")
+            && stderr.contains("answered by a different model"),
+        "{stderr}"
+    );
 }
 
 /// CLI-47, CLI-10: a repair asked of the run's model, or of a definition's, and answered by another

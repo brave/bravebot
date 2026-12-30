@@ -20,7 +20,6 @@ guards:
       - crates/agent/src/lsp.rs: 6
       - crates/agent/src/manifest.rs: 4
       - crates/agent/src/mcp.rs: 6
-      - crates/agent/src/output_repair.rs: 2
       - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
       - crates/agent/src/swarm_record.rs: 1
@@ -36,6 +35,7 @@ guards:
       - crates/agent/src/workspace/durability_tests.rs: 2
       - crates/voice/src/session.rs: 1
       - crates/agent/tests/incognito.rs: 1
+      - crates/agent/tests/output_repair.rs: 1
       - crates/agent/tests/workspace.rs: 48
       - crates/aichat/src/anthropic.rs: 6
       - crates/aichat/src/call.rs: 1

@@ -252,32 +252,6 @@ fn charge(spent: &mut Spent, usage: Usage) {
 mod tests {
     use super::*;
     use bravebot_config::limit::{Limit, Unit};
-    use bravebot_core::label::Label;
-
-    /// CLI-47, LABEL-5: a reply the planner could not be shown is not read, so it is neither
-    /// checked nor sent. Rejects reading the reply without the kernel's answer on its label.
-    #[test]
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn only_a_reply_the_planner_may_read_is_given_to_the_repair() {
-        let mut sink = bravebot_core::event::RecordingSink::default();
-        let mut routing = Routing::new();
-        routing.insert_trusted("task", "test");
-        let mut policy = Policy::begin(
-            routing,
-            ReleasePlan::new(),
-            CapabilitySet::from_iter([Capability::WebFetch]),
-            &mut sink,
-        )
-        .expect("a policy");
-
-        let trusted = Labelled::new("plain".to_string(), Label::trusted_public());
-        assert_eq!(
-            shown(&mut policy, "reply", &trusted).as_deref(),
-            Some("plain")
-        );
-        let untrusted = Labelled::new("planted".to_string(), Label::untrusted_public());
-        assert_eq!(shown(&mut policy, "reply", &untrusted), None);
-    }
 
     /// CLI-47: each limit the run was given stops the request once it is used up. Rejects a check
     /// of the token limit alone.
