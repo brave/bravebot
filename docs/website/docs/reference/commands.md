@@ -851,7 +851,7 @@ time), the path ceasing to be readable, `/clear` and leaving, and age.
 ## `/schedule [<subcommand>]`
 
 Lists and manages the entries [`bravebot schedule`](cli.md#schedule) keeps, through the same code and
-with the same refusals. The subcommands are `list`, `add`, `remove`, `pause`, `resume`, `pending`,
+with the same refusals. The subcommands are `list`, `add`, `edit`, `remove`, `pause`, `resume`, `pending`,
 `clear`, `history` and `run-now`, with the arguments the command line takes. Quote a cron expression
 and a prompt as you would in a shell: `"` and `'` group words, nothing is expanded, and a line with an
 unclosed quote is refused.
@@ -859,12 +859,16 @@ unclosed quote is refused.
 ```
 /schedule list
 /schedule add --cron "0 9 * * 1-5" --prompt "summarize yesterday's merged pull requests"
+/schedule edit 1 --cron "0 10 * * 1-5"
 /schedule run-now 1     # starts the run in the background and says when it ends
 ```
 
 `add` from a session stores an entry that reads and reports only, whatever mode the session is in,
 and refuses `--accept-edits` and `--dangerously-skip-permissions`: use the command line for an entry
-that writes. The entry's directory is the session's unless `--dir` names another. Only a line you
+that writes. The entry's directory is the session's unless `--dir` names another. `edit` changes the
+expression of any entry, but the prompt only of an entry that reads and reports only: change the
+prompt of an entry that writes with `bravebot schedule edit`. The desktop window changes a prompt
+but not an expression. Only a line you
 type runs it. The model cannot, and a reply that contains the line is text. The answer is drawn on
 the screen and is not sent to the model. While a turn runs, `list`, `pending`, `history` and
 `/schedule` alone answer at once, and every other form waits until the turn ends. The desktop

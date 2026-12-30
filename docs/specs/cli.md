@@ -3331,9 +3331,9 @@ an entry, resume it, show the question a firing stopped at and delete that quest
 overlaps the previous one, and the ranges an expression is held to.
 
 An entry holds the expression, the prompt, the directory (this one where `--dir` is not given) and
-the mode. The prompt is the person's own text, fixed when the entry is written, as the line of a
-loop is ([LOOP-1](loop.md#LOOP-1)). A run is the one-shot run of CLI-1, started with `--json` in the
-entry's directory, with the prompt as its task. It writes only where the entry holds
+the mode. The prompt is the person's own text, set at `add` and replaced only by a person's `edit`
+([SCHEDULE-15](schedule.md#SCHEDULE-15)). A run is the one-shot run of CLI-1, started with `--json`
+in the entry's directory, with the prompt as its task. It writes only where the entry holds
 `--accept-edits` or `--dangerously-skip-permissions`, typed on the `add` line, which are the flags
 CLI-1 describes and which `add` reads in no other way; `--auto`, and the flag that also switches off
 the sandbox, are refused. With neither flag the run reads and reports, and `list` says so in words
@@ -3341,7 +3341,8 @@ for each entry. No other command accepts either flag.
 
 `add` is refused with the status for an argument unless standard input and standard error are a
 terminal, so a program a turn runs cannot add an entry. A session's `/schedule` runs the same
-subcommands for a typed line and stores read mode only ([SCHEDULE-8](schedule.md#SCHEDULE-8)). An expression is five fields of digits and
+subcommands for a typed line, and its `add` stores read mode only ([SCHEDULE-8](schedule.md#SCHEDULE-8)).
+`edit` replaces an entry's expression or prompt ([SCHEDULE-15](schedule.md#SCHEDULE-15)). An expression is five fields of digits and
 `*`, `/`, `,` and `-` only, so it is never an instruction to the shell, and a prompt is refused when
 it is empty, over 64 KiB or begins with `-`. The crontab is read and replaced through the `crontab`
 program, `launchctl` and `systemctl` are run for the other two, each found as

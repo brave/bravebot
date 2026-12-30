@@ -25,6 +25,10 @@ const LOCK: &str = ".lock";
 /// The end of the name of the file that serialises writers updating `{id}.history`.
 const HISTORY_LOCK: &str = ".history.lock";
 
+/// The name of the one file that serialises the commands that rewrite or delete an entry's own
+/// files. It starts with no id, so it keeps none from being given out.
+const CHANGES_LOCK: &str = "changes.lock";
+
 /// The environment variable that names the stored schedule a run belongs to. `run-now` sets it for
 /// the one-shot run it starts, and a run that finds it names a stored entry stops at the first
 /// question and keeps it (SCHEDULE-2).
@@ -127,6 +131,15 @@ impl Store {
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(std::fs::TryLockError::Error(error)) => Err(error),
         }
+    }
+
+    /// Take the exclusive blocking lock that `edit` and `remove` hold while they change an entry's
+    /// files, so two edits are not made from one reading and a removed entry is not written again.
+    pub(crate) fn lock_changes(&self) -> std::io::Result<std::fs::File> {
+        home::create_directory(&self.directory)?;
+        let file = home::append_to_file(&self.directory.join(CHANGES_LOCK))?;
+        file.lock()?;
+        Ok(file)
     }
 
     /// Take the exclusive blocking lock on `name`'s history file, serialising concurrent writers
