@@ -408,8 +408,10 @@ A slot that holds a picture is part of a processor's input as a part of its own,
 type, and not as text in the body. The slot is one a file was read as ([READ-5](tools/read-file.md#READ-5))
 or a server's tool result carried ([MCP-6](mcp.md#MCP-6)), and the reference to it says what kind of
 thing it is. A processor given one answers as it does for any input: one document or none, as text,
-labelled by taint over its inputs ([PROC-3](#PROC-3)), and the planner is given a reference to it
-and never the text ([PROC-5](#PROC-5)).
+labelled by taint over its inputs ([PROC-3](#PROC-3)), and the planner is given a reference to it.
+The planner reads the text only where the answer is released as any processor's answer is
+([PROC-5](#PROC-5)): by `vet_content`, or by `read: true` on the call that made it
+([SPAWN-7](tools/spawn-processor.md#SPAWN-7)).
 
 Looking at a picture through a processor and letting it through with `vet_content` are separate
 moves. A processor can be asked about a picture after `vet_content` has let one through, and in a
@@ -417,10 +419,14 @@ delegate started then ([PROC-4](#PROC-4)).
 
 **Why.** A picture carries whatever words are in it, so a planner that could look at one could be
 instructed by it, and a model told to read a data URI reads it as characters. A processor holds no
-tools and returns text the planner cannot read, so it can be asked what a picture shows without the
-picture or its answer entering the planner's context.
+tools and returns text, so it can be asked what a picture shows without the picture entering the
+planner's context. The answer can repeat the picture's words, as an answer about a file can repeat
+the file's, so it takes the same release as any other answer and no rule of its own. A rule of its
+own would be chosen from whether a reference holds a picture, which for a file behind a listing
+reference comes from the extension of a name the planner was never given.
 
 `verified-by: bravebot_agent::turn::a_processor_is_given_a_picture_as_a_picture`
+`verified-by: bravebot_agent::turn::a_processor_asked_to_read_what_it_says_of_a_picture_releases_as_for_text`
 `verified-by: bravebot_agent::mcp::a_processor_is_given_a_servers_picture_as_a_picture`
 `verified-by: bravebot_agent::turn::a_delegate_started_under_private_content_is_offered_processors_like_any_other`
 

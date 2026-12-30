@@ -228,14 +228,18 @@ the same trail entry and the same bounds on size. It is offered only on a list t
 call with `choose_upto` gives a reference to a choice, which holds no text, so `read` releases
 nothing there ([PROC-16](../processors.md#PROC-16)).
 
+The answer of a processor that was given a picture or a PDF is released as any other answer is
+([PROC-15](../processors.md#PROC-15)). The check is handed the answer's text and not the picture,
+and nothing decides the release from which references held one.
+
 The release changes what the planner reads and nothing else about the call. The answer is for the
 file it was for before ([PROC-6](../processors.md#PROC-6)), so a `write_file` of the slot over any
 other file is refused. The remark is kept beside the document for the approval box and is not
 released, whether the answer is or not. Where the answer is not released the result is the reference
 it would be without the argument, plus what the same release says of a page it held back.
 
-**Why.** Reading a short answer cost a second model call for `vet_content` and another copy of the
-whole conversation, after a processor call that had already been made.
+**Why.** Without it, reading a short answer costs a second model call for `vet_content`, and another
+copy of the whole conversation, after the processor call.
 
 `verified-by: bravebot_agent::turn::an_unscreened_unattended_processor_that_asks_to_read_is_handed_the_answer_and_not_the_remark`
 `verified-by: bravebot_agent::turn::a_screened_processor_call_that_asks_to_read_is_handed_the_answer_where_the_check_finds_nothing`
@@ -245,6 +249,7 @@ whole conversation, after a processor call that had already been made.
 `verified-by: bravebot_agent::turn::a_processor_call_that_asks_to_read_an_answer_too_long_for_a_result_keeps_the_reference`
 `verified-by: bravebot_agent::turn::a_processor_asked_to_read_in_a_turn_without_vet_content_keeps_the_reference`
 `verified-by: bravebot_agent::turn::a_processor_asked_to_choose_and_to_read_releases_nothing`
+`verified-by: bravebot_agent::turn::a_processor_asked_to_read_what_it_says_of_a_picture_releases_as_for_text`
 `verified-by: bravebot_agent::turn::a_processor_asked_to_read_an_empty_answer_makes_no_check`
 `verified-by: bravebot_agent::turn::a_processor_call_whose_read_is_not_a_boolean_is_refused_before_a_processor_is_asked`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_processor_offers_read_only_beside_vet_content`

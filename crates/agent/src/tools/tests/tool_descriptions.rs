@@ -212,6 +212,7 @@ fn fetch_url_is_offered_read_only_where_vet_content_is_and_names_no_mode_or_chec
 /// `vet_content`, the other arguments stay where it is removed, and the text names `vet_content`
 /// and neither the mode nor the check (VET-5).
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_processor_offers_read_only_beside_vet_content() {
     let properties_of = |offered: &[bravebot_aichat::protocol::Tool]| {
         offered

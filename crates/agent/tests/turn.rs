@@ -131979,6 +131979,7 @@ struct ProcessedAskingToRead {
     scratch: Scratch,
 }
 
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 impl ProcessedAskingToRead {
     /// What the planner was told about the processor call: the last result in the first of the
     /// planner's requests to carry one from it.
@@ -132007,12 +132008,13 @@ impl ProcessedAskingToRead {
 /// Run `task` in `mode` over a directory nobody vouched for, holding `files`, with the model
 /// answering `script`. `checks` are the words the checks are answered with, and `None` loses every
 /// check.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn processor_script_turn(
     task: Task,
     mode: bravebot_agent::PermissionMode,
     auto_vetting: bool,
     checks: Option<Vec<String>>,
-    files: &[(&str, &str)],
+    files: &[(&str, impl AsRef<[u8]>)],
     script: Vec<String>,
 ) -> ProcessedAskingToRead {
     // One directory per call: these tests run at once, and `Scratch` removes what shares its name.
@@ -132230,6 +132232,7 @@ fn asking_to_read_an_answer_changes_nothing_where_a_person_answers_for_it() {
 /// A wrong implementation records either where the reference is kept and not before the release,
 /// so a released answer may be written over any file and its write carries no remark.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_released_answer_is_written_only_over_the_file_it_is_about_and_keeps_its_remark() {
     let processed = processor_script_turn(
         Task::new("fix the speed bug"),
@@ -132317,6 +132320,7 @@ fn a_processor_call_that_asks_to_read_an_answer_too_long_for_a_result_keeps_the_
 /// `spawn_processor`, and a `read: true` it gives anyway releases nothing in the mode that would
 /// otherwise have released the answer.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_processor_asked_to_read_in_a_turn_without_vet_content_keeps_the_reference() {
     let home = Scratch::new("processor-read-confined-home");
     define(
@@ -132363,6 +132367,73 @@ fn a_processor_asked_to_read_in_a_turn_without_vet_content_keeps_the_reference()
         "{told}"
     );
     assert!(releases_by_vet_content(&processed.sink).is_empty());
+}
+
+/// SPAWN-7 and PROC-15. A processor given a picture or a PDF answers in text, and `read`
+/// releases that answer as it releases any other: where the mode answers for it or a check finds
+/// nothing, and not where the check finds something. The check is handed the answer and never
+/// the picture. The files are behind references from a listing, so whether one is a picture
+/// comes from a name the planner never saw, and the result does not depend on it.
+///
+/// A wrong implementation keeps the answer back for a picture, which tells the planner what kind
+/// of file it named, or sends the picture to the check in place of the answer.
+#[test]
+fn a_processor_asked_to_read_what_it_says_of_a_picture_releases_as_for_text() {
+    use bravebot_agent::PermissionMode::{Ask, Bypass};
+    let objecting = || vec![reply_with(A_CHECK_OBJECTING)];
+    for (name, contents) in [
+        ("page.pdf", a_pdf()),
+        ("shot.png", a_png()),
+        ("other.txt", b"words\n".to_vec()),
+    ] {
+        for (mode, auto_vetting, check, released, checks) in [
+            (Bypass, false, a_safe_check(), true, 0),
+            (Ask, true, a_safe_check(), true, 1),
+            (Ask, true, objecting(), false, 1),
+        ] {
+            let processed = processor_script_turn(
+                Task::new("say what the file shows"),
+                mode,
+                auto_vetting,
+                Some(check),
+                &[
+                    ("notes.txt", b"raw notes\n".to_vec()),
+                    (name, contents.clone()),
+                ],
+                vec![
+                    tool_request("list_files", r#"{"directory":"."}"#),
+                    tool_request(
+                        "spawn_processor",
+                        r#"{"reads":["ref:1","ref:2"],"about":"ref:1","instruction":"say","read":true}"#,
+                    ),
+                    processor_reply("SENTINEL-ANSWER-TEXT"),
+                    reply_with("done"),
+                ],
+            );
+            let given_a_picture = processed.sent.iter().any(|body| body.contains(";base64,"));
+            assert_eq!(
+                given_a_picture,
+                name != "other.txt",
+                "{name}: the processor was not given what the case is about"
+            );
+            assert_eq!(
+                processed.told().contains("SENTINEL-ANSWER-TEXT"),
+                released,
+                "{name}, {mode:?}: {}",
+                processed.told()
+            );
+            assert_eq!(processed.checks_made(), checks, "{name}, {mode:?}");
+            assert!(
+                processed
+                    .sent
+                    .iter()
+                    .filter(|body| body.contains("\"classify\""))
+                    .all(|body| body.contains("SENTINEL-ANSWER-TEXT")
+                        && !body.contains(";base64,")),
+                "{name}: the check was not handed the answer alone"
+            );
+        }
+    }
 }
 
 /// SPAWN-7 and PROC-16. A choice holds no text, so `read` releases nothing of it and adds no
