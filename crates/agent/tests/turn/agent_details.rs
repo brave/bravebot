@@ -377,6 +377,35 @@ fn a_definition_for_a_person_has_no_delegated_run_and_one_for_a_planner_has_no_d
     );
 }
 
+/// ADDRESS-15. A reader with no answer shape holds no file write, so the preview says both its runs
+/// write nowhere, and a worker beside it, under the same session, does write.
+///
+/// Rejects: a preview that says a run without `FileWrite` writes in the working directory or a
+/// checkout, which the answer-shape test does not catch since its delegated run writes nowhere
+/// whatever the capabilities say.
+#[test]
+fn a_reader_is_previewed_as_writing_nowhere_in_both_runs() {
+    let scratch = Scratch::new("details-reader-writes");
+    let home = Scratch::new("details-reader-writes-home");
+    define(&home, "looker", "kind: reader\n", "DEFINITION-BODY");
+    define(&home, "builder", "kind: worker\n", "DEFINITION-BODY");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let reader = preview(&workspace, &home, "looker").expect("a person may address it");
+    assert_eq!(reader.direct.writes, WritesTo::Nowhere);
+    assert_eq!(
+        reader.delegated.expect("a planner may start it").writes,
+        WritesTo::Nowhere
+    );
+
+    let control = preview(&workspace, &home, "builder").expect("a person may address it");
+    assert_eq!(control.direct.writes, WritesTo::WorkingDirectory);
+    assert_eq!(
+        control.delegated.expect("a planner may start it").writes,
+        WritesTo::WorkingDirectory
+    );
+}
+
 /// ADDRESS-15, DELEGATE-66. A definition with an `answer:` shape is asked once with no tools, and
 /// the preview says its delegated run is given none, writes nowhere, and why.
 ///
