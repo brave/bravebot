@@ -1056,7 +1056,7 @@ check-ui-walkthrough:
 # WebAssembly: the app is packaged from this checkout's build, started as the host starts a client,
 # and played a host of the script's own. It needs no credentials and sends nothing to a model. Linux
 # has no display in CI, so it runs under `xvfb-run` there. The Front end job and the Desktop on macOS
-# job run it, and the installed app is checked the same way by the Windows install job.
+# job run it, and the Windows install job checks that the installed app's archive holds the module, since on the Windows runners the app's standard output does not reach the probe.
 .PHONY: check-ui-packaged
 check-ui-packaged:
 	$(UI_INSTALL)

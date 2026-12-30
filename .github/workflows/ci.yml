@@ -1050,8 +1050,8 @@ jobs:
   # The desktop as a Mac application: packaged from this checkout's build and started as a client of
   # a host the script plays (ui/scripts/host-client-probe.mjs). A Mac is where the bundle is built
   # as the release builds it, with the WebAssembly session client inside the application's archive,
-  # and the Front end job's Linux package and the Windows install job's installed app are the other
-  # two systems this is checked on. It needs no credentials and no model.
+  # and the Front end job's Linux package is the same check on Linux. The Windows install job checks
+  # that the installed app's archive holds the module. It needs no credentials and no model.
   desktop-macos:
     name: Desktop on macOS
     runs-on: macos-latest
