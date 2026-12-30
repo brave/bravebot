@@ -377,28 +377,35 @@ no control character reaches the terminal ([BACKEND-74](#BACKEND-74)).
 `verified-by: bravebot_agent::gcloud::a_sign_in_asked_for_opens_no_browser_for_a_token_already_given_and_checks_one_after_the_login`
 
 <a id="BACKEND-83"></a>
-### BACKEND-83: a terminal session holds a turn whose AWS sign-in is refused and signs in again
+### BACKEND-83: a turn whose AWS sign-in is refused signs in again and sends the request
 
 Where the credential export for a turn's own request is refused before anything was sent, the terminal
-interface and a session in lines say that the credentials were refused and name the command, run
-`aws sso login` with what it prints shown as it arrives, and then send the same request again. Nothing is
-asked first, in any permission mode. A sign-in that fails ends the turn with the refusal, which the terminal
-interface words as [BACKEND-37](#BACKEND-37) does and a session in lines says in the error's own words. It is
-run once until a request is answered.
+interface, a session in lines and a one-shot run say that the credentials were refused and name the
+command, run `aws sso login` with what it prints shown as it arrives, and then send the same request
+again. Nothing is asked first, in any permission mode. A one-shot run writes these lines to standard
+error. A sign-in that fails ends the turn with the refusal, which the terminal interface and a one-shot run
+word as [BACKEND-37](#BACKEND-37) does and a session in lines says in the error's own words. It is run once
+until a request is answered.
 
-Each of these two clients also signs in before it starts a turn, or before a line session opens, where a
+Each of these three clients also signs in before it starts a turn, or before a line session opens, where a
 session is not good.
 
 In the terminal interface a stop key during the sign-in ends the turn, and the AWS CLI is killed with every
-process in its group. The lines it wrote are drawn on the screen and are not added to the conversation.
+process in its group. The lines it wrote are drawn on the screen and are not added to the conversation. In a
+session in lines and a one-shot run the AWS CLI stays in bravebot's process group, so Ctrl-C ends both. A
+`cancel` line ([CLI-36](cli.md#CLI-36)) ends the turn when the command returns.
 
-None of this happens for a refusal the service returned for a signed request, for a Bedrock API key
-([BACKEND-77](#BACKEND-77)), or for a delegate. The desktop window, ACP and a one-shot run do not hold a turn
-for a sign-in.
+A delegate's request refused before anything was sent in one of these clients runs no sign-in: it fails with
+the refusal, and no browser opens for it.
+
+None of this happens for a refusal the service returned for a signed request, or for a Bedrock API key
+([BACKEND-77](#BACKEND-77)). The desktop window and ACP do not hold a turn for a sign-in.
 
 **Why.** A session can expire in the middle of a long turn, and ending the turn leaves the person to start it
 again. A sign-in the request path runs on its own discards the URL and code the command prints. Showing them
-needs no question: the sign-in before a turn asks none, and a stop key ends this one.
+needs no question: the sign-in before a turn asks none, and a stop key ends this one. A delegate runs on a
+worker thread and several can be refused at once, so it starts none, as
+[DELEGATE-22](delegation.md#DELEGATE-22) has it for a model that needs a sign-in.
 
 **Known cost.** In the terminal interface the AWS CLI leads a process group of its own, so that a stop can
 kill what it forks. A terminal that closes during the sign-in therefore ends the session and leaves
@@ -412,7 +419,9 @@ kill what it forks. A terminal that closes during the sign-in therefore ends the
 `verified-by: bravebot_bedrock::credentials::an_unknown_profile_is_not_reported_as_a_refused_sign_in`
 `verified-by: bravebot_cli::running::a_session_in_lines_says_why_and_signs_in_to_aws_again`
 `verified-by: bravebot_cli::running::a_session_in_lines_says_a_failed_aws_sign_in_and_ends_the_turn_with_the_refusal`
-`verified-by: bravebot_cli::running::a_delegates_refused_aws_sign_in_is_not_shown`
+`verified-by: bravebot_cli::running::a_one_shot_run_signs_in_to_aws_again_on_standard_error`
+`verified-by: bravebot_cli::running::a_one_shot_run_ends_with_the_refusal_where_the_aws_sign_in_fails`
+`verified-by: bravebot_cli::running::a_delegates_refused_aws_sign_in_runs_no_sign_in`
 `verified-by: bravebot_tui::remote_confirm::the_sign_in_crosses_and_takes_only_its_own_answer`
 `verified-by: bravebot_tui::app::tests::signing_in::a_line_of_the_sign_in_is_shown_before_it_ends_under_why_it_runs`
 `verified-by: bravebot_tui::app::tests::signing_in::a_stop_key_ends_the_sign_in`

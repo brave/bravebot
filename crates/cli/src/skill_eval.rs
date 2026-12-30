@@ -300,7 +300,8 @@ fn run_once(
     task: &Task,
     rubrics: &[&str],
 ) -> Ran {
-    let mut one_shot = crate::one_shot::OneShot::new(std::io::empty(), std::io::sink(), false);
+    // Unattended, so all that is written is a sign-in's URL and code (BACKEND-83).
+    let mut one_shot = crate::one_shot::OneShot::new(std::io::empty(), std::io::stderr(), false);
     let mut confirmer =
         bravebot_agent::Confining::new(&mut one_shot, prepared.permission_mode, task.auto_vetting)
             .with_sandbox_mode(task.sandbox.clone());

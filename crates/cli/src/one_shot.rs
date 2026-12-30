@@ -2,7 +2,7 @@
 
 use bravebot_agent::confirm::{
     Confirmer, Decision, FetchRequest, ManifestRequest, OutputRequest, RunDecision, RunRequest,
-    ServerRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
+    ServerRequest, SignInRequest, VetRequest, VouchRequest, WriteDecision, WriteRequest,
 };
 use bravebot_core::ask::{Answer, Asking};
 use bravebot_i18n::t;
@@ -369,6 +369,20 @@ impl<R: Read, W: Write> Confirmer for OneShot<R, W> {
 
     fn confirm_move(&mut self, request: &bravebot_agent::confirm::MoveRequest) -> Decision {
         self.refusing.confirm_move(request)
+    }
+
+    fn can_show_a_sign_in(&self) -> bool {
+        true
+    }
+
+    /// Not a question: the run signs in before its turn with the command's lines on standard
+    /// error, and does the same for a session that expires during one (BACKEND-83). The command
+    /// runs in this process group, so Ctrl-C ends it with the run.
+    fn sign_in(&mut self, request: &SignInRequest) -> bool {
+        crate::plain::sign_in_saying(request, |line| {
+            // A line that could not be written has nowhere else to go.
+            let _ = writeln!(self.output, "{line}");
+        })
     }
 
     /// Declined rather than answered, as everywhere nobody can be asked: a reply invented here would

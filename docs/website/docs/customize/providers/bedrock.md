@@ -192,16 +192,17 @@ already reading, because collected up and printed at the end they would arrive o
 stopped working.
 
 A session can expire in the middle of a turn. Where the credentials for the turn's next request are
-refused before anything is sent, the terminal interface and `bravebot --plain` hold the turn, say why
+refused before anything is sent, the terminal interface, `bravebot --plain` and a one-shot run say why
 and name the command, run `aws sso login` again, showing the URL and code as they are written, and send
-the same request again. Nothing is asked first, as with the sign-in before a turn starts. A sign-in
-that fails ends the turn saying how to sign in. In the terminal interface, Ctrl-C ends a sign-in that
-is waiting.
+the same request again. Nothing is asked first, as with the sign-in before a turn starts. A one-shot run
+writes these lines to standard error. A sign-in that fails ends the turn with the refusal. In the
+terminal interface, Ctrl-C ends a sign-in that is waiting and ends the turn.
 
-A turn is not held by the desktop app, a one-shot run or an ACP editor, or for a delegate's request.
-There `aws sso login` runs without showing what it prints, and a turn it cannot mend ends with the
-refusal. A request that was signed and then refused by the service ends the turn in every client. Sign
-in again (the desktop app has a Sign in button under Accounts), then send the message again.
+In those three, a delegate whose request is refused this way fails with the refusal and opens no
+browser. The desktop app and an ACP editor do not hold a turn: there `aws sso login` runs without
+showing what it prints, and a turn it cannot mend ends with the refusal. A request that was signed and
+then refused by the service ends the turn in every client. Sign in again (the desktop app has a Sign in
+button under Accounts), then send the message again.
 
 Credentials are resolved by running the AWS CLI, which is the tool you already sign in with. It holds
 short-lived keys that expire during a session. `aws sso logout` clears them, and it takes no option to
