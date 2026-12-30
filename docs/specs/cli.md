@@ -3470,7 +3470,7 @@ single file that is not a swarm record is the list of runs above, read as before
 for the numbers and fixed words of its lines only: `kind`, `at_ms`, `workers`, `delegate`, a
 delegate line's `model` and a request line's `input_tokens` and `output_tokens`. No answer's text,
 tool call or other key is read, and a line that holds a forged `kind` inside a string is one string,
-not a line. From a record the run's `workers` is the largest `workers` line, `setup_ms` is the least
+not a line. [CLI-47](#CLI-47) adds what is read of a run held to an organization. From a record the run's `workers` is the largest `workers` line, `setup_ms` is the least
 `at_ms` of a `delegate` line, and the model is the models the delegates ran on, each once, joined by
 `+`. The usage has one entry for each delegate: the sum of the `input_tokens` and `output_tokens` of
 its `request` lines, whatever their `purpose`, whose `at_ms` is no later than the confirmed time, so
@@ -3802,6 +3802,38 @@ history, and a count the person fixed before the run is one nothing the run read
 `verified-by: bravebot_cli::running::an_output_repair_count_other_than_none_or_one_is_refused`
 `verified-by: bravebot_agent::output_repair::only_a_reply_the_planner_may_read_is_given_to_the_repair`
 `verified-by: bravebot_agent::output_repair::an_unusable_processor_model_sends_no_repair_and_says_so`
+
+<a id="CLI-49"></a>
+### CLI-49: `--organization <name>` holds a run to the person's organization, and `stats compare` recommends one from what the person confirmed
+
+`--organization <name>` holds a one-shot run to an entry of `organizations`
+([DELEGATE-76](delegation.md#DELEGATE-76)) and records it
+([DELEGATE-77](delegation.md#DELEGATE-77)). It is refused before anything is sent with a name the
+setting does not define or an unusable entry, with `--mode manifest`, `--goal` or
+`--input-format lines`, and for a run that works under a definition, since that run starts no
+delegate of its own choosing.
+
+`stats compare` ([CLI-44](#CLI-44)) reads such a record's `organization` line and, for the model,
+the model of the run's own `request` lines, so organizations whose delegates use different models
+are compared. The run's own tokens count beside its delegates', and a run with no delegate is one
+worker. The table gains an organization column. For each organization it says how many of the
+confirmed runs that share the baseline's task, model, revision and milestone reached the milestone.
+A record with no confirmation counts for none.
+
+It recommends the organization with the largest such share, then the least median elapsed time. It
+recommends none with fewer than two organizations, on a tie, where no run reached the milestone, or
+where the baseline is not in the table. Token counts take no part. The recommendation is printed
+only: nothing stores it or selects an organization from it.
+
+**Why.** How a run ended and when it reached the milestone are the person's typed words. An exit
+status or a model's report would let content nobody vouched for decide the answer.
+
+`verified-by: bravebot_cli::organizations::two_organizations_are_recorded_and_compared_with_a_recommendation`
+`verified-by: bravebot_cli::organizations::a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request`
+`verified-by: bravebot_session::compare::the_recommendation_is_the_share_that_met_the_milestone_then_the_median_time`
+`verified-by: bravebot_session::compare::nothing_is_recommended_where_the_confirmations_do_not_separate_two_organizations`
+`verified-by: bravebot_session::compare::a_run_nobody_confirmed_and_a_run_of_another_task_count_for_no_organization`
+`verified-by: bravebot_session::recorded::a_run_held_to_an_organization_counts_its_own_requests_and_its_own_model`
 
 ## Running a recipe
 

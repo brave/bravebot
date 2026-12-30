@@ -48,6 +48,10 @@ jq -c 'select(.kind == "request") | [.delegate, .round, .tokens]' "<state direct
 
 The state directory is the one bravebot keeps its other state in, and `BRAVEBOT_HOME` moves it. The planner's own requests are not in the file.
 
+A run made with [`--organization`](../reference/cli.md#--organization-name) writes a record even
+when swarm mode is off and it starts no delegate. The record also holds the organization's name and
+what the run itself spent, under `planner`.
+
 ## Confirming a record
 
 The run writes the record alone and never changes it. What you decide about it, the task, the

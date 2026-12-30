@@ -52,6 +52,7 @@ pub(crate) const TASK_FLAGS: [&str; 26] = [
     "--output-schema",
     "--output-repair",
     "--answer-shape",
+    "--organization",
     "--goal",
     "--max-rounds",
     "--max-tokens",

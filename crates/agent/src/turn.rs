@@ -3871,7 +3871,8 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
     }
     // After the place above, which a delegate's run keeps whatever the settings say: the bound is
     // the turn's own and the kernel gives it to no run that is a delegate (DELEGATE-7).
-    policy = policy.with_delegate_bound(inputs.config.max_running_delegates);
+    // An organization's own bound only ever lowers it (DELEGATE-76).
+    policy = policy.with_delegate_bound(running_delegates_bound(inputs.config));
     // Swarm mode is read here, as the bound is, from the person's own settings and nowhere a
     // delegate can write (DELEGATE-36).
     policy = policy.with_swarm(inputs.config.swarm);
@@ -4025,6 +4026,25 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
     outcome
 }
 
+/// The most delegates that may run at once: the person's `maxRunningDelegates`, lowered to the
+/// bound of the organization the run is held to where that is less (DELEGATE-76).
+fn running_delegates_bound(config: &Config) -> Option<u32> {
+    let held = config
+        .organization
+        .as_ref()
+        .and_then(|organization| organization.max_running);
+    match held {
+        None => config.max_running_delegates,
+        Some(held) => Some(
+            held.min(
+                config
+                    .max_running_delegates
+                    .unwrap_or(bravebot_core::delegate::DEFAULT_MAX_RUNNING_DELEGATES),
+            ),
+        ),
+    }
+}
+
 /// Everything a turn does between its opening and its answer: reads what it was given, takes the
 /// rounds, and presents the reply. The policy lives in the caller so that every local here,
 /// child scopes and jobs included, is dropped before its decisions are copied.
@@ -4098,6 +4118,32 @@ where
     // against.
     let (delegates, delegate_notices, memories_left) =
         crate::agents::discover_naming_memories_left(policy, sources, task.home.as_deref());
+    // A run the person held to an organization has only that organization's delegates to select
+    // from, in every context of it (DELEGATE-76). Both lists are the person's own settings and the
+    // definitions already loaded. A name that matches none is refused before any request, since the
+    // run would be recorded as an organization it was not. A delegate's turn is only narrowed: the
+    // run it belongs to has been checked.
+    let delegates = match &config.organization {
+        None => delegates,
+        Some(organization) => {
+            if task.delegate.is_none()
+                && let Some(missing) = organization
+                    .agents
+                    .iter()
+                    .find(|name| delegates.get(name).is_none())
+            {
+                return Err(TurnError::Precommit(
+                    t!(
+                        organization_agent_unknown,
+                        organization = organization.name.as_str(),
+                        agent = missing.as_str()
+                    )
+                    .to_string(),
+                ));
+            }
+            delegates.only(&organization.agents)
+        }
+    };
     // The answer shapes the person's own command line declared (CLI-45), set on the definitions
     // they name after every file is read, so the command line outranks a file's `answer:` line.
     // Read from the configuration only, which no call's arguments reach.
@@ -4123,6 +4169,38 @@ where
     notices.extend(crate::agents::servers_not_found(&delegates, &reached));
     notices.extend(crate::agents::spawns_not_found(&delegates));
     notices.extend(style_notice.take().map(crate::skills::Notice::from_message));
+    // A run held to an organization has its record from here, ahead of every request, so what the
+    // run spends before its first delegate, or without one, is in it (DELEGATE-77).
+    let mut held_record = task.swarm_record.clone();
+    let mut held_record_unopened = false;
+    if let Some(organization) = &config.organization
+        && task.delegate.is_none()
+        && !bravebot_core::incognito::engaged()
+    {
+        let made = workspace.state_directory().and_then(|state| {
+            crate::swarm_record::SwarmRecord::for_organization(
+                state,
+                began,
+                &organization.name,
+                config.swarm,
+            )
+            .ok()
+        });
+        held_record_unopened = made.is_none();
+        let said = match made.as_ref().and_then(|record| record.path().file_stem()) {
+            Some(id) => t!(
+                organization_recorded,
+                organization = organization.name.as_str(),
+                record = id.to_string_lossy().as_ref()
+            ),
+            None => t!(
+                organization_not_recorded,
+                organization = organization.name.as_str()
+            ),
+        };
+        notices.push(crate::skills::Notice::from_message(said));
+        held_record = made;
+    }
     policy.install_delegates(delegates);
     // The model names a call may name that the person's own configuration holds: the tier words,
     // the keys of `modelNames`, and every model an AWS account or a gateway lists. The kernel adds
@@ -5000,7 +5078,7 @@ where
         // written for a check that was never made.
         if cost.made_a_request() {
             crate::swarm_record::note_spend(
-                task.swarm_record.as_ref(),
+                held_record.as_ref(),
                 policy,
                 0,
                 crate::outcome::Purpose::Server,
@@ -5251,9 +5329,9 @@ where
         team_pools: crate::pools::TeamPools::new(crate::pools::Pools::shared()),
         chains: Vec::new(),
         pool_waits: Vec::new(),
-        swarm_record: task.swarm_record.clone(),
-        swarm_record_tried: false,
-        swarm_record_unopened: false,
+        swarm_record_tried: held_record.is_some() || held_record_unopened,
+        swarm_record: held_record,
+        swarm_record_unopened: held_record_unopened,
         swarm_noted_delegate: false,
         swarm_began: began,
     };
@@ -19281,5 +19359,37 @@ mod tests {
             stop.answer("the first", bravebot_core::label::Label::trusted_public())
                 .unwrap();
         });
+    }
+
+    /// DELEGATE-76: an organization's `maxRunning` only lowers the bound on delegates running at
+    /// once.
+    ///
+    /// Rejects: taking the organization's number whenever it gives one, which would raise a bound
+    /// the person set or the standing one.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn an_organization_only_lowers_the_running_bound() {
+        let bound = |setting: Option<u32>, held: Option<u32>| {
+            let mut config = Config::from_lookup(|key| match key {
+                "SERVICES_KEY_AICHAT" => Some("a-services-key".into()),
+                "BRAVE_SERVICES_KEY_ID" => Some("a-key-id".into()),
+                "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:1".into()),
+                _ => None,
+            })
+            .expect("a config");
+            config.max_running_delegates = setting;
+            config.organization = Some(bravebot_config::Organization {
+                name: "o".into(),
+                agents: vec!["reader".into()],
+                max_running: held,
+            });
+            running_delegates_bound(&config)
+        };
+        let standing = bravebot_core::delegate::DEFAULT_MAX_RUNNING_DELEGATES;
+        assert_eq!(bound(Some(8), None), Some(8));
+        assert_eq!(bound(Some(8), Some(2)), Some(2));
+        assert_eq!(bound(Some(2), Some(8)), Some(2));
+        assert_eq!(bound(None, Some(1)), Some(1));
+        assert_eq!(bound(None, Some(standing + 5)), Some(standing));
     }
 }

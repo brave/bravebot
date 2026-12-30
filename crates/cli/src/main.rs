@@ -73,9 +73,9 @@ use crate::flags::{
     without_a_tool_set_to_limit,
 };
 use crate::invocation::{
-    Given, Invocation, approve_input_lines_conflict, background_choice, input_lines_conflict,
-    limit_not_with_a_goal, limit_not_with_a_manifest, manifest_conflict, parse_invocation,
-    prompt_to_open_on,
+    Given, Invocation, approve_input_lines_conflict, background_choice, chosen_organization,
+    input_lines_conflict, limit_not_with_a_goal, limit_not_with_a_manifest, manifest_conflict,
+    organization_beside_a_definition, organization_conflict, parse_invocation, prompt_to_open_on,
 };
 use crate::model::{
     model_asked_for, model_for_this_run, model_not_served, nothing_serves,
@@ -1001,6 +1001,7 @@ fn background_start(
         "--output-schema",
         "--output-repair",
         "--answer-shape",
+        "--organization",
         "--max-rounds",
         "--max-tokens",
         "--max-seconds",
@@ -1254,6 +1255,7 @@ fn prepare_the_run(
         output_schema,
         output_repair,
         answer_shapes,
+        organization,
         goal,
         input_lines,
         trust_input_lines,
@@ -1333,11 +1335,17 @@ fn prepare_the_run(
             advisor: advisor.is_some(),
             output_schema: output_schema.is_some(),
             answer_shapes: !answer_shapes.is_empty(),
+            organization: organization.is_some(),
             goal: goal.is_some(),
         },
         &prompts,
         resume.as_ref(),
     ) {
+        return Err(stopped_before_the_turn(as_json, Ending::Argument, conflict));
+    }
+    if let Some(conflict) =
+        organization_conflict(organization.is_some(), goal.is_some(), input_lines)
+    {
         return Err(stopped_before_the_turn(as_json, Ending::Argument, conflict));
     }
     if let Some(conflict) = limit_not_with_a_manifest(mode, limits)
@@ -1404,6 +1412,21 @@ fn prepare_the_run(
                 Ending::Argument,
                 complaint,
             ));
+        }
+    }
+
+    // Named by the person's command line and defined by their own settings, so a run is held to it
+    // before anything is read or sent (DELEGATE-76).
+    if let Some(name) = organization.as_deref() {
+        match chosen_organization(&config.organizations, name) {
+            Ok(chosen) => config.organization = Some(chosen),
+            Err(complaint) => {
+                return Err(stopped_before_the_turn(
+                    as_json,
+                    Ending::Argument,
+                    complaint,
+                ));
+            }
         }
     }
 
@@ -1512,6 +1535,11 @@ fn prepare_the_run(
         asked_below,
         as_json,
     )?;
+    if let Some(conflict) =
+        organization_beside_a_definition(organization.is_some(), agent.as_deref())
+    {
+        return Err(stopped_before_the_turn(as_json, Ending::Argument, conflict));
+    }
 
     // A run is a session for this: it is given somewhere of its own to write what is not part of
     // the project, and the directory goes when the run does. Held in a binding for exactly that
@@ -8098,6 +8126,7 @@ mod tests {
             Mode::Manifest,
             Given {
                 answer_shapes: true,
+                organization: false,
                 goal: true,
                 ..Given::default()
             },
@@ -8129,6 +8158,7 @@ mod tests {
                     advisor: true,
                     output_schema: true,
                     answer_shapes: true,
+                    organization: false,
                     goal: true,
                 },
                 &words,

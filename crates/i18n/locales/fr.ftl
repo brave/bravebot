@@ -198,6 +198,7 @@ cli-option-approve-input-lines = Laisser le programme qui envoie les lignes appr
 cli-option-output-schema = Exiger que la réponse respecte le schéma JSON de ce fichier ; avec --json, la valeur est dans « structured »
 cli-option-output-repair = Avec --output-schema, 1 permet une requête sans outils pour réécrire une réponse qui ne le respecte pas (0 par défaut)
 cli-option-answer-shape = Donner à la définition de délégué appelée nom la forme de réponse du fichier au chemin donné : elle répond une fois, sans outils, et seul ce qui respecte la forme parvient au planificateur
+cli-option-organization = Limiter cette exécution à l'organisation de ce nom dans le réglage organizations : seuls ses délégués peuvent être lancés, et l'exécution est enregistrée pour stats compare
 cli-option-goal = Travailler vers cette condition : après chaque tour, un juge dit si elle est remplie, et le travail est renvoyé jusqu'à ce qu'elle le soit ; termine avec le statut 7 si elle ne l'est jamais
 cli-option-max-rounds = Arrêter l'exécution quand l'agent demande plus de cycles d'appels d'outils que ce nombre, avec le statut 8
 cli-option-max-tokens = Arrêter l'exécution avant une requête une fois ce nombre de jetons dépensé, avec le statut 8 ; une exécution dont la requête suivante dépasserait ce nombre répond à sa dernière requête sans outils, aussi avec le statut 8
@@ -338,6 +339,12 @@ cli-output-repair-needs-a-schema = --output-repair demande --output-schema, qui 
 cli-answer-shape-needs-a-value = --answer-shape demande le nom d'une définition et le chemin d'un fichier de forme, sous la forme nom=chemin
 cli-answer-shape-unreadable = --answer-shape n'a pas pu lire { $path } : { $problem }
 cli-answer-shape-not-a-shape = { $path } n'est pas une forme de réponse : ce doit être un objet JSON de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci
+cli-organization-needs-a-name = --organization demande le nom d'une organisation du réglage organizations
+cli-organization-unknown = --organization nomme { $name }, que le réglage organizations ne définit pas
+cli-organization-unusable = --organization nomme { $name }, dont l'entrée dans le réglage organizations n'est pas une liste de noms de délégués sous agents, sans maxRunning ou avec une valeur supérieure à zéro
+cli-organization-not-with = --organization ne peut pas être utilisé avec { $flag }
+cli-organization-not-under-a-definition = --organization ne peut pas être utilisé dans une exécution qui travaille sous la définition { $name }, nommée par --agent, le réglage agent ou la session qu'elle poursuit
+cli-organization-not-with-a-manifest = --organization ne peut pas être utilisé avec --mode manifest, qui ne s'exécute pas comme un tour qui lance des délégués
 cli-input-format-unknown = --input-format accepte lines
 cli-trust-input-lines-needs-lines = --trust-input-lines demande --input-format lines
 cli-approve-input-lines-needs-lines = --approve-input-lines demande --input-format lines
@@ -855,6 +862,8 @@ doctor-settings-swarm-message-characters-ignored =
 # Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
 # déclarer les réserves qui limitent combien de tâches d'une équipe tournent à la fois d'un tableau
 # à l'autre, ce que seuls les réglages de la personne et le fichier nommé par --settings peuvent faire.
+doctor-settings-organizations-ignored =
+    organizations dans { $path } n'est pas appliqué : une organisation de délégués n'est définie que par ~/.bravebot/settings.json et le fichier nommé par --settings
 doctor-settings-resource-pools-ignored =
     resourcePools dans { $path } n'est pas appliqué : les réserves qui limitent combien de tâches tournent à la fois ne sont déclarées que par ~/.bravebot/settings.json et le fichier nommé par --settings
 # Dit une fois, quand le tableau d'une équipe refuse un message pour la première fois parce que le
@@ -4808,6 +4817,9 @@ delegate-worker-describes =
     Envoie la tâche du délégué { $definition } à cet agent externe. L'agent s'exécute dans son propre programme, confiné à ce que vos réglages déclarent pour lui.
 delegate-worker-asks-header =
     { $alias } demande une autorisation
+organization-agent-unknown = l'organisation { $organization } mentionne { $agent }, qui n'est ni une définition ni un type de délégué de cette exécution
+organization-recorded = cette exécution est limitée à l'organisation { $organization } et enregistrée sous { $record }
+organization-not-recorded = cette exécution est limitée à l'organisation { $organization }, mais aucun enregistrement n'a pu en être écrit
 delegate-answer-names-no-definition =
     --answer-shape nomme { $definition }, qui n'est pas une définition de cette exécution, donc aucune forme de réponse n'a été fixée pour elle
 delegate-rounds-held =
@@ -6029,3 +6041,7 @@ phone-trust-yes-explained = Faites-lui confiance et les fichiers ici sont lus no
 phone-trust-no-explained = Refusez et rien ici n'est approuvé. L'agent travaille toujours sur ces fichiers, mais ne les lit jamais : ils vont à un processeur isolé, et vous voyez chaque modification avant qu'elle soit appliquée.
 phone-trust-no = Ne pas faire confiance
 phone-trust-yes = Faire confiance à ce répertoire
+compare-column-organization = Organisation
+compare-organization-met = { $organization } : { $met } des { $runs } exécutions confirmées ont atteint le jalon
+compare-recommended = Recommandée : { $organization }, selon la part des exécutions ayant atteint le jalon, puis la durée médiane
+compare-no-recommendation = Aucune organisation n'est recommandée : il faut une référence confirmée, deux organisations à comparer et aucune égalité

@@ -496,6 +496,13 @@ Under `--agent`, a `/loop` with no interval stops after one tick, because an add
 schedule the next one. Give the loop an interval to keep it running.
 :::
 
+## `--organization <name>`
+
+Holds a `-p` run to an entry of [`organizations`](../customize/configuration.md#organizations) and
+records it. The run prints the record's id on standard error. Confirm each run with
+`stats confirm`, then set the records side by side with `stats compare`. It cannot be used with
+`--mode manifest`, `--goal`, `--input-format lines`, or a run that works under a definition.
+
 ## `--system-prompt <prompt>` and `--append-system-prompt <prompt>`
 
 ```sh
@@ -1490,6 +1497,11 @@ revision and milestone equal the baseline's, it finished and you gave a confirme
 are listed under `Not compared:` with the reason. A run with a worker's usage missing keeps its
 Speedup, shows `-` for its tokens and the share of workers covered, and has no token ratio. A report
 that says the run succeeded changes nothing, because the command reads no report.
+
+For runs made with `--organization`, the table names each run's organization, and the output says how
+many of each organization's confirmed runs reached the milestone. It recommends the organization with
+the largest share, then the shortest median time. It recommends none on a tie or with only one
+organization. Nothing acts on the recommendation.
 
 ## `schedule`
 

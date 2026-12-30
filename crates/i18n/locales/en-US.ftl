@@ -214,6 +214,7 @@ cli-option-output-schema = Require the reply to match the JSON Schema in this fi
 cli-option-output-repair = With --output-schema, 1 allows one request with no tools to rewrite a reply that does not match it (default 0)
 # The usage line for --answer-shape. "name=path" is typed and stays as it is.
 cli-option-answer-shape = Give the delegate definition called name the answer shape in the file at path, so it answers once with no tools and only what fits the shape reaches the planner
+cli-option-organization = Hold this run to the organization of that name in the organizations setting: only its delegates may be started, and the run is recorded for stats compare
 cli-option-goal = Work towards this condition: after each turn a judge says whether it holds, and the work goes back until it does; exits with status 7 if it never does
 cli-option-max-rounds = Stop the run when the agent asks for more than this many rounds of tool calls, ending on status 8
 cli-option-max-tokens = Stop the run before a request once this many tokens are spent, ending on status 8; a run projected to pass it answers on its last request without tools, also ending on status 8
@@ -407,6 +408,15 @@ cli-answer-shape-needs-a-value = --answer-shape requires a definition's name and
 cli-answer-shape-unreadable = --answer-shape could not read { $path }: { $problem }
 # The file --answer-shape named does not hold a shape the result-shape grammar reads. The path is as typed.
 cli-answer-shape-not-a-shape = { $path } is not an answer shape: it must be a JSON object of fields, each an enum, a number or integer in a range, a boolean, an id, or a short list of these
+cli-organization-needs-a-name = --organization requires the name of an organization in the organizations setting
+# The name is as typed.
+cli-organization-unknown = --organization names { $name }, which the organizations setting does not define
+cli-organization-unusable = --organization names { $name }, whose entry in the organizations setting is not a list of delegate names under agents, with no maxRunning or one above zero
+# $flag is a command-line flag.
+cli-organization-not-with = --organization cannot be used with { $flag }
+# The name is a delegate definition's.
+cli-organization-not-under-a-definition = --organization cannot be used in a run that works under the definition { $name }, named by --agent, the agent setting or the session it continues
+cli-organization-not-with-a-manifest = --organization cannot be used with --mode manifest, which is not run as a turn that starts delegates
 cli-input-format-unknown = --input-format takes lines
 cli-trust-input-lines-needs-lines = --trust-input-lines requires --input-format lines
 cli-approve-input-lines-needs-lines = --approve-input-lines requires --input-format lines
@@ -1117,6 +1127,10 @@ doctor-settings-resource-pools-ignored =
 # after a delegate; only the person's own settings and the file --settings names can.
 doctor-settings-delegate-checks-ignored =
     delegateChecks in { $path } is not obeyed: the check run after a delegate definition is set only by ~/.bravebot/settings.json and the file --settings names
+# Said by doctor when a checkout's settings file names organizations, which are the named sets of
+# delegates a run can be held to; only the person's own settings and the file --settings names can.
+doctor-settings-organizations-ignored =
+    organizations in { $path } is not obeyed: a delegate organization is defined only by ~/.bravebot/settings.json and the file --settings names
 # Said by doctor when a checkout's settings file names modelNames, which maps the names a
 # spawn_agent call may give a delegate's model; only the person's own settings and the file
 # --settings names can.
@@ -6983,6 +6997,11 @@ delegate-worker-describes = Sends the task of the { $definition } delegate to th
 delegate-worker-asks-header = { $alias } asks for permission
 # --answer-shape on the command line named a definition this run does not have, so the shape applies
 # to nothing. The definition is the name typed after the flag. "--answer-shape" is typed and stays.
+# A run held to an organization that lists a delegate the run does not have. Both names are settings words.
+organization-agent-unknown = the organization { $organization } lists { $agent }, which is not a delegate definition or kind this run has
+# The record is the id stats compare and stats confirm take.
+organization-recorded = this run is held to the organization { $organization } and recorded as { $record }
+organization-not-recorded = this run is held to the organization { $organization }, but no record of it could be written
 delegate-answer-names-no-definition = --answer-shape names { $definition }, which is not a definition this run has, so no answer shape was set for it
 # A definition wrote a validate line but is no worker working in a checkout, so it loaded with no
 # validation. The definition is its file's path. "validate", "kind: worker" and "isolation: checkout"
@@ -7428,6 +7447,12 @@ compare-no-baseline = no run is called { $id }
 compare-scope = Runs of { $task } on { $model } at { $revision } towards { $milestone }, compared with { $baseline }. Times are seconds from the start of setup to the moment the milestone was confirmed.
 compare-column-run = Run
 compare-column-workers = Workers
+compare-column-organization = Organization
+# One line under the table for each organization: how many of its confirmed runs reached the milestone.
+compare-organization-met = { $organization }: { $met } of { $runs } confirmed runs reached the milestone
+# Said from the person's confirmations alone. Nothing acts on it.
+compare-recommended = Recommended: { $organization }, by the share of runs that reached the milestone and then by median time
+compare-no-recommendation = No organization is recommended: that needs a confirmed baseline, two organizations to compare and no tie
 # Seconds before the first worker started, and seconds including setup until the person confirmed
 # the milestone.
 compare-column-setup = Setup

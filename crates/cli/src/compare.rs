@@ -247,7 +247,8 @@ fn report(comparison: &Comparison<'_>) -> String {
     );
     out.push_str("\n\n");
 
-    let heading: Vec<String> = [
+    let named = !comparison.organizations.is_empty();
+    let mut heading: Vec<String> = [
         t!(compare_column_run),
         t!(compare_column_workers),
         t!(compare_column_setup),
@@ -261,8 +262,38 @@ fn report(comparison: &Comparison<'_>) -> String {
     .iter()
     .map(|word| word.to_string())
     .collect();
-    let cells: Vec<Vec<String>> = comparison.rows.iter().map(row_cells).collect();
-    out.push_str(&crate::stats::table(&heading, &cells, 1));
+    let mut cells: Vec<Vec<String>> = comparison.rows.iter().map(row_cells).collect();
+    if named {
+        heading.insert(1, t!(compare_column_organization).to_string());
+        for (row, cells) in comparison.rows.iter().zip(&mut cells) {
+            let organization = row.run.organization.as_deref().unwrap_or("-");
+            cells.insert(1, shown(organization));
+        }
+    }
+    out.push_str(&crate::stats::table(
+        &heading,
+        &cells,
+        if named { 2 } else { 1 },
+    ));
+    if named {
+        out.push('\n');
+        for tally in &comparison.organizations {
+            out.push_str(&t!(
+                compare_organization_met,
+                organization = shown(tally.organization),
+                met = tally.met,
+                runs = tally.runs
+            ));
+            out.push('\n');
+        }
+        match comparison.recommended() {
+            Some(organization) => {
+                out.push_str(&t!(compare_recommended, organization = shown(organization)))
+            }
+            None => out.push_str(t!(compare_no_recommendation)),
+        }
+        out.push('\n');
+    }
 
     if comparison.ratios_withheld {
         out.push('\n');
@@ -311,6 +342,8 @@ mod tests {
                 })
                 .collect(),
             delegates: None,
+            organization: None,
+            unsaid: false,
         }
     }
 

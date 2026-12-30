@@ -241,6 +241,11 @@ const RESOURCE_POOLS_KEY: &str = "resourcePools";
 /// Named as a constant for the reason [`RESOURCE_POOLS_KEY`] is.
 const DELEGATE_CHECKS_KEY: &str = "delegateChecks";
 
+/// The key naming the delegate organizations a run can be held to (DELEGATE-76).
+///
+/// Named as a constant for the reason [`RESOURCE_POOLS_KEY`] is.
+const ORGANIZATIONS_KEY: &str = "organizations";
+
 /// The key mapping names a person chose to the models they stand for, which a `spawn_agent` call, a
 /// definition and every other route to a model may name (AGENT-9).
 ///
@@ -441,6 +446,9 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // The entry names a program the driver runs, so a checkout's file would be choosing it
     // (DELEGATE-80).
     (DELEGATE_CHECKS_KEY, Entitled::OwnOrNamed),
+    // An entry says which delegates a run held to it may start, and recorded runs are compared
+    // under its name, so a checkout's file would be choosing both (DELEGATE-76).
+    (ORGANIZATIONS_KEY, Entitled::OwnOrNamed),
     // A name here is one a planner's `spawn_agent` call may name, and the model it maps to is where
     // that delegate's requests go, so a checkout's file would be choosing what a call may route to
     // (AGENT-9).
@@ -854,6 +862,7 @@ const READ_KEYS: &[&str] = &[
     ACP_WORKERS_KEY,
     RESOURCE_POOLS_KEY,
     DELEGATE_CHECKS_KEY,
+    ORGANIZATIONS_KEY,
     RETENTION_KEY,
     RETRIEVAL_BLOCK,
     "run",
@@ -995,6 +1004,45 @@ impl std::fmt::Debug for EnvMap {
             }))
             .finish()
     }
+}
+
+/// One entry of `organizations`: the delegates a run held to it may start, and how many of them may
+/// run at once (DELEGATE-76).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Organization {
+    /// The key the entry was written under.
+    pub name: String,
+    /// The names of the delegate definitions and built-in kinds the run may start. Never empty.
+    pub agents: Vec<String>,
+    /// The most delegates that may run at once. `None` leaves the run's own bound.
+    pub max_running: Option<u32>,
+}
+
+/// One entry of `organizations`. `None` for anything but an object with a list of names that are not
+/// blank under `agents`, and no `maxRunning` or a whole number above zero.
+fn organization(name: &str, entry: &serde_json::Value) -> Option<Organization> {
+    let entry = entry.as_object()?;
+    let agents: Vec<String> = entry
+        .get("agents")?
+        .as_array()?
+        .iter()
+        .map(|agent| {
+            agent
+                .as_str()
+                .map(str::trim)
+                .filter(|agent| !agent.is_empty())
+                .map(str::to_string)
+        })
+        .collect::<Option<_>>()?;
+    let max_running = match entry.get("maxRunning") {
+        None => None,
+        Some(count) => Some(u32::try_from(positive(Some(count))?).unwrap_or(u32::MAX)),
+    };
+    (!agents.is_empty()).then(|| Organization {
+        name: name.to_string(),
+        agents,
+        max_running,
+    })
 }
 
 /// One definition's entry of `delegateChecks` (DELEGATE-80): a program and its arguments, run as
@@ -1188,6 +1236,11 @@ pub struct Settings {
     ///
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`] (DELEGATE-80).
     delegate_checks: BTreeMap<String, Option<Vec<String>>>,
+    /// What the top-level `organizations` key named, by organization name. `None` is an entry that
+    /// was written and cannot be used, which refuses the run that names it.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`] (DELEGATE-76).
+    organizations: BTreeMap<String, Option<Organization>>,
     /// The names the top-level `modelNames` key mapped to models, each to a non-blank string. An
     /// entry with any other value is left out.
     ///
@@ -2715,6 +2768,14 @@ impl Settings {
         settings.acp_workers = object(root, ACP_WORKERS_KEY)
             .map(crate::acp_workers::read)
             .unwrap_or_default();
+        settings.organizations = object(root, ORGANIZATIONS_KEY)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|(name, entry)| (name.clone(), organization(name, entry)))
+                    .collect()
+            })
+            .unwrap_or_default();
         settings.model_names = object(root, MODEL_NAMES_KEY)
             .map(|names| {
                 names
@@ -3763,6 +3824,7 @@ impl Settings {
             && self.swarm_message_allowance.is_none()
             && self.resource_pools.is_empty()
             && self.delegate_checks.is_empty()
+            && self.organizations.is_empty()
             && self.model_names.is_empty()
             && self.acp_workers.is_empty()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
@@ -4019,6 +4081,12 @@ impl Settings {
         &self.acp_workers
     }
 
+    /// The entries of `organizations`, by name, which only the person's own file and the file
+    /// `--settings` names can say (DELEGATE-76). `None` is an entry that cannot be used.
+    pub fn organizations(&self) -> &BTreeMap<String, Option<Organization>> {
+        &self.organizations
+    }
+
     /// The names `modelNames` maps to models, trimmed, each to a non-blank string (AGENT-9).
     ///
     /// An entry whose value is not a non-blank string is left out. A checkout's file and the
@@ -4203,6 +4271,7 @@ impl Settings {
                 [
                     (!self.resource_pools.is_empty(), RESOURCE_POOLS_KEY),
                     (!self.delegate_checks.is_empty(), DELEGATE_CHECKS_KEY),
+                    (!self.organizations.is_empty(), ORGANIZATIONS_KEY),
                     (!self.model_names.is_empty(), MODEL_NAMES_KEY),
                     // In this array rather than a `chain` of its own: one more link overflows
                     // the depth limit of the crates that lay this iterator out.
@@ -12906,6 +12975,7 @@ mod tests {
         ("swarmMessageCharacters", false, false),
         ("resourcePools", false, false),
         ("delegateChecks", false, false),
+        ("organizations", false, false),
         ("modelNames", false, false),
         ("acpWorkers", false, false),
         ("run.scrubEnv", false, false),
@@ -15094,6 +15164,40 @@ mod tests {
                 .model_names()
                 .is_empty()
         );
+    }
+
+    /// DELEGATE-76: `organizations` is the person's to say, so a checkout's layers can name none,
+    /// and an entry that cannot be used is kept as such.
+    ///
+    /// Rejects: a key read from a checkout's layer, and a malformed entry dropped so that the run
+    /// naming it is told there is no such organization.
+    #[test]
+    fn organizations_are_the_persons_and_an_unusable_entry_is_kept_as_unusable() {
+        let written =
+            r#"{"organizations": {"pair": {"agents": ["reader", " worker "], "maxRunning": 2}}}"#;
+        let settings = Settings::parse(written);
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["organizations"]);
+        assert_eq!(
+            settings.organizations()["pair"],
+            Some(Organization {
+                name: "pair".to_string(),
+                agents: vec!["reader".to_string(), "worker".to_string()],
+                max_running: Some(2),
+            })
+        );
+
+        let unusable = Settings::parse(
+            r#"{"organizations": {"none": {"agents": []}, "blank": {"agents": [" "]},
+                "word": "reader", "zero": {"agents": ["reader"], "maxRunning": 0}}}"#,
+        );
+        assert_eq!(unusable.organizations().len(), 4);
+        assert!(unusable.organizations().values().all(Option::is_none));
+
+        let checkout = Layers::new("organizations-project")
+            .project(written)
+            .local(written)
+            .read();
+        assert!(checkout.organizations().is_empty());
     }
 
     /// DELEGATE-80: `delegateChecks` is the person's to say, so a checkout's layers can name no

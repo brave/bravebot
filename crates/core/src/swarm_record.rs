@@ -124,6 +124,15 @@ pub fn workers_line(at_ms: u64, workers: usize) -> String {
     format!("{{\"v\":{VERSION},\"kind\":\"workers\",\"at_ms\":{at_ms},\"workers\":{workers}}}")
 }
 
+/// The line that says which organization the run was held to (DELEGATE-77). `organization` is the
+/// name the person's own settings wrote.
+pub fn organization_line(at_ms: u64, organization: &str) -> String {
+    format!(
+        "{{\"v\":{VERSION},\"kind\":\"organization\",\"at_ms\":{at_ms},\"organization\":{}}}",
+        quoted(organization)
+    )
+}
+
 /// The line that says which delegate this is, with the definition it was started from and the
 /// model and effort it runs on.
 pub fn delegate_line(

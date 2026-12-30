@@ -86,6 +86,9 @@ pub(crate) struct Invocation {
     /// Each `--answer-shape name=path`: a delegate definition's name and the file holding the
     /// answer shape the person declares for it (CLI-45).
     pub(crate) answer_shapes: Vec<(String, String)>,
+    /// `--organization <name>`: the entry of the `organizations` setting this run is held to
+    /// (CLI-47).
+    pub(crate) organization: Option<String>,
     /// The condition the run works towards until a judge says it holds (CLI-35).
     pub(crate) goal: Option<String>,
     /// Whether stdin carries lines that start turns, steer them and answer their questions
@@ -204,6 +207,7 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
     let mut output_schema = None;
     let mut output_repair = false;
     let mut answer_shapes = Vec::new();
+    let mut organization = None;
     let mut goal = None;
     let mut input_lines = false;
     let mut trust_input_lines = false;
@@ -342,6 +346,13 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
             // Refused unless it is a name, `=` and a path, both non-blank, for the reason a blank
             // `--output-schema` is: a script that computed an empty variable asked for a shape and
             // would otherwise get a delegate whose whole report reaches the planner, untold.
+            "--organization" => match args.get(index + 1) {
+                Some(name) if !name.trim().is_empty() && !name.starts_with('-') => {
+                    organization = Some(name.trim().to_string());
+                    index += 2;
+                }
+                _ => return Err(t!(cli_organization_needs_a_name).to_string()),
+            },
             "--answer-shape" => match args
                 .get(index + 1)
                 .and_then(|value| value.split_once('='))
@@ -514,6 +525,7 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
         output_schema,
         output_repair,
         answer_shapes,
+        organization,
         goal,
         input_lines,
         trust_input_lines,
@@ -535,7 +547,50 @@ pub(crate) struct Given {
     pub(crate) advisor: bool,
     pub(crate) output_schema: bool,
     pub(crate) answer_shapes: bool,
+    pub(crate) organization: bool,
     pub(crate) goal: bool,
+}
+
+/// The sentence refusing `--organization` beside a flag that would leave part of its run unmeasured
+/// (CLI-47): `--goal`, whose judge is asked outside the turn the record covers, and
+/// `--input-format lines`, which runs more than one turn.
+pub(crate) fn organization_conflict(
+    organization: bool,
+    goal: bool,
+    input_lines: bool,
+) -> Option<String> {
+    if !organization {
+        return None;
+    }
+    [(goal, "--goal"), (input_lines, "--input-format lines")]
+        .into_iter()
+        .find(|(given, _)| *given)
+        .map(|(_, flag)| t!(cli_organization_not_with, flag = flag))
+}
+
+/// The sentence refusing `--organization` for a run that works under the definition `agent`,
+/// whether `--agent`, the `agent` setting or the record it continues named it (CLI-47). That
+/// definition is the run itself and not one of its delegates, so the organization would not describe
+/// what ran.
+pub(crate) fn organization_beside_a_definition(
+    organization: bool,
+    agent: Option<&str>,
+) -> Option<String> {
+    let name = agent.filter(|_| organization)?;
+    Some(t!(cli_organization_not_under_a_definition, name = name))
+}
+
+/// The organization `name` selects from the person's settings, or the sentence refusing the run: no
+/// entry goes by that name, or the entry cannot be used (CLI-47).
+pub(crate) fn chosen_organization(
+    organizations: &std::collections::BTreeMap<String, Option<bravebot_config::Organization>>,
+    name: &str,
+) -> Result<bravebot_config::Organization, String> {
+    match organizations.get(name) {
+        Some(Some(organization)) => Ok(organization.clone()),
+        Some(None) => Err(t!(cli_organization_unusable, name = name)),
+        None => Err(t!(cli_organization_unknown, name = name)),
+    }
 }
 
 /// The first of the flags a manifest run cannot take that this invocation gave, as the sentence that
@@ -570,6 +625,11 @@ pub(crate) fn manifest_conflict(
     // so a shape declared for a definition's answer would be taken and hold nothing (CLI-45).
     if given.answer_shapes {
         return Some(t!(cli_answer_shape_not_with_a_manifest).to_string());
+    }
+    // A manifest run is planned once and starts no delegate from the set an organization narrows,
+    // so the run would be recorded as an organization it was not (CLI-47).
+    if given.organization {
+        return Some(t!(cli_organization_not_with_a_manifest).to_string());
     }
     // A manifest run is planned once and run from the plan, so there is no conversation to send
     // the work back into when a judge says the condition is not met.

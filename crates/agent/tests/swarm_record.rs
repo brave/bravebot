@@ -974,6 +974,88 @@ fn a_run_that_is_not_a_swarm_run_writes_no_record() {
     );
 }
 
+/// DELEGATE-76, DELEGATE-77: a run held to an organization starts only that organization's
+/// delegates, a call for another is refused, and its record holds the run's own requests and its
+/// delegate's, though the run is not a swarm run.
+///
+/// Rejects: a list that only narrows what is described and not what a call may start, a record that
+/// waits for swarm mode or for the first delegate, and one without the run's own lines.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-organization");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let listed = format!(r#"{{"kind":"reader","task":"{SOLO_TASK}"}}"#);
+    let unlisted = format!(r#"{{"kind":"worker","task":"{SOLO_TASK}"}}"#);
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            SOLO,
+            vec![
+                tool_request("spawn_agent", &unlisted),
+                tool_request("spawn_agent", &listed),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (SOLO_TASK, vec![reply_with(WORDS)]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.swarm = false;
+    config.organization = Some(bravebot_config::Organization {
+        name: "readers".to_string(),
+        agents: vec!["reader".to_string()],
+        max_running: Some(1),
+    });
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut conversation = Conversation::new();
+    let mut task = Task::new(SOLO);
+    task.home = Some(scratch.path.clone());
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &task,
+        &mut conversation,
+        &mut asked,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+
+    let delegate_requests = received
+        .try_iter()
+        .filter(|body| body.contains(SOLO_TASK) && !body.contains(SOLO))
+        .count();
+    assert_eq!(delegate_requests, 1, "only the listed delegate runs");
+
+    let found = records(&state);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let lines = lines_of(&found[0]);
+    assert_eq!(lines[0]["kind"], "organization", "{lines:?}");
+    assert_eq!(lines[0]["organization"], "readers", "{lines:?}");
+    let requests = of_kind(&lines, "request");
+    assert!(
+        requests.iter().any(|line| line["delegate"] == "planner"),
+        "{lines:?}"
+    );
+    assert!(
+        requests.iter().any(|line| line["delegate"] == "d1"),
+        "{lines:?}"
+    );
+    let delegates: Vec<_> = of_kind(&lines, "delegate")
+        .iter()
+        .map(|line| line["definition"].clone())
+        .collect();
+    assert_eq!(delegates, ["reader"], "{lines:?}");
+}
+
 /// A swarm run's record says how many delegates ran at once and when, and stamps every line with
 /// the time since the turn began, so the setup time and the tokens spent up to a time can be read
 /// from the file. The model takes 200 ms to reply, so the planner's first request, which comes

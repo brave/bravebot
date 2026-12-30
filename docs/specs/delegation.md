@@ -3298,6 +3298,8 @@ A limit that lived in a board would be a limit per board, which the person did n
 <a id="DELEGATE-64"></a>
 ### DELEGATE-64: a swarm run writes a private record of each delegate's context labels, requests and answers, and a run can be replayed from it with no model call for a delegate
 
+A run held to an organization writes a record too ([DELEGATE-77](#DELEGATE-77)).
+
 **The record.** A swarm run ([DELEGATE-36](#DELEGATE-36)) writes one file,
 `<state directory>/swarm-runs/<unix seconds>-<16 hex>.jsonl`, as the run proceeds. A run that is
 not a swarm run writes none, and neither does an incognito session ([INCOG-3](incognito.md#INCOG-3)),
@@ -4333,6 +4335,52 @@ check passes is therefore not built. Nothing reads the record back.
 `verified-by: bravebot_agent::delegate_checks::roots_whose_readable_names_collide_have_separate_records`
 `verified-by: bravebot_agent::delegate_checks::a_root_that_is_not_utf8_has_a_record_apart_from_its_lossy_lookalike`
 `verified-by: bravebot_agent::delegate_checks::the_record_is_readable_by_its_owner_only`
+
+<a id="DELEGATE-76"></a>
+### DELEGATE-76: the person may name an organization of delegates, and a run held to it starts no others
+
+The `organizations` setting maps a name to `agents`, a list of delegate definitions and built-in
+kinds, and an optional `maxRunning`, a whole number above zero. It is read from
+`~/.bravebot/settings.json` and the file `--settings` names only. A project or local file's is
+ignored and reported. `--organization <name>` holds a one-shot run to an entry
+([CLI-47](cli.md#CLI-47)).
+
+A held run, and every delegate of it, has only the listed definitions and kinds. A call naming
+another is refused as a call naming no definition is. `maxRunning` lowers the number of delegates
+that may run at once and never raises it. A name that is not defined, an entry that is not of the
+shape above, and a listed name that matches no definition or kind of the run are refused before any
+request is made. The last is not read as a shorter list, since the run would be recorded as an
+organization it was not.
+
+**Why.** A person comparing two arrangements of delegates needs each run to have used the one it is
+labelled with. The list comes from the person's own files and narrows what the run already had, so
+it grants nothing.
+
+`verified-by: bravebot_config::settings::organizations_are_the_persons_and_an_unusable_entry_is_kept_as_unusable`
+`verified-by: bravebot_agent::turn::an_organization_only_lowers_the_running_bound`
+`verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
+`verified-by: bravebot_cli::organizations::a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request`
+
+<a id="DELEGATE-77"></a>
+### DELEGATE-77: a run held to an organization is recorded from its start
+
+A held run writes a swarm run record ([DELEGATE-64](#DELEGATE-64)) whether or not swarm mode is on
+and whether or not it starts a delegate. The record is made before the first request and holds an
+`organization` line with the name the person typed, and a `request` or `spend` line under the
+delegate `planner` for what the run itself spends. The run says the record's id, or that no record
+could be written. An incognito session writes none.
+
+Nothing reads the record while the run goes on, and no run selects an organization from a record.
+[CLI-47](cli.md#CLI-47) prints a recommendation from what the person confirmed.
+
+**Not built.** Running two organizations on one task at once, and choosing or retrying one by a
+check's result, are not built. A check's exit status can be set by code a delegate or the checkout
+wrote, and [HOOK-6](hooks.md#HOOK-6), [LABEL-5](labels.md#LABEL-5) and
+[LOOP-19](loop.md#LOOP-19) refuse deciding what the driver does next from it
+([DELEGATE-75](#DELEGATE-75)).
+
+`verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
+`verified-by: bravebot_cli::organizations::two_organizations_are_recorded_and_compared_with_a_recommendation`
 
 ## Known costs
 

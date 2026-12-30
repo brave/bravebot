@@ -88,10 +88,10 @@ pub use settings::{
     DEFAULT_SWARM_MESSAGE_CHARACTERS, DEFAULT_SWARM_MESSAGES_HELD_UNREAD,
     DEFAULT_SWARM_MESSAGES_PER_TASK, MOST_MAX_DELEGATE_DEPTH, MOST_MAX_DELEGATE_ROUNDS,
     MOST_SWARM_MESSAGE_CHARACTERS, MOST_SWARM_MESSAGES_HELD_UNREAD, MOST_SWARM_MESSAGES_PER_TASK,
-    Narrowing, NotADocument, PermissionLists, Reference, ReferenceFault, Retention, RuleSources,
-    RunDeadlines, Settings, check_document, disable_quarantine, local_settings_file, lock, locked,
-    name_a_settings_file, named_settings_file, processor_model_named, project_settings_file,
-    quarantine_disabled, user_settings_file,
+    Narrowing, NotADocument, Organization, PermissionLists, Reference, ReferenceFault, Retention,
+    RuleSources, RunDeadlines, Settings, check_document, disable_quarantine, local_settings_file,
+    lock, locked, name_a_settings_file, named_settings_file, processor_model_named,
+    project_settings_file, quarantine_disabled, user_settings_file,
 };
 
 pub mod bedrock;
@@ -1565,6 +1565,13 @@ pub struct Config {
     /// file `--settings` names can state. `None` is an entry that cannot be used
     /// (`delegation.md` DELEGATE-80).
     pub delegate_checks: std::collections::BTreeMap<String, Option<Vec<String>>>,
+    /// The `organizations` setting, by name, which only the person's own file and the file
+    /// `--settings` names can state. `None` is an entry that cannot be used (`delegation.md`
+    /// DELEGATE-76).
+    pub organizations: std::collections::BTreeMap<String, Option<settings::Organization>>,
+    /// The organization this run is held to. Set only by the command line, from an entry of
+    /// [`Config::organizations`] (`delegation.md` DELEGATE-76).
+    pub organization: Option<settings::Organization>,
     /// The names the `modelNames` setting maps to models, which only the person's own file and the
     /// file `--settings` names can state. [`Config::model_named`] reads a key here as the model it
     /// maps to, and a `spawn_agent` call may name one (`tools/spawn-agent.md` AGENT-9).
@@ -2021,6 +2028,7 @@ impl Config {
             .unwrap_or(DEFAULT_SWARM_MESSAGE_CHARACTERS);
         config.resource_pools = settings.resource_pools().clone();
         config.delegate_checks = settings.delegate_checks().clone();
+        config.organizations = settings.organizations().clone();
         config.model_names = settings.model_names().clone();
         config.acp_workers = settings.acp_workers().clone();
         config.fallback_model = settings.fallback_model().map(str::to_string);
@@ -2205,6 +2213,8 @@ impl Config {
             swarm_message_characters: DEFAULT_SWARM_MESSAGE_CHARACTERS,
             resource_pools: std::collections::BTreeMap::new(),
             delegate_checks: std::collections::BTreeMap::new(),
+            organizations: std::collections::BTreeMap::new(),
+            organization: None,
             model_names: std::collections::BTreeMap::new(),
             acp_workers: std::collections::BTreeMap::new(),
             fallback_model: None,

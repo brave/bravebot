@@ -361,6 +361,7 @@ fn home_only_line(key: &str, path: String) -> String {
         }
         "resourcePools" => t!(doctor_settings_resource_pools_ignored, path = path),
         "delegateChecks" => t!(doctor_settings_delegate_checks_ignored, path = path),
+        "organizations" => t!(doctor_settings_organizations_ignored, path = path),
         "modelNames" => t!(doctor_settings_model_names_ignored, path = path),
         other if bravebot_config::Settings::narrow_only_keys().any(|key| key == other) => {
             t!(doctor_settings_narrowed_ignored, key = other, path = path)
