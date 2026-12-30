@@ -526,8 +526,8 @@ fn a_truncated_reply_is_never_decoded_or_released() {
 }
 
 /// A truncated SSE reply fails even where the complete JSON-RPC result sits on the last `data:`
-/// line before the bytes the cap cuts: before this change, extracting that line let the call
-/// succeed despite the cap having cut the reply. MCP-5, MCP-7.
+/// line before the bytes the cap cuts: an implementation that extracts that line lets the call
+/// succeed although the cap cut the reply. MCP-5, MCP-7.
 #[test]
 fn a_truncated_sse_reply_is_unusable_even_with_a_complete_result_before_the_cut() {
     let (url, _received) = serve(vec![

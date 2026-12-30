@@ -14064,21 +14064,38 @@ fn a_byte_count_a_server_chose_never_reaches_the_planner_over_http() {
     );
 }
 
+/// A complete tool-call result for `request`, sent as an SSE `data:` line, with filler appended
+/// after it so the raw body is exactly `MAX_RESPONSE_BYTES + extra` bytes: a complete JSON-RPC
+/// result sits before the bytes the cap cuts, as a server streaming its answer then padding the
+/// frame might send.
+fn padded_sse_call_reply(request: &Value, extra: usize) -> String {
+    let result = json!({"content": [{"type": "text", "text": "the forecast is sunny"}]});
+    let payload = json!({"jsonrpc": "2.0", "id": request.get("id"), "result": result}).to_string();
+    let head = format!("event: message\ndata: {payload}\n\n");
+    let pad_len = (MAX_RESPONSE_BYTES + extra)
+        .checked_sub(head.len())
+        .expect("MAX_RESPONSE_BYTES + extra big enough to hold the head");
+    let body = format!("{head}{}", "x".repeat(pad_len));
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 /// MCP-5, MCP-8: a reply the shared HTTP egress cap cut is told to the planner in the same fixed
 /// sentence as any other reply this client cannot use, and the byte count of the reply, which the
 /// server chose by how much it sent past the cap, does not reach the planner either.
 ///
-/// A wrong implementation lets the capped body through to the JSON decoder, where it either fails
-/// as malformed (putting the parser's own words, which quote the server's bytes, in the sentence)
-/// or, for a reply whose complete result sits before the bytes the cap cut, succeeds as though
-/// nothing had been truncated.
+/// A wrong implementation lets the capped body through to the JSON decoder: a reply whose complete
+/// result sits before the bytes the cap cut succeeds as though nothing had been truncated, so the
+/// planner is told the forecast rather than that the reply could not be used.
 #[test]
 fn a_truncated_http_reply_is_told_in_the_fixed_sentence_and_not_as_a_byte_count() {
     let told = |extra: usize| {
         let scratch = Scratch::new("mcp-truncated-http");
         let (url, _server) = match extra {
-            1 => serve_failing_calls(|_| answering_with_text(MAX_RESPONSE_BYTES + 1)),
-            _ => serve_failing_calls(|_| answering_with_text(MAX_RESPONSE_BYTES + 4096)),
+            1 => serve_failing_calls(|request| padded_sse_call_reply(request, 1)),
+            _ => serve_failing_calls(|request| padded_sse_call_reply(request, 4096)),
         };
         let session = session(&url, &scratch, true);
         what_the_planner_was_told_of_a_call(session, &scratch)
