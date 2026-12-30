@@ -859,12 +859,11 @@ has none.
 
 A line inside a delegate's checkout has no record of its own. When the delegate ends and the
 checkout is kept, its status is read once, on the terms of [CHECKOUT-12](checkouts.md#CHECKOUT-12),
-and the record names what differs from the checkout's commit, which includes anything carried into
-it. A kept checkout has its record even where the status lists nothing, so whether there is one does
-not depend on what the files hold. Where the status is declined the record names no path and is not
-complete. Reading it adds the observation and its `trust` entry to the trail, refuses nothing, and
-changes neither the trust map
-nor any context.
+and the record names what differs from the commit the checkout was made at, which includes anything
+carried into it and anything a program committed there. A kept checkout has its record even where
+the status lists nothing, so whether there is one does not depend on what the files hold. Where the
+status is declined the record names no path and is not complete. Reading it adds the observation and
+its `trust` entry to the trail, refuses nothing, and changes neither the trust map nor any context.
 
 The names are chosen by programs. They go to the audit file, the live trace, the trail the terminal
 shows again when it resumes the session, and the window's audit panel, drawn under
@@ -876,6 +875,7 @@ gate or decision reads them. The record holds no file's contents and no program'
 `verified-by: bravebot_agent::turn::the_files_changed_across_a_background_command_are_recorded_when_it_ends`
 `verified-by: bravebot_agent::turn::a_record_over_a_directory_that_cannot_be_listed_is_not_complete`
 `verified-by: bravebot_agent::turn::a_kept_checkouts_changed_files_are_named_in_the_trail_and_to_nobody_else`
+`verified-by: bravebot_agent::turn::a_kept_checkouts_record_names_a_file_a_program_committed_there`
 `verified-by: bravebot_agent::turn::a_kept_checkout_with_nothing_differing_still_has_its_record`
 `verified-by: bravebot_agent::turn::a_kept_checkout_whose_status_is_declined_is_recorded_as_incomplete`
 

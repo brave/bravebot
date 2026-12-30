@@ -1059,14 +1059,15 @@ fn read_index(repo: &Repository) -> Result<(Vec<IndexEntry>, (u32, u32)), Declin
     }
 }
 
-/// HEAD's files as a flat map, empty where there is no commit yet.
+/// HEAD's files as a flat map, empty where there is no commit yet. Where the caller named a commit
+/// to compare with, its files instead.
 fn head_files(
     repo: &Repository,
     out: &mut Out<'_>,
     filter: Option<&str>,
 ) -> Result<BTreeMap<Vec<u8>, (u32, ObjectId)>, Declined> {
     let mut head = BTreeMap::new();
-    match repo.head() {
+    match repo.base.map_or_else(|| repo.head(), Ok) {
         Ok(commit) => {
             let tree = repo.info(&commit)?.tree;
             flatten(repo, out, tree, "", filter, &mut head)?;

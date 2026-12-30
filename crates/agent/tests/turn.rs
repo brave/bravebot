@@ -139208,6 +139208,33 @@ fn a_kept_checkouts_changed_files_are_named_in_the_trail_and_to_nobody_else() {
     }
 }
 
+/// TRACE-14: a program that commits in its checkout moves the checkout's HEAD, and the record
+/// still names what differs from the commit the checkout was made at.
+///
+/// Rejects a record compared with the current HEAD, which lists nothing after the commit and says
+/// it is complete.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkouts_record_names_a_file_a_program_committed_there() {
+    let (sink, _told, asked) = a_delegate_whose_checkout_is_kept(
+        "changed-paths-committed",
+        "sh make.sh kept && git add -A && git -c user.name=t -c user.email=t@example.invalid \
+         -c commit.gpgsign=false commit -q -m COMMITTED-IN-THE-CHECKOUT && git log --oneline",
+        None,
+    );
+
+    assert!(
+        asked
+            .iter()
+            .any(|body| body.contains("CHILD-THAT-RUNS") && body.contains("It exited 0.")),
+        "the commit did not happen, so this is not the case under test"
+    );
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].1.paths, ["zq-kept-output.dat"]);
+    assert!(records[0].1.complete, "{records:?}");
+}
+
 /// TRACE-14: a kept checkout has its record where nothing in it differs from the commit, so
 /// whether there is one does not depend on what the files hold.
 ///
