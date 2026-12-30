@@ -27,6 +27,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 GENERATOR = "session-wasm-bindgen"
+CLIENT = "bravebot-session-client"
 
 # The generator crate and the crates it shares a release with: each one both lockfiles hold is the
 # same release, since wasm-bindgen's own crates are versioned together.
@@ -74,18 +75,40 @@ def mismatches(root_lock, generator_lock, manifest):
     return problems
 
 
+def turns_on_raw(manifest_text):
+    """Whether a crate's manifest turns on the session client's `raw` feature, in a dependency of
+    any kind (inline, as a table of its own, or under a target), through a rename with `package`,
+    or through a feature of its own that forwards it."""
+    manifest = tomllib.loads(manifest_text)
+    tables = [manifest.get("dependencies", {}), manifest.get("dev-dependencies", {}),
+              manifest.get("build-dependencies", {}), manifest.get("workspace", {}).get("dependencies", {})]
+    for target in manifest.get("target", {}).values():
+        tables += [target.get("dependencies", {}), target.get("dev-dependencies", {}),
+                   target.get("build-dependencies", {})]
+    names = {CLIENT}
+    for table in tables:
+        for name, spec in table.items():
+            if isinstance(spec, dict) and spec.get("package") == CLIENT:
+                names.add(name)
+    for table in tables:
+        for name, spec in table.items():
+            if name in names and isinstance(spec, dict) and "raw" in spec.get("features", []):
+                return True
+    for forwarded in manifest.get("features", {}).values():
+        for entry in forwarded:
+            crate, _, feature = entry.partition("/")
+            if crate.rstrip("?") in names and feature == "raw":
+                return True
+    return False
+
+
 def raw_users(manifests):
     """The crates, other than the WebAssembly binding, whose manifest turns on the session client's
     `raw` feature, which sends a request of any method. `manifests` maps a path to its text."""
-    users = []
-    for path, text in sorted(manifests.items()):
-        if path == "crates/session-wasm/Cargo.toml":
-            continue
-        for line in text.splitlines():
-            if "bravebot-session-client" in line and re.search(r'raw', line):
-                users.append(path)
-                break
-    return users
+    return [
+        path for path, text in sorted(manifests.items())
+        if path != "crates/session-wasm/Cargo.toml" and turns_on_raw(text)
+    ]
 
 
 def selftest():
@@ -123,16 +146,23 @@ def selftest():
          ["session-wasm-bindgen/Cargo.toml pins wasm-bindgen-cli-support 0.2.126 and its "
           "lockfile holds ['0.2.127']"]),
     )
-    plain = 'bravebot-session-client = { path = "../session-client" }\n'
-    binding = 'bravebot-session-client = { path = "../session-client", default-features = false, features = ["raw"] }\n'
+    plain = '[dependencies]\nbravebot-session-client = { path = "../session-client" }\n'
+    inline = '[dependencies]\nbravebot-session-client = { path = "../session-client", features = ["raw"] }\n'
+    table = '[dependencies.bravebot-session-client]\npath = "../session-client"\nfeatures = ["raw"]\n'
+    wrapped = '[dependencies]\nbravebot-session-client = { path = "../session-client", features = [\n  "link",\n  "raw",\n] }\n'
+    renamed = '[dependencies]\nclient = { package = "bravebot-session-client", path = "../session-client", features = ["raw"] }\n'
+    targeted = '[target.\'cfg(unix)\'.dev-dependencies]\nbravebot-session-client = { path = "../session-client", features = ["raw"] }\n'
+    forwarding = '[features]\nraw = ["bravebot-session-client/raw"]\n'
     cases += (
-        ("the binding turns raw on", raw_users({"crates/session-wasm/Cargo.toml": binding}), []),
+        ("the binding turns raw on", raw_users({"crates/session-wasm/Cargo.toml": inline}), []),
         ("a crate that does not", raw_users({"crates/session-bindings/Cargo.toml": plain}), []),
-        ("a crate that does", raw_users({"crates/session-bindings/Cargo.toml": binding}),
-         ["crates/session-bindings/Cargo.toml"]),
-        ("a forwarding feature", raw_users({"crates/a/Cargo.toml": 'raw = ["bravebot-session-client/raw"]\n'}),
-         ["crates/a/Cargo.toml"]),
-        ("another crate's raw", raw_users({"crates/a/Cargo.toml": 'serde = { features = ["raw"] }\n'}), []),
+        ("an inline table", raw_users({"crates/a/Cargo.toml": inline}), ["crates/a/Cargo.toml"]),
+        ("a table of its own", raw_users({"crates/a/Cargo.toml": table}), ["crates/a/Cargo.toml"]),
+        ("a wrapped list", raw_users({"crates/a/Cargo.toml": wrapped}), ["crates/a/Cargo.toml"]),
+        ("a renamed dependency", raw_users({"crates/a/Cargo.toml": renamed}), ["crates/a/Cargo.toml"]),
+        ("under a target", raw_users({"crates/a/Cargo.toml": targeted}), ["crates/a/Cargo.toml"]),
+        ("a forwarding feature", raw_users({"crates/a/Cargo.toml": forwarding}), ["crates/a/Cargo.toml"]),
+        ("another crate's raw", raw_users({"crates/a/Cargo.toml": '[dependencies]\nserde = { version = "1", features = ["raw"] }\n'}), []),
     )
     failed = 0
     for claim, got, expected in cases:
