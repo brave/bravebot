@@ -866,7 +866,8 @@ and again when the delegate ends, and the record adds the paths that differed. T
 ignores, which the status leaves out, except one in a directory that listing skips, and can name one
 that was rewritten and holds what the commit
 does. Like a line's listing it applies no deny rule to the names, and where it is over the limit the
-record keeps what the status listed and is not complete. Where the checkout's root is no longer a
+record keeps what the status listed and is not complete. Nor is it complete where the status could
+not list every file, as with a repository made inside the checkout. Where the checkout's root is no longer a
 directory, such as one a program replaced with a link, neither its status nor its files are read,
 since both would follow the link, and the record names no path and is not complete. A kept checkout
 has its record even where neither lists a path, so whether there is one does not depend on what the
@@ -887,9 +888,11 @@ gate or decision reads them. The record holds no file's contents and no program'
 `verified-by: bravebot_agent::turn::a_kept_checkouts_record_names_a_file_a_program_committed_there`
 `verified-by: bravebot_agent::turn::a_kept_checkout_with_nothing_differing_still_has_its_record`
 `verified-by: bravebot_agent::turn::a_kept_checkout_whose_status_is_declined_is_recorded_as_incomplete`
+`verified-by: bravebot_agent::turn::a_kept_checkout_whose_status_lists_no_file_of_a_directory_is_recorded_as_incomplete`
 `verified-by: bravebot_agent::turn::a_kept_checkouts_record_names_a_file_git_ignores`
 `verified-by: bravebot_agent::turn::a_kept_checkouts_record_names_an_ignored_file_carried_into_it`
 `verified-by: bravebot_agent::workspace::tree_mark::a_name_that_is_not_text_is_counted_and_not_listed_as_its_lookalike`
+`verified-by: bravebot_agent::workspace::tree_mark::a_tree_past_the_bound_keeps_the_listed_paths_and_is_not_complete`
 `verified-by: bravebot_agent::turn::a_kept_checkout_replaced_by_a_link_is_not_listed_through_it`
 
 ## Known costs

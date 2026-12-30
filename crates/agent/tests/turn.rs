@@ -139328,6 +139328,31 @@ fn a_kept_checkout_replaced_by_a_link_is_not_listed_through_it() {
     assert!(!records[0].1.complete, "{records:?}");
 }
 
+/// TRACE-14: a status that could not list every file leaves the record incomplete, though the
+/// checkout's files were all listed. Git does not open a repository made inside the checkout.
+///
+/// Rejects taking whether the list is complete from the file listings alone.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkout_whose_status_lists_no_file_of_a_directory_is_recorded_as_incomplete() {
+    let (sink, _told, asked) = a_delegate_whose_checkout_is_kept(
+        "changed-paths-partial",
+        "git init -q nested && cp make.sh nested/zq-inner.dat",
+        None,
+    );
+
+    assert!(
+        asked
+            .iter()
+            .any(|body| body.contains("CHILD-THAT-RUNS") && body.contains("It exited 0.")),
+        "the repository was not made, so this is not the case under test"
+    );
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].1.paths, ["nested/zq-inner.dat"]);
+    assert!(!records[0].1.complete, "{records:?}");
+}
+
 /// TRACE-14: a kept checkout has its record where nothing in it differs from the commit, so
 /// whether there is one does not depend on what the files hold.
 ///

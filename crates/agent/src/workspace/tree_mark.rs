@@ -329,6 +329,33 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// TRACE-14. A kept checkout's record keeps what its status listed where either listing of
+    /// its files is over the limit, since a large checkout would otherwise name nothing.
+    ///
+    /// Rejects returning no path where a mark could not be taken in full, and calling the list
+    /// complete there.
+    #[test]
+    fn a_tree_past_the_bound_keeps_the_listed_paths_and_is_not_complete() {
+        let root = tree("listed");
+        for n in 0..4 {
+            std::fs::write(root.join(format!("{n}.txt")), "x").unwrap();
+        }
+        let over = TreeMark::take_at_most(&root, 3, &|_| false);
+        let whole = mark(&root);
+        let listed = BTreeSet::from(["committed.rs".to_string()]);
+        for (before, after) in [(&over, &whole), (&whole, &over)] {
+            assert_eq!(
+                before.changed_with(after, &root, listed.clone()),
+                Changed {
+                    paths: vec!["committed.rs".to_string()],
+                    omitted: 0,
+                    complete: false,
+                }
+            );
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// TRACE-14. A name that is not text is left out and counted, so it is never listed as the
     /// file whose name is its lossy rendering.
     ///
@@ -445,6 +472,10 @@ mod tests {
         assert!(
             !readable.changed(&first, &root).complete,
             "a directory that was not read leaves the set of changed files incomplete"
+        );
+        assert!(
+            !first.changed(&readable, &root).complete,
+            "and so does one the earlier mark could not read"
         );
         assert!(
             readable.differs_from(&first),
