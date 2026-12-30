@@ -35,6 +35,14 @@ pub struct Removed {
 
 const SECONDS_PER_DAY: u64 = 86_400;
 
+/// What was last written before this is past a period of `period` days at `now`. `None` where the
+/// period reaches back past what the clock can say, which leaves everything.
+pub fn cutoff(period: NonZeroU32, now: SystemTime) -> Option<SystemTime> {
+    now.checked_sub(Duration::from_secs(
+        u64::from(period.get()) * SECONDS_PER_DAY,
+    ))
+}
+
 /// What the process starting a session has open, which the sweep leaves whatever its age.
 ///
 /// Both default to nothing, which is what a front end that holds no session when it starts passes.
@@ -53,9 +61,7 @@ pub struct InUse<'a> {
 /// The least `period` can be is one day, which is what protects whatever was written recently.
 /// Nothing here fails: an entry that cannot be read or removed is left where it is.
 pub fn sweep(state: &Path, period: NonZeroU32, now: SystemTime, in_use: InUse<'_>) -> Removed {
-    let Some(cutoff) = now.checked_sub(Duration::from_secs(
-        u64::from(period.get()) * SECONDS_PER_DAY,
-    )) else {
+    let Some(cutoff) = cutoff(period, now) else {
         return Removed::default();
     };
     let sessions = crate::sessions::state_sessions(state);
@@ -483,10 +489,17 @@ mod tests {
         std::os::unix::fs::symlink(&outside, whole.join("sessions")).expect("link the sessions");
         sweep(&whole, days(30), SystemTime::now(), InUse::default());
         assert!(theirs.exists(), "the directory of projects was followed");
+    }
 
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_sweep_does_not_follow_a_link_where_the_keys_are_kept() {
+        let state = State::new("retention-linked-keys");
+        let theirs = state.put("elsewhere/record.json", "somebody's own", 400 * DAY);
         let keys = state.path.join("keys-state");
         std::fs::create_dir_all(&keys).expect("state");
-        std::os::unix::fs::symlink(outside.join("project"), keys.join("idempotency"))
+        std::os::unix::fs::symlink(state.path.join("elsewhere"), keys.join("idempotency"))
             .expect("link the keys");
         sweep(&keys, days(30), SystemTime::now(), InUse::default());
         assert!(theirs.exists(), "the directory of keys was followed");

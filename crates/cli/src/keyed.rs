@@ -7,7 +7,7 @@ use bravebot_i18n::t;
 use bravebot_session::idempotency::{self, Claim, Claimed, Outcome, Request};
 use std::io::Write;
 use std::process::ExitCode;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 /// Hold `key` for the run this process is about to make, or return what it is to exit with: the
 /// status of the earlier run whose result has been said again, or of a refusal.
@@ -53,7 +53,7 @@ pub(crate) fn claim(key: &str, as_json: bool, draw_the_reply: bool) -> Result<Cl
 fn expired_before() -> Option<SystemTime> {
     match bravebot_config::Settings::load().retention() {
         bravebot_config::Retention::Days(days) => {
-            SystemTime::now().checked_sub(Duration::from_secs(u64::from(days.get()) * 24 * 60 * 60))
+            bravebot_session::retention::cutoff(days, SystemTime::now())
         }
         bravebot_config::Retention::Paused => None,
     }

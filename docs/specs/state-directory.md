@@ -354,7 +354,7 @@ nothing has written them for the retention period: a session record, with the tr
 index, the temporary file and the lock beside it ([sessions.md](sessions.md)); the index a language
 server keeps of a workspace ([tools/lsp.md](tools/lsp.md)); the file recording what a scan found
 in a workspace ([credential-protection.md](credential-protection.md)); and the record of an
-idempotency key with its lock, except one a run holds ([CLI-47](cli.md#CLI-47)).
+idempotency key with its lock and temporary file, except one a run holds ([CLI-47](cli.md#CLI-47)).
 
 The period is `retentionDays` in the person's own `settings.json`: a whole number of days, one or
 more, and 30 where none is stated. One day is the least it can be, so nothing written in the last day
