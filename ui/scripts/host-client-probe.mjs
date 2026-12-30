@@ -64,8 +64,10 @@ export async function probeHostClient(executable, { env = process.env, extra = [
     pending += chunk
     let end
     while ((end = pending.indexOf('\n')) >= 0) {
-      const line = pending.slice(0, end)
+      // Windows ends a line with a carriage return too, and a blank line is not a request.
+      const line = pending.slice(0, end).trim()
       pending = pending.slice(end + 1)
+      if (line === '') continue
       let request
       try {
         request = JSON.parse(line)

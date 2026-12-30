@@ -55,3 +55,16 @@ test('an app that writes what is not a request fails', options, async () => {
   assert.equal(result.ok, false)
   assert.match(result.detail, /not JSON/)
 })
+
+test('blank lines and a carriage return after a request are not faults', options, async () => {
+  const crlf = `
+let id = 0
+const ask = () => process.stdout.write('\\r\\n' + JSON.stringify({ id: ++id, method: 'instance.info', params: {} }) + '\\r\\n\\n')
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (chunk) => { if (chunk.includes('probe-1')) ask() })
+ask()
+setInterval(() => {}, 1000)
+`
+  const result = await probeHostClient(app(crlf), { seconds: 20 })
+  assert.equal(result.ok, true, result.detail)
+})
