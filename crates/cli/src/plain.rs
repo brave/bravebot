@@ -2467,6 +2467,7 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
             offers_remember: false,
             asked_every_call: request.asked_every_call,
             asked_for_private_arguments: request.asked_for_private_arguments,
+            asked_by_a_class: request.asked_by_a_class,
             also: &request.also,
         });
         self.about(Held::Tools);
@@ -6429,6 +6430,7 @@ mod tests {
             may_stand: false,
             asked_every_call,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         for (asked_every_call, said) in [(true, true), (false, false)] {
@@ -6470,6 +6472,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: true,
+            asked_by_a_class: false,
             also: vec![vec![("city".to_string(), "\"Rome\"".to_string())]],
         };
         let mut asking = Prompting::new(
@@ -6483,6 +6486,39 @@ mod tests {
             drawn.contains(t!(mcp_call_asked_for_private_arguments)),
             "{drawn}"
         );
+    }
+
+    /// SERVERS-34: a call a capability class asks about says so in lines, and another call does
+    /// not. A line offers no answer 2, so the sentence is the only thing that tells the person why
+    /// they are asked. The regression it rejects is a plain interface that drops the field, or says
+    /// a class asked about every call.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_call_a_class_asks_about_says_so_in_lines_and_another_call_does_not() {
+        for asked_by_a_class in [true, false] {
+            let request = McpCallRequest {
+                alias: "weather".to_string(),
+                tool: "get_forecast".to_string(),
+                arguments: Vec::new(),
+                description: None,
+                may_stand: false,
+                asked_every_call: false,
+                asked_for_private_arguments: false,
+                asked_by_a_class,
+                also: Vec::new(),
+            };
+            let mut asking = Prompting::new(
+                std::io::BufReader::new(std::io::Cursor::new(b"y\n".to_vec())),
+                Vec::new(),
+            );
+            assert_eq!(asking.confirm_mcp_call(&request), CallDecision::approve());
+            let drawn = String::from_utf8(asking.output).expect("text");
+            assert_eq!(
+                drawn.contains(t!(mcp_call_asked_by_a_class)),
+                asked_by_a_class,
+                "asked by a class {asked_by_a_class}: {drawn}"
+            );
+        }
     }
 
     /// SERVERS-7: a call the plain interface asks about draws the server's description from the
@@ -6502,6 +6538,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let mut asking = Prompting::new(
@@ -6558,6 +6595,7 @@ mod tests {
                 may_stand: false,
                 asked_every_call: true,
                 asked_for_private_arguments: false,
+                asked_by_a_class: false,
                 also: Vec::new(),
             };
             for (typed, expected) in [
@@ -6606,6 +6644,7 @@ mod tests {
             may_stand: false,
             asked_every_call: true,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let mut asking = Prompting::new(
@@ -6653,6 +6692,7 @@ mod tests {
             may_stand: false,
             asked_every_call: true,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let mut asking = Prompting::new(
@@ -6847,6 +6887,7 @@ mod tests {
                     may_stand: false,
                     asked_every_call: false,
                     asked_for_private_arguments: false,
+                    asked_by_a_class: false,
                     also: Vec::new(),
                 });
             }),

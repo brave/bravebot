@@ -324,7 +324,7 @@ one thing leaves everything else in force:
 | `permissions.deny`, `permissions.ask`, `permissions.additionalDirectories`, `mcp.request` | every file's entries are kept |
 | `run.scrubEnv` | your own file and the file `--settings` names, whose entries are kept together; a project or local file's list is ignored and reported, and the rest of its `run` block is read as before |
 | `permissions.allow` | your own file's entries, the file `--settings` names, and a project's entries you granted |
-| `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories`, `attribution`, `webSearch.keyFile`, `webSearch.env`, `voice` | your own file and the file `--settings` names. A project or local file naming any of them is ignored and reported, `headers` inside `provider` included |
+| `provider`, `model`, `advisorModel`, `fallbackModel`, `summaryModel`, `planModel`, `processorModel`, `commitMessage`, `agent`, `style`, `sharedSkillDirectories`, `mcpClasses`, `attribution`, `webSearch.keyFile`, `webSearch.env`, `voice` | your own file and the file `--settings` names. A project or local file naming any of them is ignored and reported, `headers` inside `provider` included |
 | `references` | your own file and the file `--settings` names; a project or local file's block is ignored and reported, and a later file's block replaces an earlier one's |
 | `run.network` | your own file and the file `--settings` names may set either word; a project or local file may set `closed` and never `open`, and is reported when it tried |
 | `sandbox.network.deniedHosts`, `sandbox.network.onUnlisted: refuse` | every file's entries are kept |
@@ -402,6 +402,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `editorMode` | whether the input box edits the ordinary way or vi's ([below](#editormode)) |
 | `language` | the language the interface is in: a locale tag such as `fr`, or `auto`. Read from your own file only ([details](language.md)) |
 | `style` | the output style a session starts in: `concise`, `explanatory`, `proactive` or a file in `~/.bravebot/styles`. Read from your own file and the file `--settings` names only, and it cannot name a project's style from `.bravebot/styles` (pick that with `/style`) |
+| `mcpClasses` | named limits on the MCP tools a delegate may call, such as `{"reading": {"tools": ["weather:get_forecast", "docs:*"], "ask": ["docs:*"]}}`. A delegate definition names one with `mcpClass: reading`. A tool outside `tools` is refused, and one in `ask` is asked about every time. A class never allows a call. Read from your own file and the file `--settings` names only |
 | `sharedSkillDirectories` | the directories of skills kept for other agents to read: `~/.agents/skills`, `~/.claude/skills`, or both. Neither is read until named. Read from your own file and the file `--settings` names only ([details](skills.md#trust)) |
 | `limit` | the most tokens or premium requests a session may spend before it asks ([below](#limit)) |
 | `limitAskPercentLeft` | the share of the limit left at which a session asks once, before the limit ([below](#limitaskpercentleft)) |

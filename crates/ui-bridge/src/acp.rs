@@ -2319,6 +2319,7 @@ fn call_text(data: &Value) -> String {
         // The bridge refuses such a call before a question is sent (SERVERS-21).
         asked_every_call: false,
         asked_for_private_arguments: data["askedForPrivateArguments"].as_bool() == Some(true),
+        asked_by_a_class: data["askedByAClass"].as_bool() == Some(true),
         also: &also,
     })
     .join("\n")
@@ -3077,6 +3078,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let (_, _, text) = shown("mcp-call", crate::wire::mcp_call_request(4, &call));
@@ -3089,6 +3091,7 @@ mod tests {
                 offers_remember: false,
                 asked_every_call: false,
                 asked_for_private_arguments: false,
+                asked_by_a_class: false,
                 also: &[],
             })
             .join("\n")
@@ -3146,6 +3149,7 @@ mod tests {
                 may_stand: false,
                 asked_every_call: false,
                 asked_for_private_arguments: false,
+                asked_by_a_class: false,
                 also: Vec::new(),
             };
             let (title, _, text) = shown("mcp-call", crate::wire::mcp_call_request(1, &call));
@@ -3167,6 +3171,7 @@ mod tests {
                     offers_remember: false,
                     asked_every_call: false,
                     asked_for_private_arguments: false,
+                    asked_by_a_class: false,
                     also: &[],
                 })
                 .join("\n"),
@@ -3218,6 +3223,7 @@ mod tests {
             may_stand: true,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let standing_text = call_text(&crate::wire::mcp_call_request(3, &standing));
@@ -3252,6 +3258,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: true,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let text = call_text(&crate::wire::mcp_call_request(7, &call));
@@ -3261,6 +3268,7 @@ mod tests {
         );
         let other = McpCallRequest {
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
             ..call
         };
@@ -3269,6 +3277,35 @@ mod tests {
             !text.contains("something read earlier was private"),
             "{text}"
         );
+    }
+
+    /// SERVERS-34: a call a capability class asks about reads to the editor with the reason, from
+    /// the wire field. The regression it rejects is a bridge that drops the field.
+    #[test]
+    fn a_call_a_class_asks_about_reads_to_the_editor_with_its_reason() {
+        use bravebot_agent::confirm::McpCallRequest;
+        let call = McpCallRequest {
+            alias: "weather".into(),
+            tool: "forecast".into(),
+            arguments: Vec::new(),
+            description: None,
+            may_stand: false,
+            asked_every_call: false,
+            asked_for_private_arguments: false,
+            asked_by_a_class: true,
+            also: Vec::new(),
+        };
+        let text = call_text(&crate::wire::mcp_call_request(7, &call));
+        assert!(
+            text.contains("A capability class this run is held to asks"),
+            "{text}"
+        );
+        let other = McpCallRequest {
+            asked_by_a_class: false,
+            ..call
+        };
+        let text = call_text(&crate::wire::mcp_call_request(8, &other));
+        assert!(!text.contains("capability class"), "{text}");
     }
 
     /// SERVERS-7: the later calls a question also covers read to the editor under the line saying
@@ -3285,6 +3322,7 @@ mod tests {
             may_stand: true,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: vec![vec![("city".into(), "\"Lyon\"".into())]],
         };
         let text = call_text(&crate::wire::mcp_call_request(7, &call));
@@ -3318,6 +3356,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let text = call_text(&crate::wire::mcp_call_request(5, &call));
@@ -3349,6 +3388,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let text = call_text(&crate::wire::mcp_call_request(6, &call));

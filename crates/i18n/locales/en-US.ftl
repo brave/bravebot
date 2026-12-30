@@ -958,6 +958,8 @@ doctor-settings-language-unmatched =
     language { $language } in ~/.bravebot/settings.json names no catalog, so it chooses { $reference }; the catalogs are { $available }
 doctor-settings-retrieval-ignored =
     retrieval in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+doctor-settings-mcp-classes-ignored =
+    mcpClasses in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so a checkout cannot declare or change a capability class
 doctor-settings-ask-idle-ignored =
     askIdleSeconds in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-private-values-ignored =
@@ -2687,6 +2689,8 @@ mcp-call-also = { $count ->
      }
 mcp-call-cannot-stand-private-arguments = not offered: this call is asked because something read earlier was private, and no stored answer covers it
 mcp-call-asked-for-private-arguments = This call is asked because something read earlier was private, and no stored answer covers it.
+mcp-call-cannot-stand-asked-by-a-class = not offered: a capability class this run is held to asks about every call to this tool
+mcp-call-asked-by-a-class = A capability class this run is held to asks about every call to this tool, and no stored answer covers it.
 mcp-call-cannot-be-asked-here = { $tool } was not called: every call to its server is asked about, and this client cannot ask. Run it from the terminal, which can.
 # What a server that asks the person for input while a call waits is told, and what the person is told
 # of it. The alias is the one the person gave the server. Nothing of what the server asked is in any of

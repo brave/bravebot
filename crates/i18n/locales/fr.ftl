@@ -716,6 +716,10 @@ doctor-settings-language-unmatched =
 doctor-settings-retrieval-ignored =
     retrieval dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
+doctor-settings-mcp-classes-ignored =
+    mcpClasses dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc un
+    dépôt ne peut ni déclarer ni modifier une classe de capacités
 doctor-settings-ask-idle-ignored =
     askIdleSeconds dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings

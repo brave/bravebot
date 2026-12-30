@@ -348,6 +348,7 @@ fn the_questions_about_mcp_servers_read_on_the_phone() {
                 may_stand: false,
                 asked_every_call: false,
                 asked_for_private_arguments: true,
+                asked_by_a_class: false,
                 also: vec![vec![("city".into(), "\"Lyon\"".into())]],
             },
         ),

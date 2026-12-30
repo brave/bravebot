@@ -4863,6 +4863,7 @@ mod tests {
             may_stand: true,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         });
         assert_eq!(answer.decision, Decision::Reject);

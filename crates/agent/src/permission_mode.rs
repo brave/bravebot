@@ -2229,6 +2229,7 @@ mod tests {
             may_stand: false,
             asked_every_call,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         for mode in [
@@ -3548,6 +3549,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let an_exposure = crate::confirm::ExposureRequest {

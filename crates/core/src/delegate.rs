@@ -28,6 +28,7 @@
 
 use crate::capability::{Capability, CapabilitySet, ServerAlias};
 use crate::label::Confidentiality;
+use crate::mcp_class::McpClass;
 use crate::permissions::Permissions;
 
 /// A kind of delegate: what it may hold, and how long it may go on.
@@ -427,6 +428,10 @@ pub struct Definition {
     /// cannot take one away. Kept as written: reading a pattern needs the host's separators and
     /// case folding, which the kernel has from the rules in force when a delegate is started.
     writes: Vec<Vec<String>>,
+    /// The capability classes a delegate of it is held to, by name, one for each `mcpClass:` line
+    /// that named one (SERVERS-34). A call must be inside every one, so a replacement keeps the
+    /// names of the definition it replaced beside its own.
+    mcp_classes: Vec<String>,
     /// The keys its file declared that nothing reads, in the order a sorted block declares them
     /// (DELEGATE-19).
     ///
@@ -466,6 +471,7 @@ impl Definition {
             by_person: true,
             by_planner: true,
             writes: Vec::new(),
+            mcp_classes: Vec::new(),
             unread: Vec::new(),
             prompt: String::new(),
             origin: "built-in".to_string(),
@@ -500,6 +506,7 @@ impl Definition {
             by_person: true,
             by_planner: true,
             writes: Vec::new(),
+            mcp_classes: Vec::new(),
             unread: Vec::new(),
             prompt: prompt.into(),
             origin: origin.into(),
@@ -725,6 +732,22 @@ impl Definition {
         self
     }
 
+    /// The names of the capability classes a delegate of it is held to (SERVERS-34).
+    pub fn mcp_classes(&self) -> &[String] {
+        &self.mcp_classes
+    }
+
+    /// Hold a delegate of it to the capability class `name` as well as any already named. A name
+    /// the person's settings do not declare covers no tool, which the kernel decides when a
+    /// delegate is started.
+    pub fn with_mcp_class(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        if !self.mcp_classes.contains(&name) {
+            self.mcp_classes.push(name);
+        }
+        self
+    }
+
     /// The keys its file declared that nothing reads, for whoever wrote them to be told
     /// (DELEGATE-19).
     pub fn unread_keys(&self) -> &[String] {
@@ -919,6 +942,9 @@ pub struct Narrowing {
     /// The write limits it is held to that its own file did not write, because the one it
     /// replaced did (DELEGATE-28). Empty where its own stand alone.
     pub writes_confined_to: Vec<Vec<String>>,
+    /// The capability classes it is held to that its own file did not name, because the one it
+    /// replaced did (SERVERS-34).
+    pub mcp_classes_held_to: Vec<String>,
     /// Where the definition that cut it down came from.
     pub replaced: String,
 }
@@ -1061,6 +1087,19 @@ impl Definitions {
                 writes.push(limit);
             }
         }
+        // Every class of either is held to, those of the one replaced first.
+        let mcp_classes_held_to: Vec<String> = existing
+            .mcp_classes
+            .iter()
+            .filter(|name| !definition.mcp_classes.contains(name))
+            .cloned()
+            .collect();
+        let mut mcp_classes = existing.mcp_classes.clone();
+        for name in std::mem::take(&mut definition.mcp_classes) {
+            if !mcp_classes.contains(&name) {
+                mcp_classes.push(name);
+            }
+        }
 
         definition.budget = match (definition.budget, existing.budget) {
             (Some(asked), Some(held)) => Some(asked.min(held)),
@@ -1074,6 +1113,7 @@ impl Definitions {
         }
         definition.kind = loaded;
         definition.writes = writes;
+        definition.mcp_classes = mcp_classes;
         definition.tools = tools;
         definition.servers = servers;
         definition.spawns = meet(definition.spawns.as_deref(), existing.spawns.as_deref());
@@ -1091,6 +1131,7 @@ impl Definitions {
             && !no_longer_for_a_person
             && !no_longer_for_a_planner
             && writes_confined_to.is_empty()
+            && mcp_classes_held_to.is_empty()
         {
             return Admitted::AsWritten;
         }
@@ -1103,6 +1144,7 @@ impl Definitions {
             no_longer_for_a_person,
             no_longer_for_a_planner,
             writes_confined_to,
+            mcp_classes_held_to,
             replaced,
         })
     }
@@ -1701,6 +1743,9 @@ pub struct DelegateSpec {
     /// The limits on the files it may write, read by the run that started it: those of every
     /// delegate above it and those of its own definition (DELEGATE-28).
     writes: Vec<Permissions>,
+    /// The capability classes it is held to, read from the person's settings by the run that
+    /// started it: those of every delegate above it and those of its own definition (SERVERS-34).
+    mcp_classes: Vec<McpClass>,
     task: String,
     capabilities: CapabilitySet,
     /// What its definition asks to hold that the run starting it does not, so the report of its
@@ -1765,6 +1810,7 @@ impl DelegateSpec {
             checkout: definition.asks_for_checkout(),
             answer: definition.answer().map(str::to_string),
             writes: Vec::new(),
+            mcp_classes: Vec::new(),
             task: task.into(),
             capabilities,
             without: Vec::new(),
@@ -1888,6 +1934,15 @@ impl DelegateSpec {
 
     pub(crate) fn write_limits(&self) -> &[Permissions] {
         &self.writes
+    }
+
+    pub(crate) fn classed(mut self, classes: Vec<McpClass>) -> Self {
+        self.mcp_classes = classes;
+        self
+    }
+
+    pub(crate) fn mcp_classes(&self) -> &[McpClass] {
+        &self.mcp_classes
     }
 
     pub(crate) fn holds(&self) -> Confidentiality {
@@ -2651,6 +2706,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -2682,6 +2738,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -3141,6 +3198,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3247,6 +3305,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3297,6 +3356,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3342,6 +3402,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3814,6 +3875,37 @@ mod tests {
         );
     }
 
+    /// SERVERS-34: a replacement naming no class keeps the one the definition it replaced names,
+    /// and one naming another is held to both, so a later definition can neither drop a class nor
+    /// swap a narrow one for a wider one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_cannot_take_a_capability_class_away() {
+        let named = |class: &str| {
+            Definition::from_file("fixer", "fixes", Kind::Worker, None, "", "")
+                .with_mcp_class(class)
+        };
+        let mut definitions = Definitions::default();
+        definitions.insert(named("reading"));
+        definitions.insert(Definition::from_file(
+            "fixer",
+            "fixes",
+            Kind::Worker,
+            None,
+            "",
+            "",
+        ));
+        let kept = definitions.get("fixer").expect("the replacement");
+        assert_eq!(kept.mcp_classes(), ["reading".to_string()]);
+
+        definitions.insert(named("writing"));
+        let both = definitions.get("fixer").expect("the second replacement");
+        assert_eq!(
+            both.mcp_classes(),
+            ["reading".to_string(), "writing".to_string()]
+        );
+    }
+
     /// DELEGATE-28: a write limit is met as the tools are. A replacement writing none keeps the
     /// one the definition it replaced wrote and is reported as narrowed, one writing its own is
     /// held to both, and one repeating the limit is admitted as written because it changed
@@ -3854,6 +3946,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: vec![limit(&["docs/**"])],
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -4075,6 +4168,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -4149,6 +4243,7 @@ mod tests {
                         no_longer_for_a_person: no_person,
                         no_longer_for_a_planner: no_planner,
                         writes_confined_to: Vec::new(),
+                        mcp_classes_held_to: Vec::new(),
                         replaced: "~/a.md".to_string(),
                     })
                 ),

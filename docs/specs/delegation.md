@@ -903,7 +903,9 @@ approval of one call. A call to a server declared to ask every call is refused t
 nobody asked, since the person set that server to be asked about at every call and a delegate's task
 came from a planner ([SERVERS-21](mcp-servers.md#SERVERS-21)). A server a delegate calls may send a
 request for input while the call waits. It is answered `cancel` with nobody asked, for the same
-reason, and the person is told in a notice ([SERVERS-28](mcp-servers.md#SERVERS-28)).
+reason, and the person is told in a notice ([SERVERS-28](mcp-servers.md#SERVERS-28)). A capability
+class a delegate's definition names only makes its call stricter than the turn's, refusing it or
+asking about it ([SERVERS-34](mcp-servers.md#SERVERS-34)).
 
 Delegation saves context. It never saves an approval.
 
@@ -1858,6 +1860,10 @@ it, and a server is declared in one file of the person's own and nowhere else
 ([SERVERS-1](mcp-servers.md#SERVERS-1)). A line holding a colon, which no alias does, is taken
 for such a declaration: it selects no server, and the turn says the definition declared one and
 repeats nothing of the line, since the entry may hold an argv and a variable's value.
+
+A definition may also name a capability class with `mcpClass:`, which only narrows which tools
+of those servers its delegate may call or has them asked about, so it never gives a delegate more
+than the turn has ([SERVERS-34](mcp-servers.md#SERVERS-34)).
 
 `verified-by: bravebot_agent::agents::a_definition_reads_the_servers_it_names`
 `verified-by: bravebot_agent::agents::a_server_declared_inline_selects_none_and_repeats_nothing_of_the_line`

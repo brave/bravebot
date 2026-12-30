@@ -442,6 +442,9 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // answers cover, and could fill the register with values it controls to bury the prompts that
     // matter, so the register is the person's alone (CRED-27).
     (PRIVATE_VALUES_KEY, Entitled::OwnOrNamed),
+    // What a class covers is the person's limit on a delegate, which a checkout naming the class
+    // in a definition must not be able to widen (SERVERS-34).
+    (MCP_CLASSES_KEY, Entitled::OwnOrNamed),
     // Each entry is prose the classifier that answers run and fetch questions in the auto mode is
     // shown as the person's own description of their environment. A checkout's file arrives with a
     // clone, so it could write text to that model about its own hosts and commands, and what the
@@ -738,6 +741,13 @@ const RETRIEVAL_BLOCK: &str = "retrieval";
 /// not read, and only a file the person wrote or named can name one.
 const SHARED_SKILLS_KEY: &str = "sharedSkillDirectories";
 
+/// `mcpClasses`: the capability classes a delegate definition may name, each a list of the server
+/// tools its delegate may call and of those it is asked about every time (SERVERS-34).
+///
+/// Only a file the person wrote or named may declare one, so a checkout can name a class and cannot
+/// say what it covers.
+const MCP_CLASSES_KEY: &str = "mcpClasses";
+
 /// The block holding `webSearch.keyFile`, which only the person's own files may write.
 const WEB_SEARCH_BLOCK: &str = "webSearch";
 
@@ -799,6 +809,7 @@ const READ_KEYS: &[&str] = &[
     IMAGE_MODEL_KEY,
     "keybindings",
     "language",
+    MCP_CLASSES_KEY,
     "limit",
     "limitAskPercentLeft",
     MAX_DELEGATE_DEPTH_KEY,
@@ -1306,6 +1317,8 @@ pub struct Settings {
     /// [`HOME_ONLY`] entitles. A `Debug` of the settings says how many there are and not what they
     /// are, since an entry is the value being kept out of places.
     private_values: crate::private_values::Values,
+    /// The entries of `mcpClasses`, by name. Read from the layers [`HOME_ONLY`] entitles.
+    mcp_classes: Vec<McpClassDeclared>,
     /// The entries of `autoMode.environment`, trimmed, in the order written, at most
     /// [`AUTO_ENVIRONMENT_ENTRIES`] of at most [`AUTO_ENVIRONMENT_ENTRY_BYTES`] bytes each.
     ///
@@ -2740,6 +2753,9 @@ impl Settings {
                 .map(|entry| entry.trim().to_string())
                 .collect(),
         );
+        settings.mcp_classes = object(root, MCP_CLASSES_KEY)
+            .map(mcp_classes)
+            .unwrap_or_default();
         settings.auto_environment = object(root, AUTO_MODE_BLOCK)
             .map(auto_environment)
             .unwrap_or_default();
@@ -3662,6 +3678,7 @@ impl Settings {
             && self.web_search_key_file.is_none()
             && self.web_search_env.is_empty()
             && self.private_values.is_empty()
+            && self.mcp_classes.is_empty()
             && self.auto_environment.is_empty()
             && self.language.is_none()
             && self.ask_idle_seconds.is_none()
@@ -3808,6 +3825,11 @@ impl Settings {
     /// nowhere a person or a program reads: it is the value being kept out of places.
     pub fn private_values(&self) -> &[String] {
         &self.private_values
+    }
+
+    /// The capability classes `mcpClasses` declares, in name order (SERVERS-34).
+    pub fn mcp_classes(&self) -> &[McpClassDeclared] {
+        &self.mcp_classes
     }
 
     /// The entries `autoMode.environment` listed, from the layers entitled to list them (AUTO-5).
@@ -4071,6 +4093,9 @@ impl Settings {
                 [
                     (!self.resource_pools.is_empty(), RESOURCE_POOLS_KEY),
                     (!self.model_names.is_empty(), MODEL_NAMES_KEY),
+                    // In this array rather than a `chain` of its own: one more link overflows
+                    // the depth limit of the crates that lay this iterator out.
+                    (!self.mcp_classes.is_empty(), MCP_CLASSES_KEY),
                 ]
                 .into_iter()
                 .filter_map(|(set, key)| set.then_some(key)),
@@ -5222,6 +5247,7 @@ fn merge(document: &mut Document, over: serde_json::Map<String, serde_json::Valu
                     || key == "download"
                     || key == ACP_BLOCK
                     || key == AUTO_MODE_BLOCK
+                    || key == MCP_CLASSES_KEY
                     || key == crate::voice::BLOCK
                     || key == WEB_SEARCH_BLOCK =>
             {
@@ -5254,6 +5280,7 @@ fn merge(document: &mut Document, over: serde_json::Map<String, serde_json::Valu
                     || key == "tui"
                     || key == ACP_BLOCK
                     || key == AUTO_MODE_BLOCK
+                    || key == MCP_CLASSES_KEY
                     || key == crate::voice::BLOCK
                     || key == WEB_SEARCH_BLOCK =>
             {
@@ -5952,6 +5979,43 @@ fn strings(block: &serde_json::Map<String, serde_json::Value>, name: &str) -> Ve
             _ => None,
         })
         .collect()
+}
+
+/// One class under `mcpClasses`, as the file spelled it (SERVERS-34).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpClassDeclared {
+    /// The name a delegate definition names it by.
+    pub name: String,
+    /// Its `tools` and `ask` lists, or `None` where it is not an object holding those two names
+    /// and no other, each a list of strings. A class is read whole or not at all: an entry or a
+    /// misspelt name dropped from `ask` would have a delegate asked about less than was written.
+    pub lists: Option<(Vec<String>, Vec<String>)>,
+}
+
+/// The classes out of the `mcpClasses` block, in name order.
+fn mcp_classes(block: &serde_json::Map<String, serde_json::Value>) -> Vec<McpClassDeclared> {
+    fn list(value: Option<&serde_json::Value>) -> Option<Vec<String>> {
+        match value {
+            None => Some(Vec::new()),
+            Some(serde_json::Value::Array(entries)) => entries
+                .iter()
+                .map(|entry| entry.as_str().map(str::to_string))
+                .collect(),
+            Some(_) => None,
+        }
+    }
+    let mut classes: Vec<McpClassDeclared> = block
+        .iter()
+        .map(|(name, value)| McpClassDeclared {
+            name: name.clone(),
+            lists: value
+                .as_object()
+                .filter(|class| class.keys().all(|key| key == "tools" || key == "ask"))
+                .and_then(|class| Some((list(class.get("tools"))?, list(class.get("ask"))?))),
+        })
+        .collect();
+    classes.sort_by(|a, b| a.name.cmp(&b.name));
+    classes
 }
 
 /// The entries of `autoMode.environment` out of the `autoMode` block: trimmed, blank and non-string
@@ -7548,6 +7612,21 @@ mod tests {
             .read();
         assert_eq!(inside.run_network(), Some(Network::Open));
         assert_eq!(inside.run_network_ignored().count(), 0);
+    }
+
+    #[test]
+    fn a_capability_class_is_read_from_both_the_home_file_and_a_named_one() {
+        let both = Layers::new("mcp-classes-home-and-named")
+            .global(r#"{"mcpClasses": {"reading": {"tools": ["docs"]}}}"#)
+            .named(r#"{"mcpClasses": {"sending": {"tools": ["mail"]}}}"#)
+            .read();
+        let mut names: Vec<&str> = both
+            .mcp_classes()
+            .iter()
+            .map(|class| class.name.as_str())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["reading", "sending"]);
     }
 
     const NAMED_GRANTS_ALL: &str = r#"{
@@ -12693,6 +12772,7 @@ mod tests {
         ("agent", false, false),
         ("style", false, false),
         ("sharedSkillDirectories", false, false),
+        ("mcpClasses", false, false),
         ("retrieval", false, false),
         ("language", true, true),
         ("quarantine.enabled", true, true),
