@@ -40,6 +40,7 @@ fn running<'a>(config: &'a Config, workspace: &'a Workspace, trust: TrustStore) 
         model: None,
         in_force: config.default_model.clone(),
         reads_effort: false,
+        service_tier_told: Vec::new(),
         effort: None,
         account: bravebot_agent::chatgpt::AccountSession::begin_with(None),
         complained: None,
@@ -570,4 +571,118 @@ fn the_planner_of_a_hosted_session_is_offered_message_session_and_its_call_reach
             sent[loads + 1]
         );
     }
+}
+
+/// BACKEND-82: a plain session says once that the service refused the service tier the entry asks
+/// for, on the first turn that finds the model recorded as refusing it. Nothing is said before the
+/// refusal, for a model whose entry states no tier, or on a later turn.
+///
+/// Rejects a session that never asks, one that says it on every turn, and one that says it for a
+/// model whose entry asks for no tier.
+#[test]
+fn a_plain_session_says_once_that_the_service_tier_was_refused() {
+    let directory = Scratch::new("plain-service-tier-notice");
+    let workspace = Workspace::new(directory.path()).unwrap();
+    let model = "plain-tier-notice-bedrock-arn";
+    let other = "plain-tier-notice-other-bedrock-arn";
+    let mut config = bravebot_config::Config::from_lookup(|key| match key {
+        bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+        bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+        bravebot_config::env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+        _ => None,
+    })
+    .unwrap();
+    let entry = |options: &str| {
+        let text = r#"{"provider": {"amazon-bedrock": {"options": {OPTIONS}, "models": {"MODEL": {}, "OTHER": {}}}}}"#
+            .replace("OPTIONS", options)
+            .replace("MODEL", model)
+            .replace("OTHER", other);
+        bravebot_config::Settings::parse(&text).providers().to_vec()
+    };
+    config.default_model = model.to_string();
+
+    config.providers = entry(r#""region": "us-east-1""#);
+    let mut session = running(&config, &workspace, TrustStore::new(workspace.root()));
+    bravebot_agent::backend::record_service_tier_refused_for_test(model);
+    assert_eq!(session.a_service_tier_refused_this_turn(), None);
+
+    config.providers = entry(r#""region": "us-east-1", "serviceTier": "flex""#);
+    assert!(config.bedrock_for(model).is_some());
+    let mut session = running(&config, &workspace, TrustStore::new(workspace.root()));
+    let said = session.a_service_tier_refused_this_turn();
+    assert_eq!(
+        said.as_deref(),
+        Some(
+            bravebot_i18n::t!(session_service_tier_refused)
+                .to_string()
+                .as_str()
+        )
+    );
+    assert_eq!(session.a_service_tier_refused_this_turn(), None);
+
+    // Once for each model: a second model the entry serves, refused too, is said once more, and
+    // going back to the first says nothing.
+    let notice = bravebot_i18n::t!(session_service_tier_refused).to_string();
+    bravebot_agent::backend::record_service_tier_refused_for_test(other);
+    session.in_force = other.to_string();
+    assert_eq!(
+        session.a_service_tier_refused_this_turn().as_deref(),
+        Some(notice.as_str()),
+        "a second refused model was not said"
+    );
+    assert_eq!(session.a_service_tier_refused_this_turn(), None);
+    session.in_force = model.to_string();
+    assert_eq!(session.a_service_tier_refused_this_turn(), None);
+}
+
+/// BACKEND-82: the end of a plain turn carries the notice, whether the turn was answered or failed,
+/// once for the session. The turn here fails, since its endpoint takes no connection, and the tier
+/// is already recorded as refused for the process.
+///
+/// Rejects a turn whose end does not ask for the notice, and one that says it on every turn.
+#[test]
+fn a_plain_turn_ends_with_the_refused_service_tier_once() {
+    let directory = Scratch::new("plain-service-tier-turn");
+    let workspace = Workspace::new(directory.path()).unwrap();
+    let model = "plain-tier-turn-bedrock-arn";
+    let mut config = bravebot_config::Config::from_lookup(|key| match key {
+        bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+        bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+        bravebot_config::env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+        bravebot_config::env_var::BEDROCK_BEARER_TOKEN => Some("a-test-key".into()),
+        _ => None,
+    })
+    .unwrap();
+    let text = r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-east-1", "serviceTier": "flex", "endpoint": "https://127.0.0.1:1"}, "models": {"MODEL": {}}}}}"#
+        .replace("MODEL", model);
+    config.providers = bravebot_config::Settings::parse(&text).providers().to_vec();
+    // Only `from_lookup` copies the key onto an entry, so the parsed one gets it here; without it the
+    // turn would resolve credentials through the `aws` command.
+    for entry in &mut config.providers {
+        entry.bedrock = entry.bedrock.take().map(|bedrock| {
+            bedrock.with_bearer_token(Some(bravebot_config::Secret::new("a-test-key")))
+        });
+    }
+    assert!(
+        config.providers.iter().any(|entry| entry.bedrock.is_some()),
+        "the block configured no AWS entry"
+    );
+    config.default_model = model.to_string();
+    bravebot_agent::backend::record_service_tier_refused_for_test(model);
+    let notice = bravebot_i18n::t!(session_service_tier_refused).to_string();
+
+    let mut session = running(&config, &workspace, TrustStore::new(workspace.root()));
+    let first = session.take("hello", &mut bravebot_agent::confirm::Unattended);
+    assert!(
+        first.notices.contains(&notice),
+        "the turn did not say the tier was refused: {:?} {:?}",
+        first.notices,
+        first.failure
+    );
+    let second = session.take("again", &mut bravebot_agent::confirm::Unattended);
+    assert!(
+        !second.notices.contains(&notice),
+        "a later turn said it again: {:?}",
+        second.notices
+    );
 }

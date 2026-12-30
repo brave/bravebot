@@ -50,6 +50,9 @@ pub(super) fn set_link<S: Sink>(
              an address the user wrote can be recorded; do not retry with another.",
         );
     }
+    // The session keeps a GitHub item as its own address, so the answer names that address.
+    let item = crate::links::item_address(url);
+    let url = item.as_deref().unwrap_or(url);
     let (which, note) = match kind {
         LinkKind::Issue => (
             "issue",

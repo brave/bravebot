@@ -523,6 +523,7 @@ fn a_call(may_stand: bool) -> bravebot_agent::confirm::McpCallRequest {
         may_stand,
         asked_every_call: false,
         asked_for_private_arguments: false,
+        asked_by_a_class: false,
         also: Vec::new(),
     }
 }
@@ -1640,6 +1641,7 @@ fn the_window_refuses_a_call_asked_every_time_without_asking() {
         confirm_a_call_with_an_approving_window(bravebot_agent::confirm::McpCallRequest {
             asked_every_call: true,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
             ..a_call(false)
         });
@@ -1670,6 +1672,7 @@ fn the_window_refuses_a_call_a_choice_fills_without_asking() {
             may_stand: false,
             asked_every_call,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let (decision, asked) = confirm_a_call_with_an_approving_window(request(false));

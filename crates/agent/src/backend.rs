@@ -397,6 +397,35 @@ impl BackendError {
         }
     }
 
+    /// Whether the call found no credential to send, and so sent no request: signing in, or naming
+    /// a token or a key file, is what mends it. A renewal that failed is not one of these, since it
+    /// asked the authorization server and is answered as a service that was not reached is.
+    pub fn found_no_credential(&self) -> bool {
+        use bravebot_aichat::{AccountFailure, XaiFailure};
+        match self {
+            Self::Attempted {
+                attempts, cause, ..
+            } => *attempts == 0 && cause.found_no_credential(),
+            Self::NoGatewayToken { .. }
+            | Self::NoGatewayKeyFile { .. }
+            | Self::GoogleCloud(_)
+            | Self::Bedrock(BedrockError::Credentials(_)) => true,
+            Self::GoogleAccount(failure) => {
+                !matches!(failure, crate::google::GoogleFailure::Renewal(_))
+            }
+            Self::Aichat(ChatError::Account(failure)) => matches!(
+                failure,
+                AccountFailure::NotSignedIn
+                    | AccountFailure::Ended
+                    | AccountFailure::Unusable
+                    | AccountFailure::Xai(
+                        XaiFailure::NotSignedIn | XaiFailure::Ended | XaiFailure::Unusable
+                    )
+            ),
+            _ => false,
+        }
+    }
+
     /// Classify the error without copying response text, headers, or endpoint URLs.
     #[expect(
         clippy::too_many_lines,
@@ -759,10 +788,21 @@ pub(crate) mod scripted {
         static SESSIONS: RefCell<Vec<Option<String>>> = const { RefCell::new(Vec::new()) };
         static LEVELS: RefCell<Vec<Option<Option<bravebot_aichat::protocol::Effort>>>> =
             const { RefCell::new(Vec::new()) };
+        static AFTER: RefCell<Option<Afterwards>> = const { RefCell::new(None) };
+    }
+
+    /// What a test has run as a given scripted reply is served: which reply, and what to run.
+    type Afterwards = (usize, Box<dyn FnOnce()>);
+
+    /// Run `then` once, as the `nth` scripted reply (counting from 1) is served, so a test can make
+    /// something happen while that request is out, such as a stop. Forgotten by the next [`script`].
+    pub(crate) fn after_request(nth: usize, then: impl FnOnce() + 'static) {
+        AFTER.with(|after| *after.borrow_mut() = Some((nth, Box::new(then))));
     }
 
     /// Answer the next requests on this thread with `replies`, and forget what was asked before.
     pub(crate) fn script(replies: Vec<Result<Completion, BackendError>>) {
+        AFTER.with(|after| *after.borrow_mut() = None);
         REPLIES.with(|scripted| *scripted.borrow_mut() = Some(replies.into()));
         ASKED.with(|asked| asked.borrow_mut().clear());
         THOUGHT.with(|thought| thought.borrow_mut().clear());
@@ -842,6 +882,20 @@ pub(crate) mod scripted {
                     .borrow_mut()
                     .push(serde_json::to_string(request).expect("a request serialises"))
             });
+            let served = ASKED.with(|asked| asked.borrow().len());
+            let due = AFTER.with(|after| {
+                let mut after = after.borrow_mut();
+                match after.take() {
+                    Some((nth, then)) if nth == served => Some(then),
+                    held => {
+                        *after = held;
+                        None
+                    }
+                }
+            });
+            if let Some(then) = due {
+                then();
+            }
             Some(reply)
         })
     }
@@ -1062,6 +1116,28 @@ pub fn bedrock_reads_effort(model: &str) -> bool {
 /// counts of requests ([BACKEND-27](../../../docs/specs/backends.md#BACKEND-27)).
 pub fn breakpoints_given_up(config: &Config, model: &str) -> bool {
     config.bedrock_for(model).is_some() && bravebot_bedrock::breakpoints_given_up(model)
+}
+
+/// The service tier the Bedrock account serving `model` asks for, and whether this process has
+/// recorded the model as refusing it, for `/status`
+/// ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)).
+///
+/// `None` for a model no Bedrock account serves and for an account whose entry states no tier.
+/// Not content: the tier is a setting and the refusal is a status.
+pub fn service_tier_in_force(
+    config: &Config,
+    model: &str,
+) -> Option<(bravebot_config::bedrock::ServiceTier, bool)> {
+    let tier = config.bedrock_for(model)?.service_tier()?;
+    Some((tier, bravebot_bedrock::service_tier_given_up(model)))
+}
+
+/// Record `model` as refusing the service tier, so a caller above this crate can reach the state
+/// [`service_tier_in_force`] reports without a service that refuses it. Used by tests of the
+/// callers; nothing in the product calls it.
+#[doc(hidden)]
+pub fn record_service_tier_refused_for_test(model: &str) {
+    bravebot_bedrock::record_service_tier_refused_for_test(model);
 }
 
 /// What the Ollama at `host` has pulled, for the import to offer: [`bravebot_aichat::ollama`]'s
@@ -5628,6 +5704,42 @@ mod tests {
         assert_eq!(provider.protocol(), Protocol::ChatCompletions);
     }
 
+    /// CLI-47 frees a key on these alone, so each failure that sent nothing for want of a
+    /// credential is named, and one that sent a request or asked a server to renew is not.
+    #[test]
+    fn only_a_missing_credential_says_none_was_found() {
+        use bravebot_aichat::{AccountFailure, RenewalFailure, XaiFailure};
+        let account = |failure| BackendError::from(ChatError::Account(failure));
+        for failure in [
+            BackendError::NoGatewayToken {
+                provider: "openrouter".to_string(),
+            },
+            BackendError::NoGatewayKeyFile {
+                provider: "openrouter".to_string(),
+                fault: bravebot_config::provider::KeyFileFault::Unreadable,
+            },
+            BackendError::GoogleCloud(crate::gcloud::GcloudError::NotInstalled),
+            BackendError::GoogleAccount(crate::google::GoogleFailure::NotSignedIn),
+            BackendError::from(BedrockError::Credentials(CredentialError::NotInstalled))
+                .counted(0, None, None),
+            account(AccountFailure::NotSignedIn),
+            account(AccountFailure::Xai(XaiFailure::Ended)).counted(0, None, None),
+        ] {
+            assert!(failure.found_no_credential(), "{failure:?}");
+        }
+        for failure in [
+            BackendError::from(BedrockError::Credentials(CredentialError::NotInstalled))
+                .counted(1, None, None),
+            BackendError::GoogleAccount(crate::google::GoogleFailure::Renewal(
+                RenewalFailure::Transport,
+            )),
+            account(AccountFailure::Refused),
+            BackendError::from(ChatError::NoContent),
+        ] {
+            assert!(!failure.found_no_credential(), "{failure:?}");
+        }
+    }
+
     /// A `google-vertex` entry naming no project is reached in the `generateContent` protocol, and
     /// the name a request carries is the one the route names. One naming a project stays a gateway
     /// speaking chat completions.
@@ -6607,6 +6719,52 @@ mod tests {
             !breakpoints_given_up(&no_bedrock, refusing),
             "a model no Bedrock account serves was reported as having its breakpoints given up"
         );
+    }
+
+    /// BACKEND-82: the front end asks the backend crate which tier the account serving the model
+    /// states and whether this process recorded the model as refusing it. `None` for an account
+    /// that states none and for a model no Bedrock account serves.
+    ///
+    /// Rejects: a tier read for a model no account serves, a tier invented where the entry states
+    /// none, a refusal read under another model's name, and a refusal never read.
+    #[test]
+    fn service_tier_in_force_names_the_entrys_tier_and_whether_it_was_refused() {
+        use bravebot_config::bedrock::ServiceTier;
+        let entry = |options: &str| {
+            with_providers(&format!(
+                r#"{{"provider": {{"amazon-bedrock": {{
+                    "options": {{{options}}},
+                    "models": {{"tier-asking-bedrock-arn": {{}}, "tier-neighbour-bedrock-arn": {{}}}}
+                }}}}}}"#
+            ))
+        };
+        let (asking, neighbour) = ("tier-asking-bedrock-arn", "tier-neighbour-bedrock-arn");
+        let stated_none = entry(r#""region": "us-west-2""#);
+        assert!(stated_none.bedrock_for(asking).is_some(), "the fixture");
+        assert_eq!(
+            service_tier_in_force(&stated_none, asking),
+            None,
+            "no tier is stated"
+        );
+
+        let config = entry(r#""region": "us-west-2", "serviceTier": "flex""#);
+        assert_eq!(
+            service_tier_in_force(&config, asking),
+            Some((ServiceTier::Flex, false))
+        );
+        bravebot_bedrock::record_service_tier_refused_for_test(asking);
+        assert_eq!(
+            service_tier_in_force(&config, asking),
+            Some((ServiceTier::Flex, true)),
+            "the refusal was not read"
+        );
+        assert_eq!(
+            service_tier_in_force(&config, neighbour),
+            Some((ServiceTier::Flex, false)),
+            "the refusal was read under another name"
+        );
+        let no_bedrock = Config::from_lookup(aichat_only).unwrap();
+        assert_eq!(service_tier_in_force(&no_bedrock, asking), None);
     }
 
     const ANTHROPIC_WHOLE: &str = r#"{"model":"claude-test-20260101",

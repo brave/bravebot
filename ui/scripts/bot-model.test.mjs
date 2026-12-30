@@ -310,6 +310,68 @@ test('a consolidation turn is refused when the definition or the prompt is missi
   } finally { rmSync(profile, { recursive: true, force: true }) }
 })
 
+test('a consolidation turn for a folder where the memory is withdrawn is no turn, and the folder is sent', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'bravebot-consolidation-withdrawn-'))
+  const file = fakeBots()
+  const { consolidationTurn } = load(profile, file)
+  try {
+    const bundle = loadMain(
+      "export * from './src/main/bots'\nexport { useBotsBridge } from './src/main/bot-store'\n",
+      { app: { getPath: () => profile } },
+    )
+    const seen = []
+    bundle.useBotsBridge(async (method, params) => {
+      seen.push([method, params])
+      return method === 'bot.consolidation_turn' ? { prompt: null, withdrawn: true } : null
+    })
+    const bot = { slug: 'web-dev', definition: 'web-dev-2' }
+    assert.equal(await bundle.consolidationTurn('compaction', bot, '/work/site'), null)
+    assert.equal(await bundle.consolidationTurn('carry-over', bot, '/work/site'), null)
+    assert.deepEqual(
+      seen.filter(([method]) => method === 'bot.consolidation_turn').map(([, params]) => params.folder),
+      ['/work/site', '/work/site'],
+      'the folder the turn would be sent in was not asked about',
+    )
+    const prompt = await consolidationTurn('compaction', bot)
+    assert.equal(typeof prompt, 'string')
+    assert.equal(
+      file.calls.filter(([method]) => method === 'bot.consolidation_turn').every(([, params]) => !('folder' in params)),
+      true,
+      'a call with no folder named one',
+    )
+    const index = readFileSync(join(import.meta.dirname, '..', 'src', 'main', 'index.ts'), 'utf8')
+    assert.ok(/consolidationToSend\(kind, held, rootForSession\(session\)/.test(index), 'the window does not name the folder')
+    assert.ok(/if \(oweCarryOver\) owedCarryOver\.add\(session\)/.test(index), 'the window does not keep what is owed')
+  } finally { rmSync(profile, { recursive: true, force: true }) }
+})
+
+test('nothing is sent where the memory is withdrawn, and only a carry-over stays owed', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'bravebot-consolidation-to-send-'))
+  try {
+    const bundle = loadMain(
+      "export * from './src/main/bots'\nexport { useBotsBridge } from './src/main/bot-store'\n",
+      { app: { getPath: () => profile } },
+    )
+    const bot = { slug: 'web-dev', definition: 'web-dev-2' }
+    const answering = (body) => bundle.useBotsBridge(async (method) => (method === 'bot.consolidation_turn' ? body : null))
+
+    answering({ prompt: null, withdrawn: true })
+    assert.deepEqual(await bundle.consolidationToSend('carry-over', bot, '/work/site'), { prompt: null, oweCarryOver: true })
+    assert.deepEqual(await bundle.consolidationToSend('compaction', bot, '/work/site'), { prompt: null, oweCarryOver: false })
+
+    answering({ prompt: 'bring it up to date' })
+    assert.deepEqual(await bundle.consolidationToSend('carry-over', bot, '/work/site'), { prompt: 'bring it up to date', oweCarryOver: false })
+    assert.deepEqual(await bundle.consolidationToSend('compaction', bot, '/work/site'), { prompt: 'bring it up to date', oweCarryOver: false })
+
+    answering({ prompt: '' })
+    assert.deepEqual(await bundle.consolidationToSend('carry-over', bot, '/work/site'), { prompt: null, oweCarryOver: false }, 'a turn the agent did not write was owed')
+    assert.deepEqual(
+      await bundle.consolidationToSend('carry-over', { slug: 'web-dev', definition: null }, '/work/site'),
+      { prompt: null, oweCarryOver: false },
+    )
+  } finally { rmSync(profile, { recursive: true, force: true }) }
+})
+
 test('ui/src no longer holds the migration copies, the briefing, or the quiet counters', () => {
   const names = ['migrateBot', 'owesCarryOver', 'oldMemoryFolder', 'groundText', 'seedProjectMemory', 'nudgeDue', 'noteBotNudged', 'noteBotMemory', 'keepingMemoryMark']
   const groundCall = /\bground\(/

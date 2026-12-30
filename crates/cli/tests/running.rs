@@ -4806,7 +4806,62 @@ fn a_run_asked_for_a_result_object_puts_one_on_stdout() {
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_result_object_counts_every_delegate_one_call_started() {
-    let gateway = a_gateway(r#"["tools"]"#, |body| {
+    let gateway = a_gateway_fanning_out();
+    let scratch = Scratch::new("cli-running-json-delegates").with_settings(&settings_for(&gateway));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    let output = bravebot_started_in(
+        &scratch.path,
+        &project,
+        AT_A_GATEWAY,
+        &["--json", "--dangerously-skip-permissions", "-p", "fan out"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}\n{stderr}");
+    assert_eq!(
+        stdout.matches(r#"{"tool":"spawn_agent""#).count(),
+        1,
+        "the run did not make exactly one spawn_agent call: {stdout}"
+    );
+    assert!(stdout.contains(r#""delegates":3,"#), "{stdout}");
+}
+
+/// CLI-47: the delegates of the first run are in the result object a replay is given, and a replay
+/// starts none.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_keyed_run_is_answered_again_with_the_delegates_it_started() {
+    let gateway = a_gateway_fanning_out();
+    let scratch =
+        Scratch::new("cli-running-keyed-delegates").with_settings(&settings_for(&gateway));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    let arguments = [
+        "--idempotency-key",
+        "job-1",
+        "--json",
+        "--dangerously-skip-permissions",
+        "-p",
+        "fan out",
+    ];
+
+    let first = bravebot_started_in(&scratch.path, &project, AT_A_GATEWAY, &arguments);
+    let (first_result, first_said) = said(&first);
+    assert_eq!(first.status.code(), Some(0), "{first_result}\n{first_said}");
+    assert!(first_result.contains(r#""delegates":3,"#), "{first_result}");
+    assert!(asked_of(&gateway) > 0);
+
+    let again = bravebot_started_in(&scratch.path, &project, AT_A_GATEWAY, &arguments);
+    assert_eq!(said(&again).0, first_result);
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+}
+
+/// A gateway whose model hands three tasks to delegates in one call, and then says it is done.
+#[cfg(unix)]
+fn a_gateway_fanning_out() -> Gateway {
+    a_gateway(r#"["tools"]"#, |body| {
         let answered = body.contains(r#""role":"tool""#);
         let frame = match (body.contains("You are a delegated agent"), answered) {
             (false, false) => serde_json::json!({"model":"reasons-only","choices":[{
@@ -4827,25 +4882,7 @@ fn a_result_object_counts_every_delegate_one_call_started() {
             "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         )
-    });
-    let scratch = Scratch::new("cli-running-json-delegates").with_settings(&settings_for(&gateway));
-    let project = scratch.path.join("project");
-    std::fs::create_dir_all(&project).expect("a project");
-    let output = bravebot_started_in(
-        &scratch.path,
-        &project,
-        AT_A_GATEWAY,
-        &["--json", "--dangerously-skip-permissions", "-p", "fan out"],
-    );
-
-    let (stdout, stderr) = said(&output);
-    assert_eq!(output.status.code(), Some(0), "{stdout}\n{stderr}");
-    assert_eq!(
-        stdout.matches(r#"{"tool":"spawn_agent""#).count(),
-        1,
-        "the run did not make exactly one spawn_agent call: {stdout}"
-    );
-    assert!(stdout.contains(r#""delegates":3,"#), "{stdout}");
+    })
 }
 
 /// A gateway whose model asks to write `out.txt` and, once that call has an answer in the
@@ -7119,6 +7156,72 @@ fn a_session_on_a_prompt_is_refused_where_there_is_no_terminal_and_sends_nothing
     }
     // The gateway hands over each request's body before it answers, so a turn either run sent
     // is already here.
+    assert!(
+        gateway.asked.try_recv().is_err(),
+        "a refused start sent a turn"
+    );
+}
+
+/// CLI-31. `--model` and `--effort` before `-i` leave it a session, so every flag that goes with a
+/// session still does and one that does not is still refused. Without a terminal the accepted lines
+/// reach the terminal refusal, which is past every check of the line, and nothing is sent.
+///
+/// A property of the process: the order the flags are taken out and checked in belongs to the whole
+/// command line. The faults it rejects: the move made after a check that reads the first argument,
+/// which would take `--accept-edits` and drop it or refuse `--issue` as opening no session, and the
+/// link check made while `--system-prompt` still leads the line.
+#[test]
+fn a_model_and_a_level_before_the_session_flag_compose_with_the_other_flags() {
+    const LINK: &str = "https://github.com/brave/bravebot/issues/1";
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("done"));
+    let scratch = Scratch::new("cli-running-interactive-after-the-model")
+        .with_settings(&settings_for(&gateway));
+    let refused = |line: &[&str]| {
+        let output = bravebot(&scratch.path, AT_A_GATEWAY, line);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{line:?}: {stderr}");
+        assert!(stdout.is_empty(), "{line:?}: {stdout}");
+        stderr
+    };
+
+    for line in [
+        &["--model", "opus", "-i", "fix it"][..],
+        &["--effort", "high", "--model", "opus", "--interactive", "go"],
+        &["--auto", "--model", "opus", "-i", "fix it"],
+        &["--issue", LINK, "--model", "opus", "-i", "fix it"],
+        &["--issue", LINK, "--system-prompt", "x", "-i", "fix it"],
+        &["--model", "opus", "--safe", "--no-shell", "-i", "fix it"],
+    ] {
+        let stderr = refused(line);
+        assert!(
+            stderr.contains("its input and output must be one"),
+            "{line:?} was not accepted as far as the terminal: {stderr}"
+        );
+    }
+
+    for (line, expected) in [
+        (
+            &["--accept-edits", "--model", "opus", "-i", "fix it"][..],
+            "--accept-edits is for a one-shot run",
+        ),
+        (
+            &["--model", "opus", "--file", "a.txt", "-i", "fix it"],
+            "--file came before -i",
+        ),
+        (
+            &["--model", "opus", "--resume", "abc", "-i", "fix it"],
+            "does not go with --resume",
+        ),
+        (&["--model", "opus", "-i"], "-i takes the prompt"),
+        (
+            &["--layout", "bots", "--model", "opus", "-i", "fix it"],
+            "--layout opens the interface with no session begun, so it does not go with -i",
+        ),
+    ] {
+        let stderr = refused(line);
+        assert!(stderr.contains(expected), "{line:?}: {stderr}");
+    }
+
     assert!(
         gateway.asked.try_recv().is_err(),
         "a refused start sent a turn"
@@ -9823,6 +9926,72 @@ fn doctor_names_a_refused_bedrock_region_and_the_provider_entry_that_wrote_it() 
     assert!(
         !line.contains("env block"),
         "the line named the env block for a provider entry: {line}"
+    );
+}
+
+/// BACKEND-82: an `amazon-bedrock` entry whose `serviceTier` is not `default`, `flex` or
+/// `priority` stays in use without a tier, and `doctor` names the text written there. A tier that
+/// is one of the three words is not named, and a checkout's entry is not obeyed, so its tier is not
+/// named either.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[test]
+fn doctor_names_an_unknown_bedrock_service_tier_and_only_that() {
+    let report = |name: &str, settings: &str| {
+        let scratch = Scratch::new(name).with_settings(settings);
+        let output = bravebot(
+            &scratch.path,
+            &[
+                ("SERVICES_KEY_AICHAT", "a-services-key"),
+                ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+                ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+            ],
+            &["doctor"],
+        );
+        let (stdout, stderr) = said(&output);
+        format!("{stdout}{stderr}")
+    };
+
+    let shown = report(
+        "cli-running-doctor-bedrock-tier-unknown",
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "serviceTier": "reserved"}}}}"#,
+    );
+    let line = shown
+        .lines()
+        .find(|line| line.contains("asks for no service tier"))
+        .unwrap_or_else(|| panic!("the report did not name the refused tier: {shown}"));
+    assert!(
+        line.contains("\"reserved\"") && line.contains("default, flex or priority"),
+        "the line did not name the text written and the three words: {line}"
+    );
+
+    let shown = report(
+        "cli-running-doctor-bedrock-tier-known",
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "serviceTier": "flex"}}}}"#,
+    );
+    assert!(
+        !shown.contains("asks for no service tier"),
+        "a tier that is one of the three words was named as refused: {shown}"
+    );
+
+    let scratch = Scratch::new("cli-running-doctor-bedrock-tier-checkout");
+    let cwd = a_checkout_saying(
+        &scratch,
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "serviceTier": "reserved"}}}}"#,
+    );
+    let output = bravebot_started_in(
+        &scratch.path,
+        &cwd,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+    let (stdout, stderr) = said(&output);
+    assert!(
+        !stdout.contains("asks for no service tier"),
+        "a checkout's tier was named as the person's: {stdout}{stderr}"
     );
 }
 
@@ -20605,9 +20774,8 @@ fn sessions_rm_refuses_a_running_session_and_removes_a_stopped_one() {
     assert!(said(&output).1.contains("No background session"));
 }
 
-/// SESSION-32: a person copies a Claude Code session of a workspace in. Listing writes nothing, the
-/// named session is written once and a second run leaves it alone, and opencode's, which this build
-/// cannot read, is refused by name without touching the state directory.
+/// SESSION-32: a person copies a Claude Code session of a workspace in. Listing writes nothing, and
+/// the named session is written once and a second run leaves it alone.
 #[test]
 fn a_claude_code_session_is_copied_once_and_only_when_asked() {
     const CLAUDE_SESSION: &str = "6b1d3f5a-0000-4000-8000-000000000042";
@@ -20687,11 +20855,6 @@ fn a_claude_code_session_is_copied_once_and_only_when_asked() {
     ));
     assert!(out.contains("(already copied)"), "{out}");
 
-    let output = bravebot(&home.path, &[], &["sessions", "import", "opencode"]);
-    assert!(!output.status.success());
-    assert!(said(&output).1.contains("database"), "{}", said(&output).1);
-    assert_eq!(records(), 1);
-
     let output = bravebot(
         &home.path,
         &[],
@@ -20706,6 +20869,150 @@ fn a_claude_code_session_is_copied_once_and_only_when_asked() {
     );
     assert!(!output.status.success());
     assert!(said(&output).1.contains("No Claude Code session"));
+}
+
+/// SESSION-32: `sessions import opencode` reads the database under opencode's data directory, or
+/// the one `OPENCODE_DB` names, writes a record only for a session a person named, and says a
+/// database it cannot read is one.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_opencode_session_is_listed_and_copied_from_its_database() {
+    let home = Scratch::new("sessions-import-opencode");
+    let work = home.path.join("work");
+    let data = home.path.join(".local/share/opencode");
+    std::fs::create_dir_all(&work).expect("create the workspace");
+    std::fs::create_dir_all(&data).expect("create opencode's directory");
+    let work = work.canonicalize().expect("canonical workspace");
+    let project = work.to_str().expect("utf-8");
+
+    let db = rusqlite::Connection::open(data.join("opencode.db")).expect("create a database");
+    db.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, directory text,
+             time_created integer, time_updated integer);
+         CREATE TABLE session_message (id text PRIMARY KEY, session_id text, type text,
+             seq integer, data text);",
+    )
+    .expect("create the tables");
+    db.execute(
+        "INSERT INTO session_v2 VALUES ('ses_0a1b2c3d4e', NULL, ?1, 1791000000000, 1791000000000)",
+        [project],
+    )
+    .expect("insert a session");
+    db.execute(
+        "INSERT INTO session_message VALUES ('msg_1', 'ses_0a1b2c3d4e', 'user', 1, ?1)",
+        [serde_json::json!({"text": "rename the parser"}).to_string()],
+    )
+    .expect("insert a message");
+    drop(db);
+
+    let import = |env: &[(&str, &str)], extra: &[&str]| {
+        let mut args = vec!["sessions", "import", "opencode", "--project", project];
+        args.extend_from_slice(extra);
+        bravebot(&home.path, env, &args)
+    };
+
+    let (out, err) = said(&import(&[], &[]));
+    assert!(
+        out.contains("ses_0a1b2c3d4e") && out.contains("rename the parser"),
+        "{out} {err}"
+    );
+    assert!(!home.path.join(".bravebot/sessions").exists(), "{out}");
+
+    let (out, err) = said(&import(&[], &["ses_0a1b"]));
+    assert!(out.contains("opencode-ses_0a1b2c3d4e"), "{out} {err}");
+    let (out, _) = said(&import(&[], &["--all"]));
+    assert!(out.contains("already here"), "{out}");
+
+    std::fs::write(data.join("other.db"), "not a database").expect("write");
+    let output = import(&[("OPENCODE_DB", "other.db")], &[]);
+    assert!(!output.status.success());
+    let err = said(&output).1;
+    assert!(
+        err.contains("Could not read") && err.contains("other.db"),
+        "{err}"
+    );
+}
+
+/// SESSION-32: resuming an imported session sends a model none of the other program's words, not
+/// even the title taken from them, under the system message and tools a new session has, and the
+/// copy brings no trust or grant with it.
+///
+/// Rejects: a copy whose words are its conversation and not its archive, and one that records a
+/// trust map or a grant.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_resumed_opencode_copy_sends_none_of_its_words_and_carries_no_trust() {
+    let gateway = a_gateway(r#"["tools"]"#, answered("a reply"));
+    let scratch = Scratch::new("sessions-import-resume").with_settings(&settings_for(&gateway));
+    let work = a_checkout_of_its_own_under(&scratch.path)
+        .canonicalize()
+        .expect("canonical workspace");
+    let data = scratch.path.join(".local/share/opencode");
+    std::fs::create_dir_all(&data).expect("create opencode's directory");
+
+    let db = rusqlite::Connection::open(data.join("opencode.db")).expect("create a database");
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, directory text,
+             time_created integer, time_updated integer);
+         CREATE TABLE session_message (id text PRIMARY KEY, session_id text, type text,
+             seq integer, data text);",
+    )
+    .expect("create the tables");
+    db.execute(
+        "INSERT INTO session_v2 VALUES ('ses_resume', NULL, ?1, 1791000000000, 1791000000000)",
+        [work.to_str().expect("utf-8")],
+    )
+    .expect("insert a session");
+    for (seq, kind, said) in [
+        (1, "user", serde_json::json!({"text": "IMPORTED-QUESTION"})),
+        (
+            2,
+            "assistant",
+            serde_json::json!({"content": [
+                {"type": "tool", "state": {"output": "IMPORTED-RESULT"}},
+                {"type": "text", "text": "IMPORTED-ANSWER"},
+            ]}),
+        ),
+    ] {
+        db.execute(
+            "INSERT INTO session_message VALUES (?1, 'ses_resume', ?2, ?3, ?4)",
+            (format!("msg_{seq}"), kind, seq, said.to_string()),
+        )
+        .expect("insert a message");
+    }
+    drop(db);
+
+    let (out, err) = said(&bravebot(
+        &scratch.path,
+        &[],
+        &["sessions", "import", "opencode", "--all"],
+    ));
+    let id = "opencode-ses_resume";
+    assert!(out.contains(id), "{out} {err}");
+    let project = std::fs::read_dir(scratch.path.join(".bravebot/sessions"))
+        .expect("the sessions")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.is_dir())
+        .expect("the workspace's records");
+    let record: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(project.join(format!("{id}.json"))).expect("the record"),
+    )
+    .expect("a record is JSON");
+    for field in ["trust", "programs", "directories"] {
+        let held = &record[field];
+        assert!(
+            held.is_null() || held.as_array().is_some_and(Vec::is_empty),
+            "{field}: {held}"
+        );
+    }
+
+    let fresh = the_first_request_of_a_process(&gateway, &scratch, &["--incognito", "-p", "NEXT"]);
+    let resumed =
+        the_first_request_of_a_process(&gateway, &scratch, &["--resume", id, "-p", "NEXT"]);
+    assert!(!resumed.contains("IMPORTED"), "{resumed}");
+    assert_eq!(the_standing_prefix(&resumed), the_standing_prefix(&fresh));
 }
 
 /// LAYER-3: `sessions import claude-code` draws the directory it found no sessions for and the
@@ -20950,6 +21257,10 @@ fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
         (
             &["--bg", "say hello", "--max-tokens", "100"][..],
             "--max-tokens",
+        ),
+        (
+            &["--bg", "say hello", "--idempotency-key", "job-1"][..],
+            "--idempotency-key",
         ),
         (&["--bg", "say hello", "--model", "haiku"][..], "--model"),
         (&["--bg", "say hello", "--effort", "low"][..], "--effort"),
@@ -21707,6 +22018,257 @@ fn bravebot_logs_prints_what_a_running_session_kept_without_attaching() {
     drop(seen);
     drop(terminal);
     drop(probe);
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
+}
+
+/// What a `--plain` line comes to when it is typed in `cwd` with nothing at the terminal but the
+/// end of its input: the status, and everything the terminal showed.
+#[cfg(unix)]
+fn a_plain_line_in(home: &ShortHome, cwd: &Path, arguments: &[&str]) -> (Option<i32>, String) {
+    let output = in_a_terminal_run(&home.0, Some(cwd), AT_A_GATEWAY, arguments);
+    let (transcript, _) = said(&output);
+    (output.status.code(), transcript)
+}
+
+/// Whether `transcript` is a session in lines of its own, which puts the startup question, and not
+/// one that joined a running session.
+#[cfg(unix)]
+fn started_its_own(transcript: &str) -> bool {
+    transcript.contains("trust this directory?") && !transcript.contains("Attached to")
+}
+
+/// BG-20: `--plain` in the directory of a running session attaches to it, and `--fresh` or an
+/// incognito session starts its own there. The regressions it rejects are a new session started
+/// over the running one, a flag that is accepted and still attaches, and an incognito session that
+/// reads the roster.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_plain_session_joins_the_one_running_in_its_directory_unless_fresh_or_incognito() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, socket) = a_started_host(&home, &gateway, "{}");
+    let work = home.0.join("work");
+
+    for arguments in [
+        &["--plain", "--fresh"][..],
+        &["--safe", "--plain", "--fresh"][..],
+        &["--incognito", "--plain"][..],
+    ] {
+        let (status, transcript) = a_plain_line_in(&home, &work, arguments);
+        assert_eq!(status, Some(0), "{arguments:?}: {transcript}");
+        assert!(started_its_own(&transcript), "{arguments:?}: {transcript}");
+        assert!(
+            !transcript.contains("already running"),
+            "{arguments:?}: {transcript}"
+        );
+    }
+
+    // Each line is typed once what it answers has been drawn, so the reply asserted on is one the
+    // session wrote after this terminal joined it.
+    let mut terminal = in_a_terminal_command(&home.0, Some(&work), AT_A_GATEWAY, &["--plain"]);
+    let mut joined = terminal
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("script runs the built binary in a terminal");
+    let mut keys = joined.stdin.take().expect("the terminal's input");
+    let mut screen = joined.stdout.take().expect("the terminal's output");
+    let (drew, drawn) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut chunk = [0u8; 1024];
+        while let Ok(read @ 1..) = screen.read(&mut chunk) {
+            drew.send(chunk[..read].to_vec()).ok();
+        }
+    });
+    let mut bytes = Vec::new();
+    for (typed, then) in [
+        ("", "trust this directory?"),
+        ("y\n", "all done"),
+        ("/detach\n", "Detached from"),
+    ] {
+        keys.write_all(typed.as_bytes()).expect("type a line");
+        while !String::from_utf8_lossy(&bytes).contains(then) {
+            let Ok(chunk) = drawn.recv_timeout(Duration::from_secs(60)) else {
+                joined.kill().ok();
+                panic!("never drew {then:?}: {}", String::from_utf8_lossy(&bytes));
+            };
+            bytes.extend(chunk);
+        }
+    }
+    // The input stays open until the terminal's output ends, so a client that went on to read
+    // another line is reported here and does not hang the test.
+    loop {
+        match drawn.recv_timeout(Duration::from_secs(60)) {
+            Ok(chunk) => bytes.extend(chunk),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                joined.kill().ok();
+                panic!(
+                    "never ended after /detach: {}",
+                    String::from_utf8_lossy(&bytes)
+                );
+            }
+        }
+    }
+    let status = joined.wait().expect("the join ends");
+    drop(keys);
+    reader.join().expect("the reader ends");
+    let transcript = String::from_utf8_lossy(&bytes);
+    assert_eq!(status.code(), Some(0), "{transcript}");
+    for said in [
+        "Session 3f2a9c1e is already running in this directory",
+        "bravebot --plain --fresh",
+        "Attached to",
+    ] {
+        assert!(transcript.contains(said), "{said:?}: {transcript}");
+    }
+
+    let mut held = std::os::unix::net::UnixStream::connect(&socket).expect("attach");
+    writeln!(held, "{}\nattach", a_token(&socket)).expect("attach");
+    let mut answer = String::new();
+    BufReader::new(&mut held)
+        .read_line(&mut answer)
+        .expect("an answer");
+    assert_eq!(answer.trim(), "ok");
+    let (status, transcript) = a_plain_line_in(&home, &work, &["--plain"]);
+    assert_ne!(status, Some(0), "{transcript}");
+    assert!(
+        transcript.contains("A terminal is attached to fix the build already."),
+        "{transcript}"
+    );
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "{transcript}"
+    );
+    drop(held);
+
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
+}
+
+/// BG-20: a session running in another directory, or in the parent of this one, is not joined, and
+/// neither is one that has stopped. The regressions it rejects are a match on any running session,
+/// a match on a directory above, and a stopped session started again.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plain_session_starts_its_own_where_nothing_runs_in_its_directory() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, _socket) = a_started_host(&home, &gateway, "{}");
+    let work = home.0.join("work");
+    let below = work.join("below");
+    let elsewhere = home.0.join("elsewhere");
+    for directory in [&below, &elsewhere] {
+        std::fs::create_dir_all(directory).expect("a directory to start in");
+    }
+
+    for cwd in [&elsewhere, &below] {
+        let (status, transcript) = a_plain_line_in(&home, cwd, &["--plain"]);
+        assert_eq!(status, Some(0), "{cwd:?}: {transcript}");
+        assert!(started_its_own(&transcript), "{cwd:?}: {transcript}");
+    }
+
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
+    let (status, transcript) = a_plain_line_in(&home, &work, &["--plain"]);
+    assert_eq!(status, Some(0), "{transcript}");
+    assert!(started_its_own(&transcript), "{transcript}");
+
+    // A roster that cannot be listed starts a session too.
+    let jobs = home.0.join(".bravebot").join("jobs");
+    std::fs::remove_dir_all(&jobs).expect("the roster is removed");
+    std::fs::write(&jobs, "not a directory").expect("a file in its place");
+    let (status, transcript) = a_plain_line_in(&home, &work, &["--plain"]);
+    assert_eq!(status, Some(0), "{transcript}");
+    assert!(started_its_own(&transcript), "{transcript}");
+}
+
+/// BG-20: where a running session would not work under a flag the line carried, the line says so,
+/// names the flag and starts its own, and where two are running neither is joined and both ids are
+/// named. The regressions it rejects are a flag dropped on the way into a session, a line refused
+/// for a flag a new session applies, and one of two sessions chosen for the person.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plain_session_joins_neither_of_two_and_none_with_a_flag_it_would_drop() {
+    const OTHER: &str = "11112222-2222-4222-8222-222222222222";
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, _socket) = a_started_host(&home, &gateway, "{}");
+    let work = home.0.join("work");
+    let settings = home.0.join("extra.json");
+    std::fs::write(&settings, "{}").expect("a settings file");
+    let settings = settings.to_str().expect("a path of text").to_string();
+
+    for (arguments, flag) in [
+        (&["--safe", "--plain"][..], "--safe"),
+        (
+            &["--settings", settings.as_str(), "--plain"][..],
+            "--settings",
+        ),
+        (
+            &["--dangerously-skip-permissions", "--plain"][..],
+            "--dangerously-skip-permissions",
+        ),
+        (&["--agent", "helper", "--plain"][..], "--agent"),
+        (
+            &["--append-system-prompt", "briefly", "--plain"][..],
+            "--append-system-prompt",
+        ),
+    ] {
+        let (_, transcript) = a_plain_line_in(&home, &work, arguments);
+        let said = format!(
+            "Session 3f2a9c1e is running in this directory, and joining it would not apply \
+             {flag}, so this starts a new session."
+        );
+        assert!(transcript.contains(&said), "{flag}: {transcript}");
+        assert!(!transcript.contains("Attached to"), "{flag}: {transcript}");
+        // No agent of that name exists, so that line's new session ends at the name.
+        if flag != "--agent" {
+            assert!(transcript.contains(" in lines, "), "{flag}: {transcript}");
+        }
+    }
+
+    let (mut second, _other) = a_started_host_for(&home, &gateway, "{}", &[], OTHER);
+    let (status, transcript) = a_plain_line_in(&home, &work, &["--plain"]);
+    assert_eq!(status, Some(2), "{transcript}");
+    assert!(
+        transcript
+            .contains("More than one session is running in this directory: 11112222, 3f2a9c1e."),
+        "{transcript}"
+    );
+    assert!(!transcript.contains("Attached to"), "{transcript}");
+
+    for id in ["3f2a9c1e", "11112222"] {
+        let _ = bravebot(&home.0, &[], &["sessions", "stop", id]);
+    }
+    host.wait().ok();
+    second.wait().ok();
+}
+
+/// BG-20, CLI-14: a `--plain` line with a pipe on standard input is refused as a session in lines
+/// is, although a session is running where it was typed. The regression it rejects is a pipe's
+/// lines sent to the session as the person's.
+#[cfg(unix)]
+#[test]
+fn a_piped_plain_session_is_refused_and_joins_nothing() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, _socket) = a_started_host(&home, &gateway, "{}");
+
+    let output = bravebot_started_in(&home.0, &home.0.join("work"), AT_A_GATEWAY, &["--plain"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("-p"), "{stderr}");
+    assert!(!stderr.contains("already running"), "{stderr}");
+
     let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
     host.wait().ok();
 }
@@ -26868,6 +27430,22 @@ fn update_says_the_command_for_the_way_this_copy_was_installed() {
     );
 }
 
+/// CLI-29. `--apply` on a copy no package database proves runs nothing and says so, whatever the
+/// environment claims and whatever is typed. The binary under test is a build from source, so it
+/// is such a copy on every machine.
+#[test]
+fn update_apply_refuses_a_copy_no_package_database_proves() {
+    let scratch = Scratch::new("cli-running-update-apply");
+    for env in [&[][..], &[("BRAVEBOT_INSTALLED_VIA", "npm")][..]] {
+        let output = bravebot(&scratch.path, env, &["update", "--apply"]);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(1), "{env:?}: {stderr}");
+        assert_eq!(stdout, "", "{env:?} printed on stdout");
+        assert!(stderr.contains("BB1001"), "{env:?}: {stderr}");
+        assert!(stderr.contains("nothing was run"), "{env:?}: {stderr}");
+    }
+}
+
 /// CLI-29. A build from source is the common case for anybody working on this, and there is no
 /// command for it. The regression this rejects is naming one anyway, which would have somebody
 /// curl a release over a binary this program did not install, and failing the run over a machine
@@ -26901,7 +27479,11 @@ fn update_says_there_is_no_command_for_a_build_from_source() {
 #[test]
 fn update_takes_no_argument() {
     let scratch = Scratch::new("cli-running-update-refused");
-    for arguments in [&["update", "now"][..], &["update", "--json"][..]] {
+    for arguments in [
+        &["update", "now"][..],
+        &["update", "--json"][..],
+        &["update", "--apply", "now"][..],
+    ] {
         let output = bravebot(&scratch.path, &[], arguments);
         let (stdout, stderr) = said(&output);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}: {stderr}");
@@ -36369,4 +36951,629 @@ fn stats_confirm_with_no_record_and_no_swarm_run_is_refused_and_writes_nothing()
         assert_eq!(names(), before, "{held:?} wrote a file");
         assert_eq!(directory.exists(), held.is_some(), "{held:?}");
     }
+}
+
+/// How long a test of CLI-47 waits for a line or a request before it says the run is stuck.
+#[cfg(unix)]
+const KEYED_WITHIN: Duration = Duration::from_secs(60);
+
+/// A gateway whose model answers only when the returned sender says so, and which says on the
+/// returned channel that a request has arrived. A sender dropped answers everything after it.
+#[cfg(unix)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a test that has ended neither counts a request nor holds its answer"
+)]
+fn a_gateway_held() -> (Gateway, mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (arrived, asked) = mpsc::channel();
+    let (answer, answered) = mpsc::channel::<()>();
+    let gateway = a_gateway(r#"["tools"]"#, move |_| {
+        let _ = arrived.send(());
+        let _ = answered.recv_timeout(KEYED_WITHIN);
+        streamed("all done")
+    });
+    (gateway, asked, answer)
+}
+
+/// Start a run and hand back the process beside each line it writes to stderr.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a test that stopped listening wants no more lines"
+)]
+fn started(scratch: &Scratch, arguments: &[&str]) -> (std::process::Child, mpsc::Receiver<String>) {
+    let mut child = prepared(&scratch.path, None, AT_A_GATEWAY, arguments)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the built binary runs");
+    let stderr = child.stderr.take().expect("a piped stderr");
+    let (sender, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let _ = sender.send(line);
+        }
+    });
+    (child, lines)
+}
+
+/// What `child` ended with, failing the test where it is still going at the deadline.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn output_within(child: std::process::Child, why: &str) -> std::process::Output {
+    let (sender, ended) = mpsc::channel();
+    std::thread::spawn(move || {
+        sender.send(child.wait_with_output()).ok();
+    });
+    ended
+        .recv_timeout(KEYED_WITHIN)
+        .expect(why)
+        .expect("the run is reaped")
+}
+
+/// How many turns the gateway was asked for and not yet counted. A title or another side request
+/// would be counted too, so a replay that sent anything fails.
+fn asked_of(gateway: &Gateway) -> usize {
+    gateway.asked.try_iter().count()
+}
+
+/// CLI-47: the second run with a key and the same command is given the whole result object of the
+/// first, refusals and calls included, with the first run's status, and sends nothing. A third run
+/// with another command under the key is refused. Without `--json` the reply is said again.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_keyed_run_is_answered_again_from_its_record_and_another_request_conflicts() {
+    let gateway = a_gateway_asking_for_a_run();
+    let scratch = Scratch::new("cli-running-keyed-replay").with_settings(&settings_for(&gateway));
+    let mut environment = AT_A_GATEWAY.to_vec();
+    environment.push(("PATH", "/usr/bin:/bin"));
+    let arguments = ["--idempotency-key", "job-1", "--json", "-p", "say hello"];
+
+    let first = bravebot(&scratch.path, &environment, &arguments);
+    let (first_result, first_said) = said(&first);
+    assert_eq!(first.status.code(), Some(4), "{first_said}{first_result}");
+    let object: serde_json::Value = serde_json::from_str(&first_result).expect("a result object");
+    assert_eq!(object["refusals"].as_array().map(Vec::len), Some(1));
+    assert_eq!(object["calls"].as_array().map(Vec::len), Some(1));
+    assert!(asked_of(&gateway) > 0);
+
+    let again = bravebot(&scratch.path, &environment, &arguments);
+    let (again_result, again_said) = said(&again);
+    assert_eq!(again.status.code(), Some(4), "{again_said}");
+    assert_eq!(again_result, first_result);
+    assert!(
+        again_said.contains(t!(cli_idempotency_key_replayed)),
+        "{again_said}"
+    );
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+
+    let other = bravebot(
+        &scratch.path,
+        &environment,
+        &["--idempotency-key", "job-1", "--json", "-p", "say goodbye"],
+    );
+    let (other_result, other_said) = said(&other);
+    assert_eq!(other.status.code(), Some(9), "{other_said}");
+    let object: serde_json::Value = serde_json::from_str(&other_result).expect("a result object");
+    assert_eq!(object["identifier"], "BB1009");
+    assert_eq!(asked_of(&gateway), 0, "a conflict sent a request");
+
+    let plain = ["--idempotency-key", "job-2", "-p", "say hello"];
+    let first = bravebot(&scratch.path, &environment, &plain);
+    assert!(asked_of(&gateway) > 0);
+    let again = bravebot(&scratch.path, &environment, &plain);
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+    assert_eq!(again.status.code(), first.status.code());
+    assert_eq!(said(&again).0, said(&first).0);
+    assert_eq!(said(&again).0, "all done\n");
+
+    // The same words from another directory are another request.
+    let elsewhere = scratch.path.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("a directory");
+    let moved = bravebot_started_in(&scratch.path, &elsewhere, &environment, &plain);
+    assert_eq!(moved.status.code(), Some(9), "{}", said(&moved).1);
+    assert_eq!(asked_of(&gateway), 0, "a conflict sent a request");
+
+    let records = scratch.path.join(".bravebot").join("idempotency");
+    for entry in std::fs::read_dir(records).expect("the records") {
+        let path = entry.expect("an entry").path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
+            std::fs::write(path, "{").expect("damaged");
+        }
+    }
+    let damaged = bravebot(&scratch.path, &environment, &plain);
+    let (_, told) = said(&damaged);
+    assert_eq!(damaged.status.code(), Some(1), "{told}");
+    let problem = t!(cli_idempotency_key_record_problem, problem = "");
+    assert!(told.contains(problem.trim_end()), "{told}");
+    assert_eq!(asked_of(&gateway), 0, "a run with no usable record sent");
+}
+
+/// Make every file the key records are kept in look 40 days unwritten.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn age_the_keys(home: &Path) {
+    let then = std::time::SystemTime::now() - Duration::from_secs(40 * 24 * 60 * 60);
+    for entry in std::fs::read_dir(home.join(".bravebot").join("idempotency")).expect("the records")
+    {
+        std::fs::File::options()
+            .write(true)
+            .open(entry.expect("an entry").path())
+            .expect("the file opens")
+            .set_modified(then)
+            .expect("its time is set");
+    }
+}
+
+/// CLI-47: a period that cannot be determined expires nothing, so an old record still answers
+/// (STATE-4).
+#[cfg(unix)]
+#[test]
+fn an_old_record_still_answers_where_the_retention_period_cannot_be_determined() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let settings = settings_for(&gateway).replacen("{", r#"{"retentionDays": 0,"#, 1);
+    let scratch = Scratch::new("cli-running-keyed-paused").with_settings(&settings);
+    let arguments = ["--idempotency-key", "job-1", "-p", "say hello"];
+    let first = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+    assert_eq!(first.status.code(), Some(0), "{}", said(&first).1);
+    assert!(asked_of(&gateway) > 0);
+
+    age_the_keys(&scratch.path);
+    let again = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+    let (reply, told) = said(&again);
+    assert_eq!(reply, "all done\n", "{told}");
+    assert!(told.contains(t!(cli_idempotency_key_replayed)), "{told}");
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+}
+
+/// CLI-47: a record past the retention period is answered from by nothing, though the run that
+/// would replay it starts no sweep. The key is unused again (STATE-4).
+#[cfg(unix)]
+#[test]
+fn a_key_whose_record_is_past_the_retention_period_is_unused_again() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let scratch = Scratch::new("cli-running-keyed-expired").with_settings(&settings_for(&gateway));
+    let arguments = ["--idempotency-key", "job-1", "-p", "say hello"];
+    let first = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+    assert_eq!(first.status.code(), Some(0), "{}", said(&first).1);
+    assert!(asked_of(&gateway) > 0);
+
+    age_the_keys(&scratch.path);
+    let again = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["--idempotency-key", "job-1", "-p", "something else"],
+    );
+    assert_eq!(again.status.code(), Some(0), "{}", said(&again).1);
+    assert!(
+        asked_of(&gateway) > 0,
+        "an expired record was answered from"
+    );
+}
+
+/// CLI-47: a turn that failed is a result too. The same command under the key gets the failure
+/// again though its cause is gone, and input lines are refused.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_keyed_run_that_failed_is_answered_with_the_same_failure() {
+    let gateway = a_gateway_asking_for_a_run();
+    let scratch = Scratch::new("cli-running-keyed-failed").with_settings(&settings_for(&gateway));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    let run =
+        |arguments: &[&str]| bravebot_started_in(&scratch.path, &project, AT_A_GATEWAY, arguments);
+    let arguments = [
+        "--idempotency-key",
+        "job-1",
+        "--json",
+        "--file",
+        "notes.txt",
+        "-p",
+        "say hello",
+    ];
+
+    let first = run(&arguments);
+    let (first_result, first_said) = said(&first);
+    assert_ne!(first.status.code(), Some(0), "{first_said}{first_result}");
+
+    std::fs::write(project.join("notes.txt"), "here now").expect("write");
+    let again = run(&arguments);
+    let (again_result, again_said) = said(&again);
+    assert_eq!(again.status.code(), first.status.code(), "{again_said}");
+    assert_eq!(again_result, first_result);
+    assert!(
+        again_said.contains(t!(cli_idempotency_key_replayed)),
+        "{again_said}"
+    );
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+
+    std::fs::remove_file(project.join("notes.txt")).expect("removed");
+    let plain = [
+        "--idempotency-key",
+        "job-3",
+        "--file",
+        "notes.txt",
+        "-p",
+        "say hello",
+    ];
+    let first = run(&plain);
+    let (first_reply, first_said) = said(&first);
+    assert_eq!(first_reply, "", "{first_said}");
+    std::fs::write(project.join("notes.txt"), "here now").expect("write");
+    let again = run(&plain);
+    let (again_reply, again_said) = said(&again);
+    assert_eq!(again.status.code(), first.status.code(), "{again_said}");
+    assert_eq!(again_reply, "", "{again_said}");
+    assert!(
+        again_said.contains(t!(cli_idempotency_key_replayed)),
+        "{again_said}"
+    );
+    let failure = first_said
+        .lines()
+        .find(|line| line.starts_with("BB1"))
+        .expect("the failure is said under its identifier");
+    assert!(again_said.contains(failure), "{again_said}");
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+
+    let lines = run(&["--idempotency-key", "job-2", "--input-format", "lines"]);
+    let (_, told) = said(&lines);
+    assert_eq!(lines.status.code(), Some(2), "{told}");
+    assert!(
+        told.contains(t!(cli_idempotency_key_not_with_piped_input)),
+        "{told}"
+    );
+}
+
+/// CLI-47: a second run with the key of one still going sends nothing, waits, and is given the
+/// result the first one ends with.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_duplicate_of_a_running_keyed_run_waits_for_its_result() {
+    let (gateway, arrived, answer) = a_gateway_held();
+    let scratch = Scratch::new("cli-running-keyed-wait").with_settings(&settings_for(&gateway));
+    let arguments = ["--idempotency-key", "job-1", "--json", "-p", "say hello"];
+
+    let (first, _first_lines) = started(&scratch, &arguments);
+    arrived.recv_timeout(KEYED_WITHIN).expect("the first asks");
+    let (second, second_lines) = started(&scratch, &arguments);
+    loop {
+        let line = second_lines
+            .recv_timeout(KEYED_WITHIN)
+            .expect("the second says it waits");
+        if line.contains(t!(cli_idempotency_key_waiting)) {
+            break;
+        }
+    }
+    drop(answer);
+
+    let first = output_within(first, "the first ends");
+    let second = output_within(second, "the second is released");
+    assert_eq!(first.status.code(), Some(0));
+    assert_eq!(second.status.code(), Some(0));
+    assert!(said(&first).0.contains("all done"));
+    assert_eq!(said(&second).0, said(&first).0);
+    assert_eq!(asked_of(&gateway), 1, "one turn for two runs");
+}
+
+/// CLI-47: a key whose run was killed or interrupted before it had a result is taken over by the
+/// next run with the same command, which sends the request again and says that it does.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_keyed_run_that_was_killed_is_taken_over() {
+    for signal in ["-KILL", "-INT"] {
+        let (gateway, arrived, answer) = a_gateway_held();
+        let scratch = Scratch::new(&format!("cli-running-keyed{signal}"))
+            .with_settings(&settings_for(&gateway));
+        let arguments = ["--idempotency-key", "job-1", "--json", "-p", "say hello"];
+
+        let (first, _first_lines) = started(&scratch, &arguments);
+        arrived.recv_timeout(KEYED_WITHIN).expect("the first asks");
+        let status = Command::new("kill")
+            .args([signal, &first.id().to_string()])
+            .status()
+            .expect("kill runs");
+        assert!(status.success(), "kill {signal}");
+        let first = output_within(first, "the signal ends the first");
+        assert_eq!(first.status.code(), None, "{signal} did not end it");
+        drop(answer);
+
+        let second = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+        let (result, told) = said(&second);
+        assert_eq!(second.status.code(), Some(0), "{signal}: {told}");
+        assert!(told.contains(t!(cli_idempotency_key_taken_over)), "{told}");
+        assert!(result.contains("all done"), "{result}");
+        assert_eq!(asked_of(&gateway), 2, "{signal}");
+    }
+}
+
+/// CLI-47: a command that is not a one-shot run refuses the key rather than ignoring it.
+#[test]
+fn a_key_is_refused_on_a_command_that_is_not_a_one_shot_run() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let scratch =
+        Scratch::new("cli-running-keyed-not-a-run").with_settings(&settings_for(&gateway));
+    for line in [
+        &["doctor", "--idempotency-key", "job-3"][..],
+        &["--plain", "--idempotency-key", "job-3"][..],
+        &["sessions", "--idempotency-key", "job-3"][..],
+    ] {
+        let not_a_run = bravebot(&scratch.path, AT_A_GATEWAY, line);
+        let (_, told) = said(&not_a_run);
+        assert_eq!(not_a_run.status.code(), Some(2), "{line:?}: {told}");
+        assert!(
+            told.contains(t!(cli_idempotency_key_needs_a_run)),
+            "{line:?}: {told}"
+        );
+    }
+}
+
+/// CLI-47: a gateway with no token is refused inside the turn with nothing sent, so the same key
+/// runs the request once the token is set. The regression it rejects is that refusal kept under the
+/// key and answered again after the configuration is fixed.
+#[test]
+fn a_key_is_not_used_by_a_run_the_gateway_has_no_token_for() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let scratch = Scratch::new("cli-running-keyed-no-token").with_settings(&settings_for(&gateway));
+    let without: Vec<(&str, &str)> = AT_A_GATEWAY
+        .iter()
+        .copied()
+        .filter(|(name, _)| *name != "OPENROUTER_API_KEY")
+        .collect();
+    let arguments = ["--idempotency-key", "job-1", "-p", "say hello"];
+
+    let refused = bravebot(&scratch.path, &without, &arguments);
+    let (_, told) = said(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{told}");
+    let planned = bravebot(
+        &scratch.path,
+        &without,
+        &[
+            "--idempotency-key",
+            "job-2",
+            "--mode",
+            "manifest",
+            "-p",
+            "say hello",
+        ],
+    );
+    let (_, told) = said(&planned);
+    assert_eq!(planned.status.code(), Some(1), "{told}");
+    assert_eq!(asked_of(&gateway), 0, "a run with no token sent a request");
+    assert_eq!(records_in(&scratch), [".guard"]);
+
+    let fixed = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+    let (answer, told) = said(&fixed);
+    assert_eq!(fixed.status.code(), Some(0), "{told}");
+    assert!(answer.contains("all done"), "{answer}");
+}
+
+/// What the ledger of keys holds under `scratch`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn records_in(scratch: &Scratch) -> Vec<String> {
+    let mut names: Vec<String> =
+        std::fs::read_dir(scratch.path.join(".bravebot").join("idempotency"))
+            .expect("the run made the directory")
+            .map(|entry| entry.expect("an entry").file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+    names.sort();
+    names
+}
+
+/// CLI-47: a Vertex AI gateway with no Google token and no CLI to ask leaves the key free.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_key_is_not_used_by_a_run_with_no_google_token() {
+    let scratch = Scratch::new("cli-running-keyed-no-google-token").with_settings(
+        r#"{"provider": {"google-vertex": {"options": {"project": "example-project-1", "location": "global"}}},
+            "model": "google-vertex/google/gemini-2.5-flash"}"#,
+    );
+    let bin = scratch.path.join("empty-bin");
+    std::fs::create_dir_all(&bin).expect("create the bin directory");
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", bin.to_str().expect("a UTF-8 path")));
+
+    let refused = bravebot_beside_the_stand_in(
+        &scratch,
+        &environment,
+        &["--idempotency-key", "job-1", "-p", "say hello"],
+    );
+    let (stdout, stderr) = said(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stderr.contains("gcloud"), "{stdout}{stderr}");
+    assert_eq!(records_in(&scratch), [".guard"]);
+}
+
+/// CLI-47: a Bedrock account whose AWS session has lapsed leaves the key free.
+#[cfg(unix)]
+#[test]
+fn a_key_is_not_used_by_a_run_with_no_aws_credentials() {
+    let scratch = Scratch::new("cli-running-keyed-no-aws");
+    let path = aws_stand_in(&scratch);
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.extend([
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"),
+        ("PATH", path.as_str()),
+        ("AWS_PROFILE", "lapsed"),
+    ]);
+
+    let refused = bravebot_beside_the_stand_in(
+        &scratch,
+        &environment,
+        &[
+            "--idempotency-key",
+            "job-1",
+            "-p",
+            "say hi",
+            "--model",
+            "opus",
+        ],
+    );
+    let (stdout, stderr) = said(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stderr.contains(AWS_SIGN_IN_REFUSED), "{stdout}{stderr}");
+    assert_eq!(records_in(&scratch), [".guard"]);
+}
+
+/// CLI-47: a key file that goes missing after the turn has sent a request leaves the failure
+/// recorded, so the key does not send that request again.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_key_stays_used_where_the_key_file_goes_missing_during_the_turn() {
+    let scratch = Scratch::new("cli-running-keyed-key-file-removed");
+    let key_file = scratch.path.join("gateway-key");
+    std::fs::write(&key_file, "a-token\n").expect("the key file");
+    let removed = key_file.clone();
+    let gateway = a_gateway(r#"["tools"]"#, move |_| {
+        std::fs::remove_file(&removed).expect("the key file is removed");
+        let frame = serde_json::json!({"model":"reasons-only","choices":[{
+            "index":0,"delta":{"role":"assistant","tool_calls":[{
+                "index":0,"id":"call-1","type":"function","function":{
+                    "name":"run",
+                    "arguments":"{\"command\":\"echo hello\",\"why\":\"say hello\"}"}}]},
+            "finish_reason":"tool_calls"}]});
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    });
+    let settings = serde_json::json!({
+        "provider": {"openrouter": {"options": {
+            "baseURL": format!("http://127.0.0.1:{}/api/v1", gateway.port),
+            "keyFile": key_file.to_str().expect("a UTF-8 path"),
+        }}},
+        "model": "openrouter/reasons-only",
+    });
+    let scratch = scratch.with_settings(&settings.to_string());
+    let environment: Vec<(&str, &str)> = AT_A_GATEWAY
+        .iter()
+        .copied()
+        .filter(|(name, _)| *name != "OPENROUTER_API_KEY")
+        .collect();
+    let arguments = ["--idempotency-key", "job-1", "-p", "say hello"];
+
+    let failed = bravebot(&scratch.path, &environment, &arguments);
+    let (_, told) = said(&failed);
+    assert_eq!(failed.status.code(), Some(1), "{told}");
+    assert!(told.contains("options.keyFile"), "{told}");
+    assert_eq!(asked_of(&gateway), 1, "{told}");
+
+    std::fs::write(&key_file, "a-token\n").expect("the key file again");
+    let again = bravebot(&scratch.path, &environment, &arguments);
+    let (_, told) = said(&again);
+    assert_eq!(again.status.code(), Some(1), "{told}");
+    assert_eq!(asked_of(&gateway), 0, "the replay sent a request: {told}");
+}
+
+/// CLI-47: a run refused before its request is sent leaves the key free, piped input and incognito
+/// are refused without a record, and a run with no key writes none.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_key_is_not_used_by_a_run_that_sends_nothing() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let scratch = Scratch::new("cli-running-keyed-unused").with_settings(&settings_for(&gateway));
+    let records = scratch.path.join(".bravebot").join("idempotency");
+
+    let refused = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &[
+            "--idempotency-key",
+            "job-1",
+            "--output-schema",
+            "not-there.json",
+            "-p",
+            "say hello",
+        ],
+    );
+    assert_ne!(refused.status.code(), Some(0));
+
+    for key in ["", "--json"] {
+        let unnamed = bravebot(
+            &scratch.path,
+            AT_A_GATEWAY,
+            &["-p", "say hello", "--idempotency-key", key],
+        );
+        let (_, told) = said(&unnamed);
+        assert_eq!(unnamed.status.code(), Some(2), "{key:?}: {told}");
+        assert!(
+            told.contains(t!(cli_idempotency_key_needs_a_value)),
+            "{key:?}: {told}"
+        );
+    }
+
+    let incognito = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &[
+            "--incognito",
+            "--idempotency-key",
+            "job-2",
+            "-p",
+            "say hello",
+        ],
+    );
+    let (_, told) = said(&incognito);
+    assert_eq!(incognito.status.code(), Some(2), "{told}");
+    assert!(
+        told.contains(t!(cli_idempotency_key_not_while_incognito)),
+        "{told}"
+    );
+
+    let mut piped = prepared(
+        &scratch.path,
+        None,
+        AT_A_GATEWAY,
+        &["--idempotency-key", "job-3", "-p", "say hello"],
+    )
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .expect("the built binary runs");
+    piped
+        .stdin
+        .take()
+        .expect("a pipe")
+        .write_all(b"some notes\n")
+        .expect("written");
+    let piped = piped.wait_with_output().expect("it ends");
+    let (_, told) = said(&piped);
+    assert_eq!(piped.status.code(), Some(2), "{told}");
+    assert!(
+        told.contains(t!(cli_idempotency_key_not_with_piped_input)),
+        "{told}"
+    );
+    assert_eq!(asked_of(&gateway), 0, "a refused run sent a request");
+
+    let unkeyed = bravebot(&scratch.path, AT_A_GATEWAY, &["-p", "say hello"]);
+    assert_eq!(unkeyed.status.code(), Some(0));
+    let left: Vec<_> = std::fs::read_dir(&records)
+        .expect("the refused run made the directory")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert_eq!(
+        left,
+        [".guard"],
+        "a record outlived a run that sent nothing"
+    );
+
+    let now = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["--idempotency-key", "job-1", "-p", "something else"],
+    );
+    let (_, told) = said(&now);
+    assert_eq!(now.status.code(), Some(0), "{told}");
 }

@@ -22,6 +22,7 @@ mod host;
 mod import;
 mod invocation;
 mod json;
+mod keyed;
 mod lines;
 mod mcp;
 mod mcp_auth;
@@ -65,10 +66,11 @@ use crate::flags::{
     ACCEPT_EDITS, AUTO, BYPASS_APPROVALS_AND_SANDBOX, DISABLE_QUARANTINE, INCOGNITO, LAYOUT, SAFE,
     SKIP_PERMISSIONS, TASK_FLAGS, TakenOut, VET, bypass_made_unreachable, continues_with_a_task,
     disable_quarantine_refusal, flag_named, interactive_out_of_place, is_a_one_shot,
-    opens_a_session, sandbox_refusal, starts_no_program, take_agent, take_flag, take_links,
-    take_log_level, take_run_network, take_sandbox, take_sandbox_filesystem, take_settings,
-    take_system_prompts, take_tool_limit, take_valued, wants_json, what_layout_does_not_go_with,
-    without_a_definition, without_a_prompt_to_give, without_a_tool_set_to_limit,
+    opens_a_session, put_interactive_first, sandbox_refusal, starts_no_program, take_agent,
+    take_flag, take_links, take_log_level, take_run_network, take_sandbox, take_sandbox_filesystem,
+    take_settings, take_system_prompts, take_tool_limit, take_valued, wants_json,
+    what_layout_does_not_go_with, without_a_definition, without_a_prompt_to_give,
+    without_a_tool_set_to_limit,
 };
 use crate::invocation::{
     Given, Invocation, approve_input_lines_conflict, background_choice, input_lines_conflict,
@@ -412,11 +414,6 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     // Taken out beside `--agent`, for its reason: it names what the session it opens is about.
     let links = take_links(args)
         .map_err(|complaint| stopped_before_the_turn(as_json, Ending::Argument, complaint))?;
-    // Read before `--layout` leaves the line. Once it has, an empty line opens a session, and the
-    // conflict with a link would not be reached.
-    let links_need_a_session =
-        links != bravebot_tui::app::Links::default() && !opens_a_session(args);
-
     // Taken out here for the same reason: a session, a session in lines, a resumed session and a
     // one-shot run all carry the words the same way (CLI-19).
     let prompts = take_system_prompts(args)
@@ -443,6 +440,9 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     // `--plain` and hide it. A list that is refused is not taken out, and the refusal is returned
     // after the layout's own, which is the order a line that breaks both already met.
     let tool_limit = take_tool_limit(args);
+    // After every flag that composes with `-i` is out, so the `--model` and `--effort` typed before
+    // it lead what is left, and before anything below reads the first argument (CLI-31).
+    put_interactive_first(args);
     if layout.is_some()
         && let Some(other) = what_layout_does_not_go_with(
             args.first().map(String::as_str),
@@ -461,7 +461,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
             t!(cli_layout_not_with, other = other).to_string(),
         ));
     }
-    if links_need_a_session {
+    if links != bravebot_tui::app::Links::default() && !opens_a_session(args) {
         return Err(stopped_before_the_turn(
             as_json,
             Ending::Argument,
@@ -563,6 +563,19 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
             return Err(stopped_before_the_turn(as_json, Ending::Argument, refused));
         }
         bravebot_config::disable_quarantine();
+    }
+
+    // Refused rather than ignored: a caller would take the command as protected against a retry. Asked
+    // before the words after a bare `--` rejoin the line. `--bg` says it in its own words.
+    if args.iter().any(|arg| arg == "--idempotency-key")
+        && args.first().map(String::as_str) != Some("--bg")
+        && !is_a_one_shot(args, continues_with_a_task(args))
+    {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_needs_a_run).to_string(),
+        ));
     }
 
     args.extend(foreign);
@@ -763,14 +776,29 @@ fn main() -> ExitCode {
             // `fork_named` instead.
             None => fail(Ending::Argument, t!(cli_fork_needs_a_name)),
         },
-        // A session in lines, which takes nothing from the terminal (CLI-14). On its own, because
-        // it starts a session rather than describing one: the flags that compose with every way of
-        // starting are the ones taken out above, and everything else on this list is another way of
-        // starting.
-        Some("--plain") => match args.len() {
-            1 => plain::session(skip_permissions, launch.agent, launch.prompts),
-            _ => refused_with_the_usage(as_json, t!(cli_plain_takes_nothing_else)),
-        },
+        // A session in lines, which takes nothing from the terminal (CLI-14). On its own but for
+        // `--fresh`, because it starts a session rather than describing one: the flags that compose
+        // with every way of starting are the ones taken out above, and everything else on this list
+        // is another way of starting.
+        Some("--plain") => {
+            let fresh = args.get(1).map(String::as_str) == Some("--fresh");
+            if args.len() != 1 + usize::from(fresh) {
+                return refused_with_the_usage(as_json, t!(cli_plain_takes_nothing_else));
+            }
+            // A session already running here is joined instead, unless a new one was asked for
+            // (BG-20). It was started without these flags, so a line holding one is not joined.
+            let not_taken = carried
+                .as_deref()
+                .or(skip_permissions.then_some(bypass_flag))
+                .or(launch.agent.is_some().then_some("--agent"))
+                .or(flag_named(&launch.prompts));
+            let joined = if fresh {
+                None
+            } else {
+                background::attach_in_this_directory(not_taken)
+            };
+            joined.unwrap_or_else(|| plain::session(skip_permissions, launch.agent, launch.prompts))
+        }
         // The task flags may lead: `bravebot -p "task"` and `bravebot --mode manifest "task"`
         // would otherwise be caught below as unknown options.
         Some(flag) if TASK_FLAGS.contains(&flag) => run_task(
@@ -974,6 +1002,7 @@ fn background_start(
         "--max-rounds",
         "--max-tokens",
         "--max-seconds",
+        "--idempotency-key",
     ];
     if skip_permissions {
         return fail(Ending::Argument, t!(bg_bypass_refused));
@@ -1077,6 +1106,7 @@ fn run_task(
                 None,
                 &Cancel::new(),
                 None,
+                &mut Vec::new(),
             );
             prepared.dismantle();
             code
@@ -1145,6 +1175,8 @@ struct Prepared {
     /// Whether the person let the program sending those lines answer the write, run and fetch
     /// questions of the run.
     approve_input_lines: bool,
+    /// The key `--idempotency-key` gave, held until the run is over (CLI-47).
+    claim: Option<bravebot_session::idempotency::Claim>,
 }
 
 impl Prepared {
@@ -1221,7 +1253,25 @@ fn prepare_the_run(
         trust_input_lines,
         approve_input_lines,
         limits,
+        idempotency_key,
     } = invocation;
+
+    // Refused before stdin is read and before anything is written: a key is kept on disk, which an
+    // incognito run does not do, and lines are piped input, which no request is matched on.
+    if idempotency_key.is_some() && bravebot_core::incognito::engaged() {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_not_while_incognito),
+        ));
+    }
+    if idempotency_key.is_some() && input_lines {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_not_with_piped_input),
+        ));
+    }
 
     // Refused before stdin is read, since a run that reads lines owns the rest of the stream.
     if let Some(conflict) =
@@ -1279,6 +1329,24 @@ fn prepare_the_run(
     {
         return Err(stopped_before_the_turn(as_json, Ending::Argument, conflict));
     }
+    // Claimed before any file the command line names is read and before anything is sent, so a
+    // replay does neither. A run refused from here on leaves the key unused, since the claim is
+    // dropped before the request is sent.
+    if idempotency_key.is_some() && piped.is_some() {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_not_with_piped_input),
+        ));
+    }
+    let claim = match &idempotency_key {
+        Some(key) => Some(keyed::claim(
+            key,
+            as_json,
+            draws_the_reply(mode, as_json, std::io::stdout().is_terminal()),
+        )?),
+        None => None,
+    };
     // Read and vetted before anything is sent, so a schema outside what is checked is a refused
     // argument and not a constraint the run quietly did not hold the reply to.
     let output_schema = match output_schema.as_deref().map(load_output_schema).transpose() {
@@ -1651,6 +1719,7 @@ fn prepare_the_run(
         input_lines,
         trust_input_lines,
         approve_input_lines,
+        claim,
     })
 }
 
@@ -1862,7 +1931,8 @@ fn draws_the_reply(mode: Mode, as_json: bool, stdout_is_terminal: bool) -> bool 
 /// words of a line for each turn of a run reading lines. `continued` is the record to carry on,
 /// and `lines` is where such a run's questions go and its steers come from (CLI-36). `carry` is
 /// where an incognito run reading lines keeps its conversation between turns, in the place of a
-/// record.
+/// record. `tier_told` holds the models the run has said a refused service tier for, which a run
+/// reading lines keeps across its turns so the sentence is said once (BACKEND-82).
 fn run_and_report(
     prepared: &Prepared,
     task: &Task,
@@ -1870,6 +1940,7 @@ fn run_and_report(
     lines: Option<&lines::Channel>,
     cancel: &Cancel,
     carry: Option<&mut Option<continued::Carried>>,
+    tier_told: &mut Vec<String>,
 ) -> (ExitCode, Option<String>, bool) {
     let Prepared {
         workspace,
@@ -1898,6 +1969,12 @@ fn run_and_report(
         *named_on_the_command_line,
     );
     let permission_mode = *permission_mode;
+    let claim = prepared.claim.as_ref();
+    // From here the request is sent, so the key is used whatever becomes of the run, except where
+    // the turn finds no credential to send it with (CLI-47).
+    if let Some(claim) = claim {
+        claim.dispatched();
+    }
     let mut sink = json::Streaming::new(as_stream.then(|| json::Stream::new(std::io::stdout())));
     // The trail goes to stderr as each gate decides, so a run that never finishes still shows
     // what it decided (TRACE-5).
@@ -2041,7 +2118,10 @@ fn run_and_report(
     // Before the reply is written, so a hook that could not run is said beside it and in the result
     // object. A run that failed carries what the reporter was told, and one that answered carries
     // the outcome's own list, so both are given the sentences.
-    let closed = moments.ended();
+    let mut closed = moments.ended();
+    // The request without the service tier is the one that was answered, so this is the only place
+    // the run says the tier was refused (BACKEND-82).
+    closed.extend(plain::a_service_tier_refused_once(config, model, tier_told));
     for sentence in &closed {
         bravebot_agent::report::Reporter::notice(&mut reporter, sentence.clone());
     }
@@ -2141,7 +2221,7 @@ fn run_and_report(
 
             // Built before the reply is chosen, because with `--json` the result object is what
             // goes on stdout in the reply's place and it has to hold the reply itself.
-            let rendered = as_json.then(|| {
+            let rendered = (as_json || claim.is_some()).then(|| {
                 json::render(&json::Report {
                     ending,
                     message: failure_with_the_goal(
@@ -2168,13 +2248,20 @@ fn run_and_report(
                     calls: reporter.calls(),
                     delegates: reporter.delegates(),
                     refusals: &with_declined(refusals(sink.recorded()), &declined),
+                    dependency_progress: &finish::dependency_progress(sink.recorded()),
                     notices: &outcome.notices,
                     structured: structured.as_deref(),
                 })
             });
 
+            if let (Some(claim), Some(result)) = (claim, &rendered) {
+                keyed::keep(claim, ending, true, result);
+            }
             let finished = Finished {
-                reply: rendered.as_deref().unwrap_or(outcome.reply_for_display()),
+                reply: rendered
+                    .as_deref()
+                    .filter(|_| as_json)
+                    .unwrap_or(outcome.reply_for_display()),
                 notices: &outcome.notices,
                 attempt: attempt.as_deref(),
                 model: trace.then_some(outcome.model.as_str()),
@@ -2213,10 +2300,16 @@ fn run_and_report(
         // A run that stopped is the one worth looking at, so what it produced is printed
         // whether or not --trace was asked for. Without it a failed plan is a one-line
         // complaint about a document nobody can see.
-        Err(bravebot_agent::TurnError::Manifest { attempt, cause }) => {
-            report_a_failed_turn(&cause, Some(&attempt), as_json, &reporter, &sink, &declined)
-        }
-        Err(err) => report_a_failed_turn(&err, None, as_json, &reporter, &sink, &declined),
+        Err(bravebot_agent::TurnError::Manifest { attempt, cause }) => report_a_failed_turn(
+            &cause,
+            Some(&attempt),
+            as_json,
+            claim,
+            &reporter,
+            &sink,
+            &declined,
+        ),
+        Err(err) => report_a_failed_turn(&err, None, as_json, claim, &reporter, &sink, &declined),
     };
     (code, session, answered)
 }
@@ -2254,6 +2347,7 @@ fn run_the_lines(mut prepared: Prepared) -> ExitCode {
     // in memory, for as long as the process lives (CLI-36, INCOG-3).
     let incognito = bravebot_core::incognito::engaged();
     let mut carry: Option<continued::Carried> = None;
+    let mut tier_told = Vec::new();
     let mut turns = 0usize;
     let mut exit = None;
     loop {
@@ -2318,6 +2412,7 @@ fn run_the_lines(mut prepared: Prepared) -> ExitCode {
             Some(&channel),
             &cancel,
             incognito.then_some(&mut carry),
+            &mut tier_told,
         );
         channel.idle();
         exit = Some(code);
@@ -2530,6 +2625,7 @@ fn report_a_failed_turn(
     error: &bravebot_agent::TurnError,
     attempt: Option<&bravebot_agent::manifest::Attempt>,
     as_json: bool,
+    claim: Option<&bravebot_session::idempotency::Claim>,
     reporter: &progress::Progress<std::io::Stderr>,
     sink: &json::Streaming,
     declined: &[one_shot::Declined],
@@ -2547,13 +2643,26 @@ fn report_a_failed_turn(
     // is drawn (LAYER-3). The result object below keeps the text as it is.
     let message = failure_message(error);
     let stopped = fail(ending, progress::printable_lines(&message));
+    // A turn that finds no credential sends nothing, so the key is free for the run that follows
+    // the fix (CLI-47). Not so where the turn has already spent tokens or made a call.
+    let claim = claim.filter(|claim| {
+        let unsent = matches!(
+            error,
+            bravebot_agent::TurnError::Chat(failure) if failure.found_no_credential()
+        ) && reporter.spent().tokens == 0
+            && reporter.calls().is_empty();
+        if unsent {
+            claim.unsent();
+        }
+        !unsent
+    });
     say_notices(&mut std::io::stderr().lock(), reporter.notices());
     // The trail, where `--trace` asked for one, was written as the gates ran.
     if let Some(attempt) = attempt {
         say_what_a_stopped_manifest_produced(&mut std::io::stderr().lock(), attempt);
     }
-    if as_json {
-        say_the_result(&what_ran(
+    if as_json || claim.is_some() {
+        let result = what_ran(
             ending,
             &message,
             error
@@ -2563,10 +2672,17 @@ fn report_a_failed_turn(
             finish::Ran {
                 calls: reporter.calls(),
                 delegates: reporter.delegates(),
+                dependency_progress: &finish::dependency_progress(sink.recorded()),
             },
             &with_declined(refusals(sink.recorded()), declined),
             reporter.notices(),
-        ));
+        );
+        if let Some(claim) = claim {
+            keyed::keep(claim, ending, false, &result);
+        }
+        if as_json {
+            say_the_result(&result);
+        }
     }
     stopped
 }
@@ -3120,13 +3236,65 @@ mod tests {
     };
     use bravebot_agent::turn::{MAX_TOOL_ROUNDS, RunLimits};
     use bravebot_core::capability::Capability;
+    use bravebot_core::delegate::DelegateId;
     use bravebot_core::event::Sink;
-    use bravebot_core::event::{Event, RecordingSink, Role};
+    use bravebot_core::event::{ChangeOperation, ChangedPaths, Event, RecordingSink, Role};
     use bravebot_core::label::Label;
     use bravebot_core::slot::SlotId;
     use bravebot_session::store::Effort;
     use bravebot_tui::app::AskedFor;
     use std::path::PathBuf;
+
+    /// BACKEND-82: a one-shot run says once per model that the service refused the service tier,
+    /// so a run reading lines, whose turns share the process's record of the refusal, does not say
+    /// it after every later turn. Nothing is said before the refusal or for a model whose entry
+    /// asks for no tier.
+    ///
+    /// Rejects a run that says it on every turn, one that never says it, and one that says it for an
+    /// entry with no tier.
+    #[test]
+    fn a_run_reading_lines_says_a_refused_service_tier_once() {
+        let model = "one-shot-tier-notice-bedrock-arn";
+        let mut config = bravebot_config::Config::from_lookup(|key| match key {
+            bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+            bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+            bravebot_config::env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+            _ => None,
+        })
+        .unwrap();
+        let entry = |options: &str| {
+            let text =
+                r#"{"provider": {"amazon-bedrock": {"options": {OPTIONS}, "models": {"MODEL": {}}}}}"#
+                    .replace("OPTIONS", options)
+                    .replace("MODEL", model);
+            bravebot_config::Settings::parse(&text).providers().to_vec()
+        };
+        config.providers = entry(r#""region": "us-east-1", "serviceTier": "flex""#);
+        let mut told = Vec::new();
+
+        assert_eq!(
+            plain::a_service_tier_refused_once(&config, model, &mut told),
+            None
+        );
+        bravebot_agent::backend::record_service_tier_refused_for_test(model);
+        assert_eq!(
+            plain::a_service_tier_refused_once(&config, model, &mut told).as_deref(),
+            Some(t!(session_service_tier_refused).to_string().as_str()),
+            "the first turn after the refusal did not say it"
+        );
+        assert_eq!(
+            plain::a_service_tier_refused_once(&config, model, &mut told),
+            None,
+            "a later turn of the same run said it again"
+        );
+
+        config.providers = entry(r#""region": "us-east-1""#);
+        assert_eq!(
+            plain::a_service_tier_refused_once(&config, model, &mut Vec::new()),
+            None,
+            "a run whose entry asks for no tier said the tier was refused"
+        );
+    }
 
     /// CHATGPT-10: a one-shot run is one session to the ChatGPT account, which begins with its first
     /// request at the level the run asks for, and every clone of its task, which is what each round
@@ -3833,6 +4001,14 @@ mod tests {
                 label: Label::untrusted_public(),
                 allowed: false,
             },
+            Event::ChangedPaths(ChangedPaths {
+                operation: ChangeOperation::Checkout {
+                    made_for: DelegateId::nth(2),
+                },
+                paths: vec!["c.txt".into(), "d\n.txt".into()],
+                omitted: 3,
+                complete: false,
+            }),
         ]);
 
         let lines: Vec<String> = sink
@@ -3840,7 +4016,7 @@ mod tests {
             .map(|(delegate, event)| trace_line(delegate, event))
             .collect();
 
-        assert_eq!(lines.len(), 7, "a line each: {lines:?}");
+        assert_eq!(lines.len(), 8, "a line each: {lines:?}");
         assert!(lines[0].contains("ok      capability: file_read granted"));
         assert!(lines[1].contains("BLOCK   network: host not allowed"));
         assert!(lines[2].starts_with("  observe "));
@@ -3848,6 +4024,12 @@ mod tests {
         assert!(lines[4].contains("holds b.rs, unread"));
         assert!(lines[5].starts_with("  release reply "));
         assert!(lines[6].contains("BLOCK") && lines[6].contains("write.path [routing]"));
+        // TRACE-14: under the delegate the checkout was made for, though the parent recorded it.
+        assert_eq!(
+            lines[7],
+            "  changed d2 in its checkout, against its commit: c.txt, d\u{240a}.txt \
+             (3 more not listed, may be incomplete)"
+        );
     }
 
     /// TRACE-11, LAYER-3: a name a checkout chose reaches the terminal as pictures. A listing
@@ -4773,6 +4955,7 @@ mod tests {
             may_stand: true,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         });
         assert_eq!(answer.decision, Decision::Reject);
@@ -4842,10 +5025,12 @@ mod tests {
         }];
         let refused = format!("{:?}", ExitCode::from(Ending::Refused.status()));
 
-        let stopped = report_a_failed_turn(&cancelled, None, false, &reporter, &sink, &stopped_at);
+        let stopped =
+            report_a_failed_turn(&cancelled, None, false, None, &reporter, &sink, &stopped_at);
         assert_eq!(format!("{stopped:?}"), refused);
 
-        let interrupted = report_a_failed_turn(&cancelled, None, false, &reporter, &sink, &[]);
+        let interrupted =
+            report_a_failed_turn(&cancelled, None, false, None, &reporter, &sink, &[]);
         assert_ne!(
             format!("{interrupted:?}"),
             refused,
@@ -7111,6 +7296,14 @@ mod tests {
             (&["--continue", "-i"][..], "--continue"),
             (&["-c", "-i", "carry on"][..], "-c"),
             (&["--bg", "-i", "fix the tests"][..], "--bg"),
+            (
+                &["--model", "opus", "--resume", "abc", "-i", "go"][..],
+                "--resume",
+            ),
+            (
+                &["--effort", "high", "--fork", "abc", "-i", "go"][..],
+                "--fork",
+            ),
         ] {
             assert_eq!(
                 interactive_out_of_place(&args(typed)),
@@ -7120,6 +7313,7 @@ mod tests {
         }
         for typed in [
             &["-i", "fix it"][..],
+            &["--model", "opus", "--resume", "abc"][..],
             &["--resume", "abc"][..],
             &["permissions", "check", "Bash", "grep", "-i", "needle"][..],
             &["--bg", "explain what -i does"][..],
@@ -7128,21 +7322,158 @@ mod tests {
         }
     }
 
-    /// CLI-31. `-i` behind a task's options is refused rather than read as the task. A one-shot run
-    /// takes its first word that is no option as the prompt, so `bravebot --model opus -i` would run
-    /// the task `-i` with nobody watching, and `bravebot --model opus -i "fix it"` would be refused
-    /// over `fix it` with nothing said about where `-i` goes.
+    /// CLI-31. `--model` and `--effort` typed before `-i` reach the session as ones typed after the
+    /// prompt do, and one after the prompt replaces one before it.
+    #[test]
+    fn a_model_and_a_level_before_the_flag_are_read_as_ones_after_the_prompt() {
+        let asked = |model: Option<&str>, effort| AskedFor {
+            model: model.map(str::to_string),
+            effort,
+        };
+        for (typed, expected) in [
+            (
+                &["--model", "opus", "-i", "fix it"][..],
+                asked(Some("opus"), None),
+            ),
+            (
+                &["--effort", "high", "--interactive", "fix it"][..],
+                asked(None, Some(Effort::High)),
+            ),
+            (
+                &["--effort", "low", "--model", "brave/x", "-i", "fix it"][..],
+                asked(Some("brave/x"), Some(Effort::Low)),
+            ),
+            (
+                &["--model", "a", "--model", "b", "-i", "fix it"][..],
+                asked(Some("b"), None),
+            ),
+            (
+                &["--model", "a", "-i", "fix it", "--model", "b"][..],
+                asked(Some("b"), None),
+            ),
+            (
+                &["--model", "a", "-i", "fix it", "--effort", "max"][..],
+                asked(Some("a"), Some(Effort::Max)),
+            ),
+        ] {
+            let mut line = args(typed);
+            put_interactive_first(&mut line);
+            assert!(
+                line[0] == "-i" || line[0] == "--interactive",
+                "{typed:?}: {line:?}"
+            );
+            assert_eq!(
+                prompt_to_open_on(&line[1..]),
+                Ok(("fix it".to_string(), expected)),
+                "{typed:?}"
+            );
+        }
+    }
+
+    /// CLI-31. Only `--model` and `--effort` are read past on the way to `-i`. A line holding
+    /// anything else first stays a one-shot run's, which refuses the `-i` in it.
+    #[test]
+    fn a_line_that_is_not_i_behind_a_model_and_a_level_is_left_as_typed() {
+        for typed in [
+            &[][..],
+            &["--model", "opus"][..],
+            &["--model", "opus", "fix it"][..],
+            &["--model", "opus", "--file", "a.txt", "-i", "fix it"][..],
+            &["--model", "opus", "-p", "-i"][..],
+            &["--advisor", "reviewer", "-i", "fix it"][..],
+            &["fix it", "--model", "opus", "-i"][..],
+            &["permissions", "check", "Bash", "grep", "-i", "needle"][..],
+        ] {
+            let mut line = args(typed);
+            put_interactive_first(&mut line);
+            assert_eq!(line, args(typed));
+        }
+    }
+
+    /// CLI-31. A `--model` or `--effort` that `-i` directly follows has no value and is refused,
+    /// as a blank one is. Moving the pair must not hand the flag another word of the line, and must
+    /// not leave `--model` to be taken as the prompt of a `-i` that was given none. Without the
+    /// move, `--model -i hello` runs the task `hello` on a model named `-i`.
+    #[test]
+    fn a_flag_given_no_value_before_the_session_flag_is_refused_and_takes_no_other_word() {
+        for (typed, refused) in [
+            (
+                &["--model", "-i", "hello"][..],
+                Some(t!(cli_model_needs_a_name).to_string()),
+            ),
+            (
+                &["--model", "-i", "hello", "--model", "opus"][..],
+                Some(t!(cli_model_needs_a_name).to_string()),
+            ),
+            (
+                &["--model", "", "-i", "hello"][..],
+                Some(t!(cli_model_needs_a_name).to_string()),
+            ),
+            (
+                &["--effort", "--interactive", "hello"][..],
+                effort_level(None).err(),
+            ),
+            (
+                &["--effort", "turbo", "-i", "hello"][..],
+                effort_level(Some(&"turbo".to_string())).err(),
+            ),
+            (
+                &["--model", "opus", "-i"][..],
+                Some(t!(cli_interactive_needs_a_prompt).to_string()),
+            ),
+            (
+                &["--model", "opus", "-i", "--json"][..],
+                Some(t!(cli_interactive_needs_a_prompt).to_string()),
+            ),
+        ] {
+            let mut line = args(typed);
+            put_interactive_first(&mut line);
+            assert_eq!(
+                prompt_to_open_on(&line[1..]).err(),
+                refused,
+                "{typed:?}: {line:?}"
+            );
+        }
+    }
+
+    /// CLI-31. `-i` behind a task or one of its options is refused rather than read as the task,
+    /// which `bravebot -p -i` would otherwise run with nobody watching. The refusal names the
+    /// first flag that does not go before `-i`, so that a line holding several says which to move.
     #[test]
     fn a_session_flag_behind_a_tasks_options_is_refused_rather_than_run_as_the_task() {
-        let refused = t!(cli_interactive_not_with_a_task).to_string();
-        for typed in [
-            &["--model", "opus", "-i"][..],
-            &["--model", "opus", "--interactive", "fix it"][..],
-            &["-p", "fix it", "-i"][..],
+        for (typed, refused) in [
+            (
+                &["--model", "opus", "--file", "a.txt", "-i", "fix it"][..],
+                t!(cli_interactive_not_after, flag = "--file"),
+            ),
+            (
+                &["--trace", "--advisor", "a", "--interactive", "fix it"][..],
+                t!(cli_interactive_not_after, flag = "--trace"),
+            ),
+            (
+                &["-p", "fix it", "-i"][..],
+                t!(cli_interactive_not_after, flag = "-p"),
+            ),
+            (
+                &["fix it", "--resume", "abc", "-i"][..],
+                t!(cli_interactive_not_with_another_start, flag = "--resume"),
+            ),
+            (
+                &["--model", "opus", "--plain", "-i", "fix it"][..],
+                t!(cli_interactive_not_with_another_start, flag = "--plain"),
+            ),
+            (
+                &["--model", "opus", "--nonsense", "-i", "fix it"][..],
+                t!(cli_unknown_option, flag = "--nonsense"),
+            ),
+            (
+                &["- one item", "-i"][..],
+                t!(cli_interactive_not_with_a_task).to_string(),
+            ),
         ] {
             assert_eq!(
                 parse_invocation(&args(typed)).err(),
-                Some(refused.clone()),
+                Some(refused),
                 "{typed:?}"
             );
         }

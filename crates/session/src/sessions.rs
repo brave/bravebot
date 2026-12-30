@@ -1548,6 +1548,7 @@ fn concession_words(concession: bravebot_aichat::call::Concession) -> &'static s
         Concession::Ceiling => t!(failure_conceded_ceiling),
         Concession::ArgumentsAsWritten => t!(failure_conceded_arguments),
         Concession::ThinkingShown => t!(failure_conceded_thinking),
+        Concession::ServiceTier => t!(failure_conceded_service_tier),
     }
 }
 
@@ -2913,6 +2914,12 @@ fn read_references(stored: &[StoredReference]) -> Vec<Reference> {
     stored.iter().filter_map(StoredReference::read).collect()
 }
 
+/// The address of the GitHub issue or pull request `link` names, or `link` as written where it
+/// names none.
+fn item_or_as_written(link: &str) -> String {
+    bravebot_agent::links::item_address(link).unwrap_or_else(|| link.to_string())
+}
+
 /// A link the person wrote, once it has been read as one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Url(String);
@@ -2922,8 +2929,11 @@ impl Url {
     /// is drawn in the info panel on every frame, so anything but printable ASCII refuses it: a
     /// newline or an escape could act on the terminal there, and a direction override or a
     /// zero-width character could make the row read as another link.
+    ///
+    /// A GitHub issue or pull request address is kept as the address of the item, without an
+    /// anchor, a query or a page after its number (PANEL-12).
     pub fn read(text: &str) -> Option<Self> {
-        bravebot_core::url::web_address(text).map(|text| Self(text.to_string()))
+        bravebot_core::url::web_address(text).map(|text| Self(item_or_as_written(text)))
     }
 
     pub fn as_str(&self) -> &str {
@@ -3251,8 +3261,10 @@ impl Handle {
                 true => String::new(),
                 false => record.title.clone(),
             },
-            issue: record.issue.clone(),
-            pull_request: record.pull_request.clone(),
+            // A record written before a link was kept as the item's own address may hold one with
+            // an anchor, which the panel would draw as written (PANEL-12).
+            issue: record.issue.as_deref().map(item_or_as_written),
+            pull_request: record.pull_request.as_deref().map(item_or_as_written),
             handed_off_from: record.handed_off_from.clone(),
             notes: record.notes.clone(),
             voice: record.voice.clone(),
@@ -6318,6 +6330,31 @@ mod tests {
         let first = failure_reason(Diagnosis::of(Category::Refused).with_status(400), None);
         assert!(first.contains("Choose another model"), "{first}");
         assert!(!first.contains("/compact"), "{first}");
+    }
+
+    /// BACKEND-37: a refused Bedrock request whose retries left the service tier out names the tier
+    /// and its setting. Rejects a line that leaves the tier out, or names it without
+    /// `options.serviceTier`.
+    #[test]
+    fn a_refused_request_names_the_service_tier_the_retries_left_out() {
+        use bravebot_agent::{BackendKind, Category, Diagnosis};
+        use bravebot_aichat::call::{Conceded, Concession};
+
+        let mut given = Conceded::default();
+        given.push(Concession::ServiceTier);
+        given.push(Concession::ThinkingShown);
+        let refused = Diagnosis::of(Category::Refused)
+            .with_status(400)
+            .after(3)
+            .with_conceded(given)
+            .on_backend(BackendKind::Bedrock);
+        assert_eq!(
+            failure_reason(refused, None),
+            "error: the service rejected the request (HTTP 400), sent to AWS Bedrock, with \
+             the retries leaving out the service tier (options.serviceTier), shown thinking, after \
+             3 attempts. Choose another model with `/model`, or run `bravebot doctor` to see the \
+             endpoint and where the diagnostic log is kept"
+        );
     }
 
     /// BACKEND-37: a refused request says which backend it went to and which request fields the
@@ -9689,6 +9726,95 @@ mod tests {
             "https://#a",
         ] {
             assert_eq!(Url::read(refused), None, "{refused:?} was taken as a link");
+        }
+    }
+
+    /// A GitHub issue or pull request address is kept as the item's own address, whatever follows
+    /// its number, and an address of any other shape is kept as written.
+    ///
+    /// The faults it rejects: keeping the anchor, query or page, dropping what follows the host of
+    /// an address that is not an item, and dropping the kind's path so an issue becomes a pull
+    /// request.
+    #[test]
+    fn a_github_item_address_is_kept_without_what_follows_its_number() {
+        const PULL: &str = "https://github.com/brave/bravebot/pull/5000";
+        const ISSUE: &str = "https://github.com/brave/bravebot/issues/5504";
+        for (written, kept) in [
+            (
+                "https://github.com/brave/bravebot/pull/5000#discussion_r1",
+                PULL,
+            ),
+            (
+                "https://github.com/brave/bravebot/pull/5000?diff=split",
+                PULL,
+            ),
+            (
+                "https://github.com/brave/bravebot/pull/5000/files#diff-abc",
+                PULL,
+            ),
+            (
+                "  https://github.com/brave/bravebot/pull/5000#issuecomment-2 ",
+                PULL,
+            ),
+            (
+                "https://github.com/brave/bravebot/issues/5504#issuecomment-2",
+                ISSUE,
+            ),
+            (
+                "https://github.com/brave/bravebot/actions/runs/5#summary",
+                "https://github.com/brave/bravebot/actions/runs/5#summary",
+            ),
+            (
+                "https://gitlab.example.org/team/project/-/issues/7#note_3",
+                "https://gitlab.example.org/team/project/-/issues/7#note_3",
+            ),
+        ] {
+            let url = Url::read(written);
+            assert_eq!(url.as_ref().map(Url::as_str), Some(kept), "{written}");
+        }
+    }
+
+    /// A record an earlier version wrote can hold an address with an anchor, and a resume reads it
+    /// as the item's own address, so the panel draws the shorthand for it.
+    ///
+    /// The fault it rejects: reading the stored text as it is, which leaves the raw address in the
+    /// panel for every session recorded before the link was kept without its anchor.
+    #[test]
+    fn a_record_holding_an_address_with_an_anchor_resumes_with_the_item_address() {
+        const PULL: &str = "https://github.com/brave/bravebot/pull/1270";
+        const ISSUE: &str = "https://github.com/brave/bravebot/issues/1269";
+        const OTHER: &str = "https://example.com/tracker/issues/7#note";
+
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = an_empty_project("bravebot-session-anchored-link");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        save_a_turn_session(&mut handle);
+        let id = handle.id().to_string();
+        drop(handle);
+        for (stored_issue, read_issue) in [
+            (format!("{ISSUE}#issuecomment-5"), ISSUE),
+            (OTHER.to_string(), OTHER),
+        ] {
+            let links = load(&root, &id).and_then(|mut record| {
+                record.pull_request = Some(format!("{PULL}#discussion_r99"));
+                record.issue = Some(stored_issue);
+                Handle::resuming(&root, &record, Front::Terminal, A_BUILD)
+                    .ok()
+                    .map(|resumed| {
+                        (
+                            resumed.link(Link::PullRequest).map(str::to_string),
+                            resumed.link(Link::Issue).map(str::to_string),
+                        )
+                    })
+            });
+            assert_eq!(
+                links,
+                Some((Some(PULL.to_string()), Some(read_issue.to_string()))),
+                "the record was not written, was held, or its links were not read as the item's \
+                 address and as written"
+            );
         }
     }
 

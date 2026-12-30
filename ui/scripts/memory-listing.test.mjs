@@ -22,7 +22,7 @@ const entry = (name, standing, recorded = false) => ({ name, path: `/work/.brave
 
 test('a full answer is read as it is', () => {
   const answer = {
-    memories: [entry('a', 'withheld'), entry('b', 'withheld', true), entry('c', 'notRead'), entry('d', 'empty'), entry('e', 'kept')],
+    memories: [entry('a', 'withheld'), entry('b', 'withheld', true), entry('c', 'notRead'), entry('d', 'empty'), entry('e', 'kept'), entry('g', 'withdrawn')],
     left: ['f'],
   }
   assert.deepEqual(parseMemoryListing(answer), answer)
@@ -51,6 +51,7 @@ test('each standing says what the terminal says', () => {
     'Withheld, since a write left that path untrusted and the record of it still names the path',
   )
   assert.equal(standingSentence(entry('c', 'notRead')), 'Not read: the path is a link, passes through one, or is not a file')
+  assert.equal(standingSentence(entry('w', 'withdrawn')), 'Withdrawn by you, so it is not offered to the bot as live')
   assert.equal(standingSentence(entry('d', 'empty')), 'Nothing kept there yet')
   assert.equal(standingSentence(entry('e', 'kept')), 'A file is kept there')
 })

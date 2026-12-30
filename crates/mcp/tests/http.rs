@@ -1098,7 +1098,7 @@ fn permitted() -> CapabilitySet {
 #[test]
 fn a_call_not_answered_within_its_bound_is_a_timeout_naming_the_tool_and_the_bound() {
     let url = serve_after(
-        std::time::Duration::from_secs(4),
+        std::time::Duration::from_secs(30),
         vec![json_response(INIT_OK), json_response(CALL_OK)],
     );
     let egress = Egress::new();
@@ -1121,8 +1121,10 @@ fn a_call_not_answered_within_its_bound_is_a_timeout_naming_the_tool_and_the_bou
     };
     assert_eq!(what, "tool 'lookup'");
     assert_eq!(*after, std::time::Duration::from_secs(1));
+    // The server writes at thirty seconds, so this separates an error when the bound passes from
+    // one reported after the server wrote, however slow the machine is.
     assert!(
-        started.elapsed() < std::time::Duration::from_millis(3500),
+        started.elapsed() < std::time::Duration::from_secs(10),
         "the call waited for the server: {:?}",
         started.elapsed()
     );

@@ -40,6 +40,8 @@ pub enum NotCarried {
     Withheld,
     /// A link stands in its place or on the way to it in the working directory.
     Linked,
+    /// The file has more than one hard link, so another name reaches it.
+    HardLinked,
     /// It is not a file in the working directory, because it is gone or is a directory or a pipe.
     NotAFile,
     /// It is there and could not be opened or read.
@@ -64,6 +66,7 @@ impl NotCarried {
         match self {
             Self::Withheld => "a deny rule covers it",
             Self::Linked => "a link stands in its place or on the way to it",
+            Self::HardLinked => "the file has another name, and a hard link is not carried",
             Self::NotAFile => "it is not a file in the working directory",
             Self::Unreadable => "it could not be read",
             Self::Replaced => "it was replaced while the checkout was being made",
@@ -283,6 +286,11 @@ impl Workspace {
         })?;
         if !seen.is_file() {
             return Err(NotCarried::NotAFile);
+        }
+        // The link count of the descriptor opened, which is metadata: a file another name reaches
+        // may be one outside the working directory, and the walk cannot tell it from one inside.
+        if bravebot_sandbox::beneath::has_other_names(&seen) {
+            return Err(NotCarried::HardLinked);
         }
         if self.denies_in_repository(policy, ".", relative) {
             return Err(NotCarried::Withheld);
@@ -571,6 +579,53 @@ mod tests {
             vec![(
                 trees.checkout.join("race/pivot/secret.txt"),
                 "inside".into()
+            )]
+        );
+    }
+
+    /// CHECKOUT-23. A file with another name is not carried, whatever that name is: the walk takes
+    /// it for a plain file and the copy would read a file that may be outside the working
+    /// directory. It is refused before its bytes are read, so nothing reaches the checkout, and a
+    /// file with one link is carried as before. A path the status lists as deleted where such a file
+    /// stands is not taken for gone: it is there, which names why it was not carried and leaves
+    /// what HEAD has in the checkout.
+    ///
+    /// Fails where the link count is not looked at: "outside" is carried. Fails where the count is
+    /// compared with `>= 1` (the file with one link is refused) or `> 2` (this file with two names
+    /// is carried).
+    #[test]
+    fn a_file_with_another_name_is_not_carried() {
+        let trees = Trees::new("hard-link");
+        let file = trees.root.join("race/pivot/secret.txt");
+        std::fs::remove_file(&file).expect("removed");
+        std::fs::hard_link(trees.outside.join("secret.txt"), &file).expect("hard link");
+        let answer = carry_swapping(&trees, "race/pivot/secret.txt", &mut |_| {});
+        assert_eq!(answer, Err(NotCarried::HardLinked));
+        assert_eq!(
+            trees.checkout_files(),
+            Vec::new(),
+            "a file reached the checkout"
+        );
+
+        let held = bravebot_sandbox::beneath::hold(&trees.root).expect("held");
+        let found = bravebot_sandbox::beneath::walk_with(
+            &held,
+            Path::new("race/pivot/secret.txt"),
+            &mut |_| {},
+        );
+        assert_eq!(deleted(&found), Deleted::There);
+
+        // The same file once the other name is gone has one link and is carried.
+        std::fs::remove_file(trees.outside.join("secret.txt")).expect("removed");
+        assert_eq!(
+            carry_swapping(&trees, "race/pivot/secret.txt", &mut |_| {}),
+            Ok(7)
+        );
+        assert_eq!(
+            trees.checkout_files(),
+            vec![(
+                trees.checkout.join("race/pivot/secret.txt"),
+                "outside".into()
             )]
         );
     }

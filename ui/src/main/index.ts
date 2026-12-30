@@ -43,7 +43,7 @@ import {
   saveForm,
   carryStillOwed,
   definitionForTurn,
-  consolidationTurn,
+  consolidationToSend,
 } from './bots'
 import { sendBotTurn as deliverBotTurn } from './bot-send'
 import { forwardPreparedSession } from './session-home'
@@ -350,8 +350,11 @@ async function consolidate(
 ): Promise<void> {
   const held = await bot(slug)
   if (!held) return
-  const prompt = await consolidationTurn(kind, held).catch(() => null)
+  // Nothing is sent where the memory is withdrawn for this folder, and a carry-over stays owed,
+  // sent after a turn that ends once the person has restored it (MEMORY-15).
+  const { prompt, oweCarryOver } = await consolidationToSend(kind, held, rootForSession(session) ?? '')
   if (prompt === null) {
+    if (oweCarryOver) owedCarryOver.add(session)
     ended(session, slug)
     return
   }

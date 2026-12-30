@@ -82,6 +82,52 @@ pub fn open(root: &Path, relative: &Path) -> Result<(std::fs::File, std::fs::Met
     }
 }
 
+/// Whether the plain file whose `fstat` is `found` has a name besides the one it was opened by,
+/// which is a hard link: the kernel gives such a name no mark a walk could refuse, so a caller that
+/// must not read a file another name reaches asks this of the metadata of the descriptor it opened.
+///
+/// It reads the link count and nothing of the file's bytes. A directory's count is not a count of
+/// names, so a caller asks it of a file only. Where the platform's standard library gives no link
+/// count (not Unix) it answers `false`, so a hard link is read there (CHECKOUT-14, CHECKOUT-23,
+/// Known costs "The open race is closed on Unix alone").
+pub fn has_other_names(found: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        found.nlink() > 1
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = found;
+        false
+    }
+}
+
+/// Refuse, from the metadata of a file already opened, a write in place that would change a file
+/// with more names than the caller found: the kernel gives such a name no mark a walk could refuse,
+/// and a name the caller did not find may be outside every directory the session may write, so the
+/// truncation and the bytes would change a file the session was never given (TRUST-10, Known
+/// costs). `known_names` is how many names of the file the caller found, the one written included,
+/// and is 1 where it found none other. Nothing has been written when it answers `Err`.
+///
+/// Where the platform gives no link count (not Unix) it answers `Ok`, as [`has_other_names`] does.
+pub fn refuse_a_shared_file(found: &std::fs::Metadata, known_names: u64) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if found.nlink() > known_names.max(1) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "the file has another name that was not found and may be outside the working \
+                 directory, so it was not written in place and nothing was written",
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (found, known_names);
+    Ok(())
+}
+
 /// Open `root` as the directory a walk starts from. A link in `root` itself is followed.
 #[cfg(unix)]
 pub fn hold(root: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
@@ -300,9 +346,14 @@ pub fn open_file(resolved: &Path) -> std::io::Result<(std::fs::File, std::fs::Me
 /// On Unix the directory holding it is opened with no link at any component, and the file is
 /// opened beneath that descriptor without following a link at its name, so a directory on the way
 /// or the file replaced by a link since the resolve is refused rather than written through. A file
-/// that is there keeps its mode, and a new one is made as `std::fs::write` makes one.
+/// that is there keeps its mode, and a new one is made as `std::fs::write` makes one. A file with
+/// more than `known_names` hard links is refused before it is truncated, since the write would
+/// change the bytes under every name it has, one of which may be outside the working directory
+/// ([`refuse_a_shared_file`], from the link count of the file opened). `known_names` is how many
+/// names of the file the caller found in directories the session may write, each of which then
+/// holds the new bytes (TRUST-4, WRITE-10), or 1.
 /// Elsewhere the file is written by path, and such a link is followed (TRUST-10, Known costs).
-pub fn write_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+pub fn write_file(path: &Path, contents: &[u8], known_names: u64) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use rustix::fs::{Mode, OFlags};
@@ -317,14 +368,17 @@ pub fn write_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
             OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
             Mode::from_raw_mode(0o666),
         )?);
-        if !file.metadata()?.is_file() {
+        let found = file.metadata()?;
+        if !found.is_file() {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
         }
+        refuse_a_shared_file(&found, known_names)?;
         file.set_len(0)?;
         file.write_all(contents)
     }
     #[cfg(not(unix))]
     {
+        let _ = known_names;
         std::fs::write(path, contents)
     }
 }
@@ -364,6 +418,11 @@ pub enum Kind {
     /// A pipe, a socket, a device, or an entry whose kind could not be read.
     Other,
 }
+
+/// Whether a [`Listed`] is held on a descriptor, so a directory replaced by a link after it was
+/// listed is refused. Where it is `false` every directory is read by path and such a link is
+/// followed (LIST-6), and a caller that reports a listing says so.
+pub const ANCHORED: bool = cfg!(unix);
 
 /// A directory open for listing.
 ///
@@ -910,6 +969,61 @@ mod tests {
         }
         assert!(listed.child(OsStr::new("a")).is_ok());
         assert!(listed.stat(OsStr::new("a")).is_ok());
+        remove(&made);
+    }
+
+    /// TRUST-10. A write over a name whose file has more hard links than the caller found is
+    /// refused before the file is truncated, so the name outside the root keeps its bytes. A file
+    /// with exactly the names the caller found is written, and every name holds the new bytes. A
+    /// file with one name, and a name with no file, are written. Rejects a write that truncates
+    /// and writes whatever the link count (the outside name holds "new"), one that refuses on a
+    /// count of 2 or more whatever the caller found (the found pair is refused), and one that
+    /// refuses a count above `known_names` after the truncation (the outside name is empty).
+    #[test]
+    fn a_write_over_a_file_with_a_name_the_caller_did_not_find_is_refused() {
+        let made = trees("write-shared");
+        let (root, elsewhere) = &made;
+        let inside = root.join("a/b/file.txt");
+        let outside = elsewhere.join("file.txt");
+        let other = root.join("a/b/other.txt");
+
+        std::fs::remove_file(&inside).expect("unlink");
+        std::fs::hard_link(&outside, &inside).expect("hard link to a file outside the root");
+        let refused = write_file(&inside, b"new", 1).expect_err("a shared file is refused");
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            std::fs::read_to_string(&outside).as_deref().ok(),
+            Some("secret")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&inside).as_deref().ok(),
+            Some("secret")
+        );
+
+        // The caller found both names: both hold the new bytes.
+        write_file(&inside, b"new", 2).expect("every name found");
+        assert_eq!(
+            std::fs::read_to_string(&outside).as_deref().ok(),
+            Some("new")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&inside).as_deref().ok(),
+            Some("new")
+        );
+
+        // One name: written. No file: made.
+        std::fs::write(&other, "old").expect("other");
+        write_file(&other, b"fresh", 1).expect("one name");
+        assert_eq!(
+            std::fs::read_to_string(&other).as_deref().ok(),
+            Some("fresh")
+        );
+        std::fs::remove_file(&other).expect("unlink");
+        write_file(&other, b"made", 1).expect("a new file");
+        assert_eq!(
+            std::fs::read_to_string(&other).as_deref().ok(),
+            Some("made")
+        );
         remove(&made);
     }
 }

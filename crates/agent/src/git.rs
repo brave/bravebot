@@ -302,6 +302,8 @@ pub struct Repository {
     admin: PathBuf,
     /// The working tree, where there is one to name.
     work_tree: Option<PathBuf>,
+    /// The commit a status compares with in place of `HEAD`, set by [`Repository::compare_with`].
+    base: Option<ObjectId>,
     /// Whether this is a linked worktree, whose `config.worktree` git reads from the entry and this
     /// reader does not read at all.
     linked: bool,
@@ -373,11 +375,20 @@ impl Repository {
             git_dir: git_dir.to_path_buf(),
             admin: admin.to_path_buf(),
             work_tree,
+            base: None,
             linked,
             refs,
             objects,
             shallow,
         })
+    }
+
+    /// Compare the index and the working tree with `commit`, a full object id the driver recorded,
+    /// in a status, so what was committed since is listed with what was not (TRACE-14).
+    pub fn compare_with(&mut self, commit: &str) -> Result<(), Declined> {
+        let id = ObjectId::from_hex(commit.as_bytes()).map_err(|_| Declined::Unreadable)?;
+        self.base = Some(id);
+        Ok(())
     }
 
     /// Answer `request`. `withheld` says, for a repository-relative path, whether the trust map

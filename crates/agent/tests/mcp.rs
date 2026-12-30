@@ -8241,6 +8241,500 @@ fn a_worker_whose_definition_names_only_the_weather_server_is_refused_a_docs_too
     );
 }
 
+/// SERVERS-34. A worker whose definition names a class the person declared is sent its parent's
+/// list, and a call to a tool outside the class is refused naming the class, with nobody asked and
+/// nothing sent. It rejects a definition key that is not read, classes the session never installs,
+/// and a filtered call answered as a tool that does not exist.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_worker_held_to_a_class_is_refused_a_tool_outside_it() {
+    let scratch = Scratch::new("delegate-class");
+    let home = Scratch::new("delegate-class-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("fixer.md"),
+        "---\nname: fixer\ndescription: Fixes.\nkind: worker\nmcpClass: reading\n---\n\nFIX-BY-DEFINITION\n",
+    )
+    .expect("write the definition");
+    let (session, [_weather, docs]) = two_servers(&scratch);
+    let _ = methods(&docs);
+    let class = bravebot_core::mcp_class::McpClass::read(
+        "reading",
+        &["weather:get_forecast".to_string()],
+        &[],
+    )
+    .expect("the class reads");
+    let spawn = format!(r#"{{"kind":"fixer","task":"{DELEGATED}"}}"#);
+    let (endpoint, chat) = serve_chat_by_marker(vec![
+        (
+            PARENT,
+            vec![
+                tool_request("spawn_agent", &spawn),
+                reply_with("waiting"),
+                reply_with("the delegate reported"),
+            ],
+        ),
+        (
+            DELEGATED,
+            vec![
+                tool_request(DOCS_TOOL, r#"{"query":"rain"}"#),
+                reply_with("the docs tool was refused"),
+            ],
+        ),
+    ]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new(PARENT)
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session))
+            .with_permissions(
+                bravebot_core::permissions::Permissions::new().with_mcp_classes(vec![class]),
+            ),
+        &mut asked,
+    );
+    let sent = rounds(&chat);
+    let answer = sent
+        .iter()
+        .rfind(|body| body.contains(DELEGATED) && !body.contains(PARENT))
+        .expect("the worker asked");
+    assert!(
+        answer.contains("capability class reading"),
+        "the refusal did not name the class: {answer}"
+    );
+    assert!(asked.calls.is_empty(), "the call was put to the person");
+    assert!(
+        !methods(&docs).iter().any(|method| method == "tools/call"),
+        "the docs server heard a call from outside the class"
+    );
+}
+
+/// Write `fixer.md`, a worker definition naming the class `class` where there is one.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn write_a_fixer(home: &Scratch, class: Option<&str>) {
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    let class = class
+        .map(|class| format!("mcpClass: {class}\n"))
+        .unwrap_or_default();
+    std::fs::write(
+        home.path.join("agents").join("fixer.md"),
+        format!(
+            "---\nname: fixer\ndescription: Fixes.\nkind: worker\n{class}---\n\nFIX-BY-DEFINITION\n"
+        ),
+    )
+    .expect("write the definition");
+}
+
+/// The permissions of a person whose settings declare the class `reading` as `lists`, read as a
+/// session reads them.
+fn permissions_declaring_reading(
+    lists: &str,
+    workspace: &Path,
+) -> bravebot_core::permissions::Permissions {
+    let settings =
+        bravebot_config::Settings::parse(&format!(r#"{{"mcpClasses":{{"reading":{lists}}}}}"#));
+    let (permissions, rejected) =
+        bravebot_agent::permissions::from_settings(&settings, None, workspace);
+    assert!(
+        rejected.is_empty(),
+        "the settings in this test did not read"
+    );
+    permissions
+}
+
+/// How [`fix_under`] is run.
+struct Fixer<'a> {
+    /// The class `fixer.md` names, where it names one.
+    class: Option<&'a str>,
+    /// What the person's settings declare as the class `reading`.
+    reading: &'a str,
+    /// Whether the weather server is declared to ask every call.
+    asking_every_call: bool,
+    /// Whether answer 2 is already recorded for the forecast tool in the project.
+    standing: bool,
+}
+
+/// What a `fixer` worker's calls came to.
+struct Fixed {
+    /// What the worker's planner was told each of its calls came to.
+    told: Vec<String>,
+    asked: Answering,
+    /// The MCP methods each server was sent past its handshake.
+    weather: Vec<String>,
+    docs: Vec<String>,
+}
+
+/// Run a turn whose planner hands a `fixer` worker the `calls`, made in one reply. The weather and
+/// docs servers are both reached, and the person approves whatever they are asked.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn fix_under(name: &str, fixer: &Fixer<'_>, calls: &[(&str, &str)]) -> Fixed {
+    let scratch = Scratch::new(name);
+    let home = Scratch::new(&format!("{name}-home"));
+    write_a_fixer(&home, fixer.class);
+    if fixer.standing {
+        let mut recorded = Standing::to_change(&scratch.state()).expect("the record reads");
+        assert!(recorded.add("weather", "get_forecast", &scratch.project()));
+        std::fs::write(tools_file(&scratch.state()), recorded.to_text())
+            .expect("record answer 2 for the tool");
+    }
+    let (weather, weather_bodies) = serve_weather();
+    let (docs, docs_bodies) = serve_tool("lookup");
+    let session = Session::new(
+        vec![
+            reach_as("weather", &weather).asking_every_call(fixer.asking_every_call),
+            reach_as("docs", &docs),
+        ],
+        scratch.project(),
+        Some(scratch.state()),
+        true,
+        Managed::default(),
+    );
+    let _ = methods(&weather_bodies);
+    let _ = methods(&docs_bodies);
+    let spawn = format!(r#"{{"kind":"fixer","task":"{DELEGATED}"}}"#);
+    let (endpoint, chat) = serve_chat_by_marker(vec![
+        (
+            PARENT,
+            vec![
+                tool_request("spawn_agent", &spawn),
+                reply_with("waiting"),
+                reply_with("the delegate reported"),
+            ],
+        ),
+        (DELEGATED, vec![tool_requests(calls), reply_with("done")]),
+    ]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new(PARENT)
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session))
+            .with_permissions(permissions_declaring_reading(
+                fixer.reading,
+                &scratch.project(),
+            )),
+        &mut asked,
+    );
+    let sent = rounds(&chat);
+    let last = sent
+        .iter()
+        .rfind(|body| body.contains(DELEGATED) && !body.contains(PARENT))
+        .expect("the worker asked");
+    let told = tool_results(last);
+    assert_eq!(told.len(), calls.len(), "not every call was answered");
+    Fixed {
+        told,
+        asked,
+        weather: methods(&weather_bodies),
+        docs: methods(&docs_bodies),
+    }
+}
+
+/// SERVERS-34. A class in the settings text that is not two lists of strings covers no tool. It
+/// rejects a reader that skips a misspelt name, takes a value that is no list as an empty one, or
+/// drops an entry that is no string and keeps the rest, each of which has the worker asked about
+/// less than the person wrote.
+#[test]
+fn a_class_not_written_as_two_lists_of_strings_covers_no_tool() {
+    for (at, reading) in [
+        r#"{"tools":["docs"],"asks":["docs:lookup"]}"#,
+        r#"{"tools":["docs"],"ask":"docs:lookup"}"#,
+        r#"{"tools":["docs"],"ask":["docs:lookup",1]}"#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fixed = fix_under(
+            &format!("class-unreadable-{at}"),
+            &Fixer {
+                class: Some("reading"),
+                reading,
+                asking_every_call: false,
+                standing: false,
+            },
+            &[(DOCS_TOOL, r#"{"query":"rain"}"#)],
+        );
+        assert!(
+            fixed.told[0].contains("capability class reading"),
+            "{reading} covered the tool: {}",
+            fixed.told[0]
+        );
+        assert!(
+            !fixed.docs.iter().any(|method| method == "tools/call"),
+            "{reading} let the call reach the server"
+        );
+    }
+}
+
+/// SERVERS-34 and SERVERS-7. A class decides by the server and the tool. Calls that differ only in
+/// their arguments are decided alike, and an argument naming a tool changes nothing. The two
+/// refusals are the same words, so a refusal tells the worker the class and the tool alone.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_class_decides_by_the_tool_and_never_by_the_arguments() {
+    let fixed = fix_under(
+        "class-arguments",
+        &Fixer {
+            class: Some("reading"),
+            reading: r#"{"tools":["weather:get_forecast"]}"#,
+            asking_every_call: false,
+            standing: false,
+        },
+        &[
+            (DOCS_TOOL, r#"{"query":"rain"}"#),
+            (DOCS_TOOL, r#"{"query":"weather:get_forecast"}"#),
+            (FORECAST, r#"{"city":"Paris"}"#),
+            (FORECAST, r#"{"city":"docs:lookup"}"#),
+        ],
+    );
+    let [first_docs, second_docs, ..] = fixed.told.as_slice() else {
+        panic!("the worker was told {:?}", fixed.told);
+    };
+    assert!(
+        first_docs.contains("capability class reading"),
+        "the call outside the class was not refused: {first_docs}"
+    );
+    assert_eq!(
+        first_docs, second_docs,
+        "the arguments changed what a refusal says"
+    );
+    assert!(
+        fixed.docs.is_empty(),
+        "the docs server heard {:?}",
+        fixed.docs
+    );
+    assert_eq!(
+        fixed.weather,
+        ["tools/call", "tools/call"],
+        "both calls inside the class did not reach the server"
+    );
+    // One question covers both calls of the reply to the one tool (SERVERS-7), and lists both.
+    let [call] = fixed.asked.calls.as_slice() else {
+        panic!("the calls were not put once: {:?}", fixed.asked.calls);
+    };
+    assert_eq!(call.name(), "weather:get_forecast");
+    assert_eq!(call.also.len(), 1, "the second call was not listed");
+}
+
+/// SERVERS-34. A tool a class marks `ask` is put to the person though answer 2 stands for it in the
+/// project. The control is the same class without the mark, where nobody is asked.
+#[test]
+fn a_class_asks_about_a_call_an_answer_stands_for() {
+    let call = [(FORECAST, r#"{"city":"Paris"}"#)];
+    for (name, reading, questions) in [
+        ("class-unmarked", r#"{"tools":["weather:get_forecast"]}"#, 0),
+        (
+            "class-marked",
+            r#"{"tools":["weather:get_forecast"],"ask":["weather:get_forecast"]}"#,
+            1,
+        ),
+    ] {
+        let fixed = fix_under(
+            name,
+            &Fixer {
+                class: Some("reading"),
+                reading,
+                asking_every_call: false,
+                standing: true,
+            },
+            &call,
+        );
+        assert_eq!(fixed.asked.calls.len(), questions, "{name}");
+        assert_eq!(fixed.weather, ["tools/call"], "{name}");
+    }
+}
+
+/// SERVERS-34. A call a class asks about is offered no answer 2, and one sent anyway is a yes to
+/// that call and is not recorded. The control's class marks nothing, offers answer 2 and records it,
+/// which rejects a prompt that never offers it to a delegate. Without the `ask` entry's part in
+/// `may_stand` the first case offers it and writes `mcp-tools`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn answer_two_is_not_offered_or_recorded_for_a_call_a_class_asks_about() {
+    for (name, reading, marked) in [
+        (
+            "class-stand-marked",
+            r#"{"tools":["weather:get_forecast"],"ask":["weather:get_forecast"]}"#,
+            true,
+        ),
+        (
+            "class-stand-unmarked",
+            r#"{"tools":["weather:get_forecast"]}"#,
+            false,
+        ),
+    ] {
+        let scratch = Scratch::new(name);
+        let home = Scratch::new(&format!("{name}-home"));
+        write_a_fixer(&home, Some("reading"));
+        let (session, _served) = two_servers(&scratch);
+        let (endpoint, _chat) = serve_chat_by_marker(vec![
+            (
+                PARENT,
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        &format!(r#"{{"kind":"fixer","task":"{DELEGATED}"}}"#),
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                DELEGATED,
+                vec![
+                    tool_request(FORECAST, r#"{"city":"Paris"}"#),
+                    reply_with("looked"),
+                ],
+            ),
+        ]);
+        let workspace = Workspace::new(scratch.project()).expect("workspace");
+        let mut asked = Answering::new(Decision::Approve, CallDecision::approve_and_stand());
+        turns::run(
+            &config_for(&endpoint),
+            &Egress::new(),
+            &workspace,
+            &Task::new(format!("{PARENT} hand this to a fixer"))
+                .with_permissions(permissions_declaring_reading(reading, &scratch.project()))
+                .with_mcp(Some(session))
+                .with_home(Some(home.path.clone())),
+            &mut asked,
+            &mut RecordingSink::new(),
+        )
+        .expect("the turn runs");
+
+        let offered: Vec<(bool, bool)> = asked
+            .calls
+            .iter()
+            .map(|call| (call.may_stand, call.asked_by_a_class))
+            .collect();
+        assert_eq!(offered, [(!marked, marked)], "{name}");
+        assert_eq!(
+            scratch.state().join("mcp-tools").exists(),
+            !marked,
+            "{name}"
+        );
+    }
+}
+
+/// SERVERS-21 and SERVERS-34. A class that lists a tool, and one that marks it `ask`, do not let a
+/// delegate reach a server declared to ask every call, and nobody is asked.
+#[test]
+fn a_class_does_not_let_a_worker_reach_a_server_asked_every_call() {
+    for (name, reading) in [
+        ("class-every-call", r#"{"tools":["weather:get_forecast"]}"#),
+        (
+            "class-every-call-marked",
+            r#"{"tools":["weather:get_forecast"],"ask":["weather:get_forecast"]}"#,
+        ),
+    ] {
+        let fixed = fix_under(
+            name,
+            &Fixer {
+                class: Some("reading"),
+                reading,
+                asking_every_call: true,
+                standing: false,
+            },
+            &[(FORECAST, r#"{"city":"Paris"}"#)],
+        );
+        assert!(
+            fixed.asked.calls.is_empty(),
+            "{name} put a delegate's call to the person"
+        );
+        assert!(fixed.weather.is_empty(), "{name}: {:?}", fixed.weather);
+        assert!(
+            fixed.told[0].contains("every call to weather is put to the user"),
+            "{name}: {:?}",
+            fixed.told
+        );
+    }
+}
+
+/// SERVERS-34. A class in the settings limits the definitions that name it and no other. A worker
+/// whose definition names none has its call put to the person and sent.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_worker_naming_no_class_is_unchanged_by_the_ones_declared() {
+    let fixed = fix_under(
+        "class-unnamed",
+        &Fixer {
+            class: None,
+            reading: r#"{"tools":["weather:get_forecast"]}"#,
+            asking_every_call: false,
+            standing: false,
+        },
+        &[(DOCS_TOOL, r#"{"query":"rain"}"#)],
+    );
+    let [call] = fixed.asked.calls.as_slice() else {
+        panic!("the call was not put once: {:?}", fixed.asked.calls);
+    };
+    assert_eq!(call.name(), "docs:lookup");
+    assert_eq!(fixed.docs, ["tools/call"]);
+}
+
+/// SERVERS-34 and ADDRESS-7. A turn addressed to a definition that names a class is not offered a
+/// tool outside it, and a call to one anyway is refused. The control names no class. It rejects a
+/// class that refuses the call and still offers the tool.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn an_addressed_turn_held_to_a_class_is_not_offered_what_is_outside_it() {
+    for (name, class) in [
+        ("addressed-classed", Some("reading")),
+        ("addressed-unclassed", None),
+    ] {
+        let scratch = Scratch::new(name);
+        let home = Scratch::new(&format!("{name}-home"));
+        write_a_fixer(&home, class);
+        let (session, [_weather, docs]) = two_servers(&scratch);
+        let _ = methods(&docs);
+        let (endpoint, chat) = serve_chat(vec![
+            tool_request(DOCS_TOOL, r#"{"query":"rain"}"#),
+            reply_with("looked"),
+        ]);
+        let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+        run_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new("what is the forecast")
+                .with_home(Some(home.path.clone()))
+                .addressing(Some("fixer".to_string()))
+                .with_mcp(Some(session))
+                .with_permissions(permissions_declaring_reading(
+                    r#"{"tools":["weather:get_forecast"]}"#,
+                    &scratch.project(),
+                )),
+            &mut asked,
+        );
+        let sent = rounds(&chat);
+        let [first, second, ..] = sent.as_slice() else {
+            panic!("the addressed turn made {} rounds", sent.len());
+        };
+        let request: Value = serde_json::from_str(first).expect("a request");
+        let offered = |tool: &str| {
+            request["tools"]
+                .as_array()
+                .expect("tools")
+                .iter()
+                .any(|offered| offered["function"]["name"] == tool)
+        };
+        assert!(offered(FORECAST), "{name} was not offered the listed tool");
+        assert_eq!(offered(DOCS_TOOL), class.is_none(), "{name}");
+        assert_eq!(
+            answer_to_the_call(second).contains("capability class reading"),
+            class.is_some(),
+            "{name}"
+        );
+        assert_eq!(
+            methods(&docs).iter().any(|method| method == "tools/call"),
+            class.is_none(),
+            "{name}"
+        );
+    }
+}
+
 /// `spawn-agent.md` AGENT-6. A call's `mcp_servers` narrows the servers its worker holds. The turn
 /// holds both servers and is offered both tools; a worker spawned keeping none, one keeping the docs
 /// server, and each worker a fan-out keeping it starts are all sent the same list (DELEGATE-35), so
@@ -10731,6 +11225,161 @@ fn defer_to_a_delegate(name: &str, spawn: &str) -> Delegated {
     }
 }
 
+/// The tokens SERVERS-16 weighs the definitions of `names` as, read from a request that offered
+/// them in full.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn weight_of(request: &str, names: &[&str]) -> u64 {
+    let request: Value = serde_json::from_str(request).expect("a request");
+    request["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .filter(|tool| names.iter().any(|name| tool["function"]["name"] == *name))
+        .map(|tool| tool.to_string().len() as u64)
+        .sum::<u64>()
+        .div_ceil(4)
+}
+
+/// Run a turn over two servers with `threshold` set, whose planner does `parent` before and
+/// including spawning a delegate that then does `delegate`. The delegate is a `fixer` held to the
+/// `reading` class, which lists weather's tool only. Returns the delegate's requests, what was asked
+/// and what weather was sent.
+fn delegate_of_a_deferring_parent(
+    name: &str,
+    threshold: u64,
+    parent: Vec<String>,
+    delegate: Vec<String>,
+) -> (Vec<String>, Answering, Vec<String>) {
+    let scratch = Scratch::new(name);
+    let home = Scratch::new(&format!("{name}-home"));
+    write_a_fixer(&home, Some("reading"));
+    let (session, [weather, _docs]) = two_servers(&scratch);
+    let _ = methods(&weather);
+    let (endpoint, chat) = serve_chat_by_marker(vec![(PARENT, parent), (DELEGATED, delegate)]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_deferring(
+        &endpoint,
+        &scratch.project(),
+        threshold,
+        Task::new(format!("{PARENT} hand this on"))
+            .with_permissions(permissions_declaring_reading(
+                r#"{"tools":["weather:get_forecast"]}"#,
+                &scratch.project(),
+            ))
+            .with_mcp(Some(session))
+            .with_home(Some(home.path.clone())),
+        &mut asked,
+    );
+    let sent = rounds(&chat)
+        .into_iter()
+        .filter(|body| body.contains(DELEGATED) && !body.contains(PARENT))
+        .collect();
+    (sent, asked, methods(&weather))
+}
+
+/// SERVERS-16, DELEGATE-35 and SERVERS-34. A parent over the size sends a list holding no server
+/// definition, and a class can narrow its delegate to under it. The delegate still loads the tool
+/// its class allows and calls it. Weighed on its own, the delegate's offer is not deferred, so the
+/// load is refused and no request carries the tool's definition.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_delegate_narrowed_under_the_size_loads_what_its_parents_list_lacks() {
+    let scratch = Scratch::new("narrowed-weights");
+    let (session, _served) = two_servers(&scratch);
+    let (endpoint, chat) = serve_chat(vec![reply_with("done")]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_deferring(
+        &endpoint,
+        &scratch.project(),
+        u64::MAX,
+        Task::new("weigh the tools").with_mcp(Some(session)),
+        &mut asked,
+    );
+    let full = rounds(&chat).remove(0);
+    let narrowed = weight_of(&full, &[FORECAST]);
+    let both = weight_of(&full, &[FORECAST, DOCS_TOOL]);
+    let threshold = u64::midpoint(narrowed, both);
+    assert!(
+        narrowed < threshold && threshold < both,
+        "{narrowed} {both}"
+    );
+
+    let (sent, asked, weather) = delegate_of_a_deferring_parent(
+        "narrowed-delegate",
+        threshold,
+        vec![
+            tool_request(
+                "spawn_agent",
+                &format!(r#"{{"kind":"fixer","task":"{DELEGATED}"}}"#),
+            ),
+            reply_with("waiting"),
+            reply_with("done"),
+        ],
+        vec![
+            tool_request("load_tool", r#"{"name":"weather:get_forecast"}"#),
+            tool_request(FORECAST, r#"{"city":"Paris"}"#),
+            reply_with("looked"),
+        ],
+    );
+    let [first, second, ..] = sent.as_slice() else {
+        panic!("the delegate made {} requests", sent.len());
+    };
+    let before = offered_names(first);
+    assert!(before.contains(&"load_tool".to_string()), "{before:?}");
+    assert!(!before.contains(&FORECAST.to_string()), "{before:?}");
+    assert!(
+        !cannot_call_sentence(first).contains("load_tool"),
+        "{}",
+        cannot_call_sentence(first)
+    );
+    assert!(
+        offered_names(second).contains(&FORECAST.to_string()),
+        "{}",
+        answer_to_the_call(second)
+    );
+    assert_eq!(asked.calls.len(), 1, "{:?}", asked.calls);
+    assert_eq!(weather, ["tools/call"]);
+}
+
+/// SERVERS-16 and DELEGATE-35. A tool whose definition the parent's list holds, because the parent
+/// loaded it, counts as loaded for a delegate sent that list.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_delegate_calls_a_tool_its_parent_loaded_without_loading_it() {
+    let (sent, asked, weather) = delegate_of_a_deferring_parent(
+        "parent-loaded",
+        1,
+        vec![
+            tool_request("load_tool", r#"{"name":"weather:get_forecast"}"#),
+            tool_request(
+                "spawn_agent",
+                &format!(r#"{{"kind":"fixer","task":"{DELEGATED}"}}"#),
+            ),
+            reply_with("waiting"),
+            reply_with("done"),
+        ],
+        vec![
+            tool_request(FORECAST, r#"{"city":"Paris"}"#),
+            reply_with("looked"),
+        ],
+    );
+    let [first, second, ..] = sent.as_slice() else {
+        panic!("the delegate made {} requests", sent.len());
+    };
+    assert!(
+        offered_names(first).contains(&FORECAST.to_string()),
+        "{:?}",
+        offered_names(first)
+    );
+    assert_eq!(
+        asked.calls.len(),
+        1,
+        "the call was not put once: {}",
+        answer_to_the_call(second)
+    );
+    assert_eq!(weather, ["tools/call"]);
+}
+
 /// What the driver's brief says follows the words "you cannot call them": the tools of the list the
 /// delegate is told a call to is refused. Nothing where the brief holds none.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -11372,6 +12021,61 @@ fn a_rule_that_denies_a_name_refuses_the_prompt_before_anything_is_sent() {
         "{:?}",
         reporter.notices
     );
+}
+
+/// SERVERS-34 and MCP-11. A turn addressed to a definition that names a class sends a prompt the
+/// person typed only where the class covers its name. The control's class lists it.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_addressed_turn_held_to_a_class_is_refused_a_prompt_outside_it() {
+    for (name, listed) in [
+        ("prompt-outside-class", "weather:get_forecast".to_string()),
+        ("prompt-in-class", format!("weather:{PROMPT_WORD}")),
+    ] {
+        let scratch = Scratch::new(name);
+        let home = Scratch::new(&format!("{name}-home"));
+        write_a_fixer(&home, Some("reading"));
+        let (url, server) = serve_prompts();
+        let session = session_with_prompts(&url, &scratch);
+        let _ = methods(&server);
+        let request = session
+            .prompt_request(RUN_THE_PROMPT)
+            .expect("the line names a prompt")
+            .expect("the arguments are pairs");
+
+        let (endpoint, _chat) = serve_chat(vec![reply_with("done")]);
+        let mut confirmer = Answering::new(Decision::Approve, CallDecision::reject());
+        let reporter = reported_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new(RUN_THE_PROMPT)
+                .with_home(Some(home.path.clone()))
+                .addressing(Some("fixer".to_string()))
+                .with_mcp(Some(session))
+                .with_mcp_prompt(Some(request))
+                .with_permissions(permissions_declaring_reading(
+                    &format!(r#"{{"tools":["{listed}"]}}"#),
+                    &scratch.project(),
+                )),
+            &mut confirmer,
+        );
+
+        let covered = name == "prompt-in-class";
+        assert_eq!(
+            methods(&server).contains(&"prompts/get".to_string()),
+            covered,
+            "{name}"
+        );
+        assert_eq!(
+            reporter
+                .notices
+                .iter()
+                .any(|said| said.contains("capability class reading")),
+            !covered,
+            "{name}: {:?}",
+            reporter.notices
+        );
+    }
 }
 
 /// A line names a prompt only of a server this session reached, and only by the whole word: the

@@ -30,7 +30,7 @@ pub(crate) const AUTO: &str = "--auto";
 
 /// The flags that begin a one-shot run when one leads the line, so that `main` dispatches on this
 /// list and [`is_a_one_shot`] reads the same one.
-pub(crate) const TASK_FLAGS: [&str; 23] = [
+pub(crate) const TASK_FLAGS: [&str; 24] = [
     "-p",
     "--print",
     "--mode",
@@ -54,6 +54,7 @@ pub(crate) const TASK_FLAGS: [&str; 23] = [
     "--max-rounds",
     "--max-tokens",
     "--max-seconds",
+    "--idempotency-key",
 ];
 
 /// The commands that start neither a session nor a task, so a flag that shapes one is refused
@@ -90,7 +91,7 @@ pub(crate) fn starts_neither_a_session_nor_a_task(first: &str) -> Option<&'stati
 
 pub(crate) const LAYOUT: &str = "--layout";
 
-const OTHER_STARTS: [&str; 11] = [
+pub(crate) const OTHER_STARTS: [&str; 11] = [
     "--resume",
     "-r",
     "--continue",
@@ -218,6 +219,41 @@ pub(crate) fn is_a_value(text: &str) -> bool {
     !text.is_empty() && !(text.starts_with('-') && !text.contains(char::is_whitespace))
 }
 
+/// How many words at the start of the line are `--model` and `--effort` with their values, which
+/// `-i` takes before it as well as after its prompt (CLI-31). A `-i` standing where a value belongs
+/// is left as the flag, since a script whose variable expanded to nothing writes that line.
+fn after_the_model_and_level(args: &[String]) -> usize {
+    let mut at = 0;
+    while let Some("--model" | "--effort") = args.get(at).map(String::as_str) {
+        at += match args.get(at + 1).map(String::as_str) {
+            None | Some("-i" | "--interactive") => 1,
+            Some(_) => 2,
+        };
+    }
+    at
+}
+
+/// Move the `--model` and `--effort` that lead the line to just after the prompt of the `-i` they
+/// come before (CLI-31), so that they are checked and applied as the ones typed there are, a repeat
+/// after the prompt wins, and every later check finds `-i` first. Any other line is left as typed.
+pub(crate) fn put_interactive_first(args: &mut Vec<String>) {
+    let at = after_the_model_and_level(args);
+    if !matches!(
+        args.get(at).map(String::as_str),
+        Some("-i" | "--interactive")
+    ) {
+        return;
+    }
+    let mut leading: Vec<String> = args.drain(..at).collect();
+    // A flag that `-i` directly follows was given no value. It is given a blank one, which is
+    // refused, rather than left to take the next word.
+    if leading.len() % 2 == 1 {
+        leading.push(String::new());
+    }
+    let behind_the_prompt = args.len().min(2);
+    args.splice(behind_the_prompt..behind_the_prompt, leading);
+}
+
 /// Why `-i` cannot go where the line put it, or `None` where it can.
 ///
 /// It opens a new session, so it cannot go with another way of starting one. After `--fork` or
@@ -226,12 +262,13 @@ pub(crate) fn is_a_value(text: &str) -> bool {
 /// prompt opening `-i`. Only those decide: a command's own words, as in `permissions check Bash grep
 /// -i`, may hold one.
 pub(crate) fn interactive_out_of_place(args: &[String]) -> Option<String> {
-    let first = args.first()?;
+    let at = after_the_model_and_level(args);
+    let first = args.get(at)?;
     let another_start = matches!(
         first.as_str(),
         "--resume" | "-r" | "--continue" | "-c" | "--fork" | "-f" | "--from-pr" | "--bg"
     );
-    let after_it = args[1..]
+    let after_it = args[at + 1..]
         .iter()
         .any(|arg| arg == "-i" || arg == "--interactive");
     if !(another_start && after_it) {
@@ -654,6 +691,7 @@ pub(crate) fn nameable_tools() -> Vec<String> {
     names.push("message_session".to_string());
     names.push("work_items".to_string());
     names.push("wait_for_message".to_string());
+    names.push("need_input".to_string());
     names.push("propose_plan".to_string());
     names.push("remember".to_string());
     names.push("propose_rule".to_string());
@@ -727,6 +765,20 @@ mod tests {
 
     fn words(typed: &[&str]) -> Vec<String> {
         typed.iter().map(|word| word.to_string()).collect()
+    }
+
+    /// DELEGATE-72: `--tools` may name `need_input`, so a run limited to a list may keep it for
+    /// its delegates. The regression it rejects: the name refused as no tool.
+    #[test]
+    fn tools_may_name_need_input() {
+        let mut args = words(&["--tools", "spawn_agent,job_output,need_input", "-p", "x"]);
+        let limit = take_tool_limit(&mut args).unwrap_or_default();
+        assert!(
+            limit
+                .only
+                .is_some_and(|only| only.iter().any(|name| name == "need_input")),
+            "--tools refused need_input"
+        );
     }
 
     /// LAYER-3: the file a refused mode was asked in can be a checkout's, so the refusal draws it,

@@ -373,6 +373,8 @@ fn scroller_over_two_delegates() -> Session {
     for (n, task) in [(1, "find the parser"), (2, "write the docs")] {
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(n),
             kind: "reader".to_string(),
             task: task.to_string(),
@@ -391,6 +393,8 @@ fn at_rest_over_two_delegates() -> (Session, ratatui::buffer::Buffer) {
     for (n, task) in [(1, "find the parser"), (2, "write the docs")] {
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(n),
             kind: "reader".to_string(),
             task: task.to_string(),
@@ -413,6 +417,8 @@ fn at_rest_over_a_delegate_in_each_of_two_turns() -> (Session, ratatui::buffer::
         session.transcript.push(crate::state::Entry::user(prompt));
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".to_string(),
             task: task.to_string(),
@@ -2146,9 +2152,14 @@ fn a_recorded_session_in(
 /// Cancel the turn in flight the way the program does: through `finish_turn`, which is where a
 /// stopped turn goes, and not through the fold a finished one goes to.
 fn stop_through_finish_turn(session: &mut Session, text: &str) {
+    stop_through_finish_turn_under(session, &a_config_needing_no_sign_in(), text);
+}
+
+/// [`stop_through_finish_turn`] under a configuration the test states.
+fn stop_through_finish_turn_under(session: &mut Session, config: &Config, text: &str) {
     finish_turn(
         session,
-        &a_config_needing_no_sign_in(),
+        config,
         &workspace_for_test(),
         Line {
             text,
@@ -2240,6 +2251,7 @@ mod scheduled_retirement;
 mod scrollbar;
 mod scroller;
 mod selection;
+mod service_tier;
 mod sessions_records;
 mod sessions_rewinding;
 mod shell_mode;

@@ -3001,7 +3001,9 @@ since making one writes an entry under the repository's `.git`
 `/checkouts apply`, which the person types ([CHECKOUT-14](checkouts.md#CHECKOUT-14)), writes the
 project and is not held to the mode. `workspace-write` is what [SANDBOX-17](#SANDBOX-17) and
 [SANDBOX-18](#SANDBOX-18) describe, and is the mode when nothing chose another. `off` starts the
-stage with no profile. On Windows no mode but `off` reads the machine: a `workspace-write` stage
+stage with no profile. On Windows the stage is still started in a job that holds it and what it starts and
+nothing else, so that ending the stage ends them ([RUN-11](tools/run.md#RUN-11)); the job is not a
+profile and changes no access, and it is the only thing `off` starts a stage with. On Windows no mode but `off` reads the machine: a `workspace-write` stage
 starts under the profile a `strict` one does, so the two grant the same, and `read-only` is that
 profile without the writes to the session's directories, the scratch directory and the toolchain
 caches. The network is not part
@@ -3316,8 +3318,27 @@ lines of the person's `~/.ssh/config` ([SANDBOX-16](#SANDBOX-16)). In particular
 
 - A directory is judged as `--add-dir` judges one, when it is allowed and again when it is used:
   absolute, no `..`, existing, not the home or above it, not a credential location of the table
-  ([SANDBOX-12](#SANDBOX-12)) or inside one, and a link by where it leads. A directory later replaced by a link to `~/.ssh` is dropped from the profile and
-  from the plan.
+  ([SANDBOX-12](#SANDBOX-12)) or inside one, and a link by where it leads. A directory written is
+  also not a persistence location ([SANDBOX-18](#SANDBOX-18)) or inside one, as `request_path`
+  refuses it; the same directory read is allowed, and the refusal at `/reach` is the one sentence a
+  credential directory gets. A directory later replaced by a link to `~/.ssh`, or for a write to a
+  persistence location, is dropped from the profile and from the plan.
+- A directory is held to the one allowed. The record keeps the identity of the directory at the
+  name, its creation time and inode as the record keeps the workspace root's, read where the name
+  is a directory and not a link, when it is allowed. Linux gives a freed inode to the next
+  directory made, so there the creation time is what tells a directory made again at the name
+  apart. A name that leads to another
+  directory when a stage starts (replaced, or relinked to a directory that is not refused anyway)
+  is dropped from the profile and from the plan, as for a `request_path` grant
+  ([SANDBOX-28](#SANDBOX-28)). A directory that the filesystem cannot say the creation time of is
+  refused by `/reach`. A directory line written without the identity grants
+  nothing on any platform, and the person allows it again. A line that removes a grant carries no identity
+  and removes every grant of the name. On Linux the
+  row is opened without following a link in its last component, so a name relinked between that
+  check and the sandbox opening the row is not followed; on macOS the profile matches the path a
+  process ends up opening, so a name relinked gives the target nothing, and no row names an inode
+  there. On Windows the row is opened by its name and the check made as each stage starts is the
+  only one.
 - Write is a directory's. A scope is never written by a grant, and `/reach` refuses one.
 - A stage with an assignment in front of it is covered by no grant, and a line with one is refused,
   for the reason an assignment removes a scope ([SANDBOX-16](#SANDBOX-16)).
@@ -3381,6 +3402,11 @@ is not: a directory grant stays on the directory-trust road.
 `verified-by: bravebot_agent::reach::a_directory_is_read_unless_the_person_said_write`
 `verified-by: bravebot_agent::reach::a_directory_that_holds_a_key_or_does_not_exist_is_refused`
 `verified-by: bravebot_agent::reach::a_directory_replaced_by_a_link_to_the_keys_is_refused_at_use`
+`verified-by: bravebot_agent::reach::a_write_grant_of_a_persistence_location_is_refused_and_a_read_is_not`
+`verified-by: bravebot_agent::reach::a_directory_is_bound_to_the_directory_that_was_allowed`
+`verified-by: bravebot_agent::reach::a_directory_line_without_an_identity_grants_nothing_on_any_platform`
+`verified-by: bravebot_agent::confine::tests::a_remembered_directory_is_given_no_row_once_its_name_leads_to_a_persistence_location`
+`verified-by: bravebot_sandbox::scope::a_written_directory_at_or_inside_a_persistence_location_is_refused`
 `verified-by: bravebot_agent::reach::a_scope_is_never_written_and_an_assignment_is_never_granted`
 `verified-by: bravebot_agent::reach::a_line_without_a_command_is_told_the_usage`
 `verified-by: bravebot_agent::reach::remove_takes_away_the_row_the_list_numbers`
@@ -4336,7 +4362,8 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   asked about and no more. The check is made when the policy is built, so a name changed after
   that and before the program opens it is not caught by this clause; the backend opens a row by the
   path it was given. On Linux that is a handle that follows links, so a row opened after its name
-  became a link is attached to the link's target, except a toolchain row (a cache, an install or a configuration file) and the directory
+  became a link is attached to the link's target, except a toolchain row (a cache, an install or a configuration file), a directory remembered for a
+  command ([SANDBOX-23](#SANDBOX-23)) and the directory
   a local MCP server declared ([SERVERS-10](mcp-servers.md#SERVERS-10)), which the policy
   marks as judged and the backend opens without following a link in its last component
   ([SANDBOX-15](#SANDBOX-15)); a link above the last component is still followed. On macOS the profile matches the path a process
@@ -4346,7 +4373,7 @@ question answers this one with a yes, as it does a line's ([SANDBOX-26](#SANDBOX
   follows, so a name that became a link after the policy was built and before the entry is written
   is given the entry at its new target. The judgement made as each stage's policy is built is the
   only check there, and a test of this on Windows does not exist. This is the same judgement a directory given by
-  `/reach` receives ([SANDBOX-23](#SANDBOX-23)). The session holds the grant only, so a `git
+  `/reach` receives ([SANDBOX-23](#SANDBOX-23)), including a check of the directory it was allowed for, which a `/reach` grant makes by creation time and inode. The session holds the grant only, so a `git
   switch` that changes what is at the path leaves the grant in place and the row follows the
   directory approved.
   The comparison with the credential and persistence locations folds case where the platform's
@@ -5376,7 +5403,8 @@ file. A new spawn that looks a name up through
   start get this process's environment without this agent's own credentials
   ([CRED-14](credential-protection.md#CRED-14)). Those of a `run` stage, a background job, a hook, a
   language server and `doctor --sandbox-check` are also given none of the names a person's
-  `run.scrubEnv` lists. The credential authority gets the names
+  `run.scrubEnv` lists. A hook a plugin carries is the exception among these: it gets only the names
+  [HOOK-4](hooks.md#HOOK-4) lists. The credential authority gets the names
   [CONNECTOR-2](connectors.md#CONNECTOR-2) lists and nothing else. The editor, the clipboard tools,
   `osascript`, the inhibitor, a line typed at the `!` prompt, the client the host starts, and this
   program started again (the background supervisor and host, `doctor` for a bug report) get all of

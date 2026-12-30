@@ -523,6 +523,13 @@ line wherever they stand, each of a kind may be given twice and the last is used
 fails the check, or none, stops the line before the session opens with [the status for an argument](cli.md),
 in a sentence that does not repeat it. A link the flag gives replaces the one a resumed
 record held and is written to the record as `/issue` is; a link it does not give is left as it was.
+
+A value that is a GitHub issue or pull request address, `https://github.com/{owner}/{repo}/issues/{n}` or
+`.../pull/{n}`, with an anchor, a query or a page after the number (`#discussion_r123`, `?diff=split`,
+`/files`), is kept as the address of the item, `https://github.com/{owner}/{repo}/issues/{n}` or
+`.../pull/{n}`, whichever of `/issue`, `/pr`, `--issue`, `--pr` and `set_link` gave it. A record that
+holds such an address, written by an earlier version, is read the same way when the session is
+resumed. An address of any other shape is kept as written.
 A line that opens no interactive session (a one-shot run, `--plain`, `--bg`, or a command that
 starts none) is refused with them rather than dropping them.
 
@@ -558,6 +565,10 @@ the session met opens the address built from the item's validated parts.
 `verified-by: bravebot_cli::main::a_value_that_is_not_one_web_address_is_refused_and_not_repeated`
 `verified-by: bravebot_cli::main::only_a_line_that_opens_a_session_takes_links`
 `verified-by: bravebot_session::sessions::only_one_web_address_on_one_line_is_a_link`
+`verified-by: bravebot_session::sessions::a_github_item_address_is_kept_without_what_follows_its_number`
+`verified-by: bravebot_session::sessions::a_record_holding_an_address_with_an_anchor_resumes_with_the_item_address`
+`verified-by: bravebot_tui::app::tests::panel::a_pull_request_address_with_a_review_comment_anchor_is_drawn_as_its_shorthand`
+`verified-by: bravebot_tui::panel::a_review_comment_address_given_as_the_pull_request_is_drawn_as_its_shorthand_link`
 `verified-by: bravebot_tui::panel::a_link_the_person_gave_is_the_first_row_of_the_section_of_its_kind`
 `verified-by: bravebot_tui::panel::what_the_session_met_follows_its_own_link_in_the_section_of_its_kind`
 `verified-by: bravebot_tui::panel::an_own_link_with_a_path_after_its_number_is_drawn_as_written_and_not_repeated`

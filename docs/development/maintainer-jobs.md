@@ -71,7 +71,8 @@ never touches an issue a bot opened, and it never sets `urgency/p1`, which is a 
 
 **session-review.** Sessions are recorded per machine under `~/.bravebot/sessions`, so run it where
 you use bravebot. It skips sessions written in the last 30 minutes. A `/note` typed during a session
-is read as a lead.
+is read as a lead. `session-review.py prompts` prints the counts of permission prompts for the last
+week with no model, and is the thing to run and share when asked which prompts people hit most.
 
 **log-review.** Logs are per machine under `~/.bravebot/logs`, so run it where you use bravebot, and
 after `/session-review` on the same machine. Only the 10 newest log files exist, so run it before

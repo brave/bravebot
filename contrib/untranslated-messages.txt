@@ -191,8 +191,18 @@ fr:cost-served-label
 fr:cost-served-requests
 fr:cost-served-split
 fr:delegate-answered-stopped-by-planner
+fr:delegate-goal-budget-spent
+fr:delegate-goal-gave-up
+fr:delegate-goal-gave-up-no-reason
+fr:delegate-goal-judge-unavailable
+fr:delegate-goal-met
+fr:delegate-goal-never
+fr:delegate-goal-no-tools-left
+fr:delegate-goal-not-a-condition
+fr:delegate-goal-with-answer
 fr:delegate-model-unconfigured
 fr:delegate-stopped-by-planner-narration
+fr:delegate-stopped-to-ask
 fr:desktop-accounts-gateway-key-file-unusable
 fr:desktop-after-active
 fr:desktop-after-delay-capped
@@ -218,6 +228,7 @@ fr:doctor-bedrock-endpoint-host
 fr:doctor-bedrock-endpoint-not-https
 fr:doctor-bedrock-endpoint-path
 fr:doctor-bedrock-endpoint-userinfo
+fr:doctor-bedrock-service-tier
 fr:doctor-dropped-bedrock-api-key-no-bound-fixed-before-issue
 fr:doctor-dropped-bedrock-api-key-not-minted-for-one-step
 fr:doctor-dropped-bedrock-api-key-nothing-decides-each-use
@@ -279,6 +290,7 @@ fr:event-command-nothing-waiting
 fr:event-command-takes
 fr:events-hint
 fr:events-hint-several
+fr:failure-conceded-service-tier
 fr:failure-transport-begin
 fr:failure-transport-connection
 fr:failure-transport-connection-entry-next
@@ -347,7 +359,9 @@ fr:mcp-auth-signed-in
 fr:mcp-auth-which
 fr:mcp-call-allow-and-remember-explained
 fr:mcp-call-also
+fr:mcp-call-asked-by-a-class
 fr:mcp-call-asked-for-private-arguments
+fr:mcp-call-cannot-stand-asked-by-a-class
 fr:mcp-call-cannot-stand-private-arguments
 fr:mcp-command-plugin-off
 fr:mcp-declaration-event-senders
@@ -401,11 +415,14 @@ fr:mcp-scopes
 fr:mcp-sign-in-needed
 fr:mcp-unapproved-plugin
 fr:media-left-out-narration
+fr:memory-command-takes
 fr:memory-fact
 fr:memory-label-private
 fr:memory-label-public
 fr:memory-no-facts
 fr:memory-no-rules
+fr:memory-restore-done
+fr:memory-restore-not-withdrawn
 fr:memory-rules-file
 fr:memory-rules-file-more
 fr:memory-scope-everywhere
@@ -415,6 +432,12 @@ fr:memory-source-person
 fr:memory-standing-live
 fr:memory-standing-superseded
 fr:memory-verified-never
+fr:memory-withdraw-done
+fr:memory-withdraw-failed
+fr:memory-withdraw-incognito
+fr:memory-withdraw-no-home
+fr:memory-withdraw-unknown
+fr:memory-withdrawn
 fr:model-retirement-notice
 fr:model-retrieves
 fr:model-service-unconfigured
@@ -607,6 +630,7 @@ fr:request-label-voice-task
 fr:run-allow-and-remember-explained
 fr:run-kept-scope-not-remembered
 fr:run-not-confined-checkout-entry
+fr:run-output-incomplete
 fr:run-private-value
 fr:run-write-lands-on
 fr:run-write-protected
@@ -654,6 +678,7 @@ fr:session-preview-lines
 fr:session-preview-too-large
 fr:session-preview-unavailable
 fr:session-quarantine-off
+fr:session-service-tier-refused
 fr:session-startup-input-lost
 fr:sessions-screen-agent-none
 fr:sessions-screen-archive-body
@@ -837,6 +862,8 @@ fr:status-server-openshell-image-only
 fr:status-server-openshell-manifest-runs
 fr:status-server-openshell-offered
 fr:status-server-openshell-sandbox
+fr:status-service-tier
+fr:status-service-tier-refused
 fr:status-time-file-wait-read-file
 fr:status-time-file-wait-run
 fr:status-time-file-wait-search
@@ -927,6 +954,7 @@ fr:unfinished-nothing
 fr:unfinished-todos
 fr:unfinished-unbuilt
 fr:unfinished-uncommitted
+fr:verb-need-input
 fr:verb-web-search
 fr:voice-reconnected
 fr:voice-reconnecting

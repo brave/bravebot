@@ -70,6 +70,7 @@ READ_BY_THE_SEAM_GUARD = frozenset({
     "ui/package.json",
     "ui/pnpm-lock.yaml",
     "ui/scripts/build-bridge.sh",
+    "ui/scripts/build-session-wasm.sh",
     "ui/src/renderer/App.tsx",
 })
 
@@ -152,7 +153,9 @@ QUIET = (
 QUIET_UNDER = ("docs/", "agents/", "contrib/", ".githooks/", "verify/")
 
 # The crates the desktop app spawns, which it builds, with everything they name, before it runs.
-DESKTOP = ("ui-bridge", "ui-files")
+# `session-wasm` is the binding that the desktop's client loads, built from the session client, so a
+# change to the session client or to a crate under it is a change to the desktop's job as well.
+DESKTOP = ("ui-bridge", "ui-files", "session-wasm")
 
 # The crates the Android app builds: the session client's bindings with everything they name, and
 # the one that holds the phone's words. A test of this file holds the list to
@@ -201,7 +204,7 @@ ALWAYS = (
 )
 HOST = {
     "rust": ("check", "check-mobile"),
-    "ui": ("check-ui", "check-agent-client"),
+    "ui": ("check-ui", "check-agent-client", "check-session-wasm", "check-ui-packaged"),
     "sdk": ("check-sdk",),
     "docs": ("check-docs",),
     "help": ("check-help",),
@@ -257,6 +260,10 @@ def classify_by_area(path, desktop, fuzz):
         "contrib/drive_tui.py",
     ):
         return frozenset({"rust"})
+    if path in ("contrib/check-wasm-graph.py", "contrib/check-session-wasm.py"):
+        # The WebAssembly checks of the session client and its generator, run by the job for the
+        # desktop UI.
+        return frozenset({"ui"})
     if path == "contrib/Dockerfile.cross":
         return frozenset({"build"})
     parts = path.split("/")
@@ -278,6 +285,13 @@ def classify_by_area(path, desktop, fuzz):
         elif parts[2:] == ["build.rs"]:
             found.add("build")
         return frozenset(found)
+    if path.startswith("session-wasm-bindgen/"):
+        # The WebAssembly generator, a workspace of its own that `make check-session-wasm` checks,
+        # in the job for the desktop UI, and whose manifest lint table `make check` compares with
+        # the root's. Its manifest and lockfile are what the dependency policy reads.
+        if path in ("session-wasm-bindgen/Cargo.toml", "session-wasm-bindgen/Cargo.lock"):
+            return frozenset({"rust", "ui", "build", "deps"})
+        return frozenset({"ui"})
     if path.startswith("uniffi-bindgen/"):
         # UniFFI's generator, a workspace of its own that `make check-mobile` checks, in the job
         # the Rust paths select. Its manifest and lockfile are what the dependency policy reads.
@@ -290,6 +304,9 @@ def classify_by_area(path, desktop, fuzz):
         if path in ("fuzz/Cargo.toml", "fuzz/Cargo.lock"):
             return frozenset({"fuzz", "deps"})
         return frozenset({"fuzz"})
+    if path == "ui/scripts/build-session-wasm.sh":
+        # Run by every cross-build image, so a change to it can fail there and nowhere else.
+        return frozenset({"rust", "ui", "build"})
     if path in READ_BY_RUST or path.startswith(READ_BY_RUST_UNDER):
         return frozenset({"rust"})
     if path in READ_BY_INSTALLER_TESTS:
@@ -300,15 +317,20 @@ def classify_by_area(path, desktop, fuzz):
         # The job for the desktop UI runs the extensions' tests, and a Rust test reads their files.
         return frozenset({"rust", "ui"})
     if path.startswith("packages/agent-client/"):
-        # The client's tests run in the job for the desktop UI against the built bridge. Only the
-        # wire contract file is also read by a Rust test.
+        # The client's tests run in the job for the desktop UI against the built bridge. The files
+        # under test-fixtures are also read by Rust tests: the wire contract, and the scenarios
+        # that crates/session-client plays.
         name = path[len("packages/agent-client/"):]
         found = {"ui"}
-        if name == "test-fixtures/wire-contract.json":
+        if name.startswith("test-fixtures/"):
             found.add("rust")
         if name in PACKAGE_FILES:
             found.add("npm")
         return frozenset(found)
+    if path.startswith("packages/sdk-python/"):
+        # Run by the same job against the same binary. It depends on nothing, so it has no
+        # package files.
+        return frozenset({"sdk"})
     if path.startswith("packages/sdk/"):
         # The SDK's tests run the built bravebot binary in a job of their own and read nothing else
         # in this tree.
@@ -544,6 +566,13 @@ CASES = (
     ("crates/agent/Cargo.toml", {"rust", "build", "deps", "fuzz", "sdk"}),
     ("crates/tui/Cargo.toml", {"rust", "build", "deps", "sdk"}),
     ("uniffi-bindgen/src/main.rs", {"rust", "android"}),
+    ("session-wasm-bindgen/src/main.rs", {"ui"}),
+    ("ui/scripts/build-session-wasm.sh", {"rust", "ui", "build"}),
+    ("session-wasm-bindgen/Cargo.toml", {"rust", "ui", "build", "deps"}),
+    ("session-wasm-bindgen/Cargo.lock", {"rust", "ui", "build", "deps"}),
+    ("contrib/check-wasm-graph.py", {"ui"}),
+    ("contrib/check-session-wasm.py", {"ui"}),
+    ("packages/agent-client/test-fixtures/scenarios/interleaved-sessions.json", {"rust", "ui"}),
     ("contrib/check-bindings.py", {"rust"}),
     ("uniffi-bindgen/Cargo.toml", {"rust", "deps", "android"}),
     ("uniffi-bindgen/Cargo.lock", {"rust", "deps", "android"}),
@@ -588,6 +617,7 @@ CASES = (
     ("packages/agent-client/pnpm-lock.yaml", {"ui", "npm"}),
     ("packages/agent-client/pnpm-workspace.yaml", {"ui", "npm"}),
     ("packages/sdk/src/run.ts", {"sdk"}),
+    ("packages/sdk-python/bravebot_sdk/run.py", {"sdk"}),
     ("packages/sdk/package.json", {"sdk", "npm"}),
     ("packages/sdk/pnpm-lock.yaml", {"sdk", "npm"}),
     ("packages/sdk/pnpm-workspace.yaml", {"sdk", "npm"}),

@@ -1701,8 +1701,13 @@ impl Confinement {
                 Reached::Scope(scope) if !self.lends(*scope) => policy,
                 Reached::Scope(scope) => scope.grant(policy, home, self.state(), place),
                 Reached::Directory(_) => match grant.directory(home, self.state()) {
-                    Some(path) if grant.write => policy.allow_read(&path).allow_write(path),
-                    Some(path) => policy.allow_read(path),
+                    // The path is judged where it leads, so its row is opened as what the name is
+                    // and not followed if it has become a link since (SANDBOX-28).
+                    Some(path) if grant.write => policy
+                        .allow_read(&path)
+                        .not_through_a_link(&path)
+                        .allow_write(path),
+                    Some(path) => policy.allow_read(&path).not_through_a_link(path),
                     None => policy,
                 },
             };

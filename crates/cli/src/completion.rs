@@ -50,8 +50,8 @@ const SESSIONS: [&str; 4] = ["list", "stop", "import", "search"];
 const SKILL: [&str; 1] = ["eval"];
 
 /// What follows `schedule`.
-const SCHEDULE: [&str; 9] = [
-    "add", "list", "remove", "run-now", "history", "pause", "resume", "pending", "clear",
+const SCHEDULE: [&str; 10] = [
+    "add", "edit", "list", "remove", "run-now", "history", "pause", "resume", "pending", "clear",
 ];
 
 /// What follows `trigger`.
@@ -69,7 +69,7 @@ const fn flag(long: &'static str, short: Option<char>, value: bool) -> Flag {
     Flag { long, short, value }
 }
 
-const FLAGS: [Flag; 60] = [
+const FLAGS: [Flag; 62] = [
     flag("interactive", Some('i'), true),
     flag("plain", None, false),
     flag("handle-uri", None, true),
@@ -117,12 +117,14 @@ const FLAGS: [Flag; 60] = [
     flag("max-rounds", None, true),
     flag("max-tokens", None, true),
     flag("max-seconds", None, true),
+    flag("idempotency-key", None, true),
     flag("incognito", None, false),
     flag("safe", None, false),
     flag("locked", None, false),
     flag("vet", None, false),
     flag("sandbox-check", None, false),
     flag("push-identity", None, false),
+    flag("apply", None, false),
     flag("accept-edits", None, false),
     flag("auto", None, false),
     flag("dangerously-skip-permissions", None, false),

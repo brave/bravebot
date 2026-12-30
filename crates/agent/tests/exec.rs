@@ -2581,13 +2581,22 @@ fn until_ended(job: &mut exec::Background) {
 /// interface. The token is read on every pass of the wait, so the line comes back as moved long
 /// before the program ends, and the same process goes on to print the rest and exit with its own
 /// code: what it printed before the move is not lost to the handover.
+///
+/// The program goes on only once the test has written `go`, which it does after the move, so the
+/// line cannot end by itself before the press is read however slow the machine is. A press that
+/// was not read while the line ran leaves the wait to the minute the loop allows, which ends it as
+/// the program's own end and not as a move.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_line_moved_part_way_keeps_running_and_keeps_all_it_printed() {
     let scratch = Scratch::new("moved-part-way");
     script(
         &scratch.path,
         "build",
-        "#!/bin/sh\necho before\nsleep 10\necho after\nexit 3\n",
+        "#!/bin/sh\necho before\n\
+         n=0\n\
+         while [ ! -e go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\n\
+         echo after\nexit 3\n",
     );
     let handoff = Handoff::new();
     let pressed = handoff.clone();
@@ -2603,14 +2612,10 @@ fn a_line_moved_part_way_keeps_running_and_keeps_all_it_printed() {
         panic!("a line asked to move was waited for to its end: {waited:?}");
     };
     assert!(
-        moved.after < Duration::from_secs(8),
-        "the move waited {:?}, so the press was not read while the line ran",
-        moved.after
-    );
-    assert!(
         !moved.running.ended(),
-        "a program ten seconds from its end was reported ended at the move"
+        "a program that waits for the test was reported ended at the move"
     );
+    std::fs::write(scratch.path.join("go"), "").expect("release the program");
     until_ended(&mut moved.running);
     let printed = moved.running.printed();
     assert!(

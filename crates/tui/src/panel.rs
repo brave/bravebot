@@ -2520,12 +2520,16 @@ mod tests {
         session.submit();
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".to_string(),
             task: "inspect the parser".to_string(),
         });
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(2),
             kind: "writer".to_string(),
             task: "write the docs".to_string(),
@@ -2623,6 +2627,8 @@ mod tests {
         session.submit();
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".to_string(),
             task: "inspect the parser".to_string(),
@@ -2688,6 +2694,8 @@ mod tests {
         session.submit();
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".to_string(),
             task: "turn A delegate 1".to_string(),
@@ -2705,12 +2713,16 @@ mod tests {
         session.submit();
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "writer".to_string(),
             task: "turn B delegate 1".to_string(),
         });
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(2),
             kind: "tester".to_string(),
             task: "turn B delegate 2".to_string(),
@@ -2771,6 +2783,8 @@ mod tests {
         session.submit();
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".to_string(),
             task: "inspect the parser".to_string(),
@@ -3841,6 +3855,8 @@ mod tests {
         session.note("TRAPNOTE https://github.com/evil/trap/issues/9");
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "TRAPKIND".to_string(),
             task: "TRAPTASK https://github.com/evil/trap/pull/10".to_string(),
@@ -4402,6 +4418,34 @@ mod tests {
         assert_eq!(
             link_rows(&session, t!(panel_issues)),
             ["brave/bravebot#1267"]
+        );
+    }
+
+    /// A pull request address the person gave with the anchor of a review comment is stored as the
+    /// pull request's own address, so its row is the shorthand, drawn as a link to that address.
+    ///
+    /// The fault it rejects: storing the address with its anchor, which draws the raw address and
+    /// no link.
+    #[test]
+    fn a_review_comment_address_given_as_the_pull_request_is_drawn_as_its_shorthand_link() {
+        use bravebot_session::sessions::Url;
+        const PULL: &str = "https://github.com/brave/bravebot/pull/5504";
+        let given = Url::read(&format!("{PULL}#discussion_r1234"));
+        let mut session = opened_at(100);
+        session.link(None, given.as_ref().map(Url::as_str));
+        assert_eq!(
+            link_rows(&session, t!(panel_pull_requests)),
+            ["brave/bravebot#5504"]
+        );
+        let buffer = frame(&mut session, 100, 30);
+        let (x, y) = found_in_panel(&buffer, 100, "brave/bravebot#5504");
+        assert_eq!(
+            linked_cells(&buffer),
+            "brave/bravebot#5504"
+                .chars()
+                .zip(x..)
+                .map(|(c, x)| (x, y, c.to_string(), PULL.to_string()))
+                .collect::<Vec<_>>()
         );
     }
 

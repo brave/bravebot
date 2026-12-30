@@ -60,6 +60,8 @@ fn a_click_in_a_delegates_view_expands_nothing() {
     let id = DelegateId::nth(1);
     session.delegate_started(Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id,
         kind: "reader".to_string(),
         task: "find the parser".to_string(),
@@ -232,6 +234,8 @@ fn a_click_on_a_delegate_while_a_turn_runs_opens_its_view() {
     assert!(session.a_turn_is_running());
     session.delegate_started(Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id: DelegateId::nth(1),
         kind: "reader".to_string(),
         task: "find the parser".to_string(),
@@ -712,6 +716,8 @@ fn scroller_over_a_delegate_with_a_long_task() -> (Session, ratatui::buffer::Buf
     let mut session = scroller_over_one_call();
     session.delegate_started(Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id: DelegateId::nth(1),
         kind: "reader".to_string(),
         task: A_LONG_TASK.to_string(),
@@ -750,6 +756,8 @@ fn a_click_on_every_row_of_a_delegates_block_at_rest_opens_its_view() {
         let (mut session, _) = two_panes();
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id: DelegateId::nth(1),
             kind: "reader".to_string(),
             task: A_LONG_TASK.to_string(),
@@ -854,6 +862,8 @@ fn a_click_on_a_call_opens_no_scroller_where_another_mode_is_in_use() {
         ("a delegate's view", |session| {
             session.delegate_started(Delegation {
                 stop: Default::default(),
+                holds: bravebot_core::delegate::Kind::Reader,
+                spawned_by: None,
                 id: DelegateId::nth(1),
                 kind: "reader".to_string(),
                 task: "find the parser".to_string(),
@@ -1062,6 +1072,8 @@ fn a_click_on_a_replys_marker_copies_nothing_where_another_mode_is_in_use() {
         ("a delegate's view", |session| {
             session.delegate_started(Delegation {
                 stop: Default::default(),
+                holds: bravebot_core::delegate::Kind::Reader,
+                spawned_by: None,
                 id: DelegateId::nth(1),
                 kind: "reader".to_string(),
                 task: "find the parser".to_string(),
@@ -1307,6 +1319,8 @@ fn a_click_on_a_blocks_copy_word_copies_nothing_where_another_mode_is_in_use() {
         ("a delegate's view", |session| {
             session.delegate_started(Delegation {
                 stop: Default::default(),
+                holds: bravebot_core::delegate::Kind::Reader,
+                spawned_by: None,
                 id: DelegateId::nth(1),
                 kind: "reader".to_string(),
                 task: "find the parser".to_string(),

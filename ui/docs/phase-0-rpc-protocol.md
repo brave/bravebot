@@ -1463,7 +1463,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | `mcp-server.request` | `{ request, alias, transport, command, url, program, variables, reads, directory, digest, requestedBy, changed, fetching }` | use an MCP server (SERVERS-4) |
 | `mcp.started` | `{ servers, confined, notes }` | what started, and a line for each request that did not |
 | `mcp-tools.request` | `{ request, alias, tools, refused, changed, vetting }` | offer a server's tools to the model (SERVERS-8) |
-| `mcp-call.request` | `{ request, alias, tool, name, arguments, description, mayStand, askedForPrivateArguments, also }` | call a server's tool (SERVERS-7) |
+| `mcp-call.request` | `{ request, alias, tool, name, arguments, description, mayStand, askedForPrivateArguments, askedByAClass, also }` | call a server's tool (SERVERS-7) |
 | `mcp-move.request` | `{ request, alias, declared, destination, authority, mayRecord }` | a remote server's reply pointed elsewhere (SERVERS-11) |
 | `host.request` | `{ request, hosts }` | let programs reach hosts `sandbox.network.allowedHosts` does not list (SANDBOX-24) |
 | `path.request` | `{ request, shownPath, write, why }` | let programs reach a path outside the workspace for the session (SANDBOX-28) |
@@ -1505,6 +1505,8 @@ call returned.
 nothing else, so a client draws it beside the call or not at all.
 
 `call` is the id the engine gives a dispatch, taken from a counter and never from the call or the reply. It is the same on a call's `tool.started` and `tool.finished` and unique within the process, so a client pairs a finish with its start by `call` alone, never by `verb` or `target`, which can be content from outside. It is `null` on a line no dispatch made, which no finish ends.
+
+A call a delegate made also carries `delegate: { id, kind, parentCall }` on `tool.started` and `tool.finished` ([ACP-23](../../docs/specs/acp.md#ACP-23)): the delegate's number, the capability kind it holds (`reader`, `checker` or `worker`, never the definition's name), and the `call` of the `spawn_agent` call that started it, or `null` where a board's task did. The driver records all three when the delegate starts. The turn's own calls have no `delegate`.
 
 `note: null` means the call is still running — that is what distinguishes an unfinished
 line from one that finished with nothing to say, and the client must render the two
@@ -2242,7 +2244,8 @@ Still open:
 - `mcp-call.request` carries `arguments` as `{ name, value }` with the value as JSON, and
   `mayStand`, which says whether the third answer can be recorded, and `askedForPrivateArguments`,
   which says the call is asked because its arguments are private, so `mayStand` is false and the
-  card says no stored answer covers it. `also` lists, as `arguments` does, each later call of the
+  card says no stored answer covers it. `askedByAClass` says a capability class the run is held to
+  asks about the tool, so `mayStand` is false and the card says so. `also` lists, as `arguments` does, each later call of the
   same round to the same tool that the answer covers, and is empty where the call is asked on its
   own. A `remember: true` sent where `mayStand` is false is read as a yes to the one call.
 - `session.new`, `session.open`, `session.fork`, `trust.reply`, `rules.reply` and

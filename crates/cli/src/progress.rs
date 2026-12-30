@@ -538,6 +538,8 @@ mod tests {
             id: bravebot_core::delegate::DelegateId::nth(n),
             kind: "reader".to_string(),
             task: format!("read part {n}"),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             stop: bravebot_core::cancel::DelegateStop::new(),
         }
     }

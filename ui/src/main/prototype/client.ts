@@ -9,6 +9,7 @@
 
 import { basename } from 'node:path'
 import { RpcAgentClient, RpcError, StaleActionError, type AgentSession, type HeldSession } from '../../../../packages/agent-client/src/common/index'
+import { loadSessionCore } from './core'
 import type { PrototypeAction, PrototypeOutcome, PrototypeState, PrototypeView } from '../../shared/prototype'
 import type { HostClientOptions } from './options'
 
@@ -63,6 +64,7 @@ export class HostClient {
     channel: Channel,
     private readonly changed: () => void,
   ) {
+    loadSessionCore()
     this.client = new RpcAgentClient(
       { write: (line) => channel.write(line) },
       {

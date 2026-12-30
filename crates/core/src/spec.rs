@@ -1638,18 +1638,21 @@ pub(crate) open spec fn mcp_reason_asks(reason: McpReason) -> bool {
 /// A server whose declaration asks about every call is asked about whatever a rule or a standing
 /// answer says (SERVERS-21). A call with private arguments is asked about whatever a rule or a
 /// standing answer says, since a rule about which tool may be called is not consent to hand a
-/// server the person's data (SERVERS-7, PERM-9). An `ask` or `deny` rule is never overturned by a
-/// standing answer. A call goes unasked only on an `allow` rule, or, where no rule matched, on an
-/// approved plan or on the person having said to stop asking.
+/// server the person's data (SERVERS-7, PERM-9). A call a capability class asks about is asked about
+/// whatever a rule or a standing answer says (SERVERS-34). An `ask` or `deny` rule is never
+/// overturned by a standing answer. A call goes unasked only on an `allow` rule, or, where no rule
+/// matched, on an approved plan or on the person having said to stop asking.
 pub(crate) open spec fn mcp_reason_is_sound(
     standing: McpStanding,
     public_arguments: bool,
+    class_asks: bool,
     rule: Decision,
     reason: McpReason,
 ) -> bool {
     let unasked = !mcp_reason_asks(reason);
     (standing == McpStanding::AskedEveryCall ==> !unasked)
         && (!public_arguments ==> !unasked)
+        && (class_asks ==> !unasked)
         && (rule == Decision::Ruled(Ruling::Ask) || rule == Decision::Ruled(Ruling::Deny)
         ==> !unasked)
         && (unasked ==> match reason {

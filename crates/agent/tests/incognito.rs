@@ -290,6 +290,7 @@ fn a_reach() -> bravebot_agent::reach::Grant {
         allowed: "2026-10-07".to_string(),
         lifetime: bravebot_agent::reach::Lifetime::Always,
         workspace: None,
+        identity: None,
     }
 }
 

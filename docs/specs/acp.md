@@ -51,8 +51,11 @@ prompt capabilities for text, links and images. It does not call the editor's fi
 methods, so bytes an editor holds reach the agent only as a prompt or an attachment. The options of
 [ACP-14](#ACP-14) are not
 a capability: the agent advertises nothing for them, and an editor reads them from the reply to
-`session/new`. The agent reads one capability of the editor, `elicitation.form`, from `initialize`,
-and with it puts the planner's own questions to the editor as forms ([ACP-16](#ACP-16)).
+`session/new`. The agent reads these capabilities of the editor from `initialize`: `elicitation.form`,
+with which it puts the planner's own questions to the editor as forms ([ACP-16](#ACP-16));
+`session.compaction` and `session.notices` ([ACP-17](#ACP-17)); `session.agents`
+([ACP-22](#ACP-22)); and `auth.terminal`, which decides how the sign-in methods are offered
+([ACP-15](#ACP-15)).
 
 The first prompt of a launch that is reporting crashes is preceded by one message of the session
 saying so, as [CRASH-12](crash-reports.md#CRASH-12) has it. It is a notification like any other
@@ -815,3 +818,77 @@ read as numbers, so none is cut ([ACP-6](#ACP-6)) and nothing is decided from a 
 `verified-by: bravebot_ui_bridge::acp::a_turn_that_never_waited_sends_no_retry_update`
 `verified-by: bravebot_ui_bridge::acp::a_turn_that_ends_while_waiting_clears_the_status_before_the_prompt_answers`
 `verified-by: bravebot_ui_bridge::acp::one_runs_wait_ending_does_not_clear_another_runs_status`
+
+<a id="ACP-22"></a>
+### ACP-22: a client that advertises `session.agents` is told the session's agents and where each stands, and nothing they printed
+
+`initialize`'s `clientCapabilities.session.agents` is read once, as `compaction` and `notices` are
+([ACP-17](#ACP-17)): present as an object means the client advertises `session.agents`, and absent,
+`null` or any other shape means it does not. A client that did not advertise it is sent no
+`agents_update`.
+
+Where it did, each `agents` event the bridge sends ([VIEW-35](terminal-transcript.md#VIEW-35)) is
+sent as one `agents_update` on the session that started the agents. It carries the whole list, as
+the event does, and the counts `started` and `working`. Each entry holds `position`, its index in
+the list, `id`, `kind`, `task`, `state` (`working`, `finished` or `failed`) and `note`. The `id` is
+the driver's spelling of the delegate's number and can recur, since a number used again after its
+first agent ended is a second agent, so an editor tells two entries apart by `position`. Neither is
+an address: this agent has no method that takes either, a delegate is not a session an editor can
+prompt, stop, answer for or send to, and nothing an editor sends is matched against an `id` or a
+`position`. An agent a turn or plan run cut off is sent as `failed` before the turn ends, as the
+event has it.
+
+`id`, `kind`, `task`, `state` and `note` are cut as a reply is ([ACP-6](#ACP-6)). The update is built
+from those five fields of each entry and the two counts, so a key the event carried beyond them is
+not sent. The event carries no line a delegate printed, no thought, no tool call and nothing it
+reported back ([VIEW-35](terminal-transcript.md#VIEW-35)), and nothing here reads the task or the
+note to decide anything. What a delegate says between its tool calls is not sent as a message to
+any client, as it is drawn nowhere ([WATCH-6](watching.md#WATCH-6)).
+
+**Not built:** a child session for an agent, so an editor cannot open, prompt, cancel or answer for
+one, and an update for each start or finish on its own. The list is sent whole, as the event is.
+
+**Why.** A person watching an editor has no other way to know that work is going on beside the
+turn. The window and the terminal draw the same list from the same event, so the editor is told what
+they are and no second rule decides when an agent starts, ends or is counted. Sending nothing a
+delegate printed keeps content that may have met untrusted bytes out of an editor's message, and an
+id that is not an address keeps a delegate out of the set of things a person addresses
+([ADDRESS-1](addressing-a-definition.md#ADDRESS-1)).
+
+`verified-by: bravebot_ui_bridge::acp::initialize_reads_the_agents_capability_only_as_an_object`
+`verified-by: bravebot_ui_bridge::acp::an_advertising_client_is_sent_the_agents_with_a_position_and_nothing_a_delegate_said`
+`verified-by: bravebot_ui_bridge::acp::a_client_that_did_not_advertise_agents_is_sent_nothing_for_them`
+`verified-by: bravebot_ui_bridge::acp::an_agents_event_with_no_list_is_not_sent`
+`verified-by: bravebot_ui_bridge::reporting::what_a_delegate_says_between_its_calls_is_not_a_message`
+
+<a id="ACP-23"></a>
+### ACP-23: a call a delegate made names the kind it holds and the call that started it
+
+A call made by a delegate is sent to the editor with a `_meta` object on its `tool_call` and on its
+`tool_call_update`, the extension field the protocol gives every update. `_meta` holds `subagentType`,
+the capability kind the delegate holds, and `parentToolCallId`, the editor id of the `spawn_agent`
+call that started it. Each is left out where it cannot be established, and `_meta` is left out where
+both are. The turn's own calls send none.
+
+The kind is one of `reader`, `checker` and `worker`, taken from the closed set the delegate's
+definition resolved to and never from the definition's own name, which is sent nowhere. Any other
+value sends no `subagentType`. The parent is resolved from the id dispatch gave the spawning call to
+the editor id of a `spawn_agent` call whose start was sent this turn. The id is kept after the
+call's finish, because the call finishes before its delegates start. An unknown or absent parent,
+such as the one of a delegate a board task started, or one that is not a `spawn_agent` call, sends
+no `parentToolCallId`. The resolution is made when the delegate's call starts, and its finish sends what its start sent and
+reads nothing of its own.
+
+Both come from the driver's record of the delegate when it started, which holds the spawning call
+and the kind it was given, and never from a call's arguments, results or output. Overlapping
+delegates each name their own parent, and a nested delegate names the call of the delegate that
+started it.
+
+`verified-by: bravebot_agent::tools::tests::delegate_offers::every_delegate_a_call_starts_is_reported_with_that_call_and_its_capability_kind`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_delegate_a_board_task_starts_is_reported_with_no_spawning_call`
+`verified-by: bravebot_agent::delegate_parent_call::a_delegate_is_reported_with_the_id_of_the_spawn_call_that_started_it_at_each_depth`
+`verified-by: bravebot_ui_bridge::acp::a_delegates_call_names_its_kind_and_the_call_that_started_it`
+`verified-by: bravebot_ui_bridge::acp::overlapping_delegates_name_their_own_parents`
+`verified-by: bravebot_ui_bridge::acp::a_call_sends_only_the_metadata_it_can_prove`
+`verified-by: bravebot_ui_bridge::acp::a_finish_sends_the_metadata_its_start_was_sent_with_and_none_it_names_itself`
+`verified-by: bravebot_ui_bridge::reporting::a_delegates_call_crosses_with_its_kind_and_spawning_call_and_the_turns_does_not`

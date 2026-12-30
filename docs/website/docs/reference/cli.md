@@ -12,7 +12,7 @@ bravebot 0.9.0: a general-purpose agent resistant to prompt injection
 Usage:
   bravebot                               Start an interactive session
   bravebot -i "<prompt>"                 Start an interactive session and send the prompt as its first turn
-  bravebot --plain                       Start a session in lines, taking nothing from the terminal
+  bravebot --plain [--fresh]             Session in lines, joining one running here unless --fresh
   bravebot "<task>" [--file <path>]...   Run a single task
   cat file | bravebot -p "<task>"        ...with piped input, never trusted
   bravebot --resume [id]                 Choose a session to pick up
@@ -26,6 +26,7 @@ Usage:
   bravebot doctor --push-identity [<host>/<owner>]  Ask GitHub which account each of your ssh keys pushes as
   bravebot bug-report                    Write the version, what doctor reports and the newest log's name to a file to attach to a bug report
   bravebot update                        Print the command that updates this copy
+  bravebot update --apply                Update an apt or dnf copy, after its package database confirms it and you answer yes
   bravebot auth login [way]              Sign in to a model service, listing every way when none is named
   bravebot auth logout <way>             Forget the stored Brave premium key, a gateway key, a ChatGPT or xAI sign-in, or the Google project block
   bravebot auth status [way]             Say whether a sign-in is usable, exiting 0 only if it is
@@ -44,7 +45,7 @@ Usage:
 |---|---|
 | `bravebot` | start an interactive session in the current directory |
 | `bravebot -i "<prompt>"`, `--interactive` | start the same session and send the prompt as its first turn ([below](#-i-prompt)) |
-| `bravebot --plain` | start a session in lines, drawing nothing ([below](#--plain)) |
+| `bravebot --plain [--fresh]` | start a session in lines, drawing nothing, or join the background session running in this directory ([below](#--plain)) |
 | `bravebot "<task>"` | run one task and print the reply |
 | `bravebot --resume`, `-r` | open the [Sessions screen](../using/sessions-screen.md) to choose a session to pick up; Esc leaves it for an ordinary session |
 | `bravebot --resume <id>` | resume that session by id |
@@ -58,6 +59,7 @@ Usage:
 | `bravebot doctor --push-identity [<host>/<owner>]` | print each ssh public key's fingerprint and the GitHub login that key pushes as. A key you chose for the owner at a run prompt is marked as chosen; `/reach keys` in the terminal client lists it and forgets it |
 | `bravebot bug-report` | write a text file to attach to a bug report ([below](#bug-report)) |
 | `bravebot update` | print the command that updates this copy, and run nothing ([below](#update)) |
+| `bravebot update --apply` | update a copy apt or dnf confirms it installed, after you answer yes ([below](#update)) |
 | `bravebot auth login [way]` | sign in to a model service, listing the ways when none is named ([below](#auth)) |
 | `bravebot auth logout brave` | forget the premium key `auth login brave` stored |
 | `bravebot auth logout gateway [id]` | forget a gateway key `auth login gateway` stored |
@@ -72,14 +74,14 @@ Usage:
 | `bravebot attach <id>` | draw a background session as a foreground one, and answer what it holds |
 | `bravebot reply <id> "<text>"` | send a background session its next prompt |
 | `bravebot sessions stop <id>` | stop a background session and keep its record |
-| `bravebot sessions import claude-code` | copy Claude Code's sessions for this directory in as words to read ([Sessions](../using/sessions.md#importing-sessions-from-claude-code)) |
+| `bravebot sessions import <claude-code\|opencode>` | copy that program's sessions for this directory in as words to read ([Sessions](../using/sessions.md#importing-sessions-from-claude-code)) |
 | `bravebot sessions search [workspace:<dir>] [since:<n>h\|d\|w] <text>` | print the ids and titles of past sessions that said it ([Sessions](../using/sessions.md#picking-one-back-up)) |
 | `bravebot sessions list [--json] [--limit <n>]` | print the sessions recorded for this directory, newest first ([Sessions](../using/sessions.md#picking-one-back-up)) |
 | `bravebot sessions delete <id>` | delete one session recorded for this directory, with its trail and search index ([Sessions](../using/sessions.md#deleting-a-session)) |
 | `bravebot sessions purge [--dry-run] [-y]` | delete every session recorded for this directory, asking first unless `-y` is given ([Sessions](../using/sessions.md#deleting-a-session)) |
 | `bravebot stats [--days <n>] [--models] [--project [<dir>]]` | total the sessions, turns and tokens, read and written, the recorded sessions spent, for every project or one ([below](#stats)) |
 | `bravebot stats compare <file> --baseline <id>` | set recorded runs of different swarm sizes side by side, by time and tokens to the same confirmed milestone ([below](#stats-compare)) |
-| `bravebot schedule add\|list\|remove\|run-now\|history\|pause\|resume\|pending\|clear` | run a prompt from a cron expression as a one-shot run, started by your crontab, a launchd job or a systemd timer ([below](#schedule)) |
+| `bravebot schedule add\|edit\|list\|remove\|run-now\|history\|pause\|resume\|pending\|clear` | run a prompt from a cron expression as a one-shot run, started by your crontab, a launchd job or a systemd timer ([below](#schedule)) |
 | `bravebot skill eval <name> [--model <model>] [--max-rounds <n>] [--max-tokens <n>] [--trust-workspace]` | run a skill's saved cases with the skill and without it and report both scores ([below](#skill-eval)) |
 | `bravebot mcp <command>` | declare, list, approve and remove MCP servers ([below](#mcp)) |
 | `bravebot permissions check <call>` | say which permission rule decides a tool call, and the file it is in ([below](#permissions-check)) |
@@ -115,6 +117,7 @@ Anything that is not a recognised flag or subcommand is treated as the task prom
 | `--max-rounds <n>` | stop the run when the agent asks for a round of tool calls past this many, and end on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
 | `--max-tokens <n>` | stop the run before a request once it has spent this many tokens, and end on status 8; a run expected to pass it answers on its last request without tools and also ends on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
 | `--max-seconds <n>` | stop the run before a request once it has run this many seconds, and end on status 8; no delegate is started with 30 seconds or fewer left ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
+| `--idempotency-key <key>` | run a one-shot request once for this key, and answer a retry with its result ([below](#--idempotency-key-key)) |
 | `--run-network <open\|closed>` | `closed` takes the network from a program the agent runs unless it needs to fetch or reach a remote ([`run.network`](../security/sandbox.md#runnetwork)) |
 | `--sandbox <mode>` | how far the programs the agent runs may reach: `strict`, `read-only` (which also stops the agent's file tools writing), `workspace-write` or `off`. Without it the mode is `workspace-write` ([`sandbox.mode`](../security/security.md)). Where a machine-level file pins `sandbox.mode`, a mode that reads more of the machine, writes more or both is refused, and the refusal says which and names the pinned mode to run with |
 | `--sandbox-allow-read <path>`, `--sandbox-deny-read <path>`, `--sandbox-allow-write <path>`, `--sandbox-deny-write <path>` | add a path or glob to one of the four lists that move what a program the agent runs reads and writes; repeatable ([`sandbox.filesystem`](../security/sandbox.md#sandboxfilesystem)) |
@@ -544,6 +547,9 @@ Progress, the message and the audit trail stay on stderr, exactly as they do wit
 given a different meaning, so a caller reading the fields it knows keeps working.
 `structured` is the reply as a JSON value when the run was given [`--output-schema`](#--output-schema-path),
 and `null` otherwise.
+`dependency_progress` lists, for a run with a [`swarm`](../customize/configuration.md#swarm) board,
+how each task that others depend on ended, once for each of them: `dependent`, `dependency`, `status`
+(`finished`, `failed` or `stopped`), `attempt` and `source`. It is empty otherwise.
 
 ## `--output-schema <path>`
 
@@ -611,6 +617,32 @@ refused with status 3 before the first round.
 turns, and a condition the conversation can never show to be met spends all ten.
 :::
 
+## `--idempotency-key <key>`
+
+```sh
+bravebot --json --idempotency-key deploy-notes-1482 -p "write the release notes"
+```
+
+For a script that may have to retry. Use a new key for each new request. The same key with the same
+command, in the same directory:
+
+- **while the first run is going**, waits for it and is given its result, sending nothing
+- **after it has ended**, is given its result and exit status, sending nothing. `--json` prints the
+  whole result object again, refusals and calls included; without it, the reply. A failure is a
+  result too, so to try a failed request again use a new key
+- **after it was killed or interrupted**, runs the request again and says so on stderr. What the
+  first run had already changed stays changed
+
+The key with another command or in another directory runs nothing and ends on status 9 (`BB1009`).
+The command is compared word for word, and a file it names is not read, so editing that file does
+not make a new request.
+
+The key is not available with piped input, `--input-format lines` or `--incognito`, and a scheduled
+run is given none. A run refused before anything was sent leaves the key unused.
+
+The record, which holds the result including the reply, is kept in `~/.bravebot/idempotency/`,
+readable only by you, and is removed after `retentionDays` (30 unless you set it).
+
 ## `--max-rounds <n>`, `--max-tokens <n>` and `--max-seconds <n>`
 
 ```sh
@@ -673,12 +705,13 @@ bravebot --json-stream -p "fix the failing test" | jq -c 'select(.event == "refu
 
 A `--json` run that also writes **one object per line on stdout as the run goes**, so a script can
 show progress, tell a hung run from a slow one, and keep what happened if the process is killed.
-Three kinds of event are written, each with `schema` and `event`:
+Four kinds of event are written, each with `schema` and `event`:
 
 | `event` | written when | other fields |
 |---|---|---|
 | `call` | a tool call finishes | `tool`, `target`, `refused`, as in the result object's `calls` |
 | `refusal` | a gate refuses something | `gate`, `principle`, `reason`, as in the result object's `refusals` |
+| `dependency_progress` | a board task that others depend on ends, one event for each | `dependent`, `dependency`, `status`, `attempt`, `source`, as in the result object's `dependency_progress` |
 | `usage` | the run's token usage changes, which is when a model request finishes | `tokens`, the cumulative counts |
 
 The last line is the result object, exactly what `--json` writes for the same run. It has no `event`
@@ -771,7 +804,7 @@ without `--input-format lines`. `--approve-input-lines` is also refused with `--
 Under `--incognito` no record is written, so each turn is carried on from the conversation held in
 memory for as long as the process runs. Every result names no session.
 
-A Node program can start this process and read the stream through [the TypeScript SDK](../using/sdk.md).
+A Node or Python program can start this process and read the stream through [the SDKs](../using/sdk.md).
 
 ## Continuing a session from a one-shot run
 
@@ -809,6 +842,7 @@ running in the background, and with `--agent` or `--mode manifest`.
 bravebot -i "fix the failing test in crates/parser"
 bravebot --dangerously-skip-permissions --interactive "fix the failing test, then run the suite"
 bravebot -i "review the diff" --model opus --effort high
+bravebot --model opus -i "review the diff"
 ```
 
 Opens the session a bare `bravebot` opens and sends the prompt as its first turn, as though you had
@@ -819,15 +853,17 @@ working directory included, and leaving at one of them sends nothing. A prompt o
 one-shot run.
 
 The prompt is one argument, so quote it; its line breaks are kept. Characters a terminal draws as
-nothing are removed from it, as from a paste, and the session says how many. `-i` goes first, and
-the flags that combine with every way of starting go anywhere around it, as they do with a bare
-`bravebot`. Only `--model <name>` and `--effort <level>` may follow the prompt, in either order. They
-apply to this session only and are recorded nowhere, so the next session opens on the model and level
-it would have without them. A blank name or a word that is no level is refused with the argument
-status, and a model that nothing serves ends the start before the screen opens, as it does for a
-one-shot run. `/model` and `/effort` change them once the session is open as they always do.
-`--file` and the other options for a task belong to a one-shot run and are refused here rather
-than ignored.
+nothing are removed from it, as from a paste, and the session says how many.
+
+`--model <name>` and `--effort <level>` go before `-i` or after the prompt, in either order, and the
+last of a repeat is used. The flags that combine with every way of starting go anywhere around `-i`,
+as they do with a bare `bravebot`. `--model` and `--effort` apply to this session only and are
+recorded nowhere, so the next session opens on the model and level it would have without them. A
+blank name or a word that is no level is refused with the argument status, and a model that nothing
+serves ends the start before the screen opens, as it does for a one-shot run. `/model` and `/effort`
+change them once the session is open as they always do. `--file` and the other options for a task
+belong to a one-shot run and are refused here rather than ignored. Where one comes before `-i`, the
+refusal names it.
 
 It is refused with the argument status when no prompt follows it, after `--resume`, `--continue`,
 `--fork`, `--from-pr` or `--bg`, and where stdin or stdout is not a terminal, since there is nothing
@@ -886,7 +922,21 @@ lines about the directory from it to be asked again.
 
 stdin must be a terminal, and `--plain` is refused where it is not, naming `-p` as the invocation
 that reads a pipe. It composes with `--incognito`, `--dangerously-skip-permissions`, `--settings` and
-`--agent`, and with nothing else: it starts a session rather than describing one.
+`--agent`, and with `--fresh` written after it, and with nothing else: it starts a session rather
+than describing one.
+
+**A background session running in this directory is joined instead.** Where exactly one
+[background session](../using/sessions.md#sessions-in-the-background) is running and was started in
+the directory you are in, `bravebot --plain` says so and does what `bravebot attach` does with it:
+what the session holds is drawn, your lines go to it, and `/detach` or the end of the input leaves
+it running. A link to the directory counts as the directory; a directory above or beneath it does
+not. Where several are running there, the line is refused and names their ids.
+
+`bravebot --plain --fresh` starts a new session whatever is running. So do `--incognito`, which
+reads no list of sessions, and a directory where nothing is running. A session that is already
+running keeps what it was started with, so a line with `--agent`, `--settings`,
+`--dangerously-skip-permissions` or another flag that would not reach it does not join it: it says
+so and starts a new session with the flag.
 
 **What it does not have**, each being a thing the interface draws or a thing that needs what it
 draws: the scroller and its search, the key list, the slash commands, `@` naming a file, a picture on
@@ -951,10 +1001,11 @@ with no home directory, is told a report is not available.
 
 ```sh
 bravebot update
+bravebot update --apply
 ```
 
-Prints the command that updates this copy, and runs nothing. Seven installations have a command it
-can name:
+With no argument it prints the command that updates this copy, and runs nothing. Seven
+installations have a command it can name:
 
 | How this copy was installed | What it prints |
 |---|---|
@@ -979,7 +1030,19 @@ over the path that script recorded.
 
 It asks nothing of any registry, so the command is the same whether or not a newer version has been
 published and no version is named. Whether one is out is said once at the top of an interface
-session instead. Any argument is refused with status 2.
+session instead. Any argument but `--apply` is refused with status 2.
+
+`bravebot update --apply` runs the update for one kind of copy: `/usr/bin/bravebot` on Linux, where
+dpkg or rpm says the `bravebot` package owns it and the file still matches what the package
+installed. It shows the path and the commands, and runs them when you answer `y` or `yes`:
+`sudo /usr/bin/apt-get update` and `sudo /usr/bin/apt-get install --only-upgrade bravebot`, or
+`sudo /usr/bin/dnf upgrade bravebot`. `sudo` and the package manager ask their own questions as
+usual, and nothing is restarted.
+
+Anything else is refused with status 1 and nothing runs: an npm, script, Homebrew or WinGet copy, a
+build from source, a changed binary, or a package dpkg holds no digest for, which can be upgraded
+with the printed command. With no terminal to ask on it is refused with status 2.
+`BRAVEBOT_INSTALLED_VIA` and the install records have no effect on `--apply`.
 
 ## `--vet`
 
@@ -1420,6 +1483,7 @@ that says the run succeeded changes nothing, because the command reads no report
 
 ```sh
 bravebot schedule add --cron "<five fields>" --prompt "<text>" [--dir <path>] [--scheduler crontab|launchd|systemd] [--deliver-to <program>] [--quiet] [--cap <limit> --per day|week|month|year [--zone <name>]] [--accept-edits | --dangerously-skip-permissions]
+bravebot schedule edit <id> [--cron "<five fields>"] [--prompt "<text>"] [--revision <n>]
 bravebot schedule list
 bravebot schedule remove <id>
 bravebot schedule run-now <id>
@@ -1496,6 +1560,13 @@ starts no run, delivers nothing, says that the entry has spent its cap and is re
 A run is stopped before the request that would pass what it was given, so the last request can carry
 it past the cap. A run that is killed before it settles is charged all it was given. A cap is set
 only by `add`: to change one, remove the entry and add it again, which starts a new count.
+
+`edit <id>` replaces the expression, the prompt or both, and keeps the id, history, pending question,
+pause, directory, mode, destination, `--quiet`, cap, zone and scheduler. It is typed at a terminal.
+Each edit adds one to the entry's revision, which starts at 1 and which `list` shows above 1.
+`--revision <n>` refuses the edit unless the entry is still at revision `<n>`. A new expression
+replaces the scheduler's job in place, and if the scheduler does not take it the old job, expression
+and prompt are put back. The expression of a launchd entry cannot be changed while it is running.
 
 `pause <id>` stops an entry from running and keeps its line and its prompt. `resume <id>` lets it
 run again, and `list` shows `paused`, `failing (<n> consecutive failures)` (once the last three or
@@ -1782,6 +1853,7 @@ different things to do about a failed run.
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` gave, and it did not hold |
 | 8 | `BB1008` | reached the limit `--max-rounds`, `--max-tokens` or `--max-seconds` gave it, and stopped before going past it, or answered at `--max-tokens` on a last request without tools |
+| 9 | `BB1009` | was given an `--idempotency-key` already used for another request, so nothing ran |
 
 Only the transport's own failures are status 5. A non-success answer from the service is the service
 answering, so a refused credential is a configuration problem rather than a connection to retry.

@@ -570,6 +570,61 @@ mod tests {
         );
     }
 
+    /// BOT-15, BOT-16, MEMORY-15. Where the definition's memory is withdrawn for the folder, the
+    /// consolidation is not sent and the carry-over stays owed, and once the memory is restored
+    /// the carry-over goes out.
+    ///
+    /// Rejects: a consolidation or carry-over turn sent for a withdrawn memory, and a carry-over
+    /// that is dropped instead of left owed.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_withdrawn_memory_is_sent_no_consolidation_and_keeps_its_carry_over_owed() {
+        if !crate::test_profile::in_isolated_profile() {
+            return;
+        }
+        let home = bravebot_agent::home::directory().expect("a state directory");
+        let data =
+            bravebot_agent::bots::data_folder(bravebot_agent::bots::System::current(), |name| {
+                std::env::var_os(name)
+            })
+            .expect("the data folder");
+        let work = home.join("withdrawn-work");
+        std::fs::create_dir_all(&work).expect("the folder");
+        std::fs::create_dir_all(&data).expect("the data folder");
+        let row = serde_json::json!({
+            "slug": "keeper", "name": "Keeper", "purpose": "keeps notes", "avatar": "k",
+            "home": "/work", "definition": "keeper", "archived": 0, "retired": 0,
+            "created": 1, "updated": 1, "conversations": []
+        });
+        std::fs::write(
+            bravebot_agent::bots::bots_file(&home),
+            serde_json::json!({ "bots": [row] }).to_string(),
+        )
+        .expect("the bots file");
+        let workspace = bravebot_agent::Workspace::new(&work).expect("a workspace");
+        bravebot_agent::memory::withdraw(&workspace, &home, "keeper").expect("withdrawn");
+        let mut session = crate::state::Session::new("none").in_workspace(&work);
+        session.as_bot("keeper".to_string());
+        session.owe_consolidation();
+        session.owe_carry_over();
+        let next = crate::app::turns::next_after_a_turn(&mut session, |_| Ok(None)).expect("next");
+        assert!(
+            next.is_none(),
+            "a turn was sent for a withdrawn memory: {next:?}"
+        );
+        assert!(
+            session.carry_over_is_owed(),
+            "the carry-over was dropped and not left owed"
+        );
+        assert!(!session.a_turn_is_running());
+
+        bravebot_agent::memory::restore(&workspace, &home, "keeper").expect("restored");
+        let after = crate::app::turns::next_after_a_turn(&mut session, |_| Ok(None)).expect("next");
+        let (carry, wrote) = after.expect("the carry-over was not sent after the restore");
+        assert!(carry.contains(".bravebot-ui/bots/keeper.md"), "{carry}");
+        assert_eq!(wrote, crate::app::turns::Wrote::Consolidation);
+    }
+
     #[test]
     fn a_consolidation_task_is_tagged_and_raises_the_flag_and_a_refused_one_clears_it() {
         let root = crate::testutil::scratch_dir("bot-composed");

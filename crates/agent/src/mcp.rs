@@ -1348,6 +1348,7 @@ impl Session {
         Offer {
             session: self.clone(),
             tools,
+            outside_a_class: Vec::new(),
             round: Round::default(),
             deferred: false,
             loaded: Vec::new(),
@@ -2805,6 +2806,9 @@ impl Round {
 pub struct Offer {
     session: Session,
     tools: Vec<Offered>,
+    /// The tools a capability class took out of this offer, each as its wire name, its alias and
+    /// its word, so a call to one is refused naming the class (SERVERS-34).
+    outside_a_class: Vec<(String, String, String)>,
     /// What the round now running holds for the tools of servers.
     round: Round,
     /// Whether the tools are offered by name only until one is loaded (SERVERS-16).
@@ -2950,6 +2954,24 @@ impl Offer {
         self
     }
 
+    /// This offer for a run that is sent `list`, a tool list built before the offer was
+    /// (DELEGATE-35). Where `list` lacks the definition of one of these tools, the offer is deferred,
+    /// so `load_tool` supplies it, and a tool whose definition `list` holds counts as loaded. Only
+    /// the names are read.
+    pub fn sent_with(mut self, list: &[Tool]) -> Self {
+        let held: Vec<String> = self
+            .tools
+            .iter()
+            .filter(|tool| list.iter().any(|sent| sent.function.name == tool.wire))
+            .map(|tool| tool.wire.clone())
+            .collect();
+        if held.len() < self.tools.len() {
+            self.deferred = true;
+        }
+        self.loaded = held;
+        self
+    }
+
     /// Whether the tools are offered by name only until one is loaded.
     pub fn is_deferred(&self) -> bool {
         self.deferred
@@ -3023,6 +3045,33 @@ impl Offer {
             held.contains(&Capability::McpCall(ServerAlias::new(tool.alias.as_str())))
         });
         self
+    }
+
+    /// This offer less every tool a capability class the run is held to does not cover
+    /// (SERVERS-34). The kernel refuses such a call whatever was offered.
+    pub fn inside_classes<S: Sink>(mut self, policy: &Policy<'_, S>) -> Self {
+        let outside = &mut self.outside_a_class;
+        self.tools.retain(|tool| {
+            let covered = policy.mcp_class_covers(&tool.alias, &tool.drawn.name);
+            if !covered {
+                outside.push((
+                    tool.wire.clone(),
+                    tool.alias.clone(),
+                    tool.drawn.name.clone(),
+                ));
+            }
+            covered
+        });
+        self
+    }
+
+    /// The alias and word of the tool under this wire name, where a capability class took it out
+    /// of this offer (SERVERS-34).
+    pub fn outside_a_class(&self, wire: &str) -> Option<(&str, &str)> {
+        self.outside_a_class
+            .iter()
+            .find(|(name, ..)| name == wire)
+            .map(|(_, alias, tool)| (alias.as_str(), tool.as_str()))
     }
 
     /// Whether the declaration of the server `alias` says every call to it is asked about
@@ -3152,6 +3201,7 @@ pub(crate) fn offer_for_test(entries: &[(&str, &str, &str)]) -> Offer {
                 },
             })
             .collect(),
+        outside_a_class: Vec::new(),
         round: Round::default(),
         deferred: false,
         loaded: Vec::new(),
@@ -3469,15 +3519,18 @@ pub(crate) fn call<S: Sink, C: Confirmer, R: Reporter>(
                     .collect()
             })
             .collect();
+        // Read from the alias and tool the call names, which is all a class decides on.
+        let classed = policy.mcp_class_asks(alias, tool);
         let request = McpCallRequest {
             alias: alias.to_string(),
             tool: tool.to_string(),
             arguments: shown,
             also,
             description: offer.description(alias, tool),
-            may_stand: session.may_stand() && !every_call && !private,
+            may_stand: session.may_stand() && !every_call && !private && !classed,
             asked_for_private_arguments: private && !every_call,
             asked_every_call: every_call,
+            asked_by_a_class: classed && !private && !every_call,
         };
         let answer = confirmer.confirm_mcp_call(&request);
         if !answer.unasked {

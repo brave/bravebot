@@ -81,7 +81,13 @@ test('structured decisions explain refusals without interpreting arbitrary prose
   assert.match(auditDescription(routing).title, /Untrusted data/)
   assert.doesNotMatch(auditDescription({ ...routing, role: 'content' }).title, /destination/)
   assert.deepEqual(auditDescription({ kind: 'future_event' }), { title: 'Audit event', detail: 'future_event' })
-  for (const kind of ['gate_passed', 'gate_blocked', 'observed', 'slot_written', 'slot_deferred', 'declassified', 'action_field']) assert.notEqual(auditDescription({ kind }).title, 'Audit event')
+  for (const kind of ['gate_passed', 'gate_blocked', 'observed', 'slot_written', 'slot_deferred', 'declassified', 'action_field', 'dependency_progress', 'changed_paths']) assert.notEqual(auditDescription({ kind }).title, 'Audit event')
+})
+
+test('a dependency record is named informational and is not drawn as a refusal', () => {
+  const record = { kind: 'dependency_progress', source: 'driver', informational: true, dependent: 'test', dependency: 'build', status: 'failed', attempt: 2, refusal: false }
+  assert.equal(isRefusal(record), false)
+  assert.deepEqual(auditDescription(record), { title: 'Dependency progress (informational)', detail: 'test depends on build · failed · attempt 2' })
 })
 
 test('the verdict decides a refusal, and an unreadable one is drawn as a refusal rather than dropped', () => {
@@ -105,6 +111,18 @@ test('the service is kept only from a turn that ran on the session model', () =>
     { service: '', sessionModel: true }, { service: 7, sessionModel: true }, { sessionModel: 'true', service: 'Brave' }]) {
     assert.equal(receiveTurn({}, done(1, data))[1].service, undefined, JSON.stringify(data))
   }
+})
+
+test('a record of changed files is drawn from the pictured names and says when the list is not whole', () => {
+  const record = { kind: 'changed_paths', operation: 'job', paths: ['a\u001b.txt'], omitted: 2, complete: false }
+  assert.deepEqual(auditDescription(record, { paths: 'a\u241b.txt' }),
+    { title: 'Files changed across a background command', detail: 'a\u241b.txt · 2 more not listed · The list may be incomplete' })
+  assert.deepEqual(auditDescription({ ...record, operation: 'line', omitted: 0, complete: true }, { paths: 'b.txt' }),
+    { title: 'Files changed across a command', detail: 'b.txt' })
+  assert.equal(auditDescription({ ...record, operation: 'checkout', omitted: 0, complete: true }, { paths: 'c.txt' }).title,
+    'Files in a checkout that differ from its commit')
+  // No words from the bridge, so no name is drawn.
+  assert.equal(auditDescription({ ...record, omitted: 0 }).detail, 'The list may be incomplete')
 })
 
 test('a record is drawn from the words the bridge pictured, and the renderer holds no definition of a control character', () => {

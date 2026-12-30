@@ -97,6 +97,7 @@ fn answer(
                 may_delegate: false,
                 in_checkout: false,
                 kind: "reader",
+                id: bravebot_core::delegate::DelegateId::nth(1),
             });
         }
         tools.team = team;

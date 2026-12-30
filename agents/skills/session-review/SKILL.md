@@ -65,6 +65,13 @@ for every session with a new note, and a session whose summary is empty is left 
   again after this skill improves.
 - **`workspace:<dir>`**: only the sessions that ran in that directory.
 - **`dry-run`**: review and draft, post nothing and write no marker.
+- **`prompts`** (`session-review.py prompts [--since DAYS] [--workspace DIR] [--json]`): no model,
+  no issue and no marker. Counts the permission prompts of the sessions written in the last
+  `DAYS` days (default 7), from the digests: prompts asked and answered by reason, the commands
+  run in the turns that asked, and the turns by permission mode. It prints counts, program names
+  and one word after a few well-known programs, and no argument, path or session id, so a person
+  can paste it to the team. Use it to choose which scopes, rules or sandbox work would remove the
+  most prompts.
 
 ---
 

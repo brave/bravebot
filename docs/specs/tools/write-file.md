@@ -369,6 +369,20 @@ produce the bytes. The destination stays a path the planner named and a person a
 nothing the picture holds chooses where it lands. The extension is compared with a closed table, so
 a PNG is not saved under a name such as `run.sh`.
 
+**A fetched body under a picture's or a PDF's name.** A `contents_ref` that names a slot `fetch_url`
+filled, with a `path` the planner names whose extension is one of those above, compared without
+regard to case, is refused before anybody is asked, and nothing is written. The planner is told that
+the slot holds decoded text and not the bytes the server sent, and is sent to `download_url`, or to
+the tool `load_tool` lists for downloading a URL to a file, only as
+[TOOL-6](tool-surface.md#TOOL-6) allows. Which slots `fetch_url` filled is the driver's record of the
+tool that filled them: no byte of the body and no media type the server named takes part. A fetched
+body is written to any other name. A `path_ref` is not refused, since its extension may not be read.
+A processor's answer made from a fetched body is another slot and is not refused.
+
+The refusal is there because decoded text under such a name is a file no program opens, and the
+planner would be told it was created. An ASCII-only PDF comes through the decoding unchanged and is
+refused too, since telling it apart would mean reading the body; `download_url` saves it.
+
 `verified-by: bravebot_agent::turn::a_picture_slot_is_written_as_the_file_it_encodes_after_the_person_approves`
 `verified-by: bravebot_agent::turn::a_picture_from_a_vouched_for_file_is_written_at_the_label_its_file_had`
 `verified-by: bravebot_agent::turn::a_picture_write_the_person_refuses_writes_nothing`
@@ -376,6 +390,9 @@ a PNG is not saved under a name such as `run.sh`.
 `verified-by: bravebot_agent::turn::a_picture_is_written_only_to_a_path_with_the_extension_its_type_has`
 `verified-by: bravebot_agent::turn::a_picture_is_not_written_to_a_name_the_planner_was_never_shown`
 `verified-by: bravebot_agent::mcp::a_picture_a_server_returns_can_be_written_to_a_file_the_person_approves`
+`verified-by: bravebot_agent::turn::a_fetched_body_is_not_written_under_a_picture_or_pdf_name`
+`verified-by: bravebot_agent::turn::a_fetched_body_is_written_to_a_name_the_planner_was_never_shown`
+`verified-by: bravebot_agent::tools::tests::editing::the_refusal_of_a_fetched_body_names_download_url_only_as_the_list_allows`
 
 <a id="WRITE-10"></a>
 ### WRITE-10: an approved write lands whole, or a failed body leaves the destination as it was
@@ -393,23 +410,30 @@ could be written, and that holds for a file written in place too, as the next pa
 file at the destination that this account may not write is refused before any new file is made,
 and keeps its bytes.
 
-**A file whose other names cannot all be found is written in place.** A file is written in place
-where it may have a hard link that the write does not know of.
+**On Unix, a file with a name the write did not find is not written in place.** A file is written in place
+where it may have a hard link that the write does not know of, so that every name the write found
+holds the new bytes.
 On Unix that is a file with more than one link whose names the walk of
 [TRUST-4](../trust-map.md#TRUST-4) could not all find, because it reached its cap or could not
 list a directory. The decision is made from the link count and the walk alone, and no byte of the
 file is read. The whole body is first written to a new file in the same directory, as above, and
-only once it is complete are its bytes copied into the file at the destination, opened in place and
-truncated, and the new file is removed. Every name of the file then holds the new bytes, and the
-write is recorded and completed as [trust-map.md](../trust-map.md) says for a lookup that did not
-finish. A body that fails before it is complete leaves the file and every one of its names with
+only once it is complete are its bytes copied into the file at the destination, opened in place.
+Before the file is truncated, the link count of the file as opened is compared with the number of
+names the walk found, this one included. A file with more links than that has a name the write did
+not find, which can be outside every directory the session may write, so the write is refused with
+an error that says so and nothing is written: the file and every one of its names keep the bytes
+they had, and the new file is removed. A trusted write that is not staged and a put back of old
+bytes by a rewind or `/hunks` are written in place in the same way and are refused by the same
+comparison, so none of them changes a file that has a name outside the working directory. Where
+every name was found, they are all in directories the session may write, and each holds the new
+bytes. A body that fails before it is complete leaves the file and every one of its names with
 the bytes they had. A copy into the file that fails part way leaves the file holding part of the
 new bytes. A file this account may not write is still refused first, and the write keeps every
 other check. On Unix the name is opened without following a link, so a link put at it after it was
 resolved fails the write. On Windows and every other host that is not
 Unix, the standard library gives no link count and no hard link is looked for, so the write cannot
-know of other links. Every file already at the destination is written in place, and only a name
-that holds no file gets a new file by rename. On Unix:
+know of other links and cannot refuse one. Every file already at the destination is written in
+place, and only a name that holds no file gets a new file by rename. On Unix:
 
 - A link inside the workspace to a file stays a link to that file, and the file takes the new
   bytes.
@@ -496,7 +520,9 @@ directory. A stopped write leaves its new file behind, as said above.
 `verified-by: bravebot_agent::workspace::a_staged_write_records_its_backup_and_every_name_whether_it_lands_or_fails`
 `verified-by: bravebot_agent::workspace::a_hard_link_a_staged_write_left_holding_untrusted_bytes_stays_untrusted`
 `verified-by: bravebot_agent::workspace::a_hard_link_stays_untrusted_when_a_second_walk_of_the_links_would_stop`
-`verified-by: bravebot_agent::workspace::a_file_whose_hard_links_cannot_all_be_found_is_written_in_place`
+`verified-by: bravebot_agent::workspace::a_file_whose_hard_links_cannot_all_be_found_is_not_written`
+`verified-by: bravebot_agent::workspace::an_approved_write_of_a_file_with_an_unfound_hard_link_is_refused_and_changes_neither_name`
+`verified-by: bravebot_agent::workspace::a_write_in_place_does_not_change_a_file_hard_linked_to_one_outside`
 `verified-by: bravebot_agent::workspace::a_streamed_body_that_fails_leaves_a_file_written_in_place_as_it_was`
 `verified-by: bravebot_agent::workspace::a_link_put_at_a_name_written_in_place_fails_the_write_and_is_not_followed`
 `verified-by: bravebot_agent::workspace::a_link_put_at_the_resolved_name_gives_the_stage_no_mode`

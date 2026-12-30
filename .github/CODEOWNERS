@@ -11,6 +11,7 @@
 /Cargo.toml @bbondy
 /crates/*/Cargo.toml @bbondy
 /uniffi-bindgen/Cargo.toml @bbondy
+/session-wasm-bindgen/Cargo.toml @bbondy
 /fuzz/Cargo.toml @bbondy
 /apps/android/gradle/libs.versions.toml @chrislacy
 /apps/android/*.gradle.kts @chrislacy
@@ -32,6 +33,7 @@
 # Lockfiles: they pin what is actually installed and built.
 /Cargo.lock @bbondy
 /uniffi-bindgen/Cargo.lock @bbondy
+/session-wasm-bindgen/Cargo.lock @bbondy
 /fuzz/Cargo.lock @bbondy
 /apps/android/app/gradle.lockfile @chrislacy
 /apps/android/settings-gradle.lockfile @chrislacy
