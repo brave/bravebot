@@ -1171,6 +1171,24 @@ fn discover_given<S: Sink>(
     // A front end checked the text before it was carried, so a refusal here is one `read_given`
     // already made and the run never started.
     for (origin, read) in read_given(&text).into_iter().flatten() {
+        // `doctor` names a file's unread keys and takes no `--agents`, so an entry's are said here,
+        // a mistyped limit among them. The keys `admit` has a sentence for are left to it.
+        if let Read::Definition { definition, .. } = &read {
+            let keys: Vec<String> = definition
+                .unread_keys()
+                .iter()
+                .filter(|key| !is_a_restriction_nothing_applies(key))
+                .map(|key| key.escape_debug().to_string())
+                .collect();
+            if !keys.is_empty() {
+                notices.push(Notice::from_message(t!(
+                    doctor_definition_keys_unread,
+                    definition = &origin,
+                    count = keys.len() as i64,
+                    keys = keys.join(", ")
+                )));
+            }
+        }
         admit(read, &origin, definitions, notices);
     }
 }

@@ -1602,7 +1602,11 @@ fn an_entry_of_agents_is_a_definition_in_a_checkout_nobody_vouched_for() {
     assert_eq!(found.kind(), Kind::Worker);
     assert_eq!(found.prompt().trim(), "First line.\nSecond.");
     assert_eq!(found.unread_keys(), ["hooks".to_string()]);
-    assert!(said.is_empty(), "{said:?}");
+    // `doctor` takes no `--agents`, so the key is said where the entry is resolved.
+    assert_eq!(
+        said,
+        ["--agents inline-reviewer declares hooks, which nothing here reads"]
+    );
 }
 
 /// ADDRESS-16: an entry has the last word on a name and is narrowed by the files of that name, so

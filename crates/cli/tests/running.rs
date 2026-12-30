@@ -21681,6 +21681,7 @@ fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
             "does not run in a mode that answers every question. Use a one-shot run (-p)",
         ),
         (&["--bg", "--agent", "reviewer", "fix it"][..], "--agent"),
+        (&["--bg", "--agents", "{}", "fix it"][..], "--agents"),
         (
             &["--bg", "--system-prompt", "be brief", "fix it"][..],
             "--system-prompt",
@@ -36839,6 +36840,12 @@ fn a_link_that_asks_for_more_or_is_switched_off_starts_nothing() {
         &[
             "--agent",
             "reviewer",
+            "--handle-uri",
+            "bravebot://open?prompt=hi",
+        ][..],
+        &[
+            "--agents",
+            "{}",
             "--handle-uri",
             "bravebot://open?prompt=hi",
         ][..],

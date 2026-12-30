@@ -929,8 +929,9 @@ doctor-skill-keys-unread =
         [one] { $skill } declares { $keys }, which nothing here reads
        *[other] { $skill } declares { $keys }, none of which anything here reads
     }
-# A key a delegate definition declared that nothing here reads. The definition is its file's path and
-# the keys are that file's own words, joined with a comma, both from a source somebody vouched for.
+# A key a delegate definition declared that nothing here reads. The definition is its file's path, or
+# "--agents reviewer" for an entry of that flag, and the keys are its own words, joined with a comma,
+# both from a source somebody vouched for.
 doctor-definition-keys-unread =
     { $count ->
         [one] { $definition } declares { $keys }, which nothing here reads
