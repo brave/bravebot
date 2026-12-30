@@ -41665,6 +41665,10 @@ fn a_redirection_reopened_through_a_link_an_earlier_part_made_distrusts_the_file
         "the file a later open of the destination reached reads back trusted"
     );
     assert!(
+        outcome.trust.distrusted_by_a_redirection("real.txt"),
+        "the redirection was not recorded as why the later open's file is untrusted"
+    );
+    assert!(
         outcome.trust.is_trusted("control.txt"),
         "a file the line did not write was distrusted"
     );

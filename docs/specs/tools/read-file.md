@@ -642,9 +642,11 @@ redirection leaves a file untrusted that was not untrusted before the line, incl
 failed or was cancelled. Every rule written at the name afterwards replaces it: a vouch, a write, a
 distrust or a withdrawal. Delegates share the record, so one that did not run the line is told too.
 
-A file that was already untrusted gets no sentence, and neither does a read by `path_ref`, whose
-name the planner is not told. The record is held for the running session only, so after a resume
-the file is still quarantined and the sentence may be absent. `search` results carry no sentence.
+A file that was already untrusted for another reason gets no sentence, and a later redirection into
+a file an earlier one left untrusted keeps the record. A read by `path_ref` gets no sentence either,
+since the planner is not told that file's name. The record is held for the running session only, so
+after a resume the file is still quarantined and the sentence may be absent. `search` results carry
+no sentence.
 
 **Why.** A file the planner has read and appended to stops being readable after the append, and a
 reference alone does not say what changed. The planner repeats the append, and a delegate that did
