@@ -3704,7 +3704,9 @@ key, so each firing runs.
 lock of the same name, readable only by the user ([STATE-1](state-directory.md#STATE-1)). It holds a
 digest of the request and, once ended, the status and the result object, reply included. It is
 removed with the other files the retention period covers ([STATE-4](state-directory.md#STATE-4)),
-after which the key is unused again.
+after which the key is unused again. A run that asks for a key also treats a record past the period,
+which no run holds, as unused: one answered from a record starts no session and so no sweep. Where
+the period cannot be determined, nothing expires.
 
 **Why.** A script that lost a reply cannot tell it from a request that never started, and running it
 again can repeat what it did to the workspace.
@@ -3714,5 +3716,12 @@ again can repeat what it did to the workspace.
 `verified-by: bravebot_cli::running::a_keyed_run_that_was_killed_is_taken_over`
 `verified-by: bravebot_cli::running::a_keyed_run_that_failed_is_answered_with_the_same_failure`
 `verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_that_sends_nothing`
+`verified-by: bravebot_cli::running::a_keyed_run_is_answered_again_with_the_delegates_it_started`
+`verified-by: bravebot_cli::running::a_key_whose_record_is_past_the_retention_period_is_unused_again`
+`verified-by: bravebot_cli::running::bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal`
+`verified-by: bravebot_session::idempotency::a_record_past_the_retention_period_leaves_the_key_unused`
+`verified-by: bravebot_session::idempotency::a_record_a_run_holds_is_not_expired_at_any_age`
+`verified-by: bravebot_session::idempotency::bytes_that_are_not_utf8_are_not_merged_with_their_lossy_reading`
+`verified-by: bravebot_schedule::schedule::the_stored_prompt_is_the_one_word_after_dash_p_unchanged`
 `verified-by: bravebot_session::idempotency::a_record_that_cannot_be_read_is_an_error_and_not_an_unused_key`
 `verified-by: bravebot_session::idempotency::a_sweep_removes_ended_records_past_the_cutoff_and_leaves_held_ones`

@@ -2240,7 +2240,7 @@ fn run_and_report(
             });
 
             if let (Some(claim), Some(result)) = (claim, &rendered) {
-                keyed::keep(claim, ending, result);
+                keyed::keep(claim, ending, true, result);
             }
             let finished = Finished {
                 reply: rendered
@@ -2649,7 +2649,7 @@ fn report_a_failed_turn(
             reporter.notices(),
         );
         if let Some(claim) = claim {
-            keyed::keep(claim, ending, &result);
+            keyed::keep(claim, ending, false, &result);
         }
         if as_json {
             say_the_result(&result);

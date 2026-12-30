@@ -57,6 +57,9 @@ pub struct Outcome {
     pub status: u8,
     /// The result object of CLI-12, as the line the run renders it to.
     pub result: String,
+    /// Whether the run ended with a reply to write, which a turn that failed did not. Kept so that
+    /// nothing about the reply has to be read to say it again.
+    pub replied: bool,
 }
 
 impl Outcome {
@@ -134,6 +137,10 @@ impl Drop for Claim {
 /// Ask for `key` under the state directory `state`, waiting for a run that holds it for the same
 /// request. `waiting` is called once before the wait begins.
 ///
+/// A record last written before `expired_before`, which no run holds, is past the retention period
+/// and leaves the key unused, whether or not a sweep has reached it (STATE-4). `None` expires
+/// nothing.
+///
 /// A key used for another request is a conflict whether or not that run has ended. A record that
 /// cannot be read is an error, never a key nobody has used: running again is what the key is there
 /// to prevent.
@@ -141,6 +148,7 @@ pub fn claim(
     state: &Path,
     key: &str,
     request: &Request,
+    expired_before: Option<SystemTime>,
     waiting: impl FnOnce(),
 ) -> io::Result<Claimed> {
     let directory = state.join(DIRECTORY);
@@ -149,11 +157,16 @@ pub fn claim(
     let record = directory.join(format!("{name}.json"));
     let lock = directory.join(format!("{name}.lock"));
 
+    let expired =
+        |record: &Path| expired_before.is_some_and(|cutoff| written_before(record, cutoff));
+
     let mut waiting = Some(waiting);
     loop {
         // Read before the lock is asked for: a different request is refused without waiting, and
         // an ended one is replayed without contending with anyone.
-        if let Some(found) = read(&record)? {
+        if !expired(&record)
+            && let Some(found) = read(&record)?
+        {
             if found.request != request.0 {
                 return Ok(Claimed::Conflict);
             }
@@ -183,6 +196,10 @@ pub fn claim(
                 continue;
             }
             Err(TryLockError::Error(error)) => return Err(error),
+        }
+        // Asked once held, so a run that has just written its result is not taken for an old one.
+        if expired(&record) {
+            std::fs::remove_file(&record)?;
         }
         let took_over = match read(&record)? {
             Some(found) if found.request != request.0 => return Ok(Claimed::Conflict),
@@ -254,6 +271,13 @@ fn write(path: &Path, request: &str, outcome: Option<Outcome>) -> io::Result<()>
     home::replace(path, serde_json::to_vec(&record)?)
 }
 
+/// Whether the file at `path` is one, and was last written before `cutoff`.
+fn written_before(path: &Path, cutoff: SystemTime) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|found| {
+        found.is_file() && found.modified().is_ok_and(|written| written < cutoff)
+    })
+}
+
 /// Remove the records under `state` that were last written before `cutoff`, with the lock beside
 /// each, returning how many records went (STATE-4). A key a run holds stays at any age. A lock or a
 /// temporary file with no record goes by its own age.
@@ -269,11 +293,7 @@ pub(crate) fn remove_unwritten_since(state: &Path, cutoff: SystemTime) -> usize 
     let Ok(_guard) = guard(&directory) else {
         return 0;
     };
-    let old = |path: &Path| {
-        std::fs::symlink_metadata(path).is_ok_and(|found| {
-            found.is_file() && found.modified().is_ok_and(|written| written < cutoff)
-        })
-    };
+    let old = |path: &Path| written_before(path, cutoff);
     let mut removed = 0;
     for path in entries.flatten().map(|entry| entry.path()) {
         if !old(&path) {
@@ -330,11 +350,12 @@ mod tests {
         Outcome {
             status: 4,
             result: r#"{"reply":"done","refusals":[{"gate":"write"}]}"#.to_string(),
+            replied: true,
         }
     }
 
     fn owned(state: &Path, key: &str, asked: &Request) -> (Claim, bool) {
-        match claim(state, key, asked, || panic!("nobody holds it")).expect("a claim") {
+        match claim(state, key, asked, None, || panic!("nobody holds it")).expect("a claim") {
             Claimed::Owner { claim, took_over } => (claim, took_over),
             other => panic!("expected to own the key: {other:?}"),
         }
@@ -359,9 +380,11 @@ mod tests {
         claimed.complete(&outcome()).expect("kept");
         drop(claimed);
 
-        let again = claim(state.path(), "k", &request("go"), || panic!("ended"));
+        let again = claim(state.path(), "k", &request("go"), None, || panic!("ended"));
         assert!(matches!(again, Ok(Claimed::Replay(kept)) if kept == outcome()));
-        let other = claim(state.path(), "k", &request("stop"), || panic!("ended"));
+        let other = claim(state.path(), "k", &request("stop"), None, || {
+            panic!("ended")
+        });
         assert!(matches!(other, Ok(Claimed::Conflict)));
         let (_, took_over) = owned(state.path(), "another", &request("stop"));
         assert!(!took_over);
@@ -384,22 +407,29 @@ mod tests {
 
         let (waiting, began) = mpsc::channel();
         let path = state.path().to_path_buf();
+        let (answered, answer) = mpsc::channel();
         let duplicate = std::thread::spawn(move || {
-            claim(&path, "k", &request("go"), || {
+            let given = claim(&path, "k", &request("go"), None, || {
                 waiting.send(()).expect("send")
-            })
+            });
+            answered.send(given).expect("send");
         });
         began
             .recv_timeout(Duration::from_secs(10))
             .expect("the duplicate waits");
         // A different request is refused while the first is still running, without waiting.
-        let other = claim(state.path(), "k", &request("stop"), || panic!("no wait"));
+        let other = claim(state.path(), "k", &request("stop"), None, || {
+            panic!("no wait")
+        });
         assert!(matches!(other, Ok(Claimed::Conflict)));
         assert!(!duplicate.is_finished());
 
         claimed.complete(&outcome()).expect("kept");
         drop(claimed);
-        let given = duplicate.join().expect("joined").expect("a claim");
+        let given = answer
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the duplicate is released")
+            .expect("a claim");
         assert!(matches!(given, Claimed::Replay(kept) if kept == outcome()));
     }
 
@@ -410,7 +440,7 @@ mod tests {
         claimed.dispatched();
         drop(claimed);
 
-        let other = claim(state.path(), "k", &request("stop"), || panic!("free"));
+        let other = claim(state.path(), "k", &request("stop"), None, || panic!("free"));
         assert!(matches!(other, Ok(Claimed::Conflict)));
         let (again, took_over) = owned(state.path(), "k", &request("go"));
         assert!(took_over);
@@ -437,9 +467,67 @@ mod tests {
         claimed.dispatched();
         std::fs::write(&claimed.record, "{").expect("damage");
         drop(claimed);
-        let error = claim(state.path(), "k", &request("go"), || panic!("free"))
+        let error = claim(state.path(), "k", &request("go"), None, || panic!("free"))
             .expect_err("not an unused key");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bytes_that_are_not_utf8_are_not_merged_with_their_lossy_reading() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let raw = OsStr::from_bytes(b"x-\xff");
+        let lossy = OsStr::new("x-\u{FFFD}");
+        let asked = |directory: &OsStr, argument: &OsStr| {
+            Request::new(Path::new(directory), &[argument.to_os_string()])
+        };
+        let plain = OsStr::new("a");
+        assert_ne!(asked(raw, plain), asked(lossy, plain));
+        assert_ne!(asked(plain, raw), asked(plain, lossy));
+    }
+
+    #[test]
+    fn a_record_past_the_retention_period_leaves_the_key_unused() {
+        let state = tempfile::tempdir().expect("a state directory");
+        let (claimed, _) = owned(state.path(), "k", &request("go"));
+        claimed.complete(&outcome()).expect("kept");
+        drop(claimed);
+
+        let kept = claim(
+            state.path(),
+            "k",
+            &request("go"),
+            Some(SystemTime::UNIX_EPOCH),
+            || panic!("ended"),
+        );
+        assert!(matches!(kept, Ok(Claimed::Replay(_))));
+        let later = SystemTime::now() + Duration::from_secs(60);
+        let past = claim(state.path(), "k", &request("stop"), Some(later), || {
+            panic!("ended")
+        });
+        assert!(matches!(
+            past,
+            Ok(Claimed::Owner {
+                took_over: false,
+                ..
+            })
+        ));
+    }
+
+    /// A run can outlast the period, and its record is as old as its claim.
+    #[test]
+    fn a_record_a_run_holds_is_not_expired_at_any_age() {
+        let state = tempfile::tempdir().expect("a state directory");
+        let (claimed, _) = owned(state.path(), "k", &request("go"));
+        claimed.dispatched();
+
+        let later = SystemTime::now() + Duration::from_secs(60);
+        let other = claim(state.path(), "k", &request("stop"), Some(later), || {
+            panic!("no wait")
+        });
+        assert!(matches!(other, Ok(Claimed::Conflict)));
+        assert!(claimed.record.exists());
     }
 
     #[cfg(unix)]

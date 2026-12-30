@@ -483,9 +483,16 @@ mod tests {
         std::os::unix::fs::symlink(&outside, whole.join("sessions")).expect("link the sessions");
         sweep(&whole, days(30), SystemTime::now(), InUse::default());
         assert!(theirs.exists(), "the directory of projects was followed");
+
+        let keys = state.path.join("keys-state");
+        std::fs::create_dir_all(&keys).expect("state");
+        std::os::unix::fs::symlink(outside.join("project"), keys.join("idempotency"))
+            .expect("link the keys");
+        sweep(&keys, days(30), SystemTime::now(), InUse::default());
+        assert!(theirs.exists(), "the directory of keys was followed");
     }
 
-    /// STATE-4: three kinds of file are swept and nothing else. What a person asked to keep past a
+    /// STATE-4: four kinds of file are swept and nothing else. What a person asked to keep past a
     /// session, and what they wrote there themselves, is left however old it is.
     #[test]
     fn what_a_person_asked_to_keep_is_left_whatever_its_age() {

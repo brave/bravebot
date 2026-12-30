@@ -7,6 +7,7 @@ use bravebot_i18n::t;
 use bravebot_session::idempotency::{self, Claim, Claimed, Outcome, Request};
 use std::io::Write;
 use std::process::ExitCode;
+use std::time::{Duration, SystemTime};
 
 /// Hold `key` for the run this process is about to make, or return what it is to exit with: the
 /// status of the earlier run whose result has been said again, or of a refusal.
@@ -29,7 +30,7 @@ pub(crate) fn claim(key: &str, as_json: bool, draw_the_reply: bool) -> Result<Cl
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     let request = Request::new(&directory, &arguments);
     let waiting = || eprintln!("{}", t!(cli_idempotency_key_waiting));
-    match idempotency::claim(&state, key, &request, waiting) {
+    match idempotency::claim(&state, key, &request, expired_before(), waiting) {
         Ok(Claimed::Owner { claim, took_over }) => {
             if took_over {
                 eprintln!("{}", t!(cli_idempotency_key_taken_over));
@@ -45,12 +46,26 @@ pub(crate) fn claim(key: &str, as_json: bool, draw_the_reply: bool) -> Result<Cl
     }
 }
 
+/// When a record must have been written since to still hold its key, which the person's retention
+/// period says (STATE-4). `None` where the period cannot be determined, so nothing expires.
+///
+/// Asked here as well as by the sweep, which a run that is answered from a record never starts.
+fn expired_before() -> Option<SystemTime> {
+    match bravebot_config::Settings::load().retention() {
+        bravebot_config::Retention::Days(days) => {
+            SystemTime::now().checked_sub(Duration::from_secs(u64::from(days.get()) * 24 * 60 * 60))
+        }
+        bravebot_config::Retention::Paused => None,
+    }
+}
+
 /// Keep what a run ended with, before it is written out, so a caller that stops reading still finds
 /// it under its key.
-pub(crate) fn keep(claim: &Claim, ending: Ending, result: &str) {
+pub(crate) fn keep(claim: &Claim, ending: Ending, replied: bool, result: &str) {
     let outcome = Outcome {
         status: ending.status(),
         result: result.to_string(),
+        replied,
     };
     if let Err(problem) = claim.complete(&outcome) {
         eprintln!("{}", t!(cli_idempotency_key_not_kept, problem = problem));
@@ -85,12 +100,12 @@ fn say_plainly(
     outcome: &Outcome,
     draw_the_reply: bool,
 ) {
-    let text = outcome.text("reply").unwrap_or_default();
     let done = outcome.status == Ending::Done.status();
     // Nothing of a reply that is off its schema goes where a pipe would take it for the shape it
     // asked for, and a run that failed before any reply wrote nothing there either.
-    let withheld = outcome.status == Ending::Schema.status() || (!done && text.is_empty());
+    let withheld = outcome.status == Ending::Schema.status() || !outcome.replied;
     if !withheld {
+        let text = outcome.text("reply").unwrap_or_default();
         if draw_the_reply {
             let _ = writeln!(reply, "{}", crate::progress::printable_lines(&text));
         } else {
@@ -111,10 +126,11 @@ fn say_plainly(
 mod tests {
     use super::*;
 
-    fn said(ending: Ending, result: &str) -> (String, String) {
+    fn said(ending: Ending, replied: bool, result: &str) -> (String, String) {
         let outcome = Outcome {
             status: ending.status(),
             result: result.to_string(),
+            replied,
         };
         let (mut reply, mut beside) = (Vec::new(), Vec::new());
         say_plainly(&mut reply, &mut beside, &outcome, false);
@@ -129,6 +145,7 @@ mod tests {
         assert_eq!(
             said(
                 Ending::Done,
+                true,
                 r#"{"reply":"all done","identifier":null,"message":null}"#
             ),
             ("all done\n".to_string(), String::new())
@@ -136,6 +153,7 @@ mod tests {
         assert_eq!(
             said(
                 Ending::Refused,
+                true,
                 r#"{"reply":"partly","identifier":"BB1004","message":"a write was refused"}"#
             ),
             (
@@ -146,6 +164,7 @@ mod tests {
         assert_eq!(
             said(
                 Ending::Failed,
+                false,
                 r#"{"reply":"","identifier":"BB1001","message":"it broke"}"#
             ),
             (String::new(), "BB1001: it broke\n".to_string())
@@ -156,6 +175,7 @@ mod tests {
     fn a_reply_off_its_schema_stays_off_stdout_when_said_again() {
         let (reply, _) = said(
             Ending::Schema,
+            true,
             r#"{"reply":"not the shape","identifier":"BB1006","message":"off"}"#,
         );
         assert_eq!(reply, "");
