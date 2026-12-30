@@ -421,8 +421,7 @@ may write is not searched, for either name, so a server found only there is not 
 answers is approved and started exactly as a single-candidate language's binary is, with the prompt
 naming the one just found: a person with only `ty` installed is asked about `ty` and its arguments,
 not told Python has no server. With neither found, the report [LSP-6](#LSP-6) gives names both, so
-installing either is enough to fix it. Every other language still has exactly one binary in the
-table, so this changes nothing for it.
+installing either is enough to fix it. Every other language has exactly one binary in the table.
 
 **Resolving decides the server once per session, and a candidate's binary disappearing afterwards
 does not reopen the question.** [LSP-8](#LSP-8) already keeps one server per language for the life
@@ -461,6 +460,7 @@ assigns. The server's sentence is not carried at all.
 `verified-by: bravebot_lsp::server::python_resolution_is_pyright_first_then_ty`
 `verified-by: bravebot_lsp::server::ty_is_approved_and_kept_for_the_session_when_pyright_is_absent`
 `verified-by: bravebot_lsp::server::a_candidate_that_vanishes_before_it_can_be_launched_fails_rather_than_trying_the_next_one`
+`verified-by: bravebot_lsp::server::a_candidate_that_failed_to_launch_is_still_the_one_a_later_question_in_the_session_meets`
 `verified-by: bravebot_agent::permission_mode::a_language_server_is_answered_unasked_only_by_bypass_with_the_sandbox_off`
 `verified-by: bravebot_agent::permission_mode::a_confirmer_given_no_sandbox_mode_still_puts_the_server_question_in_bypass`
 `verified-by: bravebot_agent::lsp::bypass_with_the_sandbox_off_starts_a_language_server_and_the_trail_names_the_mode`
