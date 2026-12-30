@@ -45,7 +45,7 @@ guards:
       - crates/aichat/src/ollama_chat.rs: 5
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
-      - crates/core/src/board.rs: 4
+      - crates/core/src/board.rs: 5
       - crates/core/src/policy.rs: 193
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9

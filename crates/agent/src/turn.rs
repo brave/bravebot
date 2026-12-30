@@ -2342,12 +2342,16 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     || delegate_end::used_its_bound(ran, limit, tokens)
                     || delegate_end::goal_not_met(delegated.had_goal, delegated.goal.as_ref())
                 {
-                    true => conversation.board_mut().stopped(id),
+                    true => {
+                        let settled = conversation.board_mut().stopped(id);
+                        policy.record_dependency_progress(settled);
+                    }
                     false => {
                         conversation.mail().finished();
-                        conversation
+                        let settled = conversation
                             .board_mut()
                             .finished(id, delegated.report.clone());
+                        policy.record_dependency_progress(settled);
                     }
                 }
                 if policy.swarm() && !conversation.board().is_empty() {
@@ -2454,10 +2458,11 @@ fn collect_delegates<S: Sink, R: Reporter>(
             }
             Err(_) => {
                 conversation.mail().ended(id);
-                match stop.was_honoured() {
+                let settled = match stop.was_honoured() {
                     true => conversation.board_mut().stopped(id),
                     false => conversation.board_mut().failed(id),
-                }
+                };
+                policy.record_dependency_progress(settled);
                 if policy.swarm() && !conversation.board().is_empty() {
                     reporter.save_board(conversation.stored_board());
                     reporter.board_changed(conversation.board().snapshot());
@@ -2603,6 +2608,8 @@ fn collect_jobs<S: Sink, R: Reporter>(
         if ended.changed_a_file {
             worked.count_job_write(round);
         }
+        // Here with the count and before anything below can fail, for the same reason (TRACE-14).
+        crate::tools::record_changed_paths(policy, ended.changed_paths.clone());
     }
     // Every finish is told before any is presented. A presentation that fails ends the turn, and a
     // job it never reached is marked reported already, so it would read as stopped with the turn.
@@ -9406,11 +9413,42 @@ mod tests {
                 )
                 .expect("collected");
             });
+            assert_the_dependent_was_recorded(&sink, &conversation);
             (
                 conversation.board().tasks()[0].status(),
                 conversation.board().next_ready(),
             )
         }
+    }
+
+    /// Each way a delegate comes back settles its dependent once (DELEGATE-73).
+    fn assert_the_dependent_was_recorded(
+        sink: &bravebot_core::event::RecordingSink,
+        conversation: &Conversation,
+    ) {
+        let status = conversation.board().tasks()[0].status();
+        assert_eq!(
+            dependency_records(sink),
+            [("b".to_string(), "a".to_string(), status, 1)]
+        );
+    }
+
+    /// The dependency records a trail holds, as dependent, dependency, status and attempt.
+    fn dependency_records(
+        sink: &bravebot_core::event::RecordingSink,
+    ) -> Vec<(String, String, bravebot_core::board::Status, u32)> {
+        sink.events()
+            .iter()
+            .filter_map(|event| match event {
+                bravebot_core::event::Event::DependencyProgress(progress) => Some((
+                    progress.dependent.clone(),
+                    progress.dependency.clone(),
+                    progress.status,
+                    progress.attempt,
+                )),
+                _ => None,
+            })
+            .collect()
     }
 
     fn goal_ended(outcome: crate::goal::GoalOutcome) -> Option<crate::goal::DelegateGoalResult> {
@@ -9768,6 +9806,16 @@ mod tests {
                 )
                 .expect("collected");
             });
+            // A stopped or failed delegate settles its dependent too (DELEGATE-73).
+            assert_eq!(
+                dependency_records(&sink),
+                [(
+                    "b".to_string(),
+                    "a".to_string(),
+                    conversation.board().tasks()[0].status(),
+                    1
+                )]
+            );
             (
                 conversation.board().tasks()[0].status(),
                 conversation.board().next_ready(),

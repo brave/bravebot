@@ -5146,6 +5146,25 @@ impl Workspace {
         policy: &mut Policy<'_, S>,
         id: &str,
     ) -> Result<crate::git::Listing, crate::git::Declined> {
+        self.checkout_listing(policy, id, false)
+    }
+
+    /// [`Workspace::checkout_status`] compared with the commit the checkout was made at rather
+    /// than the one its `HEAD` names now, which a program that commits there moves (TRACE-14).
+    pub(crate) fn checkout_status_since_made<S: Sink>(
+        &self,
+        policy: &mut Policy<'_, S>,
+        id: &str,
+    ) -> Result<crate::git::Listing, crate::git::Declined> {
+        self.checkout_listing(policy, id, true)
+    }
+
+    fn checkout_listing<S: Sink>(
+        &self,
+        policy: &mut Policy<'_, S>,
+        id: &str,
+        since_made: bool,
+    ) -> Result<crate::git::Listing, crate::git::Declined> {
         use crate::git::Declined;
         let made = self.session_checkout(id).ok_or(Declined::NoRepository)?;
         let root = made.path.to_string_lossy().into_owned();
@@ -5161,7 +5180,11 @@ impl Workspace {
             let entry = made.git_dir.join("worktrees").join(&made.id);
             let query = crate::git::Query::Status;
             self.surveyed_linked(policy, &made.git_dir, &entry, query, deadline)?;
-            let opened = crate::git::Repository::open_linked(&made.git_dir, &entry, &made.path)?;
+            let mut opened =
+                crate::git::Repository::open_linked(&made.git_dir, &entry, &made.path)?;
+            if since_made {
+                opened.compare_with(&made.commit)?;
+            }
             let request = crate::git::Request {
                 query,
                 revision: None,
@@ -5527,6 +5550,7 @@ impl Workspace {
             left_out: made.left_out,
             source: self.clone(),
             carried: std::sync::OnceLock::new(),
+            as_made: TreeMark::take(&delegate.root, &|_| false),
         }));
         Ok(delegate)
     }

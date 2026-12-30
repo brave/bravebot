@@ -265,6 +265,18 @@ It is also told when the delegate reached its round limit or token budget.
 Each [checkout](../customize/agents.md#a-checkout-of-its-own) made for a delegate, and each one
 removed, is recorded as well.
 
+With [`swarm`](../customize/configuration.md#swarm) on, a task of a board that others depend on gets
+a `dependency_progress` line for each of them when it ends: the two task ids, whether it `finished`,
+`failed` or `stopped`, and which attempt that was, `0` where its delegate could not be started. The
+driver writes it from what it observed, and it holds nothing a delegate reported. It changes nothing:
+which task starts is decided by the board.
+
+Where a `run` line or a background command leaves files added, removed or changed, a
+`changed_paths` record names them, under the delegate that ran it. A delegate's kept checkout has one
+record instead, of what differs from its commit. It lists at most 1,000 paths and says when the list
+may be incomplete. It says the files differed while the program ran, not which program wrote them.
+The names are a program's to choose, and no model is sent them.
+
 The trail has no entry for a delegate's requests. A run with `swarm` on writes them, with each
 answer's label and the token counts, to a [swarm run record](swarm-run-record.md).
 

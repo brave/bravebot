@@ -546,6 +546,9 @@ Progress, the message and the audit trail stay on stderr, exactly as they do wit
 given a different meaning, so a caller reading the fields it knows keeps working.
 `structured` is the reply as a JSON value when the run was given [`--output-schema`](#--output-schema-path),
 and `null` otherwise.
+`dependency_progress` lists, for a run with a [`swarm`](../customize/configuration.md#swarm) board,
+how each task that others depend on ended, once for each of them: `dependent`, `dependency`, `status`
+(`finished`, `failed` or `stopped`), `attempt` and `source`. It is empty otherwise.
 
 ## `--output-schema <path>`
 
@@ -675,12 +678,13 @@ bravebot --json-stream -p "fix the failing test" | jq -c 'select(.event == "refu
 
 A `--json` run that also writes **one object per line on stdout as the run goes**, so a script can
 show progress, tell a hung run from a slow one, and keep what happened if the process is killed.
-Three kinds of event are written, each with `schema` and `event`:
+Four kinds of event are written, each with `schema` and `event`:
 
 | `event` | written when | other fields |
 |---|---|---|
 | `call` | a tool call finishes | `tool`, `target`, `refused`, as in the result object's `calls` |
 | `refusal` | a gate refuses something | `gate`, `principle`, `reason`, as in the result object's `refusals` |
+| `dependency_progress` | a board task that others depend on ends, one event for each | `dependent`, `dependency`, `status`, `attempt`, `source`, as in the result object's `dependency_progress` |
 | `usage` | the run's token usage changes, which is when a model request finishes | `tokens`, the cumulative counts |
 
 The last line is the result object, exactly what `--json` writes for the same run. It has no `event`

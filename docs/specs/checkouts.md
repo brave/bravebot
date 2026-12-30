@@ -1236,6 +1236,9 @@ in the checkout wrote, and nothing the planner does turns on it.
 <a id="CHECKOUT-19"></a>
 ### CHECKOUT-19: the trail records each checkout made, carried into, applied from and removed
 
+The files of a kept checkout that differ from its commit are recorded separately, under
+[TRACE-14](trace.md#TRACE-14).
+
 Each is an event with the checkout's path, and one a delegate's run took keeps that run's number
 ([TRACE-4](trace.md#TRACE-4)). The commit and the checkout's number are not in it, since the
 trail's fields are gate names, capabilities, labels, paths, hosts and slot ids

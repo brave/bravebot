@@ -2188,6 +2188,7 @@ fn run_and_report(
                     calls: reporter.calls(),
                     delegates: reporter.delegates(),
                     refusals: &with_declined(refusals(sink.recorded()), &declined),
+                    dependency_progress: &finish::dependency_progress(sink.recorded()),
                     notices: &outcome.notices,
                     structured: structured.as_deref(),
                 })
@@ -2585,6 +2586,7 @@ fn report_a_failed_turn(
             finish::Ran {
                 calls: reporter.calls(),
                 delegates: reporter.delegates(),
+                dependency_progress: &finish::dependency_progress(sink.recorded()),
             },
             &with_declined(refusals(sink.recorded()), declined),
             reporter.notices(),
@@ -3142,8 +3144,9 @@ mod tests {
     };
     use bravebot_agent::turn::{MAX_TOOL_ROUNDS, RunLimits};
     use bravebot_core::capability::Capability;
+    use bravebot_core::delegate::DelegateId;
     use bravebot_core::event::Sink;
-    use bravebot_core::event::{Event, RecordingSink, Role};
+    use bravebot_core::event::{ChangeOperation, ChangedPaths, Event, RecordingSink, Role};
     use bravebot_core::label::Label;
     use bravebot_core::slot::SlotId;
     use bravebot_session::store::Effort;
@@ -3906,6 +3909,14 @@ mod tests {
                 label: Label::untrusted_public(),
                 allowed: false,
             },
+            Event::ChangedPaths(ChangedPaths {
+                operation: ChangeOperation::Checkout {
+                    made_for: DelegateId::nth(2),
+                },
+                paths: vec!["c.txt".into(), "d\n.txt".into()],
+                omitted: 3,
+                complete: false,
+            }),
         ]);
 
         let lines: Vec<String> = sink
@@ -3913,7 +3924,7 @@ mod tests {
             .map(|(delegate, event)| trace_line(delegate, event))
             .collect();
 
-        assert_eq!(lines.len(), 7, "a line each: {lines:?}");
+        assert_eq!(lines.len(), 8, "a line each: {lines:?}");
         assert!(lines[0].contains("ok      capability: file_read granted"));
         assert!(lines[1].contains("BLOCK   network: host not allowed"));
         assert!(lines[2].starts_with("  observe "));
@@ -3921,6 +3932,12 @@ mod tests {
         assert!(lines[4].contains("holds b.rs, unread"));
         assert!(lines[5].starts_with("  release reply "));
         assert!(lines[6].contains("BLOCK") && lines[6].contains("write.path [routing]"));
+        // TRACE-14: under the delegate the checkout was made for, though the parent recorded it.
+        assert_eq!(
+            lines[7],
+            "  changed d2 in its checkout, against its commit: c.txt, d\u{240a}.txt \
+             (3 more not listed, may be incomplete)"
+        );
     }
 
     /// TRACE-11, LAYER-3: a name a checkout chose reaches the terminal as pictures. A listing

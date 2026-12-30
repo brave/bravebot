@@ -139726,3 +139726,541 @@ fn the_planner_is_sent_the_single_context_guidance_ahead_of_the_instruction_to_s
         "the single-context guidance follows the spawn instruction"
     );
 }
+
+/// The records of files found changed (TRACE-14), each with the delegate the trail files it under.
+#[cfg(unix)]
+fn changed_records(
+    sink: &RecordingSink,
+) -> Vec<(Option<String>, bravebot_core::event::ChangedPaths)> {
+    sink.recorded()
+        .filter_map(|(from, event)| match event {
+            Event::ChangedPaths(changed) => Some((
+                event.of_delegate().or(from).map(|run| run.to_string()),
+                changed.clone(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A program that writes a file whose name is not on the command line that ran it, so a request
+/// holding the name was told it by the driver.
+#[cfg(unix)]
+fn a_program_that_names_its_own_file(directory: &std::path::Path, body: &str) {
+    a_script(directory, "make-file", body);
+}
+
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_script(directory: &std::path::Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = directory.join(name);
+    std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).expect("write the program");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+        .expect("make it executable");
+}
+
+#[cfg(unix)]
+const NAMES_ITS_FILE: &str = r#"echo PROGRAM-BYTES > "zq-$1-output.dat""#;
+
+/// TRACE-14: two delegates sharing the working directory each have a record under their own id
+/// naming what was found changed across their line, and no request to a model holds a name a
+/// program chose or anything it wrote.
+///
+/// Rejects recording no names, filing both under the turn or under one delegate, and putting the
+/// names in a result, a report or a note.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_files_a_delegates_program_changed_are_named_in_the_trail_and_to_no_model() {
+    let scratch = Scratch::new("changed-paths-two-delegates");
+    a_program_that_names_its_own_file(&scratch.path, NAMES_ITS_FILE);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-TWO-WRITERS",
+            vec![
+                tool_request("spawn_agent", r#"{"kind":"worker","task":"RUN-ALPHA"}"#),
+                tool_request("spawn_agent", r#"{"kind":"worker","task":"RUN-BETA"}"#),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "RUN-ALPHA",
+            vec![
+                tool_request("run", r#"{"command":"./make-file alpha"}"#),
+                reply_with("ran alpha"),
+            ],
+        ),
+        (
+            "RUN-BETA",
+            vec![
+                tool_request("run", r#"{"command":"./make-file beta"}"#),
+                reply_with("ran beta"),
+            ],
+        ),
+    ]);
+    let mut sink = RecordingSink::new();
+    let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
+    turns::run_with_trust(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("PARENT-OF-TWO-WRITERS"),
+        &mut confirmer,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+
+    let records = changed_records(&sink);
+    for (delegate, file) in [("d1", "zq-alpha-output.dat"), ("d2", "zq-beta-output.dat")] {
+        let its: Vec<_> = records
+            .iter()
+            .filter(|(from, _)| from.as_deref() == Some(delegate))
+            .collect();
+        assert_eq!(its.len(), 1, "{delegate} ran one line: {records:?}");
+        let changed = &its[0].1;
+        assert_eq!(
+            changed.operation,
+            bravebot_core::event::ChangeOperation::Line
+        );
+        assert!(changed.complete, "{changed:?}");
+        assert!(
+            changed.paths.iter().any(|path| path == file),
+            "{delegate}'s line wrote {file}: {changed:?}"
+        );
+        assert!(
+            !format!("{changed:?}").contains("PROGRAM-BYTES"),
+            "{changed:?}"
+        );
+    }
+    assert_eq!(records.len(), 2, "a record from no line: {records:?}");
+    let asked = every_request(&received);
+    assert!(
+        asked
+            .iter()
+            .any(|body| body.contains("RUN-ALPHA") && body.contains("It exited 0.")),
+        "the delegate's line did not run, so this is not the case under test"
+    );
+    for body in &asked {
+        assert!(
+            !body.contains("-output.dat") && !body.contains("PROGRAM-BYTES"),
+            "a model was sent what a program chose: {body}"
+        );
+    }
+}
+
+/// TRACE-14: a background command has one record when its end is collected, whether a look found
+/// it over or the turn's end stopped it, and a line that changed nothing has none.
+///
+/// Rejects recording only foreground lines, recording a job twice, and a record for a line that
+/// changed nothing.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_files_changed_across_a_background_command_are_recorded_when_it_ends() {
+    let looked = tool_request(
+        "job_output",
+        r#"{"job":"job:1","wait_seconds":90,"until_exit":true}"#,
+    );
+    let waited = tool_request("run", r#"{"command":"./wait-for-file"}"#);
+    for (test, body, then) in [
+        (
+            "changed-paths-job-looked-at",
+            NAMES_ITS_FILE.to_string(),
+            Some(looked),
+        ),
+        // Nothing looks at the job, so its end reaches the conversation by itself, and the turn
+        // goes on until a request says it has.
+        (
+            "changed-paths-job-delivered",
+            NAMES_ITS_FILE.to_string(),
+            None,
+        ),
+        // Waits for the program's write and leaves it running for the turn's end to stop.
+        (
+            "changed-paths-job-stopped",
+            format!("{NAMES_ITS_FILE}\nsleep 120"),
+            Some(waited),
+        ),
+    ] {
+        let scratch = Scratch::new(test);
+        a_program_that_names_its_own_file(&scratch.path, &body);
+        a_script(
+            &scratch.path,
+            "wait-for-file",
+            "n=0; while [ ! -f zq-bg-output.dat ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done",
+        );
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let start = tool_request("run", r#"{"command":"./make-file bg","background":true}"#);
+        let nothing = tool_request("run", r#"{"command":"true"}"#);
+        let delivered = then.is_none();
+        let (endpoint, received) = match then {
+            Some(then) => serve_sequence(vec![start, then, nothing, reply_with("done")]),
+            None => serve_until_job_1_finishes_after(vec![start, nothing]),
+        };
+        let mut sink = RecordingSink::new();
+        let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
+        turns::run_with_trust(
+            &config_for(&endpoint),
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("start it"),
+            &mut confirmer,
+            &mut sink,
+            trusting_the_workspace(),
+        )
+        .expect("turn runs");
+
+        if delivered {
+            assert!(
+                every_request(&received)
+                    .iter()
+                    .any(|body| body.contains(JOB_1_FINISHED)),
+                "{test}: the job's end was not delivered, so this is not the case under test"
+            );
+        }
+        let records = changed_records(&sink);
+        let jobs: Vec<_> = records
+            .iter()
+            .filter(|(_, changed)| changed.operation == bravebot_core::event::ChangeOperation::Job)
+            .collect();
+        assert_eq!(jobs.len(), 1, "{test}: {records:?}");
+        assert_eq!(jobs[0].0, None, "{test}: the turn started it");
+        assert_eq!(jobs[0].1.paths, ["zq-bg-output.dat"], "{test}");
+        assert!(jobs[0].1.complete, "{test}: {records:?}");
+        for (_, changed) in &records {
+            assert!(!changed.paths.is_empty(), "{test}: {records:?}");
+        }
+    }
+}
+
+/// TRACE-14: a walk that could not list a directory says the list may be incomplete, and still
+/// names what it did find.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_record_over_a_directory_that_cannot_be_listed_is_not_complete() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("changed-paths-unlisted");
+    a_program_that_names_its_own_file(&scratch.path, NAMES_ITS_FILE);
+    let locked = scratch.path.join("locked");
+    std::fs::create_dir(&locked).expect("a directory");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("lock it");
+    if std::fs::read_dir(&locked).is_ok() {
+        // The process can read it whatever the mode says, as the superuser can.
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))
+            .expect("unlock it");
+        return;
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_sequence(vec![
+        tool_request("run", r#"{"command":"./make-file one"}"#),
+        reply_with("done"),
+    ]);
+    let mut sink = RecordingSink::new();
+    let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
+    turns::run_with_trust(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("run it"),
+        &mut confirmer,
+        &mut sink,
+        trusting_the_workspace(),
+    )
+    .expect("turn runs");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).expect("unlock it");
+
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].1.paths, ["zq-one-output.dat"]);
+    assert!(!records[0].1.complete, "{records:?}");
+}
+
+/// Runs a delegate in a checkout whose one line is `line`, with `distrusted` outside the map's
+/// trust where given, and returns the trail, what the person was told and every request.
+#[cfg(unix)]
+fn a_delegate_whose_checkout_is_kept(
+    test: &str,
+    line: &str,
+    distrusted: Option<&str>,
+) -> (RecordingSink, Vec<String>, Vec<String>) {
+    a_delegate_whose_checkout_is_kept_after(test, Vec::new(), "checkout", line, distrusted)
+}
+
+/// [`a_delegate_whose_checkout_is_kept`] with the parent making the calls of `first` before it
+/// spawns the delegate with `isolation`.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_whose_checkout_is_kept_after(
+    test: &str,
+    first: Vec<String>,
+    isolation: &str,
+    line: &str,
+    distrusted: Option<&str>,
+) -> (RecordingSink, Vec<String>, Vec<String>) {
+    let scratch = Scratch::new(test);
+    let home = Scratch::new(&format!("{test}-home"));
+    let files = [
+        ("make.sh", "echo PROGRAM-BYTES > \"zq-$1-output.dat\"\n"),
+        ("vendor/theirs.js", "theirs\n"),
+        (".gitignore", "*.log\n"),
+        // Puts a link to another directory where the checkout was.
+        (
+            "relink.sh",
+            "d=$(pwd -P); mv \"$d\" \"$d-moved\" && mkdir \"$d-other\" \
+             && echo x > \"$d-other/zq-behind.dat\" && ln -s \"$d-other\" \"$d\"\n",
+        ),
+    ];
+    repository::commit_files(&scratch.path, &files, "first");
+    // A carry compares the working tree with the commit, so the tree holds the commit's files.
+    repository::check_out(&scratch.path, &files);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut parent = first;
+    parent.extend([
+        tool_request(
+            "spawn_agent",
+            &format!(r#"{{"kind":"worker","task":"CHILD-THAT-RUNS","isolation":"{isolation}"}}"#),
+        ),
+        reply_with("waiting"),
+        reply_with("done"),
+    ]);
+    let (endpoint, received) = serve_by_marker(vec![
+        ("PARENT-OF-A-KEPT-CHECKOUT", parent),
+        (
+            "CHILD-THAT-RUNS",
+            vec![
+                tool_request("run", &format!(r#"{{"command":"{line}"}}"#)),
+                reply_with("ran it"),
+            ],
+        ),
+    ]);
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    if let Some(path) = distrusted {
+        trust.distrust(path);
+    }
+    turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("PARENT-OF-A-KEPT-CHECKOUT").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::Conversation::new(),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()),
+        &mut reporter,
+        &mut sink,
+        trust,
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn finishes");
+    let told = reporter
+        .delegates_finished
+        .iter()
+        .map(|(_, note, _)| note.clone())
+        .chain(reporter.notices.iter().cloned())
+        .collect();
+    (sink, told, every_request(&received))
+}
+
+/// TRACE-14: a kept checkout has one record under the delegate it was made for, naming the files
+/// that differ from its commit. The line that ran in it has none of its own, and neither a model
+/// nor the person's note is given a name from it. Reading the status refuses nothing.
+///
+/// Rejects recording nothing for a checkout, filing it under the turn, one record per line, and
+/// putting the names in the delegate's report.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkouts_changed_files_are_named_in_the_trail_and_to_nobody_else() {
+    let (sink, told, asked) =
+        a_delegate_whose_checkout_is_kept("changed-paths-kept", "sh make.sh kept", None);
+
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].0.as_deref(), Some("d1"));
+    assert!(
+        matches!(
+            records[0].1.operation,
+            bravebot_core::event::ChangeOperation::Checkout { .. }
+        ),
+        "{records:?}"
+    );
+    assert_eq!(records[0].1.paths, ["zq-kept-output.dat"]);
+    assert!(records[0].1.complete, "{records:?}");
+    assert_eq!(
+        sink.blocked().count(),
+        0,
+        "{:?}",
+        sink.blocked().collect::<Vec<_>>()
+    );
+    assert!(
+        asked
+            .iter()
+            .any(|body| body.contains("PARENT-OF-A-KEPT-CHECKOUT") && body.contains("was kept at")),
+        "the parent was not told of the kept checkout, so this is not the case under test"
+    );
+    for text in asked.iter().chain(&told) {
+        assert!(
+            !text.contains("-output.dat") && !text.contains("PROGRAM-BYTES"),
+            "a name from the checkout left the trail: {text}"
+        );
+    }
+}
+
+/// TRACE-14: a program that commits in its checkout moves the checkout's HEAD, and the record
+/// still names what differs from the commit the checkout was made at.
+///
+/// Rejects a record compared with the current HEAD, which lists nothing after the commit and says
+/// it is complete.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkouts_record_names_a_file_a_program_committed_there() {
+    let (sink, _told, asked) = a_delegate_whose_checkout_is_kept(
+        "changed-paths-committed",
+        "sh make.sh kept && git add -A && git -c user.name=t -c user.email=t@example.invalid \
+         -c commit.gpgsign=false commit -q -m COMMITTED-IN-THE-CHECKOUT && git log --oneline",
+        None,
+    );
+
+    assert!(
+        asked
+            .iter()
+            .any(|body| body.contains("CHILD-THAT-RUNS") && body.contains("It exited 0.")),
+        "the commit did not happen, so this is not the case under test"
+    );
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].1.paths, ["zq-kept-output.dat"]);
+    assert!(records[0].1.complete, "{records:?}");
+}
+
+/// TRACE-14: a file git ignores is in the record with the others, since a line in a checkout has
+/// no record of its own.
+///
+/// Rejects a record made from the checkout's status alone, which leaves an ignored file out and
+/// says it is complete.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkouts_record_names_a_file_git_ignores() {
+    let (sink, _told, _asked) = a_delegate_whose_checkout_is_kept(
+        "changed-paths-ignored",
+        "sh make.sh kept && cp make.sh zq-ignored.log",
+        None,
+    );
+
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].1.paths, ["zq-ignored.log", "zq-kept-output.dat"]);
+    assert!(records[0].1.complete, "{records:?}");
+}
+
+/// TRACE-14: an ignored file the parent wrote and carried into the checkout is in the record,
+/// as the rest of what was carried is.
+///
+/// Rejects listing the checkout after the carry, which leaves the file out: the status does not
+/// list it and nothing changed it afterwards.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkouts_record_names_an_ignored_file_carried_into_it() {
+    let (sink, _told, _asked) = a_delegate_whose_checkout_is_kept_after(
+        "changed-paths-carried-ignored",
+        vec![tool_request(
+            "write_file",
+            r#"{"path":"zq-carried.log","contents":"noted"}"#,
+        )],
+        "checkout_with_changes",
+        "cat make.sh",
+        None,
+    );
+
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].1.paths, ["zq-carried.log"]);
+    assert!(records[0].1.complete, "{records:?}");
+}
+
+/// TRACE-14: a program that leaves a link where its checkout was does not have the record name
+/// what is behind the link.
+///
+/// Rejects reading the status or listing the files through that link, which names another tree's
+/// files as the checkout's.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkout_replaced_by_a_link_is_not_listed_through_it() {
+    let (sink, _told, _asked) =
+        a_delegate_whose_checkout_is_kept("changed-paths-relinked", "sh relink.sh", None);
+
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert!(records[0].1.paths.is_empty(), "{records:?}");
+    assert!(!records[0].1.complete, "{records:?}");
+}
+
+/// TRACE-14: a status that could not list every file leaves the record incomplete, though the
+/// checkout's files were all listed. Git does not open a repository made inside the checkout.
+///
+/// Rejects taking whether the list is complete from the file listings alone.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkout_whose_status_lists_no_file_of_a_directory_is_recorded_as_incomplete() {
+    let (sink, _told, asked) = a_delegate_whose_checkout_is_kept(
+        "changed-paths-partial",
+        "git init -q nested && cp make.sh nested/zq-inner.dat",
+        None,
+    );
+
+    assert!(
+        asked
+            .iter()
+            .any(|body| body.contains("CHILD-THAT-RUNS") && body.contains("It exited 0.")),
+        "the repository was not made, so this is not the case under test"
+    );
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].1.paths, ["nested/zq-inner.dat"]);
+    assert!(!records[0].1.complete, "{records:?}");
+}
+
+/// TRACE-14: a kept checkout has its record where nothing in it differs from the commit, so
+/// whether there is one does not depend on what the files hold.
+///
+/// Rejects writing the record only where the status lists a file or was not complete.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkout_with_nothing_differing_still_has_its_record() {
+    let (sink, _told, _asked) =
+        a_delegate_whose_checkout_is_kept("changed-paths-kept-clean", "cat make.sh", None);
+
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert!(records[0].1.paths.is_empty(), "{records:?}");
+    assert!(records[0].1.complete, "{records:?}");
+}
+
+/// TRACE-14, CHECKOUT-12: where the status is declined, here because the map does not trust all
+/// of the checkout, the record names no file and says the list may be incomplete.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkout_whose_status_is_declined_is_recorded_as_incomplete() {
+    let (sink, _told, _asked) = a_delegate_whose_checkout_is_kept(
+        "changed-paths-declined",
+        "sh make.sh kept",
+        Some("vendor"),
+    );
+
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].0.as_deref(), Some("d1"));
+    assert_eq!(records[0].1.paths, Vec::<String>::new());
+    assert!(!records[0].1.complete, "{records:?}");
+    assert_eq!(sink.blocked().count(), 0);
+}

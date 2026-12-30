@@ -11,6 +11,7 @@
 
 use crate::exit::Ending;
 use bravebot_core::ask::Asking;
+use bravebot_core::board::Progress;
 use bravebot_core::delegate::DelegateId;
 use bravebot_core::event::{Event, RecordingSink, Sink};
 use std::io::Write;
@@ -92,6 +93,9 @@ pub struct Report<'a> {
     /// this. Added within schema 1.
     pub delegates: usize,
     pub refusals: &'a [Refusal],
+    /// The dependencies of the team board that an ended task settled (CLI-12, DELEGATE-73), for a
+    /// reader only. Added within schema 1.
+    pub dependency_progress: &'a [Progress],
     /// The driver's own words about what loaded and what did not.
     pub notices: &'a [String],
     /// The reply as one line of JSON, where `--output-schema` was given and the reply matched it
@@ -181,6 +185,15 @@ pub fn render(report: &Report<'_>) -> String {
         ("calls", calls),
         ("delegates", report.delegates.to_string()),
         ("refusals", refusals),
+        (
+            "dependency_progress",
+            object_list(
+                report
+                    .dependency_progress
+                    .iter()
+                    .map(|progress| object(&progress_pairs(progress))),
+            ),
+        ),
         ("notices", strings(report.notices)),
         (
             "structured",
@@ -204,6 +217,20 @@ fn refusal_pairs(refusal: &Refusal) -> Vec<(&'static str, String)> {
         ("gate", quoted(refusal.gate)),
         ("principle", quoted(refusal.principle)),
         ("reason", quoted(&refusal.reason)),
+    ]
+}
+
+/// One settled dependency's fields, shared by the result object and the stream's
+/// `dependency_progress` event. `source` and `informational` say that the driver wrote it from its
+/// own board and that nothing decides anything from it.
+fn progress_pairs(progress: &Progress) -> Vec<(&'static str, String)> {
+    vec![
+        ("source", quoted("driver")),
+        ("informational", "true".to_string()),
+        ("dependent", quoted(&progress.dependent)),
+        ("dependency", quoted(&progress.dependency)),
+        ("status", quoted(progress.status.as_str())),
+        ("attempt", progress.attempt.to_string()),
     ]
 }
 
@@ -237,6 +264,11 @@ pub fn call_event(call: &Call) -> String {
 /// A gate refused something.
 pub fn refusal_event(refusal: &Refusal) -> String {
     event("refusal", refusal_pairs(refusal))
+}
+
+/// A task of the team board ended and another task depends on it (DELEGATE-73).
+pub fn progress_event(progress: &Progress) -> String {
+    event("dependency_progress", progress_pairs(progress))
 }
 
 /// What one model request cost on its own, as the `usage` event's `request` object holds it.
@@ -419,6 +451,10 @@ impl Streaming {
 
 impl Sink for Streaming {
     fn emit(&mut self, event: Event) {
+        if let (Some(stream), Event::DependencyProgress(progress)) = (self.stream.as_mut(), &event)
+        {
+            stream.line(&progress_event(progress));
+        }
         if let (
             Some(stream),
             Event::GateBlocked {
@@ -479,6 +515,7 @@ mod tests {
             calls,
             delegates: 0,
             refusals,
+            dependency_progress: &[],
             notices: &[],
             structured: None,
         }
@@ -557,6 +594,7 @@ mod tests {
             calls: &[],
             delegates: 0,
             refusals: &[],
+            dependency_progress: &[],
             notices: &[],
             structured: None,
         });
@@ -568,7 +606,7 @@ mod tests {
                 r#""identifier":"BB1003","message":"l'adresse n'a pas de schema","#,
                 r#""reply":"","silent":false,"model":"","agent":null,"session":null,"steps":0,"#,
                 r#""tokens":{"total":0,"output":0,"context":0,"cache_read":0,"cache_written":0},"#,
-                r#""calls":[],"delegates":0,"refusals":[],"notices":[],"structured":null}"#,
+                r#""calls":[],"delegates":0,"refusals":[],"dependency_progress":[],"notices":[],"structured":null}"#,
             )
         );
     }
@@ -816,6 +854,40 @@ mod tests {
         );
         assert_eq!(sink.recorded().blocked().count(), 1);
         assert_eq!(sink.recorded().events().len(), 2);
+    }
+
+    /// CLI-12, CLI-24, DELEGATE-73. A settled dependency is streamed as it is recorded, and the
+    /// result object lists the same fields.
+    ///
+    /// Rejects: a stream that forwards only refusals, one whose event holds a field the result
+    /// object does not, and a result object that leaves out who wrote the record.
+    #[test]
+    fn a_settled_dependency_is_streamed_and_listed_in_the_result_object() {
+        let out = Shared::default();
+        let mut sink = Streaming::new(Some(Stream::new(out.clone())));
+        let progress = Progress {
+            dependent: "test".to_string(),
+            dependency: "build".to_string(),
+            status: bravebot_core::board::Status::Stopped,
+            attempt: 1,
+        };
+
+        sink.emit(Event::DependencyProgress(progress.clone()));
+
+        let fields = r#""source":"driver","informational":true,"dependent":"test","dependency":"build","status":"stopped","attempt":1"#;
+        assert_eq!(
+            out.written(),
+            format!("{{\"schema\":1,\"event\":\"dependency_progress\",{fields}}}\n")
+        );
+        let listed = [progress];
+        let written = render(&Report {
+            dependency_progress: &listed,
+            ..finished(Ending::Done, &[], &[])
+        });
+        assert!(
+            written.contains(&format!("\"dependency_progress\":[{{{fields}}}]")),
+            "{written}"
+        );
     }
 
     /// `--trace` writes a decision the moment the gate takes it, in the words the trail printed

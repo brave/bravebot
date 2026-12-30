@@ -4,8 +4,9 @@ use crate::exit::{Ending, fail};
 use crate::goal_run::Unmet;
 use crate::json;
 use crate::usage::print_help;
+use bravebot_core::board::Progress;
 use bravebot_core::delegate::DelegateId;
-use bravebot_core::event::{Event, Principle, RecordingSink, Role};
+use bravebot_core::event::{ChangeOperation, Event, Principle, RecordingSink, Role};
 use bravebot_i18n::t;
 use std::io::Write;
 use std::process::ExitCode;
@@ -169,7 +170,7 @@ pub(crate) fn trace_line(delegate: Option<DelegateId>, event: &Event) -> String 
 fn unpictured_trace_line(delegate: Option<DelegateId>, event: &Event) -> String {
     // Which run took the decision, in front of what it decided. A turn and the delegates it
     // spawned record into one trail, and two delegates of the same kind decide alike.
-    let run = match delegate {
+    let run = match event.of_delegate().or(delegate) {
         Some(delegate) => format!("{delegate} "),
         None => String::new(),
     };
@@ -187,6 +188,30 @@ fn unpictured_trace_line(delegate: Option<DelegateId>, event: &Event) -> String 
         } => format!("  defer   {run}{slot} holds {origin}, unread, at {label}"),
         Event::Declassified { slot, from, to, .. } => {
             format!("  release {run}{slot} {from} -> {to}")
+        }
+        Event::DependencyProgress(progress) => format!(
+            "  depend  {run}{} depends on {}: {} at attempt {} (informational)",
+            progress.dependent,
+            progress.dependency,
+            progress.status.as_str(),
+            progress.attempt
+        ),
+        Event::ChangedPaths(changed) => {
+            let across = match changed.operation {
+                ChangeOperation::Line => "across a command line",
+                ChangeOperation::Job => "across a background command",
+                ChangeOperation::Checkout { .. } => "in its checkout, against its commit",
+            };
+            format!(
+                "  changed {run}{across}: {} ({} more not listed, {})",
+                changed.paths.join(", "),
+                changed.omitted,
+                if changed.complete {
+                    "complete"
+                } else {
+                    "may be incomplete"
+                }
+            )
         }
         Event::ActionField {
             tool,
@@ -274,6 +299,18 @@ pub(crate) fn say_the_goal_unmet(beside: &mut impl Write, ending: Ending, why: &
     };
 }
 
+/// Every dependency the team board settled, in the order the driver recorded them (DELEGATE-73),
+/// as a result object lists them.
+pub(crate) fn dependency_progress(sink: &RecordingSink) -> Vec<Progress> {
+    sink.events()
+        .iter()
+        .filter_map(|event| match event {
+            Event::DependencyProgress(progress) => Some(progress.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Every refusal the trail holds, as a result object lists them.
 pub(crate) fn refusals(sink: &RecordingSink) -> Vec<json::Refusal> {
     sink.blocked()
@@ -355,6 +392,7 @@ pub(crate) fn what_ran(
         calls: ran.calls,
         delegates: ran.delegates,
         refusals,
+        dependency_progress: ran.dependency_progress,
         notices,
         structured: None,
     })
@@ -365,6 +403,7 @@ pub(crate) fn what_ran(
 pub(crate) struct Ran<'a> {
     pub(crate) calls: &'a [json::Call],
     pub(crate) delegates: usize,
+    pub(crate) dependency_progress: &'a [Progress],
 }
 
 /// Put a result object on stdout.
