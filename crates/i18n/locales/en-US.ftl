@@ -981,6 +981,8 @@ doctor-settings-retrieval-ignored =
     retrieval in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-mcp-classes-ignored =
     mcpClasses in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so a checkout cannot declare or change a capability class
+doctor-settings-acp-workers-ignored =
+    acpWorkers in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so a checkout cannot declare a program to hand tasks to
 doctor-settings-ask-idle-ignored =
     askIdleSeconds in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-private-values-ignored =

@@ -302,6 +302,7 @@ fn home_only_line(key: &str, path: String) -> String {
         }
         "retrieval" => t!(doctor_settings_retrieval_ignored, path = path),
         "mcpClasses" => t!(doctor_settings_mcp_classes_ignored, path = path),
+        "acpWorkers" => t!(doctor_settings_acp_workers_ignored, path = path),
         "language" => t!(doctor_settings_language_ignored, path = path),
         "retentionDays" => t!(doctor_settings_retention_ignored, path = path),
         "tipOfTheDay" => t!(doctor_settings_tip_of_the_day_ignored, path = path),

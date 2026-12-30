@@ -735,6 +735,10 @@ doctor-settings-mcp-classes-ignored =
     mcpClasses dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc un
     dépôt ne peut ni déclarer ni modifier une classe de capacités
+doctor-settings-acp-workers-ignored =
+    acpWorkers dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc un
+    dépôt ne peut pas déclarer un programme auquel confier des tâches
 doctor-settings-ask-idle-ignored =
     askIdleSeconds dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
