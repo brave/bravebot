@@ -777,8 +777,9 @@ per [SERVERS-8](#SERVERS-8).
 Answer 2 records the alias, the tool and the project path. It reaches that one tool of that one
 server in that one project, and says nothing about the same tool elsewhere, another tool of the same
 server, or the arguments a later call carries. A server whose declaration says every call is asked
-about is offered no answer 2 ([SERVERS-21](#SERVERS-21)), and neither is a call asked because its
-arguments are private (the paragraph on labelled arguments below).
+about is offered no answer 2 ([SERVERS-21](#SERVERS-21)), neither is a call asked because its
+arguments are private (the paragraph on labelled arguments below), and neither is a call a
+capability class asks about ([SERVERS-34](#SERVERS-34)).
 
 A permission rule decides first, exactly as it does for a command line
 ([PERM-2](permissions.md#PERM-2)): a standing answer removes the default prompt and does not overrule
@@ -3996,6 +3997,10 @@ names. A project or local settings file that names the key is ignored and report
 - A call to a tool the class does not cover is refused, naming the class, and nothing is asked or sent.
 - A call an `ask` entry covers is put to the person whatever an `allow` rule, a plan or an answer to
   stop asking says. A permission mode answers it as it answers a call an `ask` rule names.
+- A question about a call an `ask` entry covers offers no answer 2, since no stored answer stops it,
+  and says a capability class asks. An answer 2 that arrives anyway is a yes to that call, and
+  nothing is written to `mcp-tools`. Where the server is declared to ask every call, or the
+  arguments are private, the prompt gives that reason.
 - A class never allows a call. A `deny` rule, [SERVERS-21](#SERVERS-21) and the question about
   private arguments apply unchanged.
 - Every delegate started below holds the classes above it, and a definition that replaces another
@@ -4018,6 +4023,11 @@ class only removes calls or adds questions, so a definition from a checkout may 
 `verified-by: bravebot_agent::mcp::an_addressed_turn_held_to_a_class_is_refused_a_prompt_outside_it`
 `verified-by: bravebot_agent::mcp::a_class_decides_by_the_tool_and_never_by_the_arguments`
 `verified-by: bravebot_agent::mcp::a_class_asks_about_a_call_an_answer_stands_for`
+`verified-by: bravebot_agent::mcp::answer_two_is_not_offered_or_recorded_for_a_call_a_class_asks_about`
+`verified-by: bravebot_core::policy::a_class_that_asks_is_told_to_the_driver`
+`verified-by: bravebot_tui::confirm::mcp::a_call_a_class_asks_about_is_drawn_with_that_reason_for_offering_no_lasting_answer`
+`verified-by: bravebot_approval::lib::a_call_a_class_asks_about_says_so_and_the_other_reasons_win`
+`verified-by: bravebot_ui_bridge::acp::a_call_a_class_asks_about_reads_to_the_editor_with_its_reason`
 `verified-by: bravebot_agent::mcp::a_class_does_not_let_a_worker_reach_a_server_asked_every_call`
 `verified-by: bravebot_agent::mcp::a_worker_naming_no_class_is_unchanged_by_the_ones_declared`
 `verified-by: bravebot_config::settings::a_capability_class_is_read_from_both_the_home_file_and_a_named_one`

@@ -3393,7 +3393,9 @@ function Card({
             put in the model’s context.
             {!request.mayStand && (request.askedForPrivateArguments
               ? ' This call is asked because something read earlier was private, and no stored answer covers it.'
-              : ' Nothing answered in this conversation can be recorded, so it cannot stop asking.')}
+              : request.askedByAClass
+                ? ' A capability class this run is held to asks about every call to this tool, and no stored answer covers it.'
+                : ' Nothing answered in this conversation can be recorded, so it cannot stop asking.')}
           </p>
           {request.also.length > 0 && (
             <div className="mcp-also" data-deciding="all">

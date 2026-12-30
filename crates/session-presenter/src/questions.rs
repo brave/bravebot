@@ -645,6 +645,7 @@ pub struct McpCall {
     pub description: Option<String>,
     pub may_stand: bool,
     pub asked_for_private_arguments: bool,
+    pub asked_by_a_class: bool,
     pub also: Vec<Vec<CallArgument>>,
 }
 

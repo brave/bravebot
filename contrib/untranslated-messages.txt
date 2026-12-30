@@ -359,7 +359,9 @@ fr:mcp-auth-signed-in
 fr:mcp-auth-which
 fr:mcp-call-allow-and-remember-explained
 fr:mcp-call-also
+fr:mcp-call-asked-by-a-class
 fr:mcp-call-asked-for-private-arguments
+fr:mcp-call-cannot-stand-asked-by-a-class
 fr:mcp-call-cannot-stand-private-arguments
 fr:mcp-command-plugin-off
 fr:mcp-declaration-event-senders

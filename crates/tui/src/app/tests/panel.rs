@@ -72,6 +72,7 @@ fn every_approval_a_manifest_step_draws_turns_the_title_to_waiting() {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
         }
     )));
     assert!(!manifest_step_asks(&ToMain::Streaming("text".into())));

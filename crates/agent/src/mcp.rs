@@ -3519,15 +3519,18 @@ pub(crate) fn call<S: Sink, C: Confirmer, R: Reporter>(
                     .collect()
             })
             .collect();
+        // Read from the alias and tool the call names, which is all a class decides on.
+        let classed = policy.mcp_class_asks(alias, tool);
         let request = McpCallRequest {
             alias: alias.to_string(),
             tool: tool.to_string(),
             arguments: shown,
             also,
             description: offer.description(alias, tool),
-            may_stand: session.may_stand() && !every_call && !private,
+            may_stand: session.may_stand() && !every_call && !private && !classed,
             asked_for_private_arguments: private && !every_call,
             asked_every_call: every_call,
+            asked_by_a_class: classed && !private && !every_call,
         };
         let answer = confirmer.confirm_mcp_call(&request);
         if !answer.unasked {

@@ -8546,6 +8546,77 @@ fn a_class_asks_about_a_call_an_answer_stands_for() {
     }
 }
 
+/// SERVERS-34. A call a class asks about is offered no answer 2, and one sent anyway is a yes to
+/// that call and is not recorded. The control's class marks nothing, offers answer 2 and records it,
+/// which rejects a prompt that never offers it to a delegate. Without the `ask` entry's part in
+/// `may_stand` the first case offers it and writes `mcp-tools`.
+#[test]
+fn answer_two_is_not_offered_or_recorded_for_a_call_a_class_asks_about() {
+    for (name, reading, marked) in [
+        (
+            "class-stand-marked",
+            r#"{"tools":["weather:get_forecast"],"ask":["weather:get_forecast"]}"#,
+            true,
+        ),
+        (
+            "class-stand-unmarked",
+            r#"{"tools":["weather:get_forecast"]}"#,
+            false,
+        ),
+    ] {
+        let scratch = Scratch::new(name);
+        let home = Scratch::new(&format!("{name}-home"));
+        write_a_fixer(&home, Some("reading"));
+        let (session, _served) = two_servers(&scratch);
+        let (endpoint, _chat) = serve_chat_by_marker(vec![
+            (
+                PARENT,
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        &format!(r#"{{"kind":"fixer","task":"{DELEGATED}"}}"#),
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                DELEGATED,
+                vec![
+                    tool_request(FORECAST, r#"{"city":"Paris"}"#),
+                    reply_with("looked"),
+                ],
+            ),
+        ]);
+        let workspace = Workspace::new(scratch.project()).expect("workspace");
+        let mut asked = Answering::new(Decision::Approve, CallDecision::approve_and_stand());
+        turns::run(
+            &config_for(&endpoint),
+            &Egress::new(),
+            &workspace,
+            &Task::new(format!("{PARENT} hand this to a fixer"))
+                .with_permissions(permissions_declaring_reading(reading, &scratch.project()))
+                .with_mcp(Some(session))
+                .with_home(Some(home.path.clone())),
+            &mut asked,
+            &mut RecordingSink::new(),
+        )
+        .expect("the turn runs");
+
+        let offered: Vec<(bool, bool)> = asked
+            .calls
+            .iter()
+            .map(|call| (call.may_stand, call.asked_by_a_class))
+            .collect();
+        assert_eq!(offered, [(!marked, marked)], "{name}");
+        assert_eq!(
+            scratch.state().join("mcp-tools").exists(),
+            !marked,
+            "{name}"
+        );
+    }
+}
+
 /// SERVERS-21 and SERVERS-34. A class that lists a tool, and one that marks it `ask`, do not let a
 /// delegate reach a server declared to ask every call, and nobody is asked.
 #[test]

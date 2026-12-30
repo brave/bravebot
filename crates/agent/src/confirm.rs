@@ -1861,8 +1861,8 @@ pub struct McpCallRequest {
     /// The description of the tool on the list the person vouched for.
     pub description: Option<String>,
     /// Whether answer 2 can be recorded, which it cannot where there is no state directory to
-    /// write it into, the session writes nothing, the server is declared to ask every call, or the
-    /// call is asked because its arguments are private.
+    /// write it into, the session writes nothing, the server is declared to ask every call, the
+    /// call is asked because its arguments are private, or a capability class asks about it.
     pub may_stand: bool,
     /// Whether the call is asked because its arguments are private, which no stored answer and no
     /// rule covers (SERVERS-7). The prompt says so and offers no answer that lasts. False where
@@ -1872,6 +1872,10 @@ pub struct McpCallRequest {
     /// says so and offers no answer that lasts, and the permission mode that answers every other
     /// call unasked does not answer this one.
     pub asked_every_call: bool,
+    /// Whether a capability class the run is held to asks about this tool every time (SERVERS-34),
+    /// which no stored answer covers. The prompt says so and offers no answer that lasts. False
+    /// where either reason above holds, which is the one the prompt gives.
+    pub asked_by_a_class: bool,
 }
 
 impl McpCallRequest {

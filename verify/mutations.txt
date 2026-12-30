@@ -1706,6 +1706,10 @@ mutation: mcp_call_reason does not ask the classes held
 file: crates/core/src/policy.rs
 replace: let class_asks = crate::mcp_class::any_asks(self.mcp_classes_held(), alias, tool); => let class_asks = false;
 
+mutation: mcp_class_asks answers that no class held asks
+file: crates/core/src/policy.rs
+replace: pub fn mcp_class_asks(&self, alias: &str, tool: &str) -> bool { => pub fn mcp_class_asks(&self, alias: &str, tool: &str) -> bool { return false;
+
 mutation: a class entry names a tool of another server
 file: crates/core/src/mcp_class.rs
 replace: if !same_text(&self.alias, alias) { => if false {

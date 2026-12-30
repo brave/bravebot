@@ -2467,6 +2467,7 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
             offers_remember: false,
             asked_every_call: request.asked_every_call,
             asked_for_private_arguments: request.asked_for_private_arguments,
+            asked_by_a_class: request.asked_by_a_class,
             also: &request.also,
         });
         self.about(Held::Tools);
@@ -6429,6 +6430,7 @@ mod tests {
             may_stand: false,
             asked_every_call,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         for (asked_every_call, said) in [(true, true), (false, false)] {
@@ -6470,6 +6472,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: true,
+            asked_by_a_class: false,
             also: vec![vec![("city".to_string(), "\"Rome\"".to_string())]],
         };
         let mut asking = Prompting::new(
@@ -6502,6 +6505,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let mut asking = Prompting::new(
@@ -6558,6 +6562,7 @@ mod tests {
                 may_stand: false,
                 asked_every_call: true,
                 asked_for_private_arguments: false,
+                asked_by_a_class: false,
                 also: Vec::new(),
             };
             for (typed, expected) in [
@@ -6606,6 +6611,7 @@ mod tests {
             may_stand: false,
             asked_every_call: true,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let mut asking = Prompting::new(
@@ -6653,6 +6659,7 @@ mod tests {
             may_stand: false,
             asked_every_call: true,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let mut asking = Prompting::new(
@@ -6847,6 +6854,7 @@ mod tests {
                     may_stand: false,
                     asked_every_call: false,
                     asked_for_private_arguments: false,
+                    asked_by_a_class: false,
                     also: Vec::new(),
                 });
             }),

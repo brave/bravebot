@@ -2685,6 +2685,8 @@ mcp-call-also = { $count ->
      }
 mcp-call-cannot-stand-private-arguments = not offered: this call is asked because something read earlier was private, and no stored answer covers it
 mcp-call-asked-for-private-arguments = This call is asked because something read earlier was private, and no stored answer covers it.
+mcp-call-cannot-stand-asked-by-a-class = not offered: a capability class this run is held to asks about every call to this tool
+mcp-call-asked-by-a-class = A capability class this run is held to asks about every call to this tool, and no stored answer covers it.
 mcp-call-cannot-be-asked-here = { $tool } was not called: every call to its server is asked about, and this client cannot ask. Run it from the terminal, which can.
 # What a server that asks the person for input while a call waits is told, and what the person is told
 # of it. The alias is the one the person gave the server. Nothing of what the server asked is in any of

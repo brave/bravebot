@@ -2982,6 +2982,17 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         crate::mcp_class::first_not_covering(self.mcp_classes_held(), alias, tool).is_none()
     }
 
+    /// Whether a capability class this run is held to asks about `tool` of `alias` every time
+    /// (SERVERS-34). The driver asks so the question offers no answer to stop asking, which no such
+    /// call would be let through by.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::mcp_class::some_class_asks(spec_mcp_classes(*self), alias@, tool@),
+    ))]
+    pub fn mcp_class_asks(&self, alias: &str, tool: &str) -> bool {
+        crate::mcp_class::any_asks(self.mcp_classes_held(), alias, tool)
+    }
+
     /// The capability classes this run is held to.
     #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
@@ -33800,6 +33811,50 @@ five
                 .expect_err("a deny rule was lifted by the key");
             assert!(format!("{err}").contains("deny rule"), "{err}");
             assert!(before_write(&mut scribe, "docs/public.md").is_ok());
+        }
+
+        /// SERVERS-34. The driver is told which calls a class asks about, so it can offer no
+        /// lasting answer for them. It rejects a predicate that answers for no class, for a run
+        /// held to none, or for every tool the class lists.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_class_that_asks_is_told_to_the_driver() {
+            use crate::mcp_class::McpClass;
+            let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+            let declared = McpClass::read(
+                "reading",
+                &list(&["weather:get_forecast", "weather:get_alerts"]),
+                &list(&["weather:get_alerts"]),
+            )
+            .expect("the class reads");
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "classed",
+                    "looks",
+                    Kind::Worker,
+                    None,
+                    "",
+                    "",
+                )
+                .with_mcp_class("reading"),
+            );
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink).with_permissions(
+                crate::permissions::Permissions::new().with_mcp_classes(vec![declared]),
+            );
+            turn.install_delegates(definitions);
+            assert!(!turn.mcp_class_asks("weather", "get_alerts"));
+
+            let spec = turn
+                .before_delegate(&argument("classed"), &argument("look"), None)
+                .expect("delegated");
+            let mut child_sink = RecordingSink::new();
+            let child = open_policy(&mut child_sink)
+                .with_permissions(turn.permissions().clone())
+                .within(&spec);
+            assert!(child.mcp_class_asks("weather", "get_alerts"));
+            assert!(!child.mcp_class_asks("weather", "get_forecast"));
         }
 
         /// SERVERS-34. A class covers only the tools it lists, asks about the ones it marks though
