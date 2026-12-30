@@ -84,8 +84,8 @@ class Process:
         threading.Thread(target=pump, daemon=True).start()
 
     def write(self, line: str) -> bool:
-        """Writes one line to stdin and says whether it could. Raises once the process was stopped."""
-        if self._stop_requested():
+        """Writes one line to stdin and says whether it could. Raises once ``abort`` is set."""
+        if self._abort is not None and self._abort.is_set():
             raise ProcessError(f"{self._command} was stopped")
         stdin = self._child.stdin
         if stdin is None or stdin.closed:
