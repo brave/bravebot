@@ -6,7 +6,7 @@ use bravebot_ui_bridge::bridge::Bridge;
 use bravebot_ui_bridge::protocol::Request;
 use serde_json::{Value, json};
 
-fn call(bridge: &mut Bridge, method: &str, params: Value) -> Option<Value> {
+fn call(bridge: &mut Bridge, method: &str, params: &Value) -> Option<Value> {
     let line = json!({ "id": 1, "method": method, "params": params }).to_string();
     bridge.dispatch(&Request::parse(&line).ok()?).ok()
 }
@@ -23,20 +23,20 @@ fn a_new_expression_typed_in_the_window_is_refused() -> Result<(), Box<dyn std::
     let opened = call(
         &mut bridge,
         "session.new",
-        json!({ "directory": scratch.path().display().to_string() }),
+        &json!({ "directory": scratch.path().display().to_string() }),
     )
     .ok_or("no session")?;
     let handle = opened["session"].clone();
     call(
         &mut bridge,
         "trust.reply",
-        json!({ "session": &handle, "trusted": false }),
+        &json!({ "session": &handle, "trusted": false }),
     )
     .ok_or("trust was not answered")?;
     let answer = call(
         &mut bridge,
         "schedule.command",
-        json!({ "session": &handle, "argument": "edit 1 --cron \"30 17 * * *\"" }),
+        &json!({ "session": &handle, "argument": "edit 1 --cron \"30 17 * * *\"" }),
     )
     .ok_or("the line was not answered")?;
     assert_eq!(answer["refused"], true, "{answer}");

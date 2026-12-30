@@ -2815,7 +2815,11 @@ fn started(command: &mut Command) -> std::process::Child {
 }
 
 /// What `child` printed, or a failure where it has not ended within a deadline.
-#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    clippy::panic,
+    reason = "a test fails by panicking, and the child may have ended already"
+)]
 fn finished(mut child: std::process::Child, what: &str) -> Output {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     while child.try_wait().unwrap().is_none() {
