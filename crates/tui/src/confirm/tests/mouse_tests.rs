@@ -377,6 +377,20 @@ fn other_questions(wheel_rows: u16) -> Vec<Row> {
             format!("{asked:?}")
         },
     );
+    let skills = row(
+        "read a shared skill directory",
+        vec![key(KeyCode::Char('n'))],
+        |terminal| {
+            let mut carried = String::new();
+            let asked = crate::trust_prompt::ask_shared_skills(
+                terminal,
+                "~/.agents/skills",
+                None,
+                &mut carried,
+            );
+            format!("{asked:?}")
+        },
+    );
     let credential = row(
         "read a credential",
         vec![key(KeyCode::Char('k')), key(KeyCode::Enter)],
@@ -388,7 +402,7 @@ fn other_questions(wheel_rows: u16) -> Vec<Row> {
             )
         },
     );
-    vec![start, remove, trust, named, granted, credential]
+    vec![start, remove, trust, named, granted, skills, credential]
 }
 
 /// Every question there is, one row each.
@@ -437,6 +451,7 @@ const READ_IN_THEIR_OWN_FILES: &[&str] = &[
     "trust the directory",
     "trust a directory",
     "grant the rules",
+    "read a shared skill directory",
     "read a credential",
     "delete a session",
 ];
@@ -662,8 +677,8 @@ const READERS: &[(&str, usize, &str)] = &[
     ("ask.rs", 2, "the questions the planner and the driver put"),
     (
         "trust_prompt.rs",
-        1,
-        "the three questions asked before a session",
+        2,
+        "the three questions about the working directory, and the shared skill one",
     ),
     ("hidden.rs", 1, "the credential read"),
     ("inline_select.rs", 1, "a list to pick from, not a question"),
