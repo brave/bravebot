@@ -374,6 +374,28 @@ fn the_details_line_gives_the_checkout_and_the_session_as_reasons() {
     );
 }
 
+/// Rejects: a built-in the planner holds back given the catch-all reason, which only repeats that
+/// a delegate lacks it.
+#[test]
+fn the_details_line_says_a_delegate_cannot_load_what_the_session_holds_back() {
+    let mut session = Session::new("none");
+
+    assert_eq!(
+        shown(&mut session, "rule-reviewer details"),
+        Some(Action::Redraw)
+    );
+
+    let said = said_in_the_transcript(&session).join("\n");
+    assert!(
+        said.contains(
+            "repo_map is offered when you address it and not to a delegate: \
+             your session has not loaded it, and a delegate is sent your session's tool list \
+             and cannot load it itself"
+        ),
+        "{said}"
+    );
+}
+
 /// Rejects: a `show` that leaves the session's servers off the task, so a server nobody has been
 /// asked about is not named, and a details line that drops the unsettled-server line.
 #[test]
@@ -411,7 +433,8 @@ fn the_details_line_names_a_session_server_nobody_was_asked_about() {
 }
 
 /// Rejects: a `show` that leaves the session's standing definition off the task, so a delegate the
-/// session's reader would start is said to be offered `write_file`.
+/// session's reader would start is said to be offered `write_file`; and `write_file`, which the
+/// reader removes and nothing holds back, explained as a tool the session has not loaded.
 #[test]
 fn the_details_line_carves_the_delegate_from_the_sessions_standing_definition() {
     let mut definitions = a_resolved_set(None);
@@ -453,6 +476,14 @@ fn the_details_line_carves_the_delegate_from_the_sessions_standing_definition() 
     assert!(
         !under.contains("write_file"),
         "a delegate carved from a reader's turn is said to be offered write_file: {under}"
+    );
+    let said = said_in_the_transcript(&standing_session).join("\n");
+    assert!(
+        said.contains(
+            "write_file is offered when you address it and not to a delegate: \
+             a delegate's tool list leaves it out"
+        ),
+        "{said}"
     );
 }
 

@@ -178,7 +178,8 @@ fn the_preview_lists_what_a_real_addressed_run_and_a_real_delegate_were_offered(
 
 /// ADDRESS-15, DELEGATE-35, TOOL-8. With the planner holding built-ins back for `load_tool`, as a
 /// session does, the preview's delegated list is the list a real delegate was sent and may call,
-/// so a held-back built-in such as `repo_map` is not in it, and the difference gives a reason.
+/// so a held-back built-in such as `repo_map` is not in it, and the difference says it is held
+/// back.
 ///
 /// Rejects: a delegated list built fresh for the delegate's kind, which lists built-ins the planner
 /// holds back and the delegate, sent its parent's list, cannot load.
@@ -258,7 +259,7 @@ fn the_preview_lists_what_a_delegate_is_sent_when_the_planner_holds_tools_back()
                 .iter()
                 .any(|difference| difference.tool == "repo_map"
                     && difference.direct_only
-                    && difference.why == Some(Why::NotOfferedToADelegate)),
+                    && difference.why == Some(Why::HeldBack)),
             "{name}: the difference was not explained: {:?}",
             details.differences
         );

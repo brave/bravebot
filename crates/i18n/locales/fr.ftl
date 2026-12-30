@@ -4528,6 +4528,7 @@ agent-details-why-session-only = il agit sur votre session : aucun délégué ne
 agent-details-why-own-checkout = un délégué qui reçoit sa propre copie de travail n'appelle pas de serveur de langage
 agent-details-why-answer-shape = sa définition déclare une forme de réponse, donc un délégué n'est interrogé qu'une fois et n'a aucun outil
 agent-details-servers-unsettled = les outils de { $servers } ne sont pas listés, car personne n'a encore été interrogé sur les outils de ce serveur
+agent-details-why-held-back = votre session ne l'a pas chargé, et un délégué reçoit la liste d'outils de votre session sans pouvoir le charger lui-même
 agent-details-why-other = la liste d'outils d'un délégué l'écarte
 agent-details-unavailable = { $name } ne peut pas être montrée : rien n'a pu être établi sur ce qu'elle recevrait
 agent-no-such-definition = aucune définition ne s'appelle { $name } ; cette session a résolu { $names }

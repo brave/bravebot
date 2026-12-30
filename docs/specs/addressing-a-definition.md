@@ -767,7 +767,8 @@ Both lists come from the functions a turn builds its own list with, run under th
 restrictions, so the preview and a run cannot disagree. A delegate is sent its parent's list
 ([DELEGATE-35](delegation.md#DELEGATE-35)), so the delegated list is the list the session's planner
 sends, after the built-ins it holds back for `load_tool`, less each tool the delegate is refused at
-dispatch. The tools of an MCP server are added as a
+dispatch. A built-in the session holds back and has not loaded is in the direct list only, and its
+difference line says that the delegate cannot load it. The tools of an MCP server are added as a
 turn adds them, for each server whose list the session has already settled; a server held by a run
 whose list nobody has been asked about is named as unsettled, and its tools are not listed. The line is read-only: no turn is sent, no
 tool or server is reached, no checkout is made and nothing is granted. It is not a dispatch, so
@@ -797,6 +798,7 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 `verified-by: bravebot_tui::app::tests::details_line::a_definition_no_planner_starts_says_so_and_shows_no_delegated_run`
 `verified-by: bravebot_tui::app::tests::details_line::a_definition_kept_for_a_planner_has_no_details_for_a_person`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_why_a_tool_is_not_offered_to_a_delegate`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_delegate_cannot_load_what_the_session_holds_back`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_definition_with_an_answer_shape_is_given_no_tools`
 
 ## Known costs

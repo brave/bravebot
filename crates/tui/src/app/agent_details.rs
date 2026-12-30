@@ -135,6 +135,7 @@ fn why_of(why: Option<&Why>) -> String {
         Some(Why::SessionOnly) => t!(agent_details_why_session_only).to_string(),
         Some(Why::OwnCheckout) => t!(agent_details_why_own_checkout).to_string(),
         Some(Why::AnswerShape) => t!(agent_details_why_answer_shape).to_string(),
+        Some(Why::HeldBack) => t!(agent_details_why_held_back).to_string(),
         Some(Why::NotOfferedToADelegate) | None => t!(agent_details_why_other).to_string(),
     }
 }

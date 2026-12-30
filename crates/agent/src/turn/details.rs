@@ -49,12 +49,16 @@ pub fn agent_details(
         .get(name)
         .filter(|definition| definition.startable_by_person())?;
     let (direct, direct_held) = direct_tools(config, workspace, definitions, session, name)?;
-    let delegated = delegated_tools(config, workspace, definitions, session, name);
+    let (delegated, held_back): (Option<_>, Option<Vec<String>>) =
+        delegated_tools(config, workspace, definitions, session, name)
+            .map(|(tools, held, held_back)| ((tools, held), held_back))
+            .unzip();
     let mut unsettled = unsettled_servers(session, &direct_held);
     if let Some((_, delegate_held)) = &delegated {
         unsettled.extend(unsettled_servers(session, delegate_held));
     }
-    let mut details = definitions.details(name, direct, &direct_held, delegated)?;
+    let held_back = held_back.unwrap_or_default();
+    let mut details = definitions.details(name, direct, &direct_held, delegated, &held_back)?;
     unsettled.sort();
     unsettled.dedup();
     details.unsettled_servers = unsettled;
@@ -168,14 +172,15 @@ fn direct_tools(
 
 /// What a delegate a planner starts under `name` is offered: the list the session's planner sends,
 /// which the delegate is sent as it is (DELEGATE-35), less each name the delegate is refused at
-/// dispatch, with the tools of its own servers after it.
+/// dispatch, with the tools of its own servers after it. Then what the delegate holds, and the
+/// built-ins the planner holds back and has not loaded.
 fn delegated_tools(
     config: &Config,
     workspace: &Workspace,
     definitions: &Definitions,
     session: &Task,
     name: &str,
-) -> Option<(Vec<String>, CapabilitySet)> {
+) -> Option<(Vec<String>, CapabilitySet, Vec<String>)> {
     let mut sink = NullSink;
     let mut policy = Policy::begin(
         precommit_routing(session),
@@ -211,6 +216,7 @@ fn delegated_tools(
     // The built-ins the planner holds back for `load_tool`, and the ones it loaded earlier in the
     // session offered again after the loader, as its turn does (TOOL-8). A delegate sent this list
     // has nothing of its own held back, so it cannot load what the planner holds back.
+    let mut held_back = Vec::new();
     if !session.every_tool_in_full {
         let in_full = named_in_full(
             session,
@@ -230,6 +236,8 @@ fn delegated_tools(
             beside,
             &mut parent,
         );
+        held_back = deferred.names();
+        held_back.retain(|tool| deferred.is_unloaded(tool));
     }
     let spec = policy
         .before_delegate(
@@ -241,7 +249,7 @@ fn delegated_tools(
     let spec_held = spec.capabilities().clone();
     // A definition with an answer shape is asked once, with no tools and no servers (DELEGATE-66).
     if spec.answer().is_some() {
-        return Some((Vec::new(), spec_held));
+        return Some((Vec::new(), spec_held, held_back));
     }
     // A delegate's turn runs `within` its spec before installing the definitions, which narrows
     // them to the definition's `spawns:` line (DELEGATE-30), so `spawn_agent` is callable only
@@ -273,7 +281,7 @@ fn delegated_tools(
         })
         .collect();
     names.extend(servers_tools(session, &spec_held));
-    Some((names, spec_held))
+    Some((names, spec_held, held_back))
 }
 
 fn names_of(tools: &[bravebot_aichat::protocol::Tool]) -> Vec<String> {
