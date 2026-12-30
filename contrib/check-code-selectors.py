@@ -215,6 +215,7 @@ NOT_CREDENTIALED = {
     "crates/cli/src/bug_report.rs": "this program's own executable, started again to print `doctor`",
     "crates/cli/src/reopen.rs": "this program's own executable, started again to continue the person's session",
     "crates/cli/src/trigger.rs": "this program's own executable, started again for a trigger the person set",
+    "crates/cli/src/update.rs": "the package database questions and the `sudo` update commands of `update --apply`, started with an empty or fixed short environment that holds none of this agent's credentials",
     "crates/lsp/src/server.rs": "a language server the person approved, which runs the project's own interpreter (LSP-5)",
     "crates/sandbox/src/linux.rs": "the program a confinement is built around, which is the stage's own",
     "crates/sandbox/src/macos.rs": "`xcode-select -p`, which prints a directory and sends no request, and `sandbox-exec`, which confines the stage's own program",

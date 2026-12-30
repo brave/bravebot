@@ -48,6 +48,7 @@ pub(crate) fn print_help() {
         ),
         ("bravebot bug-report", t!(cli_usage_bug_report)),
         ("bravebot update", t!(cli_usage_update)),
+        ("bravebot update --apply", t!(cli_usage_update_apply)),
         ("bravebot sessions [--json]", t!(cli_usage_sessions)),
         ("bravebot sessions stop <id>", t!(cli_usage_sessions_stop)),
         (

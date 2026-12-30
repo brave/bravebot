@@ -26934,6 +26934,22 @@ fn update_says_the_command_for_the_way_this_copy_was_installed() {
     );
 }
 
+/// CLI-29. `--apply` on a copy no package database proves runs nothing and says so, whatever the
+/// environment claims and whatever is typed. The binary under test is a build from source, so it
+/// is such a copy on every machine.
+#[test]
+fn update_apply_refuses_a_copy_no_package_database_proves() {
+    let scratch = Scratch::new("cli-running-update-apply");
+    for env in [&[][..], &[("BRAVEBOT_INSTALLED_VIA", "npm")][..]] {
+        let output = bravebot(&scratch.path, env, &["update", "--apply"]);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(1), "{env:?}: {stderr}");
+        assert_eq!(stdout, "", "{env:?} printed on stdout");
+        assert!(stderr.contains("BB1001"), "{env:?}: {stderr}");
+        assert!(stderr.contains("nothing was run"), "{env:?}: {stderr}");
+    }
+}
+
 /// CLI-29. A build from source is the common case for anybody working on this, and there is no
 /// command for it. The regression this rejects is naming one anyway, which would have somebody
 /// curl a release over a binary this program did not install, and failing the run over a machine
@@ -26967,7 +26983,11 @@ fn update_says_there_is_no_command_for_a_build_from_source() {
 #[test]
 fn update_takes_no_argument() {
     let scratch = Scratch::new("cli-running-update-refused");
-    for arguments in [&["update", "now"][..], &["update", "--json"][..]] {
+    for arguments in [
+        &["update", "now"][..],
+        &["update", "--json"][..],
+        &["update", "--apply", "now"][..],
+    ] {
         let output = bravebot(&scratch.path, &[], arguments);
         let (stdout, stderr) = said(&output);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}: {stderr}");

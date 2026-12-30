@@ -47,6 +47,7 @@ cli-usage-fork = Dupliquer une session pour explorer une autre voie
 cli-usage-doctor = Vérifier la configuration et le confinement
 cli-usage-doctor-sandbox = Exécuter les flux de travail courants dans le bac à sable et indiquer lesquels fonctionnent
 cli-usage-update = Afficher la commande qui met à jour cette copie
+cli-usage-update-apply = Mettre à jour une copie apt ou dnf, après confirmation par sa base de paquets et votre accord
 cli-usage-bug-report = Écrire la version, le rapport de doctor et le nom du journal le plus récent dans un fichier à joindre à un rapport de bogue
 cli-import-leo-creds-retired = bravebot n'importe plus d'abonnement Leo depuis Brave. Les requêtes premium utilisent une clé enregistrée avec `bravebot auth login brave`
 cli-usage-import-providers = Importer un service de modèle configuré par Claude Code ou opencode
@@ -247,7 +248,7 @@ cli-unknown-option = option inconnue : { $flag }
 cli-completion-needs-a-shell = completion attend l'un de bash, zsh ou fish
 cli-shell-init-needs-a-shell = shell-init attend l'un de bash, zsh ou fish
 cli-bug-report-takes-nothing-else = bug-report n'accepte aucun argument
-cli-update-takes-nothing-else = update n'accepte aucun argument
+cli-update-takes-nothing-else = update n'accepte aucun argument hormis --apply
 bug-report-no-state-directory = bug-report n'écrit rien dans une session incognito ou sans répertoire personnel
 bug-report-not-written = le rapport de bogue n'a pas été écrit : { $problem }
 cli-file-needs-a-path = --file demande un chemin
@@ -3716,6 +3717,15 @@ update-available =
     une version plus récente de bravebot est disponible (celle-ci est { $running }) ; pour la
     mettre à jour : { $command }
 update-how = pour mettre à jour : { $command }
+update-apply-unverified =
+    update --apply ne met à jour que la copie /usr/bin/bravebot qu'apt ou dnf confirme avoir
+    installée et trouve inchangée. Cela n'a pas été confirmé pour cette copie, rien n'a donc été
+    exécuté. `bravebot update` affiche comment la mettre à jour, s'il existe une commande
+update-apply-needs-a-terminal = update --apply demande avant d'exécuter quoi que ce soit, il lui faut donc un terminal
+update-apply-question =
+    { $manager } confirme avoir installé la copie en cours, { $path }. Exécuter { $commands } maintenant ? [y/N]
+update-apply-declined = non confirmé, rien n'a été exécuté
+update-apply-failed = la mise à jour s'est arrêtée car cette commande a échoué : { $command }
 update-not-installed-by-us =
     il n'y a pas de commande de mise à jour pour cette copie : elle n'a été installée ni par le
     paquet npm, ni par le script d'installation, ni par Homebrew, WinGet, apt ou dnf. Une version
