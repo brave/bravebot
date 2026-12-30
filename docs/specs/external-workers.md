@@ -105,3 +105,22 @@ entry with an unknown key or a value that does not fit declares nothing.
 no limit would start it with more than the person wrote.
 
 `verified-by: bravebot_config::settings::only_the_persons_files_declare_a_worker_and_only_a_whole_one`
+
+<a id="WORKER-8"></a>
+### WORKER-8: a definition of the person's own names the worker a task goes to
+
+`acp: <alias>` in a definition under `~/.bravebot/agents` makes its delegate the declared worker of
+that name. Such a definition is `kind: reader`, has none of `tools`, `model`, `skills`, `effort`,
+`writes`, `mcpServers`, `spawns`, `rounds`, `budget`, `goal`, `answer`, `memory` or `isolation`, and
+is not `mode: primary`. One that breaks any of this is not loaded. A definition with an `acp:` line
+in a project or a plugin is not loaded either. The planner selects a worker by the definition's name,
+and only the planner starts one. A later definition of the same name keeps the worker the earlier one
+named. Nothing starts a worker yet, so such a delegate ends without running: no model is asked its
+task and no program is started.
+
+`verified-by: bravebot_agent::turn::a_delegate_naming_a_worker_is_not_run_here`
+
+**Why.** The line sends the task to another program, so only the person may write it. A definition
+loaded without it would run the task here, which its author did not ask for.
+
+`verified-by: bravebot_agent::agents::an_acp_line_is_obeyed_from_the_persons_own_definition_alone`

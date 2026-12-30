@@ -35,7 +35,8 @@ pub(crate) fn read(block: &serde_json::Map<String, serde_json::Value>) -> BTreeM
         .collect()
 }
 
-fn is_alias(alias: &str) -> bool {
+/// Whether `alias` is a name a worker may be declared under.
+pub fn is_alias(alias: &str) -> bool {
     !alias.is_empty()
         && alias.len() <= 64
         && alias

@@ -4740,6 +4740,12 @@ delegate-answer-not-a-shape =
     { $definition } a été chargé sans forme de réponse : sa ligne de réponse (answer) n'est pas une forme de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci
 delegate-answer-not-owned =
     { $definition } a été ignoré : une forme de réponse (answer) n'est lue que d'une définition dans ~/.bravebot/agents
+delegate-worker-not-owned =
+    { $definition } a été ignoré : une ligne acp n'est lue que d'une définition dans ~/.bravebot/agents
+delegate-worker-not-a-worker =
+    { $definition } a été ignoré : une définition avec une ligne acp nomme un agent externe déclaré, a kind: reader, et n'a aucune ligne que seul un délégué de ce programme peut suivre
+delegate-worker-not-started =
+    le délégué { $definition } n'a pas été exécuté : il nomme un agent externe, et cette version ne peut pas en démarrer
 delegate-answer-names-no-definition =
     --answer-shape nomme { $definition }, qui n'est pas une définition de cette exécution, donc aucune forme de réponse n'a été fixée pour elle
 delegate-rounds-held =

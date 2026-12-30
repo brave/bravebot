@@ -6894,6 +6894,16 @@ delegate-answer-not-a-shape = { $definition } loaded with no answer shape: its a
 # answer shape, so the file did not load. The definition is its file's path. "answer" and the path
 # are typed and stay as they are.
 delegate-answer-not-owned = { $definition } was skipped: an answer shape is read only from a definition in ~/.bravebot/agents
+# A definition outside the person's own ~/.bravebot/agents (a plugin's or the project's) had an
+# "acp" line, which hands a task to an external agent, so the file did not load. The definition is
+# its file's path. "acp" and the path are typed and stay as they are.
+delegate-worker-not-owned = { $definition } was skipped: an acp line is read only from a definition in ~/.bravebot/agents
+# A definition with an "acp" line that cannot be used. The definition is its file's path. "acp",
+# "kind" and "reader" are typed in the file and stay as they are.
+delegate-worker-not-a-worker = { $definition } was skipped: a definition with an acp line names one declared worker, has kind: reader, and has no line that only a delegate of this program can follow
+# The planner started a definition with an "acp" line, and this version starts no external agent, so
+# the delegate did not run. The definition is the name the person gave it.
+delegate-worker-not-started = the { $definition } delegate did not run: it names an external agent, and this version cannot start one
 # --answer-shape on the command line named a definition this run does not have, so the shape applies
 # to nothing. The definition is the name typed after the flag. "--answer-shape" is typed and stays.
 delegate-answer-names-no-definition = --answer-shape names { $definition }, which is not a definition this run has, so no answer shape was set for it

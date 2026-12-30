@@ -7698,10 +7698,19 @@ mod tests {
     use std::time::Duration;
 
     fn a_delegate_spec(kind: &str, held: CapabilitySet) -> bravebot_core::delegate::DelegateSpec {
+        a_delegate_spec_among(Default::default(), kind, held)
+    }
+
+    fn a_delegate_spec_among(
+        definitions: bravebot_core::delegate::Definitions,
+        kind: &str,
+        held: CapabilitySet,
+    ) -> bravebot_core::delegate::DelegateSpec {
         let mut sink = bravebot_core::event::RecordingSink::new();
         let mut routing = Routing::new();
         routing.insert_trusted("task", "look it up");
         let mut policy = Policy::begin(routing, ReleasePlan::new(), held, &mut sink).unwrap();
+        policy.install_delegates(definitions);
         policy
             .before_delegate(
                 &Labelled::trusted(kind.to_string()),
@@ -13838,6 +13847,67 @@ mod tests {
                 mail.take("two").is_empty(),
                 "a message held for a delegate that had returned was kept"
             );
+        }
+
+        /// WORKER-8. A definition naming an external agent sends its task to that program, so while
+        /// nothing starts one the task is not run by a model here instead.
+        ///
+        /// Rejects: running the task as the definition's kind, which answers from the scripted
+        /// model.
+        #[test]
+        fn a_delegate_naming_a_worker_is_not_run_here() {
+            use bravebot_core::delegate::{Definition, Definitions, Kind};
+
+            let scratch = crate::testutil::scratch_dir("worker-definition-not-run");
+            std::fs::create_dir_all(&scratch).unwrap();
+            let workspace = Workspace::new(&scratch).unwrap();
+            let config = configured(None);
+            let egress = Egress::new();
+            scripted::script(vec![said("done", &[], None)]);
+
+            let mut definitions = Definitions::default();
+            definitions.insert(
+                Definition::from_file("helper", "d", Kind::Reader, None, "", "helper.md")
+                    .with_worker("stand-in"),
+            );
+            let mut seeded = seeded_reader();
+            seeded.spec = crate::turn::tests::a_delegate_spec_among(
+                definitions,
+                "helper",
+                CapabilitySet::from_iter([Capability::FileRead]),
+            );
+
+            let ended = crate::delegate::run(
+                &seeded,
+                &config,
+                &egress,
+                &workspace,
+                None,
+                None,
+                Some(ACCOUNT_MODEL),
+                None,
+                crate::PermissionMode::Ask,
+                false,
+                &bravebot_config::Attribution::default(),
+                None,
+                None,
+                crate::exec::Deadlines::BUILT_IN,
+                false,
+                bravebot_sandbox::SandboxMode::default(),
+                None,
+                &Cancel::new(),
+                &mut crate::confirm::ApproveWrites,
+                &mut crate::report::IgnoreReports,
+                &mut bravebot_core::event::RecordingSink::new(),
+                None,
+                None,
+            );
+            scripted::clear();
+            assert!(
+                matches!(ended.delegated, Err(TurnError::Precommit(_))),
+                "a model ran the task of a definition naming an external agent"
+            );
+            assert_eq!(ended.rounds, 0);
         }
 
         /// What the kernel settles about a delegate before it exists, for a reader.

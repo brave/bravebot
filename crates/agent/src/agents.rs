@@ -76,6 +76,7 @@ const READ: [&str; 21] = [
     "memoryRecords",
     "isolation",
     "mode",
+    "acp",
 ];
 
 /// Whether an unread key is one another agent reads as a restriction on its subagent: the tools it
@@ -154,6 +155,12 @@ enum Read {
     /// a whole number up to the most allowed, which is also not loaded: its author believes the
     /// bound is in force.
     NotAValidation,
+    /// A definition with an `acp:` line in a file that is not the person's own (WORKER-8). Not
+    /// loaded, since the line hands the task to another program and only the person may decide
+    /// that.
+    WorkerNotOwned,
+    /// A definition with an `acp:` line that no worker can be started from (WORKER-8).
+    NotAWorker,
 }
 
 /// Why a `validate:` line validates nothing, which its author is told.
@@ -165,6 +172,24 @@ enum NoValidation {
     /// The file is not one of the person's own.
     NotOwned,
 }
+
+/// The lines a definition handed to an external worker may not carry, since each asks for
+/// something only a delegate of this program does (WORKER-8).
+const NOT_BESIDE_A_WORKER: [&str; 13] = [
+    "tools",
+    "model",
+    "skills",
+    "effort",
+    "writes",
+    "mcpServers",
+    "spawns",
+    "rounds",
+    "budget",
+    "goal",
+    "answer",
+    "memory",
+    "isolation",
+];
 
 /// Why a definition that asked to keep a memory keeps none, which its author is told.
 enum NoMemory {
@@ -210,6 +235,21 @@ fn read_definition(text: &str, origin: &str) -> Read {
     let Some(kind) = Kind::from_name(kind) else {
         return Read::Skipped("its kind is not one of reader, checker or worker");
     };
+
+    // Refused whole rather than loaded as a delegate of this program, since its author believes
+    // the task goes to the worker it names. The kind is `reader`: a worker is given nothing of
+    // this program's to write or run with.
+    let worker = declared.get("acp").map(|alias| alias.trim());
+    if let Some(alias) = worker
+        && (!bravebot_config::acp_workers::is_alias(alias)
+            || kind != Kind::Reader
+            || NOT_BESIDE_A_WORKER
+                .iter()
+                .any(|key| declared.contains_key(*key))
+            || declared.get("mode").is_some_and(|m| m.trim() == "primary"))
+    {
+        return Read::NotAWorker;
+    }
 
     let mut definition = Definition::from_file(
         name,
@@ -456,6 +496,11 @@ fn read_definition(text: &str, origin: &str) -> Read {
             "all" => definition,
             _ => return Read::NotAMode,
         };
+    }
+
+    // After `mode:`, since a worker is started by the planner alone whatever that line says.
+    if let Some(alias) = worker {
+        definition = definition.with_worker(alias);
     }
 
     // A key nothing above reads. The definition still loads, so one written for another agent
@@ -1146,8 +1191,13 @@ fn discover_workspace<S: Sink>(
 /// `validate:` line is dropped (DELEGATE-74). The shape decides what of a delegate's answer
 /// reaches the planner and the command is one the driver runs, so both are taken only from
 /// `~/.bravebot/agents`, as SERVERS-33 takes a result shape only from the person's own file.
+/// A definition naming an external worker is refused for the same reason (WORKER-8).
 fn owned_only(read: Read) -> Read {
     match read {
+        Read::NotAWorker => Read::WorkerNotOwned,
+        Read::Definition { definition, .. } if definition.worker().is_some() => {
+            Read::WorkerNotOwned
+        }
         Read::Definition { definition, .. } if definition.answer().is_some() => {
             Read::AnswerNotOwned
         }
@@ -1328,7 +1378,9 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
         | Read::NotAGoal
         | Read::NotAMode
         | Read::AnswerNotOwned
-        | Read::NotAValidation) => {
+        | Read::NotAValidation
+        | Read::WorkerNotOwned
+        | Read::NotAWorker) => {
             notices.extend(refusal(&refused, origin).map(Notice::from_message));
             return;
         }
@@ -1354,6 +1406,8 @@ fn refusal(read: &Read, origin: &str) -> Option<String> {
             definition = origin,
             most = bravebot_core::delegate::MOST_REPAIRS
         )),
+        Read::WorkerNotOwned => Some(t!(delegate_worker_not_owned, definition = origin)),
+        Read::NotAWorker => Some(t!(delegate_worker_not_a_worker, definition = origin)),
         _ => None,
     }
 }
@@ -2172,6 +2226,8 @@ mod tests {
             Read::NotAMode => panic!("skipped: its mode is not primary, subagent or all"),
             Read::AnswerNotOwned => panic!("skipped: its answer shape is not the person's"),
             Read::NotAValidation => panic!("skipped: its validation is not one command"),
+            Read::WorkerNotOwned => panic!("skipped: its worker is not the person's to name"),
+            Read::NotAWorker => panic!("skipped: no worker can be started from it"),
             Read::Skipped(why) => panic!("skipped: {why}"),
         }
     }
@@ -2991,6 +3047,75 @@ mod tests {
     /// still loads, as it did while `answer` was a key nothing read, with a notice naming the file.
     /// Rejects a reader that drops the definition, one that keeps the written text as a shape, and
     /// one that loads it without saying so.
+    /// A definition with an `acp:` line is taken from the person's own directory alone, and only
+    /// where a worker can be started from it (WORKER-8). Rejects a reader that loads either one as
+    /// a delegate of this program, so a task meant for the worker runs here, and one that obeys a
+    /// project's line, so a checkout picks which program the task is handed to.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[test]
+    fn an_acp_line_is_obeyed_from_the_persons_own_definition_alone() {
+        let named = "---\nname: helper\ndescription: d\nkind: reader\nacp: stand-in\n---\n";
+        let definition = definition_of(named);
+        assert_eq!(definition.worker(), Some("stand-in"));
+        assert!(definition.unread_keys().is_empty());
+        assert!(matches!(
+            owned_only(read_definition(named, ".bravebot/agents/helper.md")),
+            Read::WorkerNotOwned
+        ));
+
+        for broken in [
+            "kind: worker\nacp: stand-in",
+            "kind: checker\nacp: stand-in",
+            "kind: reader\nacp:",
+            "kind: reader\nacp: two words",
+            "kind: reader\nacp: stand-in\nmode: primary",
+            "kind: reader\nacp: stand-in\ntools: read_file",
+            "kind: reader\nacp: stand-in\nmodel: haiku",
+            "kind: reader\nacp: stand-in\nmcpServers: docs",
+            "kind: reader\nacp: stand-in\nisolation: checkout",
+            "kind: reader\nacp: stand-in\nbudget: 2m",
+        ] {
+            let text = format!("---\nname: helper\ndescription: d\n{broken}\n---\n");
+            assert!(
+                matches!(read_definition(&text, "test"), Read::NotAWorker),
+                "'{broken}' was loaded"
+            );
+        }
+
+        let mut definitions = Definitions::default();
+        let mut notices = Vec::new();
+        for (text, origin, owned) in [
+            (named, ".bravebot/agents/helper.md", false),
+            (
+                "---\nname: other\ndescription: d\nkind: worker\nacp: stand-in\n---\n",
+                "~/.bravebot/agents/other.md",
+                true,
+            ),
+        ] {
+            let read = read_definition(text, origin);
+            admit(
+                if owned { read } else { owned_only(read) },
+                origin,
+                &mut definitions,
+                &mut notices,
+            );
+        }
+        if let Some(loaded) = definitions.get("helper").or(definitions.get("other")) {
+            panic!("'{}' was loaded", loaded.name());
+        }
+        let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                ".bravebot/agents/helper.md was skipped: an acp line is read only from a \
+                 definition in ~/.bravebot/agents",
+                "~/.bravebot/agents/other.md was skipped: a definition with an acp line names one \
+                 declared worker, has kind: reader, and has no line that only a delegate of this \
+                 program can follow",
+            ]
+        );
+    }
+
     #[expect(
         clippy::expect_used,
         clippy::panic,
