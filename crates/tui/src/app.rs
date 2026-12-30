@@ -2278,6 +2278,12 @@ pub fn background_cannot_carry(flag: &str) {
     let _ = BACKGROUND_LOSES.set(flag.to_string());
 }
 
+/// Record that the command line gave definitions, so herdr is sent no command to reopen the
+/// session (HERDR-10).
+pub fn herdr_cannot_carry_definitions() {
+    crate::herdr::definitions_were_given();
+}
+
 /// How `/bg` ends the session, or the reason it cannot (BG-2, BG-8).
 ///
 /// Everything refused here is something the background process would not carry: a mode that answers

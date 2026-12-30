@@ -164,6 +164,17 @@ impl Typed {
         let deny_read = from_the_session(DENY_READ, &self.deny_read);
         let allow_write = from_the_session(ALLOW_WRITE, &self.allow_write);
         let deny_write = from_the_session(DENY_WRITE, &self.deny_write);
+        let mut agents_left_off = None;
+        let agents = match (&self.agents, &self.read_in) {
+            (Some(value), Some(directory)) if !crate::given_agents::is_inline(value) => {
+                let written = agents_path_from(value, directory);
+                if written.is_none() {
+                    agents_left_off = Some(value.clone());
+                }
+                written
+            }
+            _ => self.agents.clone(),
+        };
         Moved {
             flags: Typed {
                 allow_read,
@@ -177,15 +188,11 @@ impl Typed {
                     ))),
                     _ => self.settings.clone(),
                 },
-                agents: match (&self.agents, &self.read_in) {
-                    (Some(value), Some(directory)) if !crate::given_agents::is_inline(value) => {
-                        Some(settings_path_from(value, directory))
-                    }
-                    _ => self.agents.clone(),
-                },
+                agents,
                 ..self.clone()
             },
             left_off,
+            agents_left_off,
         }
     }
 
@@ -221,6 +228,8 @@ pub(crate) struct Moved {
     pub(crate) flags: Typed,
     /// The entries the line cannot carry, in the order of the line.
     pub(crate) left_off: Vec<LeftOff>,
+    /// The `--agents` file as typed, where its absolute path is not text and so is not on the line.
+    pub(crate) agents_left_off: Option<String>,
 }
 
 impl Moved {
@@ -236,6 +245,11 @@ impl Moved {
                     value = drawn(&entry.value)
                 )
             })
+            .chain(
+                self.agents_left_off
+                    .iter()
+                    .map(|value| t!(cli_resume_agents_not_carried, value = drawn(value))),
+            )
             .collect()
     }
 }
@@ -324,6 +338,16 @@ pub(crate) fn settings_path_from(value: &str, directory: &Path) -> String {
         return value.to_string();
     }
     directory.join(spelled).to_string_lossy().into_owned()
+}
+
+/// The `--agents` file `value` as [`settings_path_from`] names it, or `None` where that path is
+/// not text: a lossy spelling would name another file, whose entries would be read as the person's.
+fn agents_path_from(value: &str, directory: &Path) -> Option<String> {
+    let spelled = value.trim();
+    if spelled.is_empty() || Path::new(spelled).is_absolute() {
+        return Some(value.to_string());
+    }
+    directory.join(spelled).to_str().map(str::to_string)
 }
 
 static TYPED: OnceLock<Typed> = OnceLock::new();
@@ -1037,6 +1061,37 @@ mod tests {
                 spelled(&["--agents", written])
             );
         }
+    }
+
+    /// CLI-47: where the directory the file was read from is not text, the line leaves `--agents`
+    /// off and says so. The regression it rejects is a lossy join, which names the file in the
+    /// directory spelled with U+FFFD.
+    #[cfg(unix)]
+    #[test]
+    fn an_agents_file_in_a_directory_that_is_not_text_is_left_off() {
+        use std::os::unix::ffi::OsStrExt;
+        let moved = |directory: &[u8]| {
+            Typed {
+                agents: Some("a.json".to_string()),
+                read_in: Some(PathBuf::from(std::ffi::OsStr::from_bytes(directory))),
+                ..Typed::default()
+            }
+            .with_paths_made_absolute(Path::new("/session"))
+        };
+
+        let not_text = moved(b"/p\xff");
+        assert!(not_text.flags.words().is_empty());
+        assert_eq!(
+            not_text.notes(),
+            vec![t!(cli_resume_agents_not_carried, value = "a.json")]
+        );
+
+        let lookalike = moved("/p\u{fffd}".as_bytes());
+        assert_eq!(
+            lookalike.flags.words(),
+            spelled(&["--agents", "/p\u{fffd}/a.json"])
+        );
+        assert!(lookalike.notes().is_empty());
     }
 
     /// A session started with none of these flags repeats none, so the line is what it was before

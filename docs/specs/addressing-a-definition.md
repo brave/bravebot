@@ -869,7 +869,7 @@ back from a command, a file inside a directory a command may write is refused.
 selects a definition ([ADDRESS-3](#ADDRESS-3)), and it needs no vouching for a checkout. A script or
 a CI job wants a definition for one run without writing a file into the checkout or the home
 directory, and a file left behind by it would be a definition nobody chose to keep. A planner may
-start an entry because a planner started under the person's own file may, and the entry is no wider
+start an entry, as it may start a definition from the person's own file, and the entry is no wider
 than the session either way. A bad entry that was skipped would leave a job running without a
 definition its author believes it has.
 

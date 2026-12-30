@@ -3137,6 +3137,7 @@ fn tell_background_what_it_cannot_carry(agent: bool, prompts: &SystemPrompts) {
     }
     if given_agents::given() {
         bravebot_tui::app::background_cannot_carry(given_agents::AGENTS);
+        bravebot_tui::app::herdr_cannot_carry_definitions();
     }
     if let Some(flag) = flag_named(prompts) {
         bravebot_tui::app::background_cannot_carry(flag);

@@ -3857,8 +3857,11 @@ cannot be read or is not a file, and when an entry is bad. It is refused beside 
 refuses to move such a session, since the process it would start is given no `--agents`.
 
 The line that resumes a session started with it repeats the flag, since a session addressed to one of
-its definitions is not found without it.
+its definitions is not found without it. Where the session moved and the absolute path of the file
+is not text, the line leaves the flag off and says so. herdr is sent no command to reopen such a
+session ([HERDR-10](herdr.md#HERDR-10)).
 
+`verified-by: bravebot_cli::resume_flags::an_agents_file_in_a_directory_that_is_not_text_is_left_off`
 `verified-by: bravebot_cli::running::a_run_given_a_bad_entry_exits_before_the_first_turn`
 `verified-by: bravebot_cli::given_agents::the_flag_is_taken_out_and_the_last_value_is_used`
 `verified-by: bravebot_cli::given_agents::a_flag_with_no_value_is_refused`

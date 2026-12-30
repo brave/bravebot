@@ -184,10 +184,20 @@ pub(crate) enum Strictness {
     Locked,
 }
 
+/// Set where the command line gave `--agents`, before the interface starts.
+static DEFINITIONS_GIVEN: OnceLock<()> = OnceLock::new();
+
+/// Record that this process was given definitions no record keeps.
+pub(crate) fn definitions_were_given() {
+    DEFINITIONS_GIVEN.get_or_init(|| ());
+}
+
 /// The process-wide modes the resume command is built from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Modes {
     pub(crate) incognito: bool,
+    /// Whether `--agents` gave definitions, which the command cannot carry.
+    pub(crate) definitions: bool,
     pub(crate) strictness: Strictness,
     /// The `--sandbox` mode to carry, which is narrower than the run would get without it.
     pub(crate) sandbox: Option<SandboxMode>,
@@ -208,6 +218,7 @@ impl Modes {
             let lists = bravebot_config::sandbox_filesystem();
             Modes {
                 incognito: bravebot_core::incognito::engaged(),
+                definitions: DEFINITIONS_GIVEN.get().is_some(),
                 strictness: if bravebot_config::locked() {
                     Strictness::Locked
                 } else if bravebot_core::safe::engaged() {
@@ -275,7 +286,7 @@ pub(crate) fn closed_by_the_flag(used: &bravebot_config::RunNetwork, without: Ne
 /// herdr types with nobody asking must not reopen a session under looser rules than it ran under,
 /// nor under looser ones than anybody typed for it.
 pub(crate) fn command(id: &str, modes: &Modes) -> Option<Vec<String>> {
-    if modes.incognito || id.starts_with('-') {
+    if modes.incognito || modes.definitions || id.starts_with('-') {
         return None;
     }
     let mut argv = vec![
@@ -530,6 +541,22 @@ mod tests {
             params["resume_argv"],
             serde_json::json!(["bravebot", "--resume", ID])
         );
+    }
+
+    /// HERDR-10, CLI-47. A session given `--agents` is sent no command: its record keeps a
+    /// definition's name and not the entry, so reopening it would lose the entry's narrowing. The
+    /// regression it rejects is modes that never hear of the flag.
+    #[test]
+    fn a_session_given_definitions_is_sent_no_command() {
+        definitions_were_given();
+        let modes = Modes::of_this_process();
+        assert!(modes.definitions);
+        let given = Modes {
+            definitions: true,
+            ..Modes::default()
+        };
+        assert_eq!(command(ID, &given), None);
+        assert!(command(ID, &Modes::default()).is_some());
     }
 
     /// HERDR-10. A session run under `--safe` or `--locked` is reopened under it, because its
