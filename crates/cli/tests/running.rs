@@ -17990,6 +17990,55 @@ fn a_run_given_a_bad_entry_exits_before_the_first_turn() {
     );
 }
 
+/// CLI-48: a manifest run addresses and spawns no definition, so one that took `--agents` would
+/// drop what the person gave without saying so.
+#[test]
+fn a_manifest_run_given_agents_is_refused() {
+    let scratch = Scratch::new("cli-running-agents-manifest");
+    let output = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &[
+            "--agents",
+            "{}",
+            "--mode",
+            "manifest",
+            "-p",
+            "say something",
+        ],
+    );
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("--agents does not go with --mode manifest"),
+        "{stderr}"
+    );
+}
+
+/// ADDRESS-15: where the platform cannot hold one file back, a command of one session could rewrite
+/// a file in the working directory, and the next would take it as the person's words.
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_agents_file_in_the_working_directory_is_refused() {
+    let scratch = Scratch::new("cli-running-agents-writable");
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    std::fs::write(project.join("agents.json"), "{}").expect("the entries");
+    let output = bravebot_started_in(
+        &scratch.path,
+        &project,
+        AT_A_GATEWAY,
+        &["--agents", "agents.json", "-p", "say something"],
+    );
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("is in a directory a command may write"),
+        "{stderr}"
+    );
+}
+
 /// A project holding `notes.md`, and a gateway whose model asks to read it and then says it is done.
 ///
 /// The model reads the notes only for a prompt asking it to, so a run with another prompt is a

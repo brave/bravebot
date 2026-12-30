@@ -883,6 +883,8 @@ definition its author believes it has.
 `verified-by: bravebot_cli::running::a_run_given_a_bad_entry_exits_before_the_first_turn`
 `verified-by: bravebot_agent::agents::an_entry_of_agents_is_a_definition_in_a_checkout_nobody_vouched_for`
 `verified-by: bravebot_agent::agents::an_entry_of_agents_widens_no_file_of_the_same_name`
+`verified-by: bravebot_agent::plugin_sources::a_plugin_definition_does_not_narrow_an_entry_of_agents`
+`verified-by: bravebot_cli::running::an_agents_file_in_the_working_directory_is_refused`
 `verified-by: bravebot_agent::agents::a_bad_entry_of_agents_is_refused`
 `verified-by: bravebot_agent::agents::an_entry_declaring_a_server_inline_selects_none_and_says_so`
 `verified-by: bravebot_agent::tools::tests::named_settings::the_file_agents_named_is_held_beside_the_named_settings_file`

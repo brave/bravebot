@@ -118,6 +118,7 @@ fn a_line_that_is_not_a_bare_start_is_refused_naming_both_flags() {
         (&["--layout", "bots", "doctor"][..], "doctor"),
         (&["--layout", "bots", "do the thing"][..], "a task"),
         (&["--layout", "bots", "--agent", "reviewer"][..], "--agent"),
+        (&["--layout", "bots", "--agents", "{}"][..], "--agents"),
         (&["--layout", "bots", "--incognito"][..], "--incognito"),
         (
             &["--layout", "bots", "--system-prompt", "words"][..],

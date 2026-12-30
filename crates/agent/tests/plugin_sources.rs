@@ -229,6 +229,33 @@ fn a_plugin_definition_is_shadowed_by_every_other_source_of_its_name() {
     );
 }
 
+/// ADDRESS-15: an entry of `--agents` is narrowed by the files of its name, and a plugin's
+/// definition is not one of them, so installing a plugin cannot take a kind from what the person
+/// typed.
+#[test]
+fn a_plugin_definition_does_not_narrow_an_entry_of_agents() {
+    let scratch = Scratch::new("definition-given");
+    let state = scratch.state();
+    install_plugin(&scratch, &state, false);
+    write_definition(
+        &plugins::installed_dir(&state, "demo"),
+        "shared",
+        "reader",
+        "plugin prompt",
+    );
+    let workspace = Workspace::new(scratch.workspace())
+        .unwrap()
+        .with_given_definitions(
+            r#"{"shared": {"description": "d", "prompt": "given prompt", "kind": "worker"}}"#,
+            None,
+        );
+
+    let definitions = discover_definitions(&workspace, &state);
+    let found = definitions.get("shared").unwrap();
+    assert_eq!(found.prompt(), "given prompt");
+    assert_eq!(found.kind(), bravebot_core::delegate::Kind::Worker);
+}
+
 /// PLUGIN-12, SKILL-3: a plugin skill is held and listed as one of the person's own is. Its body is
 /// trusted, its origin names the plugin, it is listed to the planner, and a file beside it is read
 /// through the home arm, so the plugin is trusted no more and no less than `~/.bravebot/skills`.
