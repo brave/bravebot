@@ -15690,6 +15690,27 @@ mod tests {
         a_turn_whose_first_pipe_is_armed(name, crate::exec::fail_the_next_drain, replies)
     }
 
+    /// Makes the file `looked` as a `job_output` call starts, which `UNTIL_THE_LOOK` waits for.
+    #[cfg(unix)]
+    struct MarksTheLook(std::path::PathBuf);
+
+    #[cfg(unix)]
+    impl crate::report::Reporter for MarksTheLook {
+        fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+        fn tool_started(&mut self, activity: crate::report::Activity) {
+            if activity.tool == "job_output" {
+                std::fs::write(&self.0, "").unwrap();
+            }
+        }
+    }
+
+    /// A background `run` that prints a line and then waits for `looked`, so it cannot end before a
+    /// `job_output` call starts and its end is that look's to report. The wait gives up after ten
+    /// seconds.
+    #[cfg(unix)]
+    const UNTIL_THE_LOOK: &str = r#"{"command":"sh -c 'echo first; n=0; until [ -e looked ]; do n=$((n+1)); [ $n -lt 1000 ] || exit 7; sleep 0.01; done'","background":true}"#;
+
     /// One turn of `replies` in a workspace nobody vouched for, in which `arm` decides how the
     /// first pipe the driver reads fails, with the requests it sent and whether the trail marked a
     /// slot as holding only part of what a program printed.
@@ -15720,7 +15741,7 @@ mod tests {
             &Task::new("run it"),
             &mut Conversation::new(),
             &mut crate::confirm::ApproveRuns,
-            &mut crate::report::RecordingReporter::default(),
+            &mut MarksTheLook(scratch.join("looked")),
             &mut sink,
             TrustStore::new(workspace.root()),
             TrustedPrograms::new(),
@@ -15789,14 +15810,7 @@ mod tests {
         let (asked, marked) = a_turn_whose_first_pipe_read_fails(
             "incomplete-job-look",
             vec![
-                said(
-                    "",
-                    &[(
-                        "run",
-                        r#"{"command":"sh -c 'echo first; sleep 0.3; echo second'","background":true}"#,
-                    )],
-                    None,
-                ),
+                said("", &[("run", UNTIL_THE_LOOK)], None),
                 said(
                     "",
                     &[(
@@ -15811,6 +15825,10 @@ mod tests {
         );
         assert!(marked, "the look's slot was not marked incomplete");
         assert_eq!(asked.len(), 4, "the turn did not make four requests");
+        assert!(
+            !asked[2].contains("step 1 exited 7"),
+            "the ten-second wait for `looked` ran out, so the job did not wait for the look"
+        );
         assert!(asked[3].contains(&refused_as_part("ref:3")), "{}", asked[3]);
     }
 
