@@ -6032,6 +6032,29 @@ mod tests {
         assert!(!config.swarm);
     }
 
+    /// DELEGATE-73: the `delegateChecks` setting reaches the configuration, an entry that cannot be
+    /// used included, and a configuration naming none has none.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn delegate_checks_reach_the_configuration() {
+        let named =
+            Settings::parse(r#"{"delegateChecks": {"fixer": ["make", "test"], "broken": []}}"#);
+        let config = resolved(&named, |_| None, complete_env).expect("configured");
+        assert_eq!(
+            config.delegate_checks.into_iter().collect::<Vec<_>>(),
+            [
+                ("broken".to_string(), None),
+                (
+                    "fixer".to_string(),
+                    Some(vec!["make".to_string(), "test".to_string()])
+                ),
+            ]
+        );
+        let none = Settings::default();
+        let config = resolved(&none, |_| None, complete_env).expect("configured");
+        assert!(config.delegate_checks.is_empty());
+    }
+
     /// DELEGATE-63: the `resourcePools` setting reaches the configuration as pool names with whole
     /// positive counts, only from the person's own file, and an entry with any other count is
     /// dropped.
