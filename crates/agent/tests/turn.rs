@@ -139074,6 +139074,12 @@ fn a_record_over_a_directory_that_cannot_be_listed_is_not_complete() {
     let locked = scratch.path.join("locked");
     std::fs::create_dir(&locked).expect("a directory");
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("lock it");
+    if std::fs::read_dir(&locked).is_ok() {
+        // The process can read it whatever the mode says, as the superuser can.
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))
+            .expect("unlock it");
+        return;
+    }
     let workspace = Workspace::new(&scratch.path).expect("workspace");
     let (endpoint, _received) = serve_sequence(vec![
         tool_request("run", r#"{"command":"./make-file one"}"#),
