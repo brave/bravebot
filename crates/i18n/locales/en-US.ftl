@@ -411,6 +411,9 @@ cli-answer-shape-not-a-shape = { $path } is not an answer shape: it must be a JS
 cli-organization-needs-a-name = --organization requires the name of an organization in the organizations setting
 # The name is as typed.
 cli-organization-unknown = --organization names { $name }, which the organizations setting does not define
+# The name itself is not repeated, since it may hold characters a terminal would act on. $most is a
+# count of characters.
+cli-organization-name-unrecordable = --organization names an organization a record cannot hold: a name is at most { $most } characters, with no control or invisible characters
 cli-organization-unusable = --organization names { $name }, whose entry in the organizations setting is not a list of delegate names under agents, with no maxRunning or one above zero
 # $flag is a command-line flag.
 cli-organization-not-with = --organization cannot be used with { $flag }

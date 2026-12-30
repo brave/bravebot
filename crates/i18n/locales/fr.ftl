@@ -341,6 +341,7 @@ cli-answer-shape-unreadable = --answer-shape n'a pas pu lire { $path } : { $prob
 cli-answer-shape-not-a-shape = { $path } n'est pas une forme de réponse : ce doit être un objet JSON de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci
 cli-organization-needs-a-name = --organization demande le nom d'une organisation du réglage organizations
 cli-organization-unknown = --organization nomme { $name }, que le réglage organizations ne définit pas
+cli-organization-name-unrecordable = --organization nomme une organisation qu'un enregistrement ne peut pas contenir : un nom compte au plus { $most } caractères, sans caractère de contrôle ni caractère invisible
 cli-organization-unusable = --organization nomme { $name }, dont l'entrée dans le réglage organizations n'est pas une liste de noms de délégués sous agents, sans maxRunning ou avec une valeur supérieure à zéro
 cli-organization-not-with = --organization ne peut pas être utilisé avec { $flag }
 cli-organization-not-under-a-definition = --organization ne peut pas être utilisé dans une exécution qui travaille sous la définition { $name }, nommée par --agent, le réglage agent ou la session qu'elle poursuit

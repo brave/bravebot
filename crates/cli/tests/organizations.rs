@@ -22,6 +22,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 
+/// One character more than a word of a record may hold.
+const LONG_NAME: &str = "sixty-one-characters-is-one-more-than-a-record-can-hold-abcde";
+
 /// A directory handed to a run as its home, removed when the test that made it ends.
 struct Scratch {
     path: PathBuf,
@@ -58,7 +61,8 @@ impl Scratch {
                     "solo-reader": {{"agents": ["reader"]}},
                     "pair": {{"agents": ["reader", "checker"], "maxRunning": 1}},
                     "misspelt": {{"agents": ["reeder"]}},
-                    "empty": {{"agents": []}}
+                    "empty": {{"agents": []}},
+                    "{LONG_NAME}": {{"agents": ["reader"]}}
                 }}
             }}"#,
             gateway.port
@@ -296,8 +300,9 @@ fn two_organizations_are_recorded_and_compared_with_a_recommendation() {
 /// DELEGATE-76, CLI-47: a run that cannot be held to the organization it names is refused before
 /// any request and leaves no record, and `--organization` is refused beside what it cannot cover.
 ///
-/// Rejects: an unknown or misspelt name falling back to every delegate, and a record left by a run
-/// that never ran.
+/// Rejects: an unknown or misspelt name falling back to every delegate, a name the record would
+/// drop when read back, a following flag taken as the name, and a record left by a run that never
+/// ran.
 #[test]
 fn a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request() {
     let scratch = Scratch::new("organizations-refused");
@@ -315,6 +320,23 @@ fn a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request()
             "is not a list of delegate names under agents",
         ),
         (&["--organization", "misspelt"], "lists reeder"),
+        (
+            &["--organization", LONG_NAME],
+            "a name is at most 60 characters",
+        ),
+        (&["--organization"], "requires the name of an organization"),
+        (
+            &["--organization", "  "],
+            "requires the name of an organization",
+        ),
+        (
+            &["--organization", "--incognito"],
+            "requires the name of an organization",
+        ),
+        (
+            &["--organization", "pair", "--input-format", "lines"],
+            "cannot be used with --input-format lines",
+        ),
         (
             &["--organization", "pair", "--goal", "done"],
             "cannot be used with --goal",

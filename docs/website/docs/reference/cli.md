@@ -501,7 +501,8 @@ schedule the next one. Give the loop an interval to keep it running.
 Holds a `-p` run to an entry of [`organizations`](../customize/configuration.md#organizations) and
 records it. The run prints the record's id on standard error. Confirm each run with
 `stats confirm`, then set the records side by side with `stats compare`. It cannot be used with
-`--mode manifest`, `--goal`, `--input-format lines`, or a run that works under a definition.
+`--mode manifest`, `--goal`, `--input-format lines`, or a run that works under a definition. The
+name is at most 60 characters, with no control or invisible characters.
 
 ## `--system-prompt <prompt>` and `--append-system-prompt <prompt>`
 

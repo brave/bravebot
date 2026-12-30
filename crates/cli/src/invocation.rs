@@ -580,12 +580,18 @@ pub(crate) fn organization_beside_a_definition(
     Some(t!(cli_organization_not_under_a_definition, name = name))
 }
 
-/// The organization `name` selects from the person's settings, or the sentence refusing the run: no
-/// entry goes by that name, or the entry cannot be used (CLI-47).
+/// The organization `name` selects from the person's settings, or the sentence refusing the run: a
+/// name a record cannot hold, no entry goes by that name, or the entry cannot be used (CLI-47).
 pub(crate) fn chosen_organization(
     organizations: &std::collections::BTreeMap<String, Option<bravebot_config::Organization>>,
     name: &str,
 ) -> Result<bravebot_config::Organization, String> {
+    // The record is read back under the rule every word of a confirmation passes, and a name that
+    // rule refuses would be written and then read as no organization (DELEGATE-77).
+    if bravebot_session::recorded::word(name).is_none() {
+        let most = bravebot_session::recorded::LONGEST_WORD;
+        return Err(t!(cli_organization_name_unrecordable, most = most));
+    }
     match organizations.get(name) {
         Some(Some(organization)) => Ok(organization.clone()),
         Some(None) => Err(t!(cli_organization_unusable, name = name)),

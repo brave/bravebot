@@ -3809,9 +3809,9 @@ history, and a count the person fixed before the run is one nothing the run read
 `--organization <name>` holds a one-shot run to an entry of `organizations`
 ([DELEGATE-76](delegation.md#DELEGATE-76)) and records it
 ([DELEGATE-77](delegation.md#DELEGATE-77)). It is refused before anything is sent with a name the
-setting does not define or an unusable entry, with `--mode manifest`, `--goal` or
-`--input-format lines`, and for a run that works under a definition, since that run starts no
-delegate of its own choosing.
+setting does not define or a record cannot hold, or an unusable entry, with `--mode manifest`,
+`--goal` or `--input-format lines`, and for a run that works under a definition, since that run
+starts no delegate of its own choosing.
 
 `stats compare` ([CLI-44](#CLI-44)) reads such a record's `organization` line and, for the model,
 the model of the run's own `request` lines, so organizations whose delegates use different models
