@@ -369,6 +369,9 @@ pub struct Output {
     /// Where `read_file` read a file under another spelling of the name it was given (READ-11).
     /// The turn words it beside the result from the two names, both the planner's own.
     pub respelled: Option<Respelled>,
+    /// Whether `read_file` held a file back because a `run` redirection made it untrusted
+    /// (READ-12). The turn words it beside the reference.
+    pub redirected: bool,
     /// A picture `vet_content` promoted, which the turn attaches to the planner's next request in a
     /// message of its own after the round's results (VET-4). Never carried in `text`.
     pub attached: Option<bravebot_core::vetting::Attached>,
@@ -2307,8 +2310,9 @@ struct Produced {
     pictures: Vec<bravebot_mcp::Picture>,
     /// How many parts of a server's tool result its transport left out, as [`Output::left_out`].
     left_out: usize,
-    /// Which spelling of the planner's name a read used, as [`Output::respelled`].
     respelled: Option<Respelled>,
+    /// Whether a redirection is why a read was held back, as [`Output::redirected`].
+    redirected: bool,
     /// A picture `vet_content` promoted, for the turn to attach after the round's results.
     attached: Option<bravebot_core::vetting::Attached>,
     /// The delegates the kernel has approved and nobody has started yet.
@@ -2406,6 +2410,7 @@ impl Produced {
             pictures: Vec::new(),
             left_out: 0,
             respelled: None,
+            redirected: false,
             attached: None,
             wakeup: None,
             watch: None,
@@ -2739,6 +2744,12 @@ impl Produced {
         if !self.failed {
             self.respelled = respelled;
         }
+        self
+    }
+
+    /// Say a read was held back for what a `run` redirection wrote, as [`Output::redirected`].
+    fn written_by_a_redirection(mut self, redirected: bool) -> Self {
+        self.redirected = redirected;
         self
     }
 
@@ -4547,6 +4558,7 @@ fn output_of(
         pictures: produced.pictures,
         left_out: produced.left_out,
         respelled: produced.respelled,
+        redirected: produced.redirected,
         attached: produced.attached,
         wakeup: produced.wakeup,
         watch: produced.watch,
@@ -5600,14 +5612,19 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
     // moment the planner asked, which is the one thing this branch exists to avoid. The reference
     // is of the file, and what is read from it is read when something needs the bytes.
     if policy.read_is_quarantined(&keyed) {
+        // Why, where the reason is a line this session ran (READ-12). Said of a name the planner
+        // typed and not of one behind a reference, which would tell it that a file it may not
+        // name was a redirection's target.
+        let redirected =
+            destination != Destination::Reference && policy.quarantined_by_a_redirection(&keyed);
         return priced(match workspace.survey(&proposed_path) {
             // Deferred under the keyed name as well. The slot carries the map's answer about this
             // file, and the answer that quarantined it is the one it has to carry: keyed one way
             // and labelled the other, a file held back for being untrusted would arrive in the
             // slot as trusted.
-            Ok(bytes) => {
-                Produced::deferring(Labelled::trusted(keyed), shown_path, bytes).of_content()
-            }
+            Ok(bytes) => Produced::deferring(Labelled::trusted(keyed), shown_path, bytes)
+                .of_content()
+                .written_by_a_redirection(redirected),
             // A path that names nothing is said so now, exactly as an eager read would have.
             Err(e) => read_file_problem(policy, workspace, destination, &typed, &e, &shown_path),
         });
@@ -14837,15 +14854,16 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                     if fresh.is_empty() {
                         return Ok(());
                     }
-                    return policy.capture_files(|_, capture| {
+                    return policy.capture_files(|policy, capture| {
                         let names: Vec<&str> = fresh.iter().map(String::as_str).collect();
+                        let readable = !names.iter().any(|name| policy.read_is_quarantined(name));
                         let effect = capture.begin_all(&names).ok_or_else(|| {
                             crate::exec::ExecError::Io(
                                 "another file effect is still writing this destination".to_string(),
                             )
                         })?;
                         entered.extend(fresh.iter().cloned());
-                        gained.push((effect, fresh.clone()));
+                        gained.push((effect.by_a_redirection(readable), fresh.clone()));
                         Ok(())
                     });
                 }
@@ -14894,7 +14912,15 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                         resolved: path.to_path_buf(),
                         prior,
                     });
-                    effects.insert(key, (effect, prior));
+                    effects.insert(
+                        key,
+                        (
+                            effect.by_a_redirection(
+                                prior == bravebot_core::label::Integrity::Trusted,
+                            ),
+                            prior,
+                        ),
+                    );
                     Ok(())
                 })
             },

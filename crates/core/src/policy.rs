@@ -6642,6 +6642,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         !matches!(self.integrity_in_force(path), Some(Integrity::Trusted))
     }
 
+    /// Whether a read of `path` is quarantined because a `run` redirection made the file untrusted
+    /// (TRUST-4). Answered from the driver's own record of the lines it ran, which holds no file's
+    /// contents and nothing a program printed.
+    pub fn quarantined_by_a_redirection(&self, path: &str) -> bool {
+        self.read_is_quarantined(path) && self.trust.distrusted_by_a_redirection(&self.keyed(path))
+    }
+
     /// Record that a slot will hold a file, without reading it.
     ///
     /// The planner gets the reference it would have got anyway, and the file stays on disk until
