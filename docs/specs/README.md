@@ -111,7 +111,7 @@ the routing-versus-content split they share.
 | Spec | Id | Clauses | Tool |
 |---|---|---|---|
 | [tools/tool-surface.md](tools/tool-surface.md) | `TOOL` | 8 | the surface every tool shares |
-| [tools/read-file.md](tools/read-file.md) | `READ` | 11 | `read_file` |
+| [tools/read-file.md](tools/read-file.md) | `READ` | 12 | `read_file` |
 | [tools/list-files.md](tools/list-files.md) | `LIST` | 8 | `list_files` |
 | [tools/search.md](tools/search.md) | `SEARCH` | 16 | `search` |
 | [tools/repo-map.md](tools/repo-map.md) | `MAP` | 6 | `repo_map` |
@@ -121,7 +121,7 @@ the routing-versus-content split they share.
 | [tools/edit-file.md](tools/edit-file.md) | `EDIT` | 9 | `edit_file` |
 | [tools/spawn-processor.md](tools/spawn-processor.md) | `SPAWN` | 7 | `spawn_processor` |
 | [tools/spawn-agent.md](tools/spawn-agent.md) | `AGENT` | 12 | `spawn_agent` |
-| [tools/run.md](tools/run.md) | `RUN` | 30 | `run` |
+| [tools/run.md](tools/run.md) | `RUN` | 31 | `run` |
 | [tools/command-line.md](tools/command-line.md) | `CMDLINE` | 18 | `run`'s command line, compiled rather than interpreted |
 | [tools/read-output.md](tools/read-output.md) | `OUTPUT` | 6 | `read_output` |
 | [tools/vet-content.md](tools/vet-content.md) | `VET` | 6 | `vet_content` |

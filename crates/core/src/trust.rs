@@ -427,6 +427,10 @@ pub struct TrustStore {
     /// from a record keeps it through the record's own word for it. A rule with none of these
     /// counts as a decision: wrong only in the direction that reports more.
     written: std::collections::BTreeSet<String>,
+    /// The keys whose distrust a `run` redirection made, of files that were readable before the
+    /// line or that an earlier redirection had marked (TRUST-4). Read only to word why a read is
+    /// quarantined: no question about a path's integrity looks at it. Not kept in a record.
+    redirected: std::collections::BTreeSet<String>,
 }
 
 impl TrustStore {
@@ -444,6 +448,7 @@ impl TrustStore {
             case: CaseSource::default(),
             confined_lines_in: None,
             written: std::collections::BTreeSet::new(),
+            redirected: std::collections::BTreeSet::new(),
         }
     }
 
@@ -574,6 +579,7 @@ impl TrustStore {
     pub fn trust(&mut self, path: &str) {
         let key = self.key(path);
         self.written.remove(&key);
+        self.redirected.remove(&key);
         self.rules.insert(key, Some(Integrity::Trusted));
     }
 
@@ -583,7 +589,25 @@ impl TrustStore {
     pub fn trust_written(&mut self, path: &str) {
         let key = self.key(path);
         self.rules.insert(key.clone(), Some(Integrity::Trusted));
+        self.redirected.remove(&key);
         self.written.insert(key);
+    }
+
+    /// Record that the distrust in force at `path` is one a `run` redirection made. Said after
+    /// the rule is written, since writing any rule at a key drops the record.
+    pub(crate) fn mark_redirected(&mut self, path: &str) {
+        let key = self.key(path);
+        self.redirected.insert(key);
+    }
+
+    /// Whether a `run` redirection is what made `path` untrusted, under any spelling a distrust
+    /// of it would be read by.
+    pub fn distrusted_by_a_redirection(&self, path: &str) -> bool {
+        let key = self.key(path);
+        let name = Name::new(&key, Cow::Borrowed(&self.case));
+        self.redirected
+            .iter()
+            .any(|marked| name.is(marked) || name.is_equivalent(marked))
     }
 
     /// Whether the rule at `key`, a key [`TrustStore::keyed`] gave, was made by a completed write
@@ -617,6 +641,7 @@ impl TrustStore {
     pub fn distrust(&mut self, path: &str) {
         let key = self.key(path);
         self.written.remove(&key);
+        self.redirected.remove(&key);
         self.rules.insert(key, Some(Integrity::Untrusted));
     }
 
@@ -624,6 +649,7 @@ impl TrustStore {
     pub fn undecide(&mut self, path: &str) {
         let key = self.key(path);
         self.written.remove(&key);
+        self.redirected.remove(&key);
         self.rules.insert(key, None);
     }
 
@@ -706,6 +732,7 @@ impl TrustStore {
             .retain(|key, decision| !beneath(key) || *decision == Some(Integrity::Untrusted));
         let rules = &self.rules;
         self.written.retain(|key| rules.contains_key(key));
+        self.redirected.retain(|key| rules.contains_key(key));
         self.rules.keys().any(|key| beneath(key))
     }
 
@@ -775,6 +802,11 @@ impl TrustStore {
             case: self.case.clone(),
             confined_lines_in,
             written: self.written.intersection(&other.written).cloned().collect(),
+            redirected: self
+                .redirected
+                .intersection(&other.redirected)
+                .cloned()
+                .collect(),
         }
     }
 
@@ -955,6 +987,7 @@ impl TrustStore {
             case: case.into(),
             confined_lines_in: self.confined_lines_in.clone(),
             written: self.written.clone(),
+            redirected: self.redirected.clone(),
         }
     }
 

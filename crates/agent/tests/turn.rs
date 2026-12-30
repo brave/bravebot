@@ -19591,6 +19591,211 @@ fn editing_a_file_a_program_wrote_is_refused() {
     );
 }
 
+/// The tool results of one request, one string each, in the order they were given.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn tool_result_list(request: &str) -> Vec<String> {
+    let parsed: serde_json::Value = serde_json::from_str(request).expect("a request");
+    parsed["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| message["content"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// What a quarantined `read_file` says where a `run` redirection is why, as far as the sentence
+/// naming the cause.
+const HELD_FOR_A_REDIRECT: &str =
+    "This file is quarantined because a `run` redirection wrote to it.";
+
+/// READ-12. The issue's own order of events: a line appends, the read puts the vouch question and
+/// the mode answers it, a second line appends, and the read after it answers with a reference. That
+/// result says a redirection is why and how to append and keep the file readable. The first read,
+/// which showed the text, says nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_read_held_back_for_a_redirection_says_why_and_how_to_append() {
+    let scratch = Scratch::new("redirect-says-why");
+    std::fs::write(scratch.path.join("shared.md"), "seed\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("run", r#"{"command":"printf 'one\n' >> shared.md"}"#),
+        tool_request("read_file", r#"{"path":"shared.md"}"#),
+        tool_request_2("run", r#"{"command":"printf 'two\n' >> shared.md"}"#),
+        tool_request("read_file", r#"{"path":"shared.md"}"#),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut runs = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
+    let mut confirmer =
+        bravebot_agent::Confining::new(&mut runs, bravebot_agent::PermissionMode::Bypass, false);
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("add two lines").with_permission_mode(bravebot_agent::PermissionMode::Bypass),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    let requests = every_request(&received);
+    let results = tool_result_list(requests.last().expect("a request"));
+    let [_, vouched, _, held] = results.as_slice() else {
+        panic!("four tool results, for four calls: {results:?}");
+    };
+    assert!(
+        vouched.contains("seed") && !vouched.contains(HELD_FOR_A_REDIRECT),
+        "the first read was not the text: {vouched}"
+    );
+    assert!(
+        held.contains("read_file could not be shown to you") && held.contains(HELD_FOR_A_REDIRECT),
+        "the held read did not say why: {held}"
+    );
+    assert!(
+        held.contains(
+            "It stays so until the file is vouched for or a whole write of trusted content \
+             replaces it. To add to it and keep it readable, use edit_file rather than `>>`."
+        ) && held.contains("write_file replaces the whole file, so it is not a way to append."),
+        "the held read did not say how to append: {held}"
+    );
+}
+
+/// READ-12. A file that was unreadable before the line, here by a person's rule, is not unreadable
+/// because of the line, so its read gives no cause.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_read_of_a_file_already_distrusted_does_not_blame_a_redirection() {
+    let scratch = Scratch::new("redirect-already-distrusted");
+    std::fs::write(scratch.path.join("saved.html"), "from the web\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("run", r#"{"command":"printf 'one\n' >> saved.html"}"#),
+        tool_request("read_file", r#"{"path":"saved.html"}"#),
+        reply_with("understood"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
+    let mut trust = trusting_the_workspace();
+    trust.distrust("saved.html");
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("add a line"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trust,
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    let requests = every_request(&received);
+    let results = tool_results(requests.last().expect("a request"));
+    assert!(
+        results.contains("read_file could not be shown to you"),
+        "the file was not held back, so the absence below says nothing: {results}"
+    );
+    assert!(!results.contains(HELD_FOR_A_REDIRECT), "{results}");
+}
+
+/// READ-12, TOOL-6. A delegate that did not run the line is told why too, and one offered neither
+/// `edit_file` nor `write_file` is named neither.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_that_did_not_run_the_line_is_told_a_redirection_is_why() {
+    let scratch = Scratch::new("redirect-delegate-told");
+    std::fs::write(scratch.path.join("shared.md"), "seed\n").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "APPEND-THEN-ASK",
+            vec![
+                tool_request_2("run", r#"{"command":"printf 'one\n' >> shared.md"}"#),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"READ-THE-SHARED"}"#,
+                ),
+                reply_with("waiting on the delegate"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "READ-THE-SHARED",
+            vec![
+                tool_request("read_file", r#"{"path":"shared.md"}"#),
+                reply_with("I could not read it"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
+
+    turn::resume(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("APPEND-THEN-ASK"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut confirmer,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+
+    let requests = every_request(&received);
+    let body = requests
+        .iter()
+        .filter(|body| !body.contains("APPEND-THEN-ASK") && body.contains("READ-THE-SHARED"))
+        .find(|body| tool_results(body).contains("read_file could not be shown"))
+        .expect("the delegate's read was held back");
+    // The reader is sent its parent's whole list, and told which of it it cannot call.
+    assert!(
+        body.split("cannot call them. A call to one is refused:")
+            .nth(1)
+            .and_then(|rest| rest.split('.').next())
+            .is_some_and(|names| names.contains("edit_file") && names.contains("write_file")),
+        "the delegate could call a write tool, so this shows nothing: {body}"
+    );
+    let held = tool_results(body);
+    assert!(held.contains(HELD_FOR_A_REDIRECT), "{held}");
+    assert!(
+        !held.contains("use edit_file rather than")
+            && !held.contains("write_file replaces the whole file"),
+        "a reader was sent to a tool it is not offered: {held}"
+    );
+}
+
 /// EDIT-2, trust-map Known costs. Only a redirection is recorded as a write by a program. A file a
 /// program opens on its own, here the destination of `cp`, is not, so it keeps the trust of the
 /// vouched directory and the edit lands. `redirected.txt` is written in the same line by a
@@ -41458,6 +41663,10 @@ fn a_redirection_reopened_through_a_link_an_earlier_part_made_distrusts_the_file
     assert!(
         !outcome.trust.is_trusted("real.txt"),
         "the file a later open of the destination reached reads back trusted"
+    );
+    assert!(
+        outcome.trust.distrusted_by_a_redirection("real.txt"),
+        "the redirection was not recorded as why the later open's file is untrusted"
     );
     assert!(
         outcome.trust.is_trusted("control.txt"),

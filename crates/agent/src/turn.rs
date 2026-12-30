@@ -7007,6 +7007,11 @@ where
                         let fetched_as_text =
                             sentences::fetched_as_text_note(&output.tool, state.beside);
                         let respelled = sentences::respelled_note(output.respelled);
+                        let redirected = sentences::redirected_note(
+                            output.redirected,
+                            state.beside.holds(tools::Named::EditFile),
+                            state.beside.holds(tools::Named::WriteFile),
+                        );
                         // Which lines of the job's whole output this reference holds and which
                         // references the earlier looks became: counts and names the driver minted.
                         let looked = match (&output.printed_by, &output.look) {
@@ -7039,7 +7044,7 @@ where
                         );
                         let composed = |described: &str, advice: &str| {
                             format!(
-                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{unanchored}{linked}{shortened}{unmatched}{left_out}{fetched_as_text}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
+                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{unanchored}{linked}{shortened}{unmatched}{left_out}{fetched_as_text}{respelled}{redirected}{advice}{not_returned}{read_instead}{read_by_name}{history}",
                                 output.tool,
                             )
                         };

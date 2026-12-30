@@ -582,6 +582,16 @@ fn run_text_made_from_it(beside: &dyn Fn(&str) -> bool) -> String {
     }
 }
 
+/// What the description of `run` says to append with instead of `>>` (RUN-31): the sentence, with
+/// its leading full stop, where `beside` says `edit_file` is on the list, else nothing.
+fn run_append_instead(beside: &dyn Fn(&str) -> bool) -> String {
+    if beside("edit_file") {
+        ". To add to a file and keep it readable, use edit_file rather than `>>`".to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// The description of `run`'s `background` argument, naming `job_output` only where `beside` says
 /// it is on the list.
 fn run_background_description(beside: &dyn Fn(&str) -> bool) -> String {
@@ -965,6 +975,11 @@ fn state_run_beside(tool: &mut Tool, beside: &dyn Fn(&str) -> bool) {
     tool.function.description = tool.function.description.replacen(
         &(run_reference_moves(&|_| true) + &run_text_made_from_it(&|_| true)),
         &(run_reference_moves(beside) + &run_text_made_from_it(beside)),
+        1,
+    );
+    tool.function.description = tool.function.description.replacen(
+        &run_append_instead(&|_| true),
+        &run_append_instead(beside),
         1,
     );
     if let Some(background) = tool
@@ -1785,9 +1800,13 @@ fn table(
              line. Narrowing inside the line is cheapest: `head -n`, `grep -l`, `grep -c`, `sed \
              -n 40,80p`; use whichever tool returns less. A line is at most 8192 bytes; use \
              a file for more. \
-             Output is text where the user vouched for every command in the line, else a \
-             reference"
+             A `>` or `>>` of output nobody vouched for leaves its target quarantined for every \
+             later reader, delegates included, until it is vouched for or replaced whole with \
+             trusted content"
                 .to_string()
+                + &run_append_instead(&|_| true)
+                + ". Output is text where the user vouched for every command in the line, else a \
+                   reference"
                 + &run_reference_moves(&|_| true)
                 + &run_text_made_from_it(&|_| true)
                 + ". Before asking whether a browser is running, or whether to quit or relaunch \

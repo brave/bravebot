@@ -523,6 +523,12 @@ already held and vouching for a program answers for the program rather than for 
 a line never raises a path's trust. What is recorded is what the line actually opened rather than the
 write set, so a branch the line decided against leaves its destination alone.
 
+A file a redirection made untrusted stays quarantined for every later reader, delegates included, until
+it is vouched for or a whole write of trusted content replaces it. A `read_file` held back for that
+reason says so. `edit_file` is refused while the file is quarantined, and `write_file` replaces the whole
+file, so to add to a file and keep it readable, use `edit_file` rather than `>>`. The reason is kept for
+the running session only: after a resume the file is still quarantined and the result may not say why.
+
 The one direction has a cost: a file a vouched-for line overwrote stays untrusted until you say
 otherwise, so reading it back is quarantined and costs a prompt.
 

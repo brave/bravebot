@@ -213,6 +213,29 @@ pub(super) fn respelled_note(respelled: Option<crate::tools::Respelled>) -> Stri
     )
 }
 
+/// What a quarantined `read_file` says where a `run` redirection is why (READ-12), beside the
+/// reference. Fixed words and no name. `edit` and `write` say whether this turn is offered
+/// `edit_file` and `write_file`, which are named only where it is (TOOL-6).
+pub(super) fn redirected_note(redirected: bool, edit: bool, write: bool) -> String {
+    if !redirected {
+        return String::new();
+    }
+    let mut note = String::from(
+        "\n\nThis file is quarantined because a `run` redirection wrote to it. It stays so until \
+         the file is vouched for or a whole write of trusted content replaces it.",
+    );
+    if edit {
+        note.push_str(
+            " To add to it and keep it readable, use edit_file rather than `>>`. edit_file is \
+             refused while the file is quarantined, and the refusal says how it is vouched for.",
+        );
+    }
+    if write {
+        note.push_str(" write_file replaces the whole file, so it is not a way to append.");
+    }
+    note
+}
+
 /// What a result says about the parts of a server's answer its transport left out, beside the
 /// reference for the reason `capped_note` is. A number and never a word of what was left out.
 pub(super) fn left_out_note(left_out: usize) -> String {

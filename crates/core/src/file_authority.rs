@@ -436,6 +436,13 @@ impl FileAuthority {
         self.state().trust.integrity_of(&self.spelled(path))
     }
 
+    /// [`TrustStore::distrusted_by_a_redirection`] for `path` as the authority spells it.
+    pub fn distrusted_by_a_redirection(&self, path: &str) -> bool {
+        self.state()
+            .trust
+            .distrusted_by_a_redirection(&self.spelled(path))
+    }
+
     pub fn integrity_of_or(&self, path: &str, assumed: Option<Integrity>) -> Option<Integrity> {
         self.state()
             .trust
@@ -589,6 +596,12 @@ impl FileAuthority {
             .map(|key| state.trust.integrity_of(key))
             .collect();
         let mut entered: Vec<(String, u64, Option<Integrity>, bool)> = Vec::new();
+        // Read before the loop below distrusts each name, which drops the record.
+        let marked: Vec<String> = keys
+            .iter()
+            .filter(|key| state.trust.distrusted_by_a_redirection(key))
+            .cloned()
+            .collect();
         for (key, before) in keys.into_iter().zip(before) {
             if entered.iter().any(|(held, _, _, _)| *held == key) {
                 continue;
@@ -603,6 +616,8 @@ impl FileAuthority {
         Some(FileEffect {
             authority: self.clone(),
             entered,
+            marked,
+            redirection: None,
             completed: false,
         })
     }
@@ -653,10 +668,28 @@ pub struct FileEffect {
     /// Each name of the file the effect entered, with the revision its entry recorded, what the
     /// map said of it just before, and whether a person's decision trusted it by a rule of its own.
     entered: Vec<(String, u64, Option<Integrity>, bool)>,
+    /// The names among `entered` a redirection had already made untrusted at the entry.
+    marked: Vec<String>,
+    /// Set for a `run` redirection, saying whether the file was readable before the line.
+    redirection: Option<bool>,
     completed: bool,
 }
 
 impl FileEffect {
+    /// Say this effect is a `run` redirection, so a name it leaves untrusted records that as the
+    /// reason (TRUST-4). `readable` is whether the file could be read before the line: one that
+    /// could not was not made unreadable by the redirection.
+    pub fn by_a_redirection(mut self, readable: bool) -> Self {
+        self.redirection = Some(readable);
+        self
+    }
+
+    /// Whether leaving `key` untrusted is to be recorded as the redirection's doing.
+    fn redirected(&self, key: &str) -> bool {
+        self.redirection
+            .is_some_and(|readable| readable || self.marked.iter().any(|held| held == key))
+    }
+
     pub fn complete(self, integrity: Integrity) {
         self.complete_keeping(integrity, &[], integrity);
     }
@@ -672,8 +705,10 @@ impl FileEffect {
         kept: &[&str],
         kept_integrity: Integrity,
     ) {
-        let _access = self.authority.capture();
-        let mut state = self.authority.state();
+        // Held by its own handle, so the names can be asked about the effect while it is held.
+        let authority = self.authority.clone();
+        let _access = authority.capture();
+        let mut state = authority.state();
         let kept: Vec<String> = kept
             .iter()
             .map(|path| state.trust.key(&self.authority.spelled(path)))
@@ -710,7 +745,12 @@ impl FileEffect {
             match decision {
                 Some(Integrity::Trusted) if write_made => state.trust.trust_written(key),
                 Some(Integrity::Trusted) => state.trust.trust(key),
-                Some(Integrity::Untrusted) => state.trust.distrust(key),
+                Some(Integrity::Untrusted) => {
+                    state.trust.distrust(key);
+                    if self.redirected(key) {
+                        state.trust.mark_redirected(key);
+                    }
+                }
                 None => state.trust.undecide(key),
             }
             state.record_change(key.to_string());
@@ -810,6 +850,9 @@ impl Drop for FileEffect {
                 let slot = state.slot(key);
                 state.active.remove(&slot);
                 state.trust.distrust(key);
+                if self.redirected(key) {
+                    state.trust.mark_redirected(key);
+                }
                 state.record_change(key.clone());
             }
         }
@@ -1590,5 +1633,131 @@ mod tests {
                 "the reader never captured once the effect was done"
             );
         });
+    }
+
+    /// One `run` redirection into `path`, entered as `run` enters it and completed at `integrity`.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn redirect(authority: &FileAuthority, path: &str, integrity: Integrity) {
+        let readable = authority.integrity_of(path) == Some(Integrity::Trusted);
+        // A statement of its own: the capture is held until the end of the statement that takes
+        // it, and completing takes it again.
+        let effect = authority
+            .capture()
+            .begin(path)
+            .expect("no other effect holds the path");
+        effect.by_a_redirection(readable).complete(integrity);
+    }
+
+    fn a_vouched_project() -> FileAuthority {
+        let mut trust = TrustStore::new("/work");
+        trust.trust("");
+        FileAuthority::new(trust)
+    }
+
+    /// The reason is recorded where a redirection made a readable file untrusted, and outlasts a
+    /// second append, which enters by distrusting a name that is distrusted already.
+    #[test]
+    fn a_redirection_records_why_the_file_it_left_untrusted_is_untrusted() {
+        let authority = a_vouched_project();
+        redirect(&authority, "shared.md", Integrity::Untrusted);
+        assert!(authority.distrusted_by_a_redirection("shared.md"));
+        redirect(&authority, "shared.md", Integrity::Untrusted);
+        assert!(
+            authority.distrusted_by_a_redirection("shared.md"),
+            "the second append lost the reason"
+        );
+        assert!(
+            authority
+                .snapshot()
+                .distrusted_by_a_redirection("shared.md"),
+            "the next turn's authority is built from the snapshot and would not hold the reason"
+        );
+        redirect(&authority, "kept.md", Integrity::Trusted);
+        assert!(!authority.distrusted_by_a_redirection("kept.md"));
+    }
+
+    /// A file that was unreadable before the line is not unreadable because of it, whether a
+    /// person's rule or a write is what had distrusted it.
+    #[test]
+    fn a_redirection_is_not_the_reason_for_a_distrust_it_found_in_force() {
+        let authority = a_vouched_project();
+        assert!(authority.publish("saved.html", Integrity::Untrusted));
+        redirect(&authority, "saved.html", Integrity::Untrusted);
+        assert!(!authority.distrusted_by_a_redirection("saved.html"));
+    }
+
+    /// Every rule written at the name replaces the reason with its own.
+    #[test]
+    fn a_later_rule_at_the_name_drops_the_redirection_as_the_reason() {
+        for (rule, write) in [
+            ("vouched", TrustStore::trust as fn(&mut TrustStore, &str)),
+            ("vouched by a write", TrustStore::trust_written),
+            ("distrusted", TrustStore::distrust),
+            ("undecided", TrustStore::undecide),
+        ] {
+            let authority = a_vouched_project();
+            redirect(&authority, "shared.md", Integrity::Untrusted);
+            let mut trust = authority.snapshot();
+            write(&mut trust, "shared.md");
+            assert!(
+                !trust.distrusted_by_a_redirection("shared.md"),
+                "{rule}: the old reason survived"
+            );
+        }
+        // A distrust from elsewhere after a vouch is not put down to the earlier line either.
+        let authority = a_vouched_project();
+        redirect(&authority, "shared.md", Integrity::Untrusted);
+        let mut trust = authority.snapshot();
+        trust.trust("shared.md");
+        trust.distrust("shared.md");
+        assert!(!trust.distrusted_by_a_redirection("shared.md"));
+    }
+
+    /// An effect dropped unfinished, which a cancelled or failed line leaves, distrusts the file
+    /// and is the reason it is distrusted.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_redirection_that_never_completed_is_still_the_reason() {
+        let authority = a_vouched_project();
+        let effect = authority
+            .capture()
+            .begin("shared.md")
+            .expect("no other effect holds the path")
+            .by_a_redirection(true);
+        drop(effect);
+        assert_eq!(
+            authority.integrity_of("shared.md"),
+            Some(Integrity::Untrusted)
+        );
+        assert!(authority.distrusted_by_a_redirection("shared.md"));
+    }
+
+    /// Only a redirection records itself: the file tools enter the same way, and one that leaves a
+    /// redirected file untrusted replaces the reason with its own.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_effect_that_is_not_a_redirection_records_no_reason() {
+        let authority = a_vouched_project();
+        redirect(&authority, "page.md", Integrity::Untrusted);
+        let effect = authority
+            .capture()
+            .begin("page.md")
+            .expect("no other effect holds the path");
+        effect.complete(Integrity::Untrusted);
+        assert!(!authority.distrusted_by_a_redirection("page.md"));
+    }
+
+    /// The reason is found under the spellings the distrust itself is read under.
+    #[test]
+    fn the_reason_is_found_under_every_spelling_the_distrust_is() {
+        let mut trust = TrustStore::new("/work").folding_case(true);
+        trust.trust("");
+        let authority = FileAuthority::new(trust);
+        redirect(&authority, "Shared.md", Integrity::Untrusted);
+        assert_eq!(
+            authority.integrity_of("shared.md"),
+            Some(Integrity::Untrusted)
+        );
+        assert!(authority.distrusted_by_a_redirection("shared.md"));
     }
 }
