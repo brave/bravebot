@@ -97,6 +97,11 @@ impl Scratch {
     /// Runs the bravebot binary with `arguments` and the environment of `prepared`, under
     /// `script` so it has a terminal.
     fn at_a_terminal(&self, prepared: &Command, arguments: &[&str]) -> Output {
+        self.under_script(prepared, arguments).output().unwrap()
+    }
+
+    /// The command [`Self::at_a_terminal`] runs.
+    fn under_script(&self, prepared: &Command, arguments: &[&str]) -> Command {
         let quoted: Vec<String> = std::iter::once(env!("CARGO_BIN_EXE_bravebot").to_string())
             .chain(arguments.iter().map(|a| a.to_string()))
             .map(|word| format!("'{}'", word.replace('\'', "'\\''")))
@@ -113,7 +118,7 @@ impl Scratch {
             .envs(prepared.get_envs().filter_map(|(k, v)| Some((k, v?))))
             .current_dir(self.path.join("work"))
             .stdin(Stdio::null());
-        command.output().unwrap()
+        command
     }
 }
 
@@ -2752,25 +2757,76 @@ fn a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_r
 }
 
 /// SCHEDULE-15: the window changes no expression, whose job would name a program that cannot serve
-/// `run-now`. Rejects a window that takes `--cron`, alone or beside a prompt.
+/// `run-now`. Rejects a window that takes `--cron`, alone or beside a prompt. The test binary runs
+/// again so that a window that does take it rewrites a scratch entry and not the developer's.
 #[test]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 fn the_window_changes_no_expression() {
-    for extra in [&[][..], &["--prompt", "x"][..]] {
-        let mut line = words(&["edit", "1", "--cron", "30 17 * * *"]);
-        line.extend(words(extra));
-        let reply = match bravebot_schedule::in_window(
-            &line,
-            bravebot_schedule::TypedLine::of_a_person(),
-            Path::new("."),
-        ) {
-            bravebot_schedule::InSession::Ended(reply) => reply,
-            bravebot_schedule::InSession::Running(_) => panic!("edit started a run"),
-        };
-        assert_eq!(reply.outcome, bravebot_schedule::Outcome::Argument);
-        let said = reply.err.unwrap_or_default();
-        assert!(said.contains("not changed from the window"), "{said}");
+    const TEST: &str = "the_window_changes_no_expression";
+    const CHILD: &str = "BRAVEBOT_TEST_SCHEDULE_WINDOW_EDIT";
+
+    if std::env::var_os(CHILD).is_some() {
+        for extra in [&[][..], &["--prompt", "x"][..]] {
+            let mut line = words(&["edit", "1", "--cron", "30 17 * * *"]);
+            line.extend(words(extra));
+            let reply = match bravebot_schedule::in_window(
+                &line,
+                bravebot_schedule::TypedLine::of_a_person(),
+                Path::new("."),
+            ) {
+                bravebot_schedule::InSession::Ended(reply) => reply,
+                bravebot_schedule::InSession::Running(_) => panic!("edit started a run"),
+            };
+            assert_eq!(reply.outcome, bravebot_schedule::Outcome::Argument);
+            let said = reply.err.unwrap_or_default();
+            assert!(said.contains("not changed from the window"), "{said}");
+        }
+        return;
     }
+
+    let scratch = Scratch::new("schedule-edit-window");
+    added(&scratch, &[]);
+    let before = entry_text(&scratch, "1");
+    let prepared = scratch.command(&[]);
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
+        .env_clear()
+        .envs(prepared.get_envs().filter_map(|(k, v)| Some((k, v?))))
+        .env(CHILD, "1")
+        .current_dir(scratch.path.join("work"))
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}{}",
+        out(&child),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert_eq!(entry_text(&scratch, "1"), before);
+    assert_eq!(prompt_text(&scratch, "1"), "list merged pull requests");
+}
+
+fn started(command: &mut Command) -> std::process::Child {
+    command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// What `child` printed, or a failure where it has not ended within a deadline.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn finished(mut child: std::process::Child, what: &str) -> Output {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{what} did not end");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.wait_with_output().unwrap()
 }
 
 /// SCHEDULE-15: `edit` and `remove` wait for the lock a change holds, and `edit` then reads what
@@ -2794,30 +2850,25 @@ fn an_edit_and_a_remove_wait_for_a_change_under_way() {
     ];
 
     lock.lock().unwrap();
-    std::thread::scope(|scope| {
-        let running = scope.spawn(|| scratch.run_at_a_terminal(&edit));
-        std::thread::sleep(pause);
-        let wrote = std::fs::write(
-            scratch.state().join("1.entry"),
-            format!("{before}revision=2\n"),
-        );
-        lock.unlock().unwrap();
-        wrote.unwrap();
-        let output = running.join().unwrap();
-        assert!(output.status.success(), "{}", out(&output));
-    });
+    let running = started(&mut scratch.under_script(&scratch.command(&edit), &edit));
+    std::thread::sleep(pause);
+    let wrote = std::fs::write(
+        scratch.state().join("1.entry"),
+        format!("{before}revision=2\n"),
+    );
+    lock.unlock().unwrap();
+    wrote.unwrap();
+    let output = finished(running, "edit");
+    assert!(output.status.success(), "{}", out(&output));
     assert!(entry_text(&scratch, "1").ends_with("revision=3\n"));
 
     lock.lock().unwrap();
-    std::thread::scope(|scope| {
-        let running = scope.spawn(|| scratch.run(&["schedule", "remove", "1"]));
-        std::thread::sleep(pause);
-        let waited = scratch.state().join("1.entry").exists();
-        // Before the assertion, so a failure does not leave the command waiting for ever.
-        lock.unlock().unwrap();
-        let output = running.join().unwrap();
-        assert!(waited, "remove did not wait");
-        assert!(output.status.success(), "{}", out(&output));
-    });
+    let running = started(&mut scratch.command(&["schedule", "remove", "1"]));
+    std::thread::sleep(pause);
+    let waited = scratch.state().join("1.entry").exists();
+    lock.unlock().unwrap();
+    let output = finished(running, "remove");
+    assert!(waited, "remove did not wait");
+    assert!(output.status.success(), "{}", out(&output));
     assert!(!scratch.state().join("1.entry").exists());
 }

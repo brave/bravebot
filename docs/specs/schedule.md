@@ -360,6 +360,7 @@ with the revision `list` now shows.
 `verified-by: bravebot_cli::scheduled_runs::a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_reads`
 `verified-by: bravebot_cli::scheduled_runs::an_edit_and_a_remove_wait_for_a_change_under_way`
 `verified-by: bravebot_cli::scheduled_runs::the_window_changes_no_expression`
+`verified-by: bravebot_ui_bridge::schedule_window_edit::a_new_expression_typed_in_the_window_is_refused`
 `verified-by: bravebot_schedule::schedule::a_session_does_not_change_the_prompt_of_an_entry_that_may_write`
 `verified-by: bravebot_schedule::schedule::an_edit_with_no_person_behind_it_is_refused`
 `verified-by: bravebot_schedule::schedule::an_entry_without_a_revision_line_is_at_the_first`
