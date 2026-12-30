@@ -522,6 +522,74 @@ fn a_worker_that_keeps_writing_is_still_timed_out_and_told_to_cancel() {
     worker.join().expect("worker");
 }
 
+// Rejects a client that starts the clock again for each request, which lets a worker that answers
+// each of the handshake, the session and the prompt just in time run for three times its limit.
+#[test]
+fn the_handshake_and_the_prompt_share_one_time_limit() {
+    let stop = AtomicBool::new(false);
+    let (mut client, seen, worker) = scripted(|worker| {
+        for result in [
+            json!({"protocolVersion": 1}),
+            json!({"sessionId": "s-1"}),
+            json!({}),
+        ] {
+            let asked = worker.next();
+            std::thread::sleep(Duration::from_millis(400));
+            worker.reply(&asked, result);
+        }
+    });
+    let bound = Bound {
+        within: Duration::from_secs(1),
+        stop: &stop,
+    };
+    let failure = match client.open("/w", bound) {
+        Ok(()) => client.prompt("do it", bound, &mut NobodyToAsk).failure,
+        Err(failure) => Some(failure),
+    };
+    assert_eq!(failure, Some(Failure::TimedOut));
+    worker.join().expect("worker");
+    drop((client, seen));
+}
+
+// Rejects a client that counts the time a person spends choosing against the worker's limit, which
+// ends a run whose person reads the request for longer than the limit.
+#[test]
+fn a_persons_time_on_a_permission_request_is_not_the_workers() {
+    struct Slow;
+    impl Asker for Slow {
+        fn choose(&mut self, _request: PermissionRequest) -> Option<usize> {
+            std::thread::sleep(Duration::from_millis(1500));
+            Some(0)
+        }
+    }
+    let stop = AtomicBool::new(false);
+    let (mut client, seen, worker) = scripted(|worker| {
+        worker.handshake();
+        let prompt = worker.next();
+        worker.write(json!({
+            "jsonrpc": "2.0",
+            "id": "p-1",
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": "s-1",
+                "toolCall": {"title": "t"},
+                "options": [{"optionId": "a", "name": "Allow"}],
+            },
+        }));
+        let _ = worker.next();
+        worker.reply(&prompt, json!({}));
+    });
+    let bound = Bound {
+        within: Duration::from_secs(1),
+        stop: &stop,
+    };
+    client.open("/w", bound).expect("open");
+    let turn = client.prompt("do it", bound, &mut Slow);
+    assert_eq!(turn.failure, None);
+    worker.join().expect("worker");
+    drop((client, seen));
+}
+
 // Rejects a client that only looks at the stop flag when a line arrives, which a silent worker
 // never sends.
 #[test]

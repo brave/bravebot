@@ -82,11 +82,14 @@ sixteenth of one prompt.
 <a id="WORKER-5"></a>
 ### WORKER-5: every request to a worker has a deadline and can be stopped
 
-Each request ends at the deadline the caller gives, at the caller's stop flag, or when the worker
-closes its output, whether the worker is writing or silent. Time a person spends on a permission
-request does not count. A prompt ended by the deadline or the flag sends `session/cancel` first.
-The client stops no process: the caller does.
+The requests of one run share one time limit, which the caller gives. A request ends when the
+worker has used up that limit over this and every earlier request, at the caller's stop flag, or
+when the worker closes its output, whether the worker is writing or silent. Time a person spends on
+a permission request does not count. A prompt ended by the deadline or the flag sends
+`session/cancel` first. The client stops no process: the caller does.
 
+`verified-by: bravebot_peer::client::the_handshake_and_the_prompt_share_one_time_limit`
+`verified-by: bravebot_peer::client::a_persons_time_on_a_permission_request_is_not_the_workers`
 `verified-by: bravebot_peer::client::a_worker_that_keeps_writing_is_still_timed_out_and_told_to_cancel`
 `verified-by: bravebot_peer::client::a_silent_worker_is_stopped_by_the_flag_and_told_to_cancel`
 `verified-by: bravebot_peer::client::a_worker_that_goes_away_is_reported_at_once_with_what_it_had_said`
@@ -190,9 +193,11 @@ none of the worker's words.
 
 `job_output` with `send` naming a running worker's delegate is refused and nothing is held, since
 a worker is sent nothing after its task. With `kill` the program is ended, and none of its answer
-is returned. A running worker is ended at its `timeoutSeconds`, and a run's own time limit does not
-end it ([CLI-38](cli.md#CLI-38)).
+is returned. A running worker is ended at its `timeoutSeconds`, which is one limit for the whole
+run, counted while the client waits on the worker and not while the person decides, and a run's own
+time limit does not end it ([CLI-38](cli.md#CLI-38)).
 
+`verified-by: bravebot_peer::client::the_handshake_and_the_prompt_share_one_time_limit`
 `verified-by: bravebot_agent::external_worker::a_running_worker_takes_no_message_and_a_stop_returns_no_answer`
 `verified-by: bravebot_agent::external_worker::an_approved_worker_answers_by_reference`
 `verified-by: bravebot_agent::external_worker::a_worker_that_fails_is_a_delegate_that_did_not_finish`

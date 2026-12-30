@@ -60,10 +60,11 @@ pub enum Failure {
     Unusable,
 }
 
-/// How long one request may take, and what ends it early.
+/// How long a worker may take, and what ends a request early.
 #[derive(Debug, Clone, Copy)]
 pub struct Bound<'a> {
-    /// The time the request may take, not counting time a person spends on a permission request.
+    /// The time the worker may take over this request and every earlier one of the same client,
+    /// not counting time a person spends on a permission request.
     pub within: Duration,
     /// Set by the caller to end the request.
     pub stop: &'a AtomicBool,
@@ -139,6 +140,8 @@ pub struct Client {
     lines: Receiver<std::io::Result<String>>,
     next_id: u64,
     session: Option<SessionId>,
+    /// The time spent waiting on the worker so far, over every request.
+    spent: Duration,
 }
 
 impl std::fmt::Debug for Client {
@@ -164,6 +167,7 @@ impl Client {
             lines: read_lines(stdout, MAX_LINE_BYTES),
             next_id: 0,
             session: None,
+            spent: Duration::ZERO,
         }
     }
 
@@ -277,16 +281,15 @@ impl Client {
         self.write(&RpcRequest::new(id, method, Some(params)))?;
 
         let mut started = Instant::now();
-        let mut spent = Duration::ZERO;
         loop {
             // Looked at before every line, so a worker that never stops writing is held to both.
             if bound.stop.load(Ordering::SeqCst) {
                 self.cancel();
                 return Err(Failure::Stopped);
             }
-            let left = bound
-                .within
-                .saturating_sub(spent.saturating_add(started.elapsed()));
+            self.spent = self.spent.saturating_add(started.elapsed());
+            started = Instant::now();
+            let left = bound.within.saturating_sub(self.spent);
             if left.is_zero() {
                 self.cancel();
                 return Err(Failure::TimedOut);
@@ -294,7 +297,11 @@ impl Client {
             if self.writer.has_failed() {
                 return Err(Failure::Exited);
             }
-            let line = match self.lines.recv_timeout(left.min(LOOK_EVERY)) {
+            let waited = self.lines.recv_timeout(left.min(LOOK_EVERY));
+            // Counted here, so the wait for the line that answers is part of the total.
+            self.spent = self.spent.saturating_add(started.elapsed());
+            started = Instant::now();
+            let line = match waited {
                 Ok(Ok(line)) => line,
                 Ok(Err(_)) => return Err(Failure::Unusable),
                 Err(RecvTimeoutError::Timeout) => continue,
@@ -318,7 +325,6 @@ impl Client {
                 }
                 Incoming::Request { id, method } => {
                     // The person's time is not the worker's.
-                    spent = spent.saturating_add(started.elapsed());
                     self.answer(id, &method, &line, collected.as_mut(), asker)?;
                     started = Instant::now();
                 }

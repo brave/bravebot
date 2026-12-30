@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// How long one prompt to a worker may take where its declaration names no other time.
+/// How long a worker may run where its declaration names no other time.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// The longest time a declaration may give one prompt.
+/// The longest time a declaration may give one run.
 pub const LONGEST_TIMEOUT_SECS: u64 = 3600;
 
 /// One declared worker.
@@ -21,7 +21,7 @@ pub struct Worker {
     pub reads: Vec<PathBuf>,
     /// The hosts it may reach. Empty means it has no network.
     pub allowed_hosts: Vec<String>,
-    /// How long one prompt may take.
+    /// How long the worker may take over one run.
     pub timeout: Duration,
 }
 
