@@ -1223,6 +1223,93 @@ fn a_shared_skill_answer_that_cannot_be_kept_holds_for_the_session() {
     );
 }
 
+/// INSTR-18: a turn sent after a yes the answer file could not take reads that directory, so the
+/// request to the model lists its skill. Rejects a turn whose workspace holds only the answers on
+/// disk.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_turn_reads_a_shared_directory_whose_yes_was_not_kept() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let profile = bravebot_agent::home::profile().unwrap();
+    let skill = profile.join(".agents/skills/borrowed-from-elsewhere");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: borrowed-from-elsewhere\ndescription: d\n---\n\nbody\n",
+    )
+    .unwrap();
+    let state = bravebot_agent::home::directory().unwrap();
+    std::fs::create_dir_all(state.join("shared-skills.jsonl")).unwrap();
+
+    // A service that hands over what it was sent and then refuses, so the turn ends at one request.
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = service.local_addr().unwrap().port();
+    let (heard, requests) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        use std::io::{BufRead as _, Read as _, Write as _};
+        for connection in service.incoming().flatten() {
+            let mut reader = std::io::BufReader::new(connection);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0; length];
+            if reader.read_exact(&mut body).is_ok() {
+                heard.send(String::from_utf8_lossy(&body).into_owned()).ok();
+            }
+            reader
+                .into_inner()
+                .write_all(
+                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .ok();
+        }
+    });
+    let settings = profile.join("turn-settings.json");
+    std::fs::write(
+        &settings,
+        format!(
+            r#"{{"provider":{{"local":{{"options":{{"baseURL":"http://127.0.0.1:{port}/v1","maxRetries":0}},"models":{{"m":{{}}}}}}}},"model":"local/m"}}"#
+        ),
+    )
+    .unwrap();
+    let project = test_profile::project("shared-turn");
+    std::fs::create_dir_all(&project).unwrap();
+    let (bridge, _events) = hearing();
+    let mut bridge = bridge.with_settings(Some(settings));
+    let (session, settled) = opened_and_trusted(&mut bridge, &project);
+    let answered = answer_shared(
+        &mut bridge,
+        &session,
+        &settled["sharedSkillsQuestion"],
+        true,
+    );
+    assert_eq!(answered["kept"], json!(false), "{answered}");
+
+    call(
+        &mut bridge,
+        "turn.send",
+        crate::message_ids::with_fresh(json!({"session": session, "prompt": "say hello"})),
+    )
+    .unwrap();
+
+    let request = requests
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the turn sent a request");
+    assert!(request.contains("borrowed-from-elsewhere"), "{request}");
+}
+
 /// INSTR-18: a fork takes over a shared skill question its parent had not answered, under an id of
 /// its own, and then holds what the parent had answered. Rejects a fork that drops the question and
 /// one that forgets an answer that was never written.

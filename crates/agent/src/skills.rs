@@ -1650,6 +1650,9 @@ fn discover_workspace<S: Sink>(
         .collect();
     let mut skipped = Vec::new();
     for (position, root) in roots.iter().enumerate() {
+        if is_an_unread_shared_directory(workspace, root) {
+            continue;
+        }
         if let Some(held) =
             discover_workspace_root(policy, workspace, root, list_files, catalogue, notices)
         {
@@ -1703,6 +1706,25 @@ fn discover_workspace<S: Sink>(
             }
         })
         .collect()
+}
+
+/// Whether a project's skill root is a shared skill directory that neither the setting nor the
+/// person's answer allows, as `.claude/skills` is in a session started in the home directory
+/// (INSTR-18). The person's own `~/.bravebot/skills` stays readable where a shared directory is
+/// linked to it.
+fn is_an_unread_shared_directory(workspace: &Workspace, skills_root: &str) -> bool {
+    let Some(profile) = workspace.profile_directory() else {
+        return false;
+    };
+    let root = workspace.root().join(skills_root);
+    if same_directory(&root, &profile.join(WORKSPACE_SKILLS)) {
+        return false;
+    }
+    shared_skills::ROOTS.iter().any(|label| {
+        !workspace.shared_skills().decision(profile, label).reads()
+            && shared_skills::directory_of(profile, label)
+                .is_some_and(|shared| same_directory(&root, &shared))
+    })
 }
 
 /// Skills from one of a project's skill directories, labelled by the trust map, or how many skill

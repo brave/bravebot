@@ -2064,6 +2064,55 @@ fn an_allowed_shared_skill_directory_is_read_now_and_later_and_a_declined_one_is
     }
 }
 
+/// INSTR-17, INSTR-18: a session in the home directory finds the two shared directories among the
+/// project's skill roots, and reads one there only after a yes. Rejects a declined or unanswered
+/// directory offered as the project's own.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_shared_skill_directory_in_the_sessions_own_folder_is_read_only_after_a_yes() {
+    let scratch = Scratch::new("shared-in-the-home-folder");
+    let profile = scratch.home();
+    let state = profile.join(".bravebot");
+    for (root, name) in [(".agents", "agents-one"), (".claude", "claude-one")] {
+        write_skill(&profile.join(root), name, name, "d", "b");
+    }
+    let mut workspace = Workspace::new(&profile)
+        .expect("workspace")
+        .with_home(Some(profile.clone()))
+        .with_shared_skills(None, Some(&state));
+    let offered = |workspace: &Workspace| {
+        let mut sink = RecordingSink::new();
+        let mut policy = policy(&mut sink, &["."]);
+        let (catalogue, _) = skills::discover(&mut policy, workspace, Some(&state));
+        from_disk(&catalogue)
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+
+    assert!(
+        offered(&workspace).is_empty(),
+        "read before anybody answered"
+    );
+    for (root, yes) in [("~/.agents/skills", false), ("~/.claude/skills", true)] {
+        opening::answer_shared_skills(&mut workspace, root, yes, Some(&state));
+    }
+    assert_eq!(offered(&workspace), ["claude-one"]);
+
+    // A declined directory linked to the person's own leaves their own skills offered.
+    #[cfg(unix)]
+    {
+        write_skill(&state, "own-one", "own-one", "d", "b");
+        std::fs::remove_dir_all(profile.join(".agents/skills")).expect("the agents directory");
+        std::os::unix::fs::symlink(state.join("skills"), profile.join(".agents/skills"))
+            .expect("a link to the person's own");
+        assert_eq!(offered(&workspace), ["own-one", "claude-one"]);
+    }
+}
+
 /// INSTR-18: ending a session drops the answer that could not be written and no other. Rejects
 /// keeping a yes past `/clear` after a failed write, and forgetting the written one with it.
 #[expect(

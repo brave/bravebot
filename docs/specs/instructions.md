@@ -1074,6 +1074,10 @@ safe session ([CLI-22](cli.md#CLI-22)), the terminal client's line mode, a one-s
 that puts no questions, and `doctor`. Each reads a directory a kept yes allows, except a safe
 session, which reads none. A directory nobody has answered for is not read.
 
+A session whose own folder holds one of the two, as one in the home directory does, also finds it
+among the project's skill directories ([SKILL-3](skills.md#SKILL-3)). It reads it there only where
+the setting names it or the answer is yes.
+
 **What is kept.** One line in `shared-skills.jsonl` in the state directory
 ([STATE-2](state-directory.md#STATE-2)) for each answer, yes and no alike, naming the directory by
 its absolute path. A later line about a directory replaces an earlier one. A line that does not
@@ -1101,6 +1105,8 @@ asked once.
 `verified-by: bravebot_agent::safe::a_safe_session_asks_nothing_about_a_shared_skill_directory`
 `verified-by: bravebot_agent::incognito::a_yes_about_a_shared_skill_directory_is_not_written_down`
 `verified-by: bravebot_agent::skills::ending_a_session_drops_the_unwritten_shared_skill_answer_and_keeps_the_written_one`
+`verified-by: bravebot_agent::skills::a_shared_skill_directory_in_the_sessions_own_folder_is_read_only_after_a_yes`
+`verified-by: bravebot_ui_bridge::project_questions_tests::a_turn_reads_a_shared_directory_whose_yes_was_not_kept`
 `verified-by: bravebot_tui::app::tests::shared_skills::leaving_at_the_shared_skills_question_starts_no_session_and_keeps_nothing`
 `verified-by: bravebot_tui::app::tests::shared_skills::a_yes_at_the_shared_skills_question_offers_the_skills_of_this_session`
 `verified-by: bravebot_tui::app::tests::shared_skills::a_shared_skills_answer_that_cannot_be_written_is_said`
