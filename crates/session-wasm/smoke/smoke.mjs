@@ -42,7 +42,7 @@ const narration = (id) => ({ id, turn: 1, kind: 'narration', event: null, data: 
 
 // Starts a client over a host that answers each request from a microtask after the write. `script`
 // may refuse or stay silent on a method.
-function open({ script = {}, hooks = {}, deadline = 30000 } = {}) {
+function open({ script = {}, hooks = {}, deadline = 30000, timerThrows = false } = {}) {
   const timers = new Map()
   const sent = []
   const events = { closed: [], diagnostics: [] }
@@ -75,6 +75,7 @@ function open({ script = {}, hooks = {}, deadline = 30000 } = {}) {
     },
     close() {},
     schedule(milliseconds, number) {
+      if (timerThrows) throw new Error('no timer')
       timers.set(number, setTimeout(() => { timers.delete(number); core.fire(number) }, milliseconds))
     },
     cancel(number) {
@@ -205,6 +206,17 @@ if (flag === '--id') {
   silent.client.release()
 }
 
+// A host whose timer cannot be started does not leave a request waiting with nothing to end it:
+// the request fails as one past its deadline does.
+{
+  const broken = open({ timerThrows: true })
+  const session = await broken.client.createSession('w').then((made) => made, (error) => error)
+  const error = session instanceof Error ? session : await caught(session.send('hello'))
+  assert.ok(error instanceof Error, 'a request with no timer failed instead of waiting')
+  assert.equal(core.waitingDeadlines(), 0)
+  broken.client.release()
+}
+
 // A function that throws leaves the client usable, and a function let go of is not called.
 {
   const { client, events } = open({ hooks: { onDiagnostic() { throw new Error('the hook threw') } } })
@@ -212,6 +224,8 @@ if (flag === '--id') {
   session.subscribe(() => { throw new Error('the listener threw') })
   client.receive(encoder.encode('not json at all\n'))
   assert.ok(events.diagnostics.length >= 1)
+  // A line the host garbled may hold prompt or transcript content, so it is reported by its length.
+  assert.ok(events.diagnostics.every((report) => !report.includes('not json at all')), 'a diagnostic echoed the line')
   client.receive(encoder.encode(line({ event: 'session.view.update', session: 's1', data: view(1, [narration(2)]) })))
   assert.equal(JSON.parse(await session.send('still works')).turn, 1)
   client.release()

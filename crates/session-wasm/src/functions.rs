@@ -110,8 +110,12 @@ impl Timer for JsTimer {
         WAITING.with(|waiting| waiting.borrow_mut().insert(number, fire));
         let milliseconds = JsValue::from_f64(after.as_secs_f64() * 1000.0);
         if call(self.schedule, &[milliseconds, JsValue::from(number)]).is_err() {
-            // No timer was started, so the deadline can never come.
-            WAITING.with(|waiting| waiting.borrow_mut().remove(&number));
+            // No timer was started, so the deadline can never come, and the request would wait
+            // with nothing to end it. It is failed as a deadline fails, a turn later, since the
+            // client is in the middle of a call now.
+            if let Some(fire) = WAITING.with(|waiting| waiting.borrow_mut().remove(&number)) {
+                wasm_bindgen_futures::spawn_local(async move { fire() });
+            }
         }
         let cancel = self.cancel;
         Box::new(move || {

@@ -45,12 +45,12 @@ The client wants a transport and a timer that are `Send + Sync`, and a JavaScrip
 <a id="WASM-3"></a>
 ### WASM-3: a deadline is a timer JavaScript runs by number, and none is left once its request ends
 
-The client's timer asks JavaScript for a timer with `schedule(milliseconds, number)` and for it to be stopped with `cancel(number)`, and JavaScript calls `fire(number)` when one is due. A deadline the client takes back, because its request was answered, failed, or ended with the connection, is stopped, and one that was never started is not kept. `waitingDeadlines` counts the deadlines the client has asked for and neither fired nor cancelled, and it is nought for a client whose requests have all ended.
+The client's timer asks JavaScript for a timer with `schedule(milliseconds, number)` and for it to be stopped with `cancel(number)`, and JavaScript calls `fire(number)` when one is due. A deadline the client takes back, because its request was answered, failed, or ended with the connection, is stopped, and one that was never started is not kept. A `schedule` that throws starts no timer, so the request it was for fails as one past its deadline does, a turn later, and does not wait with nothing to end it. `waitingDeadlines` counts the deadlines the client has asked for and neither fired nor cancelled, and it is nought for a client whose requests have all ended.
 
 **Why.** A timer kept for a deadline that was taken back holds its memory for as long as the deadline's period, and a request that is answered in time is the usual one.
 
 `verified-by: bravebot_session_client::tests::a_deadline_is_run_or_taken_back_when_its_request_ends_however_it_ends`
-`verified-by: by-construction (crates/session-wasm/smoke/smoke.mjs counts the waiting deadlines and the timers JavaScript holds after answered requests, and after a request past its deadline ended the connection)`
+`verified-by: by-construction (crates/session-wasm/smoke/smoke.mjs counts the waiting deadlines and the timers JavaScript holds after answered requests, and after a request past its deadline ended the connection, and a host whose schedule throws, whose request fails and leaves no deadline waiting)`
 
 <a id="WASM-4"></a>
 ### WASM-4: a failure is an `Error` named for its kind, with the bridge's own message
