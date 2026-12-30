@@ -1548,6 +1548,7 @@ fn concession_words(concession: bravebot_aichat::call::Concession) -> &'static s
         Concession::Ceiling => t!(failure_conceded_ceiling),
         Concession::ArgumentsAsWritten => t!(failure_conceded_arguments),
         Concession::ThinkingShown => t!(failure_conceded_thinking),
+        Concession::ServiceTier => t!(failure_conceded_service_tier),
     }
 }
 
@@ -6329,6 +6330,31 @@ mod tests {
         let first = failure_reason(Diagnosis::of(Category::Refused).with_status(400), None);
         assert!(first.contains("Choose another model"), "{first}");
         assert!(!first.contains("/compact"), "{first}");
+    }
+
+    /// BACKEND-37: a refused Bedrock request whose retries left the service tier out names the tier
+    /// and its setting. Rejects a line that leaves the tier out, or names it without
+    /// `options.serviceTier`.
+    #[test]
+    fn a_refused_request_names_the_service_tier_the_retries_left_out() {
+        use bravebot_agent::{BackendKind, Category, Diagnosis};
+        use bravebot_aichat::call::{Conceded, Concession};
+
+        let mut given = Conceded::default();
+        given.push(Concession::ServiceTier);
+        given.push(Concession::ThinkingShown);
+        let refused = Diagnosis::of(Category::Refused)
+            .with_status(400)
+            .after(3)
+            .with_conceded(given)
+            .on_backend(BackendKind::Bedrock);
+        assert_eq!(
+            failure_reason(refused, None),
+            "error: the service rejected the request (HTTP 400), sent to AWS Bedrock, with \
+             the retries leaving out the service tier (options.serviceTier), shown thinking, after \
+             3 attempts. Choose another model with `/model`, or run `bravebot doctor` to see the \
+             endpoint and where the diagnostic log is kept"
+        );
     }
 
     /// BACKEND-37: a refused request says which backend it went to and which request fields the

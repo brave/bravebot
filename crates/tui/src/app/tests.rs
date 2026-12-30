@@ -2152,9 +2152,14 @@ fn a_recorded_session_in(
 /// Cancel the turn in flight the way the program does: through `finish_turn`, which is where a
 /// stopped turn goes, and not through the fold a finished one goes to.
 fn stop_through_finish_turn(session: &mut Session, text: &str) {
+    stop_through_finish_turn_under(session, &a_config_needing_no_sign_in(), text);
+}
+
+/// [`stop_through_finish_turn`] under a configuration the test states.
+fn stop_through_finish_turn_under(session: &mut Session, config: &Config, text: &str) {
     finish_turn(
         session,
-        &a_config_needing_no_sign_in(),
+        config,
         &workspace_for_test(),
         Line {
             text,
@@ -2246,6 +2251,7 @@ mod scheduled_retirement;
 mod scrollbar;
 mod scroller;
 mod selection;
+mod service_tier;
 mod sessions_records;
 mod sessions_rewinding;
 mod shell_mode;

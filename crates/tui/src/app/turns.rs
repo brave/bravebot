@@ -304,6 +304,7 @@ pub(super) fn finish_manifest_run(
     // reports whether a level is in force.
     let refused = refused_level_in_force(session, config, bravebot_agent::backend::refused_a_level);
     note_a_refused_level(session, refused);
+    note_a_refused_service_tier(session, config);
     note_breakpoints_given_up(session, config);
 
     let recorded = run.complete(session, workspace.root(), asked, &outcome, cancel);
@@ -1055,6 +1056,7 @@ pub(super) fn finish_turn(
     // and both describe the model the next turn is sent to (`Session::update_budget`).
     let refused = refused_level_in_force(session, config, bravebot_agent::backend::refused_a_level);
     note_a_refused_level(session, refused);
+    note_a_refused_service_tier(session, config);
     note_breakpoints_given_up(session, config);
 
     let carried = if let Err(turn::TurnError::Cancelled { attempts }) = &outcome {

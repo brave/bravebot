@@ -634,6 +634,16 @@ impl Session {
         self.breakpoints_given_up
     }
 
+    /// Record that the person was told the service refused the tier for `model`. True where it
+    /// had not been said before, so the caller says it once.
+    pub fn note_service_tier_told(&mut self, model: &str) -> bool {
+        if self.service_tier_told.iter().any(|told| told == model) {
+            return false;
+        }
+        self.service_tier_told.push(model.to_string());
+        true
+    }
+
     /// Record whether the model now in force is recorded as refusing the breakpoints.
     pub fn note_breakpoints_given_up(&mut self, given_up: bool) {
         self.breakpoints_given_up = given_up;

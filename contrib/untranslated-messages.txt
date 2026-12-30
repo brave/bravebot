@@ -227,6 +227,7 @@ fr:doctor-bedrock-endpoint-host
 fr:doctor-bedrock-endpoint-not-https
 fr:doctor-bedrock-endpoint-path
 fr:doctor-bedrock-endpoint-userinfo
+fr:doctor-bedrock-service-tier
 fr:doctor-dropped-bedrock-api-key-no-bound-fixed-before-issue
 fr:doctor-dropped-bedrock-api-key-not-minted-for-one-step
 fr:doctor-dropped-bedrock-api-key-nothing-decides-each-use
@@ -288,6 +289,7 @@ fr:event-command-nothing-waiting
 fr:event-command-takes
 fr:events-hint
 fr:events-hint-several
+fr:failure-conceded-service-tier
 fr:failure-transport-begin
 fr:failure-transport-connection
 fr:failure-transport-connection-entry-next
@@ -672,6 +674,7 @@ fr:session-preview-lines
 fr:session-preview-too-large
 fr:session-preview-unavailable
 fr:session-quarantine-off
+fr:session-service-tier-refused
 fr:session-startup-input-lost
 fr:sessions-screen-agent-none
 fr:sessions-screen-archive-body
@@ -855,6 +858,8 @@ fr:status-server-openshell-image-only
 fr:status-server-openshell-manifest-runs
 fr:status-server-openshell-offered
 fr:status-server-openshell-sandbox
+fr:status-service-tier
+fr:status-service-tier-refused
 fr:status-time-file-wait-read-file
 fr:status-time-file-wait-run
 fr:status-time-file-wait-search

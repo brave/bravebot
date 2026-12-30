@@ -902,6 +902,10 @@ doctor-bedrock-endpoint-path =
     the amazon-bedrock provider is not used: its endpoint or baseURL writes a path, a query or a fragment, and only a host and an optional port are read
 doctor-bedrock-endpoint-host =
     the amazon-bedrock provider is not used: its endpoint or baseURL has no host, a host with a character a host name does not have, or a port that is not a number from 1 to 65535
+# A serviceTier on the amazon-bedrock entry that is none of default, flex or priority. The entry is
+# still used and its requests carry no tier. The tier is the text written there.
+doctor-bedrock-service-tier =
+    the amazon-bedrock provider asks for no service tier: its serviceTier "{ $tier }" is not default, flex or priority
 # A Bedrock region that was written and refused for what it holds, so no AWS account is offered.
 # The region is the text written there and the source says which layer wrote it.
 doctor-region-refused =
@@ -3963,6 +3967,14 @@ status-cache-lifetime-service-default = 1 hour for the tools and system prompt, 
 # that requests to it carry none and the whole prompt is read at the full rate every turn. Nothing
 # else says so: a prompt that is not cached draws no figure.
 status-cache-given-up = off for this model, which refused it
+# The service tier a Bedrock entry asks for (options.serviceTier), on its own row of /status.
+status-service-tier = Service tier
+# Said once, at the end of the turn that learned the service refused the tier (options.serviceTier).
+# The request without it was answered, so nothing else on the turn says the tier is not in force.
+session-service-tier-refused = the service refused the service tier (options.serviceTier) for this model, so requests carry none until bravebot restarts
+# The same row where the service refused the tier. Requests to the model carry none until bravebot
+# restarts, so the tier named is the one that was asked for and not the one in use.
+status-service-tier-refused = { $tier }, refused by the service, so requests carry none
 # The latest turn's cache read as a share of its prompt tokens, on the footer.
 hint-cache-hit-rate = cache { $rate }%
 status-trust = Trust
@@ -5507,6 +5519,7 @@ failure-conceded-effort = the effort level (/effort)
 failure-conceded-ceiling = the assumed reply limit (BRAVEBOT_OUTPUT_BUDGET)
 failure-conceded-arguments = streamed tool arguments
 failure-conceded-thinking = shown thinking
+failure-conceded-service-tier = the service tier (options.serviceTier)
 failure-transport = the request did not get through
 # A transport failure by which part of the request it ended (BACKEND-37). Chosen from the kind of
 # error the transport raised, never from its text. The gap is the figure in force for the backend:
