@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this file,
 // You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! CLI-47: which finished replies `output_repair::repair` sends a request for.
+//! CLI-48: which finished replies `output_repair::repair` sends a request for.
 
 use bravebot_agent::Workspace;
 use bravebot_agent::confirm::ApproveWrites;
@@ -23,7 +23,7 @@ mod turns;
 
 use mock_model::{Scratch, config_for, reply_with, serve_sequence};
 
-/// CLI-47, PROC-13: a `processorModel` that cannot be used sends no repair request, on it or on
+/// CLI-48, PROC-13: a `processorModel` that cannot be used sends no repair request, on it or on
 /// the run's model in its place, and the person is told. Rejects a fallback to the run's model.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -79,7 +79,7 @@ fn an_unusable_processor_model_sends_no_repair_and_says_so() {
     );
 }
 
-/// CLI-47, LABEL-5: a reply the planner could not be shown is not read, so it is neither checked
+/// CLI-48, LABEL-5: a reply the planner could not be shown is not read, so it is neither checked
 /// nor sent. The same reply under the turn's own label is sent. Rejects `repair` reading the reply
 /// without the kernel's answer on its label.
 #[test]

@@ -1,4 +1,4 @@
-//! The one request that may follow a one-shot reply that is off its schema (CLI-47).
+//! The one request that may follow a one-shot reply that is off its schema (CLI-48).
 //!
 //! It is not a turn. The request holds no tools and no conversation: a fixed instruction, the
 //! person's schema and the finished reply, and the planner is not asked anything again. How many
@@ -253,7 +253,7 @@ mod tests {
     use super::*;
     use bravebot_config::limit::{Limit, Unit};
 
-    /// CLI-47: each limit the run was given stops the request once it is used up. Rejects a check
+    /// CLI-48: each limit the run was given stops the request once it is used up. Rejects a check
     /// of the token limit alone.
     #[test]
     fn each_limit_used_up_stops_the_repair() {

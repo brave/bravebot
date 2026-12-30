@@ -77,7 +77,7 @@ pub(crate) struct Invocation {
     pub(crate) resume: Option<continued::Resume>,
     /// The file holding the JSON Schema the reply must match (CLI-28).
     pub(crate) output_schema: Option<String>,
-    /// Whether `--output-repair 1` asked for the one repair request (CLI-47).
+    /// Whether `--output-repair 1` asked for the one repair request (CLI-48).
     pub(crate) output_repair: bool,
     /// Each `--answer-shape name=path`: a delegate definition's name and the file holding the
     /// answer shape the person declares for it (CLI-45).
@@ -310,7 +310,7 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                 _ => return Err(t!(cli_output_schema_needs_a_path).to_string()),
             },
             // None or one, and nothing else: the most repair requests a reply can get is fixed
-            // here, before anything is read (CLI-47).
+            // here, before anything is read (CLI-48).
             "--output-repair" => match args.get(index + 1).map(|count| count.trim()) {
                 Some(count @ ("0" | "1")) => {
                     output_repair = count == "1";

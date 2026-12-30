@@ -1158,7 +1158,7 @@ struct Prepared {
     config: Config,
     under: Option<String>,
     model: String,
-    /// Whether a reply off the output schema gets the one repair request of CLI-47.
+    /// Whether a reply off the output schema gets the one repair request of CLI-48.
     output_repair: bool,
     mode: Mode,
     trace: bool,
@@ -2070,7 +2070,7 @@ fn run_and_report(
     // difference is inside: one asks the model what to do next after every result, the other
     // asked once, before there were any.
     let mut unmet: Option<goal_run::Unmet> = None;
-    // The repair request's reply, which stands in for the run's where it matches (CLI-47).
+    // The repair request's reply, which stands in for the run's where it matches (CLI-48).
     let mut repaired = Rewrite::default();
     let mut outcome = match mode {
         Mode::Turn => {
@@ -2197,7 +2197,7 @@ fn run_and_report(
             // named the model.
             let of_the_turn = not_served_in(config, model, under.as_deref(), &outcome);
             // A rewrite that was not used did not write the reply, so another model answering it
-            // is said and does not decide how the run ends (CLI-47).
+            // is said and does not decide how the run ends (CLI-48).
             let another_wrote_it = of_the_turn.is_some()
                 || (repaired.reply.is_some() && repaired.not_served.is_some());
             let not_served = of_the_turn.or(repaired.not_served);
@@ -2467,7 +2467,7 @@ struct TurnRun<'a> {
     /// Where an incognito run reading lines holds what the next turn carries on from, and where it
     /// finds what the turn before left (CLI-36).
     carry: Option<&'a mut Option<continued::Carried>>,
-    /// What the repair request of CLI-47 needs to know, where the run was given `--output-repair 1`.
+    /// What the repair request of CLI-48 needs to know, where the run was given `--output-repair 1`.
     repair: Option<Repair<'a>>,
 }
 
@@ -2477,7 +2477,7 @@ struct Repair<'a> {
     named_on_the_command_line: bool,
 }
 
-/// What the repair request of CLI-47 gave the run.
+/// What the repair request of CLI-48 gave the run.
 #[derive(Default)]
 struct Rewrite {
     /// The reply that stands in for the turn's, where the answer matched the schema.
@@ -2646,7 +2646,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
         // Nor an item to wait for.
         awaited_link: _,
     } = completed.decisions;
-    // Before the record is written, so what the request cost is in it (CLI-47).
+    // Before the record is written, so what the request cost is in it (CLI-48).
     let mut repaired = Rewrite::default();
     if let Some(repair) = repair
         && let Some(schema) = &task.output_schema

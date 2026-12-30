@@ -2128,11 +2128,11 @@ row that states none is not refused, and the check after the turn is what holds 
 the service for the shape lowers how often the reply is wrong, and checking it is what makes a wrong
 one a status a caller can branch on rather than a parse error three steps later.
 
-`--output-repair 1` allows one request to rewrite a reply that does not match ([CLI-47](#CLI-47)).
+`--output-repair 1` allows one request to rewrite a reply that does not match ([CLI-48](#CLI-48)).
 
 The check is made on the finished text the driver already holds, and its answer reaches only an exit
 status, one field and, with `--output-repair 1`, whether the one repair request of
-[CLI-47](#CLI-47) is made and so which `reply` is written. A reply written by an untrusted page cannot
+[CLI-48](#CLI-48) is made and so which `reply` is written. A reply written by an untrusted page cannot
 choose anything by being shaped one way or another: the first two hold nothing it wrote, and the repair
 checks only a reply the planner could be shown ([LABEL-5](labels.md#LABEL-5)). Its message is built from
 the schema's positions for the same reason.
@@ -3757,8 +3757,8 @@ again can repeat what it did to the workspace.
 `verified-by: bravebot_session::idempotency::a_record_that_cannot_be_read_is_an_error_and_not_an_unused_key`
 `verified-by: bravebot_session::idempotency::a_sweep_removes_ended_records_past_the_cutoff_and_leaves_held_ones`
 
-<a id="CLI-47"></a>
-### CLI-47: `--output-repair 1` allows one request, with no tools, to rewrite a reply that is off the output schema
+<a id="CLI-48"></a>
+### CLI-48: `--output-repair 1` allows one request, with no tools, to rewrite a reply that is off the output schema
 
 `--output-repair <0|1>` says how many repair requests the finished reply of a turn may get, and is
 read before anything is sent. The default is `0`. Any other count, and `1` without

@@ -30685,7 +30685,7 @@ fn held_to_a_verdict(scratch: &Scratch, extra: &[&str]) -> (Output, String, Stri
     (output, stdout, stderr)
 }
 
-/// CLI-47: one request with no tools and no conversation rewrites a reply that is off the schema,
+/// CLI-48: one request with no tools and no conversation rewrites a reply that is off the schema,
 /// the run ends on the rewritten one, and its tokens are counted.
 ///
 /// Rejects a repair made as a further planner turn, which would carry the tools and the history,
@@ -30725,7 +30725,7 @@ fn one_repair_request_makes_a_reply_match_the_output_schema() {
     );
 }
 
-/// CLI-47: what the repair request wrote goes to stdout and not into the conversation, so the next
+/// CLI-48: what the repair request wrote goes to stdout and not into the conversation, so the next
 /// turn's planner is sent the reply it gave and nothing about the repair.
 #[test]
 fn a_repaired_reply_is_not_given_to_the_planner() {
@@ -30753,7 +30753,7 @@ fn a_repaired_reply_is_not_given_to_the_planner() {
     assert!(!asked[0].contains("You rewrite one reply"), "{}", asked[0]);
 }
 
-/// CLI-47: there is one repair request at most. Where its answer is off the schema too, the run ends
+/// CLI-48: there is one repair request at most. Where its answer is off the schema too, the run ends
 /// as it would have without one, on the reply the turn gave.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -30780,7 +30780,7 @@ fn a_repair_that_does_not_match_keeps_the_reply_and_the_schema_status() {
     assert_eq!(requests(&gateway).len(), 2);
 }
 
-/// CLI-47: no repair request without `--output-repair 1`, for a reply that already matches, or
+/// CLI-48: no repair request without `--output-repair 1`, for a reply that already matches, or
 /// once a limit the person gave is used up.
 #[test]
 fn a_repair_request_is_made_only_when_asked_for_and_needed() {
@@ -30815,7 +30815,7 @@ fn a_repair_request_is_made_only_when_asked_for_and_needed() {
     }
 }
 
-/// CLI-47, PROC-13: the repair is asked of the processor model where one is named, without the
+/// CLI-48, PROC-13: the repair is asked of the processor model where one is named, without the
 /// schema field, which was checked only for the run's own model.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -30847,7 +30847,7 @@ fn a_repair_is_asked_of_the_named_processor_model() {
     );
 }
 
-/// CLI-47, CLI-10: a repair asked of the run's model, or of a definition's, and answered by another
+/// CLI-48, CLI-10: a repair asked of the run's model, or of a definition's, and answered by another
 /// is said on stderr. It fails a `--model` run where its answer is the reply, and one whose answer
 /// is not used leaves the run to end on the turn's reply, off its schema.
 ///
@@ -30900,7 +30900,7 @@ fn a_repair_answered_by_another_model_says_so_and_fails_a_named_one() {
     }
 }
 
-/// CLI-47: a turn that did not otherwise succeed gets no repair request, whether something in it
+/// CLI-48: a turn that did not otherwise succeed gets no repair request, whether something in it
 /// was refused or a model other than the one `--model` named answered it.
 ///
 /// Rejects a repair made for any finished turn, which would spend a request on a run that fails.
@@ -30941,7 +30941,7 @@ fn a_turn_that_did_not_succeed_gets_no_repair_request() {
     }
 }
 
-/// CLI-47: the flag takes 0 or 1 and needs a schema, and anything else is refused before a request
+/// CLI-48: the flag takes 0 or 1 and needs a schema, and anything else is refused before a request
 /// is sent.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
