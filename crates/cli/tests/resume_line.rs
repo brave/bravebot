@@ -818,6 +818,10 @@ fn a_hand_over_to_the_background_that_fails_says_the_line_with_the_flags_on_stan
 /// What a session started with `arguments` told a herdr it was running inside, and what the
 /// terminal showed, after a turn and then `/bg`.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the socket file may not exist, and a request or an answer lost here fails the test's assertions"
+)]
 fn told_herdr(name: &str, arguments: &[&str]) -> (Vec<String>, String) {
     let mut scratch = Scratch::new(name, a_model_service());
     // Not in the scratch directory, whose path is longer than a socket's name may be.
