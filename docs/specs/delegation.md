@@ -4350,7 +4350,9 @@ ignored and reported. `--organization <name>` holds a one-shot run to an entry
 A held run, and every delegate of it, has only the listed definitions and kinds. A call naming
 another is refused as a call naming no definition is. `maxRunning` lowers the number of delegates
 that may run at once and never raises it. A name that is not defined, an entry that is not of the
-shape above, and a listed name that matches no definition or kind of the run are refused before any
+shape above, a name that a record cannot hold (more characters than a word of
+[CLI-47](cli.md#CLI-47) may have, or a control or invisible character), and a listed name that
+matches no definition or kind of the run are refused before any
 request is made. The last is not read as a shorter list, since the run would be recorded as an
 organization it was not.
 
@@ -4360,6 +4362,7 @@ it grants nothing.
 
 `verified-by: bravebot_config::settings::organizations_are_the_persons_and_an_unusable_entry_is_kept_as_unusable`
 `verified-by: bravebot_agent::turn::an_organization_only_lowers_the_running_bound`
+`verified-by: bravebot_agent::swarm_record::a_run_held_to_one_running_delegate_refuses_a_second_beside_it`
 `verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
 `verified-by: bravebot_cli::organizations::a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request`
 
@@ -4382,6 +4385,7 @@ wrote, and [HOOK-6](hooks.md#HOOK-6), [LABEL-5](labels.md#LABEL-5) and
 ([DELEGATE-75](#DELEGATE-75)).
 
 `verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
+`verified-by: bravebot_agent::organization_incognito::an_incognito_run_held_to_an_organization_writes_no_record`
 `verified-by: bravebot_cli::organizations::two_organizations_are_recorded_and_compared_with_a_recommendation`
 
 ## Known costs

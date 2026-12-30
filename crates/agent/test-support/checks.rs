@@ -148,6 +148,8 @@ pub struct Fixture {
     pub check: Option<Option<Vec<String>>>,
     /// The definition the `delegateChecks` entry is for.
     pub entry_for: &'static str,
+    /// The organization the run is held to, or none.
+    pub organization: Option<bravebot_config::Organization>,
     /// Stop each delegate as it starts, as the person's `x` in its view does.
     pub stop_each_delegate: bool,
     /// Stop each delegate as it starts, as the planner's `job_output` with `kill` does.
@@ -267,6 +269,7 @@ impl Fixture {
             workspace,
             check: check(&["test", "-f", "done.txt"]),
             entry_for: "fixer",
+            organization: None,
             stop_each_delegate: false,
             planner_stops_each_delegate: false,
             allow: Vec::new(),
@@ -280,6 +283,7 @@ impl Fixture {
     pub fn turn(&self, delegate: impl Fn(&Asked) -> Said + Send + Sync + 'static) -> Ran {
         let (endpoint, received) = serve(self.spawn.clone(), delegate);
         let mut config: Config = mock_model::config_for(&endpoint);
+        config.organization.clone_from(&self.organization);
         if let Some(entry) = &self.check {
             config
                 .delegate_checks

@@ -1056,6 +1056,74 @@ fn a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded() {
     assert_eq!(delegates, ["reader"], "{lines:?}");
 }
 
+/// DELEGATE-76: a held run's `maxRunning` refuses a delegate asked for while that many are running.
+///
+/// Rejects: a turn that bounds its delegates by the turn's own figure and leaves the
+/// organization's unread.
+#[test]
+fn a_run_held_to_one_running_delegate_refuses_a_second_beside_it() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-organization-bound");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    // Both spawns are calls of one reply, so the first is still counted as running when the second
+    // is asked for, however the machine schedules them.
+    let call = |id: &str, task: &str| {
+        let arguments = serde_json::json!({"kind": "reader", "task": task}).to_string();
+        serde_json::json!({"id": id, "type": "function",
+            "function": {"name": "spawn_agent", "arguments": arguments}})
+    };
+    let both = serde_json::json!({"model": "test-model", "choices": [{"message": {
+        "role": "assistant",
+        "tool_calls": [call("c1", SOLO_TASK), call("c2", "THE-SECOND-TASK")],
+    }}]})
+    .to_string();
+    let (endpoint, received) = serve_by_marker(vec![
+        (SOLO, vec![both, reply_with("waiting"), reply_with("done")]),
+        (SOLO_TASK, vec![reply_with(WORDS)]),
+        ("THE-SECOND-TASK", vec![reply_with(WORDS)]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.organization = Some(bravebot_config::Organization {
+        name: "readers".to_string(),
+        agents: vec!["reader".to_string()],
+        max_running: Some(1),
+    });
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut task = Task::new(SOLO);
+    task.home = Some(scratch.path.clone());
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &task,
+        &mut Conversation::new(),
+        &mut asked,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+
+    let bodies: Vec<String> = received.try_iter().collect();
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body.contains(SOLO) && body.contains("has 1 delegates running")),
+        "{bodies:?}"
+    );
+    assert!(
+        !bodies
+            .iter()
+            .any(|body| body.contains("THE-SECOND-TASK") && !body.contains(SOLO)),
+        "the second delegate ran: {bodies:?}"
+    );
+}
+
 /// A swarm run's record says how many delegates ran at once and when, and stamps every line with
 /// the time since the turn began, so the setup time and the tokens spent up to a time can be read
 /// from the file. The model takes 200 ms to reply, so the planner's first request, which comes
