@@ -1410,6 +1410,7 @@ about trust. A session opened through the host or a paired device is offered non
 showing a checkout sends file bytes and applying one writes them ([HOST-3](local-host.md#HOST-3)).
 
 `verified-by: bravebot_agent::turn::looking_at_a_checkout_shows_what_the_apply_would_ask_and_writes_nothing`
+`verified-by: bravebot_agent::turn::looking_at_a_removal_leaves_the_file_where_it_is`
 `verified-by: bravebot_agent::turn::a_stopped_apply_brings_back_nothing_more`
 `verified-by: bravebot_ui_bridge::checkouts::the_window_lists_a_kept_checkout_and_shows_its_diff_without_writing`
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_writes_what_was_approved_and_a_rewind_takes_it_back`

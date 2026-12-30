@@ -6743,7 +6743,7 @@ fn prompt_ordinal(conversation: &bravebot_agent::Conversation, prompt: &str) -> 
 /// `prompt` is the ordinal `session.fork` uses, found after the prompts the point's snapshot
 /// already held, so a prompt asked twice anchors on the turn that asked it. `null` where the
 /// conversation no longer holds it.
-fn rewind_json(state: &State, project: &Path) -> Vec<Value> {
+pub(crate) fn rewind_json(state: &State, project: &Path) -> Vec<Value> {
     let recounted = state.conversation.recounted();
     let prompts = crate::fork::prompts(&recounted);
     state

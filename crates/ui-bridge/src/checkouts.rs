@@ -170,6 +170,8 @@ pub(crate) fn apply(apply: Apply) {
     };
     let mut data = data;
     data["trust"] = json!({ "rules": crate::bridge::rules_json(&state.answers.trust) });
+    // The writes joined the newest point, so the points the window holds name too few files.
+    data["rewind"] = json!(crate::bridge::rewind_json(&state, &project));
 
     // The record holds the map, the rewind point and the checkout's applied mark, each of which
     // this may have changed.

@@ -1284,6 +1284,50 @@ export interface ManifestError {
   trust: { rules: { path: string; integrity: string }[] }
 }
 
+/** One checkout a delegate of this session left behind, as `checkouts.list` names it. */
+export interface CheckoutRow {
+  /** `c1`, `c2`: what `checkouts.diff` and `checkouts.apply` take. */
+  id: string
+  path: string
+  /** The commit the checkout was made from, as full hex. */
+  commit: string
+  /** Whether a delegate has worked in it. */
+  workedIn: boolean
+  /** At most 20 of the file names the delegate's planner typed for its writes. */
+  written: string[]
+  /** How many more such names there are. */
+  writtenMore: number
+  /** Writes whose file name is not recorded. */
+  referenced: number
+  /** Null where the size could not be measured. */
+  sizeBytes: number | null
+  /** False where only part of the checkout was measured, so `sizeBytes` is a lower bound. */
+  sizeWhole: boolean
+  /** Whether its changes were already brought back. */
+  applied: boolean
+}
+
+export interface CheckoutList { checkouts: CheckoutRow[] }
+
+/**
+ * What `checkouts.apply` would ask about, as `checkouts.diff` reads it. Nothing is written.
+ * Each file has the shape of a write's `confirm.request`, and there is nothing to reply to.
+ * `left` holds the driver's sentences about files that would not be offered, and why.
+ */
+export interface CheckoutDiff { id: string; files: ConfirmRequest[]; left: string[] }
+
+/** An apply that finished. `text` is the driver's sentences, one line per file. */
+export interface CheckoutsDone {
+  id: string
+  applied: boolean
+  text: string
+  /** Whether a rewind can take the writes back. */
+  rewindable: boolean
+  trust: { rules: { path: string; integrity: string }[] }
+  /** As on `OpenedSession`, with the files this apply wrote. */
+  rewind: RewindPoint[]
+}
+
 /**
  * A vouched file the planner asked to read, which the scan found a credential in.
  *
@@ -1774,6 +1818,10 @@ export interface EventMap {
   'manifest.started': { run: number; sandbox?: SandboxMode }
   'manifest.done': ManifestDone
   'manifest.error': ManifestError
+  /** `checkouts.apply` has begun. Its questions arrive as `confirm.request`. */
+  'checkouts.started': { id: string }
+  'checkouts.done': CheckoutsDone
+  'checkouts.error': { id: string; message: string; rewind: RewindPoint[] }
   'ask.request': AskRequest
   'ask.settled': AskSettled
   'turn.done': TurnDone

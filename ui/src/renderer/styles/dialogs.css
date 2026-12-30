@@ -305,6 +305,13 @@
   color: var(--ink-tertiary);
   --leo-icon-size: var(--icon-meta);
 }
+/* A checkout's row holds several lines, so its text wraps and its two actions sit at the top. */
+.checkout-row { align-items: flex-start; flex-wrap: wrap; }
+.checkout-row > .grant-text { flex-basis: 40ch; gap: var(--leo-spacing-xs); }
+.checkout-name { font: var(--type-meta); color: var(--ink-primary); }
+.checkout-written { font: var(--type-caption); color: var(--ink-secondary); overflow-wrap: anywhere; }
+.checkout-actions { display: flex; flex: none; gap: var(--leo-spacing-s); margin-left: auto; }
+.checkout-changes { display: flex; flex-direction: column; gap: var(--leo-spacing-l); }
 .memory-row { align-items: flex-start; }
 .memory-row > leo-icon { margin-top: var(--leo-spacing-xs); }
 .memory-name { font: var(--type-meta); font-weight: 600; color: var(--ink-primary); overflow-wrap: anywhere; }

@@ -597,11 +597,11 @@ fn a_checkout_stays_locked_between_turns() {
 }
 
 /// Send `checkouts.apply` for `c1`, answer its questions with `decide`, and return the questions
-/// and the event it ended with. `None` stops the apply at that question instead of answering it.
+/// and the event it ended with.
 fn apply(
     window: &mut Window,
     session: &str,
-    decide: impl Fn(&Value) -> Option<&'static str>,
+    decide: impl Fn(&Value) -> &'static str,
 ) -> (Vec<Value>, Event) {
     window.call("checkouts.apply", json!({"session": session, "id": "c1"}));
     let until = std::time::Instant::now() + endpoint::LIMIT;
@@ -617,13 +617,10 @@ fn apply(
         match event.name {
             "confirm.request" => {
                 asked.push(event.data.clone());
-                match decide(&event.data) {
-                    Some(decision) => window.call(
-                        "confirm.reply",
-                        json!({"session": session, "request": event.data["request"], "decision": decision}),
-                    ),
-                    None => window.call("turn.cancel", json!({"session": session})),
-                };
+                window.call(
+                    "confirm.reply",
+                    json!({"session": session, "request": event.data["request"], "decision": decide(&event.data)}),
+                );
             }
             "checkouts.done" | "checkouts.error" => return (asked, event),
             _ => {}
@@ -698,12 +695,19 @@ fn an_apply_from_the_window_writes_what_was_approved_and_a_rewind_takes_it_back(
     let (project, mut window, session) =
         with_a_kept_checkout("checkout-window-apply", &["out.txt"]);
 
-    let (asked, done) = apply(&mut window, &session, |_| Some("approve"));
+    let (asked, done) = apply(&mut window, &session, |_| "approve");
 
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(done.name, "checkouts.done", "{:?}", done.data);
     assert_eq!(done.data["applied"], true, "{:?}", done.data);
     assert_eq!(done.data["rewindable"], true, "{:?}", done.data);
+    assert!(
+        done.data["rewind"][0]["paths"]
+            .to_string()
+            .contains("out.txt"),
+        "the points sent do not name the applied file: {:?}",
+        done.data
+    );
     assert_eq!(
         std::fs::read_to_string(project.join("out.txt")).unwrap(),
         "from the delegate: out.txt"
@@ -728,7 +732,7 @@ fn a_declined_file_of_an_apply_from_the_window_is_not_written() {
     let (project, mut window, session) =
         with_a_kept_checkout("checkout-window-declined", &["out.txt"]);
 
-    let (asked, done) = apply(&mut window, &session, |_| Some("reject"));
+    let (asked, done) = apply(&mut window, &session, |_| "reject");
 
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(done.name, "checkouts.done", "{:?}", done.data);
@@ -736,8 +740,8 @@ fn a_declined_file_of_an_apply_from_the_window_is_not_written() {
     assert!(!project.join("out.txt").exists());
 }
 
-/// CHECKOUT-24: stopping an apply at its first question writes nothing and asks about no further
-/// file.
+/// CHECKOUT-24: while an apply waits on its question the session takes no other checkout method,
+/// and stopping it there writes nothing and asks about no further file.
 #[test]
 fn a_stopped_apply_from_the_window_asks_about_no_further_file() {
     if !test_profile::in_isolated_profile() {
@@ -746,9 +750,40 @@ fn a_stopped_apply_from_the_window_asks_about_no_further_file() {
     let (project, mut window, session) =
         with_a_kept_checkout("checkout-window-stopped", &["one.txt", "two.txt"]);
 
-    let (asked, done) = apply(&mut window, &session, |_| None);
+    window.call("checkouts.apply", json!({"session": session, "id": "c1"}));
+    let until = std::time::Instant::now() + endpoint::LIMIT;
+    let mut asked = 0;
+    let mut stopped = false;
+    let done = loop {
+        assert!(std::time::Instant::now() < until, "the apply never ended");
+        let Ok(event) = window
+            .events
+            .recv_timeout(std::time::Duration::from_millis(10))
+        else {
+            continue;
+        };
+        match event.name {
+            "confirm.request" => {
+                asked += 1;
+                if !stopped {
+                    for (method, params) in [
+                        ("checkouts.list", json!({"session": session})),
+                        ("checkouts.diff", json!({"session": session, "id": "c1"})),
+                        ("checkouts.apply", json!({"session": session, "id": "c1"})),
+                    ] {
+                        let answer = window.dispatch(method, params);
+                        assert!(answer.is_err(), "{method} was taken: {answer:?}");
+                    }
+                    window.call("turn.cancel", json!({"session": session}));
+                    stopped = true;
+                }
+            }
+            "checkouts.done" | "checkouts.error" => break event,
+            _ => {}
+        }
+    };
 
-    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked, 1);
     assert_eq!(done.name, "checkouts.done", "{:?}", done.data);
     assert!(
         done.data["text"].as_str().unwrap().contains("Stopped"),

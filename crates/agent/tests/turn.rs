@@ -143477,6 +143477,77 @@ fn looking_at_a_checkout_shows_what_the_apply_would_ask_and_writes_nothing() {
     assert_eq!(looked.questions.len(), 2);
 }
 
+/// CHECKOUT-24. A look at a checkout that deleted a file shows the removal and leaves the file.
+/// Rejects a look that stops short of a write and still carries out a removal.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn looking_at_a_removal_leaves_the_file_where_it_is() {
+    let scratch = Scratch::new("checkout-look-removal");
+    let home = Scratch::new("checkout-look-removal-home");
+    let committed = [("README", "committed\n"), ("doomed.txt", "one\n")];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-A-LOOKED-AT-REMOVAL",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"DELETE-THE-DOOMED","isolation":"checkout"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "DELETE-THE-DOOMED",
+            vec![
+                tool_request("run", r#"{"command":"rm doomed.txt"}"#),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let task = Task::new("PARENT-OF-A-LOOKED-AT-REMOVAL").with_home(Some(home.path.clone()));
+    let outcome = turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes(),
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .expect("turn runs");
+
+    let looked = turn::look_at_checkout_asked_for(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        "c1",
+        &[],
+        &mut RecordingSink::new(),
+        outcome.trust.clone(),
+    )
+    .expect("a look");
+
+    assert_eq!(looked.questions.len(), 1, "{}", looked.left);
+    assert_eq!(
+        looked.questions[0].intent,
+        bravebot_agent::confirm::Intent::Remove
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("doomed.txt")).ok(),
+        Some("one\n".to_string()),
+        "a look removed the file"
+    );
+}
+
 /// CHECKOUT-14. A stop that arrives before a file is reached leaves that file and the rest where
 /// they are, although every question would have been answered yes. Rejects an apply that goes on
 /// writing under a mode that answers without asking.

@@ -901,9 +901,10 @@ driver's sentences about what an apply would not bring back. Nothing is written.
 
 `checkouts.apply` takes `id` and optional `paths`, and returns `{ "started": true, "target": 12 }`
 at once. It then emits `checkouts.started { id }`, one `confirm.request` per file, answered by
-`confirm.reply`, and last either `checkouts.done { id, applied, text, rewindable, trust }` or
-`checkouts.error { id, message, trust }`. `text` is one line per file. `rewindable` is false where
-`session.rewind` does not cover the writes. `turn.cancel` stops it.
+`confirm.reply`, and last either `checkouts.done { id, applied, text, rewindable, trust, rewind }` or
+`checkouts.error { id, message, trust, rewind }`. `text` is one line per file. `rewindable` is false
+where `session.rewind` does not cover the writes. `rewind` lists the points as `turn.done` does.
+`turn.cancel` stops it.
 
 #### `turn.cancel`
 

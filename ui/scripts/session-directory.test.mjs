@@ -163,6 +163,8 @@ const TAKES_NO_DIRECTORY = [
   // Name an installed plugin, or the job and question an answer is for.
   'plugins.list', 'plugins.enable', 'plugins.disable', 'plugins.remove', 'plugins.update', 'plugins.reply', 'plugins.cancel',
   'settings.inspect', 'watches.list', 'watches.add', 'watches.stop', 'update.status',
+  // Name the open session, and a checkout by the id the bridge listed it under.
+  'checkouts.list', 'checkouts.diff', 'checkouts.apply',
   'accounts.list', 'accounts.signOut', 'effort.set',
   // Names the open session, whose project the bridge reads the settings of, and a model.
   'models.startOn',
