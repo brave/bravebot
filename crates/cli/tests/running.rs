@@ -36931,6 +36931,11 @@ fn a_gateway_held() -> (Gateway, mpsc::Receiver<()>, mpsc::Sender<()>) {
 
 /// Start a run and hand back the process beside each line it writes to stderr.
 #[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a test that stopped listening wants no more lines"
+)]
 fn started(scratch: &Scratch, arguments: &[&str]) -> (std::process::Child, mpsc::Receiver<String>) {
     let mut child = prepared(&scratch.path, None, AT_A_GATEWAY, arguments)
         .stdout(Stdio::piped())
@@ -36958,6 +36963,7 @@ fn asked_of(gateway: &Gateway) -> usize {
 /// with another command under the key is refused. Without `--json` the reply is said again.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_keyed_run_is_answered_again_from_its_record_and_another_request_conflicts() {
     let gateway = a_gateway_asking_for_a_run();
     let scratch = Scratch::new("cli-running-keyed-replay").with_settings(&settings_for(&gateway));
@@ -37008,6 +37014,7 @@ fn a_keyed_run_is_answered_again_from_its_record_and_another_request_conflicts()
 /// again though its cause is gone, and input lines are refused.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_keyed_run_that_failed_is_answered_with_the_same_failure() {
     let gateway = a_gateway_asking_for_a_run();
     let scratch = Scratch::new("cli-running-keyed-failed").with_settings(&settings_for(&gateway));
@@ -37049,6 +37056,7 @@ fn a_keyed_run_that_failed_is_answered_with_the_same_failure() {
 /// result the first one ends with.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_duplicate_of_a_running_keyed_run_waits_for_its_result() {
     let (gateway, arrived, answer) = a_gateway_held();
     let scratch = Scratch::new("cli-running-keyed-wait").with_settings(&settings_for(&gateway));
@@ -37080,6 +37088,7 @@ fn a_duplicate_of_a_running_keyed_run_waits_for_its_result() {
 /// same command, which sends the request again and says that it does.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_keyed_run_that_was_killed_is_taken_over() {
     let (gateway, arrived, answer) = a_gateway_held();
     let scratch = Scratch::new("cli-running-keyed-killed").with_settings(&settings_for(&gateway));
@@ -37102,6 +37111,7 @@ fn a_keyed_run_that_was_killed_is_taken_over() {
 /// CLI-47: a run refused before its request is sent leaves the key free, piped input and incognito
 /// are refused without a record, and a run with no key writes none.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_key_is_not_used_by_a_run_that_sends_nothing() {
     let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
     let scratch = Scratch::new("cli-running-keyed-unused").with_settings(&settings_for(&gateway));

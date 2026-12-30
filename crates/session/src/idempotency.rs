@@ -312,6 +312,11 @@ fn remove(path: &Path) {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test fails by panicking"
+)]
 mod tests {
     use super::*;
     use std::sync::mpsc;
