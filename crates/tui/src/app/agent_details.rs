@@ -9,6 +9,7 @@ use bravebot_agent::turn::{Task, agent_details};
 use bravebot_config::Config;
 use bravebot_core::delegate::{Definitions, Details, Why, WritesTo};
 use bravebot_i18n::t;
+use bravebot_session::sessions::Handle;
 
 use super::Action;
 use super::turns::{with_session_advisor, with_session_image_model};
@@ -27,6 +28,7 @@ pub(super) fn show(
     config: &Config,
     workspace: &Workspace,
     definitions: &Definitions,
+    stored: &Handle,
     argument: &str,
 ) -> Option<Action> {
     let name = details_request(argument)?;
@@ -43,7 +45,9 @@ pub(super) fn show(
             .map(|standing| standing.name.clone()),
     )
     .with_permission_mode(session.live_permission_mode())
-    .with_quarantine_off(session.quarantine_off());
+    .with_quarantine_off(session.quarantine_off())
+    // What the planner loaded with `load_tool`, which its list and so a delegate's holds.
+    .with_loaded_tools(stored.loaded_tools().to_vec());
     match agent_details(config, workspace, definitions, &task, name) {
         Some(details) => {
             for line in lines_of(&details) {

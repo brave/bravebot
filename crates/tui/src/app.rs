@@ -3793,8 +3793,14 @@ fn event_loop(
                     answers.rules.permissions.clone(),
                     &mut Trail::new(),
                 );
-                match agent_details::show(&mut session, config, &workspace, &definitions, &argument)
-                {
+                match agent_details::show(
+                    &mut session,
+                    config,
+                    &workspace,
+                    &definitions,
+                    &stored,
+                    &argument,
+                ) {
                     Some(shown) => shown,
                     None => address(
                         &mut session,

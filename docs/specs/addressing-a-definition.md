@@ -799,6 +799,8 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 `verified-by: bravebot_tui::app::tests::details_line::a_definition_kept_for_a_planner_has_no_details_for_a_person`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_why_a_tool_is_not_offered_to_a_delegate`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_delegate_cannot_load_what_the_session_holds_back`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_lists_a_tool_the_session_has_loaded_for_the_delegate`
+`verified-by: bravebot_agent::turn::agent_details::the_preview_lists_a_loaded_tool_for_the_delegate_that_is_sent_it`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_definition_with_an_answer_shape_is_given_no_tools`
 
 ## Known costs

@@ -3,6 +3,12 @@
 
 use super::*;
 use crate::app::agent_details::{details_request, show};
+use bravebot_session::sessions::{Front, Handle};
+
+/// A session record nothing has been written to, so no tool is held as loaded on it.
+fn a_record() -> Handle {
+    Handle::begin(a_workspace().root(), Front::Terminal, bravebot_stamp::BUILD)
+}
 
 /// The line as the loop gives it to `show`, with the session's definitions as `a_resolved_set` has them.
 fn shown(session: &mut Session, argument: &str) -> Option<Action> {
@@ -11,6 +17,7 @@ fn shown(session: &mut Session, argument: &str) -> Option<Action> {
         &a_config_needing_no_sign_in(),
         &a_workspace(),
         &a_resolved_set(None),
+        &a_record(),
         argument,
     )
 }
@@ -216,6 +223,7 @@ fn the_details_line_says_where_each_run_writes() {
             &a_config_needing_no_sign_in(),
             &a_workspace(),
             &definitions,
+            &a_record(),
             "migrator details",
         ),
         Some(Action::Redraw)
@@ -244,6 +252,7 @@ fn said_for(definition: bravebot_core::delegate::Definition, name: &str) -> Stri
             &a_config_needing_no_sign_in(),
             &a_workspace(),
             &definitions,
+            &a_record(),
             &format!("{name} details"),
         ),
         Some(Action::Redraw)
@@ -396,6 +405,35 @@ fn the_details_line_says_a_delegate_cannot_load_what_the_session_holds_back() {
     );
 }
 
+/// Rejects: a `show` that leaves the record's loaded tools off the task, so a built-in the planner
+/// loaded is left off the delegated list and said not to be loaded.
+#[test]
+fn the_details_line_lists_a_tool_the_session_has_loaded_for_the_delegate() {
+    let mut stored = a_record();
+    stored.set_loaded_tools(vec!["repo_map".to_string()]);
+    let mut session = Session::new("none");
+
+    assert_eq!(
+        show(
+            &mut session,
+            &a_config_needing_no_sign_in(),
+            &a_workspace(),
+            &a_resolved_set(None),
+            &stored,
+            "rule-reviewer details",
+        ),
+        Some(Action::Redraw)
+    );
+
+    let said = said_in_the_transcript(&session).join("\n");
+    let delegated = said
+        .lines()
+        .find(|line| line.starts_with("started by a planner, it is offered: "))
+        .unwrap_or_default();
+    assert!(delegated.contains("repo_map"), "{said}");
+    assert!(!said.contains("repo_map is offered"), "{said}");
+}
+
 /// Rejects: a `show` that leaves the session's servers off the task, so a server nobody has been
 /// asked about is not named, and a details line that drops the unsettled-server line.
 #[test]
@@ -418,6 +456,7 @@ fn the_details_line_names_a_session_server_nobody_was_asked_about() {
             &a_config_needing_no_sign_in(),
             &a_workspace(),
             &definitions,
+            &a_record(),
             "fixer details",
         ),
         Some(Action::Redraw)
@@ -453,6 +492,7 @@ fn the_details_line_carves_the_delegate_from_the_sessions_standing_definition() 
                 &a_config_needing_no_sign_in(),
                 &a_workspace(),
                 &definitions,
+                &a_record(),
                 "builder details",
             ),
             Some(Action::Redraw)

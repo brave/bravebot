@@ -32,8 +32,9 @@ use crate::workspace::Workspace;
 /// `definitions` is the set a turn starting now would resolve ([`crate::agents::resolved`]), so a
 /// definition in a directory nobody vouched for is not in it and has no details. `session` is the
 /// task a turn of the session would begin from: its servers, advisor and image model decide what
-/// the planner's own table holds, and the definition it addresses, where the session works under
-/// one, narrows what a delegate is carved from (ADDRESS-10). `None` where no definition a person
+/// the planner's own table holds, its loaded tools which of the built-ins held back are offered,
+/// and the definition it addresses, where the session works under one, narrows what a delegate is
+/// carved from (ADDRESS-10). `None` where no definition a person
 /// may address goes by `name`, and where the direct run's list could not be worked out. The
 /// delegated run is `None` in the result where the planner may not start the definition, or where
 /// the kernel would refuse to start it now.

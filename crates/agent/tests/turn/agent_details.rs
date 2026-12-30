@@ -266,6 +266,75 @@ fn the_preview_lists_what_a_delegate_is_sent_when_the_planner_holds_tools_back()
     }
 }
 
+/// ADDRESS-15, DELEGATE-35, TOOL-8. A built-in the session loaded earlier with `load_tool` is in
+/// the preview's delegated list, which is the list a real delegate of that session was sent.
+///
+/// Rejects: a delegated list that holds back every built-in outside the core list whatever the
+/// session has loaded.
+#[test]
+fn the_preview_lists_a_loaded_tool_for_the_delegate_that_is_sent_it() {
+    let scratch = Scratch::new("details-loaded");
+    let home = Scratch::new("details-loaded-home");
+    define(&home, "looker", "kind: reader\n", "DEFINITION-BODY");
+    repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let session = |prompt: &str| {
+        Task::new(prompt)
+            .with_home(Some(home.path.clone()))
+            .with_loaded_tools(vec!["repo_map".to_string()])
+    };
+
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let definitions = resolved_under(&workspace, &home, trust.clone());
+    let details = bravebot_agent::turn::agent_details(
+        &config_for("http://127.0.0.1:1"),
+        &workspace,
+        &definitions,
+        &session(""),
+        "looker",
+    )
+    .expect("a definition a person may address");
+    let delegated = details.delegated.expect("a planner may start it");
+
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "START-THE-DEFINITION",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"looker","task":"DELEGATED-TASK"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        ("DEFINITION-BODY", vec![reply_with("did it")]),
+    ]);
+    turns::run_with_trust(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &session("START-THE-DEFINITION"),
+        &mut RecordingConfirmer::approving(),
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .expect("turn runs");
+    let requests = every_request(&received);
+    let sent = requests
+        .iter()
+        .find(|body| body.contains("DEFINITION-BODY") && !body.contains("START-THE-DEFINITION"))
+        .unwrap_or_else(|| panic!("no request came from the delegate: {requests:?}"));
+
+    assert_eq!(delegated.tools, callable_in(sent));
+    assert!(
+        delegated.tools.iter().any(|tool| tool == "repo_map"),
+        "{:?}",
+        delegated.tools
+    );
+}
+
 /// ADDRESS-15. A worker that names `ask_user` and asks for a checkout is offered `ask_user` when
 /// the person addresses it and not when a planner starts it, the preview says so with the reason,
 /// the delegate writes in its own checkout and the person's run in the working directory.
