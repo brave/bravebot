@@ -342,12 +342,13 @@ pub(crate) fn settings_path_from(value: &str, directory: &Path) -> String {
 
 /// The `--agents` file `value` as [`settings_path_from`] names it, or `None` where that path is
 /// not text: a lossy spelling would name another file, whose entries would be read as the person's.
+/// The value is joined as it was read, since `read_on` opens it untrimmed: white space at an end is
+/// part of a file's name.
 fn agents_path_from(value: &str, directory: &Path) -> Option<String> {
-    let spelled = value.trim();
-    if spelled.is_empty() || Path::new(spelled).is_absolute() {
+    if value.trim().is_empty() || Path::new(value).is_absolute() {
         return Some(value.to_string());
     }
-    directory.join(spelled).to_str().map(str::to_string)
+    directory.join(value).to_str().map(str::to_string)
 }
 
 static TYPED: OnceLock<Typed> = OnceLock::new();
@@ -1045,6 +1046,9 @@ mod tests {
     fn an_agents_value_is_repeated_and_its_file_made_absolute() {
         for (value, written) in [
             ("a.json", "/process/a.json"),
+            // White space at an end is part of the name, so these are two other files.
+            ("a.json ", "/process/a.json "),
+            (" a.json", "/process/ a.json"),
             (r#"{"x": {}}"#, r#"{"x": {}}"#),
         ] {
             let typed = Typed {
