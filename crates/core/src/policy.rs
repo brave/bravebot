@@ -33233,8 +33233,24 @@ five
             let servers = Labelled::new(vec!["weather".to_string()], Label::untrusted_public());
             let none = [None];
             let one = [Some(word.clone())];
-            let choices: [Chosen; 7] = [
+            let choices: [Chosen; 9] = [
                 ("goal", goaling(&word), None),
+                (
+                    "an effort for another of the call",
+                    DelegateChoices {
+                        efforts_of_the_call: &one,
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                (
+                    "a temperature for another of the call",
+                    DelegateChoices {
+                        temperatures_of_the_call: &one,
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
                 (
                     "budget",
                     DelegateChoices {
