@@ -15,9 +15,10 @@ use bravebot_core::event::RecordingSink;
 use bravebot_core::label::Label;
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_core::value::Labelled;
+use bravebot_mcp::protocol::MAX_ELICITATION_TEXT;
 use bravebot_peer::{
-    Asker, Bound, Client, Failure, MAX_ANSWER_BYTES, MAX_PERMISSION_OPTIONS, NobodyToAsk,
-    PermissionRequest,
+    Asker, Bound, Client, Failure, MAX_ANSWER_BYTES, MAX_PERMISSION_ASKS, MAX_PERMISSION_OPTIONS,
+    NobodyToAsk, PermissionRequest,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Write};
@@ -28,18 +29,35 @@ use std::time::Duration;
 
 /// What a scripted worker was sent, one message at a time, and where it writes.
 struct Worker {
-    reading: BufReader<PipeReader>,
+    reading: Receiver<String>,
     writing: PipeWriter,
     sent: mpsc::Sender<Value>,
 }
 
+/// The lines of `from`, read on a thread of their own so that waiting for one can have a deadline.
+fn lines_of(from: PipeReader) -> Receiver<String> {
+    let (read, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(from).lines().map_while(Result::ok) {
+            if read.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    lines
+}
+
 impl Worker {
     fn next(&mut self) -> Value {
-        let mut line = String::new();
-        self.reading.read_line(&mut line).expect("a line");
+        self.next_within(Duration::from_secs(10))
+            .expect("the client sent no message in time")
+    }
+
+    fn next_within(&mut self, wait: Duration) -> Option<Value> {
+        let line = self.reading.recv_timeout(wait).ok()?;
         let message: Value = serde_json::from_str(&line).expect("json");
         self.sent.send(message.clone()).expect("a listener");
-        message
+        Some(message)
     }
 
     fn write(&mut self, message: Value) {
@@ -82,7 +100,7 @@ fn scripted(
     let (sent, seen) = mpsc::channel();
     let worker = std::thread::spawn(move || {
         let mut worker = Worker {
-            reading: BufReader::new(from_client),
+            reading: lines_of(from_client),
             writing: to_client,
             sent,
         };
@@ -297,6 +315,12 @@ fn a_request_for_a_file_or_a_terminal_is_answered_method_not_found() {
 
 /// Send one permission request inside a prompt and return what the worker was answered.
 fn permission(options: Value, asker: &mut (dyn Asker + Send)) -> Value {
+    let call = json!({"title": "Run \u{1b}[31mrm", "rawInput": {"command": "rm"}});
+    permission_for(call, options, asker)
+}
+
+/// [`permission`] for a tool call of the test's choosing.
+fn permission_for(call: Value, options: Value, asker: &mut (dyn Asker + Send)) -> Value {
     let stop = AtomicBool::new(false);
     let (mut client, seen, worker) = scripted(move |worker| {
         worker.handshake();
@@ -305,7 +329,7 @@ fn permission(options: Value, asker: &mut (dyn Asker + Send)) -> Value {
             "jsonrpc": "2.0", "id": "p-1", "method": "session/request_permission",
             "params": {
                 "sessionId": "s-1",
-                "toolCall": {"title": "Run \u{1b}[31mrm", "rawInput": {"command": "rm"}},
+                "toolCall": call,
                 "options": options,
             },
         }));
@@ -370,6 +394,65 @@ fn a_permission_request_with_too_many_options_or_none_is_cancelled_unasked() {
     }
 }
 
+// Rejects a client that offers a choice about words it would draw cut, where what a person allows
+// runs past what they saw.
+#[test]
+fn a_permission_request_too_long_to_draw_whole_is_cancelled_unasked() {
+    let fits = "x".repeat(MAX_ELICITATION_TEXT);
+    let long = "x".repeat(MAX_ELICITATION_TEXT + 1);
+    let option = |name: &str| json!([{"optionId": "a", "name": name}]);
+    for (call, options) in [
+        (json!({"title": long}), option("Allow")),
+        (json!({"rawInput": {"command": long}}), option("Allow")),
+        (json!({"title": "t"}), option(&long)),
+        (json!({"title": "t"}), json!([{"optionId": long}])),
+    ] {
+        let mut asker = Picks::new(Some(0));
+        assert_eq!(
+            permission_for(call, options, &mut asker),
+            json!({"outcome": "cancelled"})
+        );
+        assert!(asker.titles.is_empty());
+    }
+
+    let mut asker = Picks::new(Some(0));
+    permission_for(json!({"title": fits}), option("Allow"), &mut asker);
+    assert_eq!(asker.titles, [fits]);
+}
+
+// Rejects a client that asks a person as often as a worker likes.
+#[test]
+fn a_permission_request_past_the_most_of_one_prompt_is_cancelled_unasked() {
+    let stop = AtomicBool::new(false);
+    let (mut client, seen, worker) = scripted(|worker| {
+        worker.handshake();
+        let prompt = worker.next();
+        for id in 0..=MAX_PERMISSION_ASKS {
+            worker.write(json!({
+                "jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+                "params": {"sessionId": "s-1", "options": [{"optionId": "a", "name": "Allow"}]},
+            }));
+            worker.next();
+        }
+        worker.reply(&prompt, json!({"stopReason": "end_turn"}));
+    });
+    client.open("/w", within(&stop)).expect("open");
+    let mut asker = Picks::new(Some(0));
+    let turn = client.prompt("do it", within(&stop), &mut asker);
+    worker.join().expect("worker");
+
+    assert_eq!(turn.failure, None);
+    assert_eq!(asker.titles.len(), MAX_PERMISSION_ASKS);
+    let outcomes: Vec<Value> = seen
+        .iter()
+        .skip(3)
+        .map(|answer| answer["result"]["outcome"]["outcome"].clone())
+        .collect();
+    assert_eq!(outcomes.len(), MAX_PERMISSION_ASKS + 1);
+    assert_eq!(outcomes[MAX_PERMISSION_ASKS - 1], "selected");
+    assert_eq!(outcomes[MAX_PERMISSION_ASKS], "cancelled");
+}
+
 // Rejects a client with no deadline, and one that restarts it on every line so that a worker that
 // keeps writing is never timed out.
 #[test]
@@ -382,10 +465,15 @@ fn a_worker_that_keeps_writing_is_still_timed_out_and_told_to_cancel() {
         for _ in 0..600 {
             let line = json!({"jsonrpc": "2.0", "method": "session/update", "params": {}});
             if writeln!(worker.writing, "{line}").is_err() {
+                break;
+            }
+            if let Some(cancel) = worker.next_within(Duration::from_millis(5)) {
+                assert_eq!(cancel["method"], "session/cancel");
                 return;
             }
-            std::thread::sleep(Duration::from_millis(5));
         }
+        // The client may have gone by the time a write fails, with its cancel still unread.
+        assert_eq!(worker.next()["method"], "session/cancel");
     });
     client.open("/w", within(&stop)).expect("open");
     let bound = Bound {

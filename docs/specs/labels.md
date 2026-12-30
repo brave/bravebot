@@ -1831,7 +1831,8 @@ arrives at all.
   program the person declared. It decides from the worker's bytes whether a line is a reply to the
   request it sent, a request or an update, whether a reply holds an `error`, and whether an update is
   a text part of the agent's message, which alone is kept as the answer. A permission request is
-  refused unasked where it offers no option or more than 8, so their number is read too. The crate
+  refused unasked where it offers no option or more than 8, or where a word of it is too long to
+  draw whole, so their number and length are read too. The crate
   holds no `declassify`, and what it keeps is labelled untrusted and private before the driver has it.
   The driver reads one of five failures the crate chose and whether the answer was cut. A worker
   chooses among those outcomes and nothing else in them: none holds a word or a number of its own.

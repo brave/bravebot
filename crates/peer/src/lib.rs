@@ -16,8 +16,8 @@ use bravebot_core::capability::{Capability, ServerAlias};
 use bravebot_core::label::Label;
 use bravebot_core::value::Labelled;
 use bravebot_mcp::protocol::{
-    Incoming, JSONRPC_VERSION, RpcId, RpcNotification, RpcReply, RpcRequest, RpcResponse, classify,
-    shown, tolerant_decode,
+    Incoming, JSONRPC_VERSION, MAX_ELICITATION_TEXT, RpcId, RpcNotification, RpcReply, RpcRequest,
+    RpcResponse, classify, shown, tolerant_decode,
 };
 use bravebot_mcp::stdio::{MAX_LINE_BYTES, Writer, read_lines};
 use serde::Deserialize;
@@ -415,13 +415,22 @@ fn permission_request(line: &str) -> Option<(PermissionRequest, Vec<String>)> {
         Some(call) => (call.title, call.raw_input),
         None => (None, None),
     };
-    let request = PermissionRequest {
-        title: shown(title.as_deref().unwrap_or_default(), false),
-        input: input.map(|input| shown(&input.to_string(), false)),
-        options: options
+    let title = title.unwrap_or_default();
+    let input = input.map(|input| input.to_string());
+    let names = || {
+        options
             .iter()
-            .map(|choice| shown(choice.name.as_deref().unwrap_or(&choice.option_id), false))
-            .collect(),
+            .map(|choice| choice.name.as_deref().unwrap_or(&choice.option_id))
+    };
+    // `shown` cuts what is longer than this, and a person would pick without having seen the rest.
+    let cut = |text: &str| text.chars().count() > MAX_ELICITATION_TEXT;
+    if cut(&title) || input.as_deref().is_some_and(cut) || names().any(cut) {
+        return None;
+    }
+    let request = PermissionRequest {
+        title: shown(&title, false),
+        input: input.map(|input| shown(&input, false)),
+        options: names().map(|name| shown(name, false)).collect(),
     };
     let ids = options.into_iter().map(|choice| choice.option_id).collect();
     Some((request, ids))
