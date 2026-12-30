@@ -393,7 +393,7 @@ could be written, and that holds for a file written in place too, as the next pa
 file at the destination that this account may not write is refused before any new file is made,
 and keeps its bytes.
 
-**A file with a name the write did not find is not written in place.** A file is written in place
+**On Unix, a file with a name the write did not find is not written in place.** A file is written in place
 where it may have a hard link that the write does not know of, so that every name the write found
 holds the new bytes.
 On Unix that is a file with more than one link whose names the walk of
