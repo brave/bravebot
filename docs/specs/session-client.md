@@ -22,7 +22,7 @@ governs:
   - crates/session-client/src/scenarios.rs
   - crates/session-client/src/tests.rs
   - packages/agent-client/test-fixtures/README.md
-documented-by: none (internal: no phone app links the client yet, and nothing a person runs uses it)
+documented-by: none (internal: a client library with no behaviour of its own that a person sees; the desktop's host-client window and the host test client are what a person runs)
 ---
 
 ## Scope

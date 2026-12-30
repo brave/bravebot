@@ -264,9 +264,8 @@ function iconCounts(files) {
 }
 
 // That the installed app carries the WebAssembly session client in its archive, where the main
-// process loads it from. The app is not started as a host client here: on the Windows runners the
-// installed app's standard output, which is the host's channel, did not reach the pipe of a probe,
-// which saw no request in 90 seconds.
+// process loads it from. The app is not started as a host client here: on the Windows runners an
+// installed app's standard output, which is the host's channel, does not reach a probe's pipe.
 function checkSessionClient(scope, installed) {
   const archive = join(SCOPES[scope].root, installed, 'resources', 'app.asar')
   const size = asarEntrySize(archive, 'out/main/bravebot_session_wasm_bg.wasm')
