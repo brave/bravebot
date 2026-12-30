@@ -20671,9 +20671,8 @@ fn sessions_rm_refuses_a_running_session_and_removes_a_stopped_one() {
     assert!(said(&output).1.contains("No background session"));
 }
 
-/// SESSION-32: a person copies a Claude Code session of a workspace in. Listing writes nothing, the
-/// named session is written once and a second run leaves it alone, and opencode's, which this build
-/// cannot read, is refused by name without touching the state directory.
+/// SESSION-32: a person copies a Claude Code session of a workspace in. Listing writes nothing, and
+/// the named session is written once and a second run leaves it alone.
 #[test]
 fn a_claude_code_session_is_copied_once_and_only_when_asked() {
     const CLAUDE_SESSION: &str = "6b1d3f5a-0000-4000-8000-000000000042";
@@ -20753,11 +20752,6 @@ fn a_claude_code_session_is_copied_once_and_only_when_asked() {
     ));
     assert!(out.contains("(already copied)"), "{out}");
 
-    let output = bravebot(&home.path, &[], &["sessions", "import", "opencode"]);
-    assert!(!output.status.success());
-    assert!(said(&output).1.contains("database"), "{}", said(&output).1);
-    assert_eq!(records(), 1);
-
     let output = bravebot(
         &home.path,
         &[],
@@ -20772,6 +20766,69 @@ fn a_claude_code_session_is_copied_once_and_only_when_asked() {
     );
     assert!(!output.status.success());
     assert!(said(&output).1.contains("No Claude Code session"));
+}
+
+/// SESSION-32: `sessions import opencode` reads the database under opencode's data directory, or
+/// the one `OPENCODE_DB` names, writes a record only for a session a person named, and says a
+/// database it cannot read is one.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_opencode_session_is_listed_and_copied_from_its_database() {
+    let home = Scratch::new("sessions-import-opencode");
+    let work = home.path.join("work");
+    let data = home.path.join(".local/share/opencode");
+    std::fs::create_dir_all(&work).expect("create the workspace");
+    std::fs::create_dir_all(&data).expect("create opencode's directory");
+    let work = work.canonicalize().expect("canonical workspace");
+    let project = work.to_str().expect("utf-8");
+
+    let db = rusqlite::Connection::open(data.join("opencode.db")).expect("create a database");
+    db.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, directory text,
+             time_created integer, time_updated integer);
+         CREATE TABLE session_message (id text PRIMARY KEY, session_id text, type text,
+             seq integer, data text);",
+    )
+    .expect("create the tables");
+    db.execute(
+        "INSERT INTO session_v2 VALUES ('ses_0a1b2c3d4e', NULL, ?1, 1791000000000, 1791000000000)",
+        [project],
+    )
+    .expect("insert a session");
+    db.execute(
+        "INSERT INTO session_message VALUES ('msg_1', 'ses_0a1b2c3d4e', 'user', 1, ?1)",
+        [serde_json::json!({"text": "rename the parser"}).to_string()],
+    )
+    .expect("insert a message");
+    drop(db);
+
+    let import = |env: &[(&str, &str)], extra: &[&str]| {
+        let mut args = vec!["sessions", "import", "opencode", "--project", project];
+        args.extend_from_slice(extra);
+        bravebot(&home.path, env, &args)
+    };
+
+    let (out, err) = said(&import(&[], &[]));
+    assert!(
+        out.contains("ses_0a1b2c3d4e") && out.contains("rename the parser"),
+        "{out} {err}"
+    );
+    assert!(!home.path.join(".bravebot/sessions").exists(), "{out}");
+
+    let (out, err) = said(&import(&[], &["ses_0a1b"]));
+    assert!(out.contains("opencode-ses_0a1b2c3d4e"), "{out} {err}");
+    let (out, _) = said(&import(&[], &["--all"]));
+    assert!(out.contains("already here"), "{out}");
+
+    std::fs::write(data.join("other.db"), "not a database").expect("write");
+    let output = import(&[("OPENCODE_DB", "other.db")], &[]);
+    assert!(!output.status.success());
+    let err = said(&output).1;
+    assert!(
+        err.contains("Could not read") && err.contains("other.db"),
+        "{err}"
+    );
 }
 
 /// LAYER-3: `sessions import claude-code` draws the directory it found no sessions for and the

@@ -7,11 +7,43 @@
 use crate::exit::{Ending, fail};
 use crate::progress::{printable, printable_path};
 use bravebot_i18n::t;
-use bravebot_session::import::{self, Copied, Failed, Found, Pick};
-use std::path::PathBuf;
+use bravebot_session::import::{self, Copied, Failed, Found, Pick, Unreadable};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const OPENCODE: &str = "opencode";
+/// A program whose sessions can be copied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    ClaudeCode,
+    Opencode,
+}
+
+impl Tool {
+    fn from_word(word: &str) -> Option<Self> {
+        match word {
+            import::CLAUDE_CODE => Some(Self::ClaudeCode),
+            import::OPENCODE => Some(Self::Opencode),
+            _ => None,
+        }
+    }
+
+    /// The name it goes by, the same in every language.
+    fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::Opencode => "opencode",
+        }
+    }
+
+    /// What a listing shows for a session's own name, and a person types back. opencode's names
+    /// open with the time, which sessions share, so the whole of one is shown.
+    fn shown(self, source_id: &str) -> String {
+        match self {
+            Self::ClaudeCode => source_id.chars().take(8).collect(),
+            Self::Opencode => source_id.to_string(),
+        }
+    }
+}
 
 /// What was asked for, once the words are read.
 #[derive(Debug, PartialEq, Eq)]
@@ -30,17 +62,52 @@ enum Selection {
 
 /// `bravebot sessions import <tool> [--project <dir>] [--all | <id>...]`, after `import`.
 pub(crate) fn command(args: &[String]) -> ExitCode {
-    let Some((tool, rest)) = args.split_first() else {
+    let Some((word, rest)) = args.split_first() else {
         return fail(Ending::Argument, t!(sessions_import_usage));
     };
-    let Some(request) = read(rest) else {
+    let (Some(tool), Some(request)) = (Tool::from_word(word), read(rest)) else {
         return fail(Ending::Argument, t!(sessions_import_usage));
     };
-    match tool.as_str() {
-        import::CLAUDE_CODE => claude_code(request),
-        // Its sessions are rows in a database file, and nothing here reads one.
-        OPENCODE => fail(Ending::Failed, t!(sessions_import_opencode)),
-        _ => fail(Ending::Argument, t!(sessions_import_usage)),
+    let project = match crate::background::project_directory(request.project) {
+        Ok(path) => path,
+        Err(code) => return code,
+    };
+    match sessions_of(tool, &project) {
+        Ok(found) => take(tool, &found, &project, &request.selection),
+        Err(line) => fail(Ending::Failed, line),
+    }
+}
+
+/// What `tool` kept for `project`, or the line saying why it could not be read.
+fn sessions_of(tool: Tool, project: &Path) -> Result<Vec<Found>, String> {
+    let places = bravebot_config::import::Places::from_env();
+    let no_source = || t!(sessions_import_no_source, tool = tool.name());
+    match tool {
+        Tool::ClaudeCode => {
+            let claude_dir = places
+                .claude_code
+                .as_deref()
+                .and_then(Path::parent)
+                .ok_or_else(no_source)?;
+            Ok(import::claude_code(claude_dir, project))
+        }
+        Tool::Opencode => {
+            let database = places.opencode_sessions.ok_or_else(no_source)?;
+            import::opencode(&database, project).map_err(|err| unreadable(&database, &err))
+        }
+    }
+}
+
+/// The refusal for a database that could not be read. SQLite's message can quote the file.
+fn unreadable(database: &Path, err: &Unreadable) -> String {
+    let path = printable_path(database);
+    match err {
+        Unreadable::Layout => t!(sessions_import_unknown_layout, path = path),
+        Unreadable::Database(err) => t!(
+            sessions_import_unreadable,
+            path = path,
+            problem = printable(&err.to_string())
+        ),
     }
 }
 
@@ -66,35 +133,24 @@ fn read(words: &[String]) -> Option<Request> {
     Some(Request { project, selection })
 }
 
-fn claude_code(request: Request) -> ExitCode {
-    let project = match crate::background::project_directory(request.project) {
-        Ok(path) => path,
-        Err(code) => return code,
-    };
-    let Some(claude_dir) = bravebot_config::import::Places::from_env()
-        .claude_code
-        .and_then(|settings| settings.parent().map(std::path::Path::to_path_buf))
-    else {
-        return fail(Ending::Failed, t!(sessions_import_no_source));
-    };
-
-    let found = import::claude_code(&claude_dir, &project);
-    let chosen: Vec<&Found> = match &request.selection {
+/// List `found`, or copy the sessions of it that were chosen.
+fn take(tool: Tool, found: &[Found], project: &Path, selection: &Selection) -> ExitCode {
+    let chosen: Vec<&Found> = match selection {
         Selection::Listing => {
-            list(&found, &project);
+            list(tool, found, project);
             return ExitCode::SUCCESS;
         }
         Selection::Every => found.iter().collect(),
         Selection::Named(typed) => {
             let mut picked = Vec::new();
             for name in typed {
-                match import::pick(&found, name) {
+                match import::pick(found, name) {
                     Ok(one) => picked.push(one),
                     Err(Pick::Missing) => {
-                        return fail(Ending::Argument, missing(name));
+                        return fail(Ending::Argument, missing(tool, name));
                     }
                     Err(Pick::Ambiguous) => {
-                        return fail(Ending::Argument, ambiguous(name));
+                        return fail(Ending::Argument, ambiguous(tool, name));
                     }
                 }
             }
@@ -104,7 +160,7 @@ fn claude_code(request: Request) -> ExitCode {
 
     let mut failed = false;
     for one in chosen {
-        match import::copy(&project, one) {
+        match import::copy(project, one) {
             Ok(Copied::Written) => println!("{}", copied(&one.title, &one.id)),
             Ok(Copied::Already) => println!("{}", there(&one.title)),
             Err(Failed::NoStateDirectory) => {
@@ -130,16 +186,20 @@ fn claude_code(request: Request) -> ExitCode {
     }
 }
 
-fn list(found: &[Found], project: &std::path::Path) {
+fn list(tool: Tool, found: &[Found], project: &Path) {
     if found.is_empty() {
         println!(
             "{}",
-            t!(sessions_import_none, directory = printable_path(project))
+            t!(
+                sessions_import_none,
+                tool = tool.name(),
+                directory = printable_path(project)
+            )
         );
         return;
     }
     for one in found {
-        let id: String = one.source_id.chars().take(8).collect();
+        let id = tool.shown(&one.source_id);
         let when = bravebot_session::sessions::how_long_ago(one.updated);
         println!("{}", row(one.imported, &id, &when, &one.title));
     }
@@ -181,13 +241,21 @@ fn there(title: &str) -> String {
 }
 
 /// The refusal for a typed id that begins no session.
-fn missing(typed: &str) -> String {
-    t!(sessions_import_missing, id = printable(typed))
+fn missing(tool: Tool, typed: &str) -> String {
+    t!(
+        sessions_import_missing,
+        tool = tool.name(),
+        id = printable(typed)
+    )
 }
 
 /// The refusal for a typed id that begins more than one session.
-fn ambiguous(typed: &str) -> String {
-    t!(sessions_import_ambiguous, id = printable(typed))
+fn ambiguous(tool: Tool, typed: &str) -> String {
+    t!(
+        sessions_import_ambiguous,
+        tool = tool.name(),
+        id = printable(typed)
+    )
 }
 
 #[cfg(test)]
@@ -242,8 +310,13 @@ mod tests {
             ),
             ("a copy", copied(title, id), true, true),
             ("a session already here", there(title), true, false),
-            ("a missing id", missing(id), false, true),
-            ("an ambiguous id", ambiguous(id), false, true),
+            ("a missing id", missing(Tool::Opencode, id), false, true),
+            (
+                "an ambiguous id",
+                ambiguous(Tool::Opencode, id),
+                false,
+                true,
+            ),
         ];
         for (what, line, names_title, names_id) in lines {
             assert!(

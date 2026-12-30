@@ -583,30 +583,32 @@ many a background session keeps, then removes them; it cannot be undone. A conve
 window is closed and deleted with the rest. While one of the project's chats is still answering, nothing
 is closed and the delete is refused.
 
-## Importing sessions from Claude Code
+## Importing sessions from Claude Code and opencode {#importing-sessions-from-claude-code}
 
 ```sh
 bravebot sessions import claude-code                  # list this directory's Claude Code sessions
 bravebot sessions import claude-code 3f2a9c1e         # copy one, by the start of its id
 bravebot sessions import claude-code --all --project ~/work/app
+bravebot sessions import opencode                     # list this directory's opencode sessions
 ```
 
-With nothing named it lists the sessions Claude Code kept for the directory, newest first, and
+With nothing named it lists the sessions that program kept for the directory, newest first, and
 copies none. Each one named, or all of them with `--all`, becomes a record here called
-`claude-code-<its id>`. A session that records no directory is skipped, as is one that belongs to
+`claude-code-<its id>` or `opencode-<its id>`. A session that records no directory is skipped, as is one that belongs to
 another directory.
 
 What is copied is what you typed and what the model answered in words. Tool calls and results, the
-model's reasoning, pictures and Claude Code's own notes are left behind. The words are in the record
+model's reasoning, pictures and the other program's own notes are left behind. The words are in the record
 to be read: `bravebot --resume` draws them, and none of them is sent to the model, so a resumed copy
 does not know what the old session said. It asks the trust question as a new session does and
 carries no permission from the old one. Copying the same session again changes nothing, and
-Claude Code's files are not read again afterwards. Because the words are never part of a request, the
+the other program's files are not read again afterwards. Because the words are never part of a request, the
 desktop app does not fork a session that holds them; `/branch` in the terminal still copies it.
 
-The record comes from the files Claude Code keeps under `$CLAUDE_CONFIG_DIR`, or `~/.claude`.
-`bravebot sessions import opencode` is refused: opencode keeps its sessions in a database file this
-build cannot read.
+Claude Code's sessions are read from the files it keeps under `$CLAUDE_CONFIG_DIR`, or `~/.claude`.
+opencode's are read from its database, `~/.local/share/opencode/opencode.db` (under
+`$XDG_DATA_HOME` where that is set), or the file `OPENCODE_DB` names. The database is only read. A
+sub-agent's session is not listed.
 
 The desktop app does the same from the actions menu beside a project heading: **Import from Claude
 Code…** lists the project's Claude Code sessions, marks the ones copied before as **Imported**, and

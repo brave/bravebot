@@ -276,6 +276,9 @@ pub struct Places {
     pub opencode: Vec<PathBuf>,
     /// opencode's `auth.json`.
     pub opencode_auth: Option<PathBuf>,
+    /// The database opencode keeps its sessions in. Read only by `sessions import opencode`
+    /// (SESSION-32) and never for a setting, so it is not among [`Places::files`].
+    pub opencode_sessions: Option<PathBuf>,
     /// Where each server listens, in the order the questions are asked: Ollama, LM Studio, then
     /// llama-server. Empty where nothing is read at all.
     pub servers: Vec<(Source, Listens)>,
@@ -321,6 +324,10 @@ impl Places {
         let mut opencode = vec![config.join("opencode.json"), config.join("opencode.jsonc")];
         opencode.extend(absolute("OPENCODE_CONFIG"));
 
+        // opencode reads OPENCODE_DB as the database's own path, a relative one against its data
+        // directory and never against the working directory.
+        let sessions = data.join(named("OPENCODE_DB").unwrap_or_else(|| "opencode.db".into()));
+
         let servers = vec![
             (
                 Source::Ollama,
@@ -353,6 +360,7 @@ impl Places {
             claude_code,
             opencode,
             opencode_auth: Some(data.join("auth.json")),
+            opencode_sessions: Some(sessions),
             servers,
         }
     }
@@ -2277,6 +2285,33 @@ mod tests {
         // The list of the stronger file replaces the weaker one: `b` is offered, `c` is not. Two
         // lists joined would disable both.
         assert_eq!(ids(&found), ["a", "b"]);
+    }
+
+    /// SESSION-32: the database is the one `OPENCODE_DB` names, a relative one under opencode's
+    /// data directory and never the working directory, and setup does not read it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_session_database_is_where_opencode_says_it_is() {
+        let home = Scratch::new("import-opencode-sessions");
+        let moved = Scratch::new("import-opencode-sessions-moved");
+        let at = |set: &[(&str, &str)]| {
+            Places::from_lookup(environment(&home.path, set))
+                .opencode_sessions
+                .expect("a path")
+        };
+        let data = home.path.join(".local/share/opencode");
+        assert_eq!(at(&[]), data.join("opencode.db"));
+        assert_eq!(at(&[("OPENCODE_DB", "other.db")]), data.join("other.db"));
+        let elsewhere = moved.path.join("sessions.db");
+        assert_eq!(
+            at(&[("OPENCODE_DB", elsewhere.to_str().expect("utf-8"))]),
+            elsewhere
+        );
+        let places = Places::from_lookup(environment(&home.path, &[]));
+        assert!(
+            !places.files().any(|file| file == data.join("opencode.db")),
+            "setup would open the session database"
+        );
     }
 
     /// IMPORT-2: an absolute `XDG_DATA_HOME` is where opencode keeps `auth.json`, and a relative
