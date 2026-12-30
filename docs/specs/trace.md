@@ -843,7 +843,7 @@ one `changed_paths` record with these fields:
 - `operation`: `line` for a foreground line, `job` for a background command, or `checkout` for a
   delegate's kept checkout.
 - `paths`: the added, removed or changed paths, relative to the workspace or checkout, at most 1,000.
-- `omitted`: how many differing paths the limit left out.
+- `omitted`: how many differing paths were left out, past the limit or because the name is not text.
 - `complete`: false where a directory or entry could not be read, the tree is over the listing's
   limit, or paths were omitted. An incomplete record claims no complete set. A line's or job's tree
   over the limit is recorded with no path.
