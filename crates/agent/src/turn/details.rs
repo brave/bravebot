@@ -1,10 +1,12 @@
 //! What a definition's two runs are offered, for `/agent <name> details` (ADDRESS-15).
 //!
-//! Both lists come from [`super::setup::offered_tools`], the function a turn calls to decide what
-//! it is offered, so nothing here repeats what a run holds. The direct run is the turn a person
-//! addressing the definition starts. The delegated run is the delegate a planner starts under the
-//! definition's name. Neither is started: the policies built here record into a sink that
-//! discards, and no request, tool or server is reached.
+//! The built-in tools come from [`super::setup::offered_tools`], the function a turn calls to
+//! decide what it is offered. Three steps a run takes outside that function are repeated here:
+//! a delegate with an answer shape is given no tools, a delegate given a checkout of its own is
+//! offered no `lsp`, and the tools of the servers a run holds are appended after the built-ins.
+//! The direct run is the turn a person addressing the definition starts. The delegated run is the
+//! delegate a planner starts under the definition's name. Neither is started: the policies built
+//! here record into a sink that discards, and no request, tool or server is reached.
 
 use bravebot_config::Config;
 use bravebot_core::capability::{Capability, CapabilitySet, ServerAlias};
