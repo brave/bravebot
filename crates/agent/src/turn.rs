@@ -2608,6 +2608,8 @@ fn collect_jobs<S: Sink, R: Reporter>(
         if ended.changed_a_file {
             worked.count_job_write(round);
         }
+        // Here with the count and before anything below can fail, for the same reason (TRACE-14).
+        crate::tools::record_changed_paths(policy, ended.changed_paths.clone());
     }
     // Every finish is told before any is presented. A presentation that fails ends the turn, and a
     // job it never reached is marked reported already, so it would read as stopped with the turn.

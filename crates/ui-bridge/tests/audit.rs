@@ -5,7 +5,7 @@
 //! loses it for both of the readers below at once.
 
 use bravebot_core::delegate::DelegateId;
-use bravebot_core::event::{Event as Decision, Sink};
+use bravebot_core::event::{ChangeOperation, ChangedPaths, Event as Decision, Sink};
 use bravebot_ui_bridge::emit::Emitter;
 use bravebot_ui_bridge::protocol::Event;
 use bravebot_ui_bridge::turn::BridgeSink;
@@ -135,6 +135,39 @@ fn the_live_audit_event_carries_each_string_field_drawn_by_printable() {
     );
     assert!(
         record["detail"].as_str().unwrap().contains('\u{1b}'),
+        "the recorded event was changed, and the audit file holds it as it was"
+    );
+}
+
+/// TRACE-11: the changed-files record is the one whose names a program chose, and it holds them as a
+/// list. Each name is drawn like any other field, and the record itself keeps them as they are.
+///
+/// Rejects a bridge that draws only the fields that are strings, which leaves the window with no
+/// words for the list or with the names unpictured.
+#[test]
+fn the_live_audit_event_draws_each_changed_path_by_printable() {
+    let (mut sink, events) = harness();
+
+    sink.emit(Decision::ChangedPaths(ChangedPaths {
+        operation: ChangeOperation::Line,
+        paths: vec![
+            "a\u{1b}[31m.txt".to_string(),
+            "b\nc\u{202e}.txt".to_string(),
+        ],
+        omitted: 0,
+        complete: true,
+    }));
+
+    let events = events.lock().expect("not poisoned");
+    let sent: Vec<&Event> = events.iter().filter(|e| e.name == "audit").collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].data["pictured"]["paths"].as_str(),
+        Some("a\u{241b}[31m.txt, b\u{240a}c\u{2039}U+202E\u{203a}.txt"),
+    );
+    assert_eq!(
+        sent[0].data["event"]["paths"][0].as_str(),
+        Some("a\u{1b}[31m.txt"),
         "the recorded event was changed, and the audit file holds it as it was"
     );
 }

@@ -299,6 +299,37 @@ impl CheckoutInfo {
         let _ = self.carried.set(carried);
     }
 
+    /// The files of a kept checkout that differ from the commit it was made at, for the trail
+    /// (TRACE-14). Read once, when the delegate's end is taken, through the workspace it was made
+    /// from and on the terms of [`Workspace::checkout_status`]. Where the status is declined, the
+    /// record names no file and is not complete.
+    ///
+    /// The names are a program's to choose. The caller writes them to the trail and nowhere else.
+    pub(crate) fn changed_since_commit<S: Sink>(
+        &self,
+        policy: &mut bravebot_core::policy::Policy<'_, S>,
+    ) -> bravebot_core::event::ChangedPaths {
+        let operation = bravebot_core::event::ChangeOperation::Checkout {
+            made_for: self.made.delegate,
+        };
+        let (paths, omitted, complete) = match self.source.checkout_status(policy, &self.made.id) {
+            Ok(listing) => {
+                let differing: std::collections::BTreeSet<String> =
+                    listing.changed.into_iter().chain(listing.removed).collect();
+                let (paths, omitted) =
+                    super::tree_mark::listed_paths(differing.into_iter().map(Some));
+                (paths, omitted, listing.complete && omitted == 0)
+            }
+            Err(_) => (Vec::new(), 0, false),
+        };
+        bravebot_core::event::ChangedPaths {
+            operation,
+            paths,
+            omitted,
+            complete,
+        }
+    }
+
     /// Record that a file effect or a program happened in the checkout.
     pub fn mark_worked_in(&self) {
         self.made.record.worked_in.store(true, Ordering::SeqCst);

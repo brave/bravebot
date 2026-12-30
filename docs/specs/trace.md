@@ -833,6 +833,52 @@ chosen by configuration and the figures are numbers, so the entry holds no conte
 `verified-by: bravebot_agent::turn::a_request_sent_to_the_fallback_is_attributed_to_it`
 `verified-by: bravebot_core::policy::a_served_request_stays_one_line_whatever_the_provider_id_holds`
 
+<a id="TRACE-14"></a>
+### TRACE-14: the trail names the files found changed across a program's run
+
+The listing that [GROUND-1](grounding.md#GROUND-1) takes before and after a `run` line also gives
+the paths that differed. Where there are any, or where the listing was not complete, the trail has
+one `changed_paths` record with these fields:
+
+- `operation`: `line` for a foreground line, `job` for a background command, or `checkout` for a
+  delegate's kept checkout.
+- `paths`: the added, removed or changed paths, relative to the workspace or checkout, at most 1,000.
+- `omitted`: how many differing paths the limit left out.
+- `complete`: false where a directory or entry could not be read, the tree is over the listing's
+  limit, or paths were omitted. An incomplete record claims no complete set. A tree over the limit
+  is recorded with no path.
+
+The record is filed under the delegate that ran the program, and under no delegate for the turn's
+own. It says the files differed across the run, not that the program wrote each of them: two
+delegates sharing a directory can both name a file one of them wrote. Complete means complete over
+what that listing covers, so `target`, `node_modules`, `.git` and the session stores are not in it.
+
+A background command has its record when the turn learns that it ended, or when the turn stops it.
+A job the session keeps past its turn ([RUN-15](tools/run.md#RUN-15)) and never reports to a turn
+has none.
+
+A line inside a delegate's checkout has no record of its own. When the delegate ends and the
+checkout is kept, its status is read once, on the terms of [CHECKOUT-12](checkouts.md#CHECKOUT-12),
+and the record names what differs from the checkout's commit, which includes anything carried into
+it. A kept checkout has its record even where the status lists nothing, so whether there is one does
+not depend on what the files hold. Where the status is declined the record names no path and is not
+complete. Reading it adds the observation and its `trust` entry to the trail, refuses nothing, and
+changes neither the trust map
+nor any context.
+
+The names are chosen by programs. They go to the audit file, the live trace, the trail the terminal
+shows again when it resumes the session, and the window's audit panel, drawn under
+[TRACE-11](#TRACE-11), and nowhere else: no request to a model, no result, no
+delegate's report, no note to the person, and neither `--json` nor `--json-stream`. No count,
+gate or decision reads them. The record holds no file's contents and no program's output.
+
+`verified-by: bravebot_agent::turn::the_files_a_delegates_program_changed_are_named_in_the_trail_and_to_no_model`
+`verified-by: bravebot_agent::turn::the_files_changed_across_a_background_command_are_recorded_when_it_ends`
+`verified-by: bravebot_agent::turn::a_record_over_a_directory_that_cannot_be_listed_is_not_complete`
+`verified-by: bravebot_agent::turn::a_kept_checkouts_changed_files_are_named_in_the_trail_and_to_nobody_else`
+`verified-by: bravebot_agent::turn::a_kept_checkout_with_nothing_differing_still_has_its_record`
+`verified-by: bravebot_agent::turn::a_kept_checkout_whose_status_is_declined_is_recorded_as_incomplete`
+
 ## Known costs
 
 - **A message restored from a saved session is `unrecorded`.** The origin is kept in memory beside

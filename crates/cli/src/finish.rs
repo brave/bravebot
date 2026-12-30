@@ -6,7 +6,7 @@ use crate::json;
 use crate::usage::print_help;
 use bravebot_core::board::Progress;
 use bravebot_core::delegate::DelegateId;
-use bravebot_core::event::{Event, Principle, RecordingSink, Role};
+use bravebot_core::event::{ChangeOperation, Event, Principle, RecordingSink, Role};
 use bravebot_i18n::t;
 use std::io::Write;
 use std::process::ExitCode;
@@ -170,7 +170,7 @@ pub(crate) fn trace_line(delegate: Option<DelegateId>, event: &Event) -> String 
 fn unpictured_trace_line(delegate: Option<DelegateId>, event: &Event) -> String {
     // Which run took the decision, in front of what it decided. A turn and the delegates it
     // spawned record into one trail, and two delegates of the same kind decide alike.
-    let run = match delegate {
+    let run = match event.of_delegate().or(delegate) {
         Some(delegate) => format!("{delegate} "),
         None => String::new(),
     };
@@ -196,6 +196,23 @@ fn unpictured_trace_line(delegate: Option<DelegateId>, event: &Event) -> String 
             progress.status.as_str(),
             progress.attempt
         ),
+        Event::ChangedPaths(changed) => {
+            let across = match changed.operation {
+                ChangeOperation::Line => "across a command line",
+                ChangeOperation::Job => "across a background command",
+                ChangeOperation::Checkout { .. } => "in its checkout, against its commit",
+            };
+            format!(
+                "  changed {run}{across}: {} ({} more not listed, {})",
+                changed.paths.join(", "),
+                changed.omitted,
+                if changed.complete {
+                    "complete"
+                } else {
+                    "may be incomplete"
+                }
+            )
+        }
         Event::ActionField {
             tool,
             field,

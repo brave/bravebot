@@ -764,7 +764,8 @@ pub(super) struct Joined {
     )>,
 }
 
-/// Retire the checkout a delegate worked in, if it had one, and record its removal.
+/// Retire the checkout a delegate worked in, if it had one: record its removal, or which files of
+/// one that stays differ from its commit (TRACE-14).
 fn retire_checkout<S: Sink>(
     checkout: Option<&std::sync::Arc<crate::workspace::CheckoutInfo>>,
     policy: &mut Policy<'_, S>,
@@ -774,12 +775,22 @@ fn retire_checkout<S: Sink>(
 )> {
     let retired =
         checkout.map(|checkout| (checkout.retire(&policy.file_authority()), checkout.clone()));
-    if let Some((crate::workspace::Retired::Removed, checkout)) = &retired {
-        crate::workspace::record_checkout(
+    match &retired {
+        Some((crate::workspace::Retired::Removed, checkout)) => crate::workspace::record_checkout(
             policy.sink(),
             crate::workspace::Happened::Removed,
             checkout.path(),
-        );
+        ),
+        // To the trail and to nothing else: `Joined` carries no name from it, so neither the
+        // planner's account of the delegate nor the person's note can hold one.
+        Some((crate::workspace::Retired::Kept, checkout)) => {
+            // Written whatever the status found, so nothing here turns on what the files hold.
+            let changed = checkout.changed_since_commit(policy);
+            policy
+                .sink()
+                .emit(bravebot_core::event::Event::ChangedPaths(changed));
+        }
+        Some((crate::workspace::Retired::Stuck, _)) | None => {}
     }
     retired
 }

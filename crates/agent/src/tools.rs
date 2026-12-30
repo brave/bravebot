@@ -1215,6 +1215,31 @@ struct TreeBefore {
     mark: crate::workspace::TreeMark,
     root: std::path::PathBuf,
     stores: Vec<std::path::PathBuf>,
+    /// A line run in a delegate's checkout gets no record of its own: the checkout is compared
+    /// with its commit once, when the delegate ends (TRACE-14).
+    in_checkout: bool,
+}
+
+/// What comparing the tree with a line's mark found.
+#[derive(Debug, Default)]
+struct Compared {
+    /// The one fact the run's own count takes (GROUND-1).
+    changed_a_file: bool,
+    /// The record for the trail, where there is one to make (TRACE-14).
+    paths: Option<bravebot_core::event::ChangedPaths>,
+}
+
+/// Write the changed files a comparison found to the trail (TRACE-14). The names are a program's
+/// to choose, so nothing here reads them and nothing else is given them.
+pub(crate) fn record_changed_paths<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    paths: Option<bravebot_core::event::ChangedPaths>,
+) {
+    if let Some(paths) = paths {
+        policy
+            .sink()
+            .emit(bravebot_core::event::Event::ChangedPaths(paths));
+    }
 }
 
 impl TreeBefore {
@@ -1226,26 +1251,42 @@ impl TreeBefore {
             }),
             root: workspace.root().to_path_buf(),
             stores: workspace.stores().to_vec(),
+            in_checkout: workspace.checkout().is_some(),
         }
     }
 
-    /// Whether the tree is different now from how this mark found it.
-    fn differs_now(&self) -> bool {
+    /// Whether the tree is different now from how this mark found it, and which files differ.
+    fn compare_now(&self, operation: bravebot_core::event::ChangeOperation) -> Compared {
         let stores = &self.stores;
-        self.mark
-            .differs_from(&crate::workspace::TreeMark::take(&self.root, &|path| {
-                crate::workspace::within_stores(stores, path)
-            }))
+        let later = crate::workspace::TreeMark::take(&self.root, &|path| {
+            crate::workspace::within_stores(stores, path)
+        });
+        let changed = self.mark.changed(&later, &self.root);
+        let worth_saying = !changed.paths.is_empty() || !changed.complete;
+        Compared {
+            changed_a_file: self.mark.differs_from(&later),
+            paths: (worth_saying && !self.in_checkout).then_some(
+                bravebot_core::event::ChangedPaths {
+                    operation,
+                    paths: changed.paths,
+                    omitted: changed.omitted,
+                    complete: changed.complete,
+                },
+            ),
+        }
     }
 }
 
 impl Job {
-    /// Whether the job left the workspace tree different from how its line found it, asked once
-    /// at the point its end is reported: the mark is dropped here, so a second report counts
-    /// nothing (GROUND-1). A comparison of metadata the driver took itself, and nothing the job
-    /// printed.
-    fn wrote(&mut self) -> bool {
-        self.tree.take().is_some_and(|tree| tree.differs_now())
+    /// Whether the job left the workspace tree different from how its line found it, and which
+    /// files differ, asked once at the point its end is reported: the mark is dropped here, so a
+    /// second report counts and records nothing (GROUND-1, TRACE-14). A comparison of metadata
+    /// the driver took itself, and nothing the job printed.
+    fn compare_tree(&mut self) -> Compared {
+        self.tree
+            .take()
+            .map(|tree| tree.compare_now(bravebot_core::event::ChangeOperation::Job))
+            .unwrap_or_default()
     }
 
     /// Take what the job has printed since the last look, and say which lines of everything it has
@@ -1463,6 +1504,8 @@ pub struct Ended {
     /// Measured from names, lengths and times when this end was learned, never from what it
     /// printed.
     pub changed_a_file: bool,
+    /// Which files differ, for the trail alone (TRACE-14).
+    pub(crate) changed_paths: Option<bravebot_core::event::ChangedPaths>,
 }
 
 impl Jobs {
@@ -1732,7 +1775,7 @@ impl Jobs {
                 continue;
             };
             job.reported = true;
-            let changed_a_file = job.wrote();
+            let compared = job.compare_tree();
             let (printed, look) = job.take();
             job.label = job.label_now();
             // Capped only where the planner is shown it, exactly as a run's output is: what it is
@@ -1757,7 +1800,8 @@ impl Jobs {
                 look,
                 covered_by_record: job.covered_by_record,
                 read_asked: job.read_asked,
-                changed_a_file,
+                changed_a_file: compared.changed_a_file,
+                changed_paths: compared.paths,
             });
         }
         finished
@@ -1855,12 +1899,14 @@ impl Jobs {
         crate::exec::Background::stop_together(&mut jobs);
         // A job reported before this call has had its mark taken already, so only the ones
         // reported here are compared.
-        let wrote = self
-            .running
-            .values_mut()
-            .map(Job::wrote)
-            .filter(|wrote| *wrote)
-            .count();
+        let mut wrote = 0usize;
+        for job in self.running.values_mut() {
+            let compared = job.compare_tree();
+            if compared.changed_a_file {
+                wrote += 1;
+            }
+            record_changed_paths(policy, compared.paths);
+        }
         self.running.clear();
         wrote
     }
@@ -14799,7 +14845,9 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
     // so that write is not counted; one that existed is written back with its old bytes and a new
     // modification time, so the mark reads it as changed and it is counted. Whether the line ended well does not enter into it: a line that failed halfway has
     // still left what it got to.
-    let changed_a_file = tree_before.differs_now();
+    let compared = tree_before.compare_now(bravebot_core::event::ChangeOperation::Line);
+    let changed_a_file = compared.changed_a_file;
+    record_changed_paths(policy, compared.paths);
     let gained_names: Vec<String> = gained
         .iter()
         .flat_map(|(_, names)| names.iter().cloned())
@@ -16182,7 +16230,12 @@ fn job_output<S: Sink, R: Reporter>(
     // Compared at the look that gives the account of the end and at no other, so a job still
     // running keeps its mark for the end, and one already reported counts nothing again
     // (GROUND-1). After the kill, so what a killed job left is in it.
-    let changed_a_file = finishing && job.wrote();
+    let compared = match finishing {
+        true => job.compare_tree(),
+        false => Compared::default(),
+    };
+    let changed_a_file = compared.changed_a_file;
+    record_changed_paths(policy, compared.paths);
 
     // Composed from the outcome the planner is given rather than written out again here, so the
     // screen and the planner cannot come to disagree about the same job. The window a wait watched

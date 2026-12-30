@@ -1,19 +1,47 @@
 //! A mark of the workspace tree taken before and after a command line, which says whether the line
-//! left a file different from how it found it (GROUND-1).
+//! left a file different from how it found it (GROUND-1), and which files those were (TRACE-14).
 //!
 //! The mark is each file's path, length and modification time, as the file system reports them.
-//! No file is opened and no byte of one is read, so the driver reads only metadata and the answer
-//! is one fact, a yes or a no. A program chooses the names, lengths and times it leaves, so it can
-//! make that fact true or false by what it writes, as it can with its exit status.
+//! No file is opened and no byte of one is read, so the driver reads only metadata. A program
+//! chooses the names, lengths and times it leaves, so it can make the yes or no true or false by
+//! what it writes, as it can with its exit status. The names go to the trail and nowhere else.
 
 use bravebot_filetype::is_ignored_in;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// The most entries a mark holds. A tree with more is not measured, so a line run in a very large
 /// tree costs a bounded walk and reports no change rather than a wrong one.
 pub(crate) const MOST_ENTRIES: usize = 100_000;
+
+/// The most changed paths one trail record lists (TRACE-14).
+pub(crate) const MOST_PATHS: usize = 1_000;
+
+/// The first [`MOST_PATHS`] of `paths`, and how many were left out. `None` is a path that is not
+/// text, which is left out and counted.
+pub(crate) fn listed_paths(
+    paths: impl IntoIterator<Item = Option<String>>,
+) -> (Vec<String>, usize) {
+    let mut listed = Vec::new();
+    let mut omitted = 0usize;
+    for path in paths {
+        match path {
+            Some(path) if listed.len() < MOST_PATHS => listed.push(path),
+            _ => omitted = omitted.saturating_add(1),
+        }
+    }
+    (listed, omitted)
+}
+
+/// Which files differ between two marks (TRACE-14).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Changed {
+    /// Relative to the marked root, with `/` between components.
+    pub(crate) paths: Vec<String>,
+    pub(crate) omitted: usize,
+    pub(crate) complete: bool,
+}
 
 type Entry = (u64, Option<SystemTime>);
 
@@ -28,6 +56,8 @@ type Entry = (u64, Option<SystemTime>);
 pub(crate) struct TreeMark {
     /// `None` where the walk met more than [`MOST_ENTRIES`] entries.
     files: Option<BTreeMap<PathBuf, Entry>>,
+    /// Whether a directory, an entry or a file's metadata could not be read.
+    unread: bool,
 }
 
 impl TreeMark {
@@ -38,9 +68,39 @@ impl TreeMark {
 
     pub(crate) fn take_at_most(root: &Path, most: usize, skip: &dyn Fn(&Path) -> bool) -> Self {
         let mut files = BTreeMap::new();
-        let whole = walk(root, &mut files, most, skip);
+        let mut unread = false;
+        let whole = walk(root, &mut files, &mut unread, most, skip);
         Self {
             files: whole.then_some(files),
+            unread,
+        }
+    }
+
+    /// The files added, removed, or of another length or modification time in `later`, both
+    /// marks having been taken below `root`. Not complete where either mark left something
+    /// unread, and empty and not complete where either could not be taken in full.
+    pub(crate) fn changed(&self, later: &Self, root: &Path) -> Changed {
+        let (Some(before), Some(after)) = (&self.files, &later.files) else {
+            return Changed {
+                paths: Vec::new(),
+                omitted: 0,
+                complete: false,
+            };
+        };
+        let differing: BTreeSet<&PathBuf> = before
+            .iter()
+            .filter(|(path, entry)| after.get(*path) != Some(*entry))
+            .map(|(path, _)| path)
+            .chain(after.keys().filter(|path| !before.contains_key(*path)))
+            .collect();
+        let (paths, omitted) = listed_paths(differing.into_iter().map(|path| {
+            let below = path.strip_prefix(root).unwrap_or(path).to_str()?;
+            Some(bravebot_core::spelling::to_slash(below, super::BACKSLASH_SEPARATES).into_owned())
+        }));
+        Changed {
+            complete: omitted == 0 && !self.unread && !later.unread,
+            paths,
+            omitted,
         }
     }
 
@@ -59,17 +119,24 @@ impl TreeMark {
 fn walk(
     directory: &Path,
     files: &mut BTreeMap<PathBuf, Entry>,
+    unread: &mut bool,
     most: usize,
     skip: &dyn Fn(&Path) -> bool,
 ) -> bool {
     // A directory that cannot be read marks nothing; the same fault on both sides of a line
     // changes nothing, and a directory that becomes unreadable reads as having lost its files.
     let Ok(entries) = std::fs::read_dir(directory) else {
+        *unread = true;
         return true;
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            *unread = true;
+            continue;
+        };
         let path = entry.path();
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            *unread = true;
             continue;
         };
         if meta.is_dir() {
@@ -77,7 +144,7 @@ fn walk(
                 .file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| is_ignored_in(directory, name));
-            if !skipped && !skip(&path) && !walk(&path, files, most, skip) {
+            if !skipped && !skip(&path) && !walk(&path, files, unread, most, skip) {
                 return false;
             }
             continue;
@@ -182,6 +249,65 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
     }
 
+    /// TRACE-14. The record of a comparison names each added, removed and rewritten file
+    /// relative to the root, and no file that was left alone.
+    #[test]
+    fn the_changed_files_are_named_relative_to_the_root() {
+        let root = tree("named");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/kept.rs"), "kept").unwrap();
+        std::fs::write(root.join("src/rewritten.rs"), "one").unwrap();
+        std::fs::write(root.join("removed.txt"), "gone soon").unwrap();
+
+        let before = mark(&root);
+        std::fs::write(root.join("src/added.rs"), "new").unwrap();
+        std::fs::write(root.join("src/rewritten.rs"), "longer than before").unwrap();
+        std::fs::remove_file(root.join("removed.txt")).unwrap();
+
+        assert_eq!(
+            before.changed(&mark(&root), &root),
+            Changed {
+                paths: vec![
+                    "removed.txt".to_string(),
+                    "src/added.rs".to_string(),
+                    "src/rewritten.rs".to_string(),
+                ],
+                omitted: 0,
+                complete: true,
+            }
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// TRACE-14. A tree past the bound names nothing and says the set is not complete, and a
+    /// list past its own bound says how many it left out.
+    #[test]
+    fn a_comparison_that_could_not_list_everything_is_not_complete() {
+        let root = tree("incomplete");
+        for n in 0..4 {
+            std::fs::write(root.join(format!("{n}.txt")), "x").unwrap();
+        }
+        let before = TreeMark::take_at_most(&root, 3, &|_| false);
+        assert_eq!(
+            before.changed(&mark(&root), &root),
+            Changed {
+                paths: Vec::new(),
+                omitted: 0,
+                complete: false,
+            }
+        );
+
+        let empty = mark(&root);
+        for n in 0..MOST_PATHS + 3 {
+            std::fs::write(root.join(format!("new-{n:05}")), "y").unwrap();
+        }
+        let changed = empty.changed(&mark(&root), &root);
+        assert_eq!(changed.paths.len(), MOST_PATHS);
+        assert_eq!(changed.omitted, 3);
+        assert!(!changed.complete);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn a_tree_past_the_bound_reports_no_change() {
         let root = tree("bound");
@@ -264,6 +390,10 @@ mod tests {
         }
 
         let first = mark(&root);
+        assert!(
+            !readable.changed(&first, &root).complete,
+            "a directory that was not read leaves the set of changed files incomplete"
+        );
         assert!(
             readable.differs_from(&first),
             "a directory that became unreadable reads as having lost its files"

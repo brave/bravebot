@@ -995,7 +995,8 @@ impl BridgeSink {
 }
 
 /// Each top-level string field of a recorded event, drawn by
-/// `bravebot_agent::confirm::printable_spelled`, keyed by the field's name (TRACE-11).
+/// `bravebot_agent::confirm::printable_spelled`, keyed by the field's name (TRACE-11). A list of
+/// strings, such as the paths of changed files, is drawn name by name and joined with commas.
 ///
 /// Sent beside the event, which stays as the audit file holds it. The window draws these words
 /// instead of the field, so the terminal and the window picture a control character and write out
@@ -1010,11 +1011,19 @@ fn pictured_fields(event: &serde_json::Value) -> serde_json::Map<String, serde_j
         .into_iter()
         .flatten()
         .filter_map(|(field, value)| {
-            let text = value.as_str()?;
-            Some((
-                field.clone(),
-                serde_json::Value::String(bravebot_agent::confirm::printable_spelled(text)),
-            ))
+            let drawn = match value.as_array() {
+                Some(entries) => entries
+                    .iter()
+                    .map(|entry| {
+                        entry
+                            .as_str()
+                            .map(bravebot_agent::confirm::printable_spelled)
+                    })
+                    .collect::<Option<Vec<_>>>()?
+                    .join(", "),
+                None => bravebot_agent::confirm::printable_spelled(value.as_str()?),
+            };
+            Some((field.clone(), serde_json::Value::String(drawn)))
         })
         .collect()
 }
