@@ -380,6 +380,8 @@ mod tests {
         names
     }
 
+    /// A retry must get the first run's answer, and another request under the key must not be given
+    /// it.
     #[test]
     fn an_ended_request_is_replayed_and_another_request_conflicts() {
         let state = tempfile::tempdir().expect("a state directory");
@@ -399,6 +401,7 @@ mod tests {
         assert!(!took_over);
     }
 
+    /// Two commands read as one request would give the second the first one's answer.
     #[test]
     fn the_same_words_split_otherwise_or_run_elsewhere_are_another_request() {
         let one = Request::new(Path::new("/work"), &["ab".into(), "c".into()]);
@@ -408,6 +411,7 @@ mod tests {
         assert_ne!(one, elsewhere);
     }
 
+    /// A duplicate that did not wait would send the request a second time.
     #[test]
     fn a_duplicate_waits_for_the_holder_and_is_given_its_result() {
         let state = tempfile::tempdir().expect("a state directory");
@@ -442,6 +446,7 @@ mod tests {
         assert!(matches!(given, Claimed::Replay(kept) if kept == outcome()));
     }
 
+    /// A killed run would otherwise hold its key with no result to give.
     #[test]
     fn a_key_whose_holder_ended_without_a_result_is_taken_over() {
         let state = tempfile::tempdir().expect("a state directory");
@@ -477,6 +482,7 @@ mod tests {
         assert!(took_over);
     }
 
+    /// A run refused before sending would otherwise bind the key to the command that was wrong.
     #[test]
     fn a_claim_dropped_before_anything_is_sent_leaves_the_key_unused() {
         let state = tempfile::tempdir().expect("a state directory");
@@ -487,6 +493,7 @@ mod tests {
         assert!(!took_over);
     }
 
+    /// A damaged record read as no record would send the request again.
     #[test]
     fn a_record_that_cannot_be_read_is_an_error_and_not_an_unused_key() {
         let state = tempfile::tempdir().expect("a state directory");
@@ -499,6 +506,7 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 
+    /// After an upgrade or a downgrade, a record misread or ignored would send the request again.
     #[test]
     fn a_record_of_another_version_is_an_error_and_not_an_unused_key() {
         let state = tempfile::tempdir().expect("a state directory");
@@ -520,6 +528,7 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 
+    /// Two commands differing only in such bytes would share one answer.
     #[cfg(unix)]
     #[test]
     fn bytes_that_are_not_utf8_are_not_merged_with_their_lossy_reading() {
@@ -535,6 +544,7 @@ mod tests {
         assert_ne!(asked(plain, raw), asked(plain, lossy));
     }
 
+    /// The retention period would otherwise hold only when a sweep had happened to run.
     #[test]
     fn a_record_past_the_retention_period_leaves_the_key_unused() {
         let state = tempfile::tempdir().expect("a state directory");
@@ -578,6 +588,7 @@ mod tests {
         assert!(claimed.record.exists());
     }
 
+    /// A record holds a reply, which another account on the machine must not read.
     #[cfg(unix)]
     #[test]
     fn the_record_is_readable_by_this_user_alone() {
@@ -591,6 +602,7 @@ mod tests {
         }
     }
 
+    /// Removing a held record would let a duplicate send the request while the first still runs.
     #[test]
     fn a_sweep_removes_ended_records_past_the_cutoff_and_leaves_held_ones() {
         let state = tempfile::tempdir().expect("a state directory");

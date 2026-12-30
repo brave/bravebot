@@ -491,6 +491,7 @@ mod tests {
         assert!(theirs.exists(), "the directory of projects was followed");
     }
 
+    /// A link in place of the directory of keys would have the sweep delete somebody's own files.
     #[cfg(unix)]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]

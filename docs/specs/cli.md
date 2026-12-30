@@ -3678,8 +3678,9 @@ calls, delegates and refusals included; `--json-stream` events are not repeated.
 prints the reply, and for a run that did not succeed the identifier and message of
 [CLI-6](#CLI-6). A reply withheld for being off `--output-schema` stays withheld. Notices and the
 `--trace` trail are not repeated. A replay changes nothing and decides nothing again: what the first
-run refused stays refused ([CLI-1](#CLI-1)). Every end is a result, a failure and a backend that was
-not reached among them, so trying such a request again takes a new key.
+run refused stays refused ([CLI-1](#CLI-1)). A failure is a result like any other, a backend that was
+not reached among them, so trying such a request again takes a new key. Two ends keep no result: a
+turn that finds no credential, and a run whose process ended first, both described below.
 
 **A run that ended with no result.** A run whose process ended first, killed or interrupted, leaves
 its request recorded with no result. The next run with the key and the same request takes it over:
@@ -3694,7 +3695,9 @@ the corrected command may use the key. So does a turn that finds no credential t
 sends nothing: a gateway with no token or an unusable `keyFile`, a Vertex AI gateway with no Google
 token, Bedrock with no AWS credentials, or an account not signed in. A turn that had already spent
 tokens or made a call keeps its result, and so does one whose token renewal failed. A `--file` is
-read by the turn, so one that cannot be read is a result like any other failure.
+read by the turn, so one that cannot be read is a result like any other failure. In each case a
+record taken over from a run that ended with no result stays, since that run may have sent the
+request.
 
 **Refused.** `--idempotency-key` beside `--incognito`, which keeps nothing to answer a retry from
 ([INCOG-1](incognito.md#INCOG-1)); beside piped input or `--input-format lines` (CLI-2, CLI-3), which

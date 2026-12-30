@@ -140,6 +140,7 @@ mod tests {
         )
     }
 
+    /// A retry whose output differed from the first run's would be read as another outcome.
     #[test]
     fn a_kept_reply_is_said_again_and_a_failure_says_why() {
         assert_eq!(
@@ -186,6 +187,7 @@ mod tests {
         assert_eq!(reply.iter().filter(|&&byte| byte == b'\n').count(), 2);
     }
 
+    /// A script would otherwise be handed on retry the reply the first run withheld from it.
     #[test]
     fn a_reply_off_its_schema_stays_off_stdout_when_said_again() {
         let (reply, _) = said(
