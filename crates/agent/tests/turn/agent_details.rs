@@ -24,7 +24,7 @@ fn resolved_under(
     )
 }
 
-/// The preview of `name`, built as the terminal builds it from the session's own task.
+/// The preview of `name` from a bare task with every tool offered in full.
 fn preview(workspace: &Workspace, home: &Scratch, name: &str) -> Option<Details> {
     preview_from(workspace, home, name, Task::new(""))
 }
@@ -251,6 +251,11 @@ fn the_preview_lists_what_a_delegate_is_sent_when_the_planner_holds_tools_back()
         assert!(
             details.direct.tools.iter().any(|tool| tool == "repo_map"),
             "{name}: control: the direct run, which can load it, does not list repo_map: {:?}",
+            details.direct.tools
+        );
+        assert!(
+            details.direct.tools.iter().any(|tool| tool == "load_tool"),
+            "{name}: the loader the direct run is offered is not listed: {:?}",
             details.direct.tools
         );
         assert!(
@@ -500,7 +505,7 @@ fn the_preview_carries_the_settings_a_session_turn_begins_with() {
         without.direct.tools, details.direct.tools,
         "the settings changed nothing in the list, so this test shows nothing"
     );
-    // The delegated run is built from a task of its own, so it carries quarantine separately.
+    // The assertions below cover the delegated list: the quarantine setting reaches it too.
     let delegated = details.delegated.expect("a planner may start it");
     let control = without.delegated.expect("a planner may start it");
     assert!(
@@ -630,4 +635,71 @@ fn a_definition_with_an_answer_shape_is_previewed_as_given_no_tools() {
         details.differences
     );
     assert!(!details.differences.is_empty());
+}
+
+/// ADDRESS-15, DELEGATE-30. A session working under a definition starts only what its `spawns:`
+/// line names, so a name the line leaves out is previewed with no delegated run.
+///
+/// Rejects: a delegated list for a delegate the kernel would refuse to start.
+#[test]
+fn a_name_the_standing_definition_may_not_spawn_is_previewed_with_no_delegated_run() {
+    let scratch = Scratch::new("details-spawns");
+    let home = Scratch::new("details-spawns-home");
+    define(&home, "lead", "kind: worker\nspawns: reader\n", "LEAD");
+    define(
+        &home,
+        "wide",
+        "kind: worker\nspawns: reader, fixer\n",
+        "WIDE",
+    );
+    define(&home, "fixer", "kind: worker\n", "FIX");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let under = |standing: &str| {
+        let session = Task::new("").addressing(Some(standing.to_string()));
+        preview_from(&workspace, &home, "fixer", session).expect("a person may address it")
+    };
+
+    assert!(
+        under("wide").delegated.is_some(),
+        "control: a `spawns:` line that names it leaves no delegated run"
+    );
+    let details = under("lead");
+    assert!(details.delegated.is_none(), "{:?}", details.delegated);
+}
+
+/// ADDRESS-15, CLI-45. A shape declared on the command line replaces the definition's own for the
+/// delegates a turn starts, so the preview gives that delegate no tools either.
+///
+/// Rejects: a preview that reads only the shape in the definition's file.
+#[test]
+fn a_shape_declared_on_the_command_line_previews_a_delegate_with_no_tools() {
+    let scratch = Scratch::new("details-declared");
+    let home = Scratch::new("details-declared-home");
+    define(&home, "verdict", "kind: reader\n", "SAY-PASS-OR-FAIL");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let definitions = resolved_under(&workspace, &home, trust);
+    let task = Task::new("")
+        .offering_every_tool_in_full()
+        .with_home(Some(home.path.clone()));
+    let delegated_tools = |config: &Config| {
+        bravebot_agent::turn::agent_details(config, &workspace, &definitions, &task, "verdict")
+            .expect("a person may address it")
+            .delegated
+            .expect("a planner may start it")
+            .tools
+    };
+
+    let mut config = config_for("http://127.0.0.1:1");
+    assert!(
+        !delegated_tools(&config).is_empty(),
+        "control: the reader is given no tools without a shape"
+    );
+    config.delegate_answers = vec![(
+        "verdict".to_string(),
+        r#"{"verdict":{"type":"enum","values":["pass","fail"]}}"#.to_string(),
+    )];
+    let given = delegated_tools(&config);
+    assert!(given.is_empty(), "{given:?}");
 }

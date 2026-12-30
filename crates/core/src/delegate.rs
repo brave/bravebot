@@ -1012,10 +1012,13 @@ pub enum Why {
     /// The definition declares an `answer:` shape, so its delegate is asked once and is given no
     /// tools at all (DELEGATE-66).
     AnswerShape,
-    /// The planner holds the built-in back for `load_tool` and has not loaded it. A delegate is
+    /// The planner holds the tool back for `load_tool` and has not loaded it. A delegate is
     /// sent its parent's list and has nothing of its own held back, so it cannot load it
     /// (DELEGATE-35).
     HeldBack,
+    /// The tool is of an MCP server declared to ask the person about every call, which a delegate
+    /// cannot do, so its call is refused (SERVERS-21).
+    AskedEveryCall,
     /// Some other rule of the delegate's tool list leaves it out, such as a standing definition
     /// narrowing the planner's list the delegate is sent.
     NotOfferedToADelegate,
@@ -1054,9 +1057,10 @@ impl Definitions {
     /// The two name lists and the two held sets are the ones the runs themselves are given,
     /// computed by the caller from the same functions a run uses, so this holds no copy of what a
     /// run is offered. What it adds is the reason for each difference, read from
-    /// [`NEVER_DELEGATED`], [`NOT_FOR_A_DELEGATE`], the definition's answer shape, its checkout
-    /// and `held_back`, the built-ins the planner holds back for `load_tool` and has not loaded;
-    /// and where each run writes. A run that may write files or run programs writes: in a
+    /// [`NEVER_DELEGATED`], [`NOT_FOR_A_DELEGATE`], the definition's answer shape, its checkout,
+    /// `held_back`, the tools the planner holds back for `load_tool` and has not loaded, and
+    /// `asked_every_call`, the tools of servers that ask about every call; and where each run
+    /// writes. A run that may write files or run programs writes: in a
     /// checkout of its own where it is given one, else in the working directory.
     ///
     /// Reads names and sets only. It starts nothing, contacts nothing and grants nothing
@@ -1068,6 +1072,7 @@ impl Definitions {
         direct_held: &CapabilitySet,
         delegated: Option<(Vec<String>, CapabilitySet)>,
         held_back: &[String],
+        asked_every_call: &[String],
     ) -> Option<Details> {
         let definition = self
             .get(name)
@@ -1106,6 +1111,8 @@ impl Definitions {
                 Why::SessionOnly
             } else if tool == "lsp" && in_checkout {
                 Why::OwnCheckout
+            } else if asked_every_call.iter().any(|asked| asked == tool) {
+                Why::AskedEveryCall
             } else if held_back.iter().any(|held| held == tool) {
                 Why::HeldBack
             } else {

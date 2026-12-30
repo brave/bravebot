@@ -770,7 +770,17 @@ sends, after the built-ins it holds back for `load_tool`, less each tool the del
 dispatch. A built-in the session holds back and has not loaded is in the direct list only, and its
 difference line says that the delegate cannot load it. The tools of an MCP server are added as a
 turn adds them, for each server whose list the session has already settled; a server held by a run
-whose list nobody has been asked about is named as unsettled, and its tools are not listed. The line is read-only: no turn is sent, no
+whose list nobody has been asked about is named as unsettled, and its tools are not listed. A
+delegate appends no server tool to the list it is sent. It loads one of its own servers' tools only
+where those tools, weighed with no `read` argument, pass `deferMcpToolsAbove` and that list holds
+`load_tool`. A server tool the delegate is neither sent nor can load is in the direct
+list only, and its difference line says that the delegate cannot load it. So is each tool of a server
+declared to ask about every call, and its line says that. Each list holds `load_tool`
+where its run can load something with it. An answer shape declared on the command line counts as the
+definition's own ([DELEGATE-65](delegation.md#DELEGATE-65)). A name the standing definition's
+`spawns:` line leaves out has no delegated run ([DELEGATE-30](delegation.md#DELEGATE-30)).
+
+The line is read-only: no turn is sent, no
 tool or server is reached, no checkout is made and nothing is granted. It is not a dispatch, so
 [ADDRESS-6](#ADDRESS-6) and [ADDRESS-8](#ADDRESS-8) are unchanged, and a later `/agent <name> <task>`
 resolves the definition again. A name outside the set this session resolved, which includes every
@@ -802,6 +812,10 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_lists_a_tool_the_session_has_loaded_for_the_delegate`
 `verified-by: bravebot_agent::turn::agent_details::the_preview_lists_a_loaded_tool_for_the_delegate_that_is_sent_it`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_definition_with_an_answer_shape_is_given_no_tools`
+`verified-by: bravebot_agent::turn::agent_details::a_name_the_standing_definition_may_not_spawn_is_previewed_with_no_delegated_run`
+`verified-by: bravebot_agent::turn::agent_details::a_shape_declared_on_the_command_line_previews_a_delegate_with_no_tools`
+`verified-by: bravebot_agent::mcp::the_preview_lists_no_server_tool_a_delegate_is_neither_sent_nor_can_load`
+`verified-by: bravebot_agent::mcp::the_preview_leaves_a_delegate_the_tools_of_no_server_that_asks_every_call`
 
 ## Known costs
 

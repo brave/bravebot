@@ -34,6 +34,7 @@ use bravebot_config::mcp::{
 use bravebot_config::{Config, Managed};
 use bravebot_core::cancel::Cancel;
 use bravebot_core::capability::{Capability, CapabilitySet, ServerAlias};
+use bravebot_core::delegate::Why;
 use bravebot_core::event::{Event, RecordingSink};
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_core::trust::TrustStore;
@@ -7344,6 +7345,174 @@ fn the_preview_lists_a_settled_servers_tools_past_the_deferral_threshold() {
         "a deferred server's tool is not in the delegated list: {:?}",
         delegated.tools
     );
+    assert!(
+        delegated.tools.iter().any(|tool| tool == "load_tool"),
+        "the loader the delegate loads it with is not listed: {:?}",
+        delegated.tools
+    );
+}
+
+/// Run a turn past `threshold` whose planner starts the definition `fixer`, which answers at
+/// once. Returns the first request the delegate sent.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_fixers_first_request(
+    session: &Session,
+    scratch: &Scratch,
+    home: &Scratch,
+    threshold: u64,
+    loaded: &[&str],
+) -> String {
+    let (endpoint, chat) = serve_chat_by_marker(vec![
+        (
+            PARENT,
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"fixer","task":"FORECAST-FOR-PARIS"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("the delegate reported"),
+            ],
+        ),
+        (DELEGATED, vec![reply_with("done")]),
+    ]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_deferring(
+        &endpoint,
+        &scratch.project(),
+        threshold,
+        Task::new(PARENT)
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session.clone()))
+            .with_loaded_tools(loaded.iter().map(ToString::to_string).collect()),
+        &mut asked,
+    );
+    rounds(&chat)
+        .into_iter()
+        .find(|body| body.contains(DELEGATED) && !body.contains(PARENT))
+        .expect("the delegate sent a request")
+}
+
+/// ADDRESS-15, DELEGATE-35, SERVERS-16. A delegate is sent its parent's list and weighs its own
+/// servers with no `read` argument, which the parent's tools carry. Where only the parent's offer
+/// passes `deferMcpToolsAbove`, the delegate is sent no server tool and loads none, so the preview
+/// lists neither it nor the loader, until the session has loaded it.
+///
+/// Rejects: a delegated list holding every tool of the servers the delegate holds, and a delegate's
+/// offer weighed as the parent's is.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_lists_no_server_tool_a_delegate_is_neither_sent_nor_can_load() {
+    let scratch = Scratch::new("preview-servers-unreached");
+    let home = Scratch::new("preview-servers-unreached-home");
+    let (url, _server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = a_fixer_in(&home, &workspace);
+
+    let in_full = a_fixers_first_request(&session, &scratch, &home, u64::MAX, &[]);
+    let parsed: serde_json::Value = serde_json::from_str(&in_full).expect("a JSON request");
+    let bytes: usize = parsed["tools"]
+        .as_array()
+        .expect("a tool list")
+        .iter()
+        .filter(|tool| {
+            tool["function"]["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("mcp__"))
+        })
+        .map(|tool| tool.to_string().len())
+        .sum();
+    // One token under what the parent's list weighs, so the parent defers and the delegate, whose
+    // tools have no `read` argument, does not.
+    let threshold = (bytes as u64).div_ceil(4) - 1;
+
+    let mut config = config_for("http://127.0.0.1:1");
+    config.defer_mcp_tools_above = Some(threshold);
+    for (loaded, reached) in [(&[][..], false), (&[FORECAST][..], true)] {
+        let sent = a_fixers_first_request(&session, &scratch, &home, threshold, loaded);
+        assert_eq!(
+            offered_names(&sent).contains(&FORECAST.to_string()),
+            reached,
+            "control: with {loaded:?} loaded the delegate was sent: {sent}"
+        );
+        let task = Task::new("")
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session.clone()))
+            .with_loaded_tools(loaded.iter().map(ToString::to_string).collect());
+        let details = turn::agent_details(&config, &workspace, &definitions, &task, "fixer")
+            .expect("a definition a person may address");
+        let delegated = details.delegated.as_ref().expect("a planner may start it");
+
+        assert!(
+            details.direct.tools.iter().any(|tool| tool == FORECAST),
+            "control: the direct run does not list it: {:?}",
+            details.direct.tools
+        );
+        assert_eq!(
+            delegated.tools.iter().any(|tool| tool == FORECAST),
+            reached,
+            "with {loaded:?} loaded: {:?}",
+            delegated.tools
+        );
+        assert!(
+            !delegated.tools.iter().any(|tool| tool == "load_tool"),
+            "a loader the delegate is refused is listed: {:?}",
+            delegated.tools
+        );
+        let why = details
+            .differences
+            .iter()
+            .find(|difference| difference.tool == FORECAST)
+            .and_then(|difference| difference.why.clone());
+        assert_eq!(why, (!reached).then_some(Why::HeldBack));
+    }
+}
+
+/// ADDRESS-15, SERVERS-21. A delegate's call to a server declared to ask about every call is
+/// refused, so the preview lists the server's tools for the direct run alone and says why.
+///
+/// Rejects: a delegated list naming a tool every call to which is refused.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_leaves_a_delegate_the_tools_of_no_server_that_asks_every_call() {
+    let scratch = Scratch::new("preview-asks-every-call");
+    let home = Scratch::new("preview-asks-every-call-home");
+    let (url, _server) = serve_weather();
+    let session = session_asking_every_call(&url, &scratch, true);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = a_fixer_in(&home, &workspace);
+    a_fixers_first_request(&session, &scratch, &home, u64::MAX, &[]);
+
+    let task = Task::new("")
+        .with_home(Some(home.path.clone()))
+        .with_mcp(Some(session.clone()));
+    let details = turn::agent_details(
+        &config_for("http://127.0.0.1:1"),
+        &workspace,
+        &definitions,
+        &task,
+        "fixer",
+    )
+    .expect("a definition a person may address");
+    let delegated = details.delegated.as_ref().expect("a planner may start it");
+
+    assert!(
+        details.direct.tools.iter().any(|tool| tool == FORECAST),
+        "control: the direct run does not list it: {:?}",
+        details.direct.tools
+    );
+    assert!(
+        !delegated.tools.iter().any(|tool| tool == FORECAST),
+        "{:?}",
+        delegated.tools
+    );
+    let why = details
+        .differences
+        .iter()
+        .find(|difference| difference.tool == FORECAST)
+        .and_then(|difference| difference.why.clone());
+    assert_eq!(why, Some(Why::AskedEveryCall));
 }
 
 /// ADDRESS-15, PLUGIN-7. Once a file of an installed plugin changes, a turn stops its server and
