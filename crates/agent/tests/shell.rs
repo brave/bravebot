@@ -403,11 +403,12 @@ fn what_is_shown_is_what_the_gate_released() {
     );
 }
 
-/// The issue this pins: a read failure on a pipe must not look, to the planner or the screen, like
-/// the command's output simply ended. `record` is given a `Ran` built with `stdout_incomplete` set,
-/// the shape [`shell::run`] produces when a read on the pipe fails partway through, and this checks
-/// what reaches the conversation from it, without needing a real pipe to fail.
+/// A read failure on a pipe must not look, to the planner or the screen, like the command's
+/// output simply ended. `record` is given a `Ran` built with `stdout_incomplete` set, the shape
+/// [`shell::run`] produces when a read on the pipe fails partway through, and this checks what
+/// reaches the conversation from it, without needing a real pipe to fail.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_read_failure_is_recorded_as_incomplete_with_what_was_read_and_the_real_exit_code() {
     let mut conversation = Conversation::new();
     let mut sink = NullSink;
@@ -435,13 +436,77 @@ fn a_read_failure_is_recorded_as_incomplete_with_what_was_read_and_the_real_exit
         "what was read before the failure was dropped: {said}"
     );
     assert!(
-        said.contains("partway"),
-        "the planner was not told the output is incomplete: {said}"
+        said.contains("standard output") && !said.contains("standard error"),
+        "the planner was not told which stream is incomplete: {said}"
+    );
+}
+
+/// `record`'s "It printed nothing." branch gets the same incomplete note, naming whichever
+/// stream actually failed. Rejects a note that only ever mentions standard output, and a note
+/// dropped entirely when the released text is empty.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_read_failure_with_no_output_is_still_recorded_as_incomplete_and_names_stderr() {
+    let mut conversation = Conversation::new();
+    let mut sink = NullSink;
+    let ran = shell::Ran {
+        stdout: String::new(),
+        stderr: String::new(),
+        code: Some(0),
+        stdout_incomplete: false,
+        stderr_incomplete: true,
+    };
+
+    let recorded = shell::record(
+        "a-command-whose-pipe-failed-with-no-output",
+        &ran,
+        &mut conversation,
+        &mut sink,
+    )
+    .expect("it is recorded");
+
+    assert!(recorded.incomplete, "the marker did not reach Recorded");
+    let said = conversation.messages()[0].message.content.text();
+    assert!(said.contains("It printed nothing."), "{said}");
+    assert!(
+        said.contains("standard error") && !said.contains("standard output"),
+        "the planner was not told which stream is incomplete: {said}"
+    );
+}
+
+/// Both streams failing is said as both, not as whichever `incomplete_note` happens to check
+/// first. Rejects a note that names only one of the two streams when both failed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_read_failure_on_both_streams_names_both() {
+    let mut conversation = Conversation::new();
+    let mut sink = NullSink;
+    let ran = shell::Ran {
+        stdout: "before the failure\n".to_string(),
+        stderr: "also before the failure\n".to_string(),
+        code: Some(0),
+        stdout_incomplete: true,
+        stderr_incomplete: true,
+    };
+
+    shell::record(
+        "a-command-whose-pipes-both-failed",
+        &ran,
+        &mut conversation,
+        &mut sink,
+    )
+    .expect("it is recorded");
+
+    let said = conversation.messages()[0].message.content.text();
+    assert!(
+        said.contains("both standard output and standard error"),
+        "a failure on both streams was not said as both: {said}"
     );
 }
 
 /// The private form carries the same marker to the screen.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_read_failure_on_a_private_commands_output_is_shown_as_incomplete() {
     let mut sink = NullSink;
     let ran = shell::Ran {

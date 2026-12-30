@@ -615,6 +615,16 @@ fn stop(child: &mut Child) {
 mod tests {
     use super::*;
 
+    /// Poll `done` until it is true, panicking with `what` instead of hanging forever if a
+    /// `Drain`'s reader thread never sets it within 10 seconds.
+    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// A pipe that delivers some bytes and then fails.
     struct FailsAfter(Option<&'static [u8]>);
 
@@ -639,9 +649,7 @@ mod tests {
 
         let out =
             drain(Some(FailsAfter(Some(b"before the failure\n"))), Some(live)).expect("a reader");
-        while !out.finished() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for("the stdout drain to finish", || out.finished());
 
         assert_eq!(out.text(), "before the failure\n");
         assert_eq!(
@@ -665,11 +673,10 @@ mod tests {
     /// Rejects treating `Err` the same as `Ok(0)`: a `Drain` that did not distinguish them would
     /// report `failed() == false` here, the same as the ordinary end of a stream.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_failed_read_is_recorded_as_failed_once_the_drain_ends() {
         let out = drain(Some(FailsAfter(Some(b"partial\n"))), None).expect("a reader");
-        while !out.finished() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for("the stdout drain to finish", || out.finished());
 
         assert!(out.failed(), "a read that returned Err was not recorded");
     }
@@ -679,11 +686,10 @@ mod tests {
     /// Rejects a `Drain` that reports every stream as failed regardless of how it ended, which
     /// would make every command's output look incomplete.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_pipe_that_ends_normally_is_not_recorded_as_failed() {
         let out = drain(Some(EndsAtOnce), None).expect("a reader");
-        while !out.finished() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for("the stdout drain to finish", || out.finished());
 
         assert!(
             !out.failed(),
@@ -691,21 +697,22 @@ mod tests {
         );
     }
 
-    /// The fault-injection test the issue asks for: a pipe that fails partway through reading
-    /// marks its stream incomplete in the built [`Ran`], the bytes read before the failure are
-    /// kept rather than dropped, and the command's real exit code is carried through unchanged.
-    /// The other stream, which ended normally, is not marked.
+    /// A pipe that fails partway through reading marks its stream incomplete in the built
+    /// [`Ran`], the bytes read before the failure are kept rather than dropped, and the
+    /// command's real exit code is carried through unchanged. The other stream, which ended
+    /// normally, is not marked.
     ///
     /// Rejects a `drain`/`ran_from` pair that reports a failed read the same as a normal end of
-    /// file (the bug the issue describes: `Ran` built with no sign that `stdout` is short), and
-    /// rejects one that lets a read failure anywhere touch the exit code.
+    /// file (`Ran` built with no sign that `stdout` is short), and rejects one that lets a read
+    /// failure anywhere touch the exit code.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_pipes_read_failure_marks_its_stream_incomplete_and_keeps_the_exit_code() {
         let out = drain(Some(FailsAfter(Some(b"before the failure\n"))), None).expect("a reader");
         let err = drain(Some(EndsAtOnce), None).expect("a reader");
-        while !out.finished() || !err.finished() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for("the stdout and stderr drains to finish", || {
+            out.finished() && err.finished()
+        });
 
         let ran = ran_from(Some(out), Some(err), Some(0));
 
