@@ -458,8 +458,8 @@ pub(super) fn delegate_note(beside: Beside) -> &'static str {
     }
 }
 
-/// What a result says when `read: true` was asked of `fetch_url` or a server's tool and the
-/// content still came back as a reference.
+/// What a result says when `read: true` was asked of `fetch_url`, a server's tool or
+/// `spawn_processor` and the content still came back as a reference.
 ///
 /// Where a person would be asked at `vet_content` anyway, `read` has nothing to answer and nothing
 /// is said. Elsewhere the planner asked for the content in this result, so the result says it was

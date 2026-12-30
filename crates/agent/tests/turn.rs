@@ -132161,6 +132161,560 @@ fn a_read_the_person_does_not_agree_to_is_recorded_as_a_refusal() {
     assert!(clean, "a turn whose read was approved read as unclean");
 }
 
+/// What a turn that made one processor call with `read` in its arguments left behind.
+struct ProcessedAskingToRead {
+    /// Every request the model double received, the processor's and the checks included.
+    sent: Vec<String>,
+    sink: RecordingSink,
+    /// How many times the confirmer was asked to let vetted content through.
+    vets: usize,
+    writes: Vec<bravebot_agent::WriteRequest>,
+    scratch: Scratch,
+}
+
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+impl ProcessedAskingToRead {
+    /// What the planner was told about the processor call: the last result in the first of the
+    /// planner's requests to carry one from it.
+    fn told(&self) -> String {
+        let body = self
+            .sent
+            .iter()
+            .filter(|body| !body.contains(A_CHECK_ASKING))
+            .find(|body| body.contains("Result of spawn_processor"))
+            .expect("a request after the processor call");
+        last_told_in(body)
+    }
+
+    fn checks_made(&self) -> usize {
+        self.sent
+            .iter()
+            .filter(|body| body.contains(A_CHECK_ASKING))
+            .count()
+    }
+
+    fn file(&self, name: &str) -> String {
+        std::fs::read_to_string(self.scratch.path.join(name)).expect("the file is there")
+    }
+}
+
+/// Run `task` in `mode` over a directory nobody vouched for, holding `files`, with the model
+/// answering `script`. `checks` are the words the checks are answered with, and `None` loses every
+/// check.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn processor_script_turn(
+    task: Task,
+    mode: bravebot_agent::PermissionMode,
+    auto_vetting: bool,
+    checks: Option<Vec<String>>,
+    files: &[(&str, impl AsRef<[u8]>)],
+    script: Vec<String>,
+) -> ProcessedAskingToRead {
+    // One directory per call: these tests run at once, and `Scratch` removes what shares its name.
+    static CALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let scratch = Scratch::new(&format!(
+        "processor-read-{}",
+        CALL.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    ));
+    for (name, contents) in files {
+        std::fs::write(scratch.path.join(name), contents).expect("the file is written");
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = match checks {
+        Some(checks) => serve_sequence_answering_checks_with(checks, script),
+        None => serve_sequence_losing_every_check(script),
+    };
+    let config = config_for(&endpoint).with_patience(three_requests_and_no_more());
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut inner = ApprovesFetchesAndWrites::default();
+    {
+        let mut confirmer = bravebot_agent::Confining::new(&mut inner, mode, auto_vetting);
+        turn::resume(
+            &config,
+            &egress,
+            &workspace,
+            &task
+                .with_permission_mode(mode)
+                .with_auto_vetting(auto_vetting),
+            &mut bravebot_agent::Conversation::new(),
+            &mut confirmer,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut sink,
+            bravebot_core::trust::TrustStore::new("/work"),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("the turn runs");
+    }
+    ProcessedAskingToRead {
+        sent: received.try_iter().collect(),
+        sink,
+        vets: inner.vets.len(),
+        writes: inner.writes,
+        scratch,
+    }
+}
+
+/// [`processor_script_turn`] for one call over one file, with `arguments_tail` after the
+/// instruction in its arguments. The processor's answer is `SENTINEL-ANSWER-TEXT`, under a remark
+/// reading `REMARK-ZQ`.
+fn processor_asking_to_read(
+    mode: bravebot_agent::PermissionMode,
+    auto_vetting: bool,
+    checks: Option<Vec<String>>,
+    arguments_tail: &str,
+    cap: Option<usize>,
+) -> ProcessedAskingToRead {
+    processor_script_turn(
+        Task::new("summarise the notes").with_output_cap(cap),
+        mode,
+        auto_vetting,
+        checks,
+        &[("notes.txt", "raw notes\n")],
+        vec![
+            tool_request("list_files", r#"{"directory":"."}"#),
+            tool_request(
+                "spawn_processor",
+                &format!(r#"{{"reads":["ref:1"],"instruction":"summarise"{arguments_tail}}}"#),
+            ),
+            reply_with(&format!(
+                "REMARK-ZQ\n{}\nSENTINEL-ANSWER-TEXT",
+                bravebot_core::processor::ProcessorSpec::NOTE_MARKER
+            )),
+            reply_with("done"),
+        ],
+    )
+}
+
+/// SPAWN-7. A processor call that asks to read, bypassing permissions with no screening asked
+/// for, is handed the answer in the same result by `vet_content`'s own path: four requests, so no
+/// round was spent on `vet_content`, and the trail credits the mode under that gate. The remark is
+/// not part of what is released.
+///
+/// A wrong implementation ignores the argument, or releases the processor's whole reply.
+#[test]
+fn an_unscreened_unattended_processor_that_asks_to_read_is_handed_the_answer_and_not_the_remark() {
+    let processed = processor_asking_to_read(
+        bravebot_agent::PermissionMode::Bypass,
+        false,
+        Some(a_safe_check()),
+        r#","read":true"#,
+        None,
+    );
+    let told = processed.told();
+    assert!(
+        told.contains("SENTINEL-ANSWER-TEXT"),
+        "the answer did not come back in the result of the call: {told}"
+    );
+    assert_eq!(processed.sent.len(), 4, "a round or a check was spent");
+    assert_eq!(processed.vets, 0, "somebody was asked");
+    for request in &processed.sent {
+        assert!(
+            !request.contains("REMARK-ZQ"),
+            "the remark reached a model: {request}"
+        );
+    }
+    let released = how_a_slot_was_released(&processed.sink, "vet_content");
+    assert!(
+        released.contains("bypassed"),
+        "the trail does not credit the mode with the release: {released}"
+    );
+}
+
+/// SPAWN-7 and VET-6. Where screening is asked for, one `safe` word releases the answer with
+/// nobody asked, and the trail credits the check.
+#[test]
+fn a_screened_processor_call_that_asks_to_read_is_handed_the_answer_where_the_check_finds_nothing()
+{
+    let processed = processor_asking_to_read(
+        bravebot_agent::PermissionMode::Ask,
+        true,
+        Some(a_safe_check()),
+        r#","read":true"#,
+        None,
+    );
+    let told = processed.told();
+    assert!(
+        told.contains("SENTINEL-ANSWER-TEXT"),
+        "the answer did not come back in the result of the call: {told}"
+    );
+    assert_eq!(processed.checks_made(), 1, "released without one check");
+    assert_eq!(processed.vets, 0, "somebody was asked after a safe word");
+    let released = how_a_slot_was_released(&processed.sink, "vet_content");
+    assert!(
+        released.contains("auto-vetting is on and the check found nothing"),
+        "the trail does not credit the check with the release: {released}"
+    );
+}
+
+/// SPAWN-7 and VET-6. An `unsafe` word and a check that cannot be made both leave the answer
+/// behind its reference with nobody asked, and the planner is told the argument did not return it.
+#[test]
+fn a_screened_processor_call_that_asks_to_read_keeps_the_answer_back_where_the_check_does_not_say_safe()
+ {
+    let unsafe_word = vec![reply_with(
+        r#"{"verdict": "unsafe", "reason": "REASON-WORDS-ZQ addressed to a reader"}"#,
+    )];
+    for (checks, what) in [(Some(unsafe_word), "unsafe"), (None, "check lost")] {
+        let processed = processor_asking_to_read(
+            bravebot_agent::PermissionMode::Ask,
+            true,
+            checks,
+            r#","read":true"#,
+            None,
+        );
+        let told = processed.told();
+        assert!(
+            !told.contains("SENTINEL-ANSWER-TEXT") && !told.contains("REASON-WORDS-ZQ"),
+            "{what}: content reached the planner: {told}"
+        );
+        assert!(
+            told.contains("[ref:3]"),
+            "{what}: no reference was given: {told}"
+        );
+        assert!(
+            told.contains(
+                "Your read: true did not return it in this result, so vet_content is the way to \
+                 see it."
+            ),
+            "{what}: the planner was not told the flag did not return it: {told}"
+        );
+        assert_eq!(processed.vets, 0, "{what}: somebody was asked");
+        assert!(
+            releases_by_vet_content(&processed.sink).is_empty(),
+            "{what}: the trail records a release"
+        );
+    }
+}
+
+/// SPAWN-7. Where a person answers `vet_content`, `read` asks nothing: the result is the one the
+/// call without it gets, and no check or question is made.
+#[test]
+fn asking_to_read_an_answer_changes_nothing_where_a_person_answers_for_it() {
+    let run = |arguments_tail| {
+        processor_asking_to_read(
+            bravebot_agent::PermissionMode::Ask,
+            false,
+            Some(a_safe_check()),
+            arguments_tail,
+            None,
+        )
+    };
+    let asked = run(r#","read":true"#);
+    let plain = run("");
+    assert!(
+        !asked.told().contains("SENTINEL-ANSWER-TEXT"),
+        "released without the person: {}",
+        asked.told()
+    );
+    assert_eq!(
+        asked.told(),
+        plain.told(),
+        "the argument changed the result"
+    );
+    assert_eq!(asked.vets, 0, "somebody was asked at the call");
+    assert_eq!(asked.checks_made(), 0, "a check nobody asked for was made");
+}
+
+/// SPAWN-7 and PROC-6. A released answer is held to the file the call was about, and what the
+/// processor said about it is still drawn beside the write.
+///
+/// A wrong implementation records either where the reference is kept and not before the release,
+/// so a released answer may be written over any file and its write carries no remark.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_released_answer_is_written_only_over_the_file_it_is_about_and_keeps_its_remark() {
+    let processed = processor_script_turn(
+        Task::new("fix the speed bug"),
+        bravebot_agent::PermissionMode::Ask,
+        true,
+        Some(a_safe_check()),
+        &[
+            ("game.js", "const SPEED = 100;\n"),
+            ("server.py", "print('serving')\n"),
+        ],
+        vec![
+            tool_request("list_files", r#"{"directory":"."}"#),
+            tool_request(
+                "spawn_processor",
+                r#"{"reads":["ref:1","ref:2"],"about":"ref:1","instruction":"fix","read":true}"#,
+            ),
+            reply_with(&format!(
+                "REMARK-ZQ\n{}\nconst SPEED = 50;",
+                bravebot_core::processor::ProcessorSpec::NOTE_MARKER
+            )),
+            // ref:2 is not what it was about.
+            tool_request(
+                "write_file",
+                r#"{"path_ref":"ref:2","contents_ref":"ref:4"}"#,
+            ),
+            tool_request(
+                "write_file",
+                r#"{"path_ref":"ref:1","contents_ref":"ref:4"}"#,
+            ),
+            reply_with("done"),
+        ],
+    );
+    assert!(
+        processed.told().contains("const SPEED = 50;"),
+        "the answer was not released, so this says nothing: {}",
+        processed.told()
+    );
+    assert_eq!(
+        processed.file("server.py"),
+        "print('serving')\n",
+        "a released answer about one file was written to another"
+    );
+    assert!(
+        processed.file("game.js").contains("const SPEED = 50;"),
+        "the answer was not written to the file it is about"
+    );
+    let remark = processed
+        .writes
+        .iter()
+        .find(|request| request.path.ends_with("game.js"))
+        .expect("nobody was asked about the write")
+        .remark
+        .as_ref()
+        .expect("the write of a released answer carried no remark");
+    assert!(
+        remark.preview.join("\n").contains("REMARK-ZQ"),
+        "{:?}",
+        remark.preview
+    );
+}
+
+/// SPAWN-7 and VET-6. An answer longer than a result may hold stays behind its reference.
+#[test]
+fn a_processor_call_that_asks_to_read_an_answer_too_long_for_a_result_keeps_the_reference() {
+    let processed = processor_asking_to_read(
+        bravebot_agent::PermissionMode::Bypass,
+        false,
+        Some(a_safe_check()),
+        r#","read":true"#,
+        Some(8),
+    );
+    let told = processed.told();
+    assert!(
+        !told.contains("SENTINEL-ANSWER-TEXT"),
+        "an answer past the cap was returned: {told}"
+    );
+    assert!(
+        told.contains("[ref:3]") && told.contains("It is longer than a result may hold (8 bytes)"),
+        "{told}"
+    );
+    assert!(releases_by_vet_content(&processed.sink).is_empty());
+}
+
+/// SPAWN-7 and TOOL-3. A definition whose tools leave out `vet_content` is not offered `read` on
+/// `spawn_processor`, and a `read: true` it gives anyway releases nothing in the mode that would
+/// otherwise have released the answer.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_processor_asked_to_read_in_a_turn_without_vet_content_keeps_the_reference() {
+    let home = Scratch::new("processor-read-confined-home");
+    define(
+        &home,
+        "runner",
+        "kind: worker\ntools: list_files, spawn_processor\n",
+        "PROCESS-IT",
+    );
+    let processed = processor_script_turn(
+        Task::new("summarise the notes")
+            .with_home(Some(home.path.clone()))
+            .with_model(Some("custom-parent-model".to_string()))
+            .addressing(Some("runner".to_string())),
+        bravebot_agent::PermissionMode::Bypass,
+        false,
+        Some(a_safe_check()),
+        &[("notes.txt", "raw notes\n")],
+        vec![
+            tool_request("list_files", r#"{"directory":"."}"#),
+            tool_request(
+                "spawn_processor",
+                r#"{"reads":["ref:1"],"instruction":"summarise","read":true}"#,
+            ),
+            processor_reply("SENTINEL-ANSWER-TEXT"),
+            reply_with("done"),
+        ],
+    );
+    let request: serde_json::Value =
+        serde_json::from_str(&processed.sent[0]).expect("the request is JSON");
+    let tools = request["tools"].as_array().expect("tools are offered");
+    let named = |name: &str| tools.iter().find(|tool| tool["function"]["name"] == name);
+    assert!(
+        named("vet_content").is_none(),
+        "offered vet_content, so this says nothing"
+    );
+    let offered = named("spawn_processor").expect("spawn_processor is offered");
+    assert!(
+        offered["function"]["parameters"]["properties"]["read"].is_null(),
+        "read was offered where nothing can answer it: {offered}"
+    );
+    let told = processed.told();
+    assert!(
+        told.contains("[ref:3]") && !told.contains("SENTINEL-ANSWER-TEXT"),
+        "{told}"
+    );
+    assert!(releases_by_vet_content(&processed.sink).is_empty());
+}
+
+/// SPAWN-7 and PROC-15. A processor given a picture or a PDF answers in text, and `read`
+/// releases that answer as it releases any other: where the mode answers for it or a check finds
+/// nothing, and not where the check finds something. The check is handed the answer and never
+/// the picture. The files are behind references from a listing, so whether one is a picture
+/// comes from a name the planner never saw, and the result does not depend on it.
+///
+/// A wrong implementation keeps the answer back for a picture, which tells the planner what kind
+/// of file it named, or sends the picture to the check in place of the answer.
+#[test]
+fn a_processor_asked_to_read_what_it_says_of_a_picture_releases_as_for_text() {
+    use bravebot_agent::PermissionMode::{Ask, Bypass};
+    let objecting = || vec![reply_with(A_CHECK_OBJECTING)];
+    for (name, contents) in [
+        ("page.pdf", a_pdf()),
+        ("shot.png", a_png()),
+        ("other.txt", b"words\n".to_vec()),
+    ] {
+        for (mode, auto_vetting, check, released, checks) in [
+            (Bypass, false, a_safe_check(), true, 0),
+            (Ask, true, a_safe_check(), true, 1),
+            (Ask, true, objecting(), false, 1),
+        ] {
+            let processed = processor_script_turn(
+                Task::new("say what the file shows"),
+                mode,
+                auto_vetting,
+                Some(check),
+                &[
+                    ("notes.txt", b"raw notes\n".to_vec()),
+                    (name, contents.clone()),
+                ],
+                vec![
+                    tool_request("list_files", r#"{"directory":"."}"#),
+                    tool_request(
+                        "spawn_processor",
+                        r#"{"reads":["ref:1","ref:2"],"about":"ref:1","instruction":"say","read":true}"#,
+                    ),
+                    processor_reply("SENTINEL-ANSWER-TEXT"),
+                    reply_with("done"),
+                ],
+            );
+            let given_a_picture = processed.sent.iter().any(|body| body.contains(";base64,"));
+            assert_eq!(
+                given_a_picture,
+                name != "other.txt",
+                "{name}: the processor was not given what the case is about"
+            );
+            assert_eq!(
+                processed.told().contains("SENTINEL-ANSWER-TEXT"),
+                released,
+                "{name}, {mode:?}: {}",
+                processed.told()
+            );
+            assert_eq!(processed.checks_made(), checks, "{name}, {mode:?}");
+            assert!(
+                processed
+                    .sent
+                    .iter()
+                    .filter(|body| body.contains(A_CHECK_ASKING))
+                    .all(|body| body.contains("SENTINEL-ANSWER-TEXT")
+                        && !body.contains(";base64,")),
+                "{name}: the check was not handed the answer alone"
+            );
+        }
+    }
+}
+
+/// SPAWN-7 and PROC-16. A choice holds no text, so `read` releases nothing of it and adds no
+/// sentence about why: the result is the one the call without it gets.
+#[test]
+fn a_processor_asked_to_choose_and_to_read_releases_nothing() {
+    let run = |arguments_tail: &str| {
+        processor_script_turn(
+            Task::new("pick one"),
+            bravebot_agent::PermissionMode::Bypass,
+            false,
+            Some(a_safe_check()),
+            &[("notes.txt", "1. one\n2. two\n")],
+            vec![
+                tool_request("list_files", r#"{"directory":"."}"#),
+                tool_request(
+                    "spawn_processor",
+                    &format!(
+                        r#"{{"reads":["ref:1"],"choose_upto":40,"instruction":"pick"{arguments_tail}}}"#
+                    ),
+                ),
+                reply_with("7"),
+                reply_with("done"),
+            ],
+        )
+    };
+    let asked = run(r#","read":true"#);
+    let told = asked.told();
+    assert!(told.contains("holds no text"), "{told}");
+    assert_eq!(told, run("").told(), "the argument changed the result");
+    assert!(releases_by_vet_content(&asked.sink).is_empty());
+}
+
+/// SPAWN-7 and VET-6. An empty answer holds nothing to release, so no check is made over it and
+/// the trail says why.
+#[test]
+fn a_processor_asked_to_read_an_empty_answer_makes_no_check() {
+    let processed = processor_script_turn(
+        Task::new("summarise the notes"),
+        bravebot_agent::PermissionMode::Ask,
+        true,
+        Some(a_safe_check()),
+        &[("notes.txt", "raw notes\n")],
+        vec![
+            tool_request("list_files", r#"{"directory":"."}"#),
+            tool_request(
+                "spawn_processor",
+                r#"{"reads":["ref:1"],"instruction":"summarise","read":true}"#,
+            ),
+            processor_reply(""),
+            reply_with("done"),
+        ],
+    );
+    assert_eq!(processed.checks_made(), 0, "an empty answer was checked");
+    assert!(releases_by_vet_content(&processed.sink).is_empty());
+    let records = empty_output_records(&processed.sink);
+    assert!(
+        records.len() == 1 && records[0].starts_with("vet_content: ref:3 holds 0 bytes"),
+        "the trail does not say that there was nothing to check: {records:?}"
+    );
+}
+
+/// SPAWN-7. A `read` that is not a boolean is refused before a processor is asked for anything.
+#[test]
+fn a_processor_call_whose_read_is_not_a_boolean_is_refused_before_a_processor_is_asked() {
+    let processed = processor_script_turn(
+        Task::new("summarise the notes"),
+        bravebot_agent::PermissionMode::Bypass,
+        false,
+        Some(a_safe_check()),
+        &[("notes.txt", "raw notes\n")],
+        vec![
+            tool_request("list_files", r#"{"directory":"."}"#),
+            tool_request(
+                "spawn_processor",
+                r#"{"reads":["ref:1"],"instruction":"summarise","read":"true"}"#,
+            ),
+            reply_with("done"),
+        ],
+    );
+    assert_eq!(processed.sent.len(), 3, "a processor was asked");
+    let told = processed.told();
+    assert!(
+        told.contains("error: 'read' must be true or false"),
+        "{told}"
+    );
+}
+
 /// What a turn that fetched one page with `read` in its arguments left behind.
 struct FetchedAskingToRead {
     /// Every request the model double received, the checks included.

@@ -37,7 +37,7 @@ full from its next request.
 | [`job_output`](#job_output) | `job`, `kill`, `wait_seconds`, `until_exit`, `read`, `answer` | `send` | no |
 | [`fetch_url`](#fetch_url) | `url` | none | **yes, unless a rule names the host** |
 | [`download_url`](#download_url) | `url`, `path` | none | **yes: the host unless a rule names it, and the destination every time** |
-| [`spawn_processor`](#spawn_processor) | `reads`, `about`, `choose_upto` | `instruction` | no |
+| [`spawn_processor`](#spawn_processor) | `reads`, `about`, `choose_upto`, `read` | `instruction` | no |
 | [`spawn_agent`](#spawn_agent) | `kind` | `task`, `each` | not the call, but its writes and runs do |
 | [`load_skill`](#load_skill) | `name` | none | no |
 | [`search_skills`](#search_skills) | `query` | none | no |
@@ -1099,7 +1099,8 @@ setting. A call to the tool from a delegate is refused, and plan mode and the
 
 Transforms quarantined content the planner was not shown. It spawns an isolated model with no tools,
 no memory and nothing to read but the references named. Its output is quarantined as a new reference,
-which the planner does not see either.
+which the planner does not see unless the text is released as other quarantined content is, by
+`vet_content` or by [`read: true`](../security/vetting.md#asking-for-the-result-in-the-same-call) on the call.
 
 | Parameter | |
 |---|---|
@@ -1107,6 +1108,7 @@ which the planner does not see either.
 | `about` | which of those references this call is about; required when `reads` names more than one |
 | `choose_upto` | a whole number from 2 to 99; asks the processor to choose one entry of a numbered list in what it reads, and is refused together with `about` |
 | `instruction` | what to do with them and what to produce |
+| `read` | ask for the answer in this result, released as `vet_content` would release it; where it is not released, or is longer than one result may hold, it stays a reference. Offered only where `vet_content` is |
 
 
 An answer is for **one** document and may be written **only** to the file the call was about, or, where

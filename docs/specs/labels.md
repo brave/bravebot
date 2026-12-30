@@ -1536,8 +1536,9 @@ arrives at all.
   slot holds what, and any destination or argument of a later call. The `data:` URI held for a picture
   is this client's own writing, a type from the list and the base64 alphabet and nothing else, so
   turning it back into bytes cannot fail on what the picture holds. A picture's pixels reach a model
-  in two ways. A processor is given it, which holds no tools and answers in text the planner cannot
-  read ([PROC-15](processors.md#PROC-15)). The planner is shown it after `vet_content`
+  in two ways. A processor is given it, which holds no tools and answers in text the planner reads
+  only where that answer is released as any processor's answer is
+  ([PROC-15](processors.md#PROC-15)). The planner is shown it after `vet_content`
   ([VET-4](tools/vet-content.md#VET-4)), which is the existing exception for a picture and costs
   there what it costs for a picture read from a file.
 
