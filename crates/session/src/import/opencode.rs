@@ -8,6 +8,7 @@ use super::{Found, OPENCODE, Spoken, assemble, fits_in_a_name, newest_first, pla
 use crate::sessions;
 use rusqlite::{Connection, OpenFlags, Statement};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Why opencode's database could not be read.
@@ -49,8 +50,12 @@ pub fn opencode(database: &Path, project: &Path) -> Result<Vec<Found>, Unreadabl
     }
 
     let mut found: Vec<Found> = Vec::new();
+    // An upgrade can leave a session in both layouts, and the newer one is current, whether or
+    // not anything is taken from it: every id it holds is read from it and nowhere else.
+    let mut current = HashSet::new();
     if newer {
         let parts = has_table(&db, "session_part")?;
+        current = ids_of(&db, "session_v2")?;
         for session in sessions_in(&db, "session_v2", project)? {
             let spoken = said_in_messages(&db, &session.id, parts)?;
             found.extend(session.assemble(spoken));
@@ -58,8 +63,7 @@ pub fn opencode(database: &Path, project: &Path) -> Result<Vec<Found>, Unreadabl
     }
     if older {
         for session in sessions_in(&db, "session", project)? {
-            // An upgrade can leave a session in both layouts, and the newer one is current.
-            if found.iter().any(|one| one.source_id == session.id) {
+            if current.contains(&session.id) {
                 continue;
             }
             let spoken = said_in_parts(&db, &session.id)?;
@@ -76,6 +80,19 @@ pub fn opencode(database: &Path, project: &Path) -> Result<Vec<Found>, Unreadabl
 fn has_table(db: &Connection, name: &str) -> rusqlite::Result<bool> {
     db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1")?
         .exists([name])
+}
+
+/// The id of every session `table` holds.
+fn ids_of(db: &Connection, table: &str) -> rusqlite::Result<HashSet<String>> {
+    let mut query = db.prepare(&format!("SELECT id FROM {table}"))?;
+    let mut rows = query.query([])?;
+    let mut ids = HashSet::new();
+    while let Some(row) = rows.next()? {
+        if let Ok(id) = row.get(0) {
+            ids.insert(id);
+        }
+    }
+    Ok(ids)
 }
 
 /// A session row, before what was said in it is read.
@@ -516,6 +533,43 @@ mod tests {
             read,
             [("ses_both", "newer words"), ("ses_old", "older words")]
         );
+    }
+
+    /// SESSION-32: a session in both layouts is the newer one's, also where the newer copy is
+    /// not one to take and the older one looks like it.
+    #[test]
+    fn an_older_copy_does_not_stand_in_for_a_newer_one_that_is_left_out() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = project("superseded");
+        let other = project("moved");
+        let cwd = root.to_str().expect("utf-8");
+        let (path, db) = database(&root, &format!("{OLDER}{NEWER}"));
+        session(&db, "session_v2", "ses_child", Some("ses_parent"), cwd);
+        session(
+            &db,
+            "session_v2",
+            "ses_elsewhere",
+            None,
+            other.to_str().expect("utf-8"),
+        );
+        session(&db, "session_v2", "ses_silent", None, cwd);
+        for id in ["ses_child", "ses_elsewhere"] {
+            message(&db, id, 1, "user", json!({"text": "newer words"}));
+        }
+        for id in ["ses_child", "ses_elsewhere", "ses_silent"] {
+            session(&db, "session", id, None, cwd);
+            older_message(
+                &db,
+                id,
+                1,
+                json!({"role": "user"}),
+                &[json!({"type": "text", "text": "older words"})],
+            );
+        }
+
+        assert!(opencode(&path, &root).expect("read").is_empty());
     }
 
     /// SESSION-32: the copy is a record that shows the words and sends none of them, holds them as
