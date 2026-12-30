@@ -311,7 +311,7 @@ When the host stops this connection for a session ([HOST-15](local-host.md#HOST-
 
 The pairing ([CLIENT-13](#CLIENT-13)) and the link ([CLIENT-17](#CLIENT-17) to [CLIENT-19](#CLIENT-19)) are behind the `link` feature, which is on by default and which `replay` needs. They use the host's own functions for the key hash, the invitation and the pairing proof, from `bravebot-listener`, and so `ring` and `rustls`. A client built without `link` has the rest: framing, matching answers to requests, the session view, joining a session, sending, answering and cancelling. Its dependency graph for `wasm32-unknown-unknown` holds none of `bravebot-listener`, `bravebot-core`, `ring`, `rustls`, `cc` or `getrandom` 0.2, and `make check-session-wasm` fails where it does.
 
-**Why.** A client that pairs with no one, such as the desktop's, would otherwise link a C build of `ring` and the whole agent core to read lines of JSON, and could not be built for a target with no C compiler and no operating system. The phone's build is unchanged, since the feature is on by default.
+**Why.** A client that pairs with no one, such as the desktop's, would otherwise link a C build of `ring` and the whole agent core to read lines of JSON, and could not be built for a target with no C compiler and no operating system. The phone's build has `link`, since the feature is on by default.
 
 `verified-by: by-construction (contrib/check-wasm-graph.py reads the WebAssembly build's graph for the one package and fails on a link crate, its selftest shows a graph holding each is refused, and make check-session-wasm builds, lints and tests the client without the link feature)`
 
