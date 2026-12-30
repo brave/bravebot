@@ -3657,8 +3657,8 @@ never runs one, however it reads.
 ### CLI-47: `--idempotency-key <key>` runs a one-shot request once, and answers a retry of it with what it ended with
 
 A one-shot run given `--idempotency-key <key>` claims the key before it sends anything. A run without
-the option keeps nothing under this clause and behaves as it always did. A key that is blank, or
-that is the next flag, is refused.
+the option keeps nothing under this clause. A key that is blank, or that is the next flag, is
+refused.
 
 **The request.** A key is used for one request: the working directory and every word of the command
 line after the program name. Those are the person's typed words and nothing else. No byte of a file,
@@ -3722,6 +3722,8 @@ again can repeat what it did to the workspace.
 `verified-by: bravebot_cli::running::bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal`
 `verified-by: bravebot_session::idempotency::a_record_past_the_retention_period_leaves_the_key_unused`
 `verified-by: bravebot_session::idempotency::a_record_a_run_holds_is_not_expired_at_any_age`
+`verified-by: bravebot_session::idempotency::a_record_of_another_version_is_an_error_and_not_an_unused_key`
+`verified-by: bravebot_cli::keyed::a_reply_said_again_to_a_terminal_writes_no_control_character_raw`
 `verified-by: bravebot_session::idempotency::bytes_that_are_not_utf8_are_not_merged_with_their_lossy_reading`
 `verified-by: bravebot_schedule::schedule::the_stored_prompt_is_the_one_word_after_dash_p_unchanged`
 `verified-by: bravebot_session::idempotency::a_record_that_cannot_be_read_is_an_error_and_not_an_unused_key`

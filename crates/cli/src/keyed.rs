@@ -171,6 +171,21 @@ mod tests {
         );
     }
 
+    /// A manifest answer is a slot released as it came, so a terminal would act on what is in it.
+    #[test]
+    fn a_reply_said_again_to_a_terminal_writes_no_control_character_raw() {
+        let outcome = Outcome {
+            status: Ending::Refused.status(),
+            result: r#"{"reply":"a\u001b[2J\nb","identifier":"BB1004","message":"c\u001b]0;d"}"#
+                .to_string(),
+            replied: true,
+        };
+        let (mut reply, mut beside) = (Vec::new(), Vec::new());
+        say_plainly(&mut reply, &mut beside, &outcome, true);
+        assert!(!reply.contains(&0x1b) && !beside.contains(&0x1b));
+        assert_eq!(reply.iter().filter(|&&byte| byte == b'\n').count(), 2);
+    }
+
     #[test]
     fn a_reply_off_its_schema_stays_off_stdout_when_said_again() {
         let (reply, _) = said(

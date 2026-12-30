@@ -472,6 +472,27 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 
+    #[test]
+    fn a_record_of_another_version_is_an_error_and_not_an_unused_key() {
+        let state = tempfile::tempdir().expect("a state directory");
+        let (claimed, _) = owned(state.path(), "k", &request("go"));
+        claimed.dispatched();
+        let another = Record {
+            version: VERSION + 1,
+            request: request("go").0,
+            outcome: Some(outcome()),
+        };
+        std::fs::write(
+            &claimed.record,
+            serde_json::to_vec(&another).expect("a record"),
+        )
+        .expect("written");
+        drop(claimed);
+        let error = claim(state.path(), "k", &request("go"), None, || panic!("free"))
+            .expect_err("not read as this version");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
     #[cfg(unix)]
     #[test]
     fn bytes_that_are_not_utf8_are_not_merged_with_their_lossy_reading() {
