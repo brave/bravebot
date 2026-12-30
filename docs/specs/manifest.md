@@ -43,6 +43,9 @@ The other way a task is run. A turn decides what to do next after each thing it 
 run decides everything first: the planner emits a step list, the kernel refuses it or freezes it,
 and a driver walks it with no model in the control path.
 
+A recipe ([recipes.md](recipes.md)) is a manifest run whose step list the person saved in a file,
+with no planning call.
+
 The default remains the turn loop. This mode is not a stricter policy. The gates are the same;
 what changes is the scope of the precommitment, from one turn to a whole run.
 
@@ -144,6 +147,9 @@ the reads a plan makes of its slots are given no reach under bypass
 
 It may not insert, skip, reorder, or synthesise a step, and there is no handler for a tool the
 schema does not name. If a plan cannot express something, the plan is wrong, not the driver.
+
+A stored recipe's blocks are part of its plan: a `repeat` runs its steps again, and the branches of
+a `parallel` run side by side, as [recipes.md](recipes.md) says. A planner's plan has no blocks.
 
 `edit_file` is unavailable, because locating a passage means having read the file and the planner
 has read nothing. `todo_write` is unavailable because the manifest is already the task list.

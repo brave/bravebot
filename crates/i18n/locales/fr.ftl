@@ -4469,6 +4469,13 @@ btw-answered-beside-a-turn = votre question /btw a reçu une réponse ; { $chord
 # réponse s'affichent au fur et à mesure ; il ne reste donc à dire qu'une exécution commence, où
 # elle a été enregistrée, et ce qui a échoué là où quelque chose a échoué. Qu'une exécution ne soit
 # pas un tour de la conversation tient au mode et non à cette exécution : cela n'est pas dit ici.
+recipe-ask-header = entrée de recette
+recipe-ask-input = { $recipe } a besoin d'une valeur pour { $input }
+recipe-began = la recette { $name } s'exécute ; la session attend ici jusqu'à la fin de l'exécution
+command-workflow = Exécuter l'une de vos recettes : un plan que vous avez écrit et conservé
+workflow-usage = /workflow run prend le nom d'une recette et ses entrées, comme /workflow run tidy note=notes.md
+workflow-takes-no-pictures = /workflow ne prend ni image ni fichier : une recette ne consulte aucun planificateur, donc rien ne les lirait
+bots-layout-refuses-workflow = /workflow n'est pas disponible dans la disposition bots.
 manifest-needs-a-task = /manifest prend la tâche à planifier, comme /manifest résume la documentation
 manifest-began = la tâche entière est planifiée d'abord ; la session attend ici jusqu'à la fin de l'exécution
 manifest-ended-unexpectedly = l'exécution s'est terminée de façon inattendue

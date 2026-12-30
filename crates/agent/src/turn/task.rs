@@ -289,6 +289,10 @@ pub struct Task {
     /// says only that some bytes arrived, and `gh pr diff` carries whatever the author of the
     /// pull request wrote. So the planner is shown a reference, never the bytes.
     pub piped: Option<String>,
+    /// A stored recipe whose steps are this run's plan, in place of one a planner writes
+    /// ([recipes.md](../../../../docs/specs/recipes.md)). Read by a manifest run and by nothing
+    /// else, and set by [`Task::from_recipe`].
+    pub recipe: Option<crate::recipe::Request>,
     /// A prompt of an MCP server the person ran by typing its name at the start of the line.
     ///
     /// The words are the person's own, so they are carried as they are. What the server returns is
@@ -861,6 +865,7 @@ impl Task {
             session_excerpts: Vec::new(),
             images: Vec::new(),
             piped: None,
+            recipe: None,
             dependency_reports: Vec::new(),
             handed: Vec::new(),
             team: None,
@@ -1058,6 +1063,14 @@ impl Task {
     pub fn with_piped_input(mut self, text: impl Into<String>) -> Self {
         self.piped = Some(text.into());
         self
+    }
+
+    /// A manifest run of a stored recipe (RECIPE-9). Its task line, which the plan approval shows,
+    /// is the recipe's name and the input values.
+    pub fn from_recipe(request: crate::recipe::Request) -> Self {
+        let mut task = Self::new(request.line());
+        task.recipe = Some(request);
+        task
     }
 
     /// Run a prompt of an MCP server the session reached, which the turn fetches before it plans.

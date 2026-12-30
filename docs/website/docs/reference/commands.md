@@ -69,6 +69,7 @@ A line beginning with `/` is acted on by the interface itself, in place of being
 | `/checkouts` | `[apply <n> \| remove <n>]` | List kept checkouts, bring their files back, or remove one |
 | `/plan` | `[task]` | Enter plan mode, and start on a task if you give one |
 | `/manifest` | `<task>` | Plan one task in full, show you the plan, then run it with nothing re-planned |
+| `/workflow` | `run <name> [name=value]` | Run one of your recipes: a plan you wrote and kept |
 | `/agent` | `<name> <task>` | Run one of your definitions on a task, by its name |
 | `/memory` | `[withdraw \| restore <name>]` | List each definition's memory and its standing, or withdraw or restore one |
 | `/procedures` | `[show \| approve \| reject \| revoke <name>]` | List your procedure records, or show, approve, reject or revoke one |
@@ -1032,7 +1033,7 @@ session that works under an agent definition given by `--agent` or by a record, 
 session would not keep it. A definition chosen by the `agent` setting does not refuse it, since the
 next session is addressed to it too. It does not wait for a turn to end. A name that is not a layout is refused, and the refusal lists the
 names that exist. In
-the bots layout `/branch`, `/resume`, `/manifest`, `/panel` and `/diff` are refused, since the layout
+the bots layout `/branch`, `/resume`, `/manifest`, `/workflow`, `/panel` and `/diff` are refused, since the layout
 holds only bots and draws no info panel. Before a bot is chosen the prompt takes `/layout`, `?` and
 leaving, and a line sent to a model is refused with a line saying to choose a bot first. The `?` list
 and the slash menu there show only those.
@@ -1201,6 +1202,18 @@ not run at all, decided from the frozen plan before the plan is put to anybody. 
 The desktop window takes the same line in its composer. Typed while a turn runs, it waits until the
 turn ends. It refuses a line with an attached file, so name the file in the task. See
 [From the desktop app](../using/manifest-mode.md#from-the-desktop-app).
+
+## `/workflow run <name> [inputs]`
+
+Runs one of your [recipes](../using/recipes.md): a plan you wrote and kept in your state directory.
+
+```
+/workflow run tidy note=notes.md
+```
+
+No planner is asked. Inputs are `name=value` words, split on spaces. The session asks you for any
+the line leaves out, so type a value that holds a space there. You approve the whole plan before the
+first step, and each write is still put to you. A line with a picture or file on it is refused.
 
 ## `/memory`
 

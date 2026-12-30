@@ -34,6 +34,7 @@ pub(crate) const TASK_FLAGS: [&str; 25] = [
     "-p",
     "--print",
     "--mode",
+    "--recipe",
     "--model",
     "--advisor",
     "--processor-model",

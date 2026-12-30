@@ -863,6 +863,33 @@ impl Held<'_> {
         }
     }
 
+    /// Run a recipe, as `/workflow run <name> [name=value]` asks (RECIPE-14). The words are split
+    /// on spaces, so a value holding one is left out and typed when the run asks for it.
+    pub(super) fn workflow(
+        &mut self,
+        terminal: &mut Tty,
+        config: &Config,
+        rest: &str,
+    ) -> io::Result<()> {
+        let mut words = rest.split_whitespace().map(str::to_string);
+        let (Some("run"), Some(name)) = (words.next().as_deref(), words.next()) else {
+            self.session.note(t!(workflow_usage));
+            return Ok(());
+        };
+        let words: Vec<String> = words.collect();
+        match bravebot_agent::recipe::Request::parse(&name, &words) {
+            Ok(request) => {
+                let request = request.asking_for_missing();
+                let task = request.line();
+                self.plan_run(terminal, config, &task, &[], &[], Some(request))
+            }
+            Err(refused) => {
+                self.session.note(refused.to_string());
+                Ok(())
+            }
+        }
+    }
+
     pub(super) fn manifest(
         &mut self,
         terminal: &mut Tty,
@@ -873,7 +900,23 @@ impl Held<'_> {
     ) -> io::Result<()> {
         if task.is_empty() {
             self.session.note(t!(manifest_needs_a_task));
+            Ok(())
         } else {
+            self.plan_run(terminal, config, task, pasted, attached, None)
+        }
+    }
+
+    /// A manifest run started from this session: one a planner plans, or a recipe's.
+    fn plan_run(
+        &mut self,
+        terminal: &mut Tty,
+        config: &Config,
+        task: &str,
+        pasted: &[AttachedImage],
+        attached: &[Attached],
+        recipe: Option<bravebot_agent::recipe::Request>,
+    ) -> io::Result<()> {
+        {
             // The snapshot holds the spend and the timing as they were before the turn,
             // and this run is charged to that turn, exactly as an aside is: rewinding to
             // it would un-charge requests that really went out, and steps that really
@@ -885,6 +928,7 @@ impl Held<'_> {
                 config,
                 self.workspace,
                 task,
+                recipe,
                 pasted,
                 attached,
                 &mut self.answers.trust,

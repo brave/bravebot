@@ -1084,6 +1084,35 @@ impl Workspace {
                 .is_some_and(|landed| self.landed_name_is_denied(policy, &landed))
     }
 
+    /// Whether `relative` names a regular file inside the workspace, which is what a `repeat`
+    /// block waits for (RECIPE-13). No file is opened and nothing but the answer comes out. A path
+    /// that resolves outside the workspace, or that a `deny` rule about reading covers, is an
+    /// error rather than a no.
+    pub(crate) fn holds_file(
+        &self,
+        permissions: &bravebot_core::permissions::Permissions,
+        relative: &str,
+    ) -> Result<bool, String> {
+        use bravebot_core::permissions::{Decision, Ruling, Subject};
+        let denied =
+            |name: &str| permissions.for_path(Subject::Read, name) == Decision::Ruled(Ruling::Deny);
+        if permissions.denies_any_read() {
+            let landing = self.landing(relative);
+            if denied(relative) || landing.is_not_text() || landing.name().is_some_and(denied) {
+                return Err(format!("a deny rule covers reading {relative}"));
+            }
+        }
+        let resolved = self.resolve(relative).map_err(|e| e.to_string())?;
+        let Ok(lands) = std::fs::canonicalize(resolved) else {
+            return Ok(false);
+        };
+        let root = std::fs::canonicalize(self.root()).map_err(|e| e.to_string())?;
+        if !lands.starts_with(root) {
+            return Err(format!("{relative} is outside the workspace"));
+        }
+        Ok(lands.is_file())
+    }
+
     /// Whether a `deny` rule covers reading `name`, as written or as the file lands once its links
     /// are followed. A landing that is not text is covered, since no rule can be written about it
     /// and its lossy rendering is the name of a different file (PATH-001). Called only while a rule
@@ -12547,6 +12576,64 @@ mod tests {
             sessions.to_string().contains("session records"),
             "{sessions}"
         );
+    }
+
+    /// RECIPE-2. A session opened on the directory holding the state directory reads and writes
+    /// nothing under `recipes`, relative or absolute. The regression it rejects is `recipes` left
+    /// out of [`Workspace::refused_in`], so that a turn writes a plan a later run adopts as the
+    /// person's.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn the_file_tools_refuse_the_recipes_directory() {
+        let (home, _) = home_and_project("recipes-refused");
+        let state = home.join(".bravebot");
+        std::fs::create_dir_all(state.join("recipes")).expect("recipes");
+        std::fs::write(state.join("recipes/tidy.json"), "{}").expect("recipe");
+
+        let holding = Workspace::new(&home).expect("workspace").with_state(&state);
+        for named in [".bravebot/recipes/tidy.json", ".bravebot/recipes/new.json"] {
+            for spelled in [PathBuf::from(named), home.join(named)] {
+                match holding.resolve(spelled.to_str().expect("utf8")) {
+                    Err(WorkspaceError::Escapes {
+                        remedy: Remedy::StateDirectory,
+                        ..
+                    }) => {}
+                    other => panic!("{}: expected a refusal, got {other:?}", spelled.display()),
+                }
+            }
+        }
+    }
+
+    /// RECIPE-13. What a `repeat` asks about a path is answered for a regular file inside the
+    /// workspace and for no other. The regressions it rejects are a `deny` rule about reading that
+    /// the question ignores, under either name of a link, and a link that takes the path outside.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_repeat_condition_answers_for_no_denied_or_outside_path() {
+        use bravebot_core::permissions::{Anchors, Permissions};
+
+        let (home, project) = home_and_project("repeat-holds-file");
+        std::fs::write(home.join("elsewhere"), "x").expect("a file outside");
+        std::fs::write(project.join("done"), "x").expect("done");
+        std::fs::write(project.join("secret"), "x").expect("secret");
+        std::fs::create_dir(project.join("folder")).expect("folder");
+        std::os::unix::fs::symlink(home.join("elsewhere"), project.join("out")).expect("link");
+        std::os::unix::fs::symlink("secret", project.join("alias")).expect("link");
+        let workspace = Workspace::new(&project).expect("workspace");
+        let allowing = Permissions::new();
+        let (denying, rejected) =
+            Permissions::parse(&["Read(secret)".to_string()], &[], &[], &Anchors::none());
+        assert!(rejected.is_empty(), "the rule did not parse");
+
+        assert_eq!(workspace.holds_file(&allowing, "done"), Ok(true));
+        assert_eq!(workspace.holds_file(&allowing, "missing"), Ok(false));
+        assert_eq!(workspace.holds_file(&allowing, "folder"), Ok(false));
+        assert!(workspace.holds_file(&allowing, "out").is_err());
+        assert!(workspace.holds_file(&denying, "secret").is_err());
+        assert!(workspace.holds_file(&denying, "alias").is_err());
+        assert_eq!(workspace.holds_file(&denying, "done"), Ok(true));
     }
 
     #[test]

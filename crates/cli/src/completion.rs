@@ -116,6 +116,7 @@ const FLAGS: [Flag; 63] = [
     flag("answer-shape", None, true),
     flag("goal", None, true),
     flag("max-rounds", None, true),
+    flag("recipe", None, true),
     flag("max-tokens", None, true),
     flag("max-seconds", None, true),
     flag("idempotency-key", None, true),

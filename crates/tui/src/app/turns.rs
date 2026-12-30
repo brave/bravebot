@@ -63,6 +63,7 @@ pub(super) fn manifest_animated(
     config: &Config,
     workspace: &Workspace,
     task: &str,
+    recipe: Option<bravebot_agent::recipe::Request>,
     pasted: &[crate::state::AttachedImage],
     attached: &[crate::state::Attached],
     trust: &mut TrustStore,
@@ -127,7 +128,11 @@ pub(super) fn manifest_animated(
     let asked = task.to_string();
 
     session.begin_aside();
-    session.note(t!(manifest_began));
+    match &recipe {
+        Some(request) => session.note(t!(recipe_began, name = request.name())),
+        None => session.note(t!(manifest_began)),
+    }
+    worker_task.recipe = recipe;
 
     let worker = thread::spawn(move || {
         let mut worker_trust = worker_trust;
@@ -213,6 +218,24 @@ pub(super) fn manifest_animated(
                     let answer =
                         crate::confirm::ask_vouch(terminal, session.wheel_rows(), &request);
                     replying.plainly(session, answer, crate::remote_confirm::Reply::Vouch);
+                }
+                // A recipe asks for the inputs its line left out, before the plan is put
+                // (RECIPE-14). Any other question is refused below, as in any plan.
+                crate::remote_confirm::ToMain::Ask(asking)
+                    if bravebot_agent::recipe::asks_for_inputs(&asking) =>
+                {
+                    mark_title(terminal, crate::title::State::Waiting);
+                    let answers = crate::ask::put(session, &asking, |outstanding| {
+                        crate::ask::ask_within(terminal, outstanding, None)
+                    });
+                    mark_title(terminal, crate::title::State::Working);
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "the worker may have ended, and an answer to nobody has no one to be told"
+                    )]
+                    let _ = replying
+                        .answer_tx
+                        .send(crate::remote_confirm::Reply::Ask(answers));
                 }
                 crate::remote_confirm::ToMain::Exposure(request) => {
                     let answer =

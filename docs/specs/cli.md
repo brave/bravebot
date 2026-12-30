@@ -3802,3 +3802,9 @@ history, and a count the person fixed before the run is one nothing the run read
 `verified-by: bravebot_cli::running::an_output_repair_count_other_than_none_or_one_is_refused`
 `verified-by: bravebot_agent::output_repair::only_a_reply_the_planner_may_read_is_given_to_the_repair`
 `verified-by: bravebot_agent::output_repair::an_unusable_processor_model_sends_no_repair_and_says_so`
+
+## Running a recipe
+
+`bravebot --recipe <name> [name=value ...]` runs a stored recipe in place of a planned run.
+[recipes.md](recipes.md) says what it refuses, who approves the plan, and that it asks for no
+missing input.

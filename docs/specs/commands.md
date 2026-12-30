@@ -45,7 +45,8 @@ Not what any particular command then does. `/add-dir`, `/cd`, `/forget-trust` an
 trust map's, in [trust-map.md](trust-map.md); `/compact` is [compaction.md](compaction.md)'s;
 `/clear` begins a session, which is [sessions.md](sessions.md)'s; `/btw` asks something the
 conversation never sees, and where its answer is drawn is [watching.md](watching.md)'s;
-`/manifest` starts the other kind of run, which is [manifest.md](manifest.md)'s. The `!` prompt is
+`/manifest` starts the other kind of run, which is [manifest.md](manifest.md)'s, and `/workflow run`
+starts one from a recipe the person wrote, which is [recipes.md](recipes.md)'s. The `!` prompt is
 a different surface entirely and is [shell-mode.md](shell-mode.md). `/copy` has no other spec to
 belong to, so what it copies is CMD-11, and neither has `/caffeinate`, so what it holds is CMD-12. `/init` starts an ordinary turn, but the words that turn is given and
 when it is refused are CMD-13. `/review` is the same kind of turn, and what it is given and what
@@ -422,7 +423,7 @@ A command typed while a turn is in flight is one of two kinds, and a column of t
 | Kind | Commands | Enter mid-turn |
 |---|---|---|
 | touches nothing the turn holds | `/cost`; `/context`; `/lsp`; `/open`; `/limit` in every form; `/status`; `/copy`; `/export`; `/rename`, `/issue` and `/pr`; `/issues` and `/prs`; `/note`; `/forget-trust`; `/sandbox` in every form; `/model` and `/model session`, `/theme`, `/effort` and `/effort session`, and `/variant` in every form; `/config`; `/language` in every form; `/crash-reports` in every form; `/advisor`, `/image-model` and `/style` in every form; `/watch` in every form but the one that arms a watch on a path ([FSWATCH-13](file-watches.md#FSWATCH-13)); `/jobs` in every form; `/outputs`; `/sessions`; `/panel`; `/layout`; `/sidebar`; `/diff`; `/todos`; `/caffeinate`; `/voice` in every form; `/redraw`; `/thinking`; `/request`; `/changelog`; `/btw <question>`, which asks over the exchange the turn last sent and holds nothing the turn holds; `/loop` and `/goal` in every form but the one that starts a loop or sets a goal; `/schedule` alone and `/schedule list`, `pending` and `history`; `/mcp` alone and `/mcp list` | carried out as it is typed |
-| everything else | every other command, `/loop <interval> <prompt>`, `/goal <condition>`, `/best-of <models...> -- <prompt>`, every other form of `/schedule` and every other form of `/mcp` | waits for the turn to end |
+| everything else | every other command, `/workflow` in every form, `/loop <interval> <prompt>`, `/goal <condition>`, `/best-of <models...> -- <prompt>`, every other form of `/schedule` and every other form of `/mcp` | waits for the turn to end |
 
 `/layout` is carried out as it is typed so that it can refuse while a turn runs, which it does with a
 line saying why and nothing ended. It is never queued, because a layout opened after the turn ended would

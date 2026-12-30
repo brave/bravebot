@@ -42,6 +42,7 @@ fn every_flag_and_command_the_spec_lists_is_refused() {
         "-p",
         "--print",
         "--mode",
+        "--recipe",
         "--model",
         "--advisor",
         "--processor-model",

@@ -35,6 +35,7 @@
 use crate::slot::SlotId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Range;
 
 /// Which of the three tiers a step belongs to.
 ///
@@ -143,11 +144,69 @@ impl DraftStep {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Draft {
     pub steps: Vec<DraftStep>,
+    /// The blocks over `steps`, which only a stored recipe has: a planner's proposal holds none.
+    pub blocks: Vec<Block>,
 }
 
 impl Draft {
     pub fn new(steps: Vec<DraftStep>) -> Self {
-        Self { steps }
+        Self {
+            steps,
+            blocks: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_blocks(mut self, blocks: Vec<Block>) -> Self {
+        self.blocks = blocks;
+        self
+    }
+}
+
+/// The most branches one `parallel` block may hold, and the most it may run at once (RECIPE-10).
+pub const MAX_BRANCHES: usize = 8;
+
+/// The most passes a `repeat` block may name (RECIPE-12).
+pub const MAX_PASSES: usize = 10;
+
+/// What a `parallel` block does where a branch fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Join {
+    /// Start no further branch and fail the run.
+    All,
+    /// Run every branch and go on.
+    AllSettled,
+}
+
+/// A run of consecutive steps the driver does not walk once from first to last. The steps stay in
+/// the plan's one list, so each keeps its number and its locked routing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Block {
+    /// Branches that run beside each other. The ranges follow one another with no gap.
+    Parallel {
+        join: Join,
+        at_once: usize,
+        branches: Vec<Range<usize>>,
+    },
+    /// Steps run again, up to `max` passes. `until` is a workspace path: the passes stop once it
+    /// names a regular file.
+    Repeat {
+        max: usize,
+        until: Option<String>,
+        steps: Range<usize>,
+    },
+}
+
+impl Block {
+    /// The steps the block holds, or an empty range where it holds none.
+    pub fn span(&self) -> Range<usize> {
+        match self {
+            Self::Parallel { branches, .. } => {
+                let start = branches.first().map_or(0, |branch| branch.start);
+                start..branches.last().map_or(start, |branch| branch.end)
+            }
+            Self::Repeat { steps, .. } => steps.clone(),
+        }
     }
 }
 
@@ -369,11 +428,17 @@ pub struct Manifest {
     /// Words a person reads after a step, set once by whoever knows what the step's definition
     /// fills in for itself. They decide nothing: no check reads them.
     notes: BTreeMap<usize, String>,
+    /// The blocks over `steps`, in order and not overlapping.
+    blocks: Vec<Block>,
 }
 
 impl Manifest {
     pub fn steps(&self) -> &[Step] {
         &self.steps
+    }
+
+    pub fn blocks(&self) -> &[Block] {
+        &self.blocks
     }
 
     /// The plan with a note after some steps, as the line a person approves then reads it.
@@ -412,6 +477,16 @@ impl Manifest {
                     .and_then(Arg::text)
                     .expect("a routing field is text on every validated step");
                 fields.push((format!("step_{index}_{field}"), value.to_string()));
+            }
+        }
+        // The file a `repeat` stops on is a path the driver looks at, so it is locked with the
+        // destinations.
+        for (number, block) in self.blocks.iter().enumerate() {
+            if let Block::Repeat {
+                until: Some(path), ..
+            } = block
+            {
+                fields.push((format!("block_{number}_until"), path.clone()));
             }
         }
         fields
@@ -494,6 +569,11 @@ pub enum ManifestError {
     AnswerRepeated {
         step: usize,
     },
+    /// A `parallel` or `repeat` block breaks one of its rules.
+    InBlock {
+        step: usize,
+        why: &'static str,
+    },
     /// A processor named the same slot twice. Once is a read; twice is a plan that
     /// has not decided what it is asking for.
     DuplicateRead {
@@ -518,6 +598,7 @@ impl ManifestError {
             | Self::ActionFillsSlot { step, .. }
             | Self::ReadAfterAction { step, .. }
             | Self::AnswerRepeated { step }
+            | Self::InBlock { step, .. }
             | Self::DuplicateRead { step, .. } => Some(*step),
         }
     }
@@ -571,6 +652,7 @@ impl fmt::Display for ManifestError {
                 " ({tool}): every read and every processor comes before the first action"
             ),
             Self::AnswerRepeated { .. } => write!(f, ": the plan already answers the user"),
+            Self::InBlock { why, .. } => write!(f, ": {why}"),
             Self::DuplicateRead { slot, .. } => write!(f, ": '{slot}' is read more than once"),
         }
     }
@@ -1227,10 +1309,102 @@ pub(crate) fn validate(draft: &Draft) -> Result<Manifest, ManifestError> {
         });
     }
 
+    check_blocks(&steps, &draft.blocks)?;
+
     Ok(Manifest {
         steps,
         notes: BTreeMap::new(),
+        blocks: draft.blocks.clone(),
     })
+}
+
+/// The rules a block adds to the walk above (RECIPE-10, RECIPE-12).
+///
+/// The walk has already read the steps as one list, which holds each pass of a `repeat` to every
+/// read and processor before the first action. Only what the list cannot say is checked here.
+fn check_blocks(steps: &[Step], blocks: &[Block]) -> Result<(), ManifestError> {
+    const MISPLACED: &str = "a block holds no steps, or its steps are not the plan's next ones";
+    let mut after = 0;
+    for block in blocks {
+        let span = block.span();
+        let refused = |step: usize, why: &'static str| ManifestError::InBlock { step, why };
+        if span.start < after || span.is_empty() || span.end > steps.len() {
+            return Err(refused(span.start, MISPLACED));
+        }
+        after = span.end;
+        match block {
+            Block::Parallel {
+                at_once, branches, ..
+            } => {
+                if branches.len() > MAX_BRANCHES || !(1..=MAX_BRANCHES).contains(at_once) {
+                    return Err(refused(
+                        span.start,
+                        "a parallel block holds 1 to 8 branches and runs 1 to 8 at once",
+                    ));
+                }
+                let mut next = span.start;
+                for branch in branches {
+                    if branch.start != next || branch.is_empty() {
+                        return Err(refused(branch.start, MISPLACED));
+                    }
+                    next = branch.end;
+                    for index in branch.clone() {
+                        let step = &steps[index];
+                        if !matches!(step.tool, "read_file" | "list_files" | "search" | "process") {
+                            return Err(refused(
+                                index,
+                                "a branch holds only FILE_READ, FILE_LIST, FILE_SEARCH and \
+                                 TRANSFORM",
+                            ));
+                        }
+                        let from_another = step.reads.iter().any(|slot| {
+                            steps[span.start..branch.start]
+                                .iter()
+                                .any(|other| other.out_slot.as_ref() == Some(slot))
+                        });
+                        if from_another {
+                            return Err(refused(
+                                index,
+                                "a branch reads only what was written before the block or \
+                                 earlier in itself",
+                            ));
+                        }
+                    }
+                }
+            }
+            Block::Repeat {
+                max,
+                until,
+                steps: body,
+            } => {
+                if !(1..=MAX_PASSES).contains(max) {
+                    return Err(refused(body.start, "a repeat runs 1 to 10 passes"));
+                }
+                if until
+                    .as_deref()
+                    .is_some_and(|path| path.is_empty() || !is_inside_workspace(path))
+                {
+                    return Err(refused(
+                        body.start,
+                        "the file a repeat waits for is a path inside the workspace",
+                    ));
+                }
+                for index in body.clone() {
+                    if !matches!(
+                        steps[index].tool,
+                        "read_file" | "list_files" | "search" | "process" | "write_file"
+                    ) {
+                        return Err(refused(
+                            index,
+                            "a repeat holds only FILE_READ, FILE_LIST, FILE_SEARCH, TRANSFORM \
+                             and FILE_WRITE",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Where the content in a slot came from.
@@ -1333,10 +1507,53 @@ impl Manifest {
                 described = format!("{described}; content from {}", named(&from));
             }
         }
-        match self.notes.get(&index) {
+        if let Some(note) = self.notes.get(&index) {
+            described = format!("{described}; {note}");
+        }
+        match self.block_note(index, spell) {
             Some(note) => format!("{described}; {note}"),
             None => described,
         }
+    }
+
+    /// What the block holding the step at `index` does with it, so a person approving the plan
+    /// reads which steps run beside each other and which run again. Steps are numbered from 1.
+    fn block_note(&self, index: usize, spell: &dyn Fn(&str) -> String) -> Option<String> {
+        let block = self
+            .blocks
+            .iter()
+            .find(|block| block.span().contains(&index))?;
+        let span = block.span();
+        let of = format!("steps {} to {}", span.start + 1, span.end);
+        Some(match block {
+            Block::Parallel {
+                join,
+                at_once,
+                branches,
+            } => {
+                let number = branches.iter().position(|b| b.contains(&index))? + 1;
+                let failing = match join {
+                    Join::All => "a failure stops the run",
+                    Join::AllSettled => "a failed branch does not stop the run",
+                };
+                format!(
+                    "parallel {of}: branch {number} of {}, at most {at_once} at once, {failing}",
+                    branches.len()
+                )
+            }
+            Block::Repeat {
+                max, until: None, ..
+            } => format!("{of} run {max} time(s)"),
+            Block::Repeat {
+                max,
+                until: Some(path),
+                ..
+            } => format!(
+                "{of} run again until the file {} exists, at most {max} time(s), then the run \
+                 fails",
+                spell(path)
+            ),
+        })
     }
 
     /// Every connector act that carries a slot or takes a value from one, with where that content

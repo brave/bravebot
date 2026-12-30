@@ -989,6 +989,7 @@ fn background_start(
     const ONE_SHOT_OPTIONS: &[&str] = &[
         "--goal",
         "--mode",
+        "--recipe",
         "--advisor",
         "--file",
         "--session-ref",
@@ -1235,6 +1236,7 @@ fn prepare_the_run(
     };
     let Invocation {
         prompt,
+        recipe,
         files,
         session_refs,
         mode,
@@ -1304,6 +1306,16 @@ fn prepare_the_run(
     } else {
         None
     };
+
+    // A recipe asks no planner, so piped input would reach nothing and is refused rather than
+    // dropped (RECIPE-7).
+    if recipe.is_some() && piped.is_some() {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_no_pipe_with_a_recipe),
+        ));
+    }
 
     // A run reading lines may be given its first prompt on stdin, so none here is not yet none.
     if prompt.is_empty() && piped.is_none() && !input_lines {
@@ -1613,6 +1625,7 @@ fn prepare_the_run(
             },
         ));
     task = task_from_the_settings(task, &settings, Some(workspace.root()), effort);
+    task.recipe = recipe;
     // Quarantine is off for this run only if the session it continues was opened that way, or, for
     // a new session, if the home layer said so. A continued session never reads today's setting.
     task = task.with_quarantine_off(bravebot_session::store::quarantine_off_for(
@@ -6193,6 +6206,67 @@ mod tests {
         assert_eq!(parsed.prompt, "do a thing");
         let none = parse_invocation(&args(&["do a thing"])).expect("parses");
         assert_eq!(none.output_schema, None);
+    }
+
+    /// RECIPE-7. `--recipe` names the recipe and the other words are its inputs, wherever on the
+    /// line they stand, and the run is a manifest run. The regressions it rejects are a turn run
+    /// with the recipe's name ignored, and an input lost because it came before the flag.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_recipe_flag_makes_a_manifest_run_of_the_named_recipe() {
+        for line in [
+            &["--recipe", "tidy", "note=a b.md", "tone=plain", "--trace"][..],
+            &["note=a b.md", "--recipe", "tidy", "--trace", "tone=plain"][..],
+            &[
+                "--mode",
+                "manifest",
+                "--recipe",
+                "tidy",
+                "note=a b.md",
+                "tone=plain",
+            ][..],
+        ] {
+            let parsed = parse_invocation(&args(line)).expect("parses");
+            let expected = bravebot_agent::recipe::Request::parse(
+                "tidy",
+                &args(&["note=a b.md", "tone=plain"]),
+            )
+            .expect("a request");
+            assert_eq!(parsed.recipe, Some(expected), "{line:?}");
+            assert_eq!(parsed.mode, bravebot_agent::Mode::Manifest, "{line:?}");
+            assert_eq!(
+                parsed.prompt, "recipe tidy note=a b.md tone=plain",
+                "{line:?}"
+            );
+        }
+        let none = parse_invocation(&args(&["do a thing"])).expect("parses");
+        assert_eq!(none.recipe, None);
+        assert_eq!(none.mode, bravebot_agent::Mode::Turn);
+    }
+
+    /// RECIPE-7. What a recipe run would ignore is refused, and so is a line that is not one recipe
+    /// and its inputs. The regressions it rejects are a `--file` read for no planner, a `--mode
+    /// turn` silently overridden, and a bare word taken as a prompt.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_recipe_line_that_says_anything_else_is_refused() {
+        for (line, says) in [
+            (&["--recipe"][..], "--recipe requires"),
+            (&["--recipe", "--trace"][..], "--recipe requires"),
+            (&["--recipe", "../x"][..], "is not a recipe name"),
+            (&["--recipe", "tidy", "note.md"][..], "name=value"),
+            (&["--recipe", "tidy", "--recipe", "other"][..], "--recipe"),
+            (&["--mode", "turn", "--recipe", "tidy"][..], "--mode"),
+            (&["--recipe", "tidy", "--mode", "turn"][..], "--mode"),
+            (&["--recipe", "tidy", "--file", "a.md"][..], "--file"),
+            (
+                &["--recipe", "tidy", "--session-ref", "abc"][..],
+                "--session-ref",
+            ),
+        ] {
+            let refused = parse_invocation(&args(line)).expect_err("must refuse");
+            assert!(refused.contains(says), "{line:?}: {refused}");
+        }
     }
 
     /// CLI-45. `--answer-shape name=path` is kept as the name and the path, may be given more than

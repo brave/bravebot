@@ -89,6 +89,7 @@ pub mod processor;
 pub mod programs;
 pub mod reach;
 pub mod recall;
+pub mod recipe;
 pub mod regex;
 pub mod remembered;
 pub mod repeat;

@@ -861,6 +861,14 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     if let Some(task) = argument_to(line, MANIFEST_COMMAND) {
         return Action::Manifest(task.to_string(), pasted, attached);
     }
+    // A recipe asks no planner, so a picture on the line would reach nothing (RECIPE-14).
+    if let Some(rest) = argument_to(line, WORKFLOW_COMMAND) {
+        if !pasted.is_empty() || !attached.is_empty() {
+            session.note(t!(workflow_takes_no_pictures));
+            return Action::None;
+        }
+        return Action::Workflow(rest.to_string());
+    }
     // The task is the prompt, as it is for `/agent`; the remainder of the line is sent and the typed
     // line is not (CMD-4). The mode is set before the turn begins, so the turn reads plan mode
     // (MODE-8).
@@ -3932,6 +3940,7 @@ fn event_loop(
                 adopt_the_awaited_budget(held.session, config, Some(BUDGET_WAIT));
                 held.manifest(terminal, config, &task, &pasted, &attached)?
             }
+            Action::Workflow(rest) => held.workflow(terminal, config, &rest)?,
             Action::Clear => {
                 if let Some(ended) = held.clear(terminal, None) {
                     return Ok(ended);
