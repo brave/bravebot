@@ -37294,6 +37294,27 @@ fn a_keyed_run_that_was_killed_is_taken_over() {
     }
 }
 
+/// CLI-47: a command that is not a one-shot run refuses the key rather than ignoring it.
+#[test]
+fn a_key_is_refused_on_a_command_that_is_not_a_one_shot_run() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let scratch =
+        Scratch::new("cli-running-keyed-not-a-run").with_settings(&settings_for(&gateway));
+    for line in [
+        &["doctor", "--idempotency-key", "job-3"][..],
+        &["--plain", "--idempotency-key", "job-3"][..],
+        &["sessions", "--idempotency-key", "job-3"][..],
+    ] {
+        let not_a_run = bravebot(&scratch.path, AT_A_GATEWAY, line);
+        let (_, told) = said(&not_a_run);
+        assert_eq!(not_a_run.status.code(), Some(2), "{line:?}: {told}");
+        assert!(
+            told.contains(t!(cli_idempotency_key_needs_a_run)),
+            "{line:?}: {told}"
+        );
+    }
+}
+
 /// CLI-47: a run refused before its request is sent leaves the key free, piped input and incognito
 /// are refused without a record, and a run with no key writes none.
 #[test]
@@ -37316,20 +37337,6 @@ fn a_key_is_not_used_by_a_run_that_sends_nothing() {
         ],
     );
     assert_ne!(refused.status.code(), Some(0));
-
-    for line in [
-        &["doctor", "--idempotency-key", "job-3"][..],
-        &["--plain", "--idempotency-key", "job-3"][..],
-        &["sessions", "--idempotency-key", "job-3"][..],
-    ] {
-        let not_a_run = bravebot(&scratch.path, AT_A_GATEWAY, line);
-        let (_, told) = said(&not_a_run);
-        assert_eq!(not_a_run.status.code(), Some(2), "{line:?}: {told}");
-        assert!(
-            told.contains(t!(cli_idempotency_key_needs_a_run)),
-            "{line:?}: {told}"
-        );
-    }
 
     for key in ["", "--json"] {
         let unnamed = bravebot(

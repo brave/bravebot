@@ -3716,6 +3716,7 @@ again can repeat what it did to the workspace.
 `verified-by: bravebot_cli::running::a_keyed_run_that_was_killed_is_taken_over`
 `verified-by: bravebot_cli::running::a_keyed_run_that_failed_is_answered_with_the_same_failure`
 `verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_that_sends_nothing`
+`verified-by: bravebot_cli::running::a_key_is_refused_on_a_command_that_is_not_a_one_shot_run`
 `verified-by: bravebot_cli::running::a_keyed_run_is_answered_again_with_the_delegates_it_started`
 `verified-by: bravebot_cli::running::an_old_record_still_answers_where_the_retention_period_cannot_be_determined`
 `verified-by: bravebot_cli::running::a_key_whose_record_is_past_the_retention_period_is_unused_again`
