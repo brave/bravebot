@@ -56,6 +56,28 @@ impl RewindStack {
         self.hold();
     }
 
+    /// Add what was written outside a turn to the newest point, so a rewind of the last turn puts
+    /// it back as well (CHECKOUT-17). A path the point already holds keeps the copy it has, which
+    /// is the earlier one. `false` where no point is open, and nothing can put the writes back.
+    #[must_use]
+    pub fn add_backups(&mut self, backups: Vec<Backup>) -> bool {
+        let Some(point) = self.points.last_mut() else {
+            return false;
+        };
+        let held: HashSet<_> = point
+            .backups
+            .iter()
+            .map(|backup| backup.path.clone())
+            .collect();
+        point.backups.extend(
+            backups
+                .into_iter()
+                .filter(|backup| !held.contains(&backup.path)),
+        );
+        self.hold();
+        true
+    }
+
     /// Give up every point.
     ///
     /// A point describes the session as it stood before some turn, so anything that changes the
@@ -188,6 +210,37 @@ mod tests {
             path: std::path::PathBuf::from(path),
             was,
         }
+    }
+
+    /// CHECKOUT-17. Writes made outside a turn join the newest point. Rejects a merge that
+    /// replaces the point's copies, one that lets a later copy win over the turn's own, and one
+    /// that claims cover where no point is open.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn writes_outside_a_turn_join_the_newest_point_and_the_earlier_copy_wins() {
+        let mut s = RewindStack::default();
+        assert!(!s.add_backups(vec![held("/work/one", Before::Nothing)]));
+
+        s.open(snapshot_before(0), "the first thing".into());
+        s.keep_backups(vec![held("/work/one", Before::Bytes(b"turn".to_vec()))]);
+        assert!(s.add_backups(vec![
+            held("/work/one", Before::Bytes(b"later".to_vec())),
+            held("/work/two", Before::Nothing),
+        ]));
+
+        let undone = s.take(1).expect("one point").backups;
+        let copies: Vec<_> = undone
+            .iter()
+            .map(|backup| (backup.path.to_str(), &backup.was))
+            .collect();
+        assert!(
+            matches!(
+                copies.as_slice(),
+                [(Some("/work/one"), Before::Bytes(first)), (Some("/work/two"), Before::Nothing)]
+                    if first == b"turn"
+            ),
+            "{copies:?}"
+        );
     }
 
     /// A snapshot describes the session as it stood before the last turn. Once something other

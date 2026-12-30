@@ -4527,3 +4527,89 @@ fn clearing_a_pick_puts_the_context_budget_back_to_the_default_until_a_listing_s
         "the replaced model's window stayed in force"
     );
 }
+
+/// CHECKOUT-17. What `/checkouts apply` brings back over a file of the person's is put back by
+/// `/undo`, which is driven here through the command itself. Rejects a command that leaves the
+/// workspace's backups for the next turn to discard.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_typed_checkouts_apply_is_undone_by_undo() {
+    use bravebot_agent::workspace::SessionCheckout;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let base = crate::test_profile::project("bravebot-app-checkouts-apply-undo");
+    let root = base.join("project");
+    std::fs::create_dir_all(&root).expect("create");
+    let (mut workspace, mut session, mut stored, mut conversation, mut answers) =
+        a_session_to_branch(&root);
+    let state = bravebot_agent::home::directory().expect("a state directory");
+    std::fs::create_dir_all(&state).expect("create");
+    let kept_at = state
+        .canonicalize()
+        .expect("canonical")
+        .join("checkouts")
+        .join(bravebot_agent::home::key_for(workspace.root()))
+        .join("c1");
+    std::fs::create_dir_all(&kept_at).expect("create");
+    std::fs::create_dir_all(workspace.root().join(".git/worktrees/c1")).expect("create");
+    std::fs::write(kept_at.join("a.txt"), "from the delegate\n").expect("delegate's file");
+    let target = workspace.root().join("a.txt");
+    std::fs::write(&target, "the person's own\n").expect("the person's file");
+    let mut kept = SessionCheckout {
+        applied: false,
+        id: "c1".into(),
+        path: kept_at,
+        repository: workspace.root().join(".git"),
+        commit: "0123456789abcdef0123456789abcdef01234567".into(),
+        delegate: bravebot_core::delegate::DelegateId::nth(1),
+        worked_in: false,
+        candidates: Default::default(),
+        size: None,
+    };
+    kept.candidates.named.insert("a.txt".to_string());
+    assert!(
+        workspace
+            .restore_session_checkouts(&state, &[kept])
+            .is_empty(),
+        "the fixture's checkout was not taken back"
+    );
+
+    let mut scratch = None;
+    let settings = bravebot_config::Settings::default();
+    let run_settings = RunSettings::from_settings(&settings);
+    let config = a_config_needing_no_sign_in();
+    let mut terminal = ratatui::Terminal::with_options(
+        ratatui::backend::CrosstermBackend::new(io::stdout()),
+        ratatui::TerminalOptions {
+            viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 100, 40)),
+        },
+    )
+    .expect("a terminal");
+    let mut held = Held {
+        session: &mut session,
+        conversation: &mut conversation,
+        stored: &mut stored,
+        answers: &mut answers,
+        workspace: &mut workspace,
+        scratch: &mut scratch,
+        settings: &settings,
+        run_settings: &run_settings,
+    };
+    {
+        let _script = crate::input::script::hold([TermEvent::Key(key(KeyCode::Char('y')))]);
+        held.apply_checkout(&mut terminal, &config, "c1", &["a.txt".to_string()]);
+    }
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("brought back"),
+        "from the delegate\n"
+    );
+
+    held.rewind_steps(&mut bravebot_agent::confirm::Unattended, 1);
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("put back"),
+        "the person's own\n",
+        "/undo did not put back the file the apply replaced"
+    );
+}

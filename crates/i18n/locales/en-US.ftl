@@ -6269,6 +6269,7 @@ checkouts-command-takes =
 # Followed by a line for each file, as the write gate worded it.
 checkouts-applied = files from checkout { $id } were brought back:
 checkouts-not-applied = nothing from checkout { $id } was brought back:
+checkouts-applied-not-rewound = /undo does not cover these files, since there is no turn it can go back to.
 checkouts-removed = checkout { $id } at { $path } is removed
 checkouts-not-removed = checkout { $id } at { $path } could not be removed, and is still kept
 checkouts-worked-from =

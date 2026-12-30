@@ -1203,8 +1203,12 @@ puts back nothing there. A write in a checkout, and a program run in one, mark t
 coverage with a `checkout` gap, which `/undo` names as delegate checkouts beside the other causes.
 A file brought back from a checkout is written through the gate a `write_file` takes
 ([CHECKOUT-14](#CHECKOUT-14)), which keeps what the file held before, so a rewind puts it back as it
-does any write.
+does any write. A `/checkouts apply` is typed between turns, so what it wrote joins the newest rewind
+point, which keeps the earlier copy of a path it already holds. Where there is no point, the command
+says that `/undo` does not cover the files.
 
+`verified-by: bravebot_session::rewind::writes_outside_a_turn_join_the_newest_point_and_the_earlier_copy_wins`
+`verified-by: bravebot_tui::app::tests::commands_other::a_typed_checkouts_apply_is_undone_by_undo`
 `verified-by: bravebot_agent::workspace::a_write_in_a_checkout_is_a_gap_in_the_sessions_rewind_coverage`
 `verified-by: bravebot_agent::workspace::a_command_gap_in_a_checkout_is_also_a_checkout_gap_in_the_sessions_coverage`
 `verified-by: bravebot_agent::turn::a_file_brought_back_from_a_checkout_is_put_back_by_a_rewind`
