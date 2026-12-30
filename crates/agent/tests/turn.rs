@@ -138986,29 +138986,29 @@ fn the_files_a_delegates_program_changed_are_named_in_the_trail_and_to_no_model(
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_files_changed_across_a_background_command_are_recorded_when_it_ends() {
+    let looked = tool_request(
+        "job_output",
+        r#"{"job":"job:1","wait_seconds":90,"until_exit":true}"#,
+    );
+    let waited = tool_request("run", r#"{"command":"./wait-for-file"}"#);
     for (test, body, then) in [
         (
             "changed-paths-job-looked-at",
             NAMES_ITS_FILE.to_string(),
-            vec![tool_request(
-                "job_output",
-                r#"{"job":"job:1","wait_seconds":90,"until_exit":true}"#,
-            )],
+            Some(looked),
         ),
+        // Nothing looks at the job, so its end reaches the conversation by itself, and the turn
+        // goes on until a request says it has.
         (
             "changed-paths-job-delivered",
             NAMES_ITS_FILE.to_string(),
-            // Nothing looks at the job, so its end reaches the conversation by itself.
-            vec![
-                tool_request("run", r#"{"command":"./wait-for-file"}"#),
-                tool_request("run", r#"{"command":"sleep 3"}"#),
-            ],
+            None,
         ),
+        // Waits for the program's write and leaves it running for the turn's end to stop.
         (
             "changed-paths-job-stopped",
             format!("{NAMES_ITS_FILE}\nsleep 120"),
-            // Waits for the program's write and leaves it running for the turn's end to stop.
-            vec![tool_request("run", r#"{"command":"./wait-for-file"}"#)],
+            Some(waited),
         ),
     ] {
         let scratch = Scratch::new(test);
@@ -139016,17 +139016,16 @@ fn the_files_changed_across_a_background_command_are_recorded_when_it_ends() {
         a_script(
             &scratch.path,
             "wait-for-file",
-            "while [ ! -f zq-bg-output.dat ]; do sleep 0.1; done",
+            "n=0; while [ ! -f zq-bg-output.dat ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done",
         );
         let workspace = Workspace::new(&scratch.path).expect("workspace");
-        let mut replies = vec![tool_request(
-            "run",
-            r#"{"command":"./make-file bg","background":true}"#,
-        )];
-        replies.extend(then);
-        replies.push(tool_request("run", r#"{"command":"true"}"#));
-        replies.push(reply_with("done"));
-        let (endpoint, _received) = serve_sequence(replies);
+        let start = tool_request("run", r#"{"command":"./make-file bg","background":true}"#);
+        let nothing = tool_request("run", r#"{"command":"true"}"#);
+        let delivered = then.is_none();
+        let (endpoint, received) = match then {
+            Some(then) => serve_sequence(vec![start, then, nothing, reply_with("done")]),
+            None => serve_until_job_1_finishes_after(vec![start, nothing]),
+        };
         let mut sink = RecordingSink::new();
         let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
         turns::run_with_trust(
@@ -139040,6 +139039,14 @@ fn the_files_changed_across_a_background_command_are_recorded_when_it_ends() {
         )
         .expect("turn runs");
 
+        if delivered {
+            assert!(
+                every_request(&received)
+                    .iter()
+                    .any(|body| body.contains(JOB_1_FINISHED)),
+                "{test}: the job's end was not delivered, so this is not the case under test"
+            );
+        }
         let records = changed_records(&sink);
         let jobs: Vec<_> = records
             .iter()
