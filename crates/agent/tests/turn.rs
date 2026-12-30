@@ -132427,7 +132427,7 @@ fn a_processor_asked_to_read_what_it_says_of_a_picture_releases_as_for_text() {
                 processed
                     .sent
                     .iter()
-                    .filter(|body| body.contains("\"classify\""))
+                    .filter(|body| body.contains(A_CHECK_ASKING))
                     .all(|body| body.contains("SENTINEL-ANSWER-TEXT")
                         && !body.contains(";base64,")),
                 "{name}: the check was not handed the answer alone"
