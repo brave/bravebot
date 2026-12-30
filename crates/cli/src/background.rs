@@ -660,8 +660,8 @@ fn one_line(text: &str) -> String {
 /// What `bravebot --plain` does about a session already running in the directory it was started
 /// in (BG-20): `None` where it goes on to start one of its own, and otherwise how it ended.
 ///
-/// `not_taken` is a flag the line carried that joining would not apply, so a line holding one is
-/// refused rather than joined without it. An incognito session reads no
+/// `not_taken` is a flag the line carried that joining would not apply, so a line holding one says
+/// the running session is not joined and starts its own. An incognito session reads no
 /// roster, and a line with no terminal on standard input is left to the start, which refuses it.
 /// Where no session runs in the background (BG-1) there is none to join.
 pub(crate) fn attach_in_this_directory(not_taken: Option<&str>) -> Option<ExitCode> {
@@ -685,10 +685,11 @@ pub(crate) fn attach_in_this_directory(not_taken: Option<&str>) -> Option<ExitCo
     // session, and where there is none any more the start below is what was asked for.
     let seen = roster.get(id).filter(|seen| seen.live)?;
     if let Some(flag) = not_taken {
-        return Some(fail(
-            Ending::Argument,
-            t!(plain_running_takes_no_flag, id = short_id(id), flag = flag),
-        ));
+        eprintln!(
+            "{}",
+            t!(plain_running_not_joined, id = short_id(id), flag = flag)
+        );
+        return None;
     }
     eprintln!("{}", t!(plain_joining, id = short_id(id)));
     Some(talk(&roster, &seen).code())

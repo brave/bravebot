@@ -974,7 +974,9 @@ entry's lock, whatever it is doing.
 
 Two paths name the same directory where both resolve to the same one when the line is typed, so a
 link to the directory matches it. A directory above or beneath it does not. An entry whose path is
-relative or no longer resolves matches nothing.
+relative or no longer resolves matches nothing. Neither does one whose path holds the replacement
+character (U+FFFD): an entry holds its directory as text, so a path that was not text is stored with
+that character in it and can spell a different directory.
 
 `--fresh`, written after `--plain`, starts a new session and reads no roster. An incognito session
 ([incognito.md](incognito.md)) reads none either and starts, and so does a system that runs no
@@ -983,8 +985,9 @@ session in lines, and attaches to nothing.
 
 A running session works under what it was started with. So a line that would join one and carries
 a flag that joining would not apply (`--agent`, `--dangerously-skip-permissions`, a flag that
-replaces or adds to the system prompt, or one of those `--bg` refuses) is refused, naming the flag,
-and attaches to nothing. The same line starts a new session where nothing is running there.
+replaces or adds to the system prompt, or one of those `--bg` refuses) attaches to nothing. It says
+which session is running and which flag joining would not apply, and starts a new session with the
+flag.
 
 Which session is joined is settled from the roster's ids, directories and locks alone. No name, no
 prompt and no other byte of an entry chooses it or is printed by the sentences above, and no part of
@@ -994,9 +997,11 @@ it reaches a planner.
 otherwise has to list the sessions and copy an id to reach it. Two sessions there leave the choice
 to the person: joining the newer one would send a prompt to a session they did not pick. Joining
 one while dropping `--agent` or a flag that narrows what a session may do would run the person's
-words under rules they did not ask for.
+words under rules they did not ask for. A new session applies the flag, so refusing the line would
+only make the person type it again with `--fresh`.
 
 `verified-by: bravebot_session::jobs::a_running_session_is_found_by_its_directory_and_nothing_else_is`
+`verified-by: bravebot_session::jobs::a_session_in_a_directory_that_is_not_text_is_not_found_from_its_lookalike`
 `verified-by: bravebot_cli::running::a_plain_session_joins_the_one_running_in_its_directory_unless_fresh_or_incognito`
 `verified-by: bravebot_cli::running::a_plain_session_starts_its_own_where_nothing_runs_in_its_directory`
 `verified-by: bravebot_cli::running::a_plain_session_joins_neither_of_two_and_none_with_a_flag_it_would_drop`

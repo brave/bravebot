@@ -111,7 +111,7 @@ cli-plain-takes-nothing-else =
     est une autre manière de démarrer.
 plain-joining = La session { $id } est déjà en cours dans ce répertoire, ce terminal la rejoint donc. Pour démarrer plutôt une nouvelle session : bravebot --plain --fresh
 plain-several-running = Plusieurs sessions sont en cours dans ce répertoire : { $ids }. Rejoignez-en une avec bravebot attach <id>, ou démarrez-en une nouvelle avec bravebot --plain --fresh.
-plain-running-takes-no-flag = La session { $id } est en cours dans ce répertoire, et la rejoindre n'appliquerait pas { $flag }. Démarrez une nouvelle session avec --plain --fresh, ou retirez { $flag } pour la rejoindre.
+plain-running-not-joined = La session { $id } est en cours dans ce répertoire, et la rejoindre n'appliquerait pas { $flag }, une nouvelle session démarre donc. Pour rejoindre celle en cours, retirez { $flag }.
 # Dit lorsque la question de démarrage n'est pas posée parce qu'une session antérieure ici a reçu
 # l'ordre de retenir la réponse (TRUST-23). Une session en lignes n'a pas de commandes à barre
 # oblique, donc les moyens de se faire reposer la question sont ceux qu'elle peut nommer.

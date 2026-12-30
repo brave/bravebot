@@ -112,7 +112,7 @@ cli-plain-takes-nothing-else =
 # Said by --plain before it joins the one background session running in this directory.
 plain-joining = Session { $id } is already running in this directory, so this terminal joins it. To start a new session instead: bravebot --plain --fresh
 plain-several-running = More than one session is running in this directory: { $ids }. Join one with bravebot attach <id>, or start a new one with bravebot --plain --fresh.
-plain-running-takes-no-flag = Session { $id } is running in this directory, and joining it would not apply { $flag }. Start a new session with --plain --fresh, or drop { $flag } to join it.
+plain-running-not-joined = Session { $id } is running in this directory, and joining it would not apply { $flag }, so this starts a new session. To join the running one, drop { $flag }.
 # Said where the startup question was not put because an earlier session here was answered yes and
 # the yes was kept (TRUST-23). A session in lines has no slash commands, so the ways to be asked again are
 # the ones it can name: the command in the interface that draws, or the lines in the file. The

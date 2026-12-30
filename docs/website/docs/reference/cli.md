@@ -899,8 +899,8 @@ not. Where several are running there, the line is refused and names their ids.
 `bravebot --plain --fresh` starts a new session whatever is running. So do `--incognito`, which
 reads no list of sessions, and a directory where nothing is running. A session that is already
 running keeps what it was started with, so a line with `--agent`, `--settings`,
-`--dangerously-skip-permissions` or another flag that would not reach it is refused rather than
-joined without the flag.
+`--dangerously-skip-permissions` or another flag that would not reach it does not join it: it says
+so and starts a new session with the flag.
 
 **What it does not have**, each being a thing the interface draws or a thing that needs what it
 draws: the scroller and its search, the key list, the slash commands, `@` naming a file, a picture on

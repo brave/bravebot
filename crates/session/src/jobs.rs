@@ -600,6 +600,10 @@ impl Roster {
     /// Made from [`Roster::facts`] alone, so no name and no prompt has a say in the answer. Both
     /// paths are resolved on the file system at lookup, so two spellings of one directory match. A
     /// stored path that is relative or no longer resolves matches nothing.
+    ///
+    /// An entry holds its directory as text, so bytes that were not text are stored as U+FFFD and
+    /// the stored path can spell another directory. A stored path holding that character matches
+    /// nothing.
     pub fn live_in(&self, here: &Path) -> Vec<String> {
         let (Ok(here), Ok(entries)) = (here.canonicalize(), std::fs::read_dir(&self.root)) else {
             return Vec::new();
@@ -611,6 +615,7 @@ impl Roster {
                 let facts = self.facts(&id)?;
                 let there = Path::new(&facts.directory);
                 (facts.live
+                    && !facts.directory.contains(char::REPLACEMENT_CHARACTER)
                     && there.is_absolute()
                     && there.canonicalize().is_ok_and(|there| there == here))
                 .then_some(id)
@@ -1563,6 +1568,37 @@ mod tests {
         entry(B, Path::new("."), State::Idle);
         let here = std::env::current_dir().expect("a working directory");
         assert!(roster.live_in(&here).is_empty(), "a relative stored path");
+
+        let replaced = dir.path().join("work\u{FFFD}");
+        std::fs::create_dir(&replaced).expect("a directory");
+        entry(B, &replaced, State::Idle);
+        assert!(
+            roster.live_in(&replaced).is_empty(),
+            "a stored path that may stand for other bytes"
+        );
+    }
+
+    /// BG-20: a directory whose name is not text and the directory its lossy rendering spells are
+    /// two directories, and a session in one is not found from the other. The regression it rejects
+    /// is a match made on the rendering an entry stores. Linux, because APFS refuses such a name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_session_in_a_directory_that_is_not_text_is_not_found_from_its_lookalike() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let (dir, roster) = roster();
+        let bytes = dir.path().join(std::ffi::OsStr::from_bytes(b"work\xff"));
+        let lookalike = dir.path().join("work\u{FFFD}");
+        for directory in [&bytes, &lookalike] {
+            std::fs::create_dir(directory).expect("a directory");
+        }
+        let job = Job::starting(A.to_string(), &bytes, "fix the build", Mode::Ask);
+        roster.publish(&job).expect("published");
+        let _lease = roster.claim(A).expect("claim").expect("held by nobody");
+
+        assert!(roster.live_in(&lookalike).is_empty(), "from the lookalike");
+        assert!(roster.live_in(&bytes).is_empty(), "from its own directory");
     }
 
     /// BG-4: the roster holds exactly the named fields, so a reader of the file can check that

@@ -773,7 +773,7 @@ fn main() -> ExitCode {
                 return refused_with_the_usage(as_json, t!(cli_plain_takes_nothing_else));
             }
             // A session already running here is joined instead, unless a new one was asked for
-            // (BG-20). It was started without these flags, so none of them would apply to it.
+            // (BG-20). It was started without these flags, so a line holding one is not joined.
             let not_taken = carried
                 .as_deref()
                 .or(skip_permissions.then_some(bypass_flag))

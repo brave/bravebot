@@ -21854,6 +21854,21 @@ fn a_plain_session_joins_the_one_running_in_its_directory_unless_fresh_or_incogn
             bytes.extend(chunk);
         }
     }
+    // The input stays open until the terminal's output ends, so a client that went on to read
+    // another line is reported here and does not hang the test.
+    loop {
+        match drawn.recv_timeout(Duration::from_secs(60)) {
+            Ok(chunk) => bytes.extend(chunk),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                joined.kill().ok();
+                panic!(
+                    "never ended after /detach: {}",
+                    String::from_utf8_lossy(&bytes)
+                );
+            }
+        }
+    }
     let status = joined.wait().expect("the join ends");
     drop(keys);
     reader.join().expect("the reader ends");
@@ -21928,10 +21943,10 @@ fn a_plain_session_starts_its_own_where_nothing_runs_in_its_directory() {
     assert!(started_its_own(&transcript), "{transcript}");
 }
 
-/// BG-20: where a running session would not work under a flag the line carried, the line is refused
-/// and names it, and where two are running neither is joined and both ids are named. The
-/// regressions it rejects are a flag dropped on the way into a session, and one of two sessions
-/// chosen for the person.
+/// BG-20: where a running session would not work under a flag the line carried, the line says so,
+/// names the flag and starts its own, and where two are running neither is joined and both ids are
+/// named. The regressions it rejects are a flag dropped on the way into a session, a line refused
+/// for a flag a new session applies, and one of two sessions chosen for the person.
 #[cfg(unix)]
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -21961,13 +21976,17 @@ fn a_plain_session_joins_neither_of_two_and_none_with_a_flag_it_would_drop() {
             "--append-system-prompt",
         ),
     ] {
-        let (status, transcript) = a_plain_line_in(&home, &work, arguments);
-        assert_eq!(status, Some(2), "{flag}: {transcript}");
-        let refusal = format!(
-            "Session 3f2a9c1e is running in this directory, and joining it would not apply {flag}."
+        let (_, transcript) = a_plain_line_in(&home, &work, arguments);
+        let said = format!(
+            "Session 3f2a9c1e is running in this directory, and joining it would not apply \
+             {flag}, so this starts a new session."
         );
-        assert!(transcript.contains(&refusal), "{flag}: {transcript}");
+        assert!(transcript.contains(&said), "{flag}: {transcript}");
         assert!(!transcript.contains("Attached to"), "{flag}: {transcript}");
+        // No agent of that name exists, so that line's new session ends at the name.
+        if flag != "--agent" {
+            assert!(transcript.contains(" in lines, "), "{flag}: {transcript}");
+        }
     }
 
     let (mut second, _other) = a_started_host_for(&home, &gateway, "{}", &[], OTHER);
