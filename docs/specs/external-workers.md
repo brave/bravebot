@@ -149,12 +149,19 @@ it is refused, since a worker is sent no report of the tasks it would depend on.
 A worker may read the workspace, its own program and the files its `reads` names, write one new
 directory that is removed afterwards, and reach the hosts its `allowedHosts` names, with no network
 where it names none. Its standard error is discarded. It is not started where this machine cannot
-confine it, or where the workspace holds credentials. Its process group is killed when its delegate
-ends.
+confine it, or where the workspace is, is inside or holds a place credentials are kept. Its process
+group is killed when its delegate ends.
+
+A `reads` file in the state directory is not granted, as none is to a server
+([SERVERS-10](mcp-servers.md#SERVERS-10)), since bravebot keeps its own keys there. The other
+places such a path is refused for are not refused here: the person declared the file for this
+program, and the program's own sign-in may be kept in one.
 
 **Why.** A file a worker writes into a trusted directory would be read as trusted.
 
-`verified-by: none`
+`verified-by: bravebot_agent::external_worker::a_worker_writes_only_its_own_directory_reaches_no_network_and_leaves_no_process`
+`verified-by: bravebot_agent::external::a_workspace_that_holds_credentials_or_lies_among_them_starts_no_worker`
+`verified-by: bravebot_agent::external::a_declared_read_in_the_state_directory_is_not_granted`
 
 <a id="WORKER-11"></a>
 ### WORKER-11: a worker's delegate answers by reference

@@ -86,6 +86,24 @@ pub(crate) fn run(
         ));
     }
 
+    let not_started = |reason: String| {
+        t!(
+            delegate_worker_not_started,
+            definition = &definition,
+            alias = alias,
+            reason = reason
+        )
+        .to_string()
+    };
+    // The protocol carries the directory as text, so one that is not text is refused before the
+    // person is asked and before anything is started.
+    let Some(cwd) = workspace.to_str() else {
+        return Err(unfinished(
+            notices,
+            not_started(t!(delegate_worker_directory_not_text).to_string()),
+        ));
+    };
+
     let recording = crate::shared::Lent::new(sink);
     let mut lent = recording.turn();
     let mut routing = bravebot_core::policy::Routing::new();
@@ -139,23 +157,17 @@ pub(crate) fn run(
         .before_mcp_call(alias, TOOL, arguments)
         .map_err(|_| unfinished(notices, not_approved()))?;
 
-    let not_started = |reason: String| {
-        t!(
-            delegate_worker_not_started,
-            definition = &definition,
-            alias = alias,
-            reason = reason
-        )
-        .to_string()
-    };
-    let (running, mut client) = start(alias, worker, workspace, notices)
-        .map_err(|reason| unfinished(notices, not_started(reason)))?;
-    let Some(cwd) = workspace.to_str() else {
-        return Err(unfinished(
-            notices,
-            not_started(t!(delegate_worker_directory_not_text).to_string()),
-        ));
-    };
+    let profile = crate::home::profile();
+    let state = crate::home::directory();
+    let (running, mut client) = start(
+        alias,
+        worker,
+        workspace,
+        profile.as_deref(),
+        state.as_deref(),
+        notices,
+    )
+    .map_err(|reason| unfinished(notices, not_started(reason)))?;
 
     let within = seeded.deadline.map_or(worker.timeout, |deadline| {
         worker
@@ -313,14 +325,12 @@ impl Drop for Running {
 /// Start the declared program under confinement: it may read the workspace, its own program and
 /// the files its declaration names, write one new directory, and reach the hosts it names. Where
 /// this machine cannot hold it to that, it is not started.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one confinement policy, built up and then started under"
-)]
 fn start(
     alias: &str,
     worker: &Worker,
     workspace: &Path,
+    profile: Option<&Path>,
+    moved: Option<&Path>,
     notices: &mut Vec<String>,
 ) -> Result<(Running, Client), String> {
     let sandbox = bravebot_sandbox::for_current_platform().map_err(|error| error.to_string())?;
@@ -340,19 +350,12 @@ fn start(
         .canonicalize()
         .map_err(|error| error.to_string())?;
     let workspace = workspace.to_path_buf();
-    let profile = crate::home::profile();
-    let moved = crate::home::directory();
     if directory.starts_with(&workspace) {
         return Err(t!(delegate_worker_workspace_holds_scratch).to_string());
     }
-    if crate::confine::reaching_credentials(
-        prelude,
-        profile.as_deref(),
-        moved.as_deref(),
-        std::iter::once(&workspace),
-    )
-    .is_some()
-    {
+    // The policy below has no row refusing a location inside a directory it grants, so a
+    // workspace above one is refused as one inside it is.
+    if crate::confine::overlapping_credentials(prelude, profile, moved, &workspace) {
         return Err(t!(delegate_worker_workspace_holds_credentials).to_string());
     }
 
@@ -379,22 +382,11 @@ fn start(
     let mut policy = base(prelude, &directory, developer.as_deref(), None)
         .allow_read(&workspace)
         .starting_in(&workspace);
-    for read in crate::confine::server_program_reads(
-        program,
-        &searched,
-        profile.as_deref(),
-        moved.as_deref(),
-    ) {
+    for read in crate::confine::server_program_reads(program, &searched, profile, moved) {
         policy = policy.allow_read(read);
     }
-    for file in &worker.reads {
-        if leads_to_a_network_path(file) {
-            continue;
-        }
-        let resolved = file.canonicalize().is_ok_and(|resolved| &resolved == file);
-        if resolved && file.is_file() {
-            policy = policy.allow_read(file);
-        }
+    for file in declared_reads(&worker.reads, moved) {
+        policy = policy.allow_read(file);
     }
 
     // A declaration with no hosts is a worker with no network, whatever the session's setting is.
@@ -439,6 +431,23 @@ fn start(
         return Err(t!(delegate_worker_not_confined_here).to_string());
     };
     Ok((running, Client::new(alias, stdin, stdout)))
+}
+
+/// The declared files a worker is granted: each the canonical name of a file, on this machine and
+/// outside the state directory. That directory holds bravebot's own keys and tokens. The other
+/// places a path is refused for are not refused here, since the person declared this file for this
+/// program, and its own sign-in may be kept in one.
+fn declared_reads<'a>(
+    reads: &'a [PathBuf],
+    state: Option<&Path>,
+) -> impl Iterator<Item = &'a PathBuf> {
+    let state = state.map(|state| state.canonicalize().unwrap_or_else(|_| state.to_path_buf()));
+    reads.iter().filter(move |file| {
+        !leads_to_a_network_path(file)
+            && file.canonicalize().is_ok_and(|resolved| &resolved == *file)
+            && file.is_file()
+            && state.as_ref().is_none_or(|state| !file.starts_with(state))
+    })
 }
 
 /// Puts a worker's permission request to the person (WORKER-4).
@@ -531,5 +540,76 @@ fn permission_form<S: Sink>(
             numbers: vec![false, false],
             opening: None,
         }),
+    }
+}
+
+#[cfg(all(test, unix))]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+mod tests {
+    use super::*;
+
+    /// An empty directory under the scratch root, by its canonical name.
+    fn scratch(name: &str) -> PathBuf {
+        let path = crate::testutil::scratch_dir(name);
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "there is nothing to remove on a first run"
+        )]
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create scratch");
+        path.canonicalize().expect("scratch")
+    }
+
+    // Rejects a start that grants a workspace above a credential location, which the policy would
+    // make readable with everything under it.
+    #[test]
+    fn a_workspace_that_holds_credentials_or_lies_among_them_starts_no_worker() {
+        if !bravebot_sandbox::for_current_platform()
+            .is_ok_and(|sandbox| sandbox.capabilities().governs_sockets_with_a_path)
+        {
+            return;
+        }
+        let root = scratch("external-worker-credentials");
+        let home = root.join("home");
+        for directory in [home.join(".ssh"), root.join("work")] {
+            std::fs::create_dir_all(directory).expect("create");
+        }
+        let worker = Worker {
+            command: vec!["/bin/cat".to_string()],
+            env: Vec::new(),
+            reads: Vec::new(),
+            allowed_hosts: Vec::new(),
+            timeout: Duration::from_secs(1),
+        };
+        let started = |workspace: &Path| {
+            start("w", &worker, workspace, Some(&home), None, &mut Vec::new()).map(drop)
+        };
+
+        let refused = Err(t!(delegate_worker_workspace_holds_credentials).to_string());
+        for workspace in [&home, &root, &home.join(".ssh")] {
+            assert_eq!(started(workspace), refused, "{}", workspace.display());
+        }
+        assert_eq!(started(&root.join("work")), Ok(()));
+    }
+
+    // Rejects a grant of a declared file that is bravebot's own, or that a link names.
+    #[test]
+    fn a_declared_read_in_the_state_directory_is_not_granted() {
+        let root = scratch("external-worker-reads");
+        let state = root.join("state");
+        std::fs::create_dir_all(&state).expect("state");
+        for file in [state.join("settings.json"), root.join("key")] {
+            std::fs::write(file, "x").expect("write");
+        }
+        std::os::unix::fs::symlink(root.join("key"), root.join("link")).expect("link");
+        let reads = [
+            state.join("settings.json"),
+            root.join("key"),
+            root.join("link"),
+            root.clone(),
+        ];
+
+        let granted: Vec<&PathBuf> = declared_reads(&reads, Some(&state)).collect();
+        assert_eq!(granted, [&root.join("key")]);
     }
 }

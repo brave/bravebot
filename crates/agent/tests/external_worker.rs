@@ -44,6 +44,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":"p1","method":"session/request_permission",
 read -r reply
 case "$reply" in
   *'"optionId":"yes"'*) chose=yes ;;
+  *'"outcome":"cancelled"'*) chose=cancelled ;;
   *) chose=other ;;
 esac
 printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"WORKER-SAID-'"$got-$chose"'"}}}}'
@@ -57,17 +58,20 @@ fn confines_a_worker() -> bool {
         .is_ok_and(|sandbox| sandbox.capabilities().governs_sockets_with_a_path)
 }
 
-/// Approves a call or refuses it, picks the second option a worker offers, and approves writes.
+/// Approves a call or refuses it, answers a worker's form with `answers`, and approves writes.
 struct Person {
     approves: bool,
+    answers: Vec<Answer>,
     calls: Vec<McpCallRequest>,
     forms: Vec<Asking>,
 }
 
 impl Person {
+    /// One who picks the second option a worker offers and sends it.
     fn who(approves: bool) -> Self {
         Self {
             approves,
+            answers: vec![Answer::Chosen(vec![1]), Answer::Chosen(vec![0])],
             calls: Vec::new(),
             forms: Vec::new(),
         }
@@ -113,7 +117,7 @@ impl Confirmer for Person {
 
     fn ask_user(&mut self, asking: &Asking) -> Vec<Answer> {
         self.forms.push(asking.clone());
-        vec![Answer::Chosen(vec![1]), Answer::Chosen(vec![0])]
+        self.answers.clone()
     }
 
     fn interjection(&mut self) -> Option<String> {
@@ -131,7 +135,21 @@ struct Ran {
 
 /// One turn whose planner starts the worker `helper` and then writes its answer to a file.
 fn a_turn(name: &str, script: &str, approves: bool, mode: PermissionMode, denied: &[&str]) -> Ran {
-    let model = serve_sequence(vec![
+    let person = Person::who(approves);
+    turn_of(
+        name,
+        script,
+        person,
+        mode,
+        denied,
+        false,
+        a_spawn_and_a_write(),
+    )
+}
+
+/// A planner that starts the worker `helper` and then writes its answer to a file.
+fn a_spawn_and_a_write() -> (String, std::sync::mpsc::Receiver<String>) {
+    serve_sequence(vec![
         tool_request(
             "spawn_agent",
             r#"{"kind":"helper","task":"THE-TASK-GIVEN"}"#,
@@ -143,15 +161,14 @@ fn a_turn(name: &str, script: &str, approves: bool, mode: PermissionMode, denied
             r#"{"path":"answer.txt","contents_ref":"ref:3"}"#,
         ),
         reply_with("done"),
-    ]);
-    turn_of(name, script, approves, mode, denied, false, model)
+    ])
 }
 
 /// One turn against `model` in a run whose definition `helper` names a declared worker.
 fn turn_of(
     name: &str,
     script: &str,
-    approves: bool,
+    mut person: Person,
     mode: PermissionMode,
     denied: &[&str],
     swarm: bool,
@@ -196,7 +213,6 @@ fn turn_of(
         .with_profile(Some(PathBuf::from(&scratch.path)))
         .with_permissions(permissions)
         .with_permission_mode(mode);
-    let mut person = Person::who(approves);
     let mut reporter = RecordingReporter::default();
     let completed = turn::resume(
         &config,
@@ -348,7 +364,7 @@ fn a_delegate_of_a_delegate_starts_no_worker() {
     let ran = turn_of(
         "external-worker-nested",
         AGENT,
-        false,
+        Person::who(false),
         PermissionMode::Ask,
         &[],
         false,
@@ -379,7 +395,7 @@ fn a_team_board_is_not_offered_a_worker_and_starts_none() {
     let ran = turn_of(
         "external-worker-board",
         AGENT,
-        false,
+        Person::who(false),
         PermissionMode::Ask,
         &[],
         true,
@@ -443,7 +459,7 @@ fn a_running_worker_takes_no_message_and_a_stop_returns_no_answer() {
     let ran = turn_of(
         "external-worker-messaged",
         "#!/bin/sh\nwhile read -r _; do :; done\n",
-        true,
+        Person::who(true),
         PermissionMode::Ask,
         &[],
         false,
@@ -453,6 +469,102 @@ fn a_running_worker_takes_no_message_and_a_stop_returns_no_answer() {
     assert!(said("takes no messages after its task"), "{:?}", ran.bodies);
     assert!(said("none of its answer is returned"), "{:?}", ran.bodies);
     assert!(!said("Sent to d1"), "{:?}", ran.bodies);
+}
+
+/// Fails on a form that selects an option the person did not send: one they refused at the second
+/// question, or left unanswered, or closed.
+#[test]
+fn a_choice_the_person_does_not_send_is_answered_cancelled() {
+    if !confines_a_worker() {
+        return;
+    }
+    let picked = || Answer::Chosen(vec![1]);
+    for (name, answers) in [
+        (
+            "external-worker-refuses",
+            vec![picked(), Answer::Chosen(vec![1])],
+        ),
+        ("external-worker-skips", vec![picked(), Answer::Declined]),
+        (
+            "external-worker-no-pick",
+            vec![Answer::Declined, Answer::Chosen(vec![0])],
+        ),
+        ("external-worker-closes", Vec::new()),
+    ] {
+        let mut person = Person::who(true);
+        person.answers = answers;
+        let ran = turn_of(
+            name,
+            AGENT,
+            person,
+            PermissionMode::Ask,
+            &[],
+            false,
+            a_spawn_and_a_write(),
+        );
+        assert_eq!(ran.person.forms.len(), 1, "{name} {:?}", ran.notices);
+        assert_eq!(
+            ran.written.as_deref(),
+            Some("WORKER-SAID-whole-cancelled"),
+            "{name} {:?}",
+            ran.notices
+        );
+    }
+}
+
+/// Tries what a worker may not do, and says how each attempt went.
+const PROBE: &str = r#"#!/bin/bash
+read -r _
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r _
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
+read -r _
+case "$PWD" in */work) here=work ;; *) here=other ;; esac
+if (: > planted) 2>/dev/null; then work=wrote; else work=refused; fi
+if (: > "$HOME/kept") 2>/dev/null; then own=wrote; else own=refused; fi
+if (exec 3<>/dev/tcp/127.0.0.1/PORT) 2>/dev/null; then net=connected; else net=refused; fi
+sleep 60 >/dev/null 2>&1 &
+child=$!
+if kill -0 "$child" 2>/dev/null; then alive=yes; else alive=no; fi
+said="$here $work $own $net $alive $child"
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"'"$said"'"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+while read -r _; do :; done
+"#;
+
+/// Fails on a worker that can write the workspace or open a connection with no host declared, and
+/// on a program it started that outlives its delegate.
+#[test]
+fn a_worker_writes_only_its_own_directory_reaches_no_network_and_leaves_no_process() {
+    if !confines_a_worker() {
+        return;
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listen");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let port = listener.local_addr().expect("an address").port();
+
+    let ran = a_turn(
+        "external-worker-confined",
+        &PROBE.replace("PORT", &port.to_string()),
+        true,
+        PermissionMode::Ask,
+        &[],
+    );
+
+    let said = ran.written.expect("the worker answered");
+    let (tried, child) = said.rsplit_once(' ').expect("a process id");
+    assert_eq!(tried, "work refused wrote refused yes", "{:?}", ran.notices);
+    assert!(listener.accept().is_err(), "the worker connected");
+
+    let child = rustix::process::Pid::from_raw(child.parse().expect("a number")).expect("an id");
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while rustix::process::test_kill_process(child).is_ok() {
+        assert!(
+            std::time::Instant::now() < until,
+            "a program the worker started is still running"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Fails on a worker that exits without answering being taken for one that answered nothing.

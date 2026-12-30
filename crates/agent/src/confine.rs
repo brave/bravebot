@@ -3721,15 +3721,7 @@ pub(crate) fn reaching_credentials<'a>(
     moved: Option<&Path>,
     directories: impl Iterator<Item = &'a PathBuf>,
 ) -> Option<(&'a Path, PathBuf)> {
-    // The locations under the home need one to name them; `/Library/Keychains` does not.
-    let mut locations = home
-        .map(|home| credential_locations(prelude, home, moved))
-        .unwrap_or_default();
-    if prelude == Prelude::MacOs {
-        locations.push(PathBuf::from(
-            bravebot_sandbox::base::MACOS_SYSTEM_KEYCHAINS,
-        ));
-    }
+    let locations = credential_places(prelude, home, moved);
     let reaches = |root: &Path, candidate: &Path| match prelude {
         Prelude::Windows => overlaps(root, candidate),
         Prelude::MacOs => {
@@ -3746,6 +3738,33 @@ pub(crate) fn reaching_credentials<'a>(
                 .then(|| (root.as_path(), location.clone()))
         })
     })
+}
+
+/// Every credential location there is to refuse.
+fn credential_places(prelude: Prelude, home: Option<&Path>, moved: Option<&Path>) -> Vec<PathBuf> {
+    // The locations under the home need one to name them; `/Library/Keychains` does not.
+    let mut locations = home
+        .map(|home| credential_locations(prelude, home, moved))
+        .unwrap_or_default();
+    if prelude == Prelude::MacOs {
+        locations.push(PathBuf::from(
+            bravebot_sandbox::base::MACOS_SYSTEM_KEYCHAINS,
+        ));
+    }
+    locations
+}
+
+/// Whether `root` is, lies inside, or holds a credential location, for a policy that grants
+/// `root` with no row refusing a location within it.
+pub(crate) fn overlapping_credentials(
+    prelude: Prelude,
+    home: Option<&Path>,
+    moved: Option<&Path>,
+    root: &Path,
+) -> bool {
+    credential_places(prelude, home, moved)
+        .iter()
+        .any(|location| overlaps(root, location) || overlaps(root, &canonical(location)))
 }
 
 fn canonical(path: &Path) -> PathBuf {
