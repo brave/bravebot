@@ -7350,6 +7350,11 @@ fn the_preview_lists_a_settled_servers_tools_past_the_deferral_threshold() {
         "the loader the delegate loads it with is not listed: {:?}",
         delegated.tools
     );
+    assert!(
+        details.direct.tools.iter().any(|tool| tool == "load_tool"),
+        "the loader the direct run loads it with is not listed: {:?}",
+        details.direct.tools
+    );
 }
 
 /// Run a turn past `threshold` whose planner starts the definition `fixer`, which answers at

@@ -383,6 +383,50 @@ fn the_details_line_gives_the_checkout_and_the_session_as_reasons() {
     );
 }
 
+/// Rejects: a tool only the delegate is offered left out of the difference lines, or said for the
+/// direct run.
+#[test]
+fn the_details_line_names_a_tool_only_the_delegate_is_offered() {
+    let said = said_for(
+        bravebot_core::delegate::Definition::from_file(
+            "asker",
+            "Asks.",
+            bravebot_core::delegate::Kind::Reader,
+            Some(vec!["read_file".to_string(), "need_input".to_string()]),
+            "ASK",
+            "~/.bravebot/agents",
+        ),
+        "asker",
+    );
+
+    assert!(
+        said.lines()
+            .any(|line| line == "need_input is offered to a delegate and not when you address it"),
+        "{said}"
+    );
+}
+
+/// Rejects: `load_tool`, which the person's run is offered and this delegate has nothing to load
+/// with, given the catch-all reason or the held-back one.
+#[test]
+fn the_details_line_says_a_delegate_has_nothing_to_load_with_the_loader() {
+    let mut session = Session::new("none");
+
+    assert_eq!(
+        shown(&mut session, "rule-reviewer details"),
+        Some(Action::Redraw)
+    );
+
+    let said = said_in_the_transcript(&session).join("\n");
+    assert!(
+        said.contains(
+            "load_tool is offered when you address it and not to a delegate: \
+             a delegate of it has nothing it can load with it"
+        ),
+        "{said}"
+    );
+}
+
 /// Rejects: a built-in the planner holds back given the catch-all reason, which only repeats that
 /// a delegate lacks it.
 #[test]

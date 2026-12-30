@@ -173,6 +173,18 @@ fn the_preview_lists_what_a_real_addressed_run_and_a_real_delegate_were_offered(
             offered_to_a_delegate(&workspace, &home, name),
             "{name}: the preview's delegated list is not the list a delegate was offered"
         );
+        if name == "asker" {
+            assert!(
+                details
+                    .differences
+                    .iter()
+                    .any(|difference| difference.tool == "need_input"
+                        && !difference.direct_only
+                        && difference.why.is_none()),
+                "{name}: the tool only the delegate is offered is not a difference: {:?}",
+                details.differences
+            );
+        }
     }
 }
 
@@ -266,6 +278,16 @@ fn the_preview_lists_what_a_delegate_is_sent_when_the_planner_holds_tools_back()
                     && difference.direct_only
                     && difference.why == Some(Why::HeldBack)),
             "{name}: the difference was not explained: {:?}",
+            details.differences
+        );
+        assert!(
+            details
+                .differences
+                .iter()
+                .any(|difference| difference.tool == "load_tool"
+                    && difference.direct_only
+                    && difference.why == Some(Why::NothingToLoad)),
+            "{name}: the loader's difference was not explained: {:?}",
             details.differences
         );
     }

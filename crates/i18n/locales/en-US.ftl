@@ -6566,6 +6566,7 @@ agent-details-why-own-checkout = a delegate given a checkout of its own does not
 agent-details-why-answer-shape = its definition declares an answer shape, so a delegate of it is asked once and is given no tools
 agent-details-why-held-back = your session has not loaded it, and a delegate is sent your session's tool list and cannot load it itself
 agent-details-why-asked-every-call = its server is declared to ask you about every call, and a delegate cannot ask you
+agent-details-why-nothing-to-load = a delegate of it has nothing it can load with it
 agent-details-why-other = a delegate's tool list leaves it out
 agent-details-servers-unsettled = the tools of { $servers } are not listed, since nobody has been asked about that server's tools yet
 agent-details-unavailable = { $name } cannot be shown: nothing could be worked out about what it would be offered

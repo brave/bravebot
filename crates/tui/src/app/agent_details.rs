@@ -141,6 +141,7 @@ fn why_of(why: Option<&Why>) -> String {
         Some(Why::AnswerShape) => t!(agent_details_why_answer_shape).to_string(),
         Some(Why::AskedEveryCall) => t!(agent_details_why_asked_every_call).to_string(),
         Some(Why::HeldBack) => t!(agent_details_why_held_back).to_string(),
+        Some(Why::NothingToLoad) => t!(agent_details_why_nothing_to_load).to_string(),
         Some(Why::NotOfferedToADelegate) | None => t!(agent_details_why_other).to_string(),
     }
 }

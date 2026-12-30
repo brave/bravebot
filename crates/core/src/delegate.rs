@@ -1012,10 +1012,13 @@ pub enum Why {
     /// The definition declares an `answer:` shape, so its delegate is asked once and is given no
     /// tools at all (DELEGATE-66).
     AnswerShape,
-    /// The planner holds the tool back for `load_tool` and has not loaded it. A delegate is
-    /// sent its parent's list and has nothing of its own held back, so it cannot load it
+    /// The delegate is neither sent the tool nor can load it: the planner holds it back for
+    /// `load_tool` and has not loaded it, or it is a server tool the planner's list leaves out. A
+    /// delegate is sent its parent's list and cannot load what only its parent holds back
     /// (DELEGATE-35).
     HeldBack,
+    /// The tool is `load_tool`, and the delegate has nothing it can load with it (DELEGATE-35).
+    NothingToLoad,
     /// The tool is of an MCP server declared to ask the person about every call, which a delegate
     /// cannot do, so its call is refused (SERVERS-21).
     AskedEveryCall,
@@ -1115,6 +1118,8 @@ impl Definitions {
                 Why::AskedEveryCall
             } else if held_back.iter().any(|held| held == tool) {
                 Why::HeldBack
+            } else if tool == "load_tool" {
+                Why::NothingToLoad
             } else {
                 Why::NotOfferedToADelegate
             }

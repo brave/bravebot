@@ -776,7 +776,8 @@ where those tools, weighed with no `read` argument, pass `deferMcpToolsAbove` an
 `load_tool`. A server tool the delegate is neither sent nor can load is in the direct
 list only, and its difference line says that the delegate cannot load it. So is each tool of a server
 declared to ask about every call, and its line says that. Each list holds `load_tool`
-where its run can load something with it. An answer shape declared on the command line counts as the
+where its run can load something with it, and where only the direct list holds `load_tool`, its
+line says that the delegate has nothing it can load with it. An answer shape declared on the command line counts as the
 definition's own ([DELEGATE-65](delegation.md#DELEGATE-65)). A name the standing definition's
 `spawns:` line leaves out has no delegated run ([DELEGATE-30](delegation.md#DELEGATE-30)).
 
@@ -809,6 +810,8 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 `verified-by: bravebot_tui::app::tests::details_line::a_definition_kept_for_a_planner_has_no_details_for_a_person`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_why_a_tool_is_not_offered_to_a_delegate`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_delegate_cannot_load_what_the_session_holds_back`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_names_a_tool_only_the_delegate_is_offered`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_delegate_has_nothing_to_load_with_the_loader`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_lists_a_tool_the_session_has_loaded_for_the_delegate`
 `verified-by: bravebot_agent::turn::agent_details::the_preview_lists_a_loaded_tool_for_the_delegate_that_is_sent_it`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_definition_with_an_answer_shape_is_given_no_tools`
