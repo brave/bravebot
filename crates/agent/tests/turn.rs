@@ -2434,10 +2434,7 @@ fn a_planner_reply_that_leaves_a_shown_question_unanswered_declines_it_so_the_de
 /// which the parked delegate would never let happen.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one scripted exchange, checked in the order it happens"
-)]
+#[expect(clippy::too_many_lines, reason = "one scripted exchange")]
 fn an_each_entry_of_its_own_kind_asks_and_is_answered_before_the_calls_count_is_reached() {
     let scratch = Scratch::new("each-entry-asks");
     let home = Scratch::new("each-entry-asks-home");
