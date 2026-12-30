@@ -2385,10 +2385,9 @@ and is shown by the terminal, the window and the JSON stream ([CLI-12](cli.md#CL
 [CLI-24](cli.md#CLI-24)). A stored record whose ids are not task ids, or whose status is not one a
 task ends with, is not read back.
 
-**Why.** The trail records each start the driver makes from the board
-([DELEGATE-47](#DELEGATE-47)) and not what a task's end meant for the tasks waiting on it, so a
-person reading it could not tell why a dependent started or stayed waiting. Delegate text is kept
-out: the trail holds no content ([TRACE-2](trace.md#TRACE-2)).
+**Why.** With only the starts recorded ([DELEGATE-47](#DELEGATE-47)), a person reading the trail
+cannot tell why a dependent started or stayed waiting. Delegate text is kept out: the trail holds
+no content ([TRACE-2](trace.md#TRACE-2)).
 
 `verified-by: bravebot_core::board::an_ended_task_gives_one_record_to_each_task_that_depends_on_it`
 `verified-by: bravebot_agent::team_board::a_finished_dependency_is_recorded_in_the_boards_own_words`
