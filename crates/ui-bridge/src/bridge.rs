@@ -6247,7 +6247,8 @@ fn workspace_of(
 }
 
 /// [`turn_workspace`] for an open session, holding what was answered in it about the shared skill
-/// directories. Every request that has a session builds its workspace here (INSTR-18).
+/// directories. A request that discovers skills for an open session builds its workspace here
+/// (INSTR-18).
 fn workspace_with_answers(open: &Open, settings: &Settings) -> Result<Workspace, WorkspaceError> {
     let mut workspace =
         turn_workspace(open.project.clone(), settings, open.reads_stay_in_workspace)?;
