@@ -3778,8 +3778,9 @@ whatever the turn's own requests were compared with. Where its answer is the run
 
 Where the answer matches, it is the run's `reply`, on one line as CLI-28 writes a value, and
 `structured` holds it. Where it does not, or the request fails, or no request is made, the run ends
-as it does with `0`, another model's answer being reported as above: status 6, `structured` null, the turn's own reply, and a message naming
-where that reply broke the schema.
+as it does with `0`, another model's answer being reported as above. For an off-schema reply on an
+otherwise successful turn that is status 6, `structured` null, the turn's own reply, and a message
+naming where that reply broke the schema.
 
 No request is made when the reply is empty, when the turn did not otherwise succeed, when a limit
 the run was given (`--max-tokens`, `--max-seconds` or a spend limit) is used up, or when the reply is
@@ -3800,3 +3801,4 @@ history, and a count the person fixed before the run is one nothing the run read
 `verified-by: bravebot_agent::output_repair::each_limit_used_up_stops_the_repair`
 `verified-by: bravebot_cli::running::an_output_repair_count_other_than_none_or_one_is_refused`
 `verified-by: bravebot_agent::output_repair::only_a_reply_the_planner_may_read_is_given_to_the_repair`
+`verified-by: bravebot_agent::output_repair::an_unusable_processor_model_sends_no_repair_and_says_so`
