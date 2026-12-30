@@ -20,6 +20,7 @@ guards:
       - crates/agent/src/lsp.rs: 6
       - crates/agent/src/manifest.rs: 4
       - crates/agent/src/mcp.rs: 6
+      - crates/agent/src/output_repair.rs: 2
       - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
       - crates/agent/src/swarm_record.rs: 1
@@ -196,6 +197,7 @@ guards:
       - crates/agent/src/classifier.rs: 1
       - crates/agent/src/goal.rs: 1
       - crates/agent/src/lsp.rs: 4
+      - crates/agent/src/output_repair.rs: 1
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/turn.rs: 18
       - crates/core/src/policy.rs: 17
@@ -239,6 +241,7 @@ guards:
       - crates/agent/src/delegate.rs: 1
       - crates/agent/src/goal.rs: 1
       - crates/agent/src/manifest.rs: 1
+      - crates/agent/src/output_repair.rs: 1
       - crates/agent/src/tools.rs: 2
       - crates/agent/src/turn.rs: 3
       - crates/core/src/policy.rs: 4

@@ -2071,10 +2071,10 @@ fn run_and_report(
     // asked once, before there were any.
     let mut unmet: Option<goal_run::Unmet> = None;
     // The repair request's reply, which stands in for the run's where it matches (CLI-47).
-    let mut repaired: Option<String> = None;
+    let mut repaired = Rewrite::default();
     let mut outcome = match mode {
         Mode::Turn => {
-            let (outcome, kept, why, rewritten) = run_turn(
+            let (outcome, kept, why, rewrite) = run_turn(
                 TurnRun {
                     config,
                     egress,
@@ -2102,7 +2102,7 @@ fn run_and_report(
             // Kept out of `outcome`: it decides the ending only where the turns ended well, but is
             // said wherever it is set, even under a refusal that outranks it (CLI-35).
             unmet = why;
-            repaired = rewritten;
+            repaired = rewrite;
             outcome
         }
         Mode::Manifest => bravebot_agent::manifest::run(
@@ -2195,8 +2195,10 @@ fn run_and_report(
             // settings file is the one a repository commits beside its scripts, so a substitution
             // of that is the case the reporting is for, and a session is told about it whatever
             // named the model.
-            let not_served = not_served_in(config, model, under.as_deref(), &outcome);
+            let not_served =
+                not_served_in(config, model, under.as_deref(), &outcome).or(repaired.not_served);
             let reply = repaired
+                .reply
                 .as_deref()
                 .unwrap_or_else(|| outcome.reply_for_display());
 
@@ -2471,6 +2473,15 @@ struct Repair<'a> {
     named_on_the_command_line: bool,
 }
 
+/// What the repair request of CLI-47 gave the run.
+#[derive(Default)]
+struct Rewrite {
+    /// The reply that stands in for the turn's, where the answer matched the schema.
+    reply: Option<String>,
+    /// That another model than the one in force answered it.
+    not_served: Option<String>,
+}
+
 /// The model the turn's last round was served by instead of the one in force, where it was not.
 ///
 /// Skipped where the definition's model was asked for, because the turn compared that model itself
@@ -2482,11 +2493,22 @@ fn not_served_in(
     under: Option<&str>,
     outcome: &turn::Outcome,
 ) -> Option<String> {
+    served_instead(config, model, under, outcome, &outcome.model)
+}
+
+/// [`not_served_in`] for a request answered by `served` on behalf of the turn.
+fn served_instead(
+    config: &Config,
+    model: &str,
+    under: Option<&str>,
+    outcome: &turn::Outcome,
+    served: &str,
+) -> Option<String> {
     let asked = bravebot_agent::backend::Backend::name_as_asked(config, model);
     let comparable =
         bravebot_agent::backend::Backend::reports_the_model_it_was_asked_for(config, model);
     (under.is_none() && outcome.ran_on_the_sessions_model())
-        .then(|| model_not_served(&asked, comparable, &outcome.model))
+        .then(|| model_not_served(&asked, comparable, served))
         .flatten()
 }
 
@@ -2504,7 +2526,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
     Result<turn::Outcome, bravebot_agent::TurnError>,
     Option<String>,
     Option<goal_run::Unmet>,
-    Option<String>,
+    Rewrite,
 ) {
     let TurnRun {
         config,
@@ -2627,7 +2649,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
         awaited_link: _,
     } = completed.decisions;
     // Before the record is written, so what the request cost is in it (CLI-47).
-    let mut repaired = None;
+    let mut repaired = Rewrite::default();
     if let Some(repair) = repair
         && let Some(schema) = &task.output_schema
         && unmet.is_none()
@@ -2662,7 +2684,11 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
         last.cost.add(made.spent.cost);
         last.timing.add(made.spent.timing);
         last.notices.extend(made.notice);
-        repaired = made.reply;
+        repaired.reply = made.reply;
+        // Compared as the turn's last round is (CLI-10): this request's answer is the reply.
+        if let Some(served) = &made.served {
+            repaired.not_served = served_instead(config, model, repair.under, last, served);
+        }
     }
     if let Ok(finished) = &completed.outcome {
         // Only a turn that answered leaves anything for the next, as one that wrote a record does:

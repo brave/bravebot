@@ -30674,6 +30674,7 @@ fn a_gateway_repairing(first: &'static str, second: &'static str) -> Gateway {
 }
 
 /// A run at `gateway` holding its reply to the verdict schema, with `extra` before the prompt.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn held_to_a_verdict(scratch: &Scratch, extra: &[&str]) -> (Output, String, String) {
     std::fs::write(scratch.path.join("verdict.json"), A_VERDICT_SCHEMA).expect("write the schema");
     let mut arguments = vec!["--output-schema", "verdict.json"];
@@ -30690,6 +30691,7 @@ fn held_to_a_verdict(scratch: &Scratch, extra: &[&str]) -> (Output, String, Stri
 /// Rejects a repair made as a further planner turn, which would carry the tools and the history,
 /// and one whose usage is dropped.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn one_repair_request_makes_a_reply_match_the_output_schema() {
     let gateway = a_gateway_repairing("I think it passes.", r#"{ "verdict" : "pass" }"#);
     let scratch =
@@ -30750,6 +30752,7 @@ fn a_repaired_reply_is_not_given_to_the_planner() {
 /// CLI-47: there is one repair request at most. Where its answer is off the schema too, the run ends
 /// as it would have without one, on the reply the turn gave.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_repair_that_does_not_match_keeps_the_reply_and_the_schema_status() {
     let gateway = a_gateway_repairing(r#"{"verdict": "maybe"}"#, "still not sure");
     let scratch =
@@ -30811,6 +30814,7 @@ fn a_repair_request_is_made_only_when_asked_for_and_needed() {
 /// CLI-47, PROC-13: the repair is asked of the processor model where one is named, without the
 /// schema field, which was checked only for the run's own model.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_repair_is_asked_of_the_named_processor_model() {
     let gateway = a_gateway_repairing("I think it passes.", r#"{"verdict": "pass"}"#);
     let scratch = Scratch::new("cli-running-output-repair-processor-model")
@@ -30834,9 +30838,77 @@ fn a_repair_is_asked_of_the_named_processor_model() {
     assert!(repair.get("response_format").is_none(), "{repair}");
 }
 
+/// CLI-47, CLI-10: a repair asked of the run's model and answered by another is said on stderr, and
+/// fails the run where `--model` named the model in force.
+///
+/// Rejects a repair whose served model is dropped, which would write another model's reply with
+/// nothing to show for it.
+#[test]
+fn a_repair_answered_by_another_model_says_so_and_fails_a_named_one() {
+    let named = ["--output-repair", "1", "--model", "openrouter/reasons-only"];
+    for (name, extra, status) in [("configured", &named[..2], 0), ("named", &named[..], 1)] {
+        let gateway = a_gateway(r#"["tools", "structured_outputs"]"#, |body| {
+            match body.contains("You rewrite one reply") {
+                true => a_reply_from("another-model", r#"{"verdict": "pass"}"#),
+                false => usage_reply(None, "I think it passes.", 30, 4),
+            }
+        });
+        let scratch = Scratch::new(&format!("cli-running-output-repair-served-{name}"))
+            .with_settings(&settings_for(&gateway));
+
+        let (output, _, stderr) = held_to_a_verdict(&scratch, extra);
+
+        assert_eq!(output.status.code(), Some(status), "{name}: {stderr}");
+        assert!(stderr.contains("another-model"), "{name}: {stderr}");
+        assert_eq!(requests(&gateway).len(), 2, "{name}");
+    }
+}
+
+/// CLI-47: a turn that did not otherwise succeed gets no repair request, whether something in it
+/// was refused or a model other than the one `--model` named answered it.
+///
+/// Rejects a repair made for any finished turn, which would spend a request on a run that fails.
+#[test]
+fn a_turn_that_did_not_succeed_gets_no_repair_request() {
+    let substituted = |_: &str| a_reply_from("another-model", "I think it passes.");
+    let refused = |body: &str| match body.contains(r#""role":"tool""#) {
+        true => usage_reply(None, "I think it passes.", 30, 4),
+        false => framed(
+            serde_json::json!({"role": "assistant", "tool_calls": [{
+                "index": 0, "id": "call-1", "type": "function",
+                "function": {"name": "write_file",
+                    "arguments": r#"{"path":"a.md","contents":"x"}"#}}]}),
+            "tool_calls",
+            (10, 2),
+        ),
+    };
+    let capabilities = r#"["tools", "structured_outputs"]"#;
+    for (name, gateway, extra, status, sent) in [
+        (
+            "substituted",
+            a_gateway(capabilities, substituted),
+            &["--model", "openrouter/reasons-only"][..],
+            1,
+            1,
+        ),
+        ("refused", a_gateway(capabilities, refused), &[][..], 4, 2),
+    ] {
+        let scratch = Scratch::new(&format!("cli-running-output-repair-unmet-{name}"))
+            .with_settings(&settings_for(&gateway));
+        let mut arguments = vec!["--output-repair", "1"];
+        arguments.extend_from_slice(extra);
+
+        let (output, _, stderr) = held_to_a_verdict(&scratch, &arguments);
+
+        assert_eq!(output.status.code(), Some(status), "{name}: {stderr}");
+        assert_eq!(requests(&gateway).len(), sent, "{name}: {stderr}");
+    }
+}
+
 /// CLI-47: the flag takes 0 or 1 and needs a schema, and anything else is refused before a request
 /// is sent.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_output_repair_count_other_than_none_or_one_is_refused() {
     let gateway = a_gateway_repairing("unused", "unused");
     let scratch =

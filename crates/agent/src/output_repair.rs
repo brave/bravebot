@@ -43,6 +43,10 @@ pub struct Repaired {
     pub spent: Spent,
     /// What to tell the person about the model the request named, in the driver's words.
     pub notice: Option<String>,
+    /// The model that answered a request asked of the run's own model, for the caller to compare
+    /// with the one in force (CLI-10). `None` where `processorModel` named the model, which
+    /// `notice` reports, or where no answer came.
+    pub served: Option<String>,
 }
 
 /// A subscription that counts each credential it gives out against the run's spend limit, as a
@@ -61,17 +65,14 @@ impl<T: Subscription> Subscription for Counting<'_, T> {
 }
 
 /// Whether the run has used up a limit its person gave it, so that no further request is sent.
-fn out_of_budget(task: &Task, outcome: &Outcome) -> bool {
-    let tokens = task
-        .limits
-        .tokens
-        .is_some_and(|most| outcome.tokens >= most);
+fn out_of_budget(task: &Task, spent_tokens: u64, wall_ms: u64) -> bool {
+    let tokens = task.limits.tokens.is_some_and(|most| spent_tokens >= most);
     let seconds = task
         .limits
         .seconds
-        .is_some_and(|most| outcome.timing.wall_ms / 1000 >= most);
+        .is_some_and(|most| wall_ms / 1000 >= most);
     let spend = task.spend_limit.limit().is_some_and(|limit| {
-        crate::spend_limit::spent_in(limit.unit, &task.spend_limit, outcome.tokens) >= limit.figure
+        crate::spend_limit::spent_in(limit.unit, &task.spend_limit, spent_tokens) >= limit.figure
     });
     tokens || seconds || spend
 }
@@ -80,7 +81,7 @@ fn out_of_budget(task: &Task, outcome: &Outcome) -> bool {
 ///
 /// `model` is the run's own, used unless `processorModel` names another. The schema is sent with
 /// the request only to the run's own model, the one that was checked for taking it (CLI-28).
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "each is a separate part of the finished run the repair is checked against"
 )]
@@ -96,7 +97,7 @@ pub fn repair<S: Sink>(
     cancel: &bravebot_core::cancel::Cancel,
 ) -> Repaired {
     let mut repaired = Repaired::default();
-    if out_of_budget(task, outcome) {
+    if out_of_budget(task, outcome.tokens, outcome.timing.wall_ms) {
         return repaired;
     }
     let mut routing = Routing::new();
@@ -149,7 +150,7 @@ fn shown<S: Sink>(
     }
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "each is a separate part of the one request"
 )]
@@ -221,6 +222,9 @@ fn send<S: Sink>(
         }
     };
     charge(&mut repaired.spent, completion.usage);
+    if !named {
+        repaired.served = Some(completion.model.clone());
+    }
     // Compared as a processor's model is (PROC-13): against the name that was sent, and never where
     // the name is a handle the reply resolves.
     if named
@@ -247,11 +251,13 @@ fn charge(spent: &mut Spent, usage: Usage) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bravebot_config::limit::{Limit, Unit};
     use bravebot_core::label::Label;
 
     /// CLI-47, LABEL-5: a reply the planner could not be shown is not read, so it is neither
     /// checked nor sent. Rejects reading the reply without the kernel's answer on its label.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn only_a_reply_the_planner_may_read_is_given_to_the_repair() {
         let mut sink = bravebot_core::event::RecordingSink::default();
         let mut routing = Routing::new();
@@ -271,5 +277,31 @@ mod tests {
         );
         let untrusted = Labelled::new("planted".to_string(), Label::untrusted_public());
         assert_eq!(shown(&mut policy, "reply", &untrusted), None);
+    }
+
+    /// CLI-47: each limit the run was given stops the request once it is used up. Rejects a check
+    /// of the token limit alone.
+    #[test]
+    fn each_limit_used_up_stops_the_repair() {
+        let task = Task::new("judge it");
+        assert!(!out_of_budget(&task, u64::MAX, u64::MAX));
+
+        let mut tokens = Task::new("judge it");
+        tokens.limits.tokens = Some(10);
+        assert!(!out_of_budget(&tokens, 9, 0));
+        assert!(out_of_budget(&tokens, 10, 0));
+
+        let mut seconds = Task::new("judge it");
+        seconds.limits.seconds = Some(2);
+        assert!(!out_of_budget(&seconds, 0, 1999));
+        assert!(out_of_budget(&seconds, 0, 2000));
+
+        let mut spend = Task::new("judge it");
+        spend.spend_limit = SpendLimit::new(Some(Limit {
+            figure: 10,
+            unit: Unit::Tokens,
+        }));
+        assert!(!out_of_budget(&spend, 9, 0));
+        assert!(out_of_budget(&spend, 10, 0));
     }
 }
