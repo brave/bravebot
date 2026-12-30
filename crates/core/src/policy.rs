@@ -14799,6 +14799,10 @@ pub(crate) fn a_replacement_keeps_a_use(earlier: bool, later: bool) -> bool {
     ensures
         r == (worker && (model || effort || temperature || budget || goal || mcp_servers)),
 ))]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "each flag says whether the call names one argument a worker cannot take"
+)]
 pub(crate) fn a_worker_is_asked_for_what_it_cannot_take(
     worker: bool,
     model: bool,
@@ -33227,6 +33231,10 @@ five
         /// choice, and one that refuses a call that chose nothing.
         #[test]
         #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        #[expect(
+            clippy::too_many_lines,
+            reason = "one case for each argument a worker cannot take, over one fixture"
+        )]
         fn a_call_choosing_what_a_worker_cannot_take_is_refused() {
             let word = argument("a-word");
             let figure = a_public_figure(1_000_000);
