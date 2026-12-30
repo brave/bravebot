@@ -1302,6 +1302,7 @@ mod tests {
     /// session uses and through the one an unattended run uses. A constructor that left them out
     /// would hold a delegate that names a class to one covering nothing.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_capability_classes_reach_the_permissions_through_both_constructors() {
         let declared =
             Settings::parse(r#"{"mcpClasses": {"reading": {"tools": ["weather:get_forecast"]}}}"#);

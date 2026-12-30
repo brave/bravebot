@@ -8551,6 +8551,7 @@ fn a_class_asks_about_a_call_an_answer_stands_for() {
 /// which rejects a prompt that never offers it to a delegate. Without the `ask` entry's part in
 /// `may_stand` the first case offers it and writes `mcp-tools`.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn answer_two_is_not_offered_or_recorded_for_a_call_a_class_asks_about() {
     for (name, reading, marked) in [
         (

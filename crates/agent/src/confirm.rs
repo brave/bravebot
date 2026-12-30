@@ -1848,6 +1848,10 @@ pub struct ListedToolArgument {
 
 /// A call to an MCP server's tool the planner has asked for (SERVERS-7).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent fact a front end draws"
+)]
 pub struct McpCallRequest {
     /// The alias the person gave the server.
     pub alias: String,

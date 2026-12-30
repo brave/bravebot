@@ -822,6 +822,10 @@ pub fn tools_lines(list: &Tools<'_>) -> Vec<String> {
 }
 
 /// One call to an MCP server's tool.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent fact the question draws"
+)]
 pub struct Call<'a> {
     /// `alias:tool`, the name a person reads and a rule matches.
     pub name: &'a str,
