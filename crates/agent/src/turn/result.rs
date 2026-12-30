@@ -477,6 +477,9 @@ pub struct Outcome {
     /// stopped before it was judged, or answered from a replay, has no `goal` result and still had
     /// a goal, which its board task is recorded `stopped` for (DELEGATE-70).
     pub had_goal: bool,
+    /// How the fixed validation of this delegate's work ended, where this turn was a delegate
+    /// whose definition declares one (DELEGATE-75).
+    pub validation: Option<crate::delegate::Validated>,
 }
 
 impl Outcome {

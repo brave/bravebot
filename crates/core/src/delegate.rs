@@ -391,6 +391,9 @@ pub struct Definition {
     /// with no round to judge (DELEGATE-66). A later definition of the same name that names none
     /// keeps the one it replaced.
     goal: Option<String>,
+    /// The command its delegate's work is validated by, where the person's own definition file
+    /// declared one (DELEGATE-74). `None` is an ordinary delegate.
+    validation: Option<Validation>,
     /// The shape its delegate's answer is read by, as the canonical text of one shape in the
     /// SERVERS-33 grammar, where the person's own definition file declared one (DELEGATE-65).
     ///
@@ -465,6 +468,7 @@ impl Definition {
             rounds: None,
             budget: None,
             goal: None,
+            validation: None,
             answer: None,
             memory: false,
             checkout: false,
@@ -500,6 +504,7 @@ impl Definition {
             rounds: None,
             budget: None,
             goal: None,
+            validation: None,
             answer: None,
             memory: false,
             checkout: false,
@@ -657,6 +662,35 @@ impl Definition {
     /// [`MOST_GOAL_CHARS`]; a word outside that is not a goal, so it is dropped here too.
     pub fn with_goal(mut self, condition: &str) -> Self {
         self.goal = Some(condition.trim().to_string()).filter(|goal| is_a_goal(goal));
+        self
+    }
+
+    /// The command its delegate's work is validated by, where it declares one and its delegate
+    /// is a `worker` working in a checkout with an answer of no fixed shape (DELEGATE-74).
+    ///
+    /// Held to those here rather than where it is set, so a definition a later one met down to
+    /// another kind carries none.
+    pub fn validation(&self) -> Option<&Validation> {
+        self.validation
+            .as_ref()
+            .filter(|_| self.kind == Kind::Worker && self.checkout && self.answer.is_none())
+    }
+
+    /// The validation its file declared, whether or not this definition can carry it.
+    pub fn declared_validation(&self) -> Option<&Validation> {
+        self.validation.as_ref()
+    }
+
+    /// Validate its delegate's work. The caller has held the declaration to a definition of the
+    /// person's own.
+    pub fn with_validation(mut self, validation: Validation) -> Self {
+        self.validation = Some(validation);
+        self
+    }
+
+    /// Drop the validation a file declared, for a source that may not declare one.
+    pub fn without_validation(mut self) -> Self {
+        self.validation = None;
         self
     }
 
@@ -1111,6 +1145,11 @@ impl Definitions {
         if definition.goal.is_none() {
             definition.goal = existing.goal.take();
         }
+        // Kept, as a goal is: a replacement that could drop it would turn an incomplete run into a
+        // completed one.
+        if definition.validation.is_none() {
+            definition.validation = existing.validation.take();
+        }
         definition.kind = loaded;
         definition.writes = writes;
         definition.mcp_classes = mcp_classes;
@@ -1401,6 +1440,78 @@ impl DelegateId {
 /// `parse` refuses zero. The word is not `d` and digits, so it is never read back as a delegate's
 /// number.
 pub const TURN_NUMBER: &str = "turn";
+
+/// The most repair rounds a `repairs:` line may allow (DELEGATE-74).
+pub const MOST_REPAIRS: u8 = 5;
+
+/// The repair rounds a definition with a `validate:` line and no `repairs:` line allows.
+pub const DEFAULT_REPAIRS: u8 = 2;
+
+/// The fixed validation a definition declares for its delegate's work (DELEGATE-74): one command
+/// line and the most times a failure of it sends the delegate back.
+///
+/// Every field is read from the person's own definition file before the delegate starts, and
+/// nothing a model writes reaches one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Validation {
+    command: String,
+    repairs: u8,
+}
+
+impl Validation {
+    /// `None` where the command is empty, longer than [`MOST_GOAL_CHARS`] characters or more
+    /// than one line, or `repairs` is over [`MOST_REPAIRS`].
+    pub fn new(command: &str, repairs: u8) -> Option<Self> {
+        let command = command.trim();
+        (is_a_goal(command) && !command.contains(['\n', '\r']) && repairs <= MOST_REPAIRS).then(
+            || Self {
+                command: command.to_string(),
+                repairs,
+            },
+        )
+    }
+
+    /// The command line, as `run` takes one.
+    pub fn command(&self) -> &str {
+        &self.command
+    }
+
+    /// The most times a failed validation sends the delegate back.
+    pub fn repairs(&self) -> u8 {
+        self.repairs
+    }
+}
+
+/// How one validated delegate's work ended. Read off process statuses and counts alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValidationEnded {
+    /// The command succeeded on the delegate's last answer.
+    Passed,
+    /// The command failed on the last answer and no repair round was left.
+    OutOfRepairs,
+    /// The command failed and the delegate had no round or no budget left to repair it.
+    OutOfRounds,
+    /// The command did not run to an exit status: declined, refused, not started, past its
+    /// deadline or cancelled.
+    NotRun,
+}
+
+impl ValidationEnded {
+    /// Whether the work passed. Everything else is an incomplete run.
+    pub fn passed(self) -> bool {
+        self == Self::Passed
+    }
+
+    /// Fixed words for the audit trail.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Passed => "validation passed",
+            Self::OutOfRepairs => "incomplete: validation failed with no repair round left",
+            Self::OutOfRounds => "incomplete: validation failed with no round or budget left",
+            Self::NotRun => "incomplete: the validation command did not run to an exit status",
+        }
+    }
+}
 
 /// The most characters a delegate's goal may hold, as a task is held (DELEGATE-70).
 pub const MOST_GOAL_CHARS: usize = 4_000;
@@ -1698,6 +1809,12 @@ impl CheckoutRefusal {
     }
 }
 
+/// What the reviewer of validated work is told about itself (DELEGATE-77). Fixed text: nothing
+/// the reviewed delegate wrote or read is part of it.
+pub const REVIEW_BRIEF: &str = "Another delegate was given the task below and worked in the \
+    checkout you are in, and its work passed the validation command. Review that work against the \
+    task: read what changed, and report what is wrong or missing. Change no file.";
+
 /// What the driver fixed about one delegate before it ran.
 ///
 /// Only [`crate::policy::Policy::before_delegate`] constructs one, and nothing here can widen it
@@ -1765,6 +1882,9 @@ pub struct DelegateSpec {
     /// definition in the trusted set, and read by nothing that can write it: no method of the spec
     /// is reachable from the delegate's tools, and nothing it reads is parsed for one.
     goal: Option<String>,
+    /// The fixed validation of its work, from its definition alone (DELEGATE-74). No call sets
+    /// one, and a delegate that carries one is judged against no goal.
+    validation: Option<Validation>,
     /// The place it holds in its tree, and through it the tree, which is the one the delegates it
     /// spawns draw on.
     ///
@@ -1819,8 +1939,9 @@ impl DelegateSpec {
             lowered_by_total: false,
             goal: definition
                 .goal()
-                .filter(|_| definition.answer().is_none())
+                .filter(|_| definition.answer().is_none() && definition.validation().is_none())
                 .map(str::to_string),
+            validation: definition.validation().cloned(),
             place: std::sync::Arc::new(place),
             holds: Confidentiality::Public,
         }
@@ -1924,6 +2045,24 @@ impl DelegateSpec {
     /// so a list further down can shorten what is above it and never lengthen it (DELEGATE-30).
     pub(crate) fn spawning_within(mut self, above: Option<&[String]>) -> Self {
         self.spawns = meet(self.spawns.as_deref(), above);
+        self
+    }
+
+    /// Take half of this delegate's token budget for the reviewer of its work, leaving it the
+    /// rest, so the pair spends no more than the one was approved for (DELEGATE-77). `None` where
+    /// it has no budget. A budget of one token leaves none to lend, which the gate refuses.
+    pub fn lend_to_a_reviewer(&mut self) -> Option<u64> {
+        let budget = self.budget?;
+        self.budget = Some(budget - budget / 2);
+        Some(budget / 2)
+    }
+
+    /// Make this the reviewer of another delegate's work (DELEGATE-77): the standing instruction
+    /// is the driver's [`REVIEW_BRIEF`], and it starts no delegate of its own. Both only fix or
+    /// narrow what the gate approved. Its task is left as the gate read it.
+    pub fn reviewing(mut self) -> Self {
+        self.prompt = REVIEW_BRIEF.to_string();
+        self.spawns = Some(Vec::new());
         self
     }
 
@@ -2041,6 +2180,12 @@ impl DelegateSpec {
     /// without one.
     pub fn asks_for_checkout(&self) -> bool {
         self.checkout
+    }
+
+    /// The validation its definition declares for its work, where it declares one
+    /// (DELEGATE-74).
+    pub fn validation(&self) -> Option<&Validation> {
+        self.validation.as_ref()
     }
 
     /// The shape its definition gives its answer, where it gives one: the canonical text the

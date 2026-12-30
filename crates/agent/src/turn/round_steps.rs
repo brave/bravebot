@@ -1661,21 +1661,31 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
     let orders = crate::delegate::FirstRequest::for_call(size);
     for ((id, mut seeded), order) in started.into_iter().zip(orders) {
         seeded.first_request = order;
-        // What the turn that started it says its context has met, met with what it starts from:
-        // a constant the caller chose, so nothing here reads a byte of anything a delegate saw.
-        seeded.context = seeded.context.meet(task.delegates_have_met);
-        // The turn's own switch, which only its caller sets, so a delegate holds back what the
-        // turn that started it holds back (TOOL-8).
-        seeded.every_tool_in_full = task.every_tool_in_full;
-        // What the delegate's own commands may name for the list the person reads, from the turn's
-        // own settings (PANEL-16). References only: the session's link is never set from them.
-        seeded.keeps_links = tools::keeps_links(task.keeps_links);
-        seeded.default_repository = task.default_repository.clone();
-        // The one file every delegate of this run writes its lines to.
-        seeded.swarm_record = swarm_record.cloned();
-        // The tool list and system prompt the turn's own next request sends, so this delegate's
-        // request begins with the same bytes (DELEGATE-35). Copied from the turn's lists.
-        seeded.inherited = Some(inherited.clone());
+        // What this turn gives a delegate it starts, and the reviewer of its work alike.
+        let prepare = |seeded: &mut crate::delegate::Seeded| {
+            // What the turn that started it says its context has met, met with what it starts
+            // from: a constant the caller chose, so nothing here reads a byte of anything a
+            // delegate saw.
+            seeded.context = seeded.context.meet(task.delegates_have_met);
+            // The turn's own switch, which only its caller sets, so a delegate holds back what
+            // the turn that started it holds back (TOOL-8).
+            seeded.every_tool_in_full = task.every_tool_in_full;
+            // What the delegate's own commands may name for the list the person reads, from the
+            // turn's own settings (PANEL-16). References only: the session's link is never set
+            // from them.
+            seeded.keeps_links = tools::keeps_links(task.keeps_links);
+            seeded.default_repository = task.default_repository.clone();
+            // The one file every delegate of this run writes its lines to.
+            seeded.swarm_record = swarm_record.cloned();
+            // The tool list and system prompt the turn's own next request sends, so this
+            // delegate's request begins with the same bytes (DELEGATE-35). Copied from the turn's
+            // lists.
+            seeded.inherited = Some(inherited.clone());
+        };
+        prepare(&mut seeded);
+        if let Some(reviewer) = seeded.reviewer.as_mut() {
+            prepare(&mut reviewer.seeded);
+        }
         let vouched = seeded.vouched.clone();
         let checkout = seeded
             .workspace
@@ -1688,9 +1698,12 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         let spawning_model = spawning_model.clone();
         let rounds = seeded.spec.rounds();
         let budget = seeded.spec.budget();
+        let lent = seeded
+            .reviewer
+            .as_ref()
+            .map(|reviewer| (reviewer.seeded.spec.id(), reviewer.seeded.spec.budget()));
         let kind = seeded.spec.definition().to_string();
         let stop = seeded.stop.clone();
-        let stopped_by = stop.clone();
         // Counted as running from here, where the driver starts the thread, until the thread ends
         // by any route (the guard drops on a return and on an unwind).
         let running = seeded
@@ -1699,76 +1712,116 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
             .map(crate::swarm_record::SwarmRecord::delegate_running);
         let handle = scope.spawn(move || {
             let _running = running;
-            // Made as the delegate starts and removed as this thread ends, whichever way it ends
-            // (the guard drops on a return and on an unwind). Named from the delegate's number,
-            // which the kernel minted, and from nothing a model wrote. A delegate in a checkout
-            // and a delegate of a delegate are given one the same way, each beside the others in
-            // the session's directory. Where it cannot be made the delegate keeps the session's.
-            let parent = seeded.workspace.as_ref().unwrap_or(workspace);
-            let own = parent
-                .scratch_made()
-                .and_then(|session| crate::scratch::DelegateScratch::within(session, id).ok());
-            let delegate_workspace = parent
-                .clone()
-                .with_delegate_scratch(own.as_ref().map(|own| own.directory().clone()));
-            // A first delegate that ends, fails or panics before its first request returns still
-            // lets the others go.
-            let _opens = crate::delegate::OpensWhenDropped(
-                seeded
-                    .first_request
-                    .as_ref()
-                    .and_then(crate::delegate::FirstRequest::lead),
-            );
-            let mut confirmer = confirming.delegate_stoppable(id, stopped_by);
-            let mut reporter = reporting.delegate(id);
-            let mut sink = recording.delegate(id);
-            let mut ended = crate::delegate::run(
-                &seeded,
-                config,
-                egress,
-                &delegate_workspace,
-                task.home.as_deref(),
-                task.profile.as_deref(),
-                spawning_model.as_deref(),
-                spawning_effort,
-                task.permission_mode.clone(),
-                task.auto_vetting,
-                &task.attribution,
-                task.system_prompts.appending.as_deref(),
-                task.output_cap,
-                task.deadlines,
-                task.confine_runs,
-                task.sandbox.clone(),
-                task.mcp.as_ref(),
-                cancel,
-                &mut confirmer,
-                &mut reporter,
-                &mut sink,
-                premium_key,
-                shared,
-            );
-            // Whether the driver made this delegate a directory of its own, which `own` removes as
-            // this thread ends (DELEGATE-34). From the result of making it, not from anything the
-            // delegate did.
-            ended.worked.own_scratch = own.is_some();
-            // What the driver recorded this delegate writing, from its own workspace, so it is the
-            // same for a delegate in a checkout and one in its parent's workspace (GROUND-2).
-            ended.worked.written = delegate_workspace.own_writes();
-            (
-                ended,
-                reporter.last_spent(),
-                reporter.take_inference(),
-                // Every span this delegate (and the delegates it joined) was blocked at the
-                // boundary, each still named by the tool it was blocked inside, for the parent to
-                // clip to its join windows and read by tool (`crate::timing::share_by_tool`).
-                seeded.file_authority.all_waits(),
-            )
-            // `own` is dropped here, after the run and its report are done with the directory.
+            let reviewer = seeded.reviewer.take();
+            let run_one = |seeded: &crate::delegate::Seeded,
+                           id: DelegateId,
+                           shared: Option<crate::lsp::LanguageServers>| {
+                // Made as the delegate starts and removed as this thread ends, whichever way it ends
+                // (the guard drops on a return and on an unwind). Named from the delegate's number,
+                // which the kernel minted, and from nothing a model wrote. A delegate in a checkout
+                // and a delegate of a delegate are given one the same way, each beside the others in
+                // the session's directory. Where it cannot be made the delegate keeps the session's.
+                let parent = seeded.workspace.as_ref().unwrap_or(workspace);
+                let own = parent
+                    .scratch_made()
+                    .and_then(|session| crate::scratch::DelegateScratch::within(session, id).ok());
+                let delegate_workspace = parent
+                    .clone()
+                    .with_delegate_scratch(own.as_ref().map(|own| own.directory().clone()));
+                // A first delegate that ends, fails or panics before its first request returns still
+                // lets the others go.
+                let _opens = crate::delegate::OpensWhenDropped(
+                    seeded
+                        .first_request
+                        .as_ref()
+                        .and_then(crate::delegate::FirstRequest::lead),
+                );
+                let mut confirmer = confirming.delegate_stoppable(id, seeded.stop.clone());
+                let mut reporter = reporting.delegate(id);
+                let mut sink = recording.delegate(id);
+                let mut ended = crate::delegate::run(
+                    seeded,
+                    config,
+                    egress,
+                    &delegate_workspace,
+                    task.home.as_deref(),
+                    task.profile.as_deref(),
+                    spawning_model.as_deref(),
+                    spawning_effort,
+                    task.permission_mode.clone(),
+                    task.auto_vetting,
+                    &task.attribution,
+                    task.system_prompts.appending.as_deref(),
+                    task.output_cap,
+                    task.deadlines,
+                    task.confine_runs,
+                    task.sandbox.clone(),
+                    task.mcp.as_ref(),
+                    cancel,
+                    &mut confirmer,
+                    &mut reporter,
+                    &mut sink,
+                    premium_key,
+                    shared,
+                );
+                // Whether the driver made this delegate a directory of its own, which `own` removes as
+                // this thread ends (DELEGATE-34). From the result of making it, not from anything the
+                // delegate did.
+                ended.worked.own_scratch = own.is_some();
+                // What the driver recorded this delegate writing, from its own workspace, so it is the
+                // same for a delegate in a checkout and one in its parent's workspace (GROUND-2).
+                ended.worked.written = delegate_workspace.own_writes();
+                (
+                    ended,
+                    reporter.last_spent(),
+                    reporter.take_inference(),
+                    // Every span this delegate (and the delegates it joined) was blocked at the
+                    // boundary, each still named by the tool it was blocked inside, for the parent to
+                    // clip to its join windows and read by tool (`crate::timing::share_by_tool`).
+                    seeded.file_authority.all_waits(),
+                )
+                // `own` is dropped here, after the run and its report are done with the directory.
+            };
+            let (mut ended, spent, mut requests, mut blocked) = run_one(&seeded, id, shared);
+            if let Some(reviewer) = reviewer {
+                let crate::delegate::Reviewer {
+                    seeded: review,
+                    announce,
+                } = *reviewer;
+                // Decided by the validation command's exit status, as the driver recorded it, and
+                // by the person's own stop and cancel. Nothing the delegate reported is read.
+                let passed = ended.delegated.as_ref().is_ok_and(|delegated| {
+                    super::delegate_validation::passed(delegated.validation)
+                });
+                let review = if passed && !seeded.stop.is_requested() && !cancel.is_cancelled() {
+                    let reviewer_id = review.spec.id();
+                    reporting.delegate(id).delegate_started(announce);
+                    let (reviewed, reviewer_spent, asked, waited) =
+                        run_one(&review, reviewer_id, None);
+                    requests.extend(asked);
+                    blocked.extend(waited);
+                    crate::delegate::Review::Ran(Box::new(crate::delegate::Reviewed {
+                        id: reviewer_id,
+                        of: id,
+                        seeded: review.vouched.clone(),
+                        rounds: review.spec.rounds(),
+                        budget: review.spec.budget(),
+                        stop: review.stop.clone(),
+                        spent: reviewer_spent,
+                        ended: reviewed,
+                    }))
+                } else {
+                    crate::delegate::Review::NotStarted(review.spec.id())
+                };
+                ended.reviewed = Some(review);
+            }
+            (ended, spent, requests, blocked)
         });
         delegates.push(Working {
             #[cfg(test)]
             join_started: None,
             id,
+            reviewer: lent,
             kind,
             seeded: vouched,
             checkout,
@@ -2662,7 +2715,11 @@ pub(super) fn note_substituted_models<R: Reporter>(
 pub(super) fn reserved_by(delegates: &[Working<'_>]) -> u64 {
     delegates
         .iter()
-        .filter_map(|delegate| delegate.budget)
+        .flat_map(|delegate| {
+            let reviewer = delegate.reviewer.and_then(|(_, budget)| budget);
+            [delegate.budget, reviewer]
+        })
+        .flatten()
         .fold(0, u64::saturating_add)
 }
 

@@ -37,7 +37,7 @@ use crate::skills::{Catalogue, Notice};
 use crate::workspace::Workspace;
 use bravebot_aichat::protocol::Effort;
 use bravebot_core::capability::Capability;
-use bravebot_core::delegate::{Admitted, Definition, Definitions, Kind, Narrowing};
+use bravebot_core::delegate::{Admitted, Definition, Definitions, Kind, Narrowing, Validation};
 use bravebot_core::event::Sink;
 use bravebot_core::permissions::Permissions;
 use bravebot_core::policy::Policy;
@@ -54,7 +54,7 @@ const WORKSPACE_AGENTS: &str = ".bravebot/agents";
 
 /// Every key [`read_definition`] reads. Any other key a file declares is carried out on the
 /// definition as unread (DELEGATE-19).
-const READ: [&str; 18] = [
+const READ: [&str; 20] = [
     "name",
     "description",
     "kind",
@@ -69,6 +69,8 @@ const READ: [&str; 18] = [
     "rounds",
     "budget",
     "goal",
+    "validate",
+    "repairs",
     "answer",
     "memory",
     "isolation",
@@ -115,6 +117,12 @@ enum Read {
         /// with the shape and no goal, since an answer with a shape is one request with no round
         /// to judge (DELEGATE-66, DELEGATE-70).
         goal_with_answer: bool,
+        /// Why a `validate:` line the file wrote validates nothing, where it wrote one and it
+        /// does not (DELEGATE-74).
+        no_validation: Option<NoValidation>,
+        /// Whether the file wrote both a `goal:` and a validation that stands. The definition
+        /// loads with the validation and no goal.
+        goal_with_validation: bool,
     },
     /// Not a definition at all: no `name`, so nothing claimed to be one.
     ///
@@ -140,6 +148,20 @@ enum Read {
     /// plugin's or the project's (DELEGATE-65). Not loaded, since the shape decides what of a
     /// delegate's answer is released and only the person may decide that.
     AnswerNotOwned,
+    /// A definition whose `validate:` is longer than a command may be, or whose `repairs:` is not
+    /// a whole number up to the most allowed, which is also not loaded: its author believes the
+    /// bound is in force.
+    NotAValidation,
+}
+
+/// Why a `validate:` line validates nothing, which its author is told.
+enum NoValidation {
+    /// Its delegate is no `worker`, or works in no checkout.
+    NotABuilder,
+    /// The definition gives its answer a shape, so its delegate is one request with no round.
+    Answer,
+    /// The file is not one of the person's own.
+    NotOwned,
 }
 
 /// Why a definition that asked to keep a memory keeps none, which its author is told.
@@ -355,6 +377,40 @@ fn read_definition(text: &str, origin: &str) -> Read {
         }
     }
 
+    // The command its delegate's work is validated by (DELEGATE-74), with the bound beside it. Whether the file may declare one at all is decided by where it was
+    // read, in `owned_only`.
+    let mut no_validation = None;
+    let mut goal_with_validation = false;
+    if let Some(command) = declared
+        .get("validate")
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty())
+    {
+        let repairs = match declared
+            .get("repairs")
+            .map(|r| r.trim())
+            .filter(|r| !r.is_empty())
+        {
+            None => Some(bravebot_core::delegate::DEFAULT_REPAIRS),
+            Some(written) => written.parse::<u8>().ok(),
+        };
+        let Some(validation) = repairs.and_then(|repairs| Validation::new(command, repairs)) else {
+            return Read::NotAValidation;
+        };
+        definition = definition.with_validation(validation);
+        // Asked of the definition as built, which holds the kind, the checkout and the shape.
+        if definition.validation().is_none() {
+            no_validation = Some(if definition.answer().is_some() {
+                NoValidation::Answer
+            } else {
+                NoValidation::NotABuilder
+            });
+            definition = definition.without_validation();
+        } else {
+            goal_with_validation = definition.goal().is_some();
+        }
+    }
+
     // Which uses it allows (ADDRESS-14). Refused rather than read as `all` where the word is not
     // one of the three, because the line's only purpose is to withhold a use, and a misspelt word
     // that withheld nothing would be the outcome its author did not write.
@@ -391,6 +447,8 @@ fn read_definition(text: &str, origin: &str) -> Read {
         unread_writes,
         answer_not_a_shape,
         goal_with_answer,
+        no_validation,
+        goal_with_validation,
     }
 }
 
@@ -1045,18 +1103,52 @@ fn discover_workspace<S: Sink>(
 }
 
 /// What a file read from a directory that is not the person's own turned out to be: the same,
-/// except that a definition declaring an `answer:` shape is refused (DELEGATE-65). The shape decides what of a delegate's answer reaches the planner, so it is taken only
-/// from `~/.bravebot/agents`, as SERVERS-33 takes a result shape only from the person's own file.
+/// except that a definition declaring an `answer:` shape is refused (DELEGATE-65) and a
+/// `validate:` line is dropped (DELEGATE-74). The shape decides what of a delegate's answer
+/// reaches the planner and the command is one the driver runs, so both are taken only from
+/// `~/.bravebot/agents`, as SERVERS-33 takes a result shape only from the person's own file.
 fn owned_only(read: Read) -> Read {
     match read {
         Read::Definition { definition, .. } if definition.answer().is_some() => {
             Read::AnswerNotOwned
+        }
+        Read::Definition {
+            definition,
+            declares_servers,
+            no_memory,
+            no_checkout,
+            no_effort,
+            unread_writes,
+            answer_not_a_shape,
+            goal_with_answer,
+            mut no_validation,
+            goal_with_validation: _,
+        } => {
+            if definition.declared_validation().is_some() {
+                no_validation = Some(NoValidation::NotOwned);
+            }
+            Read::Definition {
+                definition: Box::new(definition.without_validation()),
+                declares_servers,
+                no_memory,
+                no_checkout,
+                no_effort,
+                unread_writes,
+                answer_not_a_shape,
+                goal_with_answer,
+                no_validation,
+                goal_with_validation: false,
+            }
         }
         other => other,
     }
 }
 
 /// Put what a file turned out to be into the set, or say why it is not there.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one list of the reasons a file is not admitted"
+)]
 fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut Vec<Notice>) {
     let why = match read {
         // The kernel keeps its own invariant about the three kinds' names, and `read_definition`
@@ -1072,6 +1164,8 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
             unread_writes,
             answer_not_a_shape,
             goal_with_answer,
+            no_validation,
+            goal_with_validation,
         } => {
             if declares_servers {
                 notices.push(Notice::from_message(t!(
@@ -1132,6 +1226,27 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
                     definition = origin
                 )));
             }
+            match no_validation {
+                Some(NoValidation::NotABuilder) => notices.push(Notice::from_message(t!(
+                    delegate_validation_not_a_builder,
+                    definition = origin
+                ))),
+                Some(NoValidation::Answer) => notices.push(Notice::from_message(t!(
+                    delegate_validation_with_answer,
+                    definition = origin
+                ))),
+                Some(NoValidation::NotOwned) => notices.push(Notice::from_message(t!(
+                    delegate_validation_not_owned,
+                    definition = origin
+                ))),
+                None => {}
+            }
+            if goal_with_validation {
+                notices.push(Notice::from_message(t!(
+                    delegate_goal_with_validation,
+                    definition = origin
+                )));
+            }
             if !unread_writes.is_empty() {
                 notices.push(Notice::from_message(t!(
                     delegate_writes_not_read,
@@ -1158,7 +1273,8 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
         | Read::NotABudget
         | Read::NotAGoal
         | Read::NotAMode
-        | Read::AnswerNotOwned) => {
+        | Read::AnswerNotOwned
+        | Read::NotAValidation) => {
             notices.extend(refusal(&refused, origin).map(Notice::from_message));
             return;
         }
@@ -1179,6 +1295,11 @@ fn refusal(read: &Read, origin: &str) -> Option<String> {
         )),
         Read::NotAMode => Some(t!(delegate_mode_not_a_use, definition = origin)),
         Read::AnswerNotOwned => Some(t!(delegate_answer_not_owned, definition = origin)),
+        Read::NotAValidation => Some(t!(
+            delegate_validation_not_read,
+            definition = origin,
+            most = bravebot_core::delegate::MOST_REPAIRS
+        )),
         _ => None,
     }
 }
@@ -1768,6 +1889,121 @@ mod tests {
         doubled
     }
 
+    /// Rejects: a repairs: line above the bound that is clamped or ignored instead of skipping the file.
+    #[test]
+    fn repairs_beyond_the_bound_are_not_a_validation() {
+        let text = |repairs: u8| {
+            format!(
+                "---\nname: builder\ndescription: Builds.\nkind: worker\nisolation: checkout\n\
+                 validate: test -f done.txt\nrepairs: {repairs}\n---\nBuild it.\n"
+            )
+        };
+        assert!(matches!(
+            read_definition(&text(5), "test"),
+            Read::Definition { .. }
+        ));
+        assert!(matches!(
+            read_definition(&text(6), "test"),
+            Read::NotAValidation
+        ));
+    }
+
+    /// DELEGATE-74. A builder's definition keeps its command and repair bound, two repairs where it
+    /// writes none, and says a goal written beside them is not used.
+    ///
+    /// Rejects: a default other than two, a written bound that is not read, and a goal left
+    /// unused with nothing said.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_builder_definition_reads_its_validation() {
+        let text = |lines: &str| {
+            format!(
+                "---\nname: builder\ndescription: Builds.\nkind: worker\nisolation: checkout\n\
+                 {lines}---\nBuild it.\n"
+            )
+        };
+        let plain = definition_of(&text("validate: test -f done.txt\n"));
+        let validation = plain.validation().expect("validated");
+        assert_eq!(validation.command(), "test -f done.txt");
+        assert_eq!(validation.repairs(), 2);
+
+        let bounded = definition_of(&text("validate: test -f done.txt\nrepairs: 0\n"));
+        assert_eq!(bounded.validation().expect("validated").repairs(), 0);
+
+        let mut definitions = Definitions::default();
+        let mut notices = Vec::new();
+        admit(
+            read_definition(
+                &text("validate: test -f done.txt\ngoal: the file exists\n"),
+                "~/.bravebot/agents/builder.md",
+            ),
+            "~/.bravebot/agents/builder.md",
+            &mut definitions,
+            &mut notices,
+        );
+        let loaded = definitions.get("builder").expect("the definition loads");
+        assert!(loaded.validation().is_some());
+        let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                "~/.bravebot/agents/builder.md loaded with no goal: a validated definition is \
+                 judged by its validate command alone"
+            ]
+        );
+    }
+
+    /// DELEGATE-74. A file that is not the person's own, or whose delegate is not a `worker` in a
+    /// checkout with a free answer, loads without its validation and says why.
+    ///
+    /// Rejects: a command taken from a project or plugin file, one kept for a kind or a working
+    /// directory the send-back was not written for, and a line dropped with nothing said.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_validation_is_dropped_where_the_file_may_not_declare_one() {
+        let file = |name: &str, lines: &str| {
+            format!(
+                "---\nname: {name}\ndescription: d\n{lines}validate: test -f done.txt\n---\nb\n"
+            )
+        };
+        let cases = [
+            (
+                "theirs",
+                owned_only(read_definition(
+                    &file("theirs", "kind: worker\nisolation: checkout\n"),
+                    "theirs.md",
+                )),
+                "theirs.md loaded with no validation: a validate line is read only from a \
+                 definition in ~/.bravebot/agents",
+            ),
+            (
+                "reads",
+                read_definition(
+                    &file("reads", "kind: reader\nisolation: checkout\n"),
+                    "reads.md",
+                ),
+                "reads.md loaded with no validation: validate needs kind: worker and isolation: \
+                 checkout",
+            ),
+            (
+                "shared",
+                read_definition(&file("shared", "kind: worker\n"), "shared.md"),
+                "shared.md loaded with no validation: validate needs kind: worker and isolation: \
+                 checkout",
+            ),
+        ];
+        for (name, read, expected) in cases {
+            let mut definitions = Definitions::default();
+            let mut notices = Vec::new();
+            admit(read, &format!("{name}.md"), &mut definitions, &mut notices);
+            let loaded = definitions.get(name).expect("the definition loads");
+            assert_eq!(loaded.validation(), None, "{name}");
+            assert_eq!(loaded.declared_validation(), None, "{name}");
+            let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+            assert_eq!(said, [expected]);
+        }
+    }
+
     /// A definitions directory and a definition file are not read through a link whose target is a
     /// network path. The target is `//<a real directory>`, which a Unix host reads as that
     /// directory, so a loader that follows the link before reading its target lists the file and one
@@ -1805,6 +2041,7 @@ mod tests {
             Read::NotAGoal => panic!("skipped: its goal is not a condition"),
             Read::NotAMode => panic!("skipped: its mode is not primary, subagent or all"),
             Read::AnswerNotOwned => panic!("skipped: its answer shape is not the person's"),
+            Read::NotAValidation => panic!("skipped: its validation is not one command"),
             Read::Skipped(why) => panic!("skipped: {why}"),
         }
     }

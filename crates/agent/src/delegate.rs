@@ -683,6 +683,19 @@ pub struct Delegated {
     /// Whether it had a goal, judged or not, which the board reads where `goal` is `None`
     /// (DELEGATE-70).
     pub had_goal: bool,
+    /// How the fixed validation of its work ended, where its definition declares one
+    /// (DELEGATE-75). `Some` for every such delegate that came back with a report, so a run that
+    /// never reached the command is recorded as not validated and not as having no validation.
+    pub validation: Option<Validated>,
+}
+
+/// How a delegate's fixed validation ended: the driver's own record, from the command's exit
+/// status and the counts it keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Validated {
+    pub ended: bravebot_core::delegate::ValidationEnded,
+    /// The repair rounds that were started.
+    pub repairs: u8,
 }
 
 /// Everything about a delegate that was settled before it existed.
@@ -693,6 +706,9 @@ pub struct Delegated {
 /// it.
 pub struct Seeded {
     pub file_authority: bravebot_core::file_authority::FileAuthority,
+    /// The reviewer to run once this delegate's validation passes, approved and seeded when the
+    /// call was answered (DELEGATE-77).
+    pub reviewer: Option<Box<Reviewer>>,
     /// What the kernel built: the kind, the narrowed capabilities, the bound and the task.
     pub spec: DelegateSpec,
     /// The standing decisions it starts from, kept so what comes back can be compared against it.
@@ -981,6 +997,34 @@ impl fmt::Debug for Seeded {
     }
 }
 
+/// The reviewer of a validated delegate's work, approved and seeded when the call was answered
+/// and started only once that work passes (DELEGATE-77).
+pub struct Reviewer {
+    pub seeded: Seeded,
+    /// What the interface is told when it starts.
+    pub announce: crate::report::Delegation,
+}
+
+/// What became of a reviewer, carried back on the thread of the delegate it was to review.
+pub enum Review {
+    Ran(Box<Reviewed>),
+    /// The work did not pass, or was stopped, so it was never started.
+    NotStarted(bravebot_core::delegate::DelegateId),
+}
+
+/// A reviewer's run.
+pub struct Reviewed {
+    pub id: bravebot_core::delegate::DelegateId,
+    /// The delegate whose work it reviewed.
+    pub of: bravebot_core::delegate::DelegateId,
+    pub seeded: Vouched,
+    pub rounds: usize,
+    pub budget: Option<u64>,
+    pub stop: bravebot_core::cancel::DelegateStop,
+    pub spent: crate::outcome::Spent,
+    pub ended: Ended,
+}
+
 /// What one delegate left behind.
 pub struct Ended {
     /// Its report and what it cost, or why it stopped.
@@ -1020,6 +1064,8 @@ pub struct Ended {
     /// before it sent one, for the record of its end (TRACE-8). Set from the spec and the
     /// spawning turn's values, never from anything the delegate read.
     pub ran_on: Option<bravebot_core::delegate::RanOn>,
+    /// Where the delegate had a reviewer (DELEGATE-77): what became of it.
+    pub reviewed: Option<Review>,
 }
 
 /// Settle everything a delegate needs from the run that spawned it.
@@ -1035,6 +1081,7 @@ pub fn seed<S: Sink>(
     Seeded {
         file_authority: policy.file_authority().with_own_waits(),
         spec,
+        reviewer: None,
         vouched: policy.vouched(),
         permissions: policy.permissions().clone(),
         remembering: remembering.map(str::to_string),
@@ -1166,6 +1213,7 @@ pub fn run(
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),
             ran_on: None,
+            reviewed: None,
         };
     }
     // A name qualified with a service bravebot knows and no block of that id would reach Brave's
@@ -1192,6 +1240,7 @@ pub fn run(
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),
             ran_on: None,
+            reviewed: None,
         };
     }
     // Refused rather than run on the turn's model, which would spend past a boundary the definition
@@ -1215,6 +1264,7 @@ pub fn run(
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),
             ran_on: None,
+            reviewed: None,
         };
     }
     let delegate_model = definition_model
@@ -1269,6 +1319,7 @@ pub fn run(
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),
             ran_on: Some(ran_on),
+            reviewed: None,
         };
     }
 
@@ -1374,6 +1425,7 @@ pub fn run(
                 took: began.elapsed(),
                 worked,
                 ran_on: Some(ran_on),
+                reviewed: None,
             };
         }
     };
@@ -1419,6 +1471,7 @@ pub fn run(
             requests: outcome.timing.activity.requests,
             had_goal: outcome.had_goal,
             goal: outcome.goal,
+            validation: outcome.validation,
         }),
         vouched,
         notices,
@@ -1426,6 +1479,7 @@ pub fn run(
         took: began.elapsed(),
         worked,
         ran_on: Some(ran_on),
+        reviewed: None,
     }
 }
 
@@ -1671,6 +1725,7 @@ fn answer_once(
         requests: 1,
         had_goal: false,
         goal: None,
+        validation: None,
     })
 }
 

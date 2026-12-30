@@ -38,6 +38,7 @@ use crate::workspace::Workspace;
 mod cutting;
 mod delegate_end;
 mod delegate_goal;
+mod delegate_validation;
 mod hooked;
 mod prompts;
 mod result;
@@ -1348,6 +1349,9 @@ struct Working<'scope> {
     #[cfg(test)]
     join_started: Option<std::sync::mpsc::Sender<()>>,
     id: DelegateId,
+    /// The reviewer approved for its work and the budget set aside for it, which is unspent until
+    /// that has run (DELEGATE-77).
+    reviewer: Option<(DelegateId, Option<u64>)>,
     /// The name of its kind or definition, which the notice that it stopped to ask is said with.
     kind: String,
     /// What it started from, so only what a person answered inside it is taken back.
@@ -2299,6 +2303,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
             tokens,
             work,
             scratch_removed,
+            review,
             retired,
         } = delegate_end::join_delegate(
             working, policy, reporter, waits, spent, notices, worked, round,
@@ -2341,6 +2346,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 match stop.was_honoured()
                     || delegate_end::used_its_bound(ran, limit, tokens)
                     || delegate_end::goal_not_met(delegated.had_goal, delegated.goal.as_ref())
+                    || delegate_validation::not_passed(delegated.validation)
                 {
                     true => {
                         let settled = conversation.board_mut().stopped(id);
@@ -2391,6 +2397,17 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     }
                     None => (note, bound),
                 };
+                // How its validation ended, from the driver's own record (DELEGATE-76).
+                let (note, bound) = match delegated.validation {
+                    Some(validated) => {
+                        let (said, told) = delegate_validation::sentences(validated);
+                        (
+                            delegate_end::joined_by_semicolon(note, &said),
+                            format!("{bound}{told}"),
+                        )
+                    }
+                    None => (note, bound),
+                };
                 // After what limited or stopped it and before the report, so the planner reads it
                 // whether it is given the words or a reference to them (GROUND-2).
                 let (note, bound) = match work {
@@ -2423,13 +2440,28 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     )
                 );
                 let slot = conversation.next_reference();
-                let presented = match policy.present(
-                    "delegate",
-                    slot,
-                    &format!("a {kind} delegate"),
-                    &delegated.report,
-                    conversation.quarantine(),
-                ) {
+                // A validated delegate's report is held as a reference whatever its label, so
+                // the planner cannot read a claim of success out of it (DELEGATE-76).
+                let origin = format!("a {kind} delegate");
+                let held = match delegated.validation {
+                    Some(_) => policy
+                        .quarantine(
+                            "delegate",
+                            slot,
+                            &origin,
+                            &delegated.report,
+                            conversation.quarantine(),
+                        )
+                        .map(Presentation::Quarantined),
+                    None => policy.present(
+                        "delegate",
+                        slot,
+                        &origin,
+                        &delegated.report,
+                        conversation.quarantine(),
+                    ),
+                };
+                let presented = match held {
                     Ok(presented) => presented,
                     Err(refused) => {
                         // Its usage is in this turn's count already, so the running total stops
@@ -2454,7 +2486,8 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     ),
                 );
                 let from = provenance_of(&presented, "delegate report");
-                (note, body, false, Some(reported), from)
+                let incomplete = delegate_validation::not_passed(delegated.validation);
+                (note, body, incomplete, Some(reported), from)
             }
             Err(_) => {
                 conversation.mail().ended(id);
@@ -2529,6 +2562,9 @@ fn collect_delegates<S: Sink, R: Reporter>(
         reporter.delegate_finished(id, note, failed, reported);
         conversation.push_composed_from(Message::user(body), Composed::Notice, from);
         conversation.observed(policy.context_label());
+        if let Some(review) = review {
+            delegate_validation::present_review(review, policy, conversation, reporter, account)?;
+        }
         collected += 1;
     }
     Ok(collected)
@@ -3349,6 +3385,9 @@ struct State<'s> {
     /// The goal of this delegate and what became of it, where it was given one. A turn that is not
     /// a delegate, or a delegate with no goal, has none and is never judged.
     goal: Option<delegate_goal::DelegateGoal>,
+    /// The validation of this delegate's work and what became of it, where its definition declares
+    /// one (DELEGATE-75). No other turn has one.
+    validation: Option<delegate_validation::DelegateValidation>,
     worked: Worked,
     may_call_tools: bool,
     /// Whether a delegate has been warned that it is near its token budget (DELEGATE-29).
@@ -4851,6 +4890,7 @@ where
         reminded: round_steps::Reminded::default(),
         held_answer: None,
         goal: delegate_goal::DelegateGoal::of(task),
+        validation: delegate_validation::DelegateValidation::of(task),
         // The round a file on disk first became different from how this turn found it, where one
         // did, and whether a program has been run since the turn began.
         //
@@ -5127,6 +5167,9 @@ where
         }),
         had_goal: state.goal.is_some(),
         goal: state.goal.and_then(|held| held.result),
+        validation: state
+            .validation
+            .map(delegate_validation::DelegateValidation::into_result),
     })
 }
 
@@ -5635,7 +5678,34 @@ where
                     conversation,
                     &completion,
                 )? {
-                    delegate_goal::Step::Finish => break completion,
+                    delegate_goal::Step::Finish => match delegate_validation::after_an_answer(
+                        inputs,
+                        plan,
+                        state,
+                        policy,
+                        conversation,
+                        confirmer,
+                        reporter,
+                        &completion,
+                    )? {
+                        delegate_validation::Step::Finish => break completion,
+                        delegate_validation::Step::SendBack => {
+                            // A repair round is a round of the delegate's own bound (DELEGATE-6).
+                            state.steps += 1;
+                            if let Some(stop) = &task.stop {
+                                stop.note_rounds(state.steps);
+                            }
+                            round_steps::limit_the_tools(
+                                &mut state.may_call_tools,
+                                task,
+                                state.steps,
+                                state.account.budgeted_tokens,
+                                reporter,
+                                conversation,
+                            );
+                            continue;
+                        }
+                    },
                     delegate_goal::Step::SendBack => {
                         // A round sent back for the goal is a round of the delegate's own bound
                         // (DELEGATE-6), counted as any round is.
@@ -7256,6 +7326,7 @@ mod tests {
                     took: Duration::ZERO,
                     worked: Default::default(),
                     ran_on: None,
+                    reviewed: None,
                 },
                 crate::outcome::Spent::default(),
                 Vec::new(),
@@ -7264,6 +7335,7 @@ mod tests {
         });
         let working = Working {
             join_started: None,
+            reviewer: None,
             kind: kind.to_string(),
             id: DelegateId::nth(id),
             seeded,
@@ -8271,6 +8343,7 @@ mod tests {
                         took: Duration::ZERO,
                         worked: Default::default(),
                         ran_on: None,
+                        reviewed: None,
                     },
                     crate::outcome::Spent {
                         tokens: 17,
@@ -8292,6 +8365,7 @@ mod tests {
             });
             let mut delegates = vec![Working {
                 join_started: Some(joining_tx),
+                reviewer: None,
                 kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded,
@@ -8336,6 +8410,7 @@ mod tests {
     /// TRACE-8 for the two endings no reply from a model produces: a delegate somebody stopped,
     /// and one whose thread died and handed nothing back.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "both endings read from one trail")]
     fn a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were() {
         type Joined = (
             crate::delegate::Ended,
@@ -8367,6 +8442,7 @@ mod tests {
                         took: Duration::from_millis(4_200),
                         worked: Default::default(),
                         ran_on: None,
+                        reviewed: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -8377,6 +8453,7 @@ mod tests {
             let mut delegates = vec![
                 Working {
                     join_started: None,
+                    reviewer: None,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -8389,6 +8466,7 @@ mod tests {
                 },
                 Working {
                     join_started: None,
+                    reviewer: Some((DelegateId::nth(3), None)),
                     kind: String::new(),
                     id: DelegateId::nth(2),
                     seeded: seeded.clone(),
@@ -8436,6 +8514,16 @@ mod tests {
                 "d2: ended without handing anything back, so how long it ran and how many of its \
                  60 rounds it made are not known",
             ]
+        );
+        // DELEGATE-77: the checker approved for the lost delegate is still accounted for.
+        assert!(
+            sink.events().iter().any(|event| matches!(
+                event,
+                bravebot_core::event::Event::GatePassed { gate: "delegate", detail }
+                    if detail
+                        == "d3: no review came back, the thread of the delegate it reviews stopped"
+            )),
+            "the lost delegate's checker left no record"
         );
     }
 
@@ -8539,6 +8627,7 @@ mod tests {
                         requests: 0,
                         had_goal: goal.is_some(),
                         goal,
+                        validation: None,
                     }),
                 };
                 (
@@ -8555,6 +8644,7 @@ mod tests {
                             ..Worked::default()
                         },
                         ran_on: None,
+                        reviewed: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -8563,6 +8653,7 @@ mod tests {
             });
             let mut delegates = vec![Working {
                 join_started: None,
+                reviewer: None,
                 kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
@@ -9133,6 +9224,7 @@ mod tests {
                             requests: 0,
                             had_goal: false,
                             goal: None,
+                            validation: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -9140,6 +9232,7 @@ mod tests {
                         took: Duration::from_millis(900),
                         worked: Default::default(),
                         ran_on: None,
+                        reviewed: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -9148,6 +9241,7 @@ mod tests {
             });
             let mut delegates = vec![Working {
                 join_started: None,
+                reviewer: None,
                 kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
@@ -9254,6 +9348,7 @@ mod tests {
                                     requests: 0,
                                     had_goal: false,
                                     goal: None,
+                                    validation: None,
                                 }),
                             },
                             vouched: handed,
@@ -9262,6 +9357,7 @@ mod tests {
                             took: measured,
                             worked: Default::default(),
                             ran_on: None,
+                            reviewed: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -9275,6 +9371,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(300));
                 let mut delegates = vec![Working {
                     join_started: None,
+                    reviewer: None,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -9316,6 +9413,7 @@ mod tests {
     /// its delegate came back with a report having made `rounds_made` rounds of a bound of `bound`,
     /// spent `tokens` against `budget`, and ended its goal as `goal` says.
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::too_many_lines, reason = "one board set up, run and read back")]
     fn board_after_collecting(
         rounds_made: usize,
         bound: usize,
@@ -9377,6 +9475,7 @@ mod tests {
                                 requests: 0,
                                 had_goal,
                                 goal,
+                                validation: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -9384,6 +9483,7 @@ mod tests {
                             took: Duration::from_millis(900),
                             worked: Default::default(),
                             ran_on: None,
+                            reviewed: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -9392,6 +9492,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    reviewer: None,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -9628,6 +9729,7 @@ mod tests {
                                 requests: 0,
                                 had_goal: false,
                                 goal: None,
+                                validation: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -9635,6 +9737,7 @@ mod tests {
                             took: Duration::from_millis(10),
                             worked: Default::default(),
                             ran_on: None,
+                            reviewed: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -9643,6 +9746,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    reviewer: None,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -9764,6 +9868,7 @@ mod tests {
                             requests: 0,
                             had_goal: false,
                             goal: None,
+                            validation: None,
                         }),
                         false => Err(TurnError::Cancelled { attempts: None }),
                     };
@@ -9777,6 +9882,7 @@ mod tests {
                             took: Duration::from_millis(900),
                             worked: Default::default(),
                             ran_on: None,
+                            reviewed: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -9785,6 +9891,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    reviewer: None,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -9900,6 +10007,7 @@ mod tests {
                             took: Duration::from_millis(900),
                             worked: Default::default(),
                             ran_on: None,
+                            reviewed: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -9908,6 +10016,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    reviewer: None,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -10043,6 +10152,7 @@ mod tests {
                             requests: 1,
                             had_goal: false,
                             goal: None,
+                            validation: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -10050,6 +10160,7 @@ mod tests {
                         took: Duration::from_millis(900),
                         worked: Default::default(),
                         ran_on: None,
+                        reviewed: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -10058,6 +10169,7 @@ mod tests {
             });
             let mut delegates = vec![Working {
                 join_started: None,
+                reviewer: None,
                 kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
@@ -10150,6 +10262,7 @@ mod tests {
                                     requests: 0,
                                     had_goal: false,
                                     goal: None,
+                                    validation: None,
                                 }),
                                 vouched: handed,
                                 notices: Vec::new(),
@@ -10157,6 +10270,7 @@ mod tests {
                                 took: Duration::from_millis(900),
                                 worked: Default::default(),
                                 ran_on: None,
+                                reviewed: None,
                             },
                             Default::default(),
                             Vec::new(),
@@ -10165,6 +10279,7 @@ mod tests {
                     });
                     Working {
                         join_started: None,
+                        reviewer: None,
                         kind: String::new(),
                         id: DelegateId::nth(1 + at as u32),
                         seeded: seeded.clone(),
@@ -10276,6 +10391,7 @@ mod tests {
                                         requests: 0,
                                         had_goal: false,
                                         goal: None,
+                                        validation: None,
                                     }),
                                     vouched: handed,
                                     notices: Vec::new(),
@@ -10283,6 +10399,7 @@ mod tests {
                                     took: Duration::from_millis(5),
                                     worked: Default::default(),
                                     ran_on: None,
+                                    reviewed: None,
                                 },
                                 Default::default(),
                                 Vec::new(),
@@ -10291,6 +10408,7 @@ mod tests {
                         });
                         Working {
                             join_started: None,
+                            reviewer: None,
                             kind: String::new(),
                             id: DelegateId::nth(1 + at as u32),
                             seeded: seeded.clone(),
@@ -10447,6 +10565,7 @@ mod tests {
                                 requests: 0,
                                 had_goal: false,
                                 goal: None,
+                                validation: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -10454,6 +10573,7 @@ mod tests {
                             took: Duration::from_millis(5),
                             worked: Default::default(),
                             ran_on: None,
+                            reviewed: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -10462,6 +10582,7 @@ mod tests {
                 });
                 Working {
                     join_started: None,
+                    reviewer: None,
                     kind: String::new(),
                     id: DelegateId::nth(n),
                     seeded: seeded.clone(),
@@ -10622,6 +10743,7 @@ mod tests {
                                 requests: 1,
                                 had_goal: false,
                                 goal: None,
+                                validation: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -10629,6 +10751,7 @@ mod tests {
                             took: Duration::from_millis(900),
                             worked: Default::default(),
                             ran_on: None,
+                            reviewed: None,
                         },
                         Default::default(),
                         Vec::new(),
@@ -10637,6 +10760,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    reviewer: None,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -10781,6 +10905,7 @@ mod tests {
                             requests,
                             had_goal: false,
                             goal: None,
+                            validation: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -10788,6 +10913,7 @@ mod tests {
                         took: Duration::from_millis(5),
                         worked: Default::default(),
                         ran_on: None,
+                        reviewed: None,
                     },
                     Default::default(),
                     Vec::new(),
@@ -10801,6 +10927,7 @@ mod tests {
             }
             let mut delegates = vec![Working {
                 join_started: None,
+                reviewer: None,
                 kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),

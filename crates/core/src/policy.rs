@@ -366,6 +366,18 @@ fn private_delegate_choice(
     None
 }
 
+/// Whether the delegate gate refuses a call because it names a goal for a delegate whose definition
+/// validates its work with a command (DELEGATE-74). Such a delegate ends on the command's exit
+/// status, so no judge's word is taken beside it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (goal_named && validates),
+))]
+fn a_goal_meets_a_validation(goal_named: bool, validates: bool) -> bool {
+    goal_named && validates
+}
+
 /// What each delegate of a call gets of its `total_budget`: the total divided by the number of
 /// delegates the call asks for, rounded down, counting a call of none as one (DELEGATE-69).
 ///
@@ -8825,6 +8837,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             let proof = Declassification::authorise("the condition a delegate is judged against");
             named.clone().declassify(&proof).trim().to_string()
         });
+        if a_goal_meets_a_validation(goal.is_some(), selected.validation().is_some()) {
+            return Err(self.deny(
+                "delegate",
+                Principle::Capability,
+                format!(
+                    "{} validates its work with a command, so it takes no goal; leave goal out",
+                    selected.name()
+                ),
+            ));
+        }
         if goal.is_some() && selected.answer().is_some() {
             return Err(self.deny(
                 "delegate",
@@ -9188,6 +9210,25 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that a reviewer the tree counts was never started (DELEGATE-77), so the trail
+    /// accounts for every delegate it approved.
+    pub fn record_reviewer_not_started(&mut self, id: crate::delegate::DelegateId) {
+        self.allow(
+            "delegate",
+            format!("{id}: not started, the work it was to review did not pass or was stopped"),
+        );
+    }
+
+    /// Record that nothing came back for a reviewer because the thread it shares with the
+    /// delegate it was to review died (DELEGATE-77). The driver does not know whether it had
+    /// started, so the entry says neither.
+    pub fn record_reviewer_lost(&mut self, id: crate::delegate::DelegateId) {
+        self.allow(
+            "delegate",
+            format!("{id}: no review came back, the thread of the delegate it reviews stopped"),
+        );
+    }
+
     /// Record how a delegate this run started ended: how long it ran, how many of its `bound`
     /// rounds it made, and why it stopped.
     ///
@@ -9274,6 +9315,35 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 took.as_secs_f64()
             ),
         );
+    }
+
+    /// Record one attempt of a delegate's fixed validation: the attempt's number and whether the
+    /// command passed, failed or did not run, all of them from the process status and a count
+    /// (DELEGATE-76). Nothing the command printed and nothing a model wrote is in it.
+    pub fn record_validation_attempt(
+        &mut self,
+        id: crate::delegate::DelegateId,
+        attempt: u32,
+        passed: Option<bool>,
+    ) {
+        let said = match passed {
+            Some(true) => "passed",
+            Some(false) => "failed",
+            None => "did not run to an exit status",
+        };
+        self.allow(
+            "delegate",
+            format!("{id}: validation attempt {attempt} {said}"),
+        );
+    }
+
+    /// Record how a delegate's validated work ended (DELEGATE-76).
+    pub fn record_validation_ended(
+        &mut self,
+        id: crate::delegate::DelegateId,
+        ended: crate::delegate::ValidationEnded,
+    ) {
+        self.allow("delegate", format!("{id}: {}", ended.words()));
     }
 
     /// Record how a delegate's goal ended, beside its end record: the fixed kind and the number of
@@ -33135,6 +33205,70 @@ five
             assert!(!said.contains("total_budget"), "{said}");
         }
 
+        /// DELEGATE-74. A delegate with a validation is given no goal: the one its definition
+        /// holds is left off, and a call that names one is refused with the form that is accepted.
+        ///
+        /// Rejects: a call's goal carried onto a validated delegate, which then ends on a judge's
+        /// word as well as the command's exit status, and a definition's goal carried the same way.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_validated_delegate_takes_no_goal() {
+            let definition = crate::delegate::Definition::from_file(
+                "builder",
+                "Builds.",
+                crate::delegate::Kind::Worker,
+                None,
+                "Build it.",
+                "",
+            )
+            .with_checkout()
+            .with_goal("the file exists")
+            .with_validation(
+                crate::delegate::Validation::new("test -f done.txt", 2).expect("a validation"),
+            );
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(definition);
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+
+            let goal = argument("the file exists");
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("builder"),
+                    &argument("build"),
+                    None,
+                    DelegateChoices {
+                        goal: Some(&goal),
+                        ..DelegateChoices::default()
+                    },
+                    None,
+                    None,
+                )
+                .expect_err("a validated delegate is judged by its command")
+                .denial;
+            assert_eq!(refused.principle, Principle::Capability);
+            assert!(format!("{refused}").contains("leave goal out"), "{refused}");
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refusal took a number"
+            );
+
+            let spec = policy
+                .before_delegate_or_wait(
+                    &argument("builder"),
+                    &argument("build"),
+                    None,
+                    DelegateChoices::default(),
+                    None,
+                    None,
+                )
+                .expect("started without a goal");
+            assert_eq!(spec.goal(), None);
+            assert!(spec.validation().is_some());
+        }
+
         /// DELEGATE-66, DELEGATE-70. A goal for a definition that gives its answer a shape is
         /// refused with the form that is accepted and takes no number, and the same definition
         /// started without a goal still starts. Rejects: a gate that carries a goal onto a
@@ -33569,6 +33703,27 @@ five
                 )
                 .unwrap_err();
             assert_eq!(err.principle, Principle::IntegrityGate);
+        }
+
+        /// DELEGATE-2 and DELEGATE-77. The reviewer of validated work is approved by the gate any
+        /// delegate is, so a run that has met something untrusted gets none.
+        ///
+        /// Rejects a reviewer minted past the integrity gate because the driver chose its kind.
+        #[test]
+        fn an_untrusted_run_is_approved_no_reviewer() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink).resuming(Integrity::Untrusted);
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument(crate::delegate::Kind::Checker.as_str()),
+                    &argument("review it"),
+                    None,
+                    DelegateChoices::default(),
+                    None,
+                    None,
+                )
+                .unwrap_err();
+            assert_eq!(refused.denial.principle, Principle::IntegrityGate);
         }
 
         /// DELEGATE-29. The trail names which bound ended the run: the token budget, the round

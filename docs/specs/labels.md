@@ -114,7 +114,7 @@ guards:
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5
       - crates/agent/src/styles.rs: 1
-      - crates/agent/src/tools.rs: 21
+      - crates/agent/src/tools.rs: 22
       - crates/agent/src/tools/tests/activity.rs: 3
       - crates/agent/src/tools/tests/arguments.rs: 3
       - crates/agent/src/tools/tests/editing.rs: 9
@@ -198,6 +198,7 @@ guards:
       - crates/agent/src/lsp.rs: 4
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/turn.rs: 18
+      - crates/agent/src/turn/delegate_validation.rs: 1
       - crates/core/src/policy.rs: 17
   - symbol: Policy::render_in_place
     sites:

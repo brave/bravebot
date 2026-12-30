@@ -17038,6 +17038,9 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let mut plan: Option<crate::workspace::CarryPlan> = None;
     let mut kind_name = String::new();
     let mut without: Vec<bravebot_core::capability::Capability> = Vec::new();
+    // Which delegates were given a reviewer, and which should have one and could not.
+    let mut reviewers: Vec<String> = Vec::new();
+    let mut unreviewed: Vec<String> = Vec::new();
     let mut rest_refused: Option<String> = None;
 
     for (n, task) in tasks.iter().enumerate() {
@@ -17182,6 +17185,41 @@ fn spawn_agent<S: Sink, R: Reporter>(
             let proof = policy.authorise_display_release("what a delegate was asked to do");
             task.clone().declassify(&proof)
         };
+        // The reviewer of validated work, approved now, on the planner's side and before any
+        // delegate has run, by the same gate as a delegate of the call: the built-in checker,
+        // which writes nothing, given the task the planner wrote (DELEGATE-77). Nothing about
+        // it waits for, or is taken from, what the builder does. It takes half of the
+        // builder's budget, and it is numbered after the builder's checkout was made, since a
+        // builder that cannot start is withdrawn while it is still the last one numbered.
+        let mut spec = spec;
+        let mut no_reviewer = None;
+        let reviewer_spec = match spec.validation() {
+            None => None,
+            Some(_) => {
+                // Lent from a copy, so a delegate that gets no reviewer keeps its whole budget.
+                let mut lending = spec.clone();
+                let share = lending.lend_to_a_reviewer();
+                match policy.before_delegate_or_wait(
+                    &Labelled::trusted(bravebot_core::delegate::Kind::Checker.as_str().to_string()),
+                    task,
+                    None,
+                    bravebot_core::policy::DelegateChoices::default(),
+                    share,
+                    tools.deadline.map(|deadline| {
+                        deadline.saturating_duration_since(std::time::Instant::now())
+                    }),
+                ) {
+                    Ok(reviewer) => {
+                        spec = lending;
+                        Some(reviewer.reviewing())
+                    }
+                    Err(unapproved) => {
+                        no_reviewer = Some(unapproved.denial.to_string());
+                        None
+                    }
+                }
+            }
+        };
         let stop = bravebot_core::cancel::DelegateStop::new();
         reporter.delegate_started(crate::report::Delegation {
             stop: stop.clone(),
@@ -17195,7 +17233,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
             // and the call dispatch gave this `spawn_agent`. Neither is read from the call's text.
             holds: spec.kind(),
             spawned_by,
-            task: asked,
+            task: asked.clone(),
         });
 
         kind_name = spec.definition().to_string();
@@ -17232,6 +17270,37 @@ fn spawn_agent<S: Sink, R: Reporter>(
                 ));
             }
             seeded.workspace = Some(made);
+        }
+        if let Some(reviewer_spec) = reviewer_spec {
+            let reviewer_id = reviewer_spec.id();
+            let announce = crate::report::Delegation {
+                // Stopping the builder stops its reviewer.
+                stop: seeded.stop.following(),
+                id: reviewer_id,
+                kind: reviewer_spec.definition().to_string(),
+                holds: reviewer_spec.kind(),
+                spawned_by,
+                task: asked,
+            };
+            // The turn answers no question of a delegate it did not start itself, so the
+            // reviewer is refused one instead of being parked on it.
+            announce.stop.close_questions();
+            let mut reviewer = crate::delegate::seed(policy, reviewer_spec, None);
+            reviewer.stop = announce.stop.clone();
+            reviewer.deadline = seeded.deadline;
+            // The builder's checkout, under the one set of file decisions both write and read
+            // by, so a file the builder wrote carries its label to the reviewer.
+            reviewer.file_authority = seeded.file_authority.with_own_waits();
+            reviewer.permissions = seeded.permissions.clone();
+            reviewer.workspace = seeded.workspace.clone();
+            seeded.reviewer = Some(Box::new(crate::delegate::Reviewer {
+                seeded: reviewer,
+                announce,
+            }));
+            reviewers.push(format!("{id} by {reviewer_id}"));
+        }
+        if let Some(why) = no_reviewer {
+            unreviewed.push(format!("{id}: {why}"));
         }
         produced = produced.delegating(id, seeded);
     }
@@ -17272,6 +17341,21 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let body = match started_without_sentence(&without, started.len()) {
         Some(said) => format!("{body} {said}"),
         None => body,
+    };
+    let body = match reviewers.is_empty() {
+        true => body,
+        false => format!(
+            "{body} If its validation passes, a checker reviews the work of {}; its report \
+             comes with that delegate's.",
+            reviewers.join(", ")
+        ),
+    };
+    let body = match unreviewed.is_empty() {
+        true => body,
+        false => format!(
+            "{body} No checker could be started to review the work of {}.",
+            unreviewed.join("; ")
+        ),
     };
     let body = match checkouts.first() {
         Some((_, commit, None)) if started.len() == 1 => format!(

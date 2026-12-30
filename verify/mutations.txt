@@ -1662,6 +1662,14 @@ mutation: a_slot_may_be_an_effects_input refuses a slot that is neither a decodi
 file: crates/core/src/slot.rs
 replace: !decoded && !carried => false
 
+mutation: a_goal_meets_a_validation lets a goal through to a delegate that validates its work
+file: crates/core/src/policy.rs
+replace: goal_named && validates => false
+
+mutation: a_goal_meets_a_validation refuses a goal for a delegate that validates nothing
+file: crates/core/src/policy.rs
+replace: goal_named && validates => goal_named
+
 mutation: share_of_total gives each delegate of a call the whole total, so the delegates carry the total once each
 file: crates/core/src/policy.rs
 replace: total / count as u64 => total

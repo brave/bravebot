@@ -4006,6 +4006,70 @@ delegate is lost if the session ends, which is not a resume: a delegate that exi
 `verified-by: bravebot_agent::turn::a_delegate_of_a_delegate_asks_only_its_direct_parent`
 `verified-by: bravebot_agent::turn::a_planner_reply_that_leaves_a_shown_question_unanswered_declines_it_so_the_delegate_goes_on`
 
+## A fixed validation
+
+<a id="DELEGATE-74"></a>
+### DELEGATE-74: a person's own definition may name one command that validates its delegate's work
+
+A `validate:` line holds one command line, and `repairs:` the most times a failure sends the
+delegate back: 0 to 5, 2 where the line is absent. A file whose lines are not those is skipped. The
+lines are read only from a definition in the person's own directory: a project's or a plugin's
+loads without them and says so. They apply only to a `worker` with `isolation: checkout` and no
+answer shape; any other definition loads without them and says so. A later definition of the same
+name that names none keeps the earlier one. No `spawn_agent` argument sets or changes them. A
+delegate with a validation is given no goal, and a call that names one for it is refused.
+
+`verified-by: bravebot_agent::agents::repairs_beyond_the_bound_are_not_a_validation`
+`verified-by: bravebot_agent::agents::a_builder_definition_reads_its_validation`
+`verified-by: bravebot_agent::agents::a_validation_is_dropped_where_the_file_may_not_declare_one`
+`verified-by: bravebot_agent::turn::a_delegate_with_no_validation_runs_as_before`
+`verified-by: bravebot_core::policy::a_validated_delegate_takes_no_goal`
+
+<a id="DELEGATE-75"></a>
+### DELEGATE-75: the driver runs the command, and only its exit status and counts decide what follows
+
+When the delegate answers, the driver runs the line as a `run` call at the root of the delegate's
+checkout, under the permission rules, confinement and question of any `run` call. It is not a hook
+([HOOK-6](hooks.md#HOOK-6)). A pass finishes the delegate. A failure sends it back with a fixed
+sentence and the output as a reference, until the repairs are used or no round or token is left. A
+line that reaches no exit status, because it was refused, declined or stopped, is not run again.
+Nothing the command printed and nothing the delegate answered is read to decide any of this.
+
+`verified-by: bravebot_agent::turn::delegate_validation::a_line_with_no_exit_status_is_not_a_pass`
+`verified-by: bravebot_agent::turn::delegate_validation::a_line_that_exited_non_zero_is_a_failure`
+
+<a id="DELEGATE-76"></a>
+### DELEGATE-76: work that did not pass is never recorded as finished
+
+A delegate whose validation did not pass, including one that ended before the command ran, is
+recorded `stopped` on the board, so no dependent task starts, and the person and the planner are
+told its work is incomplete. The report of a delegate with a validation is held as a reference
+whatever its label. The trail records each attempt and how the validation ended.
+
+`verified-by: bravebot_agent::turn::delegate_validation::only_a_pass_leaves_the_work_finished`
+
+<a id="DELEGATE-77"></a>
+### DELEGATE-77: work that passed its validation is reviewed by one checker, whose report decides nothing
+
+When the planner spawns a delegate whose definition declares `validate:`, the driver approves one
+built-in `checker` for it in the same call, on the planner's task and half the delegate's token
+budget, and counts it with the tree's delegates. It starts only when the validation passed, by the
+command's exit status, and the delegate was not stopped or the turn cancelled. Otherwise the trail
+records it as not started. It works in the delegate's checkout under the same file labels, starts no
+delegate, is answered no question, and follows the driver's fixed review brief. Stopping the delegate
+stops it. Its report is held as a reference whatever its label, and nothing reads it: it starts no
+repair and no delegate, and changes neither the board nor where the work lands. Where no checker can
+be approved, the delegate still runs, on its whole budget, and the planner is told. Where the thread
+the two share stops without handing anything back, the trail records that no review came back.
+
+`verified-by: bravebot_agent::turn::a_repair_that_passes_the_validation_finishes_the_work`
+`verified-by: bravebot_agent::turn::a_failing_validation_is_repaired_the_bounded_times_and_left_incomplete`
+`verified-by: bravebot_agent::turn::a_checker_takes_half_of_the_builders_token_budget`
+`verified-by: bravebot_agent::turn::stopping_the_builder_stops_its_checker`
+`verified-by: bravebot_agent::turn::a_builder_whose_checker_is_refused_keeps_its_budget_and_says_so`
+`verified-by: bravebot_agent::turn::a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were`
+`verified-by: bravebot_core::policy::an_untrusted_run_is_approved_no_reviewer`
+
 ## Known costs
 
 - **A goal is judged from the delegate's transcript and counts, not from the world.** The judge

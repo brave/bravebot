@@ -757,6 +757,8 @@ pub(super) struct Joined {
     /// Whether the driver made a scratch directory for this delegate alone, which went when it
     /// ended (DELEGATE-34). False where none came back.
     pub scratch_removed: bool,
+    /// The reviewer of its work, run or not, where it had one (DELEGATE-77).
+    pub review: Option<crate::delegate::Review>,
     /// The checkout it worked in, and what retiring it did.
     pub retired: Option<(
         crate::workspace::Retired,
@@ -802,6 +804,10 @@ fn retire_checkout<S: Sink>(
     clippy::too_many_arguments,
     reason = "the delegate, policy, reporter and the turn's wait, spend, notice and workspace tallies are separate state"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one join, then each tally taken from it"
+)]
 pub(super) fn join_delegate<S: Sink, R: Reporter>(
     working: Working<'_>,
     policy: &mut Policy<'_, S>,
@@ -830,9 +836,11 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
     }
     let mut scratch_removed = false;
     let mut ran_on = None;
+    let mut review = None;
     let (delegated, ran, partial, requests, blocked, work) = match working.handle.join() {
         Ok((ended, partial, requests, blocked)) => {
             ran_on = ended.ran_on;
+            review = ended.reviewed;
             // Before anything else, and on both of the ways a run can end. A person who
             // vouched for the build inside this delegate is not asked again by a delegate
             // spawned after it, and one whose run failed had the same person answer the same
@@ -878,16 +886,22 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
         // Nothing came back, not even a record, so there is no adoption either: "nothing
         // moved" and "nothing is known" are different things, and the trail should not
         // record the second as the first.
-        Err(_) => (
-            Err(TurnError::Precommit(
-                "the delegate stopped without finishing".to_string(),
-            )),
-            None,
-            Default::default(),
-            Vec::new(),
-            Vec::new(),
-            None,
-        ),
+        Err(_) => {
+            // Its reviewer was approved and counted, so the trail still accounts for it.
+            if let Some((reviewer, _)) = working.reviewer {
+                policy.record_reviewer_lost(reviewer);
+            }
+            (
+                Err(TurnError::Precommit(
+                    "the delegate stopped without finishing".to_string(),
+                )),
+                None,
+                Default::default(),
+                Vec::new(),
+                Vec::new(),
+                None,
+            )
+        }
     };
 
     // The spans reach this turn's parent too, if it is a delegate itself, which is joined over a
@@ -925,6 +939,18 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
         policy.record_delegate_goal(id, result.outcome.kind(), result.rounds);
     }
 
+    // Before the checkout the two shared is retired, for the reason the delegate's own decisions
+    // are taken back first.
+    if let Some(review) = review.as_mut() {
+        super::delegate_validation::take_back_review(
+            review,
+            working.checkout.as_deref(),
+            policy,
+            notices,
+            worked,
+        );
+    }
+
     // After the decisions it made are taken back, so a rule that distrusts a path survives the
     // withdrawal of the rest (CHECKOUT-12).
     let retired = retire_checkout(working.checkout.as_ref(), policy);
@@ -943,6 +969,7 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
         tokens,
         work,
         scratch_removed,
+        review,
         retired,
     }
 }
