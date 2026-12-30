@@ -194,7 +194,12 @@ pub(super) fn offered_tools<S: Sink>(
             .tools()
             .is_some_and(|named| named.iter().any(|tool| tool == "need_input"));
         offered.retain(|tool| tool.function.name != "need_input");
-        if names_need_input && inherited.parent_may_answer {
+        // A command line's `--tools` that leaves `need_input` out takes it away here as it does on
+        // every other list (DELEGATE-35), so the delegate is not offered a tool dispatch refuses.
+        if names_need_input
+            && inherited.parent_may_answer
+            && bravebot_core::tool_set::allows("need_input")
+        {
             tools::offer_need_input(&mut offered);
         }
         return Ok((None, offered));

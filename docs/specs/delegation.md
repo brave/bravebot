@@ -3869,7 +3869,8 @@ start another, throwing away its work.
 A delegate whose definition's `tools:` line names `need_input` is offered a tool of that name
 where the turn that started it may call `job_output`. A delegate that shares its parent's list may
 call `job_output` only where its own kind may, so the delegates of a reader are not offered
-`need_input` though that list holds `job_output`. It
+`need_input` though that list holds `job_output`. A run whose `--tools` list leaves out
+`need_input` offers it to no delegate, and `--tools` may name it. It
 takes one `question`, at most 1,000 characters. No other delegate is offered it, and it is never in
 the planner's list: a call to it by a delegate not offered it is refused as a tool that does not
 exist. Calling it parks that delegate inside the call with its conversation intact. The driver
@@ -3953,6 +3954,8 @@ delegate is lost if the session ends, which is not a resume: a delegate that exi
 `verified-by: bravebot_agent::turn::a_question_told_before_a_board_wait_is_declined_so_the_lone_delegate_goes_on`
 `verified-by: bravebot_agent::turn::a_told_question_sends_the_request_instead_of_resuming_the_wait`
 `verified-by: bravebot_agent::turn::a_delegate_started_by_a_reader_sharing_a_list_with_job_output_is_not_offered_need_input`
+`verified-by: bravebot_agent::need_input_tool_limit::a_delegate_is_not_offered_need_input_where_the_command_line_left_it_out`
+`verified-by: bravebot_cli::flags::tools_may_name_need_input`
 `verified-by: bravebot_agent::turn::the_planner_is_told_in_the_drivers_words_that_a_delegate_stopped_to_ask`
 `verified-by: bravebot_agent::tools::tests::arguments::a_planner_answer_continues_the_same_delegate_and_widens_nothing`
 `verified-by: bravebot_agent::tools::tests::arguments::an_answer_with_no_open_question_or_for_an_ended_delegate_is_refused`

@@ -654,6 +654,7 @@ pub(crate) fn nameable_tools() -> Vec<String> {
     names.push("message_session".to_string());
     names.push("work_items".to_string());
     names.push("wait_for_message".to_string());
+    names.push("need_input".to_string());
     names.push("propose_plan".to_string());
     names.push("remember".to_string());
     names.push("propose_rule".to_string());
@@ -727,6 +728,20 @@ mod tests {
 
     fn words(typed: &[&str]) -> Vec<String> {
         typed.iter().map(|word| word.to_string()).collect()
+    }
+
+    /// DELEGATE-72: `--tools` may name `need_input`, so a run limited to a list may keep it for
+    /// its delegates. The regression it rejects: the name refused as no tool.
+    #[test]
+    fn tools_may_name_need_input() {
+        let mut args = words(&["--tools", "spawn_agent,job_output,need_input", "-p", "x"]);
+        let limit = take_tool_limit(&mut args).unwrap_or_default();
+        assert!(
+            limit
+                .only
+                .is_some_and(|only| only.iter().any(|name| name == "need_input")),
+            "--tools refused need_input"
+        );
     }
 
     /// LAYER-3: the file a refused mode was asked in can be a checkout's, so the refusal draws it,
