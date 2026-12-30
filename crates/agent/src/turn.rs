@@ -2104,21 +2104,32 @@ fn settle_questions_without_a_reply<R: Reporter>(
     delegates: &[Working<'_>],
     conversation: &mut Conversation,
     reporter: &mut R,
+    beside: tools::Beside,
 ) {
-    tell_of_questions(delegates, conversation, reporter);
+    tell_of_questions(delegates, conversation, reporter, beside);
     decline_seen_questions(delegates);
 }
 
 /// Tell the planner, in the driver's own words, of each delegate that stopped to ask it a question,
 /// and say so to the person. A question is told once, and it ends no delegate (DELEGATE-72).
+/// `beside` is what this turn's own kind may call, so a turn that is itself a delegate, which
+/// cannot call `ask_user`, is told to answer from what it has.
 fn tell_of_questions<R: Reporter>(
     delegates: &[Working<'_>],
     conversation: &mut Conversation,
     reporter: &mut R,
+    beside: tools::Beside,
 ) {
+    let may_ask_the_person = beside.holds(tools::Named::AskUser);
     for working in delegates {
         if let Some((n, question)) = working.stop.open_question() {
-            let text = delegate_end::asked_account(&working.kind, working.id, n, &question);
+            let text = delegate_end::asked_account(
+                &working.kind,
+                working.id,
+                n,
+                &question,
+                may_ask_the_person,
+            );
             conversation.push_composed_from(
                 Message::user(text),
                 Composed::Notice,
@@ -2213,7 +2224,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
     // this turn's list holds it too (TOOL-6).
     beside: tools::Beside,
 ) -> Result<usize, TurnError> {
-    tell_of_questions(delegates, conversation, reporter);
+    tell_of_questions(delegates, conversation, reporter, beside);
     // Joining every delegate means the turn answers no more, so a delegate parked on a question
     // is released rather than waited for (DELEGATE-72).
     if wait {
@@ -3316,6 +3327,10 @@ struct State<'s> {
     notices: Vec<crate::skills::Notice>,
     subscription: Option<crate::shared::Spending<'s>>,
     offered: Vec<bravebot_aichat::protocol::Tool>,
+    /// Whether this turn's own kind may call `job_output`. False for a delegate that shares its
+    /// parent's list where its kind lacks the tool, though the list holds it, so the delegates it
+    /// starts are not offered `need_input` (DELEGATE-72).
+    kind_may_answer: bool,
     /// The built-ins held back until the planner loads one by name (TOOL-8).
     deferred: tools::Deferred,
     /// Which of the tools that results name the turn's list holds, and which it holds back for
@@ -4846,6 +4861,7 @@ where
         switched_by,
         notices,
         subscription,
+        kind_may_answer: kind_may_answer(&reach, &offered),
         offered,
         deferred,
         beside,
@@ -5086,6 +5102,16 @@ fn held_tools<'a>(
     reach.as_deref().unwrap_or(offered)
 }
 
+/// Whether this run may answer a question from a delegate it starts, which takes `job_output`
+/// on the list its own kind may call. A reader that shares its parent's list holds `job_output`
+/// there and is refused it at dispatch, so it may not (DELEGATE-72).
+fn kind_may_answer(
+    reach: &Option<Vec<bravebot_aichat::protocol::Tool>>,
+    offered: &[bravebot_aichat::protocol::Tool],
+) -> bool {
+    Inherited::may_answer(held_tools(reach, offered))
+}
+
 /// Who holds a picture this run has just been handed, for the rows its person is shown about it.
 ///
 /// Decided from whether the run is a delegate and from the tools it was offered, which are the
@@ -5270,7 +5296,7 @@ where
                 );
                 // No planner reply comes in this run, so a question a delegate put is told and
                 // declined, and the delegate goes on (DELEGATE-72).
-                settle_questions_without_a_reply(delegates, conversation, reporter);
+                settle_questions_without_a_reply(delegates, conversation, reporter, state.beside);
                 continue;
             }
             state.may_call_tools = false;
@@ -7158,12 +7184,18 @@ mod tests {
 
             let mut conversation = Conversation::new();
             let mut reporter = crate::report::RecordingReporter::default();
-            tell_of_questions(&delegates, &mut conversation, &mut reporter);
+            tell_of_questions(
+                &delegates,
+                &mut conversation,
+                &mut reporter,
+                tools::Beside::every(),
+            );
             let expected = delegate_end::asked_account(
                 "reader",
                 DelegateId::nth(3),
                 1,
                 "which file is meant?",
+                true,
             );
             assert_eq!(conversation.messages().len(), 1);
             let stored = &conversation.messages()[0];
@@ -7174,7 +7206,12 @@ mod tests {
             );
             assert_eq!(reporter.notices.len(), 1, "the person is told as well");
 
-            tell_of_questions(&delegates, &mut conversation, &mut reporter);
+            tell_of_questions(
+                &delegates,
+                &mut conversation,
+                &mut reporter,
+                tools::Beside::every(),
+            );
             assert_eq!(conversation.messages().len(), 1, "a question is told once");
             assert_eq!(reporter.notices.len(), 1);
             assert!(!a_delegate_is_asking(&delegates), "shown, so no wake");
@@ -7224,7 +7261,12 @@ mod tests {
             assert!(!rescheduled, "a question is not a board change");
 
             let mut conversation = Conversation::new();
-            settle_questions_without_a_reply(&delegates, &mut conversation, &mut reporter);
+            settle_questions_without_a_reply(
+                &delegates,
+                &mut conversation,
+                &mut reporter,
+                tools::Beside::every(),
+            );
             assert_eq!(
                 conversation.messages().len(),
                 1,
@@ -17592,5 +17634,89 @@ mod tests {
             !offers(vec!["read_file".into()], vec!["job_output", "need_input"]),
             "the parent's own need_input is not passed down"
         );
+    }
+
+    /// DELEGATE-72: a reader delegate that shares its parent's list, which holds `job_output`,
+    /// may not answer a question, so its own delegates are not offered `need_input`. A turn that
+    /// is not a delegate and holds `job_output` may answer.
+    ///
+    /// Rejects: reading `parent_may_answer` from the inherited list alone, which holds
+    /// `job_output` for a reader that dispatch refuses it to.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_reader_sharing_a_list_with_job_output_may_not_answer_its_delegates() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let mut list = Vec::new();
+        tools::offer_need_input(&mut list);
+        list[0].function.name = "job_output".to_string();
+
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "look it up");
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead]),
+            &mut sink,
+        )
+        .expect("policy");
+        let trusted = |text: &str| Labelled::trusted(text.to_string());
+        let spec = policy
+            .before_delegate(&trusted("reader"), &trusted("look it up"), None)
+            .expect("a trusted run may delegate");
+        let mut task = Task::new("look it up");
+        task.delegate = Some(spec);
+        task.inherited = Some(Inherited {
+            parent_may_answer: true,
+            tools: list.clone(),
+            system: crate::request_view::Prompt::default(),
+        });
+        let definitions = policy.delegates().clone();
+        let reach = reachable_by_delegate(&task, &definitions, &workspace, &list, false);
+        assert!(reach.is_some(), "a delegate sharing a list has a reach");
+        assert!(
+            !kind_may_answer(&reach, &list),
+            "a reader is refused job_output, so it may not answer"
+        );
+        assert!(
+            kind_may_answer(&None, &list),
+            "a turn holding job_output may answer"
+        );
+        assert!(
+            !kind_may_answer(&None, &[]),
+            "a turn without job_output may not"
+        );
+    }
+
+    /// DELEGATE-72: the planner is told to put a delegate's question to the person with
+    /// `ask_user` where it cannot answer, and a parent that is itself a delegate, whose kind
+    /// may not call `ask_user`, is told to answer from what it has.
+    ///
+    /// Rejects: telling every parent to call `ask_user`, which a delegate parent cannot call.
+    #[test]
+    fn a_delegate_parent_is_told_to_answer_from_what_it_has() {
+        let planner = delegate_end::asked_account("reader", DelegateId::nth(2), 1, "which?", true);
+        assert!(planner.contains("with ask_user"), "{planner}");
+        let delegate =
+            delegate_end::asked_account("reader", DelegateId::nth(2), 1, "which?", false);
+        assert!(!delegate.contains("ask_user"), "{delegate}");
+        assert!(delegate.contains("from what you have"), "{delegate}");
+
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (working, go, parked) =
+                a_delegate_that_asks(scope, 2, "reader", stop.clone(), "which?");
+            let delegates = vec![working];
+            go.send(()).unwrap();
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+            let mut conversation = Conversation::new();
+            let mut reporter = crate::report::RecordingReporter::default();
+            let beside = tools::Beside::every().without(tools::Named::AskUser);
+            tell_of_questions(&delegates, &mut conversation, &mut reporter, beside);
+            assert_eq!(conversation.messages()[0].message.content.text(), delegate);
+            stop.answer("the first", bravebot_core::label::Label::trusted_public())
+                .unwrap();
+        });
     }
 }

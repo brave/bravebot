@@ -164,12 +164,25 @@ pub(super) fn answered_sentences(
 /// not ask, so it is public. `n` is the number of the question the driver counted. Nothing here
 /// reads or branches on the question: the sentence is the kind the delegate was started as, its
 /// number, that count and the question quoted whole.
-pub(super) fn asked_account(kind: &str, id: DelegateId, n: usize, question: &str) -> String {
+///
+/// `may_ask_the_person` is whether this turn may call `ask_user`, read from the list its own kind
+/// may call, so a parent that is itself a delegate is told to answer from what it has and is not
+/// sent to a tool it cannot call.
+pub(super) fn asked_account(
+    kind: &str,
+    id: DelegateId,
+    n: usize,
+    question: &str,
+    may_ask_the_person: bool,
+) -> String {
+    let how = match may_ask_the_person {
+        true => "after putting it to the person with ask_user if you cannot answer it yourself",
+        false => "from what you have, since you cannot put it to the person",
+    };
     format!(
         "The {kind} delegate {id} stopped to ask you one question and is waiting for your answer. \
-         It asked: \"{question}\" Answer it with job_output naming {id} and answer, after putting \
-         it to the person with ask_user if you cannot answer it yourself; it continues with its \
-         conversation and its limits as they were. Question {n} of {}.",
+         It asked: \"{question}\" Answer it with job_output naming {id} and answer, {how}; it \
+         continues with its conversation and its limits as they were. Question {n} of {}.",
         bravebot_core::cancel::MOST_QUESTIONS
     )
 }

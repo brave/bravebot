@@ -3016,7 +3016,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         conversation.board().message_fields(),
     );
     let inherited = super::Inherited {
-        parent_may_answer: super::Inherited::may_answer(&state.offered),
+        parent_may_answer: state.kind_may_answer && super::Inherited::may_answer(&state.offered),
         tools: team_tools,
         system: system.clone().without_trusted("kept facts"),
     };
@@ -3426,7 +3426,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         }
     }
     let inherited = super::Inherited {
-        parent_may_answer: super::Inherited::may_answer(&state.offered),
+        parent_may_answer: state.kind_may_answer && super::Inherited::may_answer(&state.offered),
         tools: state.offered.clone(),
         system: next_system.without_trusted("kept facts"),
     };

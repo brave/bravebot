@@ -3866,7 +3866,10 @@ start another, throwing away its work.
 <a id="DELEGATE-72"></a>
 ### DELEGATE-72: a delegate that cannot decide may ask the planner that started it one question at a time, at most three in all, and is continued with each answer
 
-A delegate whose definition's `tools:` line names `need_input` is offered a tool of that name. It
+A delegate whose definition's `tools:` line names `need_input` is offered a tool of that name
+where the turn that started it may call `job_output`. A delegate that shares its parent's list may
+call `job_output` only where its own kind may, so the delegates of a reader are not offered
+`need_input` though that list holds `job_output`. It
 takes one `question`, at most 1,000 characters. No other delegate is offered it, and it is never in
 the planner's list: a call to it by a delegate not offered it is refused as a tool that does not
 exist. Calling it parks that delegate inside the call with its conversation intact. The driver
@@ -3876,7 +3879,8 @@ The planner is woken and told, in the driver's own fixed words, that delegate N 
 one question and what the question was. A delegate whose context holds anything private or untrusted
 is refused (below), so the question is public, and the sentence quotes it as the delegate's words
 ("It asked:"). The planner may first put the question to the person with
-`ask_user`, since only the parent may ask a person. It answers with `job_output` naming the
+`ask_user`, since only the parent may ask a person. A parent that is itself a delegate cannot call
+`ask_user`, so its sentence tells it to answer from what it has. It answers with `job_output` naming the
 delegate and an `answer`, which is not empty and is at most 4,000 characters. An answer is refused
 when that delegate has no open question and when it has ended.
 
@@ -3935,6 +3939,8 @@ delegate is lost if the session ends, which is not a resume: a delegate that exi
 `verified-by: bravebot_agent::tools::tests::need_input::a_question_from_a_context_holding_private_content_is_refused_and_opens_nothing`
 `verified-by: bravebot_agent::tools::tests::need_input::an_answer_from_a_private_planner_context_is_private_to_the_delegate`
 `verified-by: bravebot_agent::turn::an_inherited_list_gains_need_input_only_for_a_definition_that_names_it`
+`verified-by: bravebot_agent::turn::a_reader_sharing_a_list_with_job_output_may_not_answer_its_delegates`
+`verified-by: bravebot_agent::turn::a_delegate_parent_is_told_to_answer_from_what_it_has`
 `verified-by: bravebot_agent::tools::tests::need_input::a_need_input_left_off_the_delegates_list_is_refused_and_opens_nothing`
 `verified-by: bravebot_agent::tools::tests::arguments::an_answer_from_a_private_planner_reaches_the_delegate_labelled_private`
 `verified-by: bravebot_agent::delegate::a_delegate_offered_need_input_is_told_it_may_ask_its_parent`
@@ -3945,6 +3951,7 @@ delegate is lost if the session ends, which is not a resume: a delegate that exi
 `verified-by: bravebot_agent::tools::tests::arguments::a_planner_answer_continues_the_same_delegate_and_widens_nothing`
 `verified-by: bravebot_agent::tools::tests::arguments::an_answer_with_no_open_question_or_for_an_ended_delegate_is_refused`
 `verified-by: bravebot_agent::tools::tests::arguments::an_answer_given_together_with_kill_is_refused_and_does_neither`
+`verified-by: bravebot_agent::tools::tests::arguments::an_answer_given_together_with_send_is_refused_and_does_neither`
 `verified-by: bravebot_agent::tools::tests::need_input::a_blank_long_or_late_question_is_refused_and_opens_nothing`
 `verified-by: bravebot_agent::turn::a_delegate_of_a_delegate_asks_only_its_direct_parent`
 `verified-by: bravebot_agent::turn::a_planner_reply_that_leaves_a_shown_question_unanswered_declines_it_so_the_delegate_goes_on`
