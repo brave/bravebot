@@ -519,7 +519,12 @@ fn a_read_failure_on_a_private_commands_output_is_shown_as_incomplete() {
 
     let shown = shell::show("a-command-whose-pipe-failed", &ran, &mut sink).expect("it is shown");
 
-    assert!(shown.incomplete(), "the marker did not reach Recorded");
+    assert!(
+        shown.stderr_incomplete && !shown.stdout_incomplete,
+        "the failed stream was not the one named: stdout_incomplete={}, stderr_incomplete={}",
+        shown.stdout_incomplete,
+        shown.stderr_incomplete
+    );
     assert!(!shown.succeeded);
     assert!(
         shown.text.contains("before the failure"),
