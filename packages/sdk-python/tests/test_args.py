@@ -1,5 +1,7 @@
 """The closed option list and the command lines it becomes (SDK-1, SDK-2, SDK-3, SDK-11)."""
 
+import os
+
 import bravebot_sdk
 from bravebot_sdk import ArgumentError
 from bravebot_sdk.args import RUN_OPTION_NAMES, SESSION_OPTION_NAMES, run_arguments, session_arguments
@@ -29,6 +31,14 @@ class Arguments(TestCase):
             ["--json-stream", "--input-format", "lines", "--trust-input-lines", *FLAGS],
         )
         self.assertEqual(session_arguments({"trust_input_lines": False, "model": None}), ["--json-stream", "--input-format", "lines"])
+
+    def test_a_name_that_is_not_utf8_reaches_the_command_line_as_its_own_bytes(self):
+        raw, lookalike = os.fsdecode(b"s-\xff.json"), "s-\ufffd.json"
+        given = [
+            run_arguments("hi", {"output_schema": name, "answer_shapes": {"a": name}}) for name in (raw, lookalike)
+        ]
+        self.assertEqual([os.fsencode(args[2]) for args in given], [b"s-\xff.json", b"s-\xef\xbf\xbd.json"])
+        self.assertEqual([os.fsencode(args[4]) for args in given], [b"a=s-\xff.json", b"a=s-\xef\xbf\xbd.json"])
 
     def test_the_option_list_is_exactly_this(self):
         run = {

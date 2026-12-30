@@ -281,7 +281,8 @@ through the command line, before the first request, and no tool argument names i
 
 SDK-1 to SDK-11 hold for `bravebot_sdk` with these names. `run` and `stream` are the one-shot
 calls, and `start_session` gives a session with `send`, `prompt`, `steer`, `stop`, `answer`,
-`next_turn`, `close` and `kill`. An option is a keyword argument in snake case
+`next_turn`, `close` and `kill`. A session is also a context manager: leaving a `with` block closes
+it, and leaving it on an exception kills the process. An option is a keyword argument in snake case
 (`trust_input_lines`, `answer_shapes`, `on_question`), and `abort` is a `threading.Event`. The
 errors are `ArgumentError`, `ProtocolError`, `InputRefusedError` and `ProcessError`. An event and a
 result are the dictionaries the command line wrote.

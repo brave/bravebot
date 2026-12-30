@@ -1,5 +1,6 @@
 """Sessions against the stand-in (SDK-4, SDK-6, SDK-8)."""
 
+import signal
 import threading
 
 from bravebot_sdk import ArgumentError, InputRefusedError, ProcessError, ProtocolError, start_session
@@ -151,19 +152,21 @@ class Sessions(TestCase):
         refused, closed = [], []
 
         def handler(event):
-            try:
-                session.next_turn()
-            except RuntimeError as error:
-                refused.append(error)
+            for reads in (session.next_turn, lambda: session.prompt("nested")):
+                try:
+                    reads()
+                except RuntimeError as error:
+                    refused.append(error)
             return [[0], []]
 
         def observes(event):
             if event["event"] == "input_refused":
                 closed.append(session.close())
 
-        _, session = self.open(on_question=handler, on_event=observes)
+        fake, session = self.open(on_question=handler, on_event=observes)
         session.prompt("ASK x")
-        self.assertEqual(len(refused), 1)
+        self.assertEqual(len(refused), 2)
+        self.assertNotIn({"type": "prompt", "text": "nested"}, fake.stdin())
         session.send("")
         self.assertIsNone(session.next_turn())
         self.assertEqual(closed, [None])
@@ -239,3 +242,14 @@ class Sessions(TestCase):
                 session.send("HOLD")
                 raise KeyError("mine")
         self.assertFalse(held.running())
+        # The recorded end: a close would have left status 0.
+        self.assertEqual(session.kill(), (None, signal.SIGTERM))
+
+    def test_a_steer_the_running_turn_takes_makes_no_turn_of_its_own(self):
+        fake, session = self.open(trust_input_lines=True)
+        session.send("HOLD")
+        session.steer("think harder")
+        session.stop()
+        self.assertEqual(session.next_turn().result["reason"], "stopped")
+        self.assertEqual(session.prompt("next").result["reply"], "Reply 1 to: next")
+        self.assertEqual([line["type"] for line in fake.stdin()], ["prompt", "steer", "stop", "prompt"])

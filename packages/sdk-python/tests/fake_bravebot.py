@@ -79,7 +79,9 @@ def lines():
             if not sent["text"]:
                 refuse("bad_field")
                 continue
-            pending.append(sent["text"])
+            # The running turn takes a vouched steer, which makes no result of its own.
+            if not (sent["type"] == "steer" and pending and "--trust-input-lines" in sys.argv):
+                pending.append(sent["text"])
         elif sent["type"] == "answer":
             if sent["id"] != asked:
                 refuse("no_such_question")
