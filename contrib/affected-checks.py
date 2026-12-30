@@ -327,6 +327,10 @@ def classify_by_area(path, desktop, fuzz):
         if name in PACKAGE_FILES:
             found.add("npm")
         return frozenset(found)
+    if path.startswith("packages/sdk-python/"):
+        # Run by the same job against the same binary. It depends on nothing, so it has no
+        # package files.
+        return frozenset({"sdk"})
     if path.startswith("packages/sdk/"):
         # The SDK's tests run the built bravebot binary in a job of their own and read nothing else
         # in this tree.
@@ -613,6 +617,7 @@ CASES = (
     ("packages/agent-client/pnpm-lock.yaml", {"ui", "npm"}),
     ("packages/agent-client/pnpm-workspace.yaml", {"ui", "npm"}),
     ("packages/sdk/src/run.ts", {"sdk"}),
+    ("packages/sdk-python/bravebot_sdk/run.py", {"sdk"}),
     ("packages/sdk/package.json", {"sdk", "npm"}),
     ("packages/sdk/pnpm-lock.yaml", {"sdk", "npm"}),
     ("packages/sdk/pnpm-workspace.yaml", {"sdk", "npm"}),

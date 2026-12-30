@@ -42,6 +42,8 @@ class CheckTargets(unittest.TestCase):
         (self.root / "packages/agent-client/test-fixtures/scenarios/fixture.json").touch()
         (self.root / "packages/sdk/tests").mkdir(parents=True)
         (self.root / "packages/sdk/tests/fixture.test.ts").touch()
+        (self.root / "packages/sdk-python/tests").mkdir(parents=True)
+        (self.root / "packages/sdk-python/tests/test_fixture.py").touch()
         (self.root / "npm/tests").mkdir(parents=True)
         (self.root / "npm/tests/fixture.test.mjs").touch()
         self.bin = self.root / "bin"
@@ -235,7 +237,14 @@ class CheckTargets(unittest.TestCase):
         commands = ["cargo build -p bravebot-cli --bin bravebot",
                     "pnpm --dir packages/sdk install --frozen-lockfile --ignore-scripts",
                     "node packages/sdk/scripts/built-binary.mjs",
-                    "pnpm --dir packages/sdk run check"]
+                    "pnpm --dir packages/sdk run check",
+                    "python3 -B -m unittest discover -t packages/sdk-python -s packages/sdk-python/tests"]
+        python = self.bin / "python3"
+        python.write_text('#!/bin/sh\ncommand="$(basename "$0") $*"\n'
+                          'printf "%s\\n" "$command" >> "$CALL_LOG"\n'
+                          'printf "%s\\n" "$BRAVEBOT_BIN" > "$HANDED_PYTHON"\n'
+                          '[ "$command" != "$FAIL_COMMAND" ]\n')
+        python.chmod(0o755)
         node = self.bin / "node"
         node.write_text('#!/bin/sh\ncommand="$(basename "$0") $*"\n'
                         'printf "%s\\n" "$command" >> "$CALL_LOG"\n'
@@ -251,17 +260,20 @@ class CheckTargets(unittest.TestCase):
         node.chmod(0o755)
         pnpm.chmod(0o755)
         handed = self.root / "handed"
+        handed_python = self.root / "handed-python"
         for failing in ("", *commands):
             with self.subTest(failing=failing):
                 handed.write_text("")
+                handed_python.write_text("")
                 result = self.run_make("check-sdk", FAIL_COMMAND=failing,
                                        REPORTED_BINARY="/elsewhere/target/debug/bravebot",
-                                       HANDED_BINARY=str(handed))
+                                       HANDED_BINARY=str(handed), HANDED_PYTHON=str(handed_python))
                 self.assertEqual(result.returncode != 0, bool(failing), result.stderr)
                 expected = commands[:commands.index(failing) + 1] if failing else commands
                 self.assertEqual(self.log.read_text().splitlines(), expected)
                 if not failing:
                     self.assertEqual(handed.read_text().strip(), "/elsewhere/target/debug/bravebot")
+                    self.assertEqual(handed_python.read_text().strip(), "/elsewhere/target/debug/bravebot")
 
     def test_an_sdk_binary_path_that_cannot_be_found_stops_the_gate_before_its_tests(self):
         """A failure to report the built binary must not run the tests against a default path."""
@@ -276,10 +288,13 @@ class CheckTargets(unittest.TestCase):
 
     def test_sdk_tests_that_are_no_longer_there_fail_the_gate(self):
         """A tests directory emptied or renamed must not leave the gate green on nothing."""
-        (self.root / "packages/sdk/tests/fixture.test.ts").unlink()
-        result = self.run_make("check-sdk")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.log.read_text().splitlines(), [])
+        for tests in ("packages/sdk/tests/fixture.test.ts", "packages/sdk-python/tests/test_fixture.py"):
+            with self.subTest(missing=tests):
+                (self.root / tests).unlink()
+                result = self.run_make("check-sdk")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.log.read_text().splitlines(), [])
+                (self.root / tests).touch()
 
     def test_the_mobile_gate_tests_its_script_then_checks_every_phone_target_and_stops_at_a_failure(self):
         """The script that decides which targets this machine can check is tested before it runs,

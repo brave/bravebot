@@ -1175,9 +1175,9 @@ jobs:
       - name: Build and check the Android app
         run: JAVA_HOME="$JAVA_HOME_21_X64" make check-android
 
-  # The TypeScript SDK against the bravebot binary this job builds. It needs no display and none of
-  # the desktop app's dependencies, so it is a job of its own that runs when a crate or the package
-  # changes.
+  # The TypeScript and Python SDKs against the bravebot binary this job builds. It needs no display
+  # and none of the desktop app's dependencies, so it is a job of its own that runs when a crate or
+  # either package changes. The Python tests take the runner's python3 and install nothing.
   sdk:
     name: SDK
     runs-on: ubuntu-latest

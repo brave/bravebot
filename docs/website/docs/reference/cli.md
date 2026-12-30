@@ -771,7 +771,7 @@ without `--input-format lines`. `--approve-input-lines` is also refused with `--
 Under `--incognito` no record is written, so each turn is carried on from the conversation held in
 memory for as long as the process runs. Every result names no session.
 
-A Node program can start this process and read the stream through [the TypeScript SDK](../using/sdk.md).
+A Node or Python program can start this process and read the stream through [the SDKs](../using/sdk.md).
 
 ## Continuing a session from a one-shot run
 
