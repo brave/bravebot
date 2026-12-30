@@ -1465,6 +1465,10 @@ fn the_memory_command_shows_the_records_holding_on_a_date() {
 #[test]
 fn the_memory_command_deletes_a_record_only_on_a_yes() {
     use crate::confirm::Answer;
+    // A deletion appends to the session's audit trail, which is in the person's home.
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
     let records = Records::new("bravebot-memory-delete");
     for answer in [Answer::Reject, Answer::Interrupt] {
         let mut asked = None;
