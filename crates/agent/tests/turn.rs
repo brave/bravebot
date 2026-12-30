@@ -138894,6 +138894,7 @@ const NAMES_ITS_FILE: &str = r#"echo PROGRAM-BYTES > "zq-$1-output.dat""#;
 /// names in a result, a report or a note.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_files_a_delegates_program_changed_are_named_in_the_trail_and_to_no_model() {
     let scratch = Scratch::new("changed-paths-two-delegates");
     a_program_that_names_its_own_file(&scratch.path, NAMES_ITS_FILE);
@@ -138983,6 +138984,7 @@ fn the_files_a_delegates_program_changed_are_named_in_the_trail_and_to_no_model(
 /// changed nothing.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_files_changed_across_a_background_command_are_recorded_when_it_ends() {
     for (test, body, then) in [
         (
@@ -139057,6 +139059,7 @@ fn the_files_changed_across_a_background_command_are_recorded_when_it_ends() {
 /// names what it did find.
 #[cfg(unix)]
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_record_over_a_directory_that_cannot_be_listed_is_not_complete() {
     use std::os::unix::fs::PermissionsExt;
     let scratch = Scratch::new("changed-paths-unlisted");

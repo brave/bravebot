@@ -145,6 +145,7 @@ fn the_live_audit_event_carries_each_string_field_drawn_by_printable() {
 /// Rejects a bridge that draws only the fields that are strings, which leaves the window with no
 /// words for the list or with the names unpictured.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_live_audit_event_draws_each_changed_path_by_printable() {
     let (mut sink, events) = harness();
 

@@ -9362,17 +9362,24 @@ mod tests {
                 )
                 .expect("collected");
             });
-            // Each way a delegate comes back settles its dependent once (DELEGATE-73).
-            let task = &conversation.board().tasks()[0];
-            assert_eq!(
-                dependency_records(&sink),
-                [("b".to_string(), "a".to_string(), task.status(), 1)]
-            );
+            assert_the_dependent_was_recorded(&sink, &conversation);
             (
                 conversation.board().tasks()[0].status(),
                 conversation.board().next_ready(),
             )
         }
+    }
+
+    /// Each way a delegate comes back settles its dependent once (DELEGATE-73).
+    fn assert_the_dependent_was_recorded(
+        sink: &bravebot_core::event::RecordingSink,
+        conversation: &Conversation,
+    ) {
+        let status = conversation.board().tasks()[0].status();
+        assert_eq!(
+            dependency_records(sink),
+            [("b".to_string(), "a".to_string(), status, 1)]
+        );
     }
 
     /// The dependency records a trail holds, as dependent, dependency, status and attempt.

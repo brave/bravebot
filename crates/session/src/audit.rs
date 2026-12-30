@@ -688,11 +688,6 @@ mod tests {
         }
     }
 
-    /// A trail read back off disk must read exactly as it did when it happened. Two spellings of
-    /// one line is the failure this guards: the file and the screen would drift apart the moment
-    /// either was reworded, and nobody would notice until they compared a resumed session with a
-    /// live one.
-    ///
     /// TRACE-14. The stored record holds the operation, the names, the count left out and whether
     /// the list is complete, and nothing else. A checkout's record is the delegate's the checkout
     /// was made for, whichever run wrote it. A record edited to an operation there is none of, or
@@ -701,6 +696,7 @@ mod tests {
     /// Rejects: a writer that attributes a checkout to the run that joined it, a record that
     /// gained a field, and a reader that repeats whatever the file holds.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_stored_record_of_changed_files_keeps_its_fields_and_its_delegate() {
         let event = Event::ChangedPaths(ChangedPaths {
             operation: ChangeOperation::Checkout {
@@ -750,6 +746,11 @@ mod tests {
         assert!(!recalled(&claiming).expect("still a record").blocked);
     }
 
+    /// A trail read back off disk must read exactly as it did when it happened. Two spellings of
+    /// one line is the failure this guards: the file and the screen would drift apart the moment
+    /// either was reworded, and nobody would notice until they compared a resumed session with a
+    /// live one.
+    ///
     /// The run that took the decision is part of that. A resumed session whose delegates' records
     /// had lost their names would show one run's decisions where there were three.
     #[test]
