@@ -187,6 +187,7 @@ cli-option-log-level =
     How much of a failure's shape is written to the diagnostic log: error (the default), info or debug.
     Hosts, statuses and counts only, never content; an incognito session writes none
 cli-option-agent = Address every turn to this definition, as /agent does for one
+cli-option-agents = Definitions for this run only, as a JSON object of name to definition, or a file holding one
 cli-option-layout = Open the interface in this layout, one of { $names }. The bots layout begins with no session
 cli-option-issue = Give the session it opens this issue link, as /issue does
 cli-option-pr = Give the session it opens this pull request link, as /pr does
@@ -310,6 +311,26 @@ cli-agent-not-for-a-command =
 cli-agent-not-with-a-manifest =
     --agent does not go with --mode manifest: a manifest run plans every step before any runs,
     and a definition is addressed a turn at a time
+cli-agents-needs-a-value = --agents requires a JSON object of definitions, or the path of a file holding one
+cli-agents-not-for-a-command =
+    --agents gives definitions to a session or a task, and { $command } starts neither
+cli-agents-not-with-a-manifest =
+    --agents does not go with --mode manifest: a manifest run plans every step before any runs,
+    and it neither addresses nor spawns a definition
+cli-agents-unreadable = --agents { $path } could not be read: { $problem }
+cli-agents-not-a-file = --agents { $path } is not a file
+cli-agents-file-writable = --agents { $path } is in a directory a command may write, which this platform cannot hold that one file back from; name a file outside the working and added directories, or give the definitions on the command line
+# The sentences below refuse the value of --agents. A definition is what --agents calls one entry,
+# written "--agents reviewer", and a key is one of its JSON keys, left as written. The problem is the
+# JSON parser's own sentence.
+agents-given-not-json = --agents is not JSON: { $problem }
+agents-given-not-an-object = --agents takes a JSON object of name to definition
+agents-given-no-name = --agents has an entry with an empty name, or one with space at an end or a line break in it
+agents-given-entry-not-an-object = { $definition } was refused: it is not a JSON object
+agents-given-value = { $definition } was refused: { $key } does not take a value of that JSON type
+agents-given-name-key = { $definition } was refused: the name of an entry is its key, so it takes no name key
+# "memory" and "isolation" are the values of $key, typed keys.
+agents-given-needs-a-path = { $definition } was refused: { $key } needs a file on disk, which an entry of --agents does not have
 # The flag is --system-prompt or --append-system-prompt, as typed.
 cli-system-prompt-needs-text = { $flag } requires the text to use
 # The flag is --system-prompt or --append-system-prompt, and the command one of this program's own

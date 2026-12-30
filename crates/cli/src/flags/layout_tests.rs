@@ -3,6 +3,7 @@ use super::*;
 const NOTHING_TAKEN_OUT: TakenOut<'static> = TakenOut {
     incognito: false,
     agent: false,
+    agents: false,
     issue: false,
     pull_request: false,
     system_prompt: None,
@@ -101,6 +102,14 @@ fn a_flag_taken_out_earlier_and_a_bare_task_are_refused_by_name() {
         })
         .as_deref(),
         Some("--agent")
+    );
+    assert_eq!(
+        carried(TakenOut {
+            agents: true,
+            ..NOTHING_TAKEN_OUT
+        })
+        .as_deref(),
+        Some("--agents")
     );
     assert_eq!(
         carried(TakenOut {

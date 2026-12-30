@@ -17854,6 +17854,90 @@ fn a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_pers
     }
 }
 
+/// ADDRESS-16 and CLI-47 in a script. In a checkout nobody vouched for, an entry of `--agents`
+/// is what `--agent` addresses: the run is told its prompt and is offered what its kind holds. A
+/// `worker` entry holds no more than the session, so where `--tools` leaves the session one tool,
+/// that is what the run is offered. `--safe` keeps what the command line names.
+#[test]
+fn a_run_addresses_a_definition_given_on_the_command_line() {
+    let gateway = a_gateway_listing(r#"["tools"]"#);
+    let scratch = Scratch::new("cli-running-agents-given").with_settings(&settings_for(&gateway));
+    let cwd = scratch.path.join("checkout");
+    std::fs::create_dir_all(cwd.join(".bravebot/agents")).expect("create the checkout");
+    let file = scratch.path.join("agents.json");
+    let entries = r#"{"inline-reviewer": {"description": "Reads.", "kind": "worker",
+        "prompt": "REVIEW-FROM-THE-LINE"}}"#;
+    std::fs::write(&file, entries).expect("write the entries");
+    let file = file.to_str().expect("a path in text");
+
+    for (value, also, writes) in [
+        (entries, &[][..], true),
+        (entries, &["--safe"][..], true),
+        (file, &[][..], true),
+        (entries, &["--tools", "read_file"][..], false),
+    ] {
+        let mut arguments = vec![
+            "--agents",
+            value,
+            "--agent",
+            "inline-reviewer",
+            "-p",
+            "say something",
+        ];
+        arguments.extend(also);
+        let output = bravebot_started_in(&scratch.path, &cwd, AT_A_GATEWAY, &arguments);
+        let (_, stderr) = said(&output);
+        // Every request of this run, so that none is left over to be read as the next run's.
+        let bodies: Vec<String> = gateway.asked.try_iter().collect();
+        assert!(!bodies.is_empty(), "{also:?}: nothing was asked: {stderr}");
+        for body in bodies {
+            assert!(body.contains("REVIEW-FROM-THE-LINE"), "{also:?}: {body}");
+            assert!(body.contains(r#""name":"read_file""#), "{also:?}: {body}");
+            assert_eq!(
+                body.contains(r#""name":"write_file""#),
+                writes,
+                "{also:?}: {body}"
+            );
+        }
+    }
+}
+
+/// CLI-47. An entry that cannot be used ends the run before the first turn, with the sentence on
+/// the result, and the flag is refused beside a command that starts neither a session nor a task.
+#[test]
+fn a_run_given_a_bad_entry_exits_before_the_first_turn() {
+    let gateway = a_gateway_listing(r#"["tools"]"#);
+    let scratch = Scratch::new("cli-running-agents-bad").with_settings(&settings_for(&gateway));
+    let bad = r#"{"x": {"description": "d", "kind": "reader", "memory": "project"}}"#;
+
+    let output = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["--agents", bad, "--json", "-p", "say something"],
+    );
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stdout.contains("--agents x was refused: memory"),
+        "{stdout}"
+    );
+    assert!(
+        gateway
+            .asked
+            .recv_timeout(Duration::from_millis(200))
+            .is_err(),
+        "a bad entry sent a request"
+    );
+
+    let output = bravebot(&scratch.path, AT_A_GATEWAY, &["--agents", "{}", "doctor"]);
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("--agents") && stderr.contains("doctor"),
+        "{stderr}"
+    );
+}
+
 /// A project holding `notes.md`, and a gateway whose model asks to read it and then says it is done.
 ///
 /// The model reads the notes only for a prompt asking it to, so a run with another prompt is a

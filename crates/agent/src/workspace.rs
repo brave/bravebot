@@ -501,7 +501,13 @@ pub struct Workspace {
     /// after links are followed. Empty where none was named. A write that reaches it asks and is
     /// refused where nobody can be asked, as `.bravebot` is (PERM-9), because the next launch reads
     /// its allow rules and sandbox settings.
+    ///
+    /// The file `--agents` named is held here too, for the same reason: the next launch reads its
+    /// definitions as the person's own (ADDRESS-16).
     named_settings: Vec<PathBuf>,
+    /// The text `--agents` gave, which discovery reads definitions from. `None` where the flag was
+    /// not given.
+    given_definitions: Option<Arc<str>>,
 }
 
 /// A session's checkouts, with the numbers and the write log they are judged by, for a front end
@@ -703,6 +709,7 @@ impl Workspace {
             reference_problems: Vec::new(),
             shared_skills: Default::default(),
             named_settings: Vec::new(),
+            given_definitions: None,
         })
     }
 
@@ -714,6 +721,21 @@ impl Workspace {
     pub fn with_named_settings_file(mut self, named: Option<&Path>) -> Self {
         self.named_settings = named.map(named_settings_names).unwrap_or_default();
         self
+    }
+
+    /// Carry the definitions `--agents` gave, and hold the file it named, where it named one, as a
+    /// protected path. Call after [`Workspace::with_named_settings_file`], which replaces the list
+    /// of held files.
+    #[must_use]
+    pub fn with_given_definitions(mut self, text: &str, file: Option<&Path>) -> Self {
+        self.given_definitions = Some(Arc::from(text));
+        self.named_settings
+            .extend(file.map(named_settings_names).unwrap_or_default());
+        self
+    }
+
+    pub(crate) fn given_definitions(&self) -> Option<&str> {
+        self.given_definitions.as_deref()
     }
 
     /// The names the named settings file is held under: the spelling typed made absolute, then the

@@ -110,11 +110,12 @@ pub(crate) const OTHER_STARTS: [&str; 11] = [
 
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "each field is one flag's presence, and naming them is what replaces positional booleans: incognito, agent, issue, pull request, and an optional system prompt"
+    reason = "each field is one flag's presence, and naming them is what replaces positional booleans: incognito, agent, agents, issue, pull request, and an optional system prompt"
 )]
 pub(crate) struct TakenOut<'a> {
     pub incognito: bool,
     pub agent: bool,
+    pub agents: bool,
     pub issue: bool,
     pub pull_request: bool,
     pub system_prompt: Option<&'a str>,
@@ -125,6 +126,7 @@ impl TakenOut<'_> {
         [
             (self.incognito, INCOGNITO),
             (self.agent, "--agent"),
+            (self.agents, "--agents"),
             (self.issue, "--issue"),
             (self.pull_request, "--pr"),
         ]

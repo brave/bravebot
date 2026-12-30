@@ -103,6 +103,11 @@ turns in the project's other sessions that were addressed to that definition for
 note gives the session's title, how long ago it was asked and the start of the reply, and one more
 note counts the rest. A fork does not list the turns it copied.
 
+## Definitions for one run
+
+[`bravebot --agents <json|path>`](../reference/cli.md#--agents-jsonpath) gives definitions on the
+command line, without writing a file. They take the keys below, with the body as `prompt`.
+
 ## The keys
 
 | Key | Required | Meaning |

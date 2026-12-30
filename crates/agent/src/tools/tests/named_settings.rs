@@ -153,3 +153,26 @@ fn the_named_settings_paths_are_what_the_tools_hold() {
             .is_empty()
     );
 }
+
+/// ADDRESS-16: the file `--agents` named is held as the `--settings` file is, beside it and not in
+/// its place, since the next launch reads its definitions as the person's own.
+#[test]
+fn the_file_agents_named_is_held_beside_the_named_settings_file() {
+    let scratch = Scratch::new("named-agents-file");
+    let settings = scratch.path.join("grant.json");
+    let agents = scratch.path.join("agents.json");
+    std::fs::write(&settings, "{}\n").unwrap();
+    std::fs::write(&agents, "{}\n").unwrap();
+    let workspace = Workspace::new(&scratch.path)
+        .expect("workspace")
+        .with_named_settings_file(Some(&settings))
+        .with_given_definitions("{}", Some(&agents));
+
+    for name in ["grant.json", "agents.json"] {
+        assert!(write_is_protected(&workspace, name), "{name}");
+        assert!(
+            redirection_is_protected(&workspace, Path::new(name)),
+            "{name}"
+        );
+    }
+}

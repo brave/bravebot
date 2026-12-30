@@ -1749,8 +1749,8 @@ its first question could not reach.
 `--safe` starts a session, a resumed session, a session in lines or a one-shot run that does not read
 the person's hooks, skills, delegate definitions, MCP server requests or `AGENTS.md`, in the
 person's own directory or in the project. The program's own skills and delegate kinds stay. What
-the command line itself names stays too: the model, `--system-prompt`, `--append-system-prompt` and
-`--settings`. Sign-in, the model, permission rules, the trust map and credential protection apply
+the command line itself names stays too: the model, `--system-prompt`, `--append-system-prompt`,
+`--settings` and the definitions of `--agents` (CLI-48). Sign-in, the model, permission rules, the trust map and credential protection apply
 as they do without the flag, so the flag only removes. Once, before the first turn, it says what was
 not loaded.
 
@@ -3841,3 +3841,28 @@ status or a model's report would let content nobody vouched for decide the answe
 `bravebot --recipe <name> [name=value ...]` runs a stored recipe in place of a planned run.
 [recipes.md](recipes.md) says what it refuses, who approves the plan, and that it asks for no
 missing input.
+
+<a id="CLI-49"></a>
+### CLI-49: `--agents` gives definitions to a session or a run, and is refused where `--agent` is
+
+`--agents <json|path>` applies to a session, a resumed session, a session in lines and a one-shot
+run. What an entry may hold, what it outranks and how its file is held are
+[ADDRESS-16](addressing-a-definition.md#ADDRESS-16). The flag is taken out of the arguments before
+anything dispatches on them, and if it is given twice the last value is used.
+
+It ends the run on the status CLI-6 gives an argument, before any turn and on the result of a
+`--json` run, when no value follows it, when the value is blank or opens with `-`, when the file
+cannot be read or is not a file, and when an entry is bad. It is refused beside every command
+`--agent` is refused beside, with `--mode manifest`, with `--layout` and on a deep link, and `/bg`
+refuses to move such a session, since the process it would start is given no `--agents`.
+
+The line that resumes a session started with it repeats the flag, since a session addressed to one of
+its definitions is not found without it.
+
+`verified-by: bravebot_cli::running::a_run_given_a_bad_entry_exits_before_the_first_turn`
+`verified-by: bravebot_cli::given_agents::the_flag_is_taken_out_and_the_last_value_is_used`
+`verified-by: bravebot_cli::given_agents::a_flag_with_no_value_is_refused`
+`verified-by: bravebot_cli::given_agents::a_value_that_cannot_be_used_is_refused`
+`verified-by: bravebot_cli::given_agents::the_flag_is_refused_beside_a_command_that_starts_no_session`
+`verified-by: bravebot_cli::main::a_manifest_run_is_refused_the_flags_it_cannot_take_in_order`
+`verified-by: bravebot_cli::resume_flags::an_agents_value_is_repeated_and_its_file_made_absolute`

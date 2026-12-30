@@ -72,7 +72,7 @@ pub use managed::{Managed, ModelRefusal, Models, Refusal, Rule, Server, managed_
 pub use managed::{ManagedFileOnThisThread, managed_file_on_this_thread};
 pub use named_reach::{
     add_writable_directory, added_writable_directories, close_writable_directory, lies_inside,
-    withholds as named_file_withheld,
+    withholds as named_file_withheld, writable_roots,
 };
 pub use run_network::{
     Decided, RunNetwork, resolve as resolve_run_network, run_network, settle_run_network,

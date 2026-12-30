@@ -43,7 +43,14 @@ use bravebot_core::permissions::Permissions;
 use bravebot_core::policy::Policy;
 use bravebot_core::value::Labelled;
 use bravebot_i18n::t;
+use std::collections::BTreeMap;
 use std::path::Path;
+
+/// What `--agents` and the entry of one name are called in a notice and in the audit trail.
+const GIVEN: &str = "--agents";
+
+/// The keys of an entry of `--agents` that may be written as a JSON array of names.
+const LISTS: [&str; 5] = ["tools", "skills", "writes", "spawns", "mcpServers"];
 
 /// The directory holding definitions, inside the user's own directory and inside a project.
 ///
@@ -219,6 +226,16 @@ fn read_definition(text: &str, origin: &str) -> Read {
     let Some(declared) = crate::skills::declarations(text) else {
         return Read::NotOne;
     };
+    read_declared(
+        &declared,
+        crate::skills::body_after_frontmatter(text),
+        origin,
+    )
+}
+
+/// [`read_definition`] once the keys and the body are apart, which is where a file and an entry of
+/// `--agents` meet, so both are held to the same rules.
+fn read_declared(declared: &BTreeMap<String, String>, body: &str, origin: &str) -> Read {
     let Some(name) = declared.get("name").filter(|name| !name.is_empty()) else {
         return Read::NotOne;
     };
@@ -260,7 +277,7 @@ fn read_definition(text: &str, origin: &str) -> Read {
         description,
         kind,
         declared.get("tools").map(|named| names_in(named)),
-        crate::skills::body_after_frontmatter(text),
+        body,
         origin,
     );
 
@@ -877,12 +894,11 @@ pub(crate) fn discover_naming_memories_left<S: Sink>(
     let mut definitions = Definitions::default();
     let mut notices = Vec::new();
 
-    // Only the three kinds the program wrote remain: every other definition is a file somebody wrote.
-    if bravebot_core::safe::engaged() {
-        return (definitions, notices, Vec::new());
-    }
+    // Of what somebody wrote, a safe session keeps only what the command line itself named
+    // (CLI-22), so no file below is read.
+    let files = !bravebot_core::safe::engaged();
 
-    if let Some(home) = home {
+    if files && let Some(home) = home {
         discover_home(
             policy,
             workspace,
@@ -893,8 +909,13 @@ pub(crate) fn discover_naming_memories_left<S: Sink>(
             &mut notices,
         );
     }
-    discover_workspace(policy, workspace, &mut definitions, &mut notices);
-    if let Some(home) = home {
+    if files {
+        discover_workspace(policy, workspace, &mut definitions, &mut notices);
+    }
+    // Last of the person's and the project's sources, so an entry of `--agents` has the last word
+    // on a name, and is narrowed by the files of that name as any replacement is (ADDRESS-16).
+    discover_given(policy, workspace, &mut definitions, &mut notices);
+    if files && let Some(home) = home {
         // The least specific root (PLUGIN-12): a definition of a name any other source has is not
         // taken, and is not merged with it either, since a merge narrows the one that replaces. Read
         // last and added only where the name is still absent. Only the definitions part of an
@@ -1130,6 +1151,139 @@ fn discover_home<S: Sink>(
             count = passed_over
         )));
     }
+}
+
+/// Definitions from `--agents`, which the workspace carries as the text the command line gave
+/// (ADDRESS-16). Nothing is read from disk here.
+fn discover_given<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    workspace: &Workspace,
+    definitions: &mut Definitions,
+    notices: &mut Vec<Notice>,
+) {
+    let Some(text) = workspace.given_definitions() else {
+        return;
+    };
+    let labelled = policy.label_user_configuration(GIVEN, text.to_string());
+    let Ok(text) = policy.read_trusted_content("agents", &labelled) else {
+        return;
+    };
+    // A front end checked the text before it was carried, so a refusal here is one `read_given`
+    // already made and the run never started.
+    for (origin, read) in read_given(&text).into_iter().flatten() {
+        admit(read, &origin, definitions, notices);
+    }
+}
+
+/// Why the value of `--agents` is refused, or nothing where every entry is a definition.
+///
+/// Asked before anything starts, so a bad entry ends the run rather than leaving it to work
+/// without a definition its author believes is there (ADDRESS-16).
+///
+/// # Errors
+///
+/// The sentence that refuses the first bad entry: the one a definition file gets for the same
+/// fault, or one for what only an entry can get wrong.
+pub fn check_given(text: &str) -> Result<(), String> {
+    for (origin, read) in read_given(text)? {
+        match read {
+            Read::Definition { .. } => {}
+            Read::Skipped(why) => return Err(skipped(&origin, why)),
+            // A blank name, which `given_entry` refused already.
+            Read::NotOne => return Err(t!(agents_given_no_name).to_string()),
+            refused => return Err(refusal(&refused, &origin).unwrap_or_default()),
+        }
+    }
+    Ok(())
+}
+
+/// Every entry of the value of `--agents`, each with what a notice calls it.
+fn read_given(text: &str) -> Result<Vec<(String, Read)>, String> {
+    let parsed: serde_json::Value = serde_json::from_str(text)
+        .map_err(|problem| t!(agents_given_not_json, problem = problem.to_string()))?;
+    let serde_json::Value::Object(entries) = parsed else {
+        return Err(t!(agents_given_not_an_object).to_string());
+    };
+    entries
+        .iter()
+        .map(|(name, entry)| given_entry(name, entry))
+        .collect()
+}
+
+/// One entry of `--agents`, turned into the keys and body a file would hold and read as one.
+///
+/// A value of the wrong type is refused rather than dropped, since several keys limit what a
+/// delegate holds and a dropped limit is a wider delegate than the one asked for.
+fn given_entry(name: &str, entry: &serde_json::Value) -> Result<(String, Read), String> {
+    use serde_json::Value;
+
+    // A file cannot spell these, since a key's value is one trimmed line.
+    if name.is_empty() || name.trim() != name || name.chars().any(char::is_control) {
+        return Err(t!(agents_given_no_name).to_string());
+    }
+    let origin = format!("{GIVEN} {name}");
+    let Value::Object(entry) = entry else {
+        return Err(t!(agents_given_entry_not_an_object, definition = origin));
+    };
+
+    let mut declared = BTreeMap::new();
+    let mut body = "";
+    for (key, value) in entry {
+        let wrong_type = || t!(agents_given_value, definition = &origin, key = key);
+        match key.as_str() {
+            "prompt" => body = value.as_str().ok_or_else(wrong_type)?,
+            // Each names a path: a memory is a file, and `isolation` a checkout on disk.
+            "memory" | "isolation" => {
+                return Err(t!(
+                    agents_given_needs_a_path,
+                    definition = &origin,
+                    key = key
+                ));
+            }
+            "name" => return Err(t!(agents_given_name_key, definition = &origin)),
+            // Carried by name alone, to be reported as unread (DELEGATE-19).
+            unread if !READ.contains(&unread) => {
+                declared.insert(key.clone(), String::new());
+            }
+            read => {
+                let written = match value {
+                    Value::String(text) => on_one_line(text),
+                    Value::Number(number) if matches!(read, "rounds" | "budget") => {
+                        number.to_string()
+                    }
+                    Value::Array(items)
+                        if LISTS.contains(&read) && items.iter().all(Value::is_string) =>
+                    {
+                        let names: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+                        on_one_line(&names.join(", "))
+                    }
+                    // A server declared inline, as other agents write one. It selects no
+                    // server, and the colon is how a file's line says the same.
+                    Value::Array(_) | Value::Object(_) if read == "mcpServers" => ":".to_string(),
+                    _ => return Err(wrong_type()),
+                };
+                declared.insert(key.clone(), written);
+            }
+        }
+    }
+    declared.insert("name".to_string(), name.to_string());
+    let read = read_declared(&declared, body, &origin);
+    Ok((origin, read))
+}
+
+/// A value as a file's frontmatter would hold it: its lines trimmed and joined by spaces.
+fn on_one_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_string()
+}
+
+/// The sentence for a definition that claimed to be one and failed.
+fn skipped(origin: &str, why: &str) -> String {
+    format!("{origin} was skipped: {why}")
 }
 
 /// Definitions from `<workspace>/.bravebot/agents`, labelled by the trust map.
@@ -1390,7 +1544,7 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
         }
         Read::Skipped(why) => why,
     };
-    notices.push(Notice::from_message(format!("{origin} was skipped: {why}")));
+    notices.push(Notice::from_message(skipped(origin, why)));
 }
 
 /// What to say about a definition refused for one value it holds, or nothing for any other read.

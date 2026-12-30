@@ -42,6 +42,9 @@ pub(crate) struct Typed {
     pub(crate) deny_write: Vec<String>,
     /// The `--settings` file, the last of several.
     pub(crate) settings: Option<PathBuf>,
+    /// The value `--agents` gave, the last of several. A session addressed to one of its
+    /// definitions is not found without it.
+    pub(crate) agents: Option<String>,
     pub(crate) safe: bool,
     pub(crate) locked: bool,
     pub(crate) vet: bool,
@@ -95,6 +98,9 @@ impl Typed {
                 "--settings".to_string(),
                 path.to_string_lossy().into_owned(),
             ]);
+        }
+        if let Some(value) = &self.agents {
+            words.extend(["--agents".to_string(), value.clone()]);
         }
         for (given, flag) in [
             (self.safe, crate::flags::SAFE),
@@ -170,6 +176,12 @@ impl Typed {
                         directory,
                     ))),
                     _ => self.settings.clone(),
+                },
+                agents: match (&self.agents, &self.read_in) {
+                    (Some(value), Some(directory)) if !crate::given_agents::is_inline(value) => {
+                        Some(settings_path_from(value, directory))
+                    }
+                    _ => self.agents.clone(),
                 },
                 ..self.clone()
             },
@@ -1000,6 +1012,31 @@ mod tests {
                     "relative words",
                 ]))
         );
+    }
+
+    /// A `--agents` file is named as it was read when the session moved, as the settings file is,
+    /// and entries given on the line are repeated as typed.
+    #[cfg(unix)]
+    #[test]
+    fn an_agents_value_is_repeated_and_its_file_made_absolute() {
+        for (value, written) in [
+            ("a.json", "/process/a.json"),
+            (r#"{"x": {}}"#, r#"{"x": {}}"#),
+        ] {
+            let typed = Typed {
+                agents: Some(value.to_string()),
+                read_in: Some(PathBuf::from("/process")),
+                ..Typed::default()
+            };
+            assert_eq!(typed.words(), spelled(&["--agents", value]));
+            assert_eq!(
+                typed
+                    .with_paths_made_absolute(Path::new("/session"))
+                    .flags
+                    .words(),
+                spelled(&["--agents", written])
+            );
+        }
     }
 
     /// A session started with none of these flags repeats none, so the line is what it was before

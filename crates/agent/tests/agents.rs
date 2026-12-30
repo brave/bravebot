@@ -1565,3 +1565,126 @@ fn a_file_a_deny_rule_covers_is_not_listed() {
     let listed = project_rules_file(&workspace, trust, denying_reads(&["Read(./AGENTS.md)"]));
     assert_eq!(listed, None);
 }
+
+/// What discovery resolves with `given` as the value of `--agents`, and what it said.
+fn discovered_with(
+    scratch: &Scratch,
+    given: &str,
+    trusted: &[&str],
+    home: Option<&Path>,
+) -> (Definitions, Vec<String>) {
+    let workspace = Workspace::new(scratch.workspace())
+        .expect("workspace")
+        .with_given_definitions(given, None);
+    let mut sink = RecordingSink::new();
+    let mut policy = policy(&mut sink, trusted);
+    let (definitions, notices) = agents::discover(&mut policy, &workspace, home);
+    let said = notices.into_iter().map(|notice| notice.message).collect();
+    (definitions, said)
+}
+
+/// ADDRESS-16: an entry of `--agents` resolves where nothing on disk is vouched for, with the keys a
+/// file carries, each written as JSON writes it.
+#[test]
+fn an_entry_of_agents_is_a_definition_in_a_checkout_nobody_vouched_for() {
+    let scratch = Scratch::new("given-entry");
+    let (definitions, said) = discovered_with(
+        &scratch,
+        r#"{"inline-reviewer": {"description": "Reads a diff.", "prompt": "First line.\nSecond.",
+            "kind": "worker", "tools": ["read_file", "search"], "rounds": 3, "budget": 1000,
+            "writes": "docs/**", "hooks": {"PreToolUse": []}}}"#,
+        &[],
+        None,
+    );
+
+    let found = definitions.get("inline-reviewer").expect("selectable");
+    assert_eq!(found.origin(), "--agents inline-reviewer");
+    assert_eq!(found.kind(), Kind::Worker);
+    assert_eq!(found.prompt().trim(), "First line.\nSecond.");
+    assert_eq!(found.unread_keys(), ["hooks".to_string()]);
+    assert!(said.is_empty(), "{said:?}");
+}
+
+/// ADDRESS-16: an entry has the last word on a name and is narrowed by the files of that name, so
+/// it widens neither what a person's own file named nor what a project's did.
+#[test]
+fn an_entry_of_agents_widens_no_file_of_the_same_name() {
+    let scratch = Scratch::new("given-over-files");
+    let home = scratch.home();
+    write_definition(
+        &home,
+        "reviewer",
+        &frontmatter("reviewer", "reads", "reader"),
+        "from the home file",
+    );
+    write_definition(
+        &scratch.workspace().join(".bravebot"),
+        "tester",
+        &frontmatter("tester", "tests", "checker"),
+        "from the project file",
+    );
+    let given = r#"{"reviewer": {"description": "d", "kind": "worker", "prompt": "given"},
+                    "tester": {"description": "d", "kind": "worker", "prompt": "given"}}"#;
+    let (definitions, said) = discovered_with(&scratch, given, &["."], Some(&home));
+
+    for (name, kind) in [("reviewer", Kind::Reader), ("tester", Kind::Checker)] {
+        let found = definitions.get(name).expect("selectable");
+        assert_eq!(found.prompt(), "given", "{name}: the entry did not win");
+        assert_eq!(found.kind(), kind, "{name}: the entry widened a file");
+    }
+    assert_eq!(
+        said,
+        [
+            "--agents reviewer does not widen ~/.bravebot/agents/reviewer.md: it names kind worker \
+             and is loaded as a reader",
+            "--agents tester does not widen .bravebot/agents/tester.md: it names kind worker and is \
+             loaded as a checker",
+        ]
+    );
+}
+
+/// ADDRESS-16: what a file is refused for, an entry is refused for, in the same words. A limit that
+/// is not of a type the key takes is refused rather than dropped, and so are the keys naming a path.
+#[test]
+fn a_bad_entry_of_agents_is_refused() {
+    let entry = |fields: &str| {
+        agents::check_given(&format!(r#"{{"x": {{"description": "d", {fields}}}}}"#))
+    };
+
+    assert_eq!(entry(r#""kind": "reader""#), Ok(()));
+    for (fields, sentence) in [
+        (r#""kind": "admin""#, "--agents x was skipped: "),
+        (
+            r#""kind": "reader", "rounds": "lots""#,
+            "--agents x was skipped: ",
+        ),
+        (
+            r#""kind": "reader", "memory": "project""#,
+            "--agents x was refused: memory ",
+        ),
+        (
+            r#""kind": "reader", "isolation": "worktree""#,
+            "--agents x was refused: isolation ",
+        ),
+        (
+            r#""kind": "reader", "tools": {"a": 1}"#,
+            "--agents x was refused: tools ",
+        ),
+        (
+            r#""kind": "reader", "writes": [1]"#,
+            "--agents x was refused: writes ",
+        ),
+        (
+            r#""kind": "reader", "name": "y""#,
+            "--agents x was refused: ",
+        ),
+    ] {
+        let refused = entry(fields).expect_err(fields);
+        assert!(refused.starts_with(sentence), "{fields}: {refused}");
+    }
+    assert!(agents::check_given(r#"{"reader": {"description": "d", "kind": "reader"}}"#).is_err());
+    assert!(agents::check_given(r#"{" x": {"description": "d", "kind": "reader"}}"#).is_err());
+    assert!(agents::check_given(r#"{"x": "reader"}"#).is_err());
+    assert!(agents::check_given("[]").is_err());
+    assert!(agents::check_given("{").is_err());
+}

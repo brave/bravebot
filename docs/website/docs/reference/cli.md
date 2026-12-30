@@ -125,6 +125,7 @@ Anything that is not a recognised flag or subcommand is treated as the task prom
 | `--sandbox-allow-read <path>`, `--sandbox-deny-read <path>`, `--sandbox-allow-write <path>`, `--sandbox-deny-write <path>` | add a path or glob to one of the four lists that move what a program the agent runs reads and writes; repeatable ([`sandbox.filesystem`](../security/sandbox.md#sandboxfilesystem)) |
 | `--log-level <error\|info\|debug>` | how much of a failure's shape goes to the [diagnostic log](#--log-level-errorinfodebug) |
 | `--agent <name>` | address every turn to one of your definitions, as `/agent` does for one ([below](#--agent-name)) |
+| `--agents <json\|path>` | give definitions for this run only ([below](#--agents-jsonpath)) |
 | `--layout <name>` | open the interface in this layout, `default` or `bots`, with no session begun in `bots` ([below](#--layout-name)) |
 | `--issue <url>`, `--pr <url>` | give the session it opens its issue and pull request links, as `/issue` and `/pr` do ([below](#--issue-url-and---pr-url)) |
 | `--system-prompt <prompt>` | replace the opening of the system prompt for this run; the rest of it stays ([below](#--system-prompt-prompt-and---append-system-prompt-prompt)) |
@@ -504,6 +505,30 @@ records it. The run prints the record's id on standard error. Confirm each run w
 `--mode manifest`, `--goal`, `--output-repair 1`, `--input-format lines`, or a run that works under
 a definition. The
 name is at most 60 characters, with no control or invisible characters.
+
+## `--agents <json|path>`
+
+```sh
+bravebot --agents '{"reviewer": {"description": "Reviews a diff.", "kind": "reader", "prompt": "You review diffs."}}' \
+  --agent reviewer -p "review the diff on this branch"
+bravebot --agents agents.json
+```
+
+Gives [definitions](../customize/agents.md) for this invocation only, without writing a file. The
+value is a JSON object of name to definition, or the path of a file holding one. An entry takes the
+keys a definition file takes, with the file's body as `prompt`. `tools`, `skills`, `writes`,
+`spawns` and `mcpServers` may be arrays, and `rounds` and `budget` numbers. `memory` and `isolation`
+are not accepted.
+
+The entries work in a checkout you have not vouched for and under `--safe`. You and the planner can
+both select them. One with the name of a definition file replaces it, but is never wider than the
+file: it is loaded with the narrower kind and tool list, and you are told so. No entry holds more
+than the session does.
+
+A bad entry ends the run before the first turn. The flag is refused wherever `--agent` is, and with
+`--mode manifest`. A file it names is protected from the session's writes as a `--settings` file is,
+and on a platform that cannot protect one file from a command, a file inside a directory a command
+may write is refused.
 
 ## `--system-prompt <prompt>` and `--append-system-prompt <prompt>`
 
