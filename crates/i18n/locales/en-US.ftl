@@ -3140,6 +3140,10 @@ shared-skills-question-regardless =
     sharedSkillDirectories in ~/.bravebot/settings.json answers this in advance.
 shared-skills-question-yes = read them
 shared-skills-question-no = leave them unread
+# Said in the row above the keys while `y` is not yet taken: a part of the question has not been on
+# the screen, or is taller than the box.
+shared-skills-question-unseen = ↑↓ y reads nothing yet: what it does is not shown yet
+shared-skills-question-too-small = y reads nothing: what it says is taller than this box
 # The answer to the question above could not be written.
 shared-skills-answer-not-kept =
     The answer about { $directory } could not be written to { $path }, so it holds for this session

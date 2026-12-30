@@ -624,8 +624,10 @@ pub fn ask_shared_skills<B: Backend>(
     keeping: Option<&Path>,
     carried: &mut String,
 ) -> Option<bool> {
+    // Kept across draws, as the working directory question keeps the flag for its record.
+    let mut shown = [false; 2];
     said(ask_one(terminal, carried, |frame, offered, scroll| {
-        draw_shared_skills(frame, directory, keeping, offered, scroll)
+        draw_shared_skills(frame, directory, keeping, offered, scroll, &mut shown)
     }))
 }
 
@@ -640,12 +642,16 @@ fn said(answer: Answer) -> Option<bool> {
 
 /// The directory is one of two names the program holds itself, so the question line is fixed text,
 /// and nothing the directory holds is drawn: none of it has been read.
+///
+/// `y` is taken once the explanation of what a yes does and the line saying where the answer goes
+/// have each been on the screen, which `shown` records in that order. `n` is taken without them.
 fn draw_shared_skills(
     frame: &mut ratatui::Frame,
     directory: &str,
     keeping: Option<&Path>,
     offered_to_leave: bool,
     scroll: u16,
+    shown: &mut [bool; 2],
 ) -> Drawn {
     let question = vec![asking(t!(shared_skills_question), directory), Line::raw("")];
     let record = match keeping {
@@ -655,16 +661,18 @@ fn draw_shared_skills(
         ),
         None => t!(shared_skills_question_not_kept).to_string(),
     };
-    let lines = vec![
-        Line::from(Span::raw(t!(shared_skills_question_explained))),
-        Line::raw(""),
-        Line::from(Span::raw(record)),
-        Line::raw(""),
-        Line::from(Span::styled(
-            t!(shared_skills_question_regardless),
-            Style::default().fg(theme::muted()),
-        )),
-    ];
+    let width = Laid::width(frame.area());
+    let mut lines = vec![Line::from(Span::raw(t!(shared_skills_question_explained)))];
+    let explained = 0..u32::from(rows_of(&lines, width));
+    lines.push(Line::raw(""));
+    let from = u32::from(rows_of(&lines, width));
+    lines.push(Line::from(Span::raw(record)));
+    let recorded = from..u32::from(rows_of(&lines, width));
+    lines.push(Line::raw(""));
+    lines.push(Line::from(Span::styled(
+        t!(shared_skills_question_regardless),
+        Style::default().fg(theme::muted()),
+    )));
     let answers = |answerable| {
         keys(
             t!(shared_skills_question_yes),
@@ -674,8 +682,20 @@ fn draw_shared_skills(
         )
     };
     let laid = Laid::new(frame.area(), &question, &lines, &answers(true), scroll);
-    let drawn = laid.drawn(true);
-    let hint = laid.rows_hint();
+    let needed = [explained, recorded];
+    for (shown, rows) in shown.iter_mut().zip(&needed) {
+        *shown |= laid.shows(rows);
+    }
+    let seen = shown.iter().all(|&shown| shown);
+    let drawn = laid.drawn(seen);
+    let mut unshown = shown.iter().zip(&needed).filter(|(shown, _)| !**shown);
+    let hint = if seen {
+        laid.rows_hint()
+    } else if unshown.any(|(_, rows)| !laid.could_show(rows)) {
+        withheld(t!(shared_skills_question_too_small))
+    } else {
+        withheld(t!(shared_skills_question_unseen))
+    };
     panel(
         frame,
         t!(shared_skills_question_title),
@@ -1200,7 +1220,14 @@ mod tests {
     fn the_shared_skills_question_says_which_directory_and_whether_the_answer_is_kept() {
         let drawn = |keeping: Option<&Path>| {
             rendered(|frame| {
-                draw_shared_skills(frame, "~/.claude/skills", keeping, false, 0);
+                draw_shared_skills(
+                    frame,
+                    "~/.claude/skills",
+                    keeping,
+                    false,
+                    0,
+                    &mut [false; 2],
+                );
             })
         };
         let kept = drawn(Some(Path::new("/state/shared-skills.jsonl")));
@@ -1220,6 +1247,76 @@ mod tests {
             "{not_kept}"
         );
         assert!(!not_kept.contains("shared-skills.jsonl"), "{not_kept}");
+    }
+
+    /// INSTR-18: on a short terminal `y` reads nothing until both what a yes does and where the
+    /// answer goes have been on the screen, and `n` answers from the first draw. Rejects a yes
+    /// taken on the first draw with either below the bottom edge, and one taken after jumping past
+    /// them.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn y_reads_no_skills_until_what_it_does_and_where_it_is_kept_have_been_on_the_screen() {
+        let n = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE);
+        let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
+        let kept = Path::new("/state/shared-skills.jsonl");
+        for (keeping, record) in [
+            (Some(kept), "Your answer is kept in"),
+            (None, "Nothing is written"),
+        ] {
+            let at = |height, scroll, shown: &mut [bool; 2]| {
+                let mut terminal = Terminal::new(TestBackend::new(72, height)).expect("terminal");
+                let mut drawn = None;
+                terminal
+                    .draw(|frame| {
+                        drawn = Some(draw_shared_skills(
+                            frame,
+                            "~/.claude/skills",
+                            keeping,
+                            false,
+                            scroll,
+                            shown,
+                        ));
+                    })
+                    .expect("draw");
+                (
+                    inside(terminal.backend().buffer()),
+                    drawn.expect("the question was drawn"),
+                )
+            };
+
+            let mut shown = [false; 2];
+            let (screen, first) = at(10, 0, &mut shown);
+            assert!(!screen.contains(record), "the record fit: {screen}");
+            assert_eq!(
+                answer_for(y, false, true, first.answerable),
+                Response::Nothing,
+                "{screen}"
+            );
+            assert_eq!(
+                answer_for(n, false, true, first.answerable),
+                Response::Answer(Answer::Decline)
+            );
+            assert!(screen.contains("y reads nothing yet"), "{screen}");
+
+            // Jumping to the end passes over some of it, so the key is still held.
+            let (screen, jumped) = at(10, first.furthest, &mut [false; 2]);
+            assert!(!jumped.answerable, "{screen}");
+
+            for scroll in 1..=first.furthest {
+                at(10, scroll, &mut shown);
+            }
+            // And it stays taken once scrolled back, since both were shown.
+            let (screen, back) = at(10, 0, &mut shown);
+            assert_eq!(
+                answer_for(y, false, true, back.answerable),
+                Response::Answer(Answer::Trust),
+                "{screen}"
+            );
+
+            let (screen, tiny) = at(8, 0, &mut [false; 2]);
+            assert!(!tiny.answerable, "{screen}");
+            assert!(screen.contains("is taller than this box"), "{screen}");
+        }
     }
 
     /// Every cell the border encloses carries the theme's own colours, for one question.

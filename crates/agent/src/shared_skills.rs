@@ -84,8 +84,10 @@ pub(crate) struct Choices {
     /// and a directory with none is one to ask about.
     unset: bool,
     /// Yes or no for a directory, by its absolute path: what the record held when the workspace was
-    /// built, and what was answered since.
-    answers: BTreeMap<PathBuf, bool>,
+    /// built, and what was written to it since.
+    kept: BTreeMap<PathBuf, bool>,
+    /// What was answered in this session and not written, which ends with the session.
+    unwritten: BTreeMap<PathBuf, bool>,
 }
 
 impl Choices {
@@ -97,12 +99,14 @@ impl Choices {
             Some(named) => Self {
                 named: named.to_vec(),
                 unset: false,
-                answers: BTreeMap::new(),
+                kept: BTreeMap::new(),
+                unwritten: BTreeMap::new(),
             },
             None => Self {
                 named: Vec::new(),
                 unset: true,
-                answers: state.map(kept).unwrap_or_default(),
+                kept: state.map(kept).unwrap_or_default(),
+                unwritten: BTreeMap::new(),
             },
         }
     }
@@ -118,17 +122,42 @@ impl Choices {
                 false => Decision::NotNamed,
             };
         }
-        match directory_of(profile, root).and_then(|directory| self.answers.get(&directory)) {
+        let answer = directory_of(profile, root).and_then(|directory| {
+            self.unwritten
+                .get(&directory)
+                .or_else(|| self.kept.get(&directory))
+        });
+        match answer {
             Some(true) => Decision::Allowed,
             Some(false) => Decision::Declined,
             None => Decision::Unanswered,
         }
     }
 
-    /// Hold `yes` about `directory` for the life of the workspace.
-    pub(crate) fn answer(&mut self, directory: PathBuf, yes: bool) {
+    /// Hold `yes` about `directory`, `written` saying whether the record holds it too.
+    pub(crate) fn answer(&mut self, directory: PathBuf, yes: bool, written: bool) {
+        if !self.unset {
+            return;
+        }
+        if written {
+            self.unwritten.remove(&directory);
+            self.kept.insert(directory, yes);
+        } else {
+            self.unwritten.insert(directory, yes);
+        }
+    }
+
+    /// Drop what was answered and not written, which holds for one session (INCOG-5).
+    pub(crate) fn end_session(&mut self) {
+        self.unwritten.clear();
+    }
+
+    /// Take over what `other` was told, written or not. What was not written is replaced, since
+    /// `other` may have ended a session since this one was cloned from it.
+    pub(crate) fn take_answers_from(&mut self, other: &Self) {
         if self.unset {
-            self.answers.insert(directory, yes);
+            self.kept.extend(other.kept.clone());
+            self.unwritten.clone_from(&other.unwritten);
         }
     }
 }
@@ -283,6 +312,72 @@ mod tests {
                 "{setting:?}"
             );
         }
+    }
+
+    /// INSTR-18: a directory is read only where the setting names it, or the setting is absent and
+    /// the person's answer is yes. Rejects an answer that adds to a setting, and a setting that
+    /// names one directory reading the other.
+    #[expect(
+        clippy::expect_used,
+        reason = "a test fails by panicking and ignores cleanup"
+    )]
+    #[test]
+    fn a_directory_is_read_only_where_the_setting_names_it_or_without_one_the_answer_is_yes() {
+        const ROOT: &str = "~/.claude/skills";
+        let profile = profile();
+        let directory = directory_of(&profile, ROOT).expect("a root");
+        let settings = [
+            (None, false),
+            (Some(vec![]), false),
+            (Some(vec![ROOT.to_string()]), true),
+            (Some(vec!["~/.agents/skills".to_string()]), false),
+        ];
+        let answers = [
+            None,
+            Some((true, true)),
+            Some((true, false)),
+            Some((false, true)),
+            Some((false, false)),
+        ];
+        for (setting, names_it) in &settings {
+            for answer in answers {
+                let mut choices = Choices::new(setting.as_deref(), None);
+                if let Some((yes, written)) = answer {
+                    choices.answer(directory.clone(), yes, written);
+                }
+                let said_yes = matches!(answer, Some((true, _)));
+                assert_eq!(
+                    choices.decision(&profile, ROOT).reads(),
+                    *names_it || (setting.is_none() && said_yes),
+                    "setting {setting:?}, answer {answer:?}"
+                );
+            }
+        }
+    }
+
+    /// INSTR-18: the record holds a home by its bytes, so a yes about one that is not UTF-8 says
+    /// nothing about the one spelled the way it is shown. Rejects keeping a rendering of the path.
+    #[cfg(unix)]
+    #[expect(
+        clippy::expect_used,
+        reason = "a test fails by panicking and ignores cleanup"
+    )]
+    #[test]
+    fn a_yes_for_a_home_that_is_not_utf8_leaves_its_lookalike_unanswered() {
+        use std::os::unix::ffi::OsStrExt;
+        const ROOT: &str = "~/.claude/skills";
+        let home = PathBuf::from(std::ffi::OsStr::from_bytes(b"/people/a-\xff"));
+        let lookalike = PathBuf::from("/people/a-\u{fffd}");
+        let state = Scratch::new("shared-skills-not-utf8");
+        assert!(keep(
+            &state.path,
+            &directory_of(&home, ROOT).expect("a root"),
+            true
+        ));
+
+        let choices = Choices::new(None, Some(&state.path));
+        assert_eq!(choices.decision(&home, ROOT), Decision::Allowed);
+        assert_eq!(choices.decision(&lookalike, ROOT), Decision::Unanswered);
     }
 
     /// INSTR-18: a record that cannot be understood says nothing, so nothing is read. Rejects a

@@ -3088,23 +3088,21 @@ fn open_requested_directories(
 /// session lists its skills (INSTR-18).
 ///
 /// `Err` is the person leaving at the question.
+///
+/// `ask` puts one question, naming the file its answer goes to, and `None` from it is the request
+/// to leave.
 fn ask_about_shared_skills(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     session: &mut Session,
     workspace: &mut Workspace,
     whence: Whence,
     stored: &bravebot_session::sessions::Handle,
+    mut ask: impl FnMut(&str, Option<&Path>, &mut String) -> Option<bool>,
 ) -> Result<(), Ended> {
     let state = bravebot_agent::home::directory();
     let mut carried = String::new();
     for directory in bravebot_agent::opening::shared_skills_to_ask(whence, workspace) {
         let record = bravebot_agent::opening::shared_skills_record(state.as_deref());
-        let Some(yes) = crate::trust_prompt::ask_shared_skills(
-            terminal,
-            directory,
-            record.as_deref(),
-            &mut carried,
-        ) else {
+        let Some(yes) = ask(directory, record.as_deref(), &mut carried) else {
             return Err(left_behind(stored));
         };
         let kept = bravebot_agent::opening::answer_shared_skills(
@@ -3357,7 +3355,36 @@ fn begin_session(
         &settings,
         &stored,
     )?;
-    ask_about_shared_skills(terminal, &mut session, &mut workspace, whence, &stored)?;
+    if let Some(opened) = opened_bot.as_mut()
+        && opened.needs_migration
+    {
+        let owed = bot::owes_carry_over(&opened.slug, &opened.folder).unwrap_or(false);
+        match bot::migrate_now(&opened.slug) {
+            Ok(definition) => {
+                opened.definition = definition;
+                if owed {
+                    session.owe_carry_over();
+                }
+            }
+            Err(notice) => {
+                hand_the_session_back(&mut session, &mut workspace, servers);
+                return Err(Ended::ToTheList {
+                    notice: Some(notice),
+                });
+            }
+        }
+    }
+    // After the migration, which can send a bot session back to its list with the workspace from
+    // before this question, where an answer given would be lost.
+    ask_about_shared_skills(
+        &mut session,
+        &mut workspace,
+        whence,
+        &stored,
+        |directory, record, carried| {
+            crate::trust_prompt::ask_shared_skills(terminal, directory, record, carried)
+        },
+    )?;
     let answers = Answers::opening(
         trust,
         programs,
@@ -3371,23 +3398,6 @@ fn begin_session(
     // when the answer vouched for them. A name matching nothing starts no session, because a
     // planner's session in its place would look the same on screen and have more tools (CLI-17).
     if let Some(opened) = opened_bot.as_mut() {
-        if opened.needs_migration {
-            let owed = bot::owes_carry_over(&opened.slug, &opened.folder).unwrap_or(false);
-            match bot::migrate_now(&opened.slug) {
-                Ok(definition) => {
-                    opened.definition = definition;
-                    if owed {
-                        session.owe_carry_over();
-                    }
-                }
-                Err(notice) => {
-                    hand_the_session_back(&mut session, &mut workspace, servers);
-                    return Err(Ended::ToTheList {
-                        notice: Some(notice),
-                    });
-                }
-            }
-        }
         stored.set_agent(None);
         match &opened.definition {
             Some(name) => {

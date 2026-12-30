@@ -1080,7 +1080,8 @@ its absolute path. A later line about a directory replaces an earlier one. A lin
 parse, or holds a field this build does not know, says nothing, so the directory is not read and is
 asked about again. Removing a line asks again, and `doctor` names the file for a directory that was
 declined. A session that may not add to the state directory ([INCOG-5](incognito.md#INCOG-5)), or
-has none, holds the answer for itself alone, as does one whose write fails, which says so. The file
+has none, holds the answer for itself alone, as does one whose write fails, which says so. An answer
+that was not written ends with the session, so `/clear` asks again. The file
 tools refuse the file, and no program a session starts may write the state directory
 ([SANDBOX-12](sandboxing.md#SANDBOX-12)), so a turn cannot answer the question.
 
@@ -1099,6 +1100,12 @@ asked once.
 `verified-by: bravebot_agent::skills::a_shared_skill_directory_the_settings_decide_is_traced_as_theirs`
 `verified-by: bravebot_agent::safe::a_safe_session_asks_nothing_about_a_shared_skill_directory`
 `verified-by: bravebot_agent::incognito::a_yes_about_a_shared_skill_directory_is_not_written_down`
+`verified-by: bravebot_agent::skills::ending_a_session_drops_the_unwritten_shared_skill_answer_and_keeps_the_written_one`
+`verified-by: bravebot_tui::app::tests::shared_skills::leaving_at_the_shared_skills_question_starts_no_session_and_keeps_nothing`
+`verified-by: bravebot_tui::app::tests::shared_skills::a_yes_at_the_shared_skills_question_offers_the_skills_of_this_session`
+`verified-by: bravebot_tui::app::tests::shared_skills::a_shared_skills_answer_that_cannot_be_written_is_said`
+`verified-by: bravebot_tui::app::bot::leaving_a_bot_keeps_what_was_answered_about_the_shared_skill_directories`
+`verified-by: bravebot_tui::trust_prompt::y_reads_no_skills_until_what_it_does_and_where_it_is_kept_have_been_on_the_screen`
 `verified-by: bravebot_agent::workspace::a_workspace_holding_home_cannot_answer_for_the_shared_skill_directories`
 `verified-by: bravebot_tui::trust_prompt::the_shared_skills_question_says_which_directory_and_whether_the_answer_is_kept`
 `verified-by: bravebot_ui_bridge::project_questions_tests::each_shared_skill_directory_is_asked_about_after_the_other_questions`

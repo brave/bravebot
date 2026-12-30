@@ -288,6 +288,16 @@ fn a_yes_about_a_shared_skill_directory_is_not_written_down() {
         !state.join("shared-skills.jsonl").exists(),
         "an incognito session kept an answer"
     );
+    // `/clear` and `/resume` end the session in the same workspace.
+    workspace.end_session();
+    assert!(
+        bravebot_agent::skills::shared_directories_allowed(&workspace).is_empty(),
+        "the yes outlived its session"
+    );
+    assert_eq!(
+        shared_skills_to_ask(Whence::Asked, &workspace),
+        ["~/.claude/skills"]
+    );
     assert_eq!(
         shared_skills_to_ask(Whence::Asked, &open()),
         ["~/.claude/skills"],

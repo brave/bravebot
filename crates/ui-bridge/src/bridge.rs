@@ -3178,10 +3178,8 @@ impl Bridge {
         let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
         let project = open.project.clone();
         let settings = crate::settings::layers(Some(&project), self.settings.as_deref());
-        let mut workspace =
-            turn_workspace(project.clone(), &settings, open.reads_stay_in_workspace)
-                .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
-        hold_shared_skills_answers(&mut workspace, &open.shared_skills_answers);
+        let workspace = workspace_with_answers(open, &settings)
+            .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
         let state = Arc::clone(&open.state);
         let (conversation, account, trust, turns) = {
             let mut state = state.lock().map_err(|_| {
@@ -3923,9 +3921,8 @@ impl Bridge {
         open.not_compacting()?;
         let project = open.project.clone();
         let settings = crate::settings::layers(Some(&project), self.settings.as_deref());
-        let mut workspace =
-            turn_workspace(project.clone(), &settings, open.reads_stay_in_workspace)
-                .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+        let mut workspace = workspace_with_answers(open, &settings)
+            .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
         let stopped_goal = goal_stalled(open);
         let mut guard = open
             .state
@@ -4658,12 +4655,8 @@ impl Bridge {
             }
         };
         let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
-        let workspace = turn_workspace(
-            open.project.clone(),
-            &settings,
-            open.reads_stay_in_workspace,
-        )
-        .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+        let workspace = workspace_with_answers(open, &settings)
+            .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
         let (listed, left) = bravebot_agent::agents::memories_with_left(
             &workspace,
             bravebot_agent::home::directory().as_deref(),
@@ -5479,11 +5472,7 @@ impl Bridge {
                 Err(std::sync::TryLockError::WouldBlock) => None,
             };
             let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
-            let Ok(mut workspace) = turn_workspace(
-                open.project.clone(),
-                &settings,
-                open.reads_stay_in_workspace,
-            ) else {
+            let Ok(mut workspace) = workspace_with_answers(open, &settings) else {
                 if let Ok(mut watches) = open.watches.lock() {
                     for watch in watches.live() {
                         self.emitter.send(Event::new(
@@ -6236,14 +6225,21 @@ fn workspace_of(
     settings: &Settings,
     take: impl for<'a> FnOnce(&'a Mutex<State>) -> Option<MutexGuard<'a, State>>,
 ) -> Result<Workspace, Failure> {
-    let mut workspace =
-        turn_workspace(open.project.clone(), settings, open.reads_stay_in_workspace)
-            .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+    let mut workspace = workspace_with_answers(open, settings)
+        .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
     let (directories, scratch) = take(&open.state)
         .map(|s| (s.directories.clone(), s.scratch.directory()))
         .unwrap_or((Vec::new(), None));
     workspace.open_scratch(scratch);
     open_session_directories(&mut workspace, &directories);
+    Ok(workspace)
+}
+
+/// [`turn_workspace`] for an open session, holding what was answered in it about the shared skill
+/// directories. Every request that has a session builds its workspace here (INSTR-18).
+fn workspace_with_answers(open: &Open, settings: &Settings) -> Result<Workspace, WorkspaceError> {
+    let mut workspace =
+        turn_workspace(open.project.clone(), settings, open.reads_stay_in_workspace)?;
     hold_shared_skills_answers(&mut workspace, &open.shared_skills_answers);
     Ok(workspace)
 }

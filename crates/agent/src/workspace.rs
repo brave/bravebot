@@ -802,9 +802,21 @@ impl Workspace {
         &self.shared_skills
     }
 
-    /// Hold `yes` about `directory` from here on, where the settings leave it to the answers.
-    pub(crate) fn hold_shared_skills_answer(&mut self, directory: PathBuf, yes: bool) {
-        self.shared_skills.answer(directory, yes);
+    /// Hold `yes` about `directory`, where the settings leave it to the answers. One the record does
+    /// not hold (`written` false) lasts until [`Workspace::end_session`].
+    pub(crate) fn hold_shared_skills_answer(
+        &mut self,
+        directory: PathBuf,
+        yes: bool,
+        written: bool,
+    ) {
+        self.shared_skills.answer(directory, yes, written);
+    }
+
+    /// Take over what `other` was told about the shared skill directories, for a clone made before
+    /// the question and handed on in place of `other` (INSTR-18).
+    pub fn take_shared_skills_answers_from(&mut self, other: &Workspace) {
+        self.shared_skills.take_answers_from(&other.shared_skills);
     }
 
     /// The home directory a leading `~` stands for in this workspace.
@@ -1025,8 +1037,10 @@ impl Workspace {
 
     /// For starting over inside one process (`/clear`, `/resume`): everything the ending session
     /// opened or was let reach goes with it. The directories added by name and the checkouts are
-    /// the session's own, and so are the paths and hosts it was let reach (SANDBOX-24, SANDBOX-28).
+    /// the session's own, and so are the paths and hosts it was let reach (SANDBOX-24, SANDBOX-28),
+    /// and an answer about a shared skill directory that was not written (INSTR-18).
     pub fn end_session(&mut self) {
+        self.shared_skills.end_session();
         self.close_added_directories();
         self.forget_session_checkouts();
         self.forget_reach_and_hosts();

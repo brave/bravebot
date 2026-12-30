@@ -1206,6 +1206,14 @@ fn a_shared_skill_answer_that_cannot_be_kept_holds_for_the_session() {
         false,
     );
     assert_eq!(turns_read(&bridge, &session), [AGENTS_SKILLS]);
+    // The construction compaction, undo, the memory listing and the watches use.
+    let open = &bridge.open[&session];
+    let settings = crate::settings::layers(Some(&open.project), None);
+    let workspace = crate::bridge::workspace_with_answers(open, &settings).unwrap();
+    assert_eq!(
+        bravebot_agent::skills::shared_directories_allowed(&workspace),
+        [AGENTS_SKILLS]
+    );
 
     let (_, again) = opened_and_trusted(&mut bridge, &project);
     assert_eq!(

@@ -245,10 +245,11 @@ pub fn shared_skills_record(state: Option<&Path>) -> Option<PathBuf> {
 
 /// Apply the person's `yes` or no about the directory `root` names, and keep it in `state`.
 ///
-/// The answer holds for the life of `workspace` whether or not it is written. Returns whether it was
-/// written: `Some(false)` where writing failed, and `None` where nothing was to be written, which is
-/// a session with no state directory or one that may not add to it (INCOG-5), or a name that is not
-/// one of the directories asked about.
+/// The answer holds in `workspace` whether or not it is written, and one that was not written ends
+/// with the session ([`Workspace::end_session`]). Returns whether it was written: `Some(false)`
+/// where writing failed, and `None` where nothing was to be written, which is a session with no
+/// state directory or one that may not add to it (INCOG-5), or a name that is not one of the
+/// directories asked about.
 pub fn answer_shared_skills(
     workspace: &mut Workspace,
     root: &str,
@@ -259,7 +260,7 @@ pub fn answer_shared_skills(
     let kept = state
         .filter(|_| crate::granted::may_be_added_to())
         .map(|state| shared_skills::keep(state, &directory, yes));
-    workspace.hold_shared_skills_answer(directory, yes);
+    workspace.hold_shared_skills_answer(directory, yes, kept == Some(true));
     kept
 }
 

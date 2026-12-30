@@ -2064,6 +2064,53 @@ fn an_allowed_shared_skill_directory_is_read_now_and_later_and_a_declined_one_is
     }
 }
 
+/// INSTR-18: ending a session drops the answer that could not be written and no other. Rejects
+/// keeping a yes past `/clear` after a failed write, and forgetting the written one with it.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn ending_a_session_drops_the_unwritten_shared_skill_answer_and_keeps_the_written_one() {
+    let scratch = Scratch::new("shared-ended");
+    let profile = scratch.home();
+    let state = profile.join(".bravebot");
+    for root in [".agents/skills", ".claude/skills"] {
+        std::fs::create_dir_all(profile.join(root)).expect("a shared directory");
+    }
+    let mut workspace = Workspace::new(scratch.workspace())
+        .expect("workspace")
+        .with_home(Some(profile.clone()))
+        .with_shared_skills(None, Some(&state));
+
+    assert_eq!(
+        opening::answer_shared_skills(&mut workspace, "~/.agents/skills", true, Some(&state)),
+        Some(true)
+    );
+    // A directory where the record is expected, so the next answer cannot be appended to it.
+    let record = state.join("shared-skills.jsonl");
+    std::fs::remove_file(&record).expect("the record");
+    std::fs::create_dir(&record).expect("a directory in the record's place");
+    assert_eq!(
+        opening::answer_shared_skills(&mut workspace, "~/.claude/skills", true, Some(&state)),
+        Some(false)
+    );
+    assert_eq!(
+        skills::shared_directories_allowed(&workspace),
+        ["~/.agents/skills", "~/.claude/skills"]
+    );
+
+    workspace.end_session();
+    assert_eq!(
+        skills::shared_directories_allowed(&workspace),
+        ["~/.agents/skills"]
+    );
+    assert_eq!(
+        opening::shared_skills_to_ask(Whence::Asked, &workspace),
+        ["~/.claude/skills"]
+    );
+}
+
 /// INSTR-18: a question is put only about a directory that exists, to a person who has just answered
 /// for where the session is, and only where the settings do not hold the key. Rejects asking about a
 /// missing directory, asking on a resume or under a mode that answers for the workspace, and asking

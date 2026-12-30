@@ -689,6 +689,64 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// INSTR-18: the question is asked in the workspace moved into the bot's folder, and leaving
+    /// hands back the one from before the move. Rejects a hand-back that drops the answer, after
+    /// which the person is asked again in the session that follows.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn leaving_a_bot_keeps_what_was_answered_about_the_shared_skill_directories() {
+        use bravebot_agent::opening::{self, Whence};
+        let root = crate::testutil::scratch_dir("bot-leave-shared-skills");
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let state = home.join(".bravebot");
+        let folder = root.join("folder");
+        let project = root.join("project");
+        for directory in [".agents/skills", ".claude/skills"] {
+            std::fs::create_dir_all(home.join(directory)).expect("a shared directory");
+        }
+        std::fs::create_dir_all(&folder).expect("folder");
+        std::fs::create_dir_all(&project).expect("project");
+        let opened = |at: &std::path::Path| {
+            Workspace::new(at)
+                .expect("a workspace")
+                .with_home(Some(home.clone()))
+                .with_shared_skills(None, Some(&state))
+        };
+        let mut before = opened(&project);
+        // Held by the clone set aside, as one made in the middle of a session holds it, and ended
+        // with that session since.
+        opening::answer_shared_skills(&mut before, "~/.agents/skills", true, None);
+        let left = {
+            let mut session = crate::state::Session::new("none");
+            session.remember_workspace_before_the_bot(before.clone());
+            session.workspace_to_leave_with(opened(&folder))
+        };
+        assert_eq!(
+            opening::shared_skills_to_ask(Whence::Asked, &left),
+            ["~/.agents/skills", "~/.claude/skills"],
+            "an answer from an ended session came back"
+        );
+
+        let before = opened(&project);
+        let mut moved = opened(&folder);
+        // One written to the record and one that could not be.
+        opening::answer_shared_skills(&mut moved, "~/.agents/skills", true, Some(&state));
+        opening::answer_shared_skills(&mut moved, "~/.claude/skills", true, None);
+        assert_eq!(
+            opening::shared_skills_to_ask(Whence::Asked, &before),
+            ["~/.agents/skills", "~/.claude/skills"]
+        );
+
+        let mut session = crate::state::Session::new("none");
+        session.remember_workspace_before_the_bot(before.clone());
+        let left = session.workspace_to_leave_with(moved);
+
+        assert_eq!(left.root(), before.root());
+        assert!(opening::shared_skills_to_ask(Whence::Asked, &left).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_turn_in_a_symlinked_home_is_recorded_under_the_rows_spelling() {
