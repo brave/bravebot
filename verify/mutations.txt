@@ -1745,3 +1745,11 @@ replace: listed(self.tools.as_slice(), alias, tool) => listed(self.ask.as_slice(
 mutation: McpClass::asks reads the list of tools as the ask list
 file: crates/core/src/mcp_class.rs
 replace: listed(self.ask.as_slice(), alias, tool) => listed(self.tools.as_slice(), alias, tool)
+
+mutation: a_validation_is_lent_a_run lends a run to a delegate that validates nothing
+file: crates/core/src/policy.rs
+replace: validates && !delegate_holds && starter_holds => !delegate_holds && starter_holds
+
+mutation: a_validation_is_lent_a_run lends a run the starting run does not hold
+file: crates/core/src/policy.rs
+replace: validates && !delegate_holds && starter_holds => validates && !delegate_holds

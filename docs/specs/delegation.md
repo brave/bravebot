@@ -2014,7 +2014,8 @@ A file with another name outside the limit is refused as the file is, and where 
 other names gave up while a limit is in force the write is refused, as is a write whose name lands
 on a name that is not UTF-8, which no limit can cover. A program the delegate runs is not, since
 what it opens is its own business, so a definition
-that must keep source out of reach leaves `run` out of its `tools:` line. A turn the person
+that must keep source out of reach leaves `run` out of its `tools:` line and names no `validate:`
+line, whose command the driver runs whatever that line says ([DELEGATE-75](#DELEGATE-75)). A turn the person
 addresses to a definition with `/agent` is their own and is not held to the line
 ([ADDRESS-7](addressing-a-definition.md#ADDRESS-7) narrows it by the tools the definition names). A delegate's
 memory notes are files like any other: a limit that does not name `.bravebot/memory/**` refuses
@@ -4017,11 +4018,13 @@ lines are read only from a definition in the person's own directory: a project's
 loads without them and says so. They apply only to a `worker` with `isolation: checkout` and no
 answer shape; any other definition loads without them and says so. A later definition of the same
 name that names none keeps the earlier one. No `spawn_agent` argument sets or changes them. A
-delegate with a validation is given no goal, and a call that names one for it is refused.
+delegate with a validation is given no goal, and a call that names one for it is refused. Where a
+later definition leaves a validation unable to apply, the person is told.
 
 `verified-by: bravebot_agent::agents::repairs_beyond_the_bound_are_not_a_validation`
 `verified-by: bravebot_agent::agents::a_builder_definition_reads_its_validation`
 `verified-by: bravebot_agent::agents::a_validation_is_dropped_where_the_file_may_not_declare_one`
+`verified-by: bravebot_agent::agents::a_validation_a_later_definition_leaves_unable_to_apply_is_said`
 `verified-by: bravebot_agent::turn::a_delegate_with_no_validation_runs_as_before`
 `verified-by: bravebot_core::policy::a_validated_delegate_takes_no_goal`
 
@@ -4029,14 +4032,23 @@ delegate with a validation is given no goal, and a call that names one for it is
 ### DELEGATE-75: the driver runs the command, and only its exit status and counts decide what follows
 
 When the delegate answers, the driver runs the line as a `run` call at the root of the delegate's
-checkout, under the permission rules, confinement and question of any `run` call. It is not a hook
+checkout, under the permission rules, confinement and question of any `run` call. The line is the
+driver's call, not the delegate's, so the definition's `tools:` line does not apply to it: a
+definition that leaves `run` out has its line run all the same. Where leaving it out also leaves
+the delegate without the capability to run a program, the delegate gate lends it to that one call,
+if the run starting the delegate holds it. The delegate holds it at no other time, and nothing it
+starts is given it. It is not a hook
 ([HOOK-6](hooks.md#HOOK-6)). A pass finishes the delegate. A failure sends it back with a fixed
-sentence and the output as a reference, until the repairs are used or no round or token is left. A
+sentence and the output as a reference, until the repairs are used or no round with tools or no
+token is left. A
 line that reaches no exit status, because it was refused, declined or stopped, is not run again.
 Nothing the command printed and nothing the delegate answered is read to decide any of this.
 
 `verified-by: bravebot_agent::turn::delegate_validation::a_line_with_no_exit_status_is_not_a_pass`
 `verified-by: bravebot_agent::turn::delegate_validation::a_line_that_exited_non_zero_is_a_failure`
+`verified-by: bravebot_core::policy::a_validation_line_alone_is_lent_a_run_the_tools_line_left_out`
+`verified-by: bravebot_agent::turn::a_tools_line_without_run_still_has_its_validation_run`
+`verified-by: bravebot_agent::turn::a_validation_that_fails_with_nothing_left_for_a_repair_is_not_sent_back`
 
 <a id="DELEGATE-76"></a>
 ### DELEGATE-76: work that did not pass is never recorded as finished
@@ -4047,6 +4059,7 @@ told its work is incomplete. The report of a delegate with a validation is held 
 whatever its label. The trail records each attempt and how the validation ended.
 
 `verified-by: bravebot_agent::turn::delegate_validation::only_a_pass_leaves_the_work_finished`
+`verified-by: bravebot_agent::turn::a_delegate_whose_validation_did_not_pass_leaves_its_task_stopped`
 
 <a id="DELEGATE-77"></a>
 ### DELEGATE-77: work that passed its validation is reviewed by one checker, whose report decides nothing

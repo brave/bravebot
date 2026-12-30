@@ -422,6 +422,9 @@ and the same confinement apply, and you are asked before it runs wherever you wo
 `run`. It is not a [hook](hooks.md). Only its exit status decides what happens next. Nothing the
 command printed and nothing the delegate reported is read to decide it.
 
+The definition's `tools:` line does not apply to this command. A definition that leaves `run` out has
+its `validate` line run all the same, and its delegate still cannot run a program itself.
+
 - **It succeeds:** the delegate's work is finished.
 - **It fails:** the delegate is sent back with the command's output as a reference, at most `repairs`
   times, within its own `rounds` and `budget`. Work that still fails is reported as incomplete.

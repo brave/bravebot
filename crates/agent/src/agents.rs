@@ -1412,6 +1412,9 @@ fn narrowed(origin: &str, narrowing: &Narrowing) -> String {
             "its delegate is held to the capability class {class}"
         ));
     }
+    if narrowing.validation_dropped {
+        said.push("its delegate's work is not validated".to_string());
+    }
     format!(
         "{origin} does not widen {}: {}",
         narrowing.replaced,
@@ -1991,6 +1994,19 @@ mod tests {
                 "shared.md loaded with no validation: validate needs kind: worker and isolation: \
                  checkout",
             ),
+            (
+                "shaped",
+                read_definition(
+                    &file(
+                        "shaped",
+                        "kind: worker\nisolation: checkout\n\
+                         answer: {\"ok\": {\"type\": \"enum\", \"values\": [\"pass\"]}}\n",
+                    ),
+                    "shaped.md",
+                ),
+                "shaped.md loaded with no validation: a definition that gives its answer a shape \
+                 is one request with no rounds to repair in",
+            ),
         ];
         for (name, read, expected) in cases {
             let mut definitions = Definitions::default();
@@ -2002,6 +2018,36 @@ mod tests {
             let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
             assert_eq!(said, [expected]);
         }
+    }
+
+    /// DELEGATE-74. A later definition of the same name that the validation cannot apply to, as a
+    /// `reader` or one with no checkout kept, still loads, and what it dropped is said.
+    ///
+    /// Rejects: a person's validation dropped by a later definition with nothing said.
+    #[test]
+    fn a_validation_a_later_definition_leaves_unable_to_apply_is_said() {
+        let mut definitions = Definitions::default();
+        let mut notices = Vec::new();
+        for (from, lines) in [
+            (
+                "first.md",
+                "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+            ),
+            ("later.md", "kind: reader\n"),
+        ] {
+            let text = format!("---\nname: builder\ndescription: d\n{lines}---\nb\n");
+            admit(
+                read_definition(&text, from),
+                from,
+                &mut definitions,
+                &mut notices,
+            );
+        }
+        let said: Vec<&str> = notices.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(
+            said,
+            ["later.md does not widen first.md: its delegate's work is not validated"]
+        );
     }
 
     /// A definitions directory and a definition file are not read through a link whose target is a
@@ -2693,6 +2739,7 @@ mod tests {
                     no_longer_for_a_planner: false,
                     writes_confined_to: Vec::new(),
                     mcp_classes_held_to: Vec::new(),
+                    validation_dropped: false,
                     replaced: "home.md".to_string(),
                 },
             )
@@ -3425,6 +3472,7 @@ mod tests {
                     no_longer_for_a_planner: false,
                     writes_confined_to: Vec::new(),
                     mcp_classes_held_to: Vec::new(),
+                    validation_dropped: false,
                     replaced: "home.md".to_string(),
                 },
             )
@@ -3460,6 +3508,7 @@ mod tests {
                     no_longer_for_a_planner: no_planner,
                     writes_confined_to: Vec::new(),
                     mcp_classes_held_to: Vec::new(),
+                    validation_dropped: false,
                     replaced: "home.md".to_string(),
                 },
             )

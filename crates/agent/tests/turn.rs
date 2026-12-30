@@ -69557,6 +69557,102 @@ fn a_declined_validation_is_not_repaired_and_leaves_the_work_incomplete() {
     );
 }
 
+/// DELEGATE-75. The validation line is the driver's own call, so a definition whose `tools:` line
+/// names no tool that runs a program is still validated, and its delegate still has no `run`.
+///
+/// Rejects: a line refused because the definition's `tools:` line left `run` out, and a delegate
+/// given `run` so that the line could be run.
+#[test]
+fn a_tools_line_without_run_still_has_its_validation_run() {
+    let run = run_a_builder(
+        "validated-without-run",
+        "kind: worker\nisolation: checkout\ntools: read_file, write_file\nvalidate: test -f \
+         done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE"}"#,
+        vec![
+            tool_request("run", r#"{"command":"echo from-the-builder"}"#),
+            tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+            reply_with("done"),
+            reply_with("reviewed"),
+        ],
+        bravebot_agent::RunDecision::approve(),
+        bravebot_agent::report::RecordingReporter::default(),
+        None,
+    );
+
+    assert!(run.recorded("d1: validation attempt 1 passed"));
+    assert_eq!(run.lines.len(), 1, "only the validation line was run");
+    assert!(
+        run.builder()[1].contains("the worker delegate may not call"),
+        "the builder's own run was not refused"
+    );
+}
+
+/// DELEGATE-75, DELEGATE-76. A validation that fails with no round or token left for a repair sends
+/// nothing back and leaves the work incomplete: on the last request of the round bound, which has
+/// no tools, on the last one that had them, and with the token budget spent.
+///
+/// Rejects: a repair asked of a request that offers no tool, and one asked past a bound.
+#[test]
+fn a_validation_that_fails_with_nothing_left_for_a_repair_is_not_sent_back() {
+    let read = || tool_request("read_file", r#"{"path":"README"}"#);
+    let answers = || {
+        [
+            reply_with("CLAIM-ONE"),
+            reply_with("CLAIM-TWO: a repair nothing asked for"),
+        ]
+    };
+    let task = r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE"}"#;
+    // (name, the definition's lines, the call, the builder's replies, the requests it makes)
+    let cases: [(&str, &str, &str, Vec<String>, usize); 3] = [
+        (
+            "validated-no-round",
+            "rounds: 1\n",
+            task,
+            std::iter::once(read()).chain(answers()).collect(),
+            2,
+        ),
+        (
+            "validated-last-round",
+            "rounds: 2\n",
+            task,
+            std::iter::once(read()).chain(answers()).collect(),
+            2,
+        ),
+        (
+            "validated-no-token",
+            "",
+            r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE","budget":1001}"#,
+            vec![
+                reply_with_usage("CLAIM-ONE", 600, 0),
+                reply_with("CLAIM-TWO: a repair nothing asked for"),
+            ],
+            1,
+        ),
+    ];
+    for (name, lines, arguments, replies, requests) in cases {
+        let run = run_a_builder(
+            name,
+            &format!("kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n{lines}"),
+            arguments,
+            replies,
+            bravebot_agent::RunDecision::approve(),
+            bravebot_agent::report::RecordingReporter::default(),
+            None,
+        );
+
+        assert_eq!(run.builder().len(), requests, "{name}");
+        assert!(run.recorded("validation attempt 1 failed"), "{name}");
+        assert!(!run.recorded("validation attempt 2"), "{name}");
+        assert!(
+            run.planner()
+                .iter()
+                .any(|body| body.contains("Its work is incomplete")),
+            "{name}: the planner was not told the work is incomplete"
+        );
+    }
+}
+
 /// DELEGATE-77. The checker takes half of the builder's token budget, so the two are approved for
 /// no more than the one was.
 ///

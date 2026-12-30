@@ -238,7 +238,12 @@ fn validate<S: Sink, C: Confirmer, R: Reporter>(
         .is_some_and(|most| state.account.budgeted_tokens >= most);
     let replay_is_over = crate::swarm_record::replays(state.swarm_record.as_ref(), policy)
         && !crate::swarm_record::answers_remain(state.swarm_record.as_ref(), policy);
-    if !state.may_call_tools || spent || replay_is_over {
+    // Sending it back counts a round, so where that round reaches the bound the request after it
+    // carries no tools and no repair could be made in it.
+    let last_round = task
+        .rounds
+        .is_some_and(|most| state.steps.saturating_add(1) >= most);
+    if !state.may_call_tools || last_round || spent || replay_is_over {
         return end(held, policy, ValidationEnded::OutOfRounds);
     }
 
@@ -321,6 +326,13 @@ fn run_the_line<S: Sink, C: Confirmer, R: Reporter>(
         },
         extra_content: None,
     };
+    // A delegate whose `tools:` line names no tool that runs a program holds no `run`, and the
+    // kernel lends it to this call alone (DELEGATE-75).
+    let holds = inputs
+        .task
+        .delegate
+        .as_ref()
+        .map(|spec| spec.validation_call_holds());
     // At the checkout's root, wherever the delegate's last line left the carried directory.
     let carried = std::mem::replace(
         &mut state.run_directory,
@@ -351,7 +363,12 @@ fn run_the_line<S: Sink, C: Confirmer, R: Reporter>(
             Vec::new(),
         );
         with.confined_to = None;
-        tools::dispatch_with(policy, &mut with, &mut asking, reporter, &call, None)
+        if let (Some(delegate), Some(holds)) = (with.delegate.as_mut(), holds.as_ref()) {
+            delegate.capabilities = holds;
+        }
+        policy.during_the_validation_line(|policy| {
+            tools::dispatch_with(policy, &mut with, &mut asking, reporter, &call, None)
+        })
     };
     policy.call_ended("run");
     state.run_directory = carried;

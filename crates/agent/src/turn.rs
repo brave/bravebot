@@ -9421,6 +9421,7 @@ mod tests {
         tokens: u64,
         had_goal: bool,
         goal: Option<crate::goal::DelegateGoalResult>,
+        validation: Option<crate::delegate::Validated>,
     ) -> (bravebot_core::board::Status, Option<usize>) {
         type Joined = (
             crate::delegate::Ended,
@@ -9475,7 +9476,7 @@ mod tests {
                                 requests: 0,
                                 had_goal,
                                 goal,
-                                validation: None,
+                                validation,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -9572,7 +9573,7 @@ mod tests {
     fn a_delegate_that_used_its_whole_bound_leaves_its_task_stopped_and_its_dependent_waiting() {
         use bravebot_core::board::Status;
         let status_after = |rounds_made: usize, bound: usize, budget: Option<u64>, tokens: u64| {
-            board_after_collecting(rounds_made, bound, budget, tokens, false, None)
+            board_after_collecting(rounds_made, bound, budget, tokens, false, None, None)
         };
         assert_eq!(
             status_after(3, 5, None, 0),
@@ -9601,6 +9602,33 @@ mod tests {
         );
     }
 
+    /// DELEGATE-76. A delegate whose validation did not pass leaves its task `stopped` and its
+    /// dependent waiting, however it ended, and one whose validation passed leaves it `finished`.
+    ///
+    /// Rejects: a board that records unvalidated work as `finished`, so a task that depends on it
+    /// starts, and one that stops work that passed.
+    #[test]
+    fn a_delegate_whose_validation_did_not_pass_leaves_its_task_stopped() {
+        use bravebot_core::board::Status;
+        use bravebot_core::delegate::ValidationEnded;
+        let status_after = |ended: ValidationEnded| {
+            let validated = crate::delegate::Validated { ended, repairs: 0 };
+            board_after_collecting(1, 5, None, 0, false, None, Some(validated))
+        };
+        for ended in [
+            ValidationEnded::OutOfRepairs,
+            ValidationEnded::OutOfRounds,
+            ValidationEnded::NotRun,
+        ] {
+            assert_eq!(status_after(ended), (Status::Stopped, None), "{ended:?}");
+        }
+        assert_eq!(
+            status_after(ValidationEnded::Passed),
+            (Status::Finished, Some(1)),
+            "work that passed was not recorded finished"
+        );
+    }
+
     /// DELEGATE-38, DELEGATE-70. A delegate whose goal the judge did not accept leaves its task
     /// `stopped` and its dependent waiting, whichever way the goal ended short of met; one whose goal
     /// was met leaves it `finished`, and so does one that had no goal. A delegate that had a goal and
@@ -9625,25 +9653,25 @@ mod tests {
             GoalOutcome::Never,
         ] {
             assert_eq!(
-                board_after_collecting(1, 5, None, 0, true, goal_ended(outcome.clone())),
+                board_after_collecting(1, 5, None, 0, true, goal_ended(outcome.clone()), None),
                 (Status::Stopped, None),
                 "{outcome:?} was recorded finished and released its dependent"
             );
         }
         assert_eq!(
-            board_after_collecting(1, 5, None, 0, true, goal_ended(GoalOutcome::Met)),
+            board_after_collecting(1, 5, None, 0, true, goal_ended(GoalOutcome::Met), None),
             (Status::Finished, Some(1)),
             "a goal that was met did not finish its task"
         );
         // A goal that was never judged, because its delegate was stopped while it answered or the
         // run was a replay, has no outcome and is still not a goal the judge accepted.
         assert_eq!(
-            board_after_collecting(1, 5, None, 0, true, None),
+            board_after_collecting(1, 5, None, 0, true, None, None),
             (Status::Stopped, None),
             "a delegate with a goal nobody judged was recorded finished and released its dependent"
         );
         assert_eq!(
-            board_after_collecting(1, 5, None, 0, false, None),
+            board_after_collecting(1, 5, None, 0, false, None, None),
             (Status::Finished, Some(1)),
             "a delegate with no goal did not finish its task"
         );

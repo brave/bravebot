@@ -378,6 +378,19 @@ fn a_goal_meets_a_validation(goal_named: bool, validates: bool) -> bool {
     goal_named && validates
 }
 
+/// Whether the delegate gate lends `run` to the driver's call of a delegate's validation line
+/// (DELEGATE-75): the definition validates its work, its delegate holds no `run` of its own, as
+/// one whose `tools:` line leaves out every tool that runs a program, and the run starting it
+/// holds it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (validates && !delegate_holds && starter_holds),
+))]
+fn a_validation_is_lent_a_run(validates: bool, delegate_holds: bool, starter_holds: bool) -> bool {
+    validates && !delegate_holds && starter_holds
+}
+
 /// What each delegate of a call gets of its `total_budget`: the total divided by the number of
 /// delegates the call asks for, rounded down, counting a call of none as one (DELEGATE-69).
 ///
@@ -2015,6 +2028,9 @@ pub struct Policy<'sink, S: Sink> {
     /// that started it did not hold them (DELEGATE-33). Taken from the spec and never from a word
     /// a delegate or a file wrote.
     started_without: Vec<Capability>,
+    /// Whether this run, a delegate with a validation that holds no `run` of its own, is lent it
+    /// for the driver's call of the validation line and for nothing else (DELEGATE-75).
+    lends_a_run: bool,
     /// Whether the run is offered `vet_content`, which a reference it is handed says to use.
     vetting_offered: bool,
     /// Whether the run is offered `spawn_processor`, which a reference it is handed says to use.
@@ -2216,6 +2232,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             at: None,
             named_out_delegating: false,
             started_without: Vec::new(),
+            lends_a_run: false,
             vetting_offered: true,
             spawning_offered: true,
             writing_offered: true,
@@ -2366,6 +2383,24 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// action somebody asked for and noise for one the driver was only considering.
     pub fn holds_capability(&self, capability: Capability) -> bool {
         self.capabilities.contains(&capability)
+    }
+
+    /// Make the driver's own call of this delegate's validation line, holding `run` for as long
+    /// as `call` takes where the delegate gate lent it (DELEGATE-75). The delegate holds it
+    /// neither before nor after, so none of its own calls and nothing it starts is given it.
+    pub fn during_the_validation_line<T>(&mut self, call: impl FnOnce(&mut Self) -> T) -> T {
+        if !self.lends_a_run {
+            return call(self);
+        }
+        let lent = self
+            .capabilities
+            .iter()
+            .chain(std::iter::once(Capability::ShellExec))
+            .collect();
+        let own = std::mem::replace(&mut self.capabilities, lent);
+        let done = call(self);
+        self.capabilities = own;
+        done
     }
 
     /// Check that a capability was granted before it is exercised.
@@ -3821,6 +3856,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             at: self.at,
             named_out_delegating: self.named_out_delegating,
             started_without: self.started_without.clone(),
+            lends_a_run: self.lends_a_run,
             vetting_offered: self.vetting_offered,
             spawning_offered: self.spawning_offered,
             writing_offered: self.writing_offered,
@@ -4295,6 +4331,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.at = Some(spec.id());
         self.named_out_delegating = spec.named_out_delegating();
         self.started_without = spec.without().to_vec();
+        self.lends_a_run = spec.lends_a_run();
         self.spawns = spec.spawns().map(<[String]>::to_vec);
         self.write_limits = spec.write_limits().to_vec();
         self.mcp_classes = spec.mcp_classes().to_vec();
@@ -9128,7 +9165,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         let who = format!("{id}: {}", selected.name());
         let classes = self.classes_with(&selected, &who, "delegate");
 
+        let lends_a_run = a_validation_is_lent_a_run(
+            selected.validation().is_some(),
+            held.contains(&Capability::ShellExec),
+            self.capabilities.contains(&Capability::ShellExec),
+        );
+        if lends_a_run {
+            self.allow(
+                "delegate",
+                format!("{id}: holds run for its validation line alone"),
+            );
+        }
         let spec = crate::delegate::DelegateSpec::new(id, &selected, task, held, rounds, place)
+            .lending_a_run(lends_a_run)
             .holding(self.context.confidentiality())
             .limited_to(limits)
             .classed(classes)
@@ -33267,6 +33316,108 @@ five
                 .expect("started without a goal");
             assert_eq!(spec.goal(), None);
             assert!(spec.validation().is_some());
+        }
+
+        /// DELEGATE-75. A validated delegate whose `tools:` line runs no program is lent `run` for
+        /// the driver's call of its validation line and for nothing else: neither it nor a delegate
+        /// it starts holds it, and a delegate that validates nothing is lent nothing.
+        ///
+        /// Rejects: a validation line refused for a capability the definition's `tools:` line left
+        /// out, the capability given to the delegate and so to whatever it starts, one still held
+        /// after the call, and one lent by a run that holds none.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_validation_line_alone_is_lent_a_run_the_tools_line_left_out() {
+            let definition = || {
+                crate::delegate::Definition::from_file(
+                    "builder",
+                    "Builds.",
+                    crate::delegate::Kind::Worker,
+                    Some(vec!["read_file".to_string(), "edit_file".to_string()]),
+                    "Build it.",
+                    "",
+                )
+                .with_checkout()
+            };
+            let validated = definition().with_validation(
+                crate::delegate::Validation::new("test -f done.txt", 2).expect("a validation"),
+            );
+            let spawned = |policy: &mut Policy<'_, RecordingSink>| {
+                policy
+                    .before_delegate_or_wait(
+                        &argument("builder"),
+                        &argument("build"),
+                        None,
+                        DelegateChoices::default(),
+                        None,
+                        None,
+                    )
+                    .expect("started")
+            };
+            let held_during = |spec: &crate::delegate::DelegateSpec| {
+                let mut sink = RecordingSink::new();
+                let mut inner = Policy::begin(
+                    routing_with("task", "build it"),
+                    ReleasePlan::new(),
+                    spec.capabilities().clone(),
+                    &mut sink,
+                )
+                .expect("begins")
+                .within(spec);
+                assert!(!inner.holds_capability(Capability::ShellExec));
+                let during = inner.during_the_validation_line(|inner| {
+                    inner.holds_capability(Capability::ShellExec)
+                });
+                assert!(!inner.holds_capability(Capability::ShellExec));
+                during
+            };
+
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(validated.clone());
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+            let spec = spawned(&mut policy);
+            assert!(!spec.capabilities().contains(&Capability::ShellExec));
+            assert!(
+                spec.validation_call_holds()
+                    .contains(&Capability::ShellExec)
+            );
+            assert!(held_during(&spec));
+
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(definition());
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+            let spec = spawned(&mut policy);
+            assert!(
+                !spec
+                    .validation_call_holds()
+                    .contains(&Capability::ShellExec)
+            );
+            assert!(!held_during(&spec));
+
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(validated);
+            let mut sink = RecordingSink::new();
+            let mut policy = Policy::begin(
+                routing_with("task", "build it"),
+                ReleasePlan::new(),
+                crate::capability::CapabilitySet::from_iter([
+                    Capability::FileRead,
+                    Capability::FileWrite,
+                ]),
+                &mut sink,
+            )
+            .expect("begins");
+            policy.install_delegates(definitions);
+            let spec = spawned(&mut policy);
+            assert!(
+                !spec
+                    .validation_call_holds()
+                    .contains(&Capability::ShellExec)
+            );
         }
 
         /// DELEGATE-66, DELEGATE-70. A goal for a definition that gives its answer a shape is

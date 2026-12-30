@@ -979,6 +979,9 @@ pub struct Narrowing {
     /// The capability classes it is held to that its own file did not name, because the one it
     /// replaced did (SERVERS-34).
     pub mcp_classes_held_to: Vec<String>,
+    /// Whether the merged definition can no longer carry a validation one of the two declared,
+    /// as where it is loaded as a kind that is no `worker` (DELEGATE-74).
+    pub validation_dropped: bool,
     /// Where the definition that cut it down came from.
     pub replaced: String,
 }
@@ -1157,6 +1160,10 @@ impl Definitions {
         definition.servers = servers;
         definition.spawns = meet(definition.spawns.as_deref(), existing.spawns.as_deref());
         definition.checkout |= existing.checkout;
+        // Asked once the kind, the checkout and the shape are the merged ones, which decide
+        // whether the validation kept above can still apply.
+        let validation_dropped =
+            definition.declared_validation().is_some() && definition.validation().is_none();
         definition.by_person =
             crate::policy::a_replacement_keeps_a_use(existing.by_person, definition.by_person);
         definition.by_planner =
@@ -1171,6 +1178,7 @@ impl Definitions {
             && !no_longer_for_a_planner
             && writes_confined_to.is_empty()
             && mcp_classes_held_to.is_empty()
+            && !validation_dropped
         {
             return Admitted::AsWritten;
         }
@@ -1184,6 +1192,7 @@ impl Definitions {
             no_longer_for_a_planner,
             writes_confined_to,
             mcp_classes_held_to,
+            validation_dropped,
             replaced,
         })
     }
@@ -1885,6 +1894,9 @@ pub struct DelegateSpec {
     /// The fixed validation of its work, from its definition alone (DELEGATE-74). No call sets
     /// one, and a delegate that carries one is judged against no goal.
     validation: Option<Validation>,
+    /// Whether the driver's call of its validation line holds `run`, which the delegate itself
+    /// does not (DELEGATE-75).
+    lends_a_run: bool,
     /// The place it holds in its tree, and through it the tree, which is the one the delegates it
     /// spawns draw on.
     ///
@@ -1942,6 +1954,7 @@ impl DelegateSpec {
                 .filter(|_| definition.answer().is_none() && definition.validation().is_none())
                 .map(str::to_string),
             validation: definition.validation().cloned(),
+            lends_a_run: false,
             place: std::sync::Arc::new(place),
             holds: Confidentiality::Public,
         }
@@ -1950,6 +1963,26 @@ impl DelegateSpec {
     pub(crate) fn holding(mut self, held: Confidentiality) -> Self {
         self.holds = held;
         self
+    }
+
+    /// Lend `run` to the driver's call of its validation line. Set by the kernel from its own
+    /// comparison of capability sets (DELEGATE-75).
+    pub(crate) fn lending_a_run(mut self, lends: bool) -> Self {
+        self.lends_a_run = lends;
+        self
+    }
+
+    pub(crate) fn lends_a_run(&self) -> bool {
+        self.lends_a_run
+    }
+
+    /// What the driver's call of its validation line holds: the delegate's own set, and `run`
+    /// where that was lent to the call (DELEGATE-75).
+    pub fn validation_call_holds(&self) -> CapabilitySet {
+        self.capabilities
+            .iter()
+            .chain(self.lends_a_run.then_some(Capability::ShellExec))
+            .collect()
     }
 
     /// Record the capabilities its definition asks for that the run starting it does not hold, so
@@ -2852,6 +2885,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -2884,6 +2918,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -3344,6 +3379,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3451,6 +3487,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3502,6 +3539,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3548,6 +3586,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -4092,6 +4131,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: vec![limit(&["docs/**"])],
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -4314,6 +4354,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -4389,6 +4430,7 @@ mod tests {
                         no_longer_for_a_planner: no_planner,
                         writes_confined_to: Vec::new(),
                         mcp_classes_held_to: Vec::new(),
+                        validation_dropped: false,
                         replaced: "~/a.md".to_string(),
                     })
                 ),
