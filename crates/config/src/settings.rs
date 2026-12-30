@@ -15140,6 +15140,8 @@ mod tests {
             "misspelled": {"command": ["/opt/x"], "allowedHost": ["a.example"]},
             "slow": {"command": ["/opt/x"], "timeoutSeconds": 0},
             "far": {"command": ["/opt/x"], "reads": ["relative"]},
+            "pasted": {"command": ["/opt/x"], "env": ["HELPER_KEY=value"]},
+            "long": {"command": ["/opt/x"], "timeoutSeconds": 3601},
             "no space": {"command": ["/opt/x"]}
         }}"#;
         let settings = Settings::parse(declared);

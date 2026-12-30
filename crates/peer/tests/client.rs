@@ -282,6 +282,40 @@ fn an_error_reply_is_a_failure_with_none_of_the_workers_words() {
     assert!(!format!("{turn:?}{client:?}").contains("partial"));
 }
 
+// Rejects a client that opens a session the worker named no id for.
+#[test]
+fn a_session_with_no_id_is_refused_as_unusable() {
+    let stop = AtomicBool::new(false);
+    let (mut client, _seen, worker) = scripted(|worker| {
+        let initialize = worker.next();
+        worker.reply(&initialize, json!({"protocolVersion": 1}));
+        let new = worker.next();
+        worker.reply(&new, json!({}));
+    });
+    let opened = client.open("/w", within(&stop));
+    worker.join().expect("worker");
+
+    assert_eq!(opened, Err(Failure::Unusable));
+}
+
+// Rejects a client that takes a reply holding neither a result nor an error for an answer, and one
+// that keeps what such a worker had said.
+#[test]
+fn a_prompt_reply_with_no_result_and_no_error_is_refused_as_unusable() {
+    let stop = AtomicBool::new(false);
+    let (mut client, _seen, worker) = scripted(|worker| {
+        worker.handshake();
+        let prompt = worker.next();
+        worker.says("partial");
+        worker.write(json!({"jsonrpc": "2.0", "id": prompt["id"]}));
+    });
+    client.open("/w", within(&stop)).expect("open");
+    let turn = client.prompt("do it", within(&stop), &mut NobodyToAsk);
+    worker.join().expect("worker");
+
+    assert_eq!(turn.failure, Some(Failure::Unusable));
+}
+
 // Rejects a client that serves a file request, or leaves it unanswered so the worker hangs.
 #[test]
 fn a_request_for_a_file_or_a_terminal_is_answered_method_not_found() {

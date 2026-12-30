@@ -1366,6 +1366,7 @@ fn a_servers_form_that_reaches_the_bridge_is_answered_nothing_and_shown_to_nobod
         required: vec![false],
         numbers: vec![false],
         opening: None,
+        confirms: true,
     });
     let waiting = turn.ask_user(form.clone());
     let (confirmer, got) = waiting

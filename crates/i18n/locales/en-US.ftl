@@ -6923,12 +6923,9 @@ delegate-worker-unusable = the { $definition } delegate did not finish: what { $
 delegate-worker-cut = the answer from { $alias } was longer than { $limit } bytes, and the rest was left out
 # Shown on the question asked before a task is sent to an external agent, above the text it is sent.
 delegate-worker-describes = Sends the task of the { $definition } delegate to this external agent. The agent runs as its own program, confined to what your settings declare for it.
-# A form drawing what an external agent asked permission for, in the agent's own words, followed by
-# the question of whether to send the choice back to it.
+# A form drawing what an external agent asked permission for, in the agent's own words. Picking
+# one of its options answers the agent; skipping or closing the form refuses the request.
 delegate-worker-asks-header = { $alias } asks for permission
-delegate-worker-asks-send = Send your choice to { $alias }? Skipping this question, or closing the form, refuses the request.
-delegate-worker-asks-send-row = Send it
-delegate-worker-asks-decline-row = Refuse the request
 # --answer-shape on the command line named a definition this run does not have, so the shape applies
 # to nothing. The definition is the name typed after the flag. "--answer-shape" is typed and stays.
 delegate-answer-names-no-definition = --answer-shape names { $definition }, which is not a definition this run has, so no answer shape was set for it

@@ -467,20 +467,19 @@ impl<S: Sink> Asker for PutToThePerson<'_, '_, S> {
     fn choose(&mut self, request: PermissionRequest) -> Option<usize> {
         let asking = permission_form(self.policy, request, self.alias, self.closes_after);
         match self.confirmer.ask_user(&asking).as_slice() {
-            [ask::Answer::Chosen(picked), ask::Answer::Chosen(send)] if send.as_slice() == [0] => {
-                match picked.as_slice() {
-                    [one] => Some(*one),
-                    _ => None,
-                }
-            }
+            [ask::Answer::Chosen(picked)] => match picked.as_slice() {
+                [one] => Some(*one),
+                _ => None,
+            },
             _ => None,
         }
     }
 }
 
-/// The form a worker's permission request is drawn as: its words and its options, then this
-/// program's own question of whether to send the choice. The same form a server's request for input
-/// is, so the worker's words are drawn behind the margin and no question is answered from memory.
+/// The form a worker's permission request is drawn as: its words and its options, where picking one
+/// answers the worker and skipping or closing the form refuses. The same form a server's request for
+/// input is, so the worker's words are drawn behind the margin and no question is answered from
+/// memory.
 fn permission_form<S: Sink>(
     policy: &mut Policy<'_, S>,
     request: PermissionRequest,
@@ -488,12 +487,6 @@ fn permission_form<S: Sink>(
     closes_after: Duration,
 ) -> ask::Asking {
     static ASKED: AtomicU64 = AtomicU64::new(0);
-    let key = || {
-        format!(
-            "external worker permission {}",
-            ASKED.fetch_add(1, Ordering::Relaxed)
-        )
-    };
     let proof = policy.authorise_display_release("what an external worker asked permission for");
     let mut question = request.title.declassify(&proof);
     if let Some(input) = request.input {
@@ -510,40 +503,26 @@ fn permission_form<S: Sink>(
             detail: None,
         })
         .collect();
-    let row = |index, label: String| ask::Row {
-        index,
-        label,
-        detail: None,
-    };
-    let header = t!(delegate_worker_asks_header, alias = alias).to_string();
     ask::Asking {
-        prompts: vec![
-            ask::Prompt {
-                header: header.clone(),
-                question,
-                rows,
-                multiple: false,
-                key: key(),
-            },
-            ask::Prompt {
-                header,
-                question: t!(delegate_worker_asks_send, alias = alias).to_string(),
-                rows: vec![
-                    row(0, t!(delegate_worker_asks_send_row).to_string()),
-                    row(1, t!(delegate_worker_asks_decline_row).to_string()),
-                ],
-                multiple: false,
-                key: key(),
-            },
-        ],
+        prompts: vec![ask::Prompt {
+            header: t!(delegate_worker_asks_header, alias = alias).to_string(),
+            question,
+            rows,
+            multiple: false,
+            key: format!(
+                "external worker permission {}",
+                ASKED.fetch_add(1, Ordering::Relaxed)
+            ),
+        }],
         closes_when_idle: false,
         server: Some(ask::ServerForm {
             alias: alias.to_string(),
             closes_after,
-            defaults: vec![None, None],
-            required: vec![false, false],
-            numbers: vec![false, false],
+            defaults: vec![None],
+            required: vec![false],
+            numbers: vec![false],
             opening: None,
+            confirms: false,
         }),
     }
 }
@@ -595,6 +574,49 @@ mod tests {
             assert_eq!(started(workspace), refused, "{}", workspace.display());
         }
         assert_eq!(started(&root.join("work")), Ok(()));
+        // The directory the worker may write is made in the temporary directory, so a workspace
+        // above that one would hold it.
+        let above = std::env::temp_dir().canonicalize().expect("temporary");
+        assert_eq!(
+            started(&above),
+            Err(t!(delegate_worker_workspace_holds_scratch).to_string())
+        );
+    }
+
+    // Rejects a start that gives the policy the person's home, which makes their git
+    // configuration readable.
+    #[test]
+    fn a_worker_reads_no_configuration_from_the_persons_home() {
+        if !bravebot_sandbox::for_current_platform()
+            .is_ok_and(|sandbox| sandbox.capabilities().governs_sockets_with_a_path)
+        {
+            return;
+        }
+        let root = scratch("external-worker-home");
+        let home = root.join("home");
+        let work = root.join("work");
+        for directory in [&home, &work] {
+            std::fs::create_dir_all(directory).expect("create");
+        }
+        let read = |file: PathBuf| {
+            std::fs::write(&file, "x").expect("write");
+            let worker = Worker {
+                command: vec![
+                    "/bin/cat".to_string(),
+                    file.to_str().expect("a UTF-8 path").to_string(),
+                ],
+                env: Vec::new(),
+                reads: Vec::new(),
+                allowed_hosts: Vec::new(),
+                timeout: Duration::from_secs(1),
+            };
+            let (mut running, _client) =
+                start("w", &worker, &work, Some(&home), None, &mut Vec::new()).expect("started");
+            running.child.wait().expect("ended").success()
+        };
+
+        assert!(read(work.join("granted")));
+        assert!(!read(home.join(".gitconfig")));
     }
 
     // Rejects a grant of a declared file that is bravebot's own, or that a link names.

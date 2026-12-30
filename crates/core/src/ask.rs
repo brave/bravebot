@@ -133,9 +133,10 @@ pub struct Asking {
     /// call are asked of a person who has to be there, and closing one on a clock would answer it
     /// for them. A driver-set fact, so nothing in a question decides it.
     pub closes_when_idle: bool,
-    /// Set for the one kind of question that is not the planner's or the system's: a request for
-    /// input an MCP server made while a call waits (SERVERS-28). It names the server, which the
-    /// person gave the alias for, and the time after which an interface closes the form with
+    /// Set for the questions that are not the planner's or the system's: a request for input an
+    /// MCP server made while a call waits (SERVERS-28), and a permission an external worker asked
+    /// for (WORKER-11). It names the server or the worker, which the person gave the alias for,
+    /// and the time after which an interface closes the form with
     /// [`Answer::TimedOut`] whatever the person's settings say about idling. Set by the driver, so
     /// nothing in a question decides it, and `None` for every other question. An answer to one is
     /// never remembered, never recorded and never reaches the planner.
@@ -166,6 +167,11 @@ pub struct ServerForm {
     /// themselves. Released for the screen by the driver; nothing reads it but the interface that
     /// draws it.
     pub opening: Option<String>,
+    /// Whether the last question is this program's own, asking whether to send what was answered.
+    /// Where it is, that question is drawn outside the margin. False for a form whose every
+    /// question is in the server's words, each answer taking effect as it is given. A driver-set
+    /// fact, so nothing in a question decides it.
+    pub confirms: bool,
 }
 
 impl Asking {
@@ -207,6 +213,13 @@ impl ServerForm {
     /// The server's default for the question at `at` as display text, where it gave one.
     pub fn default_for(&self, at: usize) -> Option<&str> {
         self.defaults.get(at)?.as_deref()
+    }
+
+    /// Whether the question at `at` (counted from zero) is this program's question of whether to
+    /// send. Both clients call this rather than count, since what is drawn behind the margin turns
+    /// on it.
+    pub fn asks_to_send(&self, at: usize, total: usize) -> bool {
+        self.confirms && at + 1 == total
     }
 
     /// The server's message to draw behind the margin above the question that sends, for a form
@@ -765,6 +778,7 @@ mod tests {
             closes_after: std::time::Duration::from_secs(300),
             numbers: vec![false; required.len()],
             opening: None,
+            confirms: true,
             defaults,
             required,
         }

@@ -504,10 +504,13 @@ impl<'a> Picker<'a> {
         self.asking.server.is_some()
     }
 
-    /// Whether the question on screen is made of the server's words. The last question of a form is
+    /// Whether the question on screen is made of the server's words. The question that sends is
     /// this program's own: it asks whether to send or decline what was answered.
     fn server_words(&self) -> bool {
-        self.is_a_servers_form() && self.at + 1 < self.asking.prompts.len()
+        self.asking
+            .server
+            .as_ref()
+            .is_some_and(|form| !form.asks_to_send(self.at, self.asking.prompts.len()))
     }
 
     /// Whether the server marked the question on screen as required, from its `required` list.
@@ -3748,6 +3751,7 @@ mod tests {
                 required: vec![required, false],
                 numbers: vec![false, false],
                 opening: None,
+                confirms: true,
             }),
         }
     }
@@ -3755,6 +3759,34 @@ mod tests {
     /// A server's form whose one field starts with `default`, as the agent puts it.
     fn a_servers_field_starting_with(default: &str) -> Asking {
         a_servers_form(false, Some(default))
+    }
+
+    /// WORKER-4, WORKER-11: a form with no question of its own to send, as a worker's permission
+    /// request is, keeps its only question behind the margin. Rejects: drawing the last question of
+    /// every form as this program's own.
+    #[test]
+    fn a_form_of_one_question_from_a_worker_is_drawn_behind_the_margin() {
+        let mut form = a_servers_form(false, None);
+        form.prompts.truncate(1);
+        if let Some(server) = form.server.as_mut() {
+            server.defaults = vec![None];
+            server.required = vec![false];
+            server.numbers = vec![false];
+            server.confirms = false;
+        }
+        let rows = rows_after(&form, &[], 50, 30);
+        let asked: Vec<&String> = rows
+            .iter()
+            .filter(|row| row.contains("The one to bill"))
+            .collect();
+        assert!(
+            !asked.is_empty()
+                && asked
+                    .iter()
+                    .all(|row| row.contains(crate::render::QUARANTINE_BAR)),
+            "{}",
+            rows.join("\n")
+        );
     }
 
     /// PROMPT-3, SERVERS-28: a server's default fills the field behind the margin on every row it

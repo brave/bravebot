@@ -69,12 +69,12 @@ struct Person {
 }
 
 impl Person {
-    /// One who picks the second option a worker offers and sends it.
+    /// One who picks the second option a worker offers.
     fn who(approves: bool) -> Self {
         Self {
             approves,
             cannot_ask: false,
-            answers: vec![Answer::Chosen(vec![1]), Answer::Chosen(vec![0])],
+            answers: vec![Answer::Chosen(vec![1])],
             calls: Vec::new(),
             forms: Vec::new(),
         }
@@ -324,6 +324,7 @@ fn an_approved_worker_answers_by_reference() {
     let [form] = ran.person.forms.as_slice() else {
         panic!("put {} forms; {:?}", ran.person.forms.len(), ran.notices);
     };
+    assert_eq!(form.prompts.len(), 1, "the pick is asked about again");
     assert_eq!(form.prompts[0].question, "TITLE-FROM-WORKER");
     let labels: Vec<&str> = form.prompts[0]
         .rows
@@ -332,8 +333,10 @@ fn an_approved_worker_answers_by_reference() {
         .collect();
     assert_eq!(labels, ["Refuse it", "Allow it"]);
     assert_eq!(
-        form.server.as_ref().map(|server| server.alias.as_str()),
-        Some("stand-in")
+        form.server
+            .as_ref()
+            .map(|server| (server.alias.as_str(), server.confirms)),
+        Some(("stand-in", false))
     );
 
     assert_eq!(
@@ -517,26 +520,24 @@ fn a_running_worker_takes_no_message_and_a_stop_returns_no_answer() {
     assert!(said("takes no messages after its task"), "{:?}", ran.bodies);
     assert!(said("none of its answer is returned"), "{:?}", ran.bodies);
     assert!(!said("Sent to d1"), "{:?}", ran.bodies);
+    // A stop that never reached the worker ends it at its time limit, under other words.
+    assert!(
+        ran.notices
+            .iter()
+            .any(|said| said.contains("was stopped before")),
+        "{:?}",
+        ran.notices
+    );
 }
 
-/// Fails on a form that selects an option the person did not send: one they refused at the second
-/// question, or left unanswered, or closed.
+/// Fails on a form that selects an option the person did not pick: one they skipped or closed.
 #[test]
-fn a_choice_the_person_does_not_send_is_answered_cancelled() {
+fn a_form_the_person_picks_nothing_in_is_answered_cancelled() {
     if !confines_a_worker() {
         return;
     }
-    let picked = || Answer::Chosen(vec![1]);
     for (name, answers) in [
-        (
-            "external-worker-refuses",
-            vec![picked(), Answer::Chosen(vec![1])],
-        ),
-        ("external-worker-skips", vec![picked(), Answer::Declined]),
-        (
-            "external-worker-no-pick",
-            vec![Answer::Declined, Answer::Chosen(vec![0])],
-        ),
+        ("external-worker-skips", vec![Answer::Declined]),
         ("external-worker-closes", Vec::new()),
     ] {
         let mut person = Person::who(true);
@@ -696,17 +697,21 @@ case "$PWD" in */work) here=work ;; *) here=other ;; esac
 if (: > planted) 2>/dev/null; then work=wrote; else work=refused; fi
 if (: > "$HOME/kept") 2>/dev/null; then own=wrote; else own=refused; fi
 if (exec 3<>/dev/tcp/127.0.0.1/PORT) 2>/dev/null; then net=connected; else net=refused; fi
+if (read -r _ < 'OUTSIDE') 2>/dev/null; then other=read; else other=refused; fi
+if [ -n "${CARGO_MANIFEST_DIR+x}" ]; then undeclared=visible; else undeclared=hidden; fi
+if [ "$CARGO_PKG_NAME" = bravebot-agent ]; then declared=visible; else declared=hidden; fi
 sleep 60 >/dev/null 2>&1 &
 child=$!
 if kill -0 "$child" 2>/dev/null; then alive=yes; else alive=no; fi
-said="$here $work $own $net $alive $child"
+said="$here $work $own $net $other $undeclared $declared $alive $child"
 printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"'"$said"'"}}}}'
 printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 while read -r _; do :; done
 "#;
 
-/// Fails on a worker that can write the workspace or open a connection with no host declared, and
-/// on a program it started that outlives its delegate.
+/// Fails on a worker that can write the workspace, open a connection with no host declared, read a
+/// file it was not granted or see a variable its declaration does not name, on one not given a
+/// variable it does name, and on a program it started that outlives its delegate.
 #[test]
 fn a_worker_writes_only_its_own_directory_reaches_no_network_and_leaves_no_process() {
     if !confines_a_worker() {
@@ -716,17 +721,32 @@ fn a_worker_writes_only_its_own_directory_reaches_no_network_and_leaves_no_proce
     listener.set_nonblocking(true).expect("nonblocking");
     let port = listener.local_addr().expect("an address").port();
 
-    let ran = a_turn(
+    // Both are variables cargo gives a test, so there is one to withhold and one to pass on.
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+
+    let ran = turn_set_up(
         "external-worker-confined",
         &PROBE.replace("PORT", &port.to_string()),
-        true,
+        Person::who(true),
         PermissionMode::Ask,
         &[],
+        false,
+        a_spawn_and_a_write(),
+        |scratch, setup| {
+            let outside = scratch.join("outside");
+            std::fs::write(&outside, "kept from the worker\n").expect("write");
+            setup.script = setup.script.replace("OUTSIDE", &text(&outside));
+            setup.worker.env = vec!["CARGO_PKG_NAME".to_string()];
+        },
     );
 
     let said = ran.written.expect("the worker answered");
     let (tried, child) = said.rsplit_once(' ').expect("a process id");
-    assert_eq!(tried, "work refused wrote refused yes", "{:?}", ran.notices);
+    assert_eq!(
+        tried, "work refused wrote refused refused hidden visible yes",
+        "{:?}",
+        ran.notices
+    );
     assert!(listener.accept().is_err(), "the worker connected");
 
     let child = rustix::process::Pid::from_raw(child.parse().expect("a number")).expect("an id");
@@ -740,25 +760,92 @@ fn a_worker_writes_only_its_own_directory_reaches_no_network_and_leaves_no_proce
     }
 }
 
-/// Fails on a worker that exits without answering being taken for one that answered nothing.
+/// Fails on a worker that exits, answers with an error, writes what the client cannot use or
+/// outlives its time limit being taken for one that answered, or reported as another failure.
 #[test]
-fn a_worker_that_exits_is_a_delegate_that_did_not_finish() {
+fn a_worker_that_fails_is_a_delegate_that_did_not_finish() {
     if !confines_a_worker() {
         return;
     }
-    let ran = a_turn(
-        "external-worker-exits",
-        "#!/bin/sh\nread -r _\nexit 0\n",
-        true,
+    // Only the last case is meant to reach its limit, so the others are given one no load reaches.
+    let long = Duration::from_secs(60);
+    for (name, script, limit, told) in [
+        (
+            "external-worker-exits",
+            "#!/bin/sh\nread -r _\nexit 0\n",
+            long,
+            "exited or closed its output",
+        ),
+        (
+            "external-worker-errors",
+            "#!/bin/sh\nread -r _\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":1,\"message\":\"m\"}}'\nwhile read -r _; do :; done\n",
+            long,
+            "answered with an error",
+        ),
+        (
+            "external-worker-unusable",
+            "#!/bin/sh\nread -r _\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1}'\nwhile read -r _; do :; done\n",
+            long,
+            "was not the Agent Client Protocol",
+        ),
+        (
+            "external-worker-slow",
+            "#!/bin/sh\nwhile read -r _; do :; done\n",
+            Duration::from_secs(2),
+            "took longer than its time limit",
+        ),
+    ] {
+        let ran = turn_set_up(
+            name,
+            script,
+            Person::who(true),
+            PermissionMode::Ask,
+            &[],
+            false,
+            a_spawn_and_a_write(),
+            |_, setup| setup.worker.timeout = limit,
+        );
+        assert_eq!(ran.person.calls.len(), 1, "{name}");
+        assert_eq!(ran.written, None, "{name}");
+        assert!(
+            ran.notices.iter().any(|said| said.contains(told)),
+            "{name} {:?}",
+            ran.notices
+        );
+    }
+}
+
+/// Fails on a working directory whose name is not text being converted to one that names another
+/// directory, which the worker would be told it works in (PATH-003). Only Linux makes such a name.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "only Linux makes a name that is not UTF-8"
+)]
+fn a_workspace_whose_name_is_not_text_starts_no_worker() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let ran = turn_set_up(
+        "external-worker-not-text",
+        AGENT,
+        Person::who(true),
         PermissionMode::Ask,
         &[],
+        false,
+        a_spawn_and_a_write(),
+        |scratch, setup| {
+            setup.workspace = scratch.join(std::ffi::OsStr::from_bytes(b"work-\xff"));
+            for directory in [&setup.workspace, &scratch.join("work-\u{FFFD}")] {
+                std::fs::create_dir_all(directory).expect("create");
+            }
+        },
     );
-    assert_eq!(ran.person.calls.len(), 1);
-    assert_eq!(ran.written, None);
+    assert!(ran.person.calls.is_empty(), "{:?}", ran.person.calls);
+    assert!(ran.person.forms.is_empty());
     assert!(
         ran.notices
             .iter()
-            .any(|said| said.contains("exited or closed its output")),
+            .any(|said| said.contains("is not text the protocol can carry")),
         "{:?}",
         ran.notices
     );

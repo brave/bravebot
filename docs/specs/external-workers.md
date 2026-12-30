@@ -77,7 +77,7 @@ sixteenth of one prompt.
 `verified-by: bravebot_peer::client::a_permission_request_with_too_many_options_or_none_is_cancelled_unasked`
 `verified-by: bravebot_peer::client::a_permission_request_too_long_to_draw_whole_is_cancelled_unasked`
 `verified-by: bravebot_peer::client::a_permission_request_past_the_most_of_one_prompt_is_cancelled_unasked`
-`verified-by: bravebot_agent::external_worker::a_choice_the_person_does_not_send_is_answered_cancelled`
+`verified-by: bravebot_agent::external_worker::a_form_the_person_picks_nothing_in_is_answered_cancelled`
 
 <a id="WORKER-5"></a>
 ### WORKER-5: every request to a worker has a deadline and can be stopped
@@ -182,7 +182,9 @@ program, and the program's own sign-in may be kept in one.
 ### WORKER-11: a worker's delegate answers by reference
 
 The delegate's report is the worker's answer, labelled as WORKER-2 says. A permission request is
-drawn as a form: the request and its options, then whether to send the choice. A worker that fails
+drawn as a form of one question, the request and its options, every word of them the worker's and
+drawn as such. Picking an option answers the worker with it; skipping or closing the form refuses
+the request. A worker that fails
 is a delegate that did not finish: the person is told which failure it was, and the planner is given
 none of the worker's words.
 
@@ -193,5 +195,5 @@ end it ([CLI-38](cli.md#CLI-38)).
 
 `verified-by: bravebot_agent::external_worker::a_running_worker_takes_no_message_and_a_stop_returns_no_answer`
 `verified-by: bravebot_agent::external_worker::an_approved_worker_answers_by_reference`
-`verified-by: bravebot_agent::external_worker::a_worker_that_exits_is_a_delegate_that_did_not_finish`
+`verified-by: bravebot_agent::external_worker::a_worker_that_fails_is_a_delegate_that_did_not_finish`
 `verified-by: bravebot_agent::external_worker::a_runs_time_limit_does_not_end_a_running_worker`

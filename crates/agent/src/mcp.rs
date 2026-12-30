@@ -2612,6 +2612,7 @@ fn form<S: Sink>(
             required,
             numbers,
             opening,
+            confirms: true,
         }),
     }
 }

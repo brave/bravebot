@@ -4778,12 +4778,6 @@ delegate-worker-describes =
     Envoie la tâche du délégué { $definition } à cet agent externe. L'agent s'exécute dans son propre programme, confiné à ce que vos réglages déclarent pour lui.
 delegate-worker-asks-header =
     { $alias } demande une autorisation
-delegate-worker-asks-send =
-    Envoyer votre choix à { $alias } ? Ignorer cette question, ou fermer le formulaire, refuse la demande.
-delegate-worker-asks-send-row =
-    Envoyer
-delegate-worker-asks-decline-row =
-    Refuser la demande
 delegate-answer-names-no-definition =
     --answer-shape nomme { $definition }, qui n'est pas une définition de cette exécution, donc aucune forme de réponse n'a été fixée pour elle
 delegate-rounds-held =

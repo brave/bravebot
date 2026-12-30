@@ -2739,7 +2739,7 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
         let total = asking.prompts.len();
         let mut answers = Vec::new();
         for (at, prompt) in asking.prompts.iter().enumerate() {
-            let last = at + 1 == total;
+            let sends = form.asks_to_send(at, total);
             let required = form.is_required(at);
             let default = form.default_for(at);
             let mut lines = vec![match total > 1 {
@@ -2752,7 +2752,7 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
                 .to_string(),
                 false => t!(mcp_elicit_send_header, alias = form.alias.as_str()).to_string(),
             }];
-            match last {
+            match sends {
                 // This program's own sentence, which the server did not write. A form with no field
                 // has the server's message here, behind the margin, since no field carries it.
                 true => {
@@ -2776,7 +2776,7 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
             }
             for (nth, row) in prompt.rows.iter().enumerate() {
                 let numbered = format!("{}. {}", nth + 1, row.label);
-                match last {
+                match sends {
                     true => lines.push(format!("  {}", shown(&numbered))),
                     false => lines.extend(bravebot_approval::quarantined(&numbered)),
                 }
@@ -2799,7 +2799,7 @@ impl<R: BufRead, W: Write> Prompting<R, W> {
                     (_, true) if default.is_some() && prompt.rows.is_empty() => {
                         break Answer::Typed(default.unwrap_or_default().to_string());
                     }
-                    (_, true) if last => return Vec::new(),
+                    (_, true) if sends => return Vec::new(),
                     (_, true) => match form.settle_empty(at) {
                         bravebot_core::ask::LeftEmpty::AskAgain => {
                             self.say(t!(mcp_elicit_required));
@@ -7283,7 +7283,34 @@ mod tests {
                 required: vec![true, false, false],
                 numbers: vec![false, false, false],
                 opening: None,
+                confirms: true,
             }),
+        }
+    }
+
+    /// WORKER-4, WORKER-11: a form with no question of its own to send, as a worker's permission
+    /// request is, is answered by the pick and keeps its only question behind the margin. Rejects:
+    /// drawing the last question of every form as this program's own.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_form_of_one_question_from_a_worker_is_drawn_behind_the_margin() {
+        let mut form = a_servers_form();
+        form.prompts.remove(2);
+        form.prompts.remove(0);
+        if let Some(server) = form.server.as_mut() {
+            server.defaults = vec![None];
+            server.required = vec![false];
+            server.numbers = vec![false];
+            server.confirms = false;
+        }
+        let mut asking = Prompting::new("2\n".as_bytes(), Vec::new());
+        assert_eq!(asking.ask_user(&form), vec![Answer::Chosen(vec![1])]);
+        let said = String::from_utf8(asking.output).expect("text");
+        for words in ["Which size?", "2. large"] {
+            assert!(
+                behind_the_margin(&said).contains(&words),
+                "{words} is outside the margin:\n{said}"
+            );
         }
     }
 
@@ -7449,6 +7476,7 @@ mod tests {
                 required: vec![true, false],
                 numbers: vec![true, false],
                 opening: None,
+                confirms: true,
             }),
         };
         // Spaces take the default, and a number typed with spaces around it is sent as typed.
