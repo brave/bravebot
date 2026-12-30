@@ -703,7 +703,8 @@ pub struct Validated {
 /// What the planner is told about the check of a delegate.
 #[derive(Debug, Clone)]
 pub struct Checked {
-    /// The model the delegate ran on, as it was asked for.
+    /// The model the delegate finished on, as it was asked for: the one it started on, or the one
+    /// a skill moved it to.
     pub model: String,
     /// Whether the check exited zero, where it ran to its end.
     pub passed: Option<bool>,
@@ -1492,13 +1493,11 @@ pub fn run(
 
     // Compared the way a session's own model is (DELEGATE-22). The name that answered stays out of
     // the sentence, which is the driver's own words, and what this decides goes to no planner.
-    let mut substituted = false;
     if let Some((written, resolved)) = &definition_model {
         let asked = crate::backend::Backend::name_as_asked(config, resolved);
         if crate::backend::Backend::reports_the_model_it_was_asked_for(config, resolved)
             && asked != outcome.model
         {
-            substituted = true;
             let said = t!(
                 delegate_model_substituted,
                 definition = seeded.spec.definition(),
@@ -1513,9 +1512,11 @@ pub fn run(
     // it does any command, and here it goes into a fixed sentence, the trail and the record.
     // Nothing chooses what runs by it (DELEGATE-74).
     let checked = check.map(|_| {
-        let model = ran_on
-            .model
+        let moved = worked.moved_to.is_some();
+        let model = worked
+            .moved_to
             .clone()
+            .or_else(|| ran_on.model.clone())
             .unwrap_or_else(|| config.default_model.clone());
         let passed = worked.checked;
         let said = match passed {
@@ -1527,8 +1528,12 @@ pub fn run(
             gate: "delegate_check",
             detail: format!("{}: on {model}: {said}", seeded.spec.id()),
         });
-        // A reply from another model is no outcome of the one asked for (DELEGATE-22).
-        if let (Some(passed), Some(home), false) = (passed, home, substituted)
+        // A delegate a skill moved ran on two models, and a reply from a model other than the one
+        // asked for is no outcome of that one, whoever named it (DELEGATE-22). Neither is recorded.
+        let another_answered =
+            crate::backend::Backend::reports_the_model_it_was_asked_for(config, &model)
+                && crate::backend::Backend::name_as_asked(config, &model) != outcome.model;
+        if let (Some(passed), Some(home), false) = (passed, home, moved || another_answered)
             && crate::delegate_checks::record(
                 home,
                 workspace.sources().root(),

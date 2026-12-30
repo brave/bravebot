@@ -4255,6 +4255,7 @@ definition with no entry has no check: nothing is run after its delegates and no
 **Why.** The entry names a program the driver runs, so a checkout's file would be choosing it.
 
 `verified-by: bravebot_config::settings::delegate_checks_are_the_persons_and_an_unusable_entry_is_kept_as_unusable`
+`verified-by: bravebot_config::lib::delegate_checks_reach_the_configuration`
 `verified-by: bravebot_agent::delegate_checks::an_entry_that_cannot_be_used_starts_nothing`
 `verified-by: bravebot_agent::delegate_checks::a_definition_with_no_entry_is_not_checked`
 
@@ -4274,9 +4275,14 @@ Only how the check ended is read ([RUN-13](tools/run.md#RUN-13)). Besides that a
 three places: a fixed sentence after the delegate's report, for the planner and the person; a
 `delegate_check` event in the trail; and, where the check ran to its end, one line holding the
 definition's name, the model and `pass`, appended to `delegate-outcomes/` under the person's state
-directory for the working directory. No incognito session writes the line, and a reply from another
-model than the one named is not recorded ([DELEGATE-22](#DELEGATE-22)). What the check prints
+directory for the working directory. No incognito session writes the line. What the check prints
 reaches no planner and no record.
+
+The record holds one model, so two runs write no line. One is a delegate that a skill moved to
+another model ([SKILL-15](skills.md#SKILL-15)), which ran on two; the sentence and the event name the
+model it finished on. The other is a delegate answered by a model other than the one it was asked to
+run on, whether a call, a definition or the spawning turn named it
+([DELEGATE-22](#DELEGATE-22)).
 
 **It starts no other attempt and picks no model.** The check runs code the delegate and the checkout
 may have written, so whether it exits zero is something a file nobody vouched for can set.
@@ -4297,6 +4303,8 @@ check passes is therefore not built. Nothing reads the record back.
 `verified-by: bravebot_agent::delegate_checks::a_check_a_rule_allows_runs_with_no_prompt`
 `verified-by: bravebot_agent::delegate_checks::a_cancelled_turn_checks_nothing`
 `verified-by: bravebot_agent::delegate_checks::a_pass_from_a_substituted_model_is_not_recorded`
+`verified-by: bravebot_agent::delegate_checks::a_substitute_for_an_inherited_model_is_not_recorded`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_a_skill_moved_to_another_model_is_not_recorded`
 `verified-by: bravebot_agent::delegate_checks::a_definition_with_a_declared_answer_is_not_checked`
 `verified-by: bravebot_agent::delegate_checks::a_delegate_in_a_checkout_is_checked_there_and_recorded_for_the_repository`
 `verified-by: bravebot_agent::delegate_checks_incognito::an_incognito_session_checks_a_delegate_and_records_nothing`

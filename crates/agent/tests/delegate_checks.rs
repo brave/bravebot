@@ -10,7 +10,9 @@ mod repository;
 
 #[path = "../test-support/checks.rs"]
 mod checks;
-use checks::{Fixture, Said, TASK, check, definition, reply_with, say, tool_request, writes};
+use checks::{
+    Fixture, Said, TASK, check, definition, reply_with, say, skill, tool_request, writes,
+};
 
 fn outcome(model: &str, pass: bool) -> (String, bool) {
     (model.to_string(), pass)
@@ -81,7 +83,7 @@ fn what_a_check_prints_changes_no_verdict_and_reaches_no_model() {
 #[test]
 fn a_definition_with_no_entry_is_not_checked() {
     let mut fixture = Fixture::new("checks-off");
-    fixture.check = None;
+    fixture.entry_for = "another";
 
     let ran = fixture.turn(|_| say(reply_with("finished")));
     assert_eq!(ran.models(), ["small"]);
@@ -157,6 +159,57 @@ fn a_pass_from_a_substituted_model_is_not_recorded() {
         answered_as: Some("another".to_string()),
     });
     assert!(ran.planner_read("The check the person set for it passed"));
+    assert!(fixture.recorded().is_empty());
+}
+
+/// DELEGATE-74: a delegate neither its call nor its definition named a model for is recorded under
+/// the spawning turn's, and a substitute for that one is not recorded under it.
+///
+/// Rejects: the comparison made only for a definition's `model:`, and an inherited model never
+/// recorded at all.
+#[test]
+fn a_substitute_for_an_inherited_model_is_not_recorded() {
+    let fixture = Fixture::new("checks-inherited");
+    definition(&fixture.home.path, "kind: worker");
+    let ran = fixture.turn(|_| say(reply_with("finished")));
+    let asked = ran.models()[0].to_string();
+    assert_eq!(fixture.recorded(), [outcome(&asked, false)]);
+
+    let fixture = Fixture::new("checks-inherited-substituted");
+    definition(&fixture.home.path, "kind: worker");
+    let ran = fixture.turn(|_| Said {
+        reply: reply_with("finished"),
+        answered_as: Some("another".to_string()),
+    });
+    assert!(ran.planner_read("The check the person set for it failed"));
+    assert!(fixture.recorded().is_empty());
+}
+
+/// DELEGATE-74: a skill that names a model moves the delegate's later rounds to it (SKILL-15), so
+/// the run is an outcome of neither model, and what is told names the one it finished on.
+///
+/// Rejects: the outcome recorded, or told, under the model the delegate started on.
+#[test]
+fn a_delegate_a_skill_moved_to_another_model_is_not_recorded() {
+    let fixture = Fixture::new("checks-skill");
+    definition(&fixture.home.path, "kind: worker");
+    skill(&fixture.home.path, "typo", "model: skilled");
+    let ran = fixture.turn(|asked| {
+        say(if asked.first {
+            tool_request("load_skill", r#"{"name":"typo"}"#)
+        } else {
+            reply_with("finished")
+        })
+    });
+    let models = ran.models();
+    assert_eq!(models.len(), 2, "{models:?}");
+    assert_ne!(models[0], "skilled");
+    assert_eq!(models[1], "skilled");
+    assert!(
+        ran.planner_read(
+            "The check the person set for it failed, with the delegate run on skilled."
+        )
+    );
     assert!(fixture.recorded().is_empty());
 }
 

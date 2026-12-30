@@ -1084,7 +1084,8 @@ The check runs code the delegate may have written, so treat a pass as that code'
 a review of the work.
 
 Outcomes are kept in `~/.bravebot/delegate-outcomes/`, one file per working directory, so you can
-compare models. Delete a file to start it again.
+compare models. Delete a file to start it again. No outcome is kept for a delegate that a skill moved
+to another model, or that a model other than the one asked for answered.
 
 ### `modelNames`
 

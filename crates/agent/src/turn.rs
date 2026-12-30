@@ -1482,6 +1482,10 @@ pub(crate) struct Worked {
     /// What the check of a delegate said, where it ran to its end (DELEGATE-74). Read by the
     /// thread of that delegate and not taken into a parent's record by `adopt`.
     pub(crate) checked: Option<bool>,
+    /// The model a skill moved a delegate onto, where one did (SKILL-15). Read by the thread of that
+    /// delegate, for what is said and recorded about its check (DELEGATE-74), and not taken into a
+    /// parent's record by `adopt`.
+    pub(crate) moved_to: Option<String>,
     /// Whether a `run` line has been asked for there that nothing establishes leaves every file as
     /// it found it, which TURN-3 counts as a write having been tried. Not a change: it feeds neither
     /// `changed_at` nor the work record.
@@ -7538,6 +7542,11 @@ where
             &mut state.reminded,
         );
     };
+    // Here, whether or not the check below runs: only this loop knows that a skill moved it.
+    state.worked.moved_to = state
+        .switched_by
+        .as_ref()
+        .and_then(|_| state.turn_model.clone());
     let stopped =
         cancel.is_cancelled() || task.stop.as_ref().is_some_and(|stop| stop.is_requested());
     if let Some(line) = task.check.as_ref().filter(|_| !stopped) {

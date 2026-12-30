@@ -136,6 +136,8 @@ pub struct Fixture {
     pub workspace: Workspace,
     /// The `delegateChecks` entry for `fixer`, or none. `Some(None)` is one that cannot be used.
     pub check: Option<Option<Vec<String>>>,
+    /// The definition the `delegateChecks` entry is for.
+    pub entry_for: &'static str,
     /// Stop each delegate as it starts, as the person's `x` in its view does.
     pub stop_each_delegate: bool,
     /// Permission allow rules, under which a line runs with no question.
@@ -187,6 +189,18 @@ pub fn definition(home: &std::path::Path, front: &str) {
     .expect("the definition");
 }
 
+/// A skill of the person's own whose frontmatter also holds `front`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+pub fn skill(home: &std::path::Path, name: &str, front: &str) {
+    let at = home.join("skills").join(name);
+    std::fs::create_dir_all(&at).expect("the skill's directory");
+    std::fs::write(
+        at.join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: Helps.\n{front}\n---\n\nDo it well.\n"),
+    )
+    .expect("the skill");
+}
+
 pub fn check(words: &[&str]) -> Option<Option<Vec<String>>> {
     Some(Some(words.iter().map(ToString::to_string).collect()))
 }
@@ -230,6 +244,7 @@ impl Fixture {
             home,
             workspace,
             check: check(&["test", "-f", "done.txt"]),
+            entry_for: "fixer",
             stop_each_delegate: false,
             allow: Vec::new(),
             spawn: serde_json::json!({"kind": "fixer", "task": TASK}),
@@ -245,7 +260,7 @@ impl Fixture {
         if let Some(entry) = &self.check {
             config
                 .delegate_checks
-                .insert("fixer".to_string(), entry.clone());
+                .insert(self.entry_for.to_string(), entry.clone());
         }
         let mut confirmer = Answers::new(self.run.clone());
         let mut sink = RecordingSink::new();
