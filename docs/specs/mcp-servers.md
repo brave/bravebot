@@ -4013,6 +4013,7 @@ class only removes calls or adds questions, so a definition from a checkout may 
 `verified-by: bravebot_agent::mcp::a_class_asks_about_a_call_an_answer_stands_for`
 `verified-by: bravebot_agent::mcp::a_class_does_not_let_a_worker_reach_a_server_asked_every_call`
 `verified-by: bravebot_agent::mcp::a_worker_naming_no_class_is_unchanged_by_the_ones_declared`
+`verified-by: bravebot_agent::mcp::a_class_not_written_as_two_lists_of_strings_covers_no_tool`
 `verified-by: bravebot_core::mcp_class::a_class_covers_the_whole_names_it_lists`
 `verified-by: bravebot_core::mcp_class::an_entry_that_names_no_tool_leaves_no_class`
 `verified-by: bravebot_core::mcp_class::a_class_listing_nothing_covers_nothing`

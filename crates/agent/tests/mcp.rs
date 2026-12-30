@@ -8432,6 +8432,42 @@ fn fix_under(name: &str, fixer: &Fixer<'_>, calls: &[(&str, &str)]) -> Fixed {
     }
 }
 
+/// SERVERS-34. A class in the settings text that is not two lists of strings covers no tool. It
+/// rejects a reader that skips a misspelt name, takes a value that is no list as an empty one, or
+/// drops an entry that is no string and keeps the rest, each of which has the worker asked about
+/// less than the person wrote.
+#[test]
+fn a_class_not_written_as_two_lists_of_strings_covers_no_tool() {
+    for (at, reading) in [
+        r#"{"tools":["docs"],"asks":["docs:lookup"]}"#,
+        r#"{"tools":["docs"],"ask":"docs:lookup"}"#,
+        r#"{"tools":["docs"],"ask":["docs:lookup",1]}"#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fixed = fix_under(
+            &format!("class-unreadable-{at}"),
+            &Fixer {
+                class: Some("reading"),
+                reading,
+                asking_every_call: false,
+                standing: false,
+            },
+            &[(DOCS_TOOL, r#"{"query":"rain"}"#)],
+        );
+        assert!(
+            fixed.told[0].contains("capability class reading"),
+            "{reading} covered the tool: {}",
+            fixed.told[0]
+        );
+        assert!(
+            !fixed.docs.iter().any(|method| method == "tools/call"),
+            "{reading} let the call reach the server"
+        );
+    }
+}
+
 /// SERVERS-34 and SERVERS-7. A class decides by the server and the tool. Calls that differ only in
 /// their arguments are decided alike, and an argument naming a tool changes nothing. The two
 /// refusals are the same words, so a refusal tells the worker the class and the tool alone.
