@@ -4028,6 +4028,7 @@ class only removes calls or adds questions, so a definition from a checkout may 
 `verified-by: bravebot_tui::confirm::mcp::a_call_a_class_asks_about_is_drawn_with_that_reason_for_offering_no_lasting_answer`
 `verified-by: bravebot_approval::lib::a_call_a_class_asks_about_says_so_and_the_other_reasons_win`
 `verified-by: bravebot_ui_bridge::acp::a_call_a_class_asks_about_reads_to_the_editor_with_its_reason`
+`verified-by: bravebot_cli::plain::a_call_a_class_asks_about_says_so_in_lines_and_another_call_does_not`
 `verified-by: bravebot_agent::mcp::a_class_does_not_let_a_worker_reach_a_server_asked_every_call`
 `verified-by: bravebot_agent::mcp::a_worker_naming_no_class_is_unchanged_by_the_ones_declared`
 `verified-by: bravebot_config::settings::a_capability_class_is_read_from_both_the_home_file_and_a_named_one`
