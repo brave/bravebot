@@ -2097,6 +2097,56 @@ fn decline_seen_questions(delegates: &[Working<'_>]) {
     }
 }
 
+/// Whether a delegate is waiting on a question the planner was told and has not answered
+/// (DELEGATE-72). A flag the driver holds; no text is read.
+fn a_told_question_is_open(delegates: &[Working<'_>]) -> bool {
+    delegates
+        .iter()
+        .any(|working| working.stop.has_shown_open_question())
+}
+
+/// Whether the request loop resumes a wait the scheduler interrupted instead of sending the planner
+/// a request. A question told by this pass's collection does not wake that wait, so the request
+/// goes out and the planner may answer it (DELEGATE-72).
+fn resumes_the_wait(reschedule: bool, collected: bool, delegates: &[Working<'_>]) -> bool {
+    reschedule && !collected && !delegates.is_empty() && !a_told_question_is_open(delegates)
+}
+
+/// The wait of a run that takes no planner reply, such as a board retry or release. A question told
+/// by this pass's collection is declined before the wait, since it does not wake it, and a question
+/// put during the wait is told and declined after it, so the delegate goes on (DELEGATE-72).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the wait's own arguments, with the conversation the questions are told in and the turn's tool list"
+)]
+fn wait_in_a_run_with_no_reply<C: Confirmer, R: Reporter>(
+    delegates: &[Working<'_>],
+    task: &Task,
+    cancel: &Cancel,
+    confirmer: &C,
+    reporter: &mut R,
+    waits: &mut crate::timing::DelegateWait,
+    conversation: &mut Conversation,
+    scheduled_target: Option<usize>,
+    pool_waits: bool,
+    pool_woke: &dyn Fn() -> bool,
+    beside: tools::Beside,
+) {
+    decline_seen_questions(delegates);
+    wait_for_a_wake(
+        delegates,
+        task,
+        cancel,
+        confirmer,
+        reporter,
+        waits,
+        scheduled_target.map(|n| (conversation.board(), n)),
+        pool_waits,
+        pool_woke,
+    );
+    settle_questions_without_a_reply(delegates, conversation, reporter, beside);
+}
+
 /// In a run that takes no planner reply, such as a board retry or release, a question is told and
 /// then declined at once, so the delegate goes on after the wake its question caused. Declining
 /// first would leave the question unseen and declined by nothing (DELEGATE-72).
@@ -5258,7 +5308,7 @@ where
         round_steps::tell_of_refused_tasks(state, conversation);
         // A target edit alone gives the scheduler work, not the planner. Resume the
         // interrupted wait unless a delegate also finished while we were scheduling.
-        if reschedule && !collected && !delegates.is_empty() {
+        if resumes_the_wait(reschedule, collected, delegates) {
             reschedule = wait_for_a_wake(
                 delegates,
                 task,
@@ -5283,20 +5333,21 @@ where
             // Collect and schedule until the board settles. A planner reply cannot replace the
             // board or initiate additional work during this operator action.
             if !delegates.is_empty() || state.team_pools.has_tickets() {
-                wait_for_a_wake(
+                // No planner reply comes in this run, so a question a delegate put is told and
+                // declined, and the delegate goes on (DELEGATE-72).
+                wait_in_a_run_with_no_reply(
                     delegates,
                     task,
                     cancel,
                     confirmer,
                     reporter,
                     waits,
-                    state.scheduled_target.map(|n| (conversation.board(), n)),
+                    conversation,
+                    state.scheduled_target,
                     state.team_pools.has_tickets(),
                     &|| state.team_pools.granted_since_start_pass(),
+                    state.beside,
                 );
-                // No planner reply comes in this run, so a question a delegate put is told and
-                // declined, and the delegate goes on (DELEGATE-72).
-                settle_questions_without_a_reply(delegates, conversation, reporter, state.beside);
                 continue;
             }
             state.may_call_tools = false;
@@ -7279,6 +7330,101 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
             assert_eq!(stop.open_question(), None);
+        });
+    }
+
+    /// DELEGATE-72: in a run that takes no planner reply, a question the pass's collection told
+    /// before the wait does not wake it, so the wait declines it first and the lone delegate goes
+    /// on.
+    ///
+    /// Rejects: a board wait that declines only after waking, which leaves the lone asker parked
+    /// until its own ten second release and fails the bound below.
+    #[test]
+    fn a_question_told_before_a_board_wait_is_declined_so_the_lone_delegate_goes_on() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (working, go, parked) =
+                a_delegate_that_asks(scope, 6, "worker", stop.clone(), "which file?");
+            let delegates = vec![working];
+            go.send(()).unwrap();
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+
+            let mut conversation = Conversation::new();
+            let mut reporter = crate::report::RecordingReporter::default();
+            // As the collection at the top of the pass does.
+            tell_of_questions(
+                &delegates,
+                &mut conversation,
+                &mut reporter,
+                tools::Beside::every(),
+            );
+            assert!(!a_delegate_is_asking(&delegates), "told, so no wake");
+
+            let mut waits = crate::timing::DelegateWait::default();
+            let began = Instant::now();
+            wait_in_a_run_with_no_reply(
+                &delegates,
+                &Task::new("board"),
+                &Cancel::new(),
+                &crate::confirm::ApproveWrites,
+                &mut reporter,
+                &mut waits,
+                &mut conversation,
+                None,
+                false,
+                &|| false,
+                tools::Beside::every(),
+            );
+            assert!(
+                began.elapsed() < Duration::from_secs(3),
+                "the wait held a delegate parked on a question it was told"
+            );
+            assert!(
+                delegates[0].handle.is_finished(),
+                "the wait ended with the asker still parked"
+            );
+            assert_eq!(conversation.messages().len(), 1, "told once");
+        });
+    }
+
+    /// DELEGATE-72: the request loop does not resume an interrupted wait while a delegate waits on
+    /// a question the planner was told, since that wait does not wake on it; the request goes out
+    /// so the planner may answer. Before it is told, and once it is answered, the wait resumes.
+    ///
+    /// Rejects: resuming the wait whenever nothing was collected, which parks the asker until
+    /// cancel.
+    #[test]
+    fn a_told_question_sends_the_request_instead_of_resuming_the_wait() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (working, go, parked) =
+                a_delegate_that_asks(scope, 7, "worker", stop.clone(), "which one?");
+            let delegates = vec![working];
+            assert!(resumes_the_wait(true, false, &delegates));
+            assert!(!resumes_the_wait(false, false, &delegates));
+            assert!(!resumes_the_wait(true, true, &delegates));
+            go.send(()).unwrap();
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(
+                resumes_the_wait(true, false, &delegates),
+                "an unseen question wakes the wait itself"
+            );
+            tell_of_questions(
+                &delegates,
+                &mut Conversation::new(),
+                &mut crate::report::RecordingReporter::default(),
+                tools::Beside::every(),
+            );
+            assert!(
+                !resumes_the_wait(true, false, &delegates),
+                "the wait was resumed with a told question open"
+            );
+            stop.answer("the first", bravebot_core::label::Label::trusted_public())
+                .unwrap();
+            assert!(
+                resumes_the_wait(true, false, &delegates),
+                "an answered question still held the wait back"
+            );
         });
     }
 

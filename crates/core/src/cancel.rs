@@ -608,6 +608,17 @@ impl DelegateStop {
         matches!(self.question_slot().open, Some((_, false)))
     }
 
+    /// Planner side: whether a question the planner was shown is still open, with no answer and
+    /// not released or closed, so the delegate is still waiting on the planner. Reads and changes
+    /// nothing.
+    pub fn has_shown_open_question(&self) -> bool {
+        let slot = self.question_slot();
+        matches!(slot.open, Some((_, true)))
+            && slot.answer.is_none()
+            && !slot.released
+            && !slot.closed
+    }
+
     /// Planner side: close the open question the planner was shown and left unanswered, so the
     /// delegate's wait ends. Returns whether one was closed. A question not yet shown is left.
     pub fn decline_seen_question(&self) -> bool {

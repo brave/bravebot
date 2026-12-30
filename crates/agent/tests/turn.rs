@@ -2424,6 +2424,99 @@ fn a_planner_reply_that_leaves_a_shown_question_unanswered_declines_it_so_the_de
     );
 }
 
+/// DELEGATE-72: a reader delegate shares its parent's list, which holds `job_output`, but its kind
+/// may not call it, so a delegate it starts whose definition names `need_input` is not offered
+/// `need_input`.
+///
+/// Rejects: deciding whether the reader may answer from the shared list alone, which holds
+/// `job_output`, so the reader's delegate would be offered a tool whose question nobody answers.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_started_by_a_reader_sharing_a_list_with_job_output_is_not_offered_need_input() {
+    let scratch = Scratch::new("reader-parent-need-input");
+    let home = Scratch::new("reader-parent-need-input-home");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    define(
+        &home,
+        "asker",
+        "kind: reader\ntools: read_file, need_input\n",
+        "ASKER-DEFINITION-BODY",
+    );
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "PROMPT-OF-THE-TURN",
+            vec![
+                tool_request_with_usage(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"TASK-OF-THE-READER"}"#,
+                    1_000,
+                    5,
+                ),
+                reply_with_usage("waiting", 1_001, 5),
+                reply_with_usage("done", 1_002, 5),
+                reply_with_usage("done", 1_003, 5),
+            ],
+        ),
+        (
+            "TASK-OF-THE-READER",
+            vec![
+                tool_request_with_usage(
+                    "spawn_agent",
+                    r#"{"kind":"asker","task":"TASK-OF-THE-ASKER"}"#,
+                    2_000,
+                    5,
+                ),
+                reply_with_usage("waiting", 2_001, 5),
+                reply_with_usage("relayed", 2_002, 5),
+                reply_with_usage("relayed", 2_003, 5),
+            ],
+        ),
+        (
+            "TASK-OF-THE-ASKER",
+            vec![reply_with_usage("asker done", 3_000, 5)],
+        ),
+    ]);
+    turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("PROMPT-OF-THE-TURN").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::Conversation::new(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+    let sent = every_request(&received);
+    let first_of_the_reader = sent
+        .iter()
+        .find(|body| body.contains("TASK-OF-THE-READER") && !body.contains("PROMPT-OF-THE-TURN"))
+        .expect("the reader made a request");
+    assert!(
+        first_of_the_reader.contains(r#""name":"job_output""#),
+        "the reader's shared list does not hold job_output, so the test shows nothing"
+    );
+    let of_the_asker: Vec<&String> = sent
+        .iter()
+        .filter(|body| body.contains("TASK-OF-THE-ASKER") && !body.contains("TASK-OF-THE-READER"))
+        .collect();
+    assert!(
+        !of_the_asker.is_empty(),
+        "the reader's delegate made no request: {sent:#?}"
+    );
+    for body in of_the_asker {
+        assert!(
+            !body.contains(r#""name":"need_input""#),
+            "the delegate of a reader was offered need_input: {body}"
+        );
+    }
+}
+
 /// DELEGATE-35, CLI-24. A model request a delegate makes reaches the turn's reporter named for that
 /// delegate, and a delegate's own delegate is named for the one beneath it, so `delegate_depth` is
 /// 1 for the first level and 2 for the second, and `None` for the turn's own requests.
