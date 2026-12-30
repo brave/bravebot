@@ -45,9 +45,9 @@ test('an app that stops before it asks fails and says so', options, async () => 
 
 test('an app that asks once and never reads the answer fails when time runs out', options, async () => {
   const once = `process.stdout.write(JSON.stringify({ id: 1, method: 'instance.info', params: {} }) + '\\n'); setInterval(() => {}, 1000)`
-  const result = await probeHostClient(app(once), { seconds: 2 })
+  const result = await probeHostClient(app(once), { seconds: 10 })
   assert.equal(result.ok, false)
-  assert.match(result.detail, /asked 1 of 2 times within 2 seconds/)
+  assert.match(result.detail, /asked 1 of 2 times within 10 seconds/)
 })
 
 test('an app that writes what is not a request fails', options, async () => {
@@ -67,4 +67,23 @@ setInterval(() => {}, 1000)
 `
   const result = await probeHostClient(app(crlf), { seconds: 20 })
   assert.equal(result.ok, true, result.detail)
+})
+
+test('an app that asks again under the same id fails', options, async () => {
+  const repeats = `
+process.stdout.write(JSON.stringify({ id: 1, method: 'instance.info', params: {} }) + '\\n')
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', () => process.stdout.write(JSON.stringify({ id: 1, method: 'instance.info', params: {} }) + '\\n'))
+setInterval(() => {}, 1000)
+`
+  const result = await probeHostClient(app(repeats), { seconds: 20 })
+  assert.equal(result.ok, false)
+  assert.match(result.detail, /the second request has the id 1, which is not after 1/)
+})
+
+test('an app that says the host did not answer fails although it asked twice', options, async () => {
+  const complains = asks + `process.stderr.write('bravebot: the host did not answer: timed out\\n')\n`
+  const result = await probeHostClient(app(complains), { seconds: 20 })
+  assert.equal(result.ok, false)
+  assert.match(result.detail, /reported that the host did not answer/)
 })

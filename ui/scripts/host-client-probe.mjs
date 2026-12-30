@@ -49,7 +49,8 @@ export async function probeHostClient(executable, { env = process.env, extra = [
   )
   const exited = new Promise((resolve) => {
     child.once('error', (error) => resolve(`could not start: ${error.message}`))
-    child.once('exit', (code, signal) => resolve(`exited ${signal ?? code}`))
+    // `close` comes after the standard streams have closed, so what the app wrote last has been read.
+    child.once('close', (code, signal) => resolve(`exited ${signal ?? code}`))
   })
   child.stderr.setEncoding('utf8')
   child.stderr.on('data', (chunk) => {
