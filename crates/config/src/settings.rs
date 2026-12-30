@@ -236,6 +236,11 @@ pub const MOST_SWARM_MESSAGE_CHARACTERS: u32 = 16000;
 /// build reads and the report of the file that carried it all spell it here.
 const RESOURCE_POOLS_KEY: &str = "resourcePools";
 
+/// The key that gives a delegate definition the check run after it (DELEGATE-73).
+///
+/// Named as a constant for the reason [`RESOURCE_POOLS_KEY`] is.
+const DELEGATE_CHECKS_KEY: &str = "delegateChecks";
+
 /// The key mapping names a person chose to the models they stand for, which a `spawn_agent` call, a
 /// definition and every other route to a model may name (AGENT-9).
 ///
@@ -428,6 +433,9 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // The pools decide how many tasks of a team run at once, and a checkout's file arrives with a
     // clone, so it cannot choose how much of the machine a team may take (DELEGATE-63).
     (RESOURCE_POOLS_KEY, Entitled::OwnOrNamed),
+    // The entry names a program the driver runs, so a checkout's file would be choosing it
+    // (DELEGATE-73).
+    (DELEGATE_CHECKS_KEY, Entitled::OwnOrNamed),
     // A name here is one a planner's `spawn_agent` call may name, and the model it maps to is where
     // that delegate's requests go, so a checkout's file would be choosing what a call may route to
     // (AGENT-9).
@@ -838,6 +846,7 @@ const READ_KEYS: &[&str] = &[
     REFERENCES_BLOCK,
     MODEL_NAMES_KEY,
     RESOURCE_POOLS_KEY,
+    DELEGATE_CHECKS_KEY,
     RETENTION_KEY,
     RETRIEVAL_BLOCK,
     "run",
@@ -979,6 +988,21 @@ impl std::fmt::Debug for EnvMap {
             }))
             .finish()
     }
+}
+
+/// One definition's entry of `delegateChecks` (DELEGATE-73): a program and its arguments, run as
+/// they are with no shell between them. `None` for anything but a list of strings whose first is
+/// not blank.
+fn check_words(entry: &serde_json::Value) -> Option<Vec<String>> {
+    let words: Vec<String> = entry
+        .as_array()?
+        .iter()
+        .map(|word| word.as_str().map(str::to_string))
+        .collect::<Option<_>>()?;
+    let named = words
+        .first()
+        .is_some_and(|program| !program.trim().is_empty());
+    named.then_some(words)
 }
 
 /// The `env` block, or empty when there is no file or it cannot be read.
@@ -1152,6 +1176,11 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. Empty is a session that
     /// names no pool (DELEGATE-63).
     resource_pools: BTreeMap<String, u32>,
+    /// What the top-level `delegateChecks` key named, by definition name. `None` is an entry that
+    /// was written and cannot be used, which refuses the delegate rather than being dropped.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`] (DELEGATE-73).
+    delegate_checks: BTreeMap<String, Option<Vec<String>>>,
     /// The names the top-level `modelNames` key mapped to models, each to a non-blank string. An
     /// entry with any other value is left out.
     ///
@@ -2664,6 +2693,14 @@ impl Settings {
                     .collect()
             })
             .unwrap_or_default();
+        settings.delegate_checks = object(root, DELEGATE_CHECKS_KEY)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|(name, entry)| (name.clone(), check_words(entry)))
+                    .collect()
+            })
+            .unwrap_or_default();
         settings.model_names = object(root, MODEL_NAMES_KEY)
             .map(|names| {
                 names
@@ -3709,6 +3746,7 @@ impl Settings {
             && self.procedure_memory.is_none()
             && self.swarm_message_allowance.is_none()
             && self.resource_pools.is_empty()
+            && self.delegate_checks.is_empty()
             && self.model_names.is_empty()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
@@ -3947,6 +3985,12 @@ impl Settings {
         &self.resource_pools
     }
 
+    /// The entries of `delegateChecks`, by definition name, which only the person's own file and
+    /// the file `--settings` names can say (DELEGATE-73). `None` is an entry that cannot be used.
+    pub fn delegate_checks(&self) -> &BTreeMap<String, Option<Vec<String>>> {
+        &self.delegate_checks
+    }
+
     /// The names `modelNames` maps to models, trimmed, each to a non-blank string (AGENT-9).
     ///
     /// An entry whose value is not a non-blank string is left out. A checkout's file and the
@@ -4130,6 +4174,7 @@ impl Settings {
             .chain(
                 [
                     (!self.resource_pools.is_empty(), RESOURCE_POOLS_KEY),
+                    (!self.delegate_checks.is_empty(), DELEGATE_CHECKS_KEY),
                     (!self.model_names.is_empty(), MODEL_NAMES_KEY),
                     // In this array rather than a `chain` of its own: one more link overflows
                     // the depth limit of the crates that lay this iterator out.
@@ -12831,6 +12876,7 @@ mod tests {
         ("swarmMessagesHeldUnread", false, false),
         ("swarmMessageCharacters", false, false),
         ("resourcePools", false, false),
+        ("delegateChecks", false, false),
         ("modelNames", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
@@ -15018,6 +15064,43 @@ mod tests {
                 .model_names()
                 .is_empty()
         );
+    }
+
+    /// DELEGATE-73: `delegateChecks` is the person's to say, so a checkout's layers can name no
+    /// check, and an entry that cannot be used is kept as such.
+    ///
+    /// Rejects: a key read from a checkout's layer, and a malformed entry dropped so that its
+    /// delegate runs unchecked as though nothing had been written.
+    #[test]
+    fn delegate_checks_are_the_persons_and_an_unusable_entry_is_kept_as_unusable() {
+        let written = r#"{"delegateChecks": {"fixer": ["make", "test"]}}"#;
+        let settings = Settings::parse(written);
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["delegateChecks"]);
+        assert_eq!(
+            settings.delegate_checks().get("fixer"),
+            Some(&Some(vec!["make".to_string(), "test".to_string()]))
+        );
+        for entry in [
+            r#"[]"#,
+            r#"[" "]"#,
+            r#""make test""#,
+            r#"[1]"#,
+            r#"["true", 1]"#,
+            r#"{"check": ["true"]}"#,
+        ] {
+            let text = format!(r#"{{"delegateChecks": {{"fixer": {entry}}}}}"#);
+            assert_eq!(
+                Settings::parse(&text).delegate_checks().get("fixer"),
+                Some(&None),
+                "{entry}"
+            );
+        }
+        let checkout = Layers::new("delegate-checks-checkout")
+            .project(written)
+            .local(written)
+            .read();
+        assert!(checkout.delegate_checks().is_empty());
+        assert_eq!(checkout.not_obeyed("delegateChecks").count(), 2);
     }
 
     /// ACP-13: only a boolean `true` under `acp` lets an editor use the slash commands. Absent,

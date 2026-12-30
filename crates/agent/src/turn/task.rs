@@ -317,6 +317,10 @@ pub struct Task {
     ///
     /// [`Policy::admit_pasted_image`]: bravebot_core::policy::Policy::admit_pasted_image
     pub images: Vec<PastedImage>,
+    /// The `run` line the driver runs after this delegate's last round, whose exit status says
+    /// whether it passed (DELEGATE-74). Written from the person's settings and from
+    /// nothing a model wrote. `None` for every task that is not a checked delegate's.
+    pub(crate) check: Option<String>,
     /// The user's own directory, holding standing instructions and skills.
     ///
     /// Supplied by the caller rather than read from the environment, and `None` by default. A
@@ -943,6 +947,7 @@ impl Task {
             addressing: None,
             addressing_is_standing: false,
             model_outranks_a_definition: false,
+            check: None,
             servers: Vec::new(),
             mcp: None,
             check_quiet_marker: false,

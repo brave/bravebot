@@ -61,6 +61,9 @@ written readable by their owner alone and are read through the trust map.
 roster of sessions running in the background, `jobs/` ([BG-4](background-sessions.md#BG-4)).
 The Sessions screen keeps three small files there, the grouping of its list, the sessions pinned
 in it and the sessions archived from it, each holding only ids and words ([SCREEN-11](sessions-screen.md#SCREEN-11)).
+The check outcomes of delegates live in `delegate-outcomes/`, one append-only file for each
+working directory ([DELEGATE-74](delegation.md#DELEGATE-74)).
+
 The plugins a person installed live in `plugins/`, one directory and one record for each
 ([plugins.md](plugins.md)), and the answers about them live in two files beside the MCP ones:
 `hooks-approved`, one line for each hook of a plugin the person said yes to, and the `plugin` lines of

@@ -1479,6 +1479,9 @@ pub(crate) struct Worked {
     changed_at: Option<usize>,
     /// Whether a program has been run there since the run began.
     ran_a_program: bool,
+    /// What the check of a delegate said, where it ran to its end (DELEGATE-74). Read by the
+    /// thread of that delegate and not taken into a parent's record by `adopt`.
+    pub(crate) checked: Option<bool>,
     /// Whether a `run` line has been asked for there that nothing establishes leaves every file as
     /// it found it, which TURN-3 counts as a write having been tried. Not a change: it feeds neither
     /// `changed_at` nor the work record.
@@ -2550,6 +2553,17 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 let (note, bound) = match delegated.validation {
                     Some(validated) => {
                         let (said, told) = delegate_validation::sentences(validated);
+                        (
+                            delegate_end::joined_by_semicolon(note, &said),
+                            format!("{bound}{told}"),
+                        )
+                    }
+                    None => (note, bound),
+                };
+                // What the check of the delegate said, beside the report for the same reason.
+                let (note, bound) = match delegated.checked.as_ref() {
+                    Some(checked) => {
+                        let (said, told) = delegate_end::check_sentences(checked);
                         (
                             delegate_end::joined_by_semicolon(note, &said),
                             format!("{bound}{told}"),
@@ -7524,6 +7538,59 @@ where
             &mut state.reminded,
         );
     };
+    let stopped =
+        cancel.is_cancelled() || task.stop.as_ref().is_some_and(|stop| stop.is_requested());
+    if let Some(line) = task.check.as_ref().filter(|_| !stopped) {
+        // An ordinary `run` call of this delegate that the driver makes: the same compile, rules,
+        // sandbox and confirmer. At the workspace root, whatever directory the delegate's last
+        // line was in. Its result goes to the person and nowhere else, and only whether it exited
+        // zero is kept (DELEGATE-74).
+        state.run_directory = tools::RunDirectory::at(inputs.workspace.root());
+        let call = bravebot_aichat::protocol::ToolCall {
+            id: None,
+            function: bravebot_aichat::protocol::ToolCallFunction {
+                name: "run".to_string(),
+                arguments: Some(serde_json::json!({ "command": line }).to_string()),
+            },
+            extra_content: None,
+        };
+        let typed = match task.permission_mode.get() == crate::PermissionMode::Auto {
+            true => conversation.typed_by_the_person(),
+            false => Vec::new(),
+        };
+        let board = conversation.board().has_running() || conversation.board().held_work();
+        let reserved = round_steps::reserved_by(delegates);
+        let running = round_steps::running_of(delegates);
+        let (quarantine, reads) = conversation.for_a_tool();
+        let output = tools::dispatch_with(
+            policy,
+            &mut round_steps::tools_for_a_call(
+                inputs,
+                plan,
+                &mut *state,
+                quarantine,
+                reads,
+                &[],
+                &typed,
+                &arrival,
+                false,
+                board,
+                None,
+                reserved,
+                running,
+            ),
+            &mut crate::confirm::Timed::new(confirmer),
+            reporter,
+            &call,
+            None,
+        );
+        policy.call_ended("run");
+        state.worked.checked = output.verdict;
+        state.worked.ran_a_program |= output.ran_a_program;
+        if output.changed_a_file {
+            state.worked.changed_at.get_or_insert(state.steps);
+        }
+    }
     Ok(completion)
 }
 
@@ -9067,6 +9134,7 @@ mod tests {
                         had_goal: goal.is_some(),
                         goal,
                         validation: None,
+                        checked: None,
                     }),
                 };
                 (
@@ -9665,6 +9733,7 @@ mod tests {
                             had_goal: false,
                             goal: None,
                             validation: None,
+                            checked: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -9790,6 +9859,7 @@ mod tests {
                                     had_goal: false,
                                     goal: None,
                                     validation: None,
+                                    checked: None,
                                 }),
                             },
                             vouched: handed,
@@ -9919,6 +9989,7 @@ mod tests {
                                 had_goal,
                                 goal,
                                 validation,
+                                checked: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -10202,6 +10273,7 @@ mod tests {
                                 had_goal: false,
                                 goal: None,
                                 validation: None,
+                                checked: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -10342,6 +10414,7 @@ mod tests {
                             had_goal: false,
                             goal: None,
                             validation: None,
+                            checked: None,
                         }),
                         false => Err(TurnError::Cancelled { attempts: None }),
                     };
@@ -10628,6 +10701,7 @@ mod tests {
                             had_goal: false,
                             goal: None,
                             validation: None,
+                            checked: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -10739,6 +10813,7 @@ mod tests {
                                     had_goal: false,
                                     goal: None,
                                     validation: None,
+                                    checked: None,
                                 }),
                                 vouched: handed,
                                 notices: Vec::new(),
@@ -10869,6 +10944,7 @@ mod tests {
                                         had_goal: false,
                                         goal: None,
                                         validation: None,
+                                        checked: None,
                                     }),
                                     vouched: handed,
                                     notices: Vec::new(),
@@ -11045,6 +11121,7 @@ mod tests {
                                 had_goal: false,
                                 goal: None,
                                 validation: None,
+                                checked: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -11224,6 +11301,7 @@ mod tests {
                                 had_goal: false,
                                 goal: None,
                                 validation: None,
+                                checked: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -11387,6 +11465,7 @@ mod tests {
                             had_goal: false,
                             goal: None,
                             validation: None,
+                            checked: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),

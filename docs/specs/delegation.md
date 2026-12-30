@@ -4241,6 +4241,65 @@ the delegate has to hold them as files.
 `verified-by: bravebot_agent::turn::an_answer_shaped_definition_cannot_be_handed_references`
 `verified-by: bravebot_agent::turn::a_hand_over_that_fails_partway_names_the_files_it_had_read`
 
+## A check after a delegate
+
+<a id="DELEGATE-73"></a>
+### DELEGATE-73: the person may give a definition a check to run after its delegates
+
+The `delegateChecks` setting maps a definition's name to a program and its arguments, such as
+`{"fixer": ["make", "test"]}`. It is read from `~/.bravebot/settings.json` and the file
+`--settings` names only. A project or local file's is ignored and reported. An entry that is not a
+list of strings with a non-blank first word refuses the delegate, and the person is told. A
+definition with no entry is run as before.
+
+**Why.** The entry names a program the driver runs, so a checkout's file would be choosing it.
+
+`verified-by: bravebot_config::settings::delegate_checks_are_the_persons_and_an_unusable_entry_is_kept_as_unusable`
+`verified-by: bravebot_agent::delegate_checks::an_entry_that_cannot_be_used_starts_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_definition_with_no_entry_is_not_checked`
+
+<a id="DELEGATE-74"></a>
+### DELEGATE-74: the check is run and its result is told and recorded, and nothing is chosen by it
+
+When a delegate whose definition has a check ends, the driver runs the check as a `run` call of that
+delegate at its workspace root: the same rules, confinement and confirmer, so a delegate that holds
+no `run` and a check the person refuses give no result. Every argument is quoted. A delegate the
+person stopped, or whose turn was stopped, is not checked. A definition that declares an answer
+shape is not checked, and the person is told.
+
+Only how the check ended is read ([RUN-13](tools/run.md#RUN-13)). It goes three places: a fixed
+sentence after the delegate's report, for the planner and the person; a `delegate_check` event in
+the trail; and, where the check ran to its end, one line holding the definition's name, the model
+and `pass`, appended to `delegate-outcomes/` under the person's state directory for the working
+directory. No incognito session writes the line, and a reply from another model than the one named
+is not recorded ([DELEGATE-22](#DELEGATE-22)). What the check prints reaches no planner and no
+record.
+
+**It starts no other attempt and picks no model.** The check runs code the delegate and the checkout
+may have written, so whether it exits zero is something a file nobody vouched for can set.
+[RUN-13](tools/run.md#RUN-13) lets that be said in the driver's words. It does not let it decide
+what the driver does next, which is what [HOOK-6](hooks.md#HOOK-6) refuses a hook for the same
+reason and [LABEL-5](labels.md#LABEL-5) refuses in general. A list of models tried in turn until the
+check passes is therefore not built. Nothing reads the record back.
+
+`verified-by: bravebot_agent::delegate_checks::a_failed_check_is_told_and_recorded_and_starts_nothing_else`
+`verified-by: bravebot_agent::delegate_checks::a_check_that_exits_zero_is_recorded_as_passed`
+`verified-by: bravebot_agent::delegate_checks::what_a_check_prints_changes_no_verdict_and_reaches_no_model`
+`verified-by: bravebot_agent::delegate_checks::the_record_names_the_model_the_delegate_ran_on`
+`verified-by: bravebot_agent::delegate_checks::a_check_the_person_refuses_records_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_that_may_not_run_programs_has_no_check_result`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_the_person_stopped_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::a_check_a_rule_allows_runs_with_no_prompt`
+`verified-by: bravebot_agent::delegate_checks::a_cancelled_turn_checks_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_pass_from_a_substituted_model_is_not_recorded`
+`verified-by: bravebot_agent::delegate_checks::a_definition_with_a_declared_answer_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_in_a_checkout_is_checked_there_and_recorded_for_the_repository`
+`verified-by: bravebot_agent::delegate_checks_incognito::an_incognito_session_checks_a_delegate_and_records_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_check_is_written_as_a_line_of_quoted_words`
+`verified-by: bravebot_agent::delegate_checks::outcomes_recorded_at_once_are_all_kept`
+`verified-by: bravebot_agent::delegate_checks::roots_whose_readable_names_collide_have_separate_records`
+`verified-by: bravebot_agent::delegate_checks::the_record_is_readable_by_its_owner_only`
+
 ## Known costs
 
 - **An entry that waits for an isolated worker does not see the worker's files.** Each checkout is

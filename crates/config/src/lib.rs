@@ -1560,6 +1560,10 @@ pub struct Config {
     /// which only the person's own file and the file `--settings` names can state. Empty names no
     /// pool (`delegation.md` DELEGATE-63).
     pub resource_pools: std::collections::BTreeMap<String, u32>,
+    /// The `delegateChecks` setting, by definition name, which only the person's own file and the
+    /// file `--settings` names can state. `None` is an entry that cannot be used
+    /// (`delegation.md` DELEGATE-73).
+    pub delegate_checks: std::collections::BTreeMap<String, Option<Vec<String>>>,
     /// The names the `modelNames` setting maps to models, which only the person's own file and the
     /// file `--settings` names can state. [`Config::model_named`] reads a key here as the model it
     /// maps to, and a `spawn_agent` call may name one (`tools/spawn-agent.md` AGENT-9).
@@ -2013,6 +2017,7 @@ impl Config {
             .swarm_message_characters()
             .unwrap_or(DEFAULT_SWARM_MESSAGE_CHARACTERS);
         config.resource_pools = settings.resource_pools().clone();
+        config.delegate_checks = settings.delegate_checks().clone();
         config.model_names = settings.model_names().clone();
         config.fallback_model = settings.fallback_model().map(str::to_string);
         config.summary_model = settings.summary_model().map(str::to_string);
@@ -2195,6 +2200,7 @@ impl Config {
             swarm_messages_held_unread: DEFAULT_SWARM_MESSAGES_HELD_UNREAD,
             swarm_message_characters: DEFAULT_SWARM_MESSAGE_CHARACTERS,
             resource_pools: std::collections::BTreeMap::new(),
+            delegate_checks: std::collections::BTreeMap::new(),
             model_names: std::collections::BTreeMap::new(),
             fallback_model: None,
             summary_model: None,

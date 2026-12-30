@@ -1104,6 +1104,8 @@ doctor-settings-swarm-message-characters-ignored =
 # A checkout's file arrives with the clone and is content, so it cannot declare the pools that limit
 # how many tasks of a team run at once across boards; only the person's own settings and the file
 # --settings names can.
+doctor-settings-delegate-checks-ignored =
+    delegateChecks in { $path } is not obeyed: the check run after a delegate definition is set only by ~/.bravebot/settings.json and the file --settings names
 doctor-settings-resource-pools-ignored =
     resourcePools in { $path } is not obeyed: the pools that limit how many tasks run at once are declared only by ~/.bravebot/settings.json and the file --settings names
 # Said by doctor when a checkout's settings file names modelNames, which maps the names a
@@ -2608,6 +2610,15 @@ delegate-goal-met = { $rounds ->
     [one] its goal was met after being sent back { $rounds } time
    *[other] its goal was met after being sent back { $rounds } times
     }
+delegate-check-unusable =
+    delegateChecks for { $definition } cannot be used, so it did not run. An entry is a list holding a program and its arguments
+delegate-check-not-for-an-answer =
+    delegateChecks does not apply to { $definition }, which answers in a declared shape and runs nothing a check could follow
+delegate-check-not-recorded =
+    what the check said about { $definition } could not be recorded
+delegate-check-passed = its check passed on { $model }
+delegate-check-failed = its check failed on { $model }
+delegate-check-no-result = its check gave no result on { $model }
 delegate-goal-never = its goal can never be met
 delegate-goal-gave-up = { $rounds ->
     [one] it gave up on its goal after being sent back { $rounds } time
