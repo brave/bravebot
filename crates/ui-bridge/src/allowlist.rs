@@ -416,6 +416,10 @@ pub const DENIED: &[&str] = &[
     "manifest.run",
     "manifest.read",
     "manifest.reply",
+    // A kept checkout's listing, the bodies an apply would write, and the apply.
+    "checkouts.list",
+    "checkouts.diff",
+    "checkouts.apply",
     // Words a person types into a turn already running (INPUT-10). The only client of the host
     // today is not a window with a message box that stays live while a turn runs.
     "turn.interject",

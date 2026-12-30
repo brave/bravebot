@@ -595,3 +595,186 @@ fn a_checkout_stays_locked_between_turns() {
     assert!(removed.is_empty(), "a sweep took {removed:?}");
     assert!(standing(&project, "c1").join("out.txt").exists());
 }
+
+/// Send `checkouts.apply` for `c1`, answer its questions with `decide`, and return the questions
+/// and the event it ended with. `None` stops the apply at that question instead of answering it.
+fn apply(
+    window: &mut Window,
+    session: &str,
+    decide: impl Fn(&Value) -> Option<&'static str>,
+) -> (Vec<Value>, Event) {
+    window.call("checkouts.apply", json!({"session": session, "id": "c1"}));
+    let until = std::time::Instant::now() + endpoint::LIMIT;
+    let mut asked = Vec::new();
+    loop {
+        assert!(std::time::Instant::now() < until, "the apply never ended");
+        let Ok(event) = window
+            .events
+            .recv_timeout(std::time::Duration::from_millis(10))
+        else {
+            continue;
+        };
+        match event.name {
+            "confirm.request" => {
+                asked.push(event.data.clone());
+                match decide(&event.data) {
+                    Some(decision) => window.call(
+                        "confirm.reply",
+                        json!({"session": session, "request": event.data["request"], "decision": decision}),
+                    ),
+                    None => window.call("turn.cancel", json!({"session": session})),
+                };
+            }
+            "checkouts.done" | "checkouts.error" => return (asked, event),
+            _ => {}
+        }
+    }
+}
+
+/// A window on a session whose one turn had a worker write `files` in checkout `c1`.
+fn with_a_kept_checkout(name: &str, files: &[&str]) -> (PathBuf, Window, String) {
+    let project = repository(name);
+    let mut rules = a_worker_writing("ASK-FOR-OUT", "WORKER-WRITES-OUT", files[0]);
+    for (at, file) in files.iter().enumerate().skip(1) {
+        rules[1].1.insert(
+            at,
+            endpoint::tool(
+                "write_file",
+                json!({"path": file, "contents": format!("from the delegate: {file}")}),
+            ),
+        );
+    }
+    let endpoint = serve(rules);
+    let (mut window, session) = Window::on(&project, &endpoint);
+    session_id(&window.turn(&session, "ASK-FOR-OUT"));
+    (project, window, session)
+}
+
+/// CHECKOUT-24: the window is told what the session keeps and what bringing it back would ask,
+/// and neither writes to the working directory or puts a question.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_window_lists_a_kept_checkout_and_shows_its_diff_without_writing() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (project, mut window, session) = with_a_kept_checkout("checkout-window-diff", &["out.txt"]);
+
+    let listed = window.call("checkouts.list", json!({"session": session}));
+    let looked = window.call("checkouts.diff", json!({"session": session, "id": "c1"}));
+
+    let row = &listed["checkouts"][0];
+    assert_eq!(row["id"], "c1", "{listed}");
+    assert_eq!(row["written"], json!(["out.txt"]), "{listed}");
+    assert_eq!(row["applied"], false);
+    assert_eq!(row["workedIn"], true);
+    assert_eq!(row["commit"].as_str().map(str::len), Some(40));
+    let files = looked["files"].as_array().expect("files");
+    assert_eq!(files.len(), 1, "{looked}");
+    assert_eq!(files[0]["path"], "out.txt");
+    assert!(
+        files[0]["changes"]
+            .to_string()
+            .contains("from the delegate: out.txt"),
+        "{looked}"
+    );
+    assert!(!project.join("out.txt").exists(), "a look wrote the file");
+    assert!(
+        window
+            .events
+            .try_iter()
+            .all(|event| event.name != "confirm.request"),
+        "a look put a question to the person"
+    );
+}
+
+/// CHECKOUT-24, CHECKOUT-14, CHECKOUT-17: the window brings a checkout back through the question a
+/// write asks, and a rewind takes the file away again.
+#[test]
+fn an_apply_from_the_window_writes_what_was_approved_and_a_rewind_takes_it_back() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (project, mut window, session) =
+        with_a_kept_checkout("checkout-window-apply", &["out.txt"]);
+
+    let (asked, done) = apply(&mut window, &session, |_| Some("approve"));
+
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(done.name, "checkouts.done", "{:?}", done.data);
+    assert_eq!(done.data["applied"], true, "{:?}", done.data);
+    assert_eq!(done.data["rewindable"], true, "{:?}", done.data);
+    assert_eq!(
+        std::fs::read_to_string(project.join("out.txt")).unwrap(),
+        "from the delegate: out.txt"
+    );
+    let listed = window.call("checkouts.list", json!({"session": session}));
+    assert_eq!(listed["checkouts"][0]["applied"], true, "{listed}");
+
+    window.call("session.rewind", json!({"session": session, "steps": 1}));
+
+    assert!(
+        !project.join("out.txt").exists(),
+        "the rewind left what the apply wrote"
+    );
+}
+
+/// CHECKOUT-24, CHECKOUT-14: a file the person declines is not written.
+#[test]
+fn a_declined_file_of_an_apply_from_the_window_is_not_written() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (project, mut window, session) =
+        with_a_kept_checkout("checkout-window-declined", &["out.txt"]);
+
+    let (asked, done) = apply(&mut window, &session, |_| Some("reject"));
+
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(done.name, "checkouts.done", "{:?}", done.data);
+    assert_eq!(done.data["applied"], false, "{:?}", done.data);
+    assert!(!project.join("out.txt").exists());
+}
+
+/// CHECKOUT-24: stopping an apply at its first question writes nothing and asks about no further
+/// file.
+#[test]
+fn a_stopped_apply_from_the_window_asks_about_no_further_file() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (project, mut window, session) =
+        with_a_kept_checkout("checkout-window-stopped", &["one.txt", "two.txt"]);
+
+    let (asked, done) = apply(&mut window, &session, |_| None);
+
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(done.name, "checkouts.done", "{:?}", done.data);
+    assert!(
+        done.data["text"].as_str().unwrap().contains("Stopped"),
+        "{:?}",
+        done.data
+    );
+    assert!(!project.join("one.txt").exists());
+    assert!(!project.join("two.txt").exists());
+}
+
+/// CHECKOUT-24: an id the session does not keep is refused before anything starts.
+#[test]
+fn an_apply_of_a_checkout_the_session_does_not_keep_is_refused() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (_, mut window, session) = with_a_kept_checkout("checkout-window-unknown", &["out.txt"]);
+
+    let refused = window.dispatch("checkouts.apply", json!({"session": session, "id": "c9"}));
+
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(
+        window
+            .events
+            .try_iter()
+            .all(|event| event.name != "checkouts.started"),
+        "an apply was started"
+    );
+}

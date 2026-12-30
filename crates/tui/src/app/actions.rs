@@ -866,6 +866,7 @@ impl Held<'_> {
             &mut confirmer,
             &mut trail,
             self.answers.trust.clone(),
+            &bravebot_core::cancel::Cancel::new(),
         ) {
             Ok(done) => {
                 self.answers.trust = done.trust;

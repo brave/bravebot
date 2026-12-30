@@ -91,7 +91,7 @@ What a delegate is, and what it may hold, is [delegation.md](delegation.md). Whi
 trusted and what a write does to that record is [trust-map.md](trust-map.md). Reading a repository
 without starting git is [tools/read-git.md](tools/read-git.md). Where a clause here changes one of
 those, that file says so at the place it changes. What the desktop front end shows of a checkout
-is not specified here.
+is [CHECKOUT-24](#CHECKOUT-24).
 
 ## What exists today
 
@@ -1180,7 +1180,7 @@ checkouts its delegates were given across turns, with their locks and the log of
 writes they are judged by, so a turn's workspace lists and numbers them as the one before did. It
 writes them into its record, takes a record's back when the session is opened again, as the
 terminal's resume does, and a fork made in the window starts with none. The window lists, shows and
-applies none; the planner's `apply_checkout` works as it does in the terminal. On Windows nothing is
+applies them ([CHECKOUT-24](#CHECKOUT-24)). On Windows nothing is
 removed, and `/checkouts` names each directory under this working directory's key that is a plain `c<number>`
 directory and not a link, that no record of the project lists and that this session does not keep,
 with its path, and says another session may be using it. It names none where a record cannot be read.
@@ -1388,6 +1388,35 @@ Built.
 `verified-by: bravebot_agent::turn::a_cancel_stops_a_setup_that_is_running_and_the_checkout_stays_kept`
 `verified-by: bravebot_agent::turn::stopping_a_delegate_stops_its_setup_and_does_not_cancel_the_turn`
 
+<a id="CHECKOUT-24"></a>
+### CHECKOUT-24: the desktop window lists a session's checkouts, shows what an apply would ask, and applies
+
+The window lists each kept checkout with its number, path, commit, size, whether it was applied, at
+most twenty of the names the delegate wrote, how many more there are, and how many files were
+written through a reference.
+
+Showing a checkout runs the apply up to each question and stops there. The window draws the
+questions the apply would put ([CHECKOUT-14](#CHECKOUT-14)). Nothing is written or removed, no
+credential finding is recorded, no write is recorded as answered and the checkout is not marked
+applied. The releases of file bytes for the person's screen are in the session's audit record.
+
+Applying from the window is the person's `/checkouts apply`: every file is asked about as a write
+is, a stop asks about no further file, the writes join the last turn's rewind point
+([CHECKOUT-17](#CHECKOUT-17)), and the trust map and the record are saved. Where there is no point
+to join, the window is told a rewind does not cover the writes.
+
+All three are refused while a turn or run is going in the session and before the person has answered
+about trust. A session opened through the host or a paired device is offered none of them, since
+showing a checkout sends file bytes and applying one writes them ([HOST-3](local-host.md#HOST-3)).
+
+`verified-by: bravebot_agent::turn::looking_at_a_checkout_shows_what_the_apply_would_ask_and_writes_nothing`
+`verified-by: bravebot_agent::turn::a_stopped_apply_brings_back_nothing_more`
+`verified-by: bravebot_ui_bridge::checkouts::the_window_lists_a_kept_checkout_and_shows_its_diff_without_writing`
+`verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_writes_what_was_approved_and_a_rewind_takes_it_back`
+`verified-by: bravebot_ui_bridge::checkouts::a_declined_file_of_an_apply_from_the_window_is_not_written`
+`verified-by: bravebot_ui_bridge::checkouts::a_stopped_apply_from_the_window_asks_about_no_further_file`
+`verified-by: bravebot_ui_bridge::checkouts::an_apply_of_a_checkout_the_session_does_not_keep_is_refused`
+
 ## Roads not taken
 
 - **The driver runs `git worktree add`.** git runs the programs the repository names
@@ -1438,11 +1467,6 @@ Built.
   the working directory's rule for that path and not a label carried from the file it was copied
   from. Whether a copy keeps its source's label, and whether the credential rules apply to a path
   they were not asked about when it was written, is not settled.
-- **Removals on apply.** Bringing back a removal needs a removal under the write gate, which no tool
-  has.
-- **Whether a desktop session gives checkouts before it can show them.** It gives them and keeps
-  them ([CHECKOUT-16](#CHECKOUT-16)). The window still needs to list, show and apply them, and has
-  an issue of its own to write.
 
 ## Known costs
 

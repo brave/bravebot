@@ -13773,6 +13773,7 @@ fn a_checkout_file_brought_back_over_a_vouched_file_in_another_encoding_is_refus
         &mut approving,
         &mut sink,
         trust,
+        &bravebot_core::cancel::Cancel::new(),
     )
     .expect("a kept checkout is applied");
 
@@ -82070,6 +82071,7 @@ fn a_typed_checkouts_apply_asks_about_each_recorded_file() {
         &mut declining,
         &mut sink,
         trust.clone(),
+        &bravebot_core::cancel::Cancel::new(),
     )
     .expect("a kept checkout is applied");
     assert_eq!(declining.seen.len(), 1, "the person was not asked");
@@ -82103,6 +82105,7 @@ fn a_typed_checkouts_apply_asks_about_each_recorded_file() {
         &mut approving,
         &mut sink,
         trust.clone(),
+        &bravebot_core::cancel::Cancel::new(),
     )
     .expect("a kept checkout is applied");
     assert_eq!(approving.seen.len(), 1, "{:#?}", approving.seen.len());
@@ -82135,6 +82138,7 @@ fn a_typed_checkouts_apply_asks_about_each_recorded_file() {
         &mut asked_nobody,
         &mut RecordingSink::new(),
         trust,
+        &bravebot_core::cancel::Cancel::new(),
     );
     assert!(missing.is_err(), "a checkout the session does not keep");
     assert!(asked_nobody.seen.is_empty());
@@ -82170,6 +82174,7 @@ fn a_checkout_file_whose_directory_leaves_the_working_directory_is_refused_befor
         &mut approving,
         &mut sink,
         trust,
+        &bravebot_core::cancel::Cancel::new(),
     )
     .expect("a kept checkout is applied");
 
@@ -82219,6 +82224,7 @@ fn a_checkout_file_that_cannot_land_does_not_stop_the_files_after_it() {
         &mut approving,
         &mut sink,
         trust,
+        &bravebot_core::cancel::Cancel::new(),
     )
     .expect("a kept checkout is applied");
 
@@ -82279,6 +82285,7 @@ fn a_typed_checkouts_apply_with_paths_asks_only_about_those_paths() {
             confirmer,
             &mut RecordingSink::new(),
             trust.clone(),
+            &bravebot_core::cancel::Cancel::new(),
         )
     };
 
@@ -84227,6 +84234,7 @@ fn an_edit_deny_rule_refuses_a_checkouts_removal() {
         &mut confirmer,
         &mut RecordingSink::new(),
         outcome.trust.clone(),
+        &bravebot_core::cancel::Cancel::new(),
     )
     .expect("an apply");
 
@@ -84300,6 +84308,7 @@ fn a_removal_of_a_file_that_is_not_text_says_its_contents_are_not_shown() {
         &mut confirmer,
         &mut RecordingSink::new(),
         outcome.trust.clone(),
+        &bravebot_core::cancel::Cancel::new(),
     )
     .expect("an apply");
 
@@ -84392,6 +84401,7 @@ fn a_removal_is_not_asked_about_for_a_link_a_directory_or_an_absent_file() {
         &mut confirmer,
         &mut RecordingSink::new(),
         outcome.trust.clone(),
+        &bravebot_core::cancel::Cancel::new(),
     )
     .expect("an apply");
 
@@ -84478,6 +84488,7 @@ fn a_file_left_out_of_a_checkout_is_never_removed() {
             &mut confirmer,
             &mut RecordingSink::new(),
             outcome.trust.clone(),
+            &bravebot_core::cancel::Cancel::new(),
         )
         .expect("an apply");
         assert!(
@@ -84560,6 +84571,7 @@ fn a_typed_checkouts_apply_brings_back_a_file_only_the_status_lists() {
             confirmer,
             &mut RecordingSink::new(),
             outcome.trust.clone(),
+            &bravebot_core::cancel::Cancel::new(),
         )
     };
 
@@ -143402,4 +143414,102 @@ fn a_kept_checkout_whose_status_is_declined_is_recorded_as_incomplete() {
     assert_eq!(records[0].1.paths, Vec::<String>::new());
     assert!(!records[0].1.complete, "{records:?}");
     assert_eq!(sink.blocked().count(), 0);
+}
+
+/// CHECKOUT-24. Looking at what an apply would bring back gives the questions that apply would put,
+/// writes and removes nothing, records no write answer and leaves the checkout open. Rejects a look
+/// that writes, or one built apart from the apply and so showing something else.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn looking_at_a_checkout_shows_what_the_apply_would_ask_and_writes_nothing() {
+    let (workspace, scratch, home, trust) = a_checkout_kept_after_a_worker_wrote(
+        "checkout-look",
+        &[("first.txt", "one"), ("second.txt", "two")],
+    );
+    let config = config_for("http://127.0.0.1:1");
+    let egress = bravebot_net::Egress::new();
+    let task = Task::new("/checkouts apply c1").with_home(Some(home.path.clone()));
+
+    let mut sink = RecordingSink::new();
+    let looked = turn::look_at_checkout_asked_for(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        "c1",
+        &[],
+        &mut sink,
+        trust.clone(),
+    )
+    .expect("a kept checkout is looked at");
+    assert!(!scratch.path.join("first.txt").exists(), "a look wrote");
+    assert!(!scratch.path.join("second.txt").exists(), "a look wrote");
+    assert_eq!(looked.left, "", "a look has lines about files it offers");
+    assert!(
+        !checkout_events(&sink)
+            .iter()
+            .any(|(_, detail)| detail.starts_with("applied from ")),
+        "the trail records an apply nobody asked for"
+    );
+    assert!(
+        workspace
+            .session_checkouts()
+            .iter()
+            .all(|checkout| !checkout.applied),
+        "a look closed the checkout"
+    );
+
+    let mut approving = RecordingConfirmer::approving();
+    turn::apply_checkout_asked_for(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        "c1",
+        &[],
+        &mut approving,
+        &mut RecordingSink::new(),
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("a kept checkout is applied");
+    assert_eq!(looked.questions, approving.seen);
+    assert_eq!(looked.questions.len(), 2);
+}
+
+/// CHECKOUT-14. A stop that arrives before a file is reached leaves that file and the rest where
+/// they are, although every question would have been answered yes. Rejects an apply that goes on
+/// writing under a mode that answers without asking.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_stopped_apply_brings_back_nothing_more() {
+    let (workspace, scratch, home, trust) = a_checkout_kept_after_a_worker_wrote(
+        "checkout-stopped",
+        &[("out.txt", "from the delegate")],
+    );
+    let config = config_for("http://127.0.0.1:1");
+    let egress = bravebot_net::Egress::new();
+    let task = Task::new("/checkouts apply c1").with_home(Some(home.path.clone()));
+    let cancel = bravebot_core::cancel::Cancel::new();
+    cancel.cancel();
+
+    let mut approving = RecordingConfirmer::approving();
+    let done = turn::apply_checkout_asked_for(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        "c1",
+        &[],
+        &mut approving,
+        &mut RecordingSink::new(),
+        trust,
+        &cancel,
+    )
+    .expect("a kept checkout is applied");
+
+    assert!(approving.seen.is_empty(), "asked: {:?}", approving.seen);
+    assert!(!done.applied, "{}", done.text);
+    assert!(done.text.contains("Stopped"), "{}", done.text);
+    assert!(!scratch.path.join("out.txt").exists());
 }

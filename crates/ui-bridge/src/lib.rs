@@ -48,6 +48,7 @@ pub mod background;
 pub mod bots;
 pub mod bridge;
 pub mod bug_report;
+mod checkouts;
 pub mod compaction;
 pub mod connectors;
 pub mod crash_notice;

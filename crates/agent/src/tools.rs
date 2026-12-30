@@ -8161,7 +8161,10 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
         } else {
             scanned.all()
         };
-        tools.recording().record(workspace.root(), &found);
+        // Not where the question is only being collected, since nothing lands (CHECKOUT-24).
+        if !confirmer.only_looks() {
+            tools.recording().record(workspace.root(), &found);
+        }
         if !scanned.refused().is_empty() {
             return credential_refusal(&shown_path, &scanned, edited_by_person);
         }
@@ -8253,6 +8256,9 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
             // it, and the trail must not credit the new mode with an answer they gave.
             let mode = tools.permission_mode.get();
             let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);
+            if confirmer.only_looks() {
+                return Produced::problem(String::new());
+            }
             // Who answered is the confirmer's word where it gives one, so a mode changed between
             // the read above and the confirmer's own look cannot leave a person's question
             // compared as if nobody was asked.
@@ -8455,6 +8461,9 @@ fn remove_from_the_workspace<S: Sink, C: Confirmer>(
     };
     let mode = tools.permission_mode.get();
     let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);
+    if confirmer.only_looks() {
+        return Produced::problem(String::new());
+    }
     let answered_by = crate::confirm::answered_by(who, || {
         matches!(
             mode,
@@ -9013,6 +9022,12 @@ fn bring_back_files<S: Sink, C: Confirmer>(
         .iter()
         .partition(|path| offered.removed.contains(*path));
     for relative in removals.into_iter().chain(writes) {
+        // A stop leaves the rest where they are, including the ones a permission mode would have
+        // answered without asking.
+        if tools.cancel.is_cancelled() {
+            said.push("Stopped: the remaining files were not brought back.".to_string());
+            break;
+        }
         let ask = json!({ "path": relative });
         let found = match path_argument(
             policy,
@@ -9094,13 +9109,15 @@ fn bring_back_files<S: Sink, C: Confirmer>(
         };
         // The driver's own sentence about one file, which is trusted whichever way the write
         // went: no byte of the file is in it.
-        said.push(
-            produced
-                .text
-                .clone()
-                .into_trusted()
-                .unwrap_or_else(|_| format!("{relative}: see the note beside this call")),
-        );
+        let line = produced
+            .text
+            .clone()
+            .into_trusted()
+            .unwrap_or_else(|_| format!("{relative}: see the note beside this call"));
+        // Empty for a file that was only looked at, which the question itself shows.
+        if !line.is_empty() {
+            said.push(line);
+        }
         // What the person typed at this file's question is kept for the call's result, which holds
         // one note, so each goes beside the line of the file it was typed at (PROMPT-12).
         if let Some(Ok(told)) = policy.take_note().map(Labelled::into_trusted) {
