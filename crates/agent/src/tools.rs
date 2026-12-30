@@ -17431,7 +17431,16 @@ fn spawn_entries<S: Sink, R: Reporter>(
          whose finishing only starts a waiting entry."
             .to_string()
     };
-    let body = if started.len() == 1 {
+    let body = if let Some(late) = late {
+        // The call's own answer covered the entries that started with it. This is the answer for
+        // one the driver starts later, which the turn gives the planner as a notice
+        // (DELEGATE-73).
+        format!(
+            "Entry {} of 'each' of your spawn_agent call has started: the {kind_name} delegate \
+             {named}. Its report will reach you when it is ready.",
+            late.at + 1
+        )
+    } else if started.len() == 1 {
         format!(
             "the {kind_name} delegate {named} has started. Its report will reach you when it is \
              ready, and you do not have to wait for it: carry on, or spawn another. When it is all \
@@ -17459,6 +17468,8 @@ fn spawn_entries<S: Sink, R: Reporter>(
             bravebot_core::policy::share_of_total(total, tasks.len())
         )),
         None if !waiting.is_empty() => None,
+        // Said by the call's answer, for every entry at once.
+        _ if late.is_some() => None,
         total => budget_sentence(
             total,
             tasks.len(),
@@ -17606,8 +17617,12 @@ fn spawn_entries<S: Sink, R: Reporter>(
 
 /// How the start of one board task came out (DELEGATE-38).
 pub(crate) enum TaskStart {
-    /// The delegate was started.
-    Started(Vec<(crate::report::DelegateId, crate::delegate::Seeded)>),
+    /// The delegate was started, with what the driver says of the start: its number, what it
+    /// was started without (DELEGATE-33) and what its checkout holds (CHECKOUT-23).
+    Started(
+        Vec<(crate::report::DelegateId, crate::delegate::Seeded)>,
+        String,
+    ),
     /// The turn already has as many delegates running as its ceiling allows. The task keeps its
     /// place and starts when a running delegate ends.
     WaitsForAPlace,
@@ -17689,6 +17704,7 @@ fn started_with(
             false => TaskStart::Refused(produced.text.into_trusted().unwrap_or_default()),
         };
     }
+    let said = produced.text.into_trusted().unwrap_or_default();
     TaskStart::Started(
         produced
             .delegate
@@ -17698,6 +17714,7 @@ fn started_with(
                 (id, seeded)
             })
             .collect(),
+        said,
     )
 }
 

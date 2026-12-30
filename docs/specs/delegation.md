@@ -4135,10 +4135,17 @@ dependencies' reports ([DELEGATE-40](#DELEGATE-40)): a trusted report is shown w
 named, and any other is a reference. The report is never added to the task, and the driver reads
 nothing in it. The planner is still given every report as usual.
 
+When the driver starts a waiting entry it tells the planner in a notice of its own: the entry's
+number in `each`, its delegate's name, and what the call's answer says of an entry that started with
+it, such as what it was started without ([DELEGATE-33](#DELEGATE-33)) and what its checkout holds
+([CHECKOUT-23](checkouts.md#CHECKOUT-23)).
+
 A dependency that did not finish leaves the entry unstarted, and every entry waiting for that one,
 and the planner is told which in the driver's words. "Finished" is the driver's own record of how
 the run ended ([DELEGATE-37](#DELEGATE-37)). Waiting entries are likewise dropped, and said to be,
 when the turn is stopped, has no more tool calls, or has reached a limit a person gave the run.
+A turn that ends in an error does the same for every entry still waiting, one whose dependency has
+just finished included, so the conversation says which did not start.
 A turn does not end while an entry waits to be started. Waiting entries belong to the turn and are
 never saved with the session. None of this uses the swarm board, and it is the same with `swarm` on
 or off.
@@ -4149,6 +4156,7 @@ read a report and make the next call, and copies the report into that call's wor
 `verified-by: bravebot_agent::turn::an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_request_between`
 `verified-by: bravebot_agent::turn::an_entry_after_a_delegate_that_did_not_finish_is_not_started_and_the_planner_is_told`
 `verified-by: bravebot_agent::turn::a_waiting_entry_the_ceiling_refuses_starts_when_a_place_frees`
+`verified-by: bravebot_agent::turn::an_entry_started_later_tells_the_planner_its_number_and_what_it_was_started_without`
 `verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_once_the_run_has_reached_its_limit`
 `verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_with_too_little_of_the_time_limit_left`
 `verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_once_the_run_has_no_tool_calls_left`
@@ -4204,6 +4212,7 @@ the delegate has to hold them as files.
 `verified-by: bravebot_agent::turn::a_delegate_hands_a_reference_on_to_a_delegate_of_its_own`
 `verified-by: bravebot_agent::turn::an_entry_that_waits_is_handed_the_references_of_its_call`
 `verified-by: bravebot_agent::turn::a_call_that_cannot_hand_its_references_starts_no_delegate`
+`verified-by: bravebot_agent::turn::a_definition_asking_for_a_checkout_cannot_be_handed_references`
 
 ## Known costs
 

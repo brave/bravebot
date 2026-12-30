@@ -31556,6 +31556,12 @@ five
                 Labelled::new(1u8, Label::untrusted_public()),
             )
             .expect("a choice");
+            own.defer_directory(
+                SlotId::new("ref:3"),
+                "NAME-FROM-A-LISTING",
+                Label::untrusted_public(),
+            )
+            .expect("a directory");
             let mut sink = RecordingSink::new();
             let mut policy = open_policy(&mut sink);
 
@@ -31575,6 +31581,7 @@ five
                     "reference 2 names no",
                 ),
                 (vec![argument("ref:2")], "reference 1 names no"),
+                (vec![argument("ref:3")], "reference 1 names no"),
                 (
                     vec![argument("ref:0"), argument("ref:0")],
                     "reference 2 repeats",

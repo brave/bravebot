@@ -1202,7 +1202,7 @@ fn a_delegate_a_board_task_starts_is_reported_with_no_spawning_call() {
     let started = with_tools(&workspace, |tools| {
         start_task(&mut policy, tools, &mut reporter, "reader", None, "x", &[])
     });
-    assert!(matches!(started, TaskStart::Started(_)));
+    assert!(matches!(started, TaskStart::Started(..)));
     assert_eq!(reporter.delegated.len(), 1);
     assert_eq!(reporter.delegated[0].spawned_by, None);
 }

@@ -749,10 +749,10 @@ impl SlotStore {
     pub fn command_of(&self, id: &SlotId) -> Option<&str> {
         // A handed slot is for processors and effects. Releasing what a program printed to the
         // planner is left to the run that ran it (DELEGATE-74).
-        if self.handed.contains(id) {
-            return None;
-        }
-        self.slots.get(id).and_then(|entry| entry.printed_by())
+        self.slots
+            .get(id)
+            .and_then(|entry| entry.printed_by())
+            .filter(|_| a_slot_may_be_offered_as_output(self.handed.contains(id)))
     }
 
     /// Record that a slot holds a picture of this media type.
@@ -1236,6 +1236,18 @@ impl SlotWriter<'_> {
 fn a_slot_may_be_an_effects_input(decoded: bool, carried: bool) -> bool {
     // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
     !decoded && !carried
+}
+
+/// Whether a slot may be offered as command output, which is what lets `read_output` ask to show
+/// it to the planner: not where it was handed to this delegate by the one that started it
+/// (DELEGATE-74).
+///
+/// [`SlotStore::command_of`] asks this of the store's own record of what it was handed, and no
+/// byte of the slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == !handed))]
+fn a_slot_may_be_offered_as_output(handed: bool) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    !handed
 }
 
 /// The shape of quarantined content: everything anyone outside the slot store may know.

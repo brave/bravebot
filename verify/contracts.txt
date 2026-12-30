@@ -306,6 +306,7 @@ crates/core/src/scope.rs::flagged: r => ensures (r@.len() == 0) == (!flags.proje
 crates/core/src/scope.rs::covers: r => ensures (r is Covered) == crate::spec::scope_covered(*self, *current),
 crates/core/src/slot.rs::as_str: r => ensures r@ == crate::policy::spec_slot_name(*self),
 crates/core/src/slot.rs::a_slot_may_be_an_effects_input: r => ensures r ==> !decoded, r ==> !carried, (!decoded && !carried) ==> r,
+crates/core/src/slot.rs::a_slot_may_be_offered_as_output: r => ensures r == !handed
 crates/core/src/swarm_record.rs::kept_of: r => ensures r.0 == (label.integrity == Integrity::Trusted), r.1 == (label.integrity != Integrity::Trusted), r.2 == (label.integrity == Integrity::Trusted),
 crates/core/src/trust.rs::weakest_decision: r => ensures r is None <==> matching@.len() == 0, r is Some ==> exists|i: int| 0 <= i < matching@.len() && #[trigger] matching@[i] == r->Some_0, r is Some ==> forall|i: int| 0 <= i < matching@.len() ==> crate::spec::grants_no_more(r->Some_0, #[trigger] matching@[i]),
 crates/core/src/trust.rs::weakest_decision/loop: invariant 1 <= at <= matching.len(), exists|i: int| 0 <= i < at && #[trigger] matching@[i] == weakest, forall|i: int| 0 <= i < at ==> crate::spec::grants_no_more(weakest, #[trigger] matching@[i]), decreases matching.len() - at,

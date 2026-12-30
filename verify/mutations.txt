@@ -1686,6 +1686,10 @@ mutation: a_goal_meets_a_validation refuses a goal for a delegate that validates
 file: crates/core/src/policy.rs
 replace: goal_named && validates => goal_named
 
+mutation: a_slot_may_be_offered_as_output offers a handed slot as command output, which read_output may release
+file: crates/core/src/slot.rs
+replace: !handed => true
+
 mutation: share_of_total gives each delegate of a call the whole total, so the delegates carry the total once each
 file: crates/core/src/policy.rs
 replace: total / count as u64 => total

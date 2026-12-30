@@ -73141,6 +73141,60 @@ fn a_call_that_cannot_hand_its_references_starts_no_delegate() {
     }
 }
 
+/// DELEGATE-74. A definition that asks for a checkout of its own is refused the references as a
+/// call's `isolation` is, on a later entry too, and no entry of the call starts.
+///
+/// Rejects: a gate that reads only the call's `isolation`, or only the first entry's kind.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_definition_asking_for_a_checkout_cannot_be_handed_references() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-to-a-builder");
+    repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+    let home = Scratch::new("handed-to-a-builder-home");
+    define(
+        &home,
+        "builder",
+        "kind: checker\nisolation: checkout\n",
+        "BUILD",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![(
+        "ASK-HANDED",
+        vec![
+            tool_request("list_files", r#"{"directory":"."}"#),
+            tool_request(
+                "spawn_agent",
+                r#"{"kind":"reader","task":"NEVER-STARTED","references":["ref:1"],"each":["one",{"kind":"builder","task":"two"}]}"#,
+            ),
+            reply_with("done"),
+        ],
+    )]);
+    turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-HANDED").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::Conversation::new(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new("/work"),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+    let requests = every_request(&received);
+    assert_eq!(requests.len(), 3, "a delegate was started: {requests:#?}");
+    assert!(
+        requests[2].contains("cannot be given to a delegate that works in a checkout"),
+        "{}",
+        requests[2]
+    );
+}
+
 /// DELEGATE-74. A delegate uses a handed reference as `path_ref` and `contents_ref`: it reads the
 /// file again, copies it and replaces it, with the person approving each write, and no planner is
 /// shown its name or its bytes.
@@ -73379,7 +73433,8 @@ fn a_waiting_entry_is_not_started_once_the_run_has_reached_its_limit() {
             vec![reply_with_usage("THE-EARLIER-REPORT", 15_000, 5_000)],
         ),
     ]);
-    let ended = turns::run_cancellable(
+    let mut conversation = bravebot_agent::Conversation::new();
+    let ended = turn::resume(
         &config_for(&endpoint),
         &bravebot_net::Egress::new(),
         &workspace,
@@ -73388,12 +73443,16 @@ fn a_waiting_entry_is_not_started_once_the_run_has_reached_its_limit() {
             tokens: Some(10_000),
             seconds: None,
         }),
+        &mut conversation,
         &mut bravebot_agent::confirm::ApproveWrites,
         &mut Watched::default(),
         &mut RecordingSink::new(),
         trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
         &bravebot_core::cancel::Cancel::new(),
-    );
+    )
+    .outcome;
     assert!(
         matches!(
             ended,
@@ -73410,6 +73469,22 @@ fn a_waiting_entry_is_not_started_once_the_run_has_reached_its_limit() {
             .any(|body| body.contains("NEVER-SECOND") && !body.contains("ASK-LIMITED-CHAIN")),
         "an entry was started after the run reached its limit"
     );
+    assert!(
+        was_said(
+            &conversation,
+            "Entry 2 of 'each' of your spawn_agent call was not started: the run has reached \
+             its limit."
+        ),
+        "the conversation does not say the second entry was not started"
+    );
+}
+
+/// Whether some message of the conversation holds `said`.
+fn was_said(conversation: &bravebot_agent::Conversation, said: &str) -> bool {
+    conversation
+        .messages()
+        .iter()
+        .any(|stored| stored.message.content.text().contains(said))
 }
 
 /// A run of two entries, the second after the first, and the requests each run sent. The first
@@ -73574,17 +73649,22 @@ fn a_stop_as_a_delegate_ends_starts_nothing_that_waited_for_it() {
         cancel: cancel.clone(),
         started: 0,
     };
-    let ended = turns::run_cancellable(
+    let mut conversation = bravebot_agent::Conversation::new();
+    let ended = turn::resume(
         &config_for(&endpoint),
         &bravebot_net::Egress::new(),
         &workspace,
         &Task::new("ASK-BOUNDED-CHAIN"),
+        &mut conversation,
         &mut bravebot_agent::confirm::ApproveWrites,
         &mut reporter,
         &mut RecordingSink::new(),
         trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
         &cancel,
-    );
+    )
+    .outcome;
     assert!(
         matches!(ended, Err(bravebot_agent::TurnError::Cancelled { .. })),
         "the turn did not end as stopped"
@@ -73593,6 +73673,13 @@ fn a_stop_as_a_delegate_ends_starts_nothing_that_waited_for_it() {
     assert!(
         !the_second_entry_asked(&every_request(&received)),
         "a stopped turn sent the second entry's task"
+    );
+    assert!(
+        was_said(
+            &conversation,
+            "Entry 2 of 'each' of your spawn_agent call was not started: the turn was stopped."
+        ),
+        "the conversation does not say the second entry was not started"
     );
 }
 
@@ -131583,6 +131670,65 @@ fn a_fan_out_from_a_run_that_cannot_write_says_once_that_each_was_started_withou
         told.matches("started without").count(),
         1,
         "the sentence was not said once for the call"
+    );
+}
+
+/// DELEGATE-73, DELEGATE-33. An entry the driver starts later is told of as one the call starts:
+/// the planner is given its number and what it was started without.
+///
+/// Rejects: a late start whose message is dropped, and one that says it of the whole call.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_entry_started_later_tells_the_planner_its_number_and_what_it_was_started_without() {
+    let scratch = Scratch::new("reach-late-entry");
+    let home = Scratch::new("reach-late-entry-home");
+    define(&home, "checker-lead", "kind: checker\n", "LEAD-BODY");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "LATE-TASK",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"SHARED-HALF","each":["ENTRY-ONE",{"task":"ENTRY-TWO","after":1}]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("one is back"),
+                reply_with("delegates finished"),
+            ],
+        ),
+        ("ENTRY-TWO", vec![reply_with("two")]),
+        ("ENTRY-ONE", vec![reply_with("one")]),
+    ]);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &addressed("LATE-TASK", &home, "checker-lead"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    assert_eq!(reporter.delegated.len(), 2, "both delegates should start");
+    let requests: Vec<String> = received.try_iter().collect();
+    let told = requests
+        .iter()
+        .rfind(|body| body.contains("LATE-TASK"))
+        .expect("the planner asked");
+    let number = reporter.delegated[1].id;
+    assert!(
+        told.contains(&format!(
+            "Entry 2 of 'each' of your spawn_agent call has started: the worker delegate \
+             {number}. Its report will reach you when it is ready. It was started without \
+             writing files, because the run that started it does not hold it."
+        )),
+        "the planner was not told of the late start: {told}"
     );
 }
 

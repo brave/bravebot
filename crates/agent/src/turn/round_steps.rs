@@ -3182,7 +3182,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
                 &instruction,
                 &reports,
             ) {
-                tools::TaskStart::Started(seeded) => started.push((at, id, seeded)),
+                tools::TaskStart::Started(seeded, _) => started.push((at, id, seeded)),
                 // The ceiling lifts when a running delegate ends, so the pass stops and the task
                 // and the ones after it keep their places for the next. A task that holds a slot
                 // of a pool keeps it until it starts.
@@ -3408,7 +3408,17 @@ where
                 tools::start_entry(policy, &mut tools, reporter, ready)
             };
             let seeded = match outcome {
-                tools::TaskStart::Started(seeded) => seeded,
+                tools::TaskStart::Started(seeded, said) => {
+                    // What the call's own answer says of an entry that started with it: without
+                    // this the planner never learns the number, what the delegate was started
+                    // without, or what its checkout holds (DELEGATE-33, CHECKOUT-23).
+                    conversation.push_composed_from(
+                        Message::user(said),
+                        Composed::Notice,
+                        Provenance::Driver,
+                    );
+                    seeded
+                }
                 tools::TaskStart::WaitsForAPlace if !delegates.is_empty() => break,
                 tools::TaskStart::WaitsForAPlace => {
                     let said = chain.borrow_mut().refused(

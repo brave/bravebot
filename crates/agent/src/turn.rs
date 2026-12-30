@@ -5239,6 +5239,21 @@ where
                 state.beside,
             );
         }
+        // A turn that ends this way reaches no further start, so an entry whose dependency has
+        // finished is dropped here and said to be (DELEGATE-73).
+        if let Err(error) = &result {
+            let why = match error {
+                TurnError::Cancelled { .. } => "the turn was stopped.",
+                TurnError::LimitReached(_) => "the run has reached its limit.",
+                _ => "the turn ended with an error.",
+            };
+            round_steps::drop_waiting_entries(
+                &mut state,
+                &mut *channels.conversation,
+                &mut channels.reporter,
+                why,
+            );
+        }
         result
     });
     let conversation = &mut *channels.conversation;
