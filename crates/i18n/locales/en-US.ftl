@@ -329,6 +329,9 @@ agents-given-no-name = --agents has an entry with an empty name, or one with spa
 agents-given-entry-not-an-object = { $definition } was refused: it is not a JSON object
 agents-given-value = { $definition } was refused: { $key } does not take a value of that JSON type
 agents-given-name-key = { $definition } was refused: the name of an entry is its key, so it takes no name key
+# $key is a typed key whose value is a JSON array, such as "writes". Spaces and commas separate names,
+# so an element holding one would be read as two.
+agents-given-not-one-name = { $definition } was refused: { $key } has an array element that is not read as one name, as one holding a space or a comma is not
 # "memory" and "isolation" are the values of $key, typed keys.
 agents-given-needs-a-path = { $definition } was refused: { $key } needs a file on disk, which an entry of --agents does not have
 # The flag is --system-prompt or --append-system-prompt, as typed.

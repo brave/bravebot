@@ -1273,7 +1273,18 @@ fn given_entry(name: &str, entry: &serde_json::Value) -> Result<(String, Read), 
                         if LISTS.contains(&read) && items.iter().all(Value::is_string) =>
                     {
                         let names: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
-                        on_one_line(&names.join(", "))
+                        let line = on_one_line(&names.join(", "));
+                        // The line is split again as a file's is. An element holding a separator
+                        // would become two names, and a `writes` pattern split in two covers
+                        // files the entry did not name.
+                        if names_in(&line) != names {
+                            return Err(t!(
+                                agents_given_not_one_name,
+                                definition = &origin,
+                                key = key
+                            ));
+                        }
+                        line
                     }
                     // A server declared inline, as other agents write one. It selects no
                     // server, and the colon is how a file's line says the same.

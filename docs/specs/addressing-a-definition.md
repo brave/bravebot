@@ -861,7 +861,9 @@ as one in a project's file is, since a definition file declares one only in `~/.
 ([DELEGATE-65](delegation.md#DELEGATE-65)). The value is read and checked
 once, before any turn, by the loader a file goes through, and one bad entry ends the run with the
 sentence a file gets for the same fault. A value of a JSON type a key does not take is such a fault,
-since dropping it would drop a limit. The exception is `mcpServers` written as an object, or as an
+since dropping it would drop a limit. So is an array element that would not be read as one name, such
+as a `writes` pattern holding a space or a comma, since splitting it would cover files the entry did
+not name. The exception is `mcpServers` written as an object, or as an
 array holding one: it declares a server inline, which selects no server and is reported
 ([DELEGATE-24](delegation.md#DELEGATE-24)).
 

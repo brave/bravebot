@@ -1728,4 +1728,26 @@ fn a_bad_entry_of_agents_is_refused() {
     assert!(agents::check_given(r#"{"x": "reader"}"#).is_err());
     assert!(agents::check_given("[]").is_err());
     assert!(agents::check_given("{").is_err());
+
+    assert_eq!(
+        entry(r#""kind": "worker", "writes": ["docs/**", "src/a.rs"]"#),
+        Ok(())
+    );
+    for element in [
+        r#""docs/My Notes/**""#,
+        r#""a,b""#,
+        r#"" docs/**""#,
+        r#""a\nb""#,
+        r#""a(\nb)""#,
+        r#""""#,
+        r#""-""#,
+        r#""(", "docs/**""#,
+    ] {
+        let fields = format!(r#""kind": "worker", "writes": [{element}]"#);
+        let refused = entry(&fields).expect_err(&fields);
+        assert!(
+            refused.starts_with("--agents x was refused: writes has an array element"),
+            "{fields}: {refused}"
+        );
+    }
 }
