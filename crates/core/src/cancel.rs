@@ -1340,6 +1340,9 @@ mod tests {
             !planner.decline_seen_question(),
             "an unshown question was declined"
         );
+        // A wrongful decline would show as `ask` returning within its 50 ms poll of the slot. Nothing
+        // is signalled when a decline is refused, so the test waits two polls for a return that
+        // must not come.
         assert!(
             done_rx
                 .recv_timeout(std::time::Duration::from_millis(100))
