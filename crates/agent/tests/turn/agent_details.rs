@@ -148,6 +148,9 @@ fn the_preview_lists_what_a_real_addressed_run_and_a_real_delegate_were_offered(
         ("shipper", "kind: worker\nisolation: checkout\n"),
         // A `spawns:` line naming no definition leaves the delegate nothing to start.
         ("lonely", "kind: worker\nspawns: nosuch\n"),
+        // The delegate has `need_input` appended to its parent's list, which does not hold it
+        // (DELEGATE-72).
+        ("asker", "kind: reader\ntools: read_file, need_input\n"),
     ] {
         let scratch = Scratch::new(&format!("details-agree-{name}"));
         let home = Scratch::new(&format!("details-agree-{name}-home"));

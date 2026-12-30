@@ -755,8 +755,10 @@ uses meet as the kind does.
 `/agent <name> details` answers in the transcript with the definition's name, kind and origin, then
 the tools a turn the person addresses to it is offered and the tools a delegate a planner starts
 under its name is offered, side by side. For each tool present in one list and absent from the other
-it says why, and for each run it says where the run would write: nowhere, the working directory, or
-a checkout of its own where the definition asks for one. A definition no planner may start
+it says why, except that a tool only the delegate is offered, such as `need_input`
+([DELEGATE-72](delegation.md#DELEGATE-72)), is named with no further reason. For each run it says
+where the run would write: nowhere, the working directory, or a checkout of its own where the
+definition asks for one. A definition no planner may start
 ([ADDRESS-14](#ADDRESS-14)) shows the direct run only and says so. A definition with an `answer:`
 shape is asked once with no tools and no servers ([DELEGATE-66](delegation.md#DELEGATE-66)), so its
 delegated run lists no tools, writes nowhere, and the difference lines give the shape as the reason.

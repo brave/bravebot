@@ -19,10 +19,10 @@ use bravebot_core::policy::{Policy, ReleasePlan};
 use bravebot_core::value::Labelled;
 
 use super::setup::{
-    arming_for, delegate_may_delegate, named_in_full, offer_retained_loads, offered_tools,
-    precommit_routing, scheduling_for,
+    arming_for, delegate_may_delegate, inherit_need_input, named_in_full, offer_retained_loads,
+    offered_tools, precommit_routing, scheduling_for,
 };
-use super::{Task, held};
+use super::{Inherited, Task, held};
 use crate::tools;
 use crate::workspace::Workspace;
 
@@ -248,6 +248,11 @@ fn delegated_tools(
     // where that leaves a definition it may start.
     let mut policy = policy.within(&spec);
     policy.install_delegates(definitions.clone());
+    // The planner's own turn answers a delegate's question where its list holds `job_output`, and
+    // the delegate is then sent that list with `need_input` added where its definition names it
+    // (DELEGATE-72).
+    let parent_may_answer = Inherited::may_answer(&parent);
+    inherit_need_input(&mut parent, &spec, parent_may_answer);
     let may_delegate = delegate_may_delegate(&spec, policy.delegates());
     let in_a_checkout = spec.asks_for_checkout();
     let loads = servers_deferred(config, session, &spec_held);
@@ -255,6 +260,8 @@ fn delegated_tools(
         .into_iter()
         .filter(|tool| match tool.as_str() {
             "load_tool" => loads,
+            // Dispatched by its own rule and not by the capability check below (DELEGATE-72).
+            "need_input" => true,
             _ => tools::team_may_call(
                 tool,
                 &spec_held,
