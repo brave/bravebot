@@ -30705,6 +30705,10 @@ fn one_repair_request_makes_a_reply_match_the_output_schema() {
     assert_eq!(result["reply"], r#"{"verdict":"pass"}"#);
     assert_eq!(result["tokens"]["total"], 51, "{stdout}");
     assert_eq!(result["tokens"]["output"], 9, "{stdout}");
+    let id = result["session"].as_str().expect(&stdout);
+    let record = saved_record_in(&scratch.path, id);
+    assert_eq!(record["tokens"], 51, "{record}");
+    assert_eq!(record["spend"]["1"], 51, "{record}");
 
     let asked = requests(&gateway);
     assert_eq!(asked.len(), 2, "{asked:?}");
