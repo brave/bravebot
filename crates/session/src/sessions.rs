@@ -1991,10 +1991,12 @@ fn in_the_stores(state: &Path, path: &Path) -> bool {
     linked
         || spellings.iter().any(|state| {
             path == state.join("AGENTS.md")
-                || ["facts", "projects", "ctr"].into_iter().any(|store| {
-                    path.strip_prefix(state.join(store))
-                        .is_ok_and(|rest| rest.components().next().is_some())
-                })
+                || ["facts", "projects", "ctr", "procedures"]
+                    .into_iter()
+                    .any(|store| {
+                        path.strip_prefix(state.join(store))
+                            .is_ok_and(|rest| rest.components().next().is_some())
+                    })
         })
 }
 

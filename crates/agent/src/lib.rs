@@ -83,6 +83,7 @@ pub mod plugin_source;
 pub mod plugins;
 pub mod pools;
 pub mod preamble;
+pub mod procedures;
 pub mod processor;
 pub mod programs;
 pub mod reach;

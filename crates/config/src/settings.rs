@@ -190,6 +190,9 @@ const SWARM_KEY: &str = "swarm";
 /// The key that turns condition-transition-reasoning memory on (CTR-1).
 const CTR_MEMORY_KEY: &str = "ctrMemory";
 
+/// The key that turns procedure memory on (PROCMEM-1).
+const PROCEDURE_MEMORY_KEY: &str = "procedureMemory";
+
 /// The key that sets how many messages a swarm's board accepts in all (DELEGATE-54).
 ///
 /// Named as a constant for the reason [`SWARM_KEY`] is.
@@ -402,6 +405,7 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // choose whether a session runs a team (DELEGATE-36).
     (SWARM_KEY, Entitled::OwnOrNamed),
     (CTR_MEMORY_KEY, Entitled::OwnOrNamed),
+    (PROCEDURE_MEMORY_KEY, Entitled::OwnOrNamed),
     // The count refuses messages between delegates once it is spent, so a checkout's file, which
     // arrives with a clone, would be choosing when a person's team stops being able to talk. The
     // same file could also raise it past what the person allowed (DELEGATE-54).
@@ -846,6 +850,7 @@ const READ_KEYS: &[&str] = &[
     "summaryModel",
     SWARM_KEY,
     CTR_MEMORY_KEY,
+    PROCEDURE_MEMORY_KEY,
     SWARM_MESSAGE_ALLOWANCE_KEY,
     SWARM_MESSAGE_CHARACTERS_KEY,
     SWARM_MESSAGES_HELD_UNREAD_KEY,
@@ -1133,6 +1138,9 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a session with
     /// condition records off (CTR-1).
     ctr_memory: Option<bool>,
+    /// What the top-level `procedureMemory` key said, if it said a boolean. Unset leaves
+    /// procedure records off (PROCMEM-1).
+    procedure_memory: Option<bool>,
     /// What the top-level `swarmMessageAllowance` key said, if it said a whole positive count.
     ///
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a board with no
@@ -2643,6 +2651,7 @@ impl Settings {
             object(root, ACP_BLOCK).and_then(|block| flag(block, SLASH_COMMANDS_NAME));
         settings.swarm = flag(root, SWARM_KEY);
         settings.ctr_memory = flag(root, CTR_MEMORY_KEY);
+        settings.procedure_memory = flag(root, PROCEDURE_MEMORY_KEY);
         settings.swarm_message_allowance = positive(root.get(SWARM_MESSAGE_ALLOWANCE_KEY));
         settings.resource_pools = object(root, RESOURCE_POOLS_KEY)
             .map(|pools| {
@@ -3697,6 +3706,7 @@ impl Settings {
             && self.slash_commands.is_none()
             && self.swarm.is_none()
             && self.ctr_memory.is_none()
+            && self.procedure_memory.is_none()
             && self.swarm_message_allowance.is_none()
             && self.resource_pools.is_empty()
             && self.model_names.is_empty()
@@ -3910,6 +3920,12 @@ impl Settings {
         self.ctr_memory == Some(true)
     }
 
+    /// Whether approved procedure records are offered (PROCMEM-1). Off where the key is absent,
+    /// where its value is not a boolean, and where it is `false`.
+    pub fn procedure_memory(&self) -> bool {
+        self.procedure_memory == Some(true)
+    }
+
     /// How many messages the board of a swarm accepts in all, which only the person's own file and
     /// the file `--settings` names can say (DELEGATE-54).
     ///
@@ -4092,6 +4108,7 @@ impl Settings {
                 [
                     // In this array because one more `chain` overflows the CLI's query depth.
                     (self.ctr_memory.is_some(), CTR_MEMORY_KEY),
+                    (self.procedure_memory.is_some(), PROCEDURE_MEMORY_KEY),
                     (self.max_delegate_depth.is_some(), MAX_DELEGATE_DEPTH_KEY),
                     (self.max_delegate_rounds.is_some(), MAX_DELEGATE_ROUNDS_KEY),
                     (
@@ -12806,6 +12823,7 @@ mod tests {
         ("acp.slashCommands", false, false),
         ("swarm", false, false),
         ("ctrMemory", false, false),
+        ("procedureMemory", false, false),
         ("swarmMessageAllowance", false, false),
         ("maxDelegateDepth", false, false),
         ("maxDelegateRounds", false, false),
@@ -14809,6 +14827,45 @@ mod tests {
             assert!(!Settings::parse(text).swarm(), "{text:?} turned swarm on");
         }
         assert!(!Settings::default().swarm());
+    }
+
+    /// PROCMEM-1: only a boolean `true` from the person's own file or the named one turns procedure
+    /// records on. Rejects: a default of `true`, a truthy value, and a checkout layer obeyed.
+    #[test]
+    fn only_the_persons_boolean_true_turns_procedure_memory_on() {
+        let on = r#"{"procedureMemory": true}"#;
+        let settings = Settings::parse(on);
+        assert!(settings.procedure_memory());
+        assert!(!settings.is_empty());
+        for text in [
+            "{}",
+            r#"{"procedureMemory": false}"#,
+            r#"{"procedureMemory": "true"}"#,
+            r#"{"procedureMemory": 1}"#,
+        ] {
+            assert!(
+                !Settings::parse(text).procedure_memory(),
+                "{text:?} turned it on"
+            );
+        }
+        assert!(
+            Layers::new("procedures-home")
+                .global(on)
+                .read()
+                .procedure_memory()
+        );
+        assert!(
+            Layers::new("procedures-named")
+                .named(on)
+                .read()
+                .procedure_memory()
+        );
+        let checkout = Layers::new("procedures-checkout")
+            .project(on)
+            .local(on)
+            .read();
+        assert!(!checkout.procedure_memory());
+        assert_eq!(checkout.not_obeyed("procedureMemory").count(), 2);
     }
 
     /// CTR-1: only a boolean `true` from the person's own file or the named one turns condition

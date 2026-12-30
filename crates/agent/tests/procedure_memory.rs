@@ -1,0 +1,272 @@
+//! PROCMEM-1, PROCMEM-3 and PROCMEM-4: what a whole turn does with a failed check, with and without
+//! the setting.
+
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+
+use bravebot_agent::procedures::Store;
+use bravebot_agent::turn::{self, Task};
+use bravebot_agent::workspace::Workspace;
+use bravebot_core::event::RecordingSink;
+use std::path::PathBuf;
+
+#[path = "../test-support/mock_model.rs"]
+mod mock_model;
+
+const BODY: &str = "Regenerate the schema first.";
+const HEADING: &str = "The check failed. The user wrote and approved this procedure record for it.";
+const CHECK: &str = "cat built.txt";
+
+/// A state directory and a project beside it.
+struct Place {
+    root: PathBuf,
+    home: PathBuf,
+}
+
+impl Place {
+    fn new(name: &str) -> Place {
+        let root = std::env::temp_dir().join(format!(
+            "bravebot-agent-procedures-{}-{name}",
+            std::process::id()
+        ));
+        if root.exists() {
+            std::fs::remove_dir_all(&root).expect("clear");
+        }
+        let home = root.join("state");
+        std::fs::create_dir_all(root.join("work")).expect("work");
+        std::fs::create_dir_all(home.join("procedures")).expect("state");
+        Place { root, home }
+    }
+
+    fn workspace(&self) -> Workspace {
+        Workspace::new(self.root.join("work")).expect("workspace")
+    }
+
+    fn store(&self) -> Store {
+        Store::of(&self.home, self.workspace().root(), true)
+    }
+
+    fn write_record(&self, body: &str) {
+        std::fs::write(
+            self.store().path("schema"),
+            format!("---\ncheck: {CHECK}\n---\n{body}\n"),
+        )
+        .expect("record");
+    }
+
+    /// A turn whose model runs each of `calls` and then answers. Returns what the turn sent and
+    /// the notices it gave.
+    fn turn(
+        &self,
+        workspace: &Workspace,
+        on: bool,
+        calls: &[(&str, serde_json::Value)],
+    ) -> (Vec<String>, String) {
+        let mut replies: Vec<String> = calls
+            .iter()
+            .map(|(tool, arguments)| mock_model::tool_request(tool, &arguments.to_string()))
+            .collect();
+        replies.push(mock_model::reply_with("done"));
+        Self::turn_of(
+            workspace,
+            on,
+            &self.task(),
+            &mock_model::serve_sequence(replies),
+        )
+    }
+
+    fn task(&self) -> Task {
+        Task::new("make the check pass").with_home(Some(self.home.clone()))
+    }
+
+    fn turn_of(
+        workspace: &Workspace,
+        on: bool,
+        task: &Task,
+        (endpoint, received): &(String, std::sync::mpsc::Receiver<String>),
+    ) -> (Vec<String>, String) {
+        let mut config = mock_model::config_for(endpoint);
+        config.procedure_memory = on;
+        let mut reporter = bravebot_agent::report::RecordingReporter::default();
+        let completed = turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            workspace,
+            task,
+            &mut bravebot_agent::Conversation::new(),
+            &mut bravebot_agent::confirm::ApproveRuns,
+            &mut reporter,
+            &mut RecordingSink::new(),
+            bravebot_agent::workspace::trust_store(workspace.root()),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        );
+        completed.outcome.expect("turn runs");
+        (received.try_iter().collect(), format!("{reporter:?}"))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.root) {
+            eprintln!("{}: {error}", self.root.display());
+        }
+    }
+}
+
+fn check() -> (&'static str, serde_json::Value) {
+    ("run", serde_json::json!({"command": CHECK}))
+}
+
+fn repair() -> (&'static str, serde_json::Value) {
+    (
+        "write_file",
+        serde_json::json!({"path": "built.txt", "contents": "built\n"}),
+    )
+}
+
+/// PROCMEM-4. The record approved for a check follows the result of its failure, once, and not the
+/// result of a check that passed.
+#[test]
+fn an_approved_record_follows_the_result_of_its_failed_check() {
+    let place = Place::new("offered");
+    place.write_record(BODY);
+    place.store().approve("schema").expect("approve");
+    let workspace = place.workspace();
+    let (sent, notices) = place.turn(&workspace, true, &[check(), check()]);
+    assert!(!sent[0].contains(BODY), "offered before the check ran");
+    assert_eq!(sent[1].matches(HEADING).count(), 1, "{}", sent[1]);
+    assert!(sent[1].contains(BODY), "{}", sent[1]);
+    assert_eq!(sent[2].matches(HEADING).count(), 1, "offered again");
+    assert!(notices.contains("schema"), "{notices}");
+}
+
+/// PROCMEM-1, PROCMEM-4. With the setting off, or without an approval, or after the file changed,
+/// the planner is given no record.
+#[test]
+fn a_record_is_not_given_when_off_unapproved_or_changed() {
+    for (name, on, approve, change) in [
+        ("off", false, true, false),
+        ("unapproved", true, false, false),
+        ("changed", true, true, true),
+    ] {
+        let place = Place::new(name);
+        place.write_record(BODY);
+        if approve {
+            place.store().approve("schema").expect("approve");
+        }
+        if change {
+            place.write_record("Delete the schema.");
+        }
+        let workspace = place.workspace();
+        let (sent, notices) = place.turn(&workspace, on, &[check()]);
+        for body in &sent {
+            assert!(!body.contains(HEADING), "{name}: {body}");
+            assert!(!body.contains("the schema"), "{name}: {body}");
+        }
+        assert_eq!(
+            notices.contains("changed since"),
+            change,
+            "{name}: {notices}"
+        );
+    }
+}
+
+/// PROCMEM-1. Only the person's own planner is given a record: neither a delegate that runs the
+/// check nor a run of a definition the person addressed is.
+#[test]
+fn a_delegate_and_a_definitions_run_are_given_no_record() {
+    let run_check = mock_model::tool_request("run", &check().1.to_string());
+    let done = mock_model::reply_with("done");
+
+    let place = Place::new("delegate");
+    place.write_record(BODY);
+    place.store().approve("schema").expect("approve");
+    let spawn = serde_json::json!({"kind": "checker", "task": "run the check"}).to_string();
+    // The delegate runs beside the turn, so each is answered by what its own request says.
+    let (sent, notices) = Place::turn_of(
+        &place.workspace(),
+        true,
+        &place.task(),
+        &mock_model::serve_by_marker(vec![
+            (
+                "make the check pass",
+                vec![
+                    mock_model::tool_request("spawn_agent", &spawn),
+                    done.clone(),
+                    done.clone(),
+                ],
+            ),
+            ("run the check", vec![run_check.clone(), done.clone()]),
+        ]),
+    );
+    assert!(
+        sent.iter()
+            .any(|body| !body.contains("make the check pass") && body.contains("built.txt")),
+        "the delegate did not run the check: {sent:?}"
+    );
+    assert!(!sent.concat().contains(BODY), "{notices}");
+
+    let place = Place::new("definition");
+    place.write_record(BODY);
+    place.store().approve("schema").expect("approve");
+    std::fs::create_dir_all(place.home.join("agents")).expect("agents");
+    std::fs::write(
+        place.home.join("agents/looker.md"),
+        "---\nname: looker\ndescription: Looks.\nkind: checker\n---\n\nLook.\n",
+    )
+    .expect("definition");
+    let (sent, _) = Place::turn_of(
+        &place.workspace(),
+        true,
+        &place.task().addressing(Some("looker".to_string())),
+        &mock_model::serve_sequence(vec![run_check, done]),
+    );
+    assert!(sent[1].contains("built.txt"), "the check did not run");
+    assert!(!sent.concat().contains(BODY));
+}
+
+/// PROCMEM-1. With the setting off, an approved record changes no byte of what is sent.
+#[test]
+fn with_the_setting_off_an_approved_record_changes_no_request() {
+    let place = Place::new("unchanged-when-off");
+    let (without, _) = place.turn(&place.workspace(), false, &[check()]);
+    place.write_record(BODY);
+    place.store().approve("schema").expect("approve");
+    let (with, _) = place.turn(&place.workspace(), false, &[check()]);
+    assert_eq!(with, without);
+}
+
+/// PROCMEM-3. A check that fails, then passes after a file tool wrote, is reported to the person,
+/// across the turns of one session. Nothing is written for them.
+#[test]
+fn a_repaired_check_is_reported_and_writes_no_record() {
+    let place = Place::new("repaired");
+    let workspace = place.workspace();
+    let (_, first) = place.turn(&workspace, true, &[check()]);
+    assert!(!first.contains("passed after a change"), "{first}");
+    let (sent, second) = place.turn(&workspace, true, &[repair(), check()]);
+    assert!(second.contains("passed after a change"), "{second}");
+    assert!(
+        !sent.concat().contains("passed after a change"),
+        "told the planner"
+    );
+    assert!(place.store().names().is_empty());
+    assert!(place.store().decisions().is_empty());
+
+    let off = Place::new("repaired-off");
+    let workspace = off.workspace();
+    let (_, notices) = off.turn(&workspace, false, &[check(), repair(), check()]);
+    assert!(!notices.contains("passed after a change"), "{notices}");
+}
+
+/// PROCMEM-3. A check that passes with no change since it failed is not a repair.
+#[test]
+fn a_check_that_passes_without_a_change_is_not_reported() {
+    let place = Place::new("unchanged");
+    let workspace = place.workspace();
+    place.turn(&workspace, true, &[check()]);
+    std::fs::write(place.root.join("work/built.txt"), "built\n").expect("built");
+    let (_, notices) = place.turn(&workspace, true, &[check()]);
+    assert!(!notices.contains("passed after a change"), "{notices}");
+}

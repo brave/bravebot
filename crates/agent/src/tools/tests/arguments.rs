@@ -189,6 +189,7 @@ pub(super) fn with_tools_over<R>(
         messaging: None,
         keeping_links: true,
         ctr: false,
+        procedures: false,
         default_repository: None,
         found: Vec::new(),
     })
@@ -1627,12 +1628,20 @@ fn a_redirection_reading_from_the_stores_is_refused_before_it_runs() {
     std::fs::write(state.join("facts/x.md"), "secret fact").expect("fact");
     std::fs::create_dir_all(state.join("ctr")).unwrap();
     std::fs::write(state.join("ctr/r.md"), "secret condition").unwrap();
+    std::fs::create_dir_all(state.join("procedures")).unwrap();
+    std::fs::write(state.join("procedures/p.md"), "secret procedure").unwrap();
     std::fs::write(state.join("AGENTS.md"), "secret rule").expect("rules");
     std::fs::write(state.join("sessions/s.json"), "secret record").expect("record");
     std::fs::create_dir_all(scratch.path.join("project")).expect("project");
     for root in [scratch.path.clone(), scratch.path.join("project")] {
         let workspace = Workspace::new(&root).expect("workspace").with_state(&state);
-        for file in ["facts/x.md", "ctr/r.md", "AGENTS.md", "sessions/s.json"] {
+        for file in [
+            "facts/x.md",
+            "ctr/r.md",
+            "procedures/p.md",
+            "AGENTS.md",
+            "sessions/s.json",
+        ] {
             let mut sink = RecordingSink::new();
             let mut policy = policy(&mut sink);
             let command = format!("cat < {}", state.join(file).display());

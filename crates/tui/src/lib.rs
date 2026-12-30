@@ -77,6 +77,7 @@ pub mod plugin_command;
 mod pointer;
 mod powershell;
 pub mod preview;
+pub mod procedures_command;
 pub mod prompt_files;
 pub mod reasoning;
 pub mod remote_confirm;

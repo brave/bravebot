@@ -686,6 +686,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             messaging: None,
             keeping_links: false,
             ctr: false,
+            procedures: false,
             default_repository: None,
             found: Vec::new(),
             delegated: false,
@@ -7251,6 +7252,28 @@ where
             };
             let body = match note {
                 Some(note) => format!("{body}{note}"),
+                None => body,
+            };
+
+            // The record the person approved for the check that just failed (PROCMEM-4), after the
+            // result, through the same gate as their note above.
+            let advice = match &output.advice {
+                Some(advice) => match policy.present(
+                    "tool_result",
+                    bravebot_core::SlotId::new("procedure"),
+                    "the user's procedure record",
+                    advice,
+                    conversation.quarantine(),
+                ) {
+                    Ok(presented) if presented.is_visible() => {
+                        Some(format!("\n\n{}", presented.for_context()))
+                    }
+                    _ => None,
+                },
+                None => None,
+            };
+            let body = match advice {
+                Some(advice) => format!("{body}{advice}"),
                 None => body,
             };
 

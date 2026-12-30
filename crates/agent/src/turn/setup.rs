@@ -228,6 +228,12 @@ pub(super) fn keeps_ctr(setting: bool, task: &Task) -> bool {
     setting && task.delegate.is_none() && task.addressing.is_none()
 }
 
+/// Whether this turn notes failed checks and offers approved procedure records (PROCMEM-1), under
+/// the same terms as condition records.
+pub(super) fn keeps_procedures(setting: bool, task: &Task) -> bool {
+    setting && task.delegate.is_none() && task.addressing.is_none()
+}
+
 /// The planner's list: what `for_planner` offers, then each tool the turn adds, then what the
 /// command line took away. Written once so the table `offered_tools` builds first and the one it
 /// builds again for a narrowed definition cannot differ in what they offer.

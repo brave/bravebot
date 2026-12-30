@@ -513,7 +513,7 @@ impl Workspace {
     /// a path lands on them: the facts, `projects`, which holds each project's `rules.md`, facts
     /// and records, and `ctr`, the records kept for every project.
     pub(crate) fn stores_in(state: &Path) -> Vec<PathBuf> {
-        ["facts", "projects", "ctr"]
+        ["facts", "projects", "ctr", "procedures"]
             .into_iter()
             .map(|name| destination(&state.join(name)).unwrap_or_else(|| state.join(name)))
             .collect()

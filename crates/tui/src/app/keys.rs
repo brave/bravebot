@@ -216,6 +216,8 @@ pub enum Action {
     Unfinished,
     /// List each definition's memory (MEMORY-12).
     ListMemories,
+    /// `/procedures` with this argument (PROCMEM-5). Needs the workspace and the state directory.
+    Procedures(String),
     /// Withdraw (`true`) or restore (`false`) the memory of the definition with this name
     /// (MEMORY-15). Needs the workspace and the state directory.
     WithdrawMemory(String, bool),

@@ -2918,6 +2918,7 @@ pub(super) fn tools_for_a_call<'a>(
         delegated: task.delegate.is_some(),
         keeping_links: task.keeps_links,
         ctr: super::setup::keeps_ctr(config.ctr_memory, task),
+        procedures: super::setup::keeps_procedures(config.procedure_memory, task),
         default_repository: task
             .default_repository
             .as_ref()
@@ -3513,6 +3514,15 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     }
     if output.wrote_in_the_session_directory {
         state.worked.count_session_write();
+    }
+    // A change made by a call other than a run, or by a job's look, since each check last failed
+    // (PROCMEM-3). A foreground run records its own changes where it records its exit status. A
+    // delegate's writes in its own checkout change nothing the checks here run against.
+    if output.changed_a_file
+        && (output.look.is_some() || output.printed_by.is_none())
+        && workspace.checkout().is_none()
+    {
+        workspace.procedure_checks().changed();
     }
     if (output.changed_a_file || output.started_a_program)
         && let Some(checkout) = workspace.checkout()

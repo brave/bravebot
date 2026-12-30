@@ -71,6 +71,7 @@ A line beginning with `/` is acted on by the interface itself, in place of being
 | `/manifest` | `<task>` | Plan one task in full, show you the plan, then run it with nothing re-planned |
 | `/agent` | `<name> <task>` | Run one of your definitions on a task, by its name |
 | `/memory` | `[withdraw \| restore <name>]` | List each definition's memory and its standing, or withdraw or restore one |
+| `/procedures` | `[show \| approve \| reject \| revoke <name>]` | List your procedure records, or show, approve, reject or revoke one |
 | `/mcp` | `[list \| reconnect [alias] \| disable <alias> \| remove <alias>]` | List the MCP servers, start one that is not running, turn one off for the session, or remove one for good |
 | `/plugin` | `[add <path or git url[#ref]> \| list \| update <name> \| remove <name> \| enable <name> \| disable <name>]` | Install a plugin from a folder on this machine or from a git URL after you confirm it, list the installed ones, fetch an installed one's source again and update it after you confirm what changed, or remove, enable or disable one |
 | `/event` | `[<server> <question>]` | List the MCP servers that left events waiting, or have the oldest event of one read in your next message for one of three fixed questions |
@@ -1240,6 +1241,38 @@ command takes.
 It also lists the rule files you keep, each with its path and line count, and each fact in scope with
 its key, whether it is for this project or every project, who asked for it, its label, the date it
 was last verified, and whether another fact replaced it. A fact's text is not shown.
+
+## `/procedures`
+
+A procedure record is what you write about how a failing check is repaired in one project. It needs
+`"procedureMemory": true` in your own settings file or in the file `--settings` names. Write one as
+`~/.bravebot/procedures/<name>.md`, at most 4000 bytes, with a name of letters, digits, `-` and `_`:
+
+```markdown
+---
+check: make test
+---
+Regenerate the schema with `make schema` before you run the tests again.
+```
+
+```
+/procedures
+/procedures show <name>
+/procedures approve <name>
+/procedures reject <name>
+/procedures revoke <name>
+```
+
+The word alone lists each record and what you decided about it in this project. `approve` approves
+the file as it is now, for this project, and prints the text. When a `run` line that matches `check`
+exactly exits non-zero, the planner is given that text after the result, and you are told. Nothing
+runs it. A record you edited or removed after approving it is not given, and you are told. `revoke`
+and `reject` stop a record being given. One record can be approved for a check in a project. An
+incognito session lists and shows, and decides nothing.
+
+When a check fails, a file changes and the same check then passes, you are told once, so you can
+write a record of what fixed it. bravebot writes no record and drafts none. A record is private
+unless its front matter says `label: public`.
 
 ## `/init`
 

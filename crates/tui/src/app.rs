@@ -1010,6 +1010,9 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     // The word alone lists. `withdraw <name>` and `restore <name>` change which memory a run is
     // told of, and each is recorded as typed (MEMORY-15). Nothing a
     // file holds reaches this line, and the name is checked against the listing by the loop.
+    if let Some(argument) = argument_to(line, PROCEDURES_COMMAND) {
+        return Action::Procedures(argument.to_string());
+    }
     if let Some(argument) = argument_to(line, MEMORY_COMMAND) {
         return match crate::memory_command::parse(argument) {
             crate::memory_command::Asked::List => Action::ListMemories,
@@ -3912,6 +3915,7 @@ fn event_loop(
             Action::ListCheckouts => held.list_checkouts(),
             Action::Unfinished => held.session.report_unfinished(held.workspace),
             Action::ListMemories => held.list_memories(),
+            Action::Procedures(argument) => held.procedures_command(config, &argument),
             Action::WithdrawMemory(name, withdrawing) => {
                 held.withdraw_memory_command(&name, withdrawing);
             }
