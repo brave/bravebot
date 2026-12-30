@@ -502,13 +502,20 @@ the delegate ended, which part of the request ended, the round limit it reached,
 what it ran and wrote, what became of its checkout, and the punctuation that joins these parts are
 read from the catalog the person chose ([LOCALE-1](localization.md#LOCALE-1)). The planner's message beside them
 is written in the source and is the same in every language. The planner is told how long the delegate ran, and how long the turn has run, only in whole
-minutes ([DELEGATE-9](delegation.md#DELEGATE-9)), and none of its rounds. It is told only
-that the delegate did not finish, except for a rate-limited, unavailable, transport or incomplete
-ending, which it is told by name and with the sentence that starting the same delegate again meets
-the same limit, silence or stop
-([BACKEND-37](backends.md#BACKEND-37), [DELEGATE-26](delegation.md#DELEGATE-26)), or for a refused
-answer (cause `answer-refused`), which it is told by the one fixed sentence of
-[DELEGATE-65](delegation.md#DELEGATE-65) with no byte of the answer.
+minutes ([DELEGATE-9](delegation.md#DELEGATE-9)), and none of the rounds it made. For a delegate
+that did not answer, the planner is told that it did not finish, and of the cause only these:
+
+- a rate-limited, unavailable, transport or incomplete ending, by name and with the sentence that
+  starting the same delegate again meets, or may meet, the same limit, silence or stop
+  ([BACKEND-37](backends.md#BACKEND-37));
+- a refused answer (cause `answer-refused`), by the one fixed sentence of
+  [DELEGATE-65](delegation.md#DELEGATE-65) with no byte of the answer;
+- for a stopped delegate, whether the person, the planner or the turn's stop ended it. A delegate
+  that the person or the planner stopped and that then failed is told as stopped too;
+- for a lost thread, that the driver lost it.
+
+It is also told the round limit or token budget the delegate reached
+([DELEGATE-26](delegation.md#DELEGATE-26), [DELEGATE-29](delegation.md#DELEGATE-29)).
 
 **Why.** Without it, a delegate that ran for 26 minutes and then did not finish leaves the reader of
 the trail unable to tell whether it ran out of rounds, lost its backend or was stopped. Each calls
