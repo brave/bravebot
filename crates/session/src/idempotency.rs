@@ -572,6 +572,11 @@ mod tests {
         drop(ended);
         let (running, _) = owned(state.path(), "running", &request("go"));
         running.dispatched();
+        // What a run that died writing leaves, and a lock whose record is gone.
+        let left = ["left.tmp", "orphan.lock"].map(|name| state.path().join(DIRECTORY).join(name));
+        for path in &left {
+            File::create(path).expect("a leftover");
+        }
 
         assert_eq!(
             remove_unwritten_since(state.path(), SystemTime::UNIX_EPOCH),
@@ -580,6 +585,7 @@ mod tests {
         let later = SystemTime::now() + Duration::from_secs(60);
         assert_eq!(remove_unwritten_since(state.path(), later), 1);
         assert!(running.record.exists() && running.lock.exists());
+        assert!(!left.iter().any(|path| path.exists()));
         // The guard, and the record and lock of the run still going.
         assert_eq!(records(state.path()).len(), 3);
         let (_, took_over) = owned(state.path(), "ended", &request("stop"));

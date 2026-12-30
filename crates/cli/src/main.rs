@@ -565,6 +565,19 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
         bravebot_config::disable_quarantine();
     }
 
+    // Refused rather than ignored: a caller would take the command as protected against a retry. Asked
+    // before the words after a bare `--` rejoin the line. `--bg` says it in its own words.
+    if args.iter().any(|arg| arg == "--idempotency-key")
+        && args.first().map(String::as_str) != Some("--bg")
+        && !is_a_one_shot(args, continues_with_a_task(args))
+    {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_needs_a_run).to_string(),
+        ));
+    }
+
     args.extend(foreign);
     // Refused rather than ignored where there is no one-shot run and no terminal session to open in
     // the mode: a line that asked for a run to write unasked and was started as something that asks

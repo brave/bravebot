@@ -37068,6 +37068,30 @@ fn a_keyed_run_is_answered_again_from_its_record_and_another_request_conflicts()
     assert_eq!(again.status.code(), first.status.code());
     assert_eq!(said(&again).0, said(&first).0);
     assert_eq!(said(&again).0, "all done\n");
+
+    // The same words from another directory are another request.
+    let elsewhere = scratch.path.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("a directory");
+    let moved = bravebot_started_in(&scratch.path, &elsewhere, &environment, &plain);
+    assert_eq!(moved.status.code(), Some(9), "{}", said(&moved).1);
+    assert_eq!(asked_of(&gateway), 0, "a conflict sent a request");
+
+    let records = scratch.path.join(".bravebot").join("idempotency");
+    for entry in std::fs::read_dir(records).expect("the records") {
+        let path = entry.expect("an entry").path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
+            std::fs::write(path, "{").expect("damaged");
+        }
+    }
+    let damaged = bravebot(&scratch.path, &environment, &plain);
+    let (_, told) = said(&damaged);
+    assert_eq!(damaged.status.code(), Some(1), "{told}");
+    let problem = t!(cli_idempotency_key_record_problem, problem = "");
+    assert!(told.contains(problem.trim_end()), "{told}");
+    assert_eq!(asked_of(&gateway), 0, "a run with no usable record sent");
 }
 
 /// Make every file the key records are kept in look 40 days unwritten.
@@ -37292,6 +37316,20 @@ fn a_key_is_not_used_by_a_run_that_sends_nothing() {
         ],
     );
     assert_ne!(refused.status.code(), Some(0));
+
+    for line in [
+        &["doctor", "--idempotency-key", "job-3"][..],
+        &["--plain", "--idempotency-key", "job-3"][..],
+        &["sessions", "--idempotency-key", "job-3"][..],
+    ] {
+        let not_a_run = bravebot(&scratch.path, AT_A_GATEWAY, line);
+        let (_, told) = said(&not_a_run);
+        assert_eq!(not_a_run.status.code(), Some(2), "{line:?}: {told}");
+        assert!(
+            told.contains(t!(cli_idempotency_key_needs_a_run)),
+            "{line:?}: {told}"
+        );
+    }
 
     for key in ["", "--json"] {
         let unnamed = bravebot(

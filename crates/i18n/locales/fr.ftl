@@ -349,6 +349,7 @@ cli-max-rounds-needs-a-count = --max-rounds demande un nombre entier de 1 à { $
 cli-max-tokens-needs-a-count = --max-tokens demande un nombre entier de jetons, 1 ou plus
 cli-max-seconds-needs-a-count = --max-seconds demande un nombre entier de secondes, 1 ou plus
 cli-idempotency-key-needs-a-value = --idempotency-key demande une clé
+cli-idempotency-key-needs-a-run = --idempotency-key sert à une exécution unique, comme -p "tâche"
 cli-idempotency-key-not-while-incognito = --idempotency-key n'est pas disponible avec --incognito, qui ne garde aucun enregistrement pour répondre à une nouvelle tentative
 cli-idempotency-key-not-with-piped-input = --idempotency-key n'est pas disponible avec une entrée redirigée, car une nouvelle tentative est reconnue à la seule ligne de commande
 cli-idempotency-key-no-state = --idempotency-key a besoin d'un répertoire personnel pour y garder son enregistrement, et il n'y en a pas

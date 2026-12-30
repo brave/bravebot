@@ -412,6 +412,7 @@ cli-max-rounds-needs-a-count = --max-rounds requires a whole number from 1 to { 
 cli-max-tokens-needs-a-count = --max-tokens requires a whole number of tokens, 1 or more
 cli-max-seconds-needs-a-count = --max-seconds requires a whole number of seconds, 1 or more
 cli-idempotency-key-needs-a-value = --idempotency-key requires a key
+cli-idempotency-key-needs-a-run = --idempotency-key is for a one-shot run, such as -p "task"
 cli-idempotency-key-not-while-incognito = --idempotency-key is not available with --incognito, which keeps no record to answer a retry from
 cli-idempotency-key-not-with-piped-input = --idempotency-key is not available with piped input, because a retry is matched on the command line alone
 cli-idempotency-key-no-state = --idempotency-key needs a home directory to keep its record in, and there is none
