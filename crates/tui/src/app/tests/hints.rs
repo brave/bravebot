@@ -47,6 +47,8 @@ pub(super) fn with_something_to_open() -> (Session, String) {
     let mut session = Session::new("kernel-enforced");
     session.delegate_started(bravebot_agent::report::Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id: bravebot_agent::report::DelegateId::nth(1),
         kind: "reader".to_string(),
         task: "find the parser".to_string(),

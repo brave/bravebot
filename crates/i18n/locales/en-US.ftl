@@ -24,7 +24,7 @@ cli-tagline = bravebot { $version }: a general-purpose agent resistant to prompt
 cli-usage-heading = Usage:
 cli-usage-interactive = Start an interactive session
 cli-usage-interactive-prompt = Start an interactive session and send the prompt as its first turn
-cli-usage-plain = Start a session in lines, taking nothing from the terminal
+cli-usage-plain = Session in lines, joining one running here unless --fresh
 cli-usage-task = Run a single task
 cli-usage-piped = ...with piped input, never trusted
 cli-usage-resume = Choose a session to pick up
@@ -36,6 +36,7 @@ cli-usage-fork = Fork a session and start exploring a different path
 cli-usage-doctor = Check configuration and confinement
 cli-usage-doctor-sandbox = Run everyday workflows under the sandbox and report which work
 cli-usage-update = Print the command that updates this copy
+cli-usage-update-apply = Update an apt or dnf copy, after its package database confirms it and you answer yes
 cli-usage-bug-report = Write the version, what doctor reports and the newest log's name to a file to attach to a bug report
 # Said when the retired `bravebot import-leo-creds` is typed, in place of starting a task named by that word.
 cli-import-leo-creds-retired = bravebot no longer imports a Leo subscription from Brave. Premium requests use a key stored with `bravebot auth login brave`
@@ -67,7 +68,7 @@ cli-usage-sessions-delete = Delete one recorded session, its trail and its searc
 cli-usage-sessions-purge = Delete every session recorded for this directory
 cli-usage-sessions-import = Copy sessions another agent kept for this directory
 cli-usage-stats = Total the turns and tokens recorded sessions spent; takes --days <n>, --models and --project [<dir>]; or compare <file or records> --baseline <id> sets recorded swarm runs side by side; or confirm <record> records what a run reached
-cli-usage-schedule = Run a saved prompt from a cron expression; takes add, list, remove, pause, resume, pending, clear, run-now and history
+cli-usage-schedule = Run a saved prompt from a cron expression; takes add, edit, list, remove, pause, resume, pending, clear, run-now and history
 cli-usage-skill-eval = Run a skill's saved cases with and without it and report both scores; takes --model, --max-rounds <n>, --max-tokens <n> and --trust-workspace
 cli-usage-trigger-add = Store a prompt to run when a delivery signed for an event arrives at serve; --dangerously-skip-permissions lets its runs write
 cli-usage-trigger-list = List the stored triggers and whether each can write
@@ -106,9 +107,13 @@ cli-plain-needs-a-terminal =
 # Said where --plain was given alongside another way of starting. It starts a session rather than
 # describing one, so there is nothing for it to combine with.
 cli-plain-takes-nothing-else =
-    --plain starts a session and takes no other arguments. --incognito,
-    --dangerously-skip-permissions, --settings and --agent go with it; everything else is another
-    way of starting.
+    --plain starts a session and takes no other arguments but --fresh, written after it.
+    --incognito, --dangerously-skip-permissions, --settings and --agent go with it; everything else
+    is another way of starting.
+# Said by --plain before it joins the one background session running in this directory.
+plain-joining = Session { $id } is already running in this directory, so this terminal joins it. To start a new session instead: bravebot --plain --fresh
+plain-several-running = More than one session is running in this directory: { $ids }. Join one with bravebot attach <id>, or start a new one with bravebot --plain --fresh.
+plain-running-not-joined = Session { $id } is running in this directory, and joining it would not apply { $flag }, so this starts a new session. To join the running one, drop { $flag }.
 # Said where the startup question was not put because an earlier session here was answered yes and
 # the yes was kept (TRUST-23). A session in lines has no slash commands, so the ways to be asked again are
 # the ones it can name: the command in the interface that draws, or the lines in the file. The
@@ -197,7 +202,7 @@ cli-option-tools = Offer the agent only these tools, comma separated. It cannot 
 cli-option-no-shell = Offer the agent no tool that runs a program or reads what one printed
 cli-option-effort = How hard this run asks the model to think, in place of the remembered or configured level
 cli-option-print = Non-interactive. Reads piped stdin as quarantined context
-cli-option-interactive = Open the interactive session and send this prompt as its first turn; --model and --effort may follow it
+cli-option-interactive = Open the interactive session and send this prompt as its first turn; --model and --effort may go before -i or after the prompt
 cli-option-trace = Print the audit trail
 cli-option-json = Print one result object on stdout instead of the reply
 cli-option-json-stream = Print one event per line on stdout as the run goes, then the result object
@@ -268,7 +273,7 @@ cli-acp-refuses-bypass = acp does not take --dangerously-skip-permissions or --d
 cli-acp-unreadable-line = acp: unreadable line
 cli-acp-sessions-still-working = acp: some sessions were still working when the process stopped
 cli-bug-report-takes-nothing-else = bug-report takes no arguments
-cli-update-takes-nothing-else = update takes no arguments
+cli-update-takes-nothing-else = update takes no argument but --apply
 bug-report-no-state-directory = bug-report writes nothing in an incognito session or where there is no home directory
 bug-report-not-written = the bug report was not written: { $problem }
 cli-file-needs-a-path = --file requires a path
@@ -444,14 +449,18 @@ cli-interactive-needs-a-prompt = -i takes the prompt to send as the session's fi
 # takes the flags every way of starting takes, which are already out of the line by then; what is
 # left describes a one-shot run.
 cli-interactive-takes-nothing-else =
-    -i takes one prompt, quoted where it has spaces, and then --model and --effort, so '{ $argument }'
+    -i takes one prompt, quoted where it has spaces, and --model and --effort, so '{ $argument }'
     is refused. --file and the other options for a task go with a one-shot run (-p).
-# Said where -i came after a task's own options rather than first.
+# Said where -i came after a task, rather than before any.
 cli-interactive-not-with-a-task =
-    -i opens a session and comes first, followed by its prompt and then --model and --effort. --file
-    and the other options for a task go with a one-shot run (-p).
+    -i opens a session, so it does not follow a task. --model and --effort go before -i or after its
+    prompt. --file and the other options for a task go with a one-shot run (-p).
+# Said where one of a task's own options came before -i. $flag is the first such option.
+cli-interactive-not-after =
+    { $flag } came before -i and belongs with a one-shot run (-p). Only --model and --effort go with
+    -i, before it or after its prompt.
 # Said where -i came after another way of starting a session, such as --resume or --fork.
-cli-interactive-not-with-another-start = -i opens a new session and comes first, so it does not go with { $flag }.
+cli-interactive-not-with-another-start = -i opens a new session, so it does not go with { $flag }.
 # Said where -i was given with something other than a terminal on stdin or stdout, where there is
 # nothing to draw the session on and nobody to watch the task.
 cli-interactive-needs-a-terminal =
@@ -902,6 +911,10 @@ doctor-bedrock-endpoint-path =
     the amazon-bedrock provider is not used: its endpoint or baseURL writes a path, a query or a fragment, and only a host and an optional port are read
 doctor-bedrock-endpoint-host =
     the amazon-bedrock provider is not used: its endpoint or baseURL has no host, a host with a character a host name does not have, or a port that is not a number from 1 to 65535
+# A serviceTier on the amazon-bedrock entry that is none of default, flex or priority. The entry is
+# still used and its requests carry no tier. The tier is the text written there.
+doctor-bedrock-service-tier =
+    the amazon-bedrock provider asks for no service tier: its serviceTier "{ $tier }" is not default, flex or priority
 # A Bedrock region that was written and refused for what it holds, so no AWS account is offered.
 # The region is the text written there and the source says which layer wrote it.
 doctor-region-refused =
@@ -945,6 +958,8 @@ doctor-settings-language-unmatched =
     language { $language } in ~/.bravebot/settings.json names no catalog, so it chooses { $reference }; the catalogs are { $available }
 doctor-settings-retrieval-ignored =
     retrieval in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
+doctor-settings-mcp-classes-ignored =
+    mcpClasses in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so a checkout cannot declare or change a capability class
 doctor-settings-ask-idle-ignored =
     askIdleSeconds in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-private-values-ignored =
@@ -2512,6 +2527,7 @@ delegate-answered-stopped = { $rounds ->
     [one] the person stopped a { $kind } delegate after { $rounds } round and it answered with what it had
    *[other] the person stopped a { $kind } delegate after { $rounds } rounds and it answered with what it had
     }
+delegate-stopped-to-ask = delegate { $id } ({ $kind }) stopped to ask the planner a question
 delegate-answered-stopped-by-planner = { $rounds ->
     [one] the planner stopped a { $kind } delegate after { $rounds } round and it answered with what it had
    *[other] the planner stopped a { $kind } delegate after { $rounds } rounds and it answered with what it had
@@ -2530,6 +2546,33 @@ delegate-answered = { $rounds ->
 # tokens.
 delegate-budget-answered = it spent its budget of { $budget } tokens, so it may not be finished
 delegate-budget-spent = having spent its budget of { $budget } tokens
+
+# Added to the note where the delegate had a goal, one for each way the goal ended. `rounds` is how
+# many times the work was sent back, a count. The judge's own words are not in any of them: they go
+# to the planner alone.
+delegate-goal-met = { $rounds ->
+    [0] its goal was met without being sent back
+    [one] its goal was met after being sent back { $rounds } time
+   *[other] its goal was met after being sent back { $rounds } times
+    }
+delegate-goal-never = its goal can never be met
+delegate-goal-gave-up = { $rounds ->
+    [one] it gave up on its goal after being sent back { $rounds } time
+   *[other] it gave up on its goal after being sent back { $rounds } times
+    }
+# The same, where the judge said the goal was not met and gave no reason.
+delegate-goal-gave-up-no-reason = { $rounds ->
+    [one] it gave up on its goal after being sent back { $rounds } time, as the judge gave no reason
+   *[other] it gave up on its goal after being sent back { $rounds } times, as the judge gave no reason
+    }
+# The same, where the judge could not be reached or read, so there is no reason to give.
+delegate-goal-judge-unavailable = { $rounds ->
+    [one] it gave up on its goal after being sent back { $rounds } time, as the judge could not be reached or read
+   *[other] it gave up on its goal after being sent back { $rounds } times, as the judge could not be reached or read
+    }
+# The same, where the delegate had no tools left, so no judge was asked and there is no reason.
+delegate-goal-no-tools-left = it gave up on its goal as it had no tools left to do more with, so no judge was asked
+delegate-goal-budget-spent = it spent its token budget before its goal was met
 
 # What the delegate did. `commands` and `writes` are the two counts below, `place` is one of the
 # two places after them, and `work` in the last is the sentence made of those, to which the number
@@ -2646,6 +2689,8 @@ mcp-call-also = { $count ->
      }
 mcp-call-cannot-stand-private-arguments = not offered: this call is asked because something read earlier was private, and no stored answer covers it
 mcp-call-asked-for-private-arguments = This call is asked because something read earlier was private, and no stored answer covers it.
+mcp-call-cannot-stand-asked-by-a-class = not offered: a capability class this run is held to asks about every call to this tool
+mcp-call-asked-by-a-class = A capability class this run is held to asks about every call to this tool, and no stored answer covers it.
 mcp-call-cannot-be-asked-here = { $tool } was not called: every call to its server is asked about, and this client cannot ask. Run it from the terminal, which can.
 # What a server that asks the person for input while a call waits is told, and what the person is told
 # of it. The alias is the one the person gave the server. Nothing of what the server asked is in any of
@@ -3343,7 +3388,7 @@ reach-lifetime-session-in = for this session in { $workspace }
 reach-lifetime-always-in = always in { $workspace }
 reach-added = remembered: { $command } also { $access } { $entry }, { $lifetime }. The next plan for it shows this row.
 reach-removed = forgotten: { $command } no longer also { $access } { $entry }
-reach-refused-entry = { $entry } is not a credential scope (remote, aws, kubernetes, docker) or a directory that can be reached. It must be an absolute path or start with ~/, exist, and not be your home directory, a directory above it, ~/.ssh, or a credential location such as ~/.aws or ~/.gnupg.
+reach-refused-entry = { $entry } is not a credential scope (remote, aws, kubernetes, docker) or a directory that can be reached. It must be an absolute path or start with ~/, exist, and not be your home directory, a directory above it, ~/.ssh, or a credential location such as ~/.aws or ~/.gnupg. A directory a program may write must also not be a place that runs code at login, such as ~/.config/autostart or ~/Library/LaunchAgents, or inside one.
 reach-refused-write = a credential scope is read only. Only a directory can be written.
 reach-refused-line = that command line cannot be run as written, so there is nothing to remember the reach for
 reach-refused-assignment = a command with NAME=value in front of it carries no remembered reach
@@ -3936,6 +3981,14 @@ status-cache-lifetime-service-default = 1 hour for the tools and system prompt, 
 # that requests to it carry none and the whole prompt is read at the full rate every turn. Nothing
 # else says so: a prompt that is not cached draws no figure.
 status-cache-given-up = off for this model, which refused it
+# The service tier a Bedrock entry asks for (options.serviceTier), on its own row of /status.
+status-service-tier = Service tier
+# Said once, at the end of the turn that learned the service refused the tier (options.serviceTier).
+# The request without it was answered, so nothing else on the turn says the tier is not in force.
+session-service-tier-refused = the service refused the service tier (options.serviceTier) for this model, so requests carry none until bravebot restarts
+# The same row where the service refused the tier. Requests to the model carry none until bravebot
+# restarts, so the tier named is the one that was asked for and not the one in use.
+status-service-tier-refused = { $tier }, refused by the service, so requests carry none
 # The latest turn's cache read as a share of its prompt tokens, on the footer.
 hint-cache-hit-rate = cache { $rate }%
 status-trust = Trust
@@ -4813,11 +4866,11 @@ voice-task-approval-pending = The task is waiting for the person at the keyboard
 command-redraw = Redraw the whole screen, for a terminal that was cleared or reset
 command-thinking = Show or hide the model's thinking as it arrives
 command-checkouts = List kept checkouts, bring their files back, or remove one
-command-schedule = List, add, pause, resume, remove or run scheduled entries
+command-schedule = List, add, edit, pause, resume, remove or run scheduled entries
 command-plan = Enter plan mode, and start on a task if you give one
 command-manifest = Plan one task in full, show you the plan, then run it with nothing re-planned
 command-agent = Run one of your definitions on a task, by its name
-command-memory = List each definition's memory, where it is kept and whether it is withheld
+command-memory = List each definition's memory and its standing, or withdraw or restore one
 command-init = Have the planner draft an AGENTS.md for this project
 command-review = Have the planner review local changes or a pull request
 command-help = Ask a question about bravebot, answered from its own documentation
@@ -5327,6 +5380,19 @@ update-available =
 # updates this copy depends on how it was installed, and it is not a translator's to reword.
 # Nothing is asked of a registry, so this says how to update rather than whether to.
 update-how = update with: { $command }
+# Said by `bravebot update --apply` when nothing proves a package manager installed this copy.
+# `--apply`, `bravebot update` and the path are typed as written.
+update-apply-unverified =
+    update --apply updates only the copy at /usr/bin/bravebot that apt or dnf confirms it installed
+    and finds unchanged. That was not confirmed for this copy, so nothing was run. `bravebot update`
+    prints how to update it, where there is a command
+update-apply-needs-a-terminal = update --apply asks before it runs anything, so it needs a terminal to ask on
+# { $manager } is apt or dnf. { $commands } is what will be run, never translated. The person
+# answers y or yes, so the letters in the brackets stay as they are.
+update-apply-question =
+    { $manager } confirms it installed the running copy at { $path }. Run { $commands } now? [y/N]
+update-apply-declined = not confirmed, so nothing was run
+update-apply-failed = the update stopped because this command did not succeed: { $command }
 # Printed by `bravebot update` for a copy none of the supported installers put here, a build from
 # source above all. There is no command to name, and naming one would replace a binary this
 # program did not install.
@@ -5480,6 +5546,7 @@ failure-conceded-effort = the effort level (/effort)
 failure-conceded-ceiling = the assumed reply limit (BRAVEBOT_OUTPUT_BUDGET)
 failure-conceded-arguments = streamed tool arguments
 failure-conceded-thinking = shown thinking
+failure-conceded-service-tier = the service tier (options.serviceTier)
 failure-transport = the request did not get through
 # A transport failure by which part of the request it ended (BACKEND-37). Chosen from the kind of
 # error the transport raised, never from its text. The gap is the figure in force for the backend:
@@ -6067,6 +6134,7 @@ memory-none = no definition loaded here keeps a memory
 memory-left-in-home = Definitions that keep no memory because this session's working directory is your home directory, or is ~/.bravebot or inside it: { $names }. Start bravebot in a project directory to give them one
 # The path is where the memory is kept, and is left as it is.
 memory-withheld = { $name }: { $path }, withheld, since the map does not trust that path
+memory-withdrawn = { $name }: { $path }, withdrawn by you, so it is not offered as live. /memory restore { $name } offers it again
 memory-withheld-recorded =
     { $name }: { $path }, withheld, since a write left that path untrusted and the record of it still names the path
 memory-not-read = { $name }: { $path }, not read, since it is a link, is reached through one or is not a file
@@ -6101,6 +6169,17 @@ remove-checkout-explained =
     directory and whatever is in it.
 remove-checkout-yes = remove it
 remove-checkout-no = keep it
+
+memory-command-takes =
+    /memory lists each definition's memory, /memory withdraw <name> stops offering the memory of
+    the definition with that name, and /memory restore <name> offers it again
+memory-withdraw-unknown = no definition loaded here keeps a memory named { $name }
+memory-withdraw-done = the memory of { $name } is withdrawn
+memory-restore-not-withdrawn = the memory of { $name } is not withdrawn
+memory-restore-done = the memory of { $name } is offered again
+memory-withdraw-failed = could not record the change to the memory of { $name }
+memory-withdraw-no-home = no state directory is kept for this session, so a withdrawal would not last
+memory-withdraw-incognito = an incognito session writes nothing, so a withdrawal would not last
 
 ## Where a line sent while something runs is going, beside the mark under it
 
@@ -6472,6 +6551,7 @@ verb-message-session = Message
 verb-team-board = Team
 verb-work-items = Work
 verb-wait-for-message = Wait
+verb-need-input = Ask
 verb-remember = Remember
 verb-propose-rule = Propose
 verb-set-link = Link
@@ -6487,6 +6567,10 @@ verb-unknown = Tool
 landed-in-the-planner = read into the planner's context
 landed-quarantined = not in the planner's context; only an isolated processor can be sent to read it
 landed-reserved = read by nothing: only its name is known
+# The line a person watching reads for a run whose output could not be read to its end: how the run
+# ended (`ended`, already in the person's words) and that what was kept is only part of it. The
+# sentence the planner is sent for the same run is not here.
+run-output-incomplete = { $ended }; its output is incomplete
 reach-no-model = in no model's context: nothing can be sent to read this
 
 # How many calls a delegate has made, where its block shows only the last few.
@@ -6638,6 +6722,13 @@ delegate-rounds-not-a-count = { $definition } was skipped: its rounds must be a 
 # A definition's budget line is not a count of tokens above zero, so the file did not load. The
 # definition is its file's path. "budget" is the key and stays as it is.
 delegate-budget-not-a-count = { $definition } was skipped: its budget must be a count of tokens above zero, such as 500k or 2m
+# A definition's goal line is longer than a goal may be, so the file did not load. The definition is
+# its file's path and the figure is a count of characters. "goal" is the key and stays as it is.
+delegate-goal-not-a-condition = { $definition } was skipped: its goal must be a condition of at most { $most } characters
+# A definition wrote a goal and also gave its answer a shape, so it loaded with the shape and no
+# goal: an answer with a shape is one request with no round to judge. The definition is its file's
+# path. "goal" and "answer" are the keys and stay as they are.
+delegate-goal-with-answer = { $definition } loaded with no goal: a definition that gives its answer a shape is one request with no rounds to judge
 # A definition's answer line is not a shape the result-shape grammar reads, so the definition loaded
 # with no answer shape. The definition is its file's path. "answer" is the key and stays as it is.
 delegate-answer-not-a-shape = { $definition } loaded with no answer shape: its answer line is not a shape of fields, each an enum, a number or integer in a range, a boolean, an id, or a short list of these
@@ -6885,17 +6976,18 @@ sessions-removed = Removed { $name }.
 sessions-remove-running = { $name } is running. Stop it with: bravebot sessions stop { $id }
 sessions-remove-failed = Could not remove the session: { $problem }
 sessions-import-usage = sessions import takes claude-code or opencode, then --project <directory> if it is not this one, then --all or the first characters of each session to copy
-sessions-import-opencode = opencode keeps its sessions in a database this build does not read, so nothing was copied. claude-code sessions can be.
+sessions-import-unknown-layout = { $path } does not hold opencode's sessions in a layout this build reads, so nothing was copied.
+sessions-import-unreadable = Could not read { $path }: { $problem }
 sessions-import-no-project = { $path } is not a directory.
-sessions-import-no-source = There is no profile directory to find Claude Code's sessions under.
-sessions-import-none = Claude Code kept no sessions to copy for { $directory }.
+sessions-import-no-source = There is no profile directory to find { $tool }'s sessions under.
+sessions-import-none = { $tool } kept no sessions to copy for { $directory }.
 sessions-import-row = { $id }  { $when }  { $title }
 sessions-import-row-there = { $id }  { $when }  { $title }  (already copied)
 sessions-import-how = Name the ones to copy by their first characters, or pass --all.
 sessions-import-copied = Copied "{ $title }" as { $id }. Resume it with: bravebot --resume { $id }
 sessions-import-there = "{ $title }" is already here, and was left as it was.
-sessions-import-missing = No Claude Code session here begins with { $id }.
-sessions-import-ambiguous = More than one Claude Code session here begins with { $id }.
+sessions-import-missing = No { $tool } session here begins with { $id }.
+sessions-import-ambiguous = More than one { $tool } session here begins with { $id }.
 sessions-import-failed = Could not write "{ $title }": { $problem }
 sessions-search-usage = sessions search takes some text to find, and may add since:<n>h, since:<n>d or since:<n>w, and workspace:<directory> if it is not this one
 sessions-search-none = No session matches.
@@ -7782,7 +7874,7 @@ auth-status-google-account-expires = signed in to Google with bravebot's own sig
 auth-status-google-account-nowhere = there is nowhere to keep a Google sign-in on this machine
 auth-status-google-account-none = no Google sign-in of bravebot's own is stored
 doctor-gateway-token-google-cloud = none needed (the Google Cloud CLI is asked for an access token)
-schedule-usage = schedule takes add, list, remove, pause, resume, clear and a number, pending with or without a number, run-now and a number, or history with or without a number
+schedule-usage = schedule takes add, edit and a number, list, remove, pause, resume, clear and a number, pending with or without a number, run-now and a number, or history with or without a number
 schedule-add-usage = schedule add takes --cron and five fields in quotes, --prompt and the text, and may add --dir and a directory, --scheduler and crontab, launchd or systemd, --deliver-to and the absolute path of a program, --quiet, --cap and a limit such as 500k or "40 credits" in quotes with --per and day, week, month or year and optionally --zone and a time zone name, and --accept-edits or --dangerously-skip-permissions
 schedule-add-needs-a-terminal = schedule add is typed at a terminal, so that a run cannot add an entry to run again.
 schedule-add-mode-on-the-command-line = an entry added here can only read. To let its run write, add it with bravebot schedule add on the command line and give --accept-edits or --dangerously-skip-permissions there.
@@ -7802,6 +7894,16 @@ schedule-failed = The entry could not be written.
 schedule-install-failed = The scheduler could not be read or changed, so no entry was added or removed. An entry needs the crontab, launchctl or systemctl program, whichever it was made for.
 schedule-job-unwritable = The expression cannot be written for that scheduler: it gives more times than a launchd job holds, or the program's path holds a control character.
 schedule-added = Added schedule { $id }.
+schedule-edit-usage = schedule edit takes the number of an entry, then --cron and five fields in quotes, --prompt and the text, or both, and may add --revision and the number of the revision the entry is at
+schedule-edit-needs-a-terminal = schedule edit is typed at a terminal, so that a run cannot change what runs again.
+schedule-edit-prompt-on-the-command-line = schedule { $id } may write, so its prompt is not changed here. Change it with bravebot schedule edit on the command line.
+schedule-edit-cron-on-the-command-line = the expression of schedule { $id } is not changed from the window. Change it with bravebot schedule edit on the command line.
+schedule-edit-stale = schedule { $id } is at revision { $current }, not { $given }, so nothing changed.
+schedule-edit-running = schedule { $id } is running, and replacing its launchd job would stop the run. Change the expression after it ends.
+schedule-edit-install-failed = The scheduler could not be read or changed, so schedule { $id } is as it was.
+schedule-edit-restore-failed = The scheduler did not take the new expression for schedule { $id }, nor the old one back. Check the scheduler, then run schedule edit { $id } --cron with the expression you want.
+schedule-edited = Edited schedule { $id }, now at revision { $revision }.
+schedule-flag-revision = revision { $revision }
 schedule-limit-read = reads and reports only: every write is refused, because nobody is there to ask
 schedule-limit-accept-edits = may write files: edits are accepted, and nothing else is answered
 schedule-limit-bypass = may do anything: every question is answered yes

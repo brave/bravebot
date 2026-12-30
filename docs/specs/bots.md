@@ -912,7 +912,13 @@ of the conversation ([BOT-10](#BOT-10)).
 **Why the text is in Rust.** The terminal needs it, and a second copy in TypeScript would be a second
 implementation of one behavior ([SHARE-001](../best-practices/shared-implementation.md#SHARE-001)).
 
+Neither turn is made for a folder in which the definition's memory is withdrawn ([MEMORY-15](definition-memory.md#MEMORY-15)),
+because each asks the run to read and rewrite the memory. The terminal makes none and the bridge
+answers a null prompt with `withdrawn: true`, so the window sends no turn. A carry-over that was owed
+stays owed.
+
 `verified-by: bravebot_agent::bots::operations::the_consolidation_and_carry_over_turns_name_the_definition_memory_and_nothing_a_run_wrote`
+`verified-by: bravebot_ui_bridge::bots::a_turn_asked_for_a_folder_where_the_memory_is_withdrawn_is_not_written`
 `verified-by: by-construction (the desktop's main process is not a crate this workspace compiles, so ui/scripts/bot-model.test.mjs pins its half: a compaction turn and a carry-over turn are asked for through bot.consolidation_turn, the compaction answer names the definition's memory and not the old path, and the carry-over answer names both. make check-ui runs it. The check resolves Rust tests only, so that script cannot be named here)`
 
 <a id="BOT-16"></a>
@@ -928,7 +934,7 @@ terminal records it in the row after each turn, so a compaction the terminal saw
 again by the GUI.
 
 The turn runs before any line the person queued during the turn. A flag set while it runs stops its
-own end from sending another, and a turn that fails clears the flag. The terminal draws the turn as the GUI does, as one line that
+own end from sending another, and a turn that fails clears the flag. A withdrawn memory ([BOT-15](#BOT-15)) sends no consolidation and leaves a carry-over owed. The terminal draws the turn as the GUI does, as one line that
 reads "Asked to bring its memory up to date" (`ui/src/renderer/components/Transcript.tsx:1911`), never
 as words the person typed. A failure leaves the memory as it was
 and adds no error of its own.
@@ -944,6 +950,7 @@ window's queue until the turn's own announcement has been drawn, and the termina
 lines for the same span.
 
 `verified-by: bravebot_tui::app::bot::a_longer_archive_is_recorded_and_a_failed_consolidation_sends_nothing_more`
+`verified-by: bravebot_tui::app::bot::a_withdrawn_memory_is_sent_no_consolidation_and_keeps_its_carry_over_owed`
 `verified-by: bravebot_tui::app::bot::a_consolidation_task_is_tagged_and_raises_the_flag_and_a_refused_one_clears_it`
 `verified-by: bravebot_tui::app::actions::a_failed_turn_and_a_consolidation_end_do_not_owe_another_when_the_archive_grew`
 

@@ -839,6 +839,7 @@ fn an_append_gives_a_started_delegate_no_new_route_and_a_message_adds_no_task() 
                 may_delegate: false,
                 in_checkout: false,
                 kind: "reader",
+                id: bravebot_core::delegate::DelegateId::nth(1),
             });
             tools.team = Some(team);
             dispatch(
@@ -988,6 +989,7 @@ fn team_message_call_bounded<R: crate::report::Reporter>(
                     may_delegate: false,
                     in_checkout: false,
                     kind: "reader",
+                    id: bravebot_core::delegate::DelegateId::nth(1),
                 });
                 tools.team =
                     mail.map(|mail| Team::new(Arc::clone(mail), "one", DelegateId::nth(1)));
@@ -1874,6 +1876,7 @@ fn sent_confirmed<R: crate::report::Reporter, C: crate::confirm::Confirmer>(
                     may_delegate: false,
                     in_checkout: false,
                     kind: "reader",
+                    id: bravebot_core::delegate::DelegateId::nth(1),
                 });
                 tools.team = Some(team.clone());
                 dispatch(
@@ -3030,6 +3033,7 @@ fn send_one_slot_from_one(
             may_delegate: false,
             in_checkout: false,
             kind: "reader",
+            id: bravebot_core::delegate::DelegateId::nth(1),
         });
         tools.team = Some(team.clone());
         dispatch(
@@ -3151,6 +3155,7 @@ fn a_slot_written_after_the_send_leaves_the_receivers_copy_as_sent() {
                     may_delegate: false,
                     in_checkout: false,
                     kind: "reader",
+                    id: bravebot_core::delegate::DelegateId::nth(1),
                 });
                 tools.team = Some(team.clone());
                 dispatch(

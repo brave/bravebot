@@ -36,6 +36,7 @@ import { basename, isAbsolute } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isatty, ReadStream as TtyReadStream } from 'node:tty'
 import { parseArgs } from 'node:util'
+import '../src/node/core.js'
 import { RpcAgentClient } from '../src/common/client.js'
 import type { AgentSession, AnswerKind, ViewState } from '../src/common/index.js'
 

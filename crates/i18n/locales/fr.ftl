@@ -35,7 +35,7 @@ cli-tagline =
 cli-usage-heading = Utilisation :
 cli-usage-interactive = Démarrer une session interactive
 cli-usage-interactive-prompt = Démarrer une session interactive et envoyer l'invite comme premier tour
-cli-usage-plain = Démarrer une session en lignes, sans rien prendre au terminal
+cli-usage-plain = Session en lignes, rejoint celle d'ici sauf avec --fresh
 cli-usage-task = Exécuter une seule tâche
 cli-usage-piped = ... avec une entrée redirigée, jamais fiable
 cli-usage-resume = Reprendre une session dans ce répertoire
@@ -47,6 +47,7 @@ cli-usage-fork = Dupliquer une session pour explorer une autre voie
 cli-usage-doctor = Vérifier la configuration et le confinement
 cli-usage-doctor-sandbox = Exécuter les flux de travail courants dans le bac à sable et indiquer lesquels fonctionnent
 cli-usage-update = Afficher la commande qui met à jour cette copie
+cli-usage-update-apply = Mettre à jour une copie apt ou dnf, après confirmation par sa base de paquets et votre accord
 cli-usage-bug-report = Écrire la version, le rapport de doctor et le nom du journal le plus récent dans un fichier à joindre à un rapport de bogue
 cli-import-leo-creds-retired = bravebot n'importe plus d'abonnement Leo depuis Brave. Les requêtes premium utilisent une clé enregistrée avec `bravebot auth login brave`
 cli-usage-import-providers = Importer un service de modèle configuré par Claude Code ou opencode
@@ -106,9 +107,12 @@ cli-plain-needs-a-terminal =
 # Dit lorsque --plain est donné à côté d'une autre manière de démarrer. Il démarre une session
 # plutôt qu'il ne la décrit, donc il n'y a rien à combiner avec lui.
 cli-plain-takes-nothing-else =
-    --plain démarre une session et ne prend aucun autre argument. --incognito,
-    --dangerously-skip-permissions, --settings et --agent vont avec lui ; tout le reste est une
-    autre manière de démarrer.
+    --plain démarre une session et ne prend aucun autre argument que --fresh, écrit après lui.
+    --incognito, --dangerously-skip-permissions, --settings et --agent vont avec lui ; tout le reste
+    est une autre manière de démarrer.
+plain-joining = La session { $id } est déjà en cours dans ce répertoire, ce terminal la rejoint donc. Pour démarrer plutôt une nouvelle session : bravebot --plain --fresh
+plain-several-running = Plusieurs sessions sont en cours dans ce répertoire : { $ids }. Rejoignez-en une avec bravebot attach <id>, ou démarrez-en une nouvelle avec bravebot --plain --fresh.
+plain-running-not-joined = La session { $id } est en cours dans ce répertoire, et la rejoindre n'appliquerait pas { $flag }, une nouvelle session démarre donc. Pour rejoindre celle en cours, retirez { $flag }.
 # Dit lorsque la question de démarrage n'est pas posée parce qu'une session antérieure ici a reçu
 # l'ordre de retenir la réponse (TRUST-23). Une session en lignes n'a pas de commandes à barre
 # oblique, donc les moyens de se faire reposer la question sont ceux qu'elle peut nommer.
@@ -184,7 +188,7 @@ cli-option-tools = Ne proposer à l'agent que ces outils, séparés par des virg
 cli-option-no-shell = Ne proposer à l'agent aucun outil qui lance un programme ou lit ce qu'il a affiché
 cli-option-effort = L'effort de réflexion demandé par cette exécution, à la place de celui mémorisé ou configuré
 cli-option-print = Non interactif. Lit l'entrée redirigée comme contexte en quarantaine
-cli-option-interactive = Ouvrir la session interactive et envoyer cette invite comme premier tour ; --model et --effort peuvent la suivre
+cli-option-interactive = Ouvrir la session interactive et envoyer cette invite comme premier tour ; --model et --effort peuvent aller avant -i ou après l'invite
 cli-option-trace = Afficher le journal d'audit
 cli-option-json = Afficher un objet de résultat sur stdout au lieu de la réponse
 cli-option-json-stream = Afficher un événement par ligne sur stdout pendant l'exécution, puis l'objet de résultat
@@ -247,7 +251,7 @@ cli-unknown-option = option inconnue : { $flag }
 cli-completion-needs-a-shell = completion attend l'un de bash, zsh ou fish
 cli-shell-init-needs-a-shell = shell-init attend l'un de bash, zsh ou fish
 cli-bug-report-takes-nothing-else = bug-report n'accepte aucun argument
-cli-update-takes-nothing-else = update n'accepte aucun argument
+cli-update-takes-nothing-else = update n'accepte aucun argument hormis --apply
 bug-report-no-state-directory = bug-report n'écrit rien dans une session incognito ou sans répertoire personnel
 bug-report-not-written = le rapport de bogue n'a pas été écrit : { $problem }
 cli-file-needs-a-path = --file demande un chemin
@@ -384,15 +388,19 @@ cli-interactive-needs-a-prompt = -i prend l'invite à envoyer comme premier tour
 # options que toute façon de démarrer prend, déjà retirées de la ligne à ce stade ; ce qui reste
 # décrit une exécution unique.
 cli-interactive-takes-nothing-else =
-    -i prend une seule invite, entre guillemets si elle contient des espaces, puis --model et --effort,
+    -i prend une seule invite, entre guillemets si elle contient des espaces, et --model et --effort,
     donc '{ $argument }' est refusé. --file et les autres options d'une tâche vont avec une exécution
     unique (-p).
-# Dit quand -i est venu après les options propres à une tâche au lieu de venir en premier.
+# Dit quand -i est venu après une tâche au lieu de la précéder.
 cli-interactive-not-with-a-task =
-    -i ouvre une session et vient en premier, suivi de son invite puis de --model et --effort. --file
-    et les autres options d'une tâche vont avec une exécution unique (-p).
+    -i ouvre une session, il ne suit donc pas une tâche. --model et --effort vont avant -i ou après son
+    invite. --file et les autres options d'une tâche vont avec une exécution unique (-p).
+# Dit quand une option propre à une tâche est venue avant -i. $flag est la première de ces options.
+cli-interactive-not-after =
+    { $flag } est venu avant -i et va avec une exécution unique (-p). Seuls --model et --effort vont
+    avec -i, avant lui ou après son invite.
 # Dit quand -i est venu après une autre façon de démarrer une session, comme --resume ou --fork.
-cli-interactive-not-with-another-start = -i ouvre une nouvelle session et vient en premier, donc il ne va pas avec { $flag }.
+cli-interactive-not-with-another-start = -i ouvre une nouvelle session, il ne va donc pas avec { $flag }.
 # Dit quand -i a reçu autre chose qu'un terminal sur stdin ou stdout, là où rien ne peut afficher
 # la session et où personne ne regarde la tâche.
 cli-interactive-needs-a-terminal =
@@ -708,6 +716,10 @@ doctor-settings-language-unmatched =
 doctor-settings-retrieval-ignored =
     retrieval dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
+doctor-settings-mcp-classes-ignored =
+    mcpClasses dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc un
+    dépôt ne peut ni déclarer ni modifier une classe de capacités
 doctor-settings-ask-idle-ignored =
     askIdleSeconds dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
@@ -2423,7 +2435,7 @@ reach-lifetime-session-in = pour cette session dans { $workspace }
 reach-lifetime-always-in = toujours dans { $workspace }
 reach-added = retenu : { $command } { $access } aussi { $entry }, { $lifetime }. Le prochain plan pour cette commande affichera cette ligne.
 reach-removed = oublié : { $command } ne { $access } plus aussi { $entry }
-reach-refused-entry = { $entry } n'est ni une portée d'identifiants (remote, aws, kubernetes, docker) ni un répertoire accessible. Ce doit être un chemin absolu ou commençant par ~/, existant, et ni votre répertoire personnel, ni un répertoire qui le contient, ni ~/.ssh, ni un emplacement d'identifiants tel que ~/.aws ou ~/.gnupg.
+reach-refused-entry = { $entry } n'est ni une portée d'identifiants (remote, aws, kubernetes, docker) ni un répertoire accessible. Ce doit être un chemin absolu ou commençant par ~/, existant, et ni votre répertoire personnel, ni un répertoire qui le contient, ni ~/.ssh, ni un emplacement d'identifiants tel que ~/.aws ou ~/.gnupg. Un répertoire où un programme peut écrire ne doit pas non plus être un emplacement qui exécute du code à l'ouverture de session, tel que ~/.config/autostart ou ~/Library/LaunchAgents, ni se trouver dans l'un d'eux.
 reach-refused-write = une portée d'identifiants est en lecture seule. Seul un répertoire peut être écrit.
 reach-refused-line = cette ligne de commande ne peut pas être exécutée telle quelle, il n'y a donc rien pour quoi retenir l'accès
 reach-refused-assignment = une commande précédée de NOM=valeur ne reçoit aucun accès retenu
@@ -3281,11 +3293,11 @@ voice-muted-no = non
 command-redraw = Redessiner tout l'écran, pour un terminal qui a été effacé ou réinitialisé
 command-thinking = Afficher ou masquer la réflexion du modèle à mesure qu'elle arrive
 command-checkouts = Lister les copies gardées, en rapporter les fichiers, ou en supprimer une
-command-schedule = Lister, ajouter, suspendre, reprendre, supprimer ou lancer des entrées planifiées
+command-schedule = Lister, ajouter, modifier, suspendre, reprendre, supprimer ou lancer des entrées planifiées
 command-plan = Passer en mode plan, et commencer une tâche si vous en donnez une
 command-manifest = Planifier une tâche en entier, vous montrer le plan, puis l'exécuter sans rien replanifier
 command-agent = Exécuter l'une de vos définitions sur une tâche, par son nom
-command-memory = Lister la mémoire de chaque définition, où elle est gardée et si elle est retenue
+command-memory = Lister la mémoire de chaque définition et son état, ou en retirer ou rétablir une
 command-init = Faire rédiger par le planificateur un AGENTS.md pour ce projet
 command-review = Faire examiner par le planificateur des modifications locales ou une pull request
 command-help = Poser une question sur bravebot, avec une réponse tirée de sa documentation
@@ -3716,6 +3728,15 @@ update-available =
     une version plus récente de bravebot est disponible (celle-ci est { $running }) ; pour la
     mettre à jour : { $command }
 update-how = pour mettre à jour : { $command }
+update-apply-unverified =
+    update --apply ne met à jour que la copie /usr/bin/bravebot qu'apt ou dnf confirme avoir
+    installée et trouve inchangée. Cela n'a pas été confirmé pour cette copie, rien n'a donc été
+    exécuté. `bravebot update` affiche comment la mettre à jour, s'il existe une commande
+update-apply-needs-a-terminal = update --apply demande avant d'exécuter quoi que ce soit, il lui faut donc un terminal
+update-apply-question =
+    { $manager } confirme avoir installé la copie en cours, { $path }. Exécuter { $commands } maintenant ? [y/N]
+update-apply-declined = non confirmé, rien n'a été exécuté
+update-apply-failed = la mise à jour s'est arrêtée car cette commande a échoué : { $command }
 update-not-installed-by-us =
     il n'y a pas de commande de mise à jour pour cette copie : elle n'a été installée ni par le
     paquet npm, ni par le script d'installation, ni par Homebrew, WinGet, apt ou dnf. Une version
@@ -5081,17 +5102,18 @@ sessions-removed = { $name } a été supprimée.
 sessions-remove-running = { $name } est en cours d'exécution. Arrêtez-la avec : bravebot sessions stop { $id }
 sessions-remove-failed = Impossible de supprimer la session : { $problem }
 sessions-import-usage = sessions import accepte claude-code ou opencode, puis --project <répertoire> s'il ne s'agit pas de celui-ci, puis --all ou les premiers caractères de chaque session à copier
-sessions-import-opencode = opencode garde ses sessions dans une base de données que cette version ne lit pas, donc rien n'a été copié. Celles de claude-code peuvent l'être.
+sessions-import-unknown-layout = { $path } ne contient pas les sessions d'opencode dans un format que cette version lit, donc rien n'a été copié.
+sessions-import-unreadable = Impossible de lire { $path } : { $problem }
 sessions-import-no-project = { $path } n'est pas un répertoire.
-sessions-import-no-source = Il n'y a pas de répertoire de profil où chercher les sessions de Claude Code.
-sessions-import-none = Claude Code n'a gardé aucune session à copier pour { $directory }.
+sessions-import-no-source = Il n'y a pas de répertoire de profil où chercher les sessions de { $tool }.
+sessions-import-none = { $tool } n'a gardé aucune session à copier pour { $directory }.
 sessions-import-row = { $id }  { $when }  { $title }
 sessions-import-row-there = { $id }  { $when }  { $title }  (déjà copiée)
 sessions-import-how = Nommez celles à copier par leurs premiers caractères, ou passez --all.
 sessions-import-copied = « { $title } » copiée sous { $id }. Reprenez-la avec : bravebot --resume { $id }
 sessions-import-there = « { $title } » est déjà ici, et a été laissée telle quelle.
-sessions-import-missing = Aucune session Claude Code ici ne commence par { $id }.
-sessions-import-ambiguous = Plusieurs sessions Claude Code ici commencent par { $id }.
+sessions-import-missing = Aucune session { $tool } ici ne commence par { $id }.
+sessions-import-ambiguous = Plusieurs sessions { $tool } ici commencent par { $id }.
 sessions-import-failed = Impossible d'écrire « { $title } » : { $problem }
 sessions-search-usage = sessions search accepte le texte à trouver, et peut y ajouter since:<n>h, since:<n>d ou since:<n>w, et workspace:<répertoire> s'il ne s'agit pas de celui-ci
 sessions-search-none = Aucune session ne correspond.
@@ -5617,7 +5639,7 @@ auth-status-google-account-expires = connecté à Google avec la connexion propr
 auth-status-google-account-nowhere = il n'y a nulle part où garder une connexion Google sur cette machine
 auth-status-google-account-none = aucune connexion Google propre à bravebot n'est enregistrée
 doctor-gateway-token-google-cloud = aucun requis (la CLI Google Cloud fournit un jeton d'accès)
-schedule-usage = schedule accepte add, list, remove, pause, resume et clear avec un numéro, pending avec ou sans numéro, run-now avec un numéro, ou history avec ou sans numéro
+schedule-usage = schedule accepte add, edit avec un numéro, list, remove, pause, resume et clear avec un numéro, pending avec ou sans numéro, run-now avec un numéro, ou history avec ou sans numéro
 schedule-add-usage = schedule add accepte --cron et cinq champs entre guillemets, --prompt et le texte, et peut y ajouter --dir et un répertoire, --scheduler et crontab, launchd ou systemd, --deliver-to et le chemin absolu d'un programme, --quiet, --cap et une limite comme 500k ou "40 credits" entre guillemets avec --per et day, week, month ou year et éventuellement --zone et le nom d'un fuseau horaire, et --accept-edits ou --dangerously-skip-permissions
 schedule-add-needs-a-terminal = schedule add se tape dans un terminal, pour qu'une exécution ne puisse pas ajouter une entrée qui s'exécutera de nouveau.
 schedule-add-mode-on-the-command-line = une entrée ajoutée ici ne peut que lire. Pour que son exécution puisse écrire, ajoutez-la avec bravebot schedule add en ligne de commande et donnez-y --accept-edits ou --dangerously-skip-permissions.
@@ -5637,6 +5659,16 @@ schedule-failed = L'entrée n'a pas pu être écrite.
 schedule-install-failed = Le planificateur n'a pas pu être lu ou modifié, donc aucune entrée n'a été ajoutée ni retirée. Une entrée demande le programme crontab, launchctl ou systemctl, selon celui pour lequel elle a été créée.
 schedule-job-unwritable = L'expression ne peut pas être écrite pour ce planificateur : elle donne plus d'heures qu'une tâche launchd n'en contient, ou le chemin du programme contient un caractère de contrôle.
 schedule-added = Planification { $id } ajoutée.
+schedule-edit-usage = schedule edit accepte le numéro d'une entrée, puis --cron et cinq champs entre guillemets, --prompt et le texte, ou les deux, et peut y ajouter --revision et le numéro de la révision où se trouve l'entrée
+schedule-edit-needs-a-terminal = schedule edit se tape dans un terminal, pour qu'une exécution ne puisse pas modifier ce qui s'exécutera de nouveau.
+schedule-edit-prompt-on-the-command-line = la planification { $id } peut écrire, son texte ne se modifie donc pas ici. Modifiez-le avec bravebot schedule edit en ligne de commande.
+schedule-edit-cron-on-the-command-line = l'expression de la planification { $id } ne se modifie pas depuis la fenêtre. Modifiez-la avec bravebot schedule edit en ligne de commande.
+schedule-edit-stale = la planification { $id } est à la révision { $current }, pas { $given } ; rien n'a changé.
+schedule-edit-running = la planification { $id } est en cours d'exécution, et remplacer sa tâche launchd arrêterait cette exécution. Modifiez l'expression une fois qu'elle est terminée.
+schedule-edit-install-failed = Le planificateur n'a pas pu être lu ou modifié ; la planification { $id } reste telle qu'elle était.
+schedule-edit-restore-failed = Le planificateur n'a pris ni la nouvelle expression de la planification { $id } ni l'ancienne. Vérifiez le planificateur, puis lancez schedule edit { $id } --cron avec l'expression voulue.
+schedule-edited = Planification { $id } modifiée, maintenant à la révision { $revision }.
+schedule-flag-revision = révision { $revision }
 schedule-limit-read = lit et rapporte seulement : toute écriture est refusée, car personne n'est là pour répondre
 schedule-limit-accept-edits = peut écrire des fichiers : les modifications sont acceptées, rien d'autre n'est accepté
 schedule-limit-bypass = peut tout faire : toute question reçoit la réponse oui

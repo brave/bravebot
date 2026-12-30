@@ -780,6 +780,8 @@ pub(super) fn draw_mcp_call(
                     t!(mcp_call_cannot_stand_asked_every_time)
                 } else if request.asked_for_private_arguments {
                     t!(mcp_call_cannot_stand_private_arguments)
+                } else if request.asked_by_a_class {
+                    t!(mcp_call_cannot_stand_asked_by_a_class)
                 } else {
                     t!(mcp_call_cannot_stand)
                 };
@@ -1304,6 +1306,7 @@ mod tests {
             may_stand: false,
             asked_every_call: true,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         }
     }
@@ -1453,6 +1456,7 @@ mod tests {
         let request = McpCallRequest {
             asked_every_call: true,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
             ..call(false, None)
         };
@@ -1490,6 +1494,7 @@ mod tests {
      {
         let request = McpCallRequest {
             asked_for_private_arguments: true,
+            asked_by_a_class: false,
             also: Vec::new(),
             ..call(false, None)
         };
@@ -1522,6 +1527,32 @@ mod tests {
                 && !drawn.contains("something read earlier was private"),
             "the declaration's reason did not win: {drawn}"
         );
+    }
+
+    /// SERVERS-34: a call a capability class asks about says why no lasting answer is offered, and
+    /// the key that would give one answers nothing.
+    #[test]
+    fn a_call_a_class_asks_about_is_drawn_with_that_reason_for_offering_no_lasting_answer() {
+        let request = McpCallRequest {
+            asked_by_a_class: true,
+            ..call(false, None)
+        };
+        let drawn = drawn_call(&request, false);
+        assert!(
+            drawn.contains("not offered: a capability class this run is held to asks"),
+            "the prompt did not say why no lasting answer is offered: {drawn}"
+        );
+        assert!(
+            !drawn.contains("nothing answered in this session can be recorded"),
+            "the prompt gave another reason: {drawn}"
+        );
+        for key in ['2', 'a', 'A'] {
+            assert_eq!(
+                call_answer_for(press(KeyCode::Char(key)), &request, &Drawn::taking_yes()),
+                None,
+                "`{key}` answered a call a class asks about"
+            );
+        }
     }
 
     /// SERVERS-7: a question that also covers later calls of the round draws each of them under
@@ -1574,6 +1605,7 @@ mod tests {
                     may_stand: false,
                     asked_every_call: true,
                     asked_for_private_arguments: false,
+                    asked_by_a_class: false,
                     also: Vec::new(),
                 };
                 for width in [120, 80, 50] {

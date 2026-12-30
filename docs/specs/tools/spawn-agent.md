@@ -11,7 +11,7 @@ documented-by: docs/website/docs/reference/tools.md
 ## Scope
 
 The call that starts a delegated agent. `kind`, `mcp_servers`, `budget`, `model` and `effort` are
-routing; `task` and `each` are content. `model` selects from names a person wrote before the turn
+routing; `task`, `each` and `goal` are content. `model` selects from names a person wrote before the turn
 ([AGENT-9](#AGENT-9)). The call answers as soon as the kernel has approved it, and the report
 follows later. What a delegate is, what it may do and how long it may live is
 [delegation.md](../delegation.md); this spec is the call surface.
@@ -87,8 +87,9 @@ quarantine, but the delegate is handed the same reference ([RUN-14](run.md#RUN-1
 
 The task comes from a context holding nothing an attacker wrote. The delegate cannot see the
 conversation it came from. A person can later type guidance for that delegate
-([DELEGATE-52](../delegation.md#DELEGATE-52)). This gives the spawning planner no further
-input to the delegate. A compaction of the delegate's conversation sends the task
+([DELEGATE-52](../delegation.md#DELEGATE-52)). The spawning planner's only further input to the
+delegate is advice sent with `job_output` and `send`, which the delegate reads as the planner's and
+not the person's ([DELEGATE-71](../delegation.md#DELEGATE-71)). A compaction of the delegate's conversation sends the task
 again after the summary ([COMPACT-19](../compaction.md#COMPACT-19)).
 
 `verified-by: bravebot_core::policy::a_private_task_cannot_direct_a_delegate`
@@ -448,3 +449,45 @@ can spend sixteen million.
 `verified-by: bravebot_agent::turn::a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so`
 `verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
+
+<a id="AGENT-12"></a>
+### AGENT-12: `goal` sets the condition each delegate is judged against, and is read only after the integrity gate
+
+`goal` is optional: a string, a condition in a sentence or two, at most 4,000 characters, that the
+delegate's own transcript can show ([DELEGATE-70](../delegation.md#DELEGATE-70)). Each delegate the
+call starts carries it in place of its definition's `goal:`, and a call without the field leaves the
+definition's in force. In a fan-out the one goal applies to every delegate the call starts. Each
+time the delegate would answer, it is judged against the goal and sent back with the judge's reason
+while it is not met, at most five times, and the report says how the goal ended. The judge sees only the
+delegate's transcript and the driver's counts of commands run and writes made, so a condition no
+transcript can show ("the code is clean") spends the send-backs and ends as given up, and the
+field's description says so.
+
+A value that is not a non-empty string of at most 4,000 characters is refused with what the field
+takes, and nothing starts. The goal must be public and is read only after the integrity gate has
+passed, as `kind` is ([AGENT-1](#AGENT-1)): a run that has met something untrusted is refused
+before it is read, and a private goal is refused, as a private `task` is
+([AGENT-2](#AGENT-2)). A goal for a delegate whose definition declares an answer shape is refused,
+and a goal for a delegate that cannot be started is refused as the same call without it is. Every
+refusal starts nothing and takes no number. No other tool takes a `goal` that sets the condition a
+delegate is judged against (`team_board`'s `goal` is the shared goal of a launch), and a delegate's
+own `goal` sets only the goal of the delegates it starts.
+
+**Why the call may set it.** The condition changes when a delegate is let go and what it is sent
+back with, and nothing it may do: no kind, tool, server, checkout, round bound or token budget
+moves. The planner that writes the task is the one that knows what finished looks like, and the
+field is a string the planner wrote, which a person could not approve usefully apart from the task.
+The rounds and tokens it costs come inside the delegate's own bounds
+([DELEGATE-6](../delegation.md#DELEGATE-6), [DELEGATE-29](../delegation.md#DELEGATE-29)).
+
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_calls_goal_reaches_every_delegate_in_place_of_the_definitions`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_goal_that_is_not_a_condition_is_refused_and_starts_nothing`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_goal_for_an_answer_shaped_definition_is_refused_in_the_call`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_goal_for_a_kind_the_parent_may_not_start_is_refused_like_the_same_call_without_one`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::only_spawn_agent_offers_a_goal_and_it_is_optional`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_goal_description_warns_what_the_judge_can_see_and_what_it_costs`
+`verified-by: bravebot_core::policy::a_calls_goal_replaces_the_definitions`
+`verified-by: bravebot_core::policy::a_goal_changes_no_kind_tool_round_or_budget`
+`verified-by: bravebot_core::policy::a_private_goal_or_one_after_untrusted_content_is_refused`
+`verified-by: bravebot_core::policy::a_goal_for_a_delegate_that_cannot_be_started_is_refused_and_changes_nothing`
+`verified-by: bravebot_core::policy::a_delegates_goal_is_its_parents_and_its_own_call_sets_only_its_childs`

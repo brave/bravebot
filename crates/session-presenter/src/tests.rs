@@ -250,7 +250,7 @@ fn every_kind() -> Vec<(&'static str, Value)> {
             json!({
                 "request": 1, "alias": "docs", "tool": "search", "name": "docs:search",
                 "arguments": [{"name": "query", "value": "\"rounding\""}], "description": null,
-                "mayStand": true, "askedForPrivateArguments": false, "also": [],
+                "mayStand": true, "askedForPrivateArguments": false, "askedByAClass": false, "also": [],
             }),
         ),
         (

@@ -267,6 +267,17 @@ fn reference_in(word: &str) -> Option<Reference> {
     Reference::new(owner, repo, number_of(number)?, kind)
 }
 
+/// The address of the item `text` names, where `text` is a full
+/// `https://github.com/{owner}/{repo}/issues/{n}` or `/pull/{n}` address: the same address with
+/// whatever follows the number (an anchor, a query or a page under the item) taken off.
+///
+/// `None` where `text` is not such an address, so a caller keeps what was written. A link the
+/// session records goes through this, so the info panel can draw its shorthand and open the item
+/// (PANEL-12).
+pub fn item_address(text: &str) -> Option<String> {
+    reference_in(text).map(|reference| reference.address())
+}
+
 /// The words of `text`: split at white space and at the brackets and quotes a sentence puts around
 /// an address, with the punctuation that ends a sentence taken off each end.
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -828,6 +839,42 @@ mod tests {
     fn an_address_nobody_typed_is_not_found() {
         assert!(!typed_in(&lines(&["fix the build"]), "https://a.example/x"));
         assert!(!typed_in(&[], "https://a.example/x"));
+    }
+
+    /// An address of an item is the item's own address whatever follows its number, so a link to a
+    /// review comment, a query or a page under the item is the same link as the item.
+    ///
+    /// The faults it rejects: keeping what follows the number, reading the wrong kind from the
+    /// path, and rewriting an address that is not an item of GitHub.
+    #[test]
+    fn an_item_address_loses_what_follows_its_number() {
+        let pull = "https://github.com/brave/bravebot/pull/1270";
+        let issue = "https://github.com/brave/bravebot/issues/1267";
+        for (written, kept) in [
+            (pull, Some(pull)),
+            (
+                "https://github.com/brave/bravebot/pull/1270#discussion_r123",
+                Some(pull),
+            ),
+            (
+                "https://github.com/brave/bravebot/pull/1270?diff=split",
+                Some(pull),
+            ),
+            (
+                "https://github.com/brave/bravebot/pull/1270/files",
+                Some(pull),
+            ),
+            (
+                "https://github.com/brave/bravebot/issues/1267#issuecomment-9",
+                Some(issue),
+            ),
+            ("https://gitlab.example.org/team/project/-/issues/7", None),
+            ("https://github.com/brave/bravebot/pull", None),
+            ("https://github.com/brave/bravebot/actions/runs/5", None),
+            ("http://github.com/brave/bravebot/pull/1270", None),
+        ] {
+            assert_eq!(item_address(written).as_deref(), kept, "{written}");
+        }
     }
 
     fn item(reference: &Reference) -> String {

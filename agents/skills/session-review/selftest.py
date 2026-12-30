@@ -641,6 +641,175 @@ class Digest(unittest.TestCase):
         self.assertEqual(digest["mode_changes"], [{"turn": 2, "from": "ask", "to": "bypass"}])
         self.assertEqual(digest["audit_events"], {"gate_blocked": 3, "gate_passed": 5})
 
+    def test_each_approval_is_counted_under_a_fixed_word_for_its_reason_and_no_detail_is_copied(self):
+        secret = "/usr/bin/git commit -m SECRET-MESSAGE: the user vouched for this command and its output in /SECRET/DIR, so it runs unasked"
+        events = [
+            audit_line(1, "gate_passed", gate="permission_mode", detail="the turn began in ask mode"),
+            audit_line(1, "gate_passed", gate="approval", detail="nothing can establish that a program changes nothing, and not every step was vouched for, asking"),
+            audit_line(1, "gate_passed", gate="approval", detail="nothing says who SECRET.example is, asking"),
+            audit_line(1, "gate_passed", gate="approval", detail="answered by auto mode, nobody was asked"),
+            audit_line(1, "gate_passed", gate="approval", detail=secret),
+            audit_line(1, "gate_passed", gate="approval", detail="every step is a command the user vouched for in this tree this session, no prompt"),
+            audit_line(1, "gate_passed", gate="approval", detail="something new the policy now says, asking"),
+            audit_line(1, "gate_blocked", gate="approval", reason="run: the line was not approved and did not run"),
+            audit_line(1, "gate_blocked", gate="approval", reason="Rust: the start was not approved"),
+        ]
+        digest = sr.digest.build({"history": [turn_of(1, 0, 0)]}, events, 0)
+        row = digest["rows"][0]
+        self.assertEqual(
+            row["prompt_reasons"],
+            {
+                "run_unprovable": 1,
+                "auto": 1,
+                "vouched": 1,
+                "other_asked": 1,
+                "refused_run": 1,
+                "refused_other": 1,
+            },
+        )
+        self.assertEqual(row["prompts_asked"], 2)
+        text = json.dumps(digest)
+        for word in ("SECRET", "SECRET-MESSAGE", "git commit"):
+            self.assertNotIn(word, text)
+
+    def test_a_prompt_is_one_decision_whether_it_was_left_to_a_person_or_answered_by_a_mode(self):
+        asking = "nothing can establish that a program changes nothing, and not every step was vouched for, asking"
+        events = [
+            audit_line(1, "gate_passed", gate="permission_mode", detail="the turn began in ask mode"),
+            audit_line(1, "gate_passed", gate="approval", detail=asking),
+            audit_line(1, "gate_passed", gate="approval", detail="no mode answered, left to the confirmer"),
+            audit_line(1, "gate_passed", gate="approval", detail="nothing says who SECRET.example is, asking"),
+            audit_line(1, "gate_passed", gate="approval", detail="answered by auto mode, nobody was asked"),
+            audit_line(1, "gate_passed", gate="approval", detail="nothing says who SECRET.example is, asking"),
+        ]
+        row = sr.digest.build({"history": [turn_of(1, 0, 0)]}, events, 0)["rows"][0]
+        # Asked and answered by a person; asked and answered by auto; asked with no answer entry.
+        self.assertEqual(row["prompt_reasons"], {"run_unprovable": 1, "auto": 1, "fetch_host_unknown": 1})
+        self.assertEqual(row["prompts_asked"], 2)
+
+    def reasons(self, details, mode="ask"):
+        events = [audit_line(1, "gate_passed", gate="permission_mode", detail=f"the turn began in {mode} mode")]
+        events += [audit_line(1, "gate_passed", gate="approval", detail=detail) for detail in details]
+        return sr.digest.build({"history": [turn_of(1, 0, 0)]}, events, 0)["rows"][0]
+
+    def test_a_mode_other_than_auto_answers_the_prompt_before_it(self):
+        row = self.reasons([
+            "nothing can establish that a program changes nothing, and not every step was vouched for, asking",
+            "answered by accept-edits mode, nobody was asked",
+        ])
+        self.assertEqual(row["prompt_reasons"], {"accept-edits": 1})
+        self.assertEqual(row["prompts_asked"], 0)
+
+    def test_a_prompt_whose_sentence_does_not_end_in_asking_is_still_asked(self):
+        row = self.reasons([
+            "the planner has been shown private content, which a query may carry, so the search asks whatever a rule says",
+            "the declaration of SECRET says every call is asked about, so SECRET:tool asks whatever a rule or an earlier answer says",
+            "/SECRET/path: the user agreed to the planner being given it despite the scan",
+        ])
+        self.assertEqual(row["prompt_reasons"], {"search_private": 1, "mcp_every_call": 1, "read_despite_scan": 1})
+        self.assertEqual(row["prompts_asked"], 3)
+        self.assertNotIn("SECRET", json.dumps(row))
+
+    def test_a_write_rule_is_counted_under_the_rule_and_not_as_another_prompt(self):
+        row = self.reasons([
+            "/SECRET/path: a rule in the settings file says ask, asking",
+            "no mode answered, left to the confirmer",
+            "/SECRET/path: a rule in the settings file says allow, no prompt",
+        ])
+        self.assertEqual(row["prompt_reasons"], {"rule_ask": 1, "rule_allow": 1})
+        self.assertEqual(row["prompts_asked"], 1)
+
+    def test_keeping_a_fetch_host_does_not_split_the_prompt_that_kept_it(self):
+        row = self.reasons([
+            "nothing says who SECRET.example is, asking",
+            "the person kept SECRET.example for fetching for the rest of this session",
+            "no mode answered, left to the confirmer",
+        ], mode="auto")
+        self.assertEqual(row["prompt_reasons"], {"fetch_host_unknown": 1})
+        self.assertEqual(row["prompts_asked"], 1)
+
+    def counted(self, events, mode="ask"):
+        trail = [audit_line(1, "gate_passed", gate="permission_mode", detail=f"the turn began in {mode} mode"), *events]
+        return sr.digest.build({"history": [turn_of(1, 0, 0)]}, trail, 0)["rows"][0]
+
+    def test_the_same_fetch_reason_written_twice_inside_one_call_is_one_prompt(self):
+        asked = "nothing says who SECRET.example is, asking"
+        between = audit_line(1, "gate_passed", gate="classification", detail="the classifier was consulted")
+        row = self.counted([
+            audit_line(1, "gate_passed", gate="approval", detail=asked),
+            between,
+            audit_line(1, "gate_passed", gate="approval", detail=asked),
+            audit_line(1, "gate_passed", gate="approval", detail="answered by auto mode, nobody was asked"),
+        ], mode="auto")
+        self.assertEqual(row["prompt_reasons"], {"auto": 1})
+        self.assertEqual(row["prompts_asked"], 0)
+
+    def test_two_calls_that_write_the_same_sentence_are_two_decisions(self):
+        asked = "nothing says who SECRET.example is, asking"
+        finished = audit_line(1, "gate_passed", gate="provenance", detail="fetch_url: body labelled public, because a server may send anything")
+        row = self.counted([
+            audit_line(1, "gate_passed", gate="approval", detail=asked),
+            finished,
+            audit_line(1, "gate_passed", gate="approval", detail=asked),
+        ])
+        self.assertEqual(row["prompt_reasons"], {"fetch_host_unknown": 2})
+        search = "nothing says a web search is allowed, asking"
+        row = self.reasons([search, search])
+        self.assertEqual(row["prompt_reasons"], {"other_asked": 2})
+        vouched = "every step is a command the user vouched for in this tree this session, no prompt"
+        row = self.reasons([vouched, vouched])
+        self.assertEqual(row["prompt_reasons"], {"vouched": 2})
+
+    def test_a_fetch_refused_and_asked_again_is_two_prompts(self):
+        asked = "nothing says who SECRET.example is, asking"
+        refused = audit_line(1, "gate_blocked", gate="approval", reason="fetch_url: the fetch was not approved, so nothing was fetched")
+        row = self.counted([
+            audit_line(1, "gate_passed", gate="approval", detail=asked),
+            refused,
+            audit_line(1, "gate_passed", gate="approval", detail=asked),
+        ])
+        self.assertEqual(row["prompt_reasons"], {"fetch_host_unknown": 2, "refused_fetch_url": 1})
+        self.assertEqual(row["prompts_asked"], 2)
+
+    def test_one_question_about_several_files_is_one_prompt(self):
+        first = "/SECRET/a: the user agreed to the planner being given it despite the scan"
+        second = "/SECRET/b: the user agreed to the planner being given it despite the scan"
+        row = self.reasons([first, second])
+        self.assertEqual(row["prompt_reasons"], {"read_despite_scan": 1})
+        self.assertEqual(row["prompts_asked"], 1)
+        apart = audit_line(1, "gate_passed", gate="render", detail="the file was shown")
+        row = self.counted([
+            audit_line(1, "gate_passed", gate="approval", detail=first),
+            apart,
+            audit_line(1, "gate_passed", gate="approval", detail=second),
+        ])
+        self.assertEqual(row["prompt_reasons"], {"read_despite_scan": 2})
+        mode = "/SECRET/{path}: answered by auto mode, nobody was asked, the planner may be given it despite the scan"
+        row = self.reasons([mode.format(path="a"), mode.format(path="b")])
+        self.assertEqual(row["prompt_reasons"], {"auto": 1})
+        self.assertEqual(row["prompts_asked"], 0)
+
+    def test_a_prefixed_mode_answer_does_not_take_the_prompt_before_it(self):
+        row = self.reasons([
+            "nothing says who SECRET.example is, asking",
+            "/SECRET/path: answered by auto mode, nobody was asked",
+            "start a language server: answered by accept-runs mode, nobody was asked",
+        ])
+        self.assertEqual(row["prompt_reasons"], {"fetch_host_unknown": 1, "auto": 1, "accept-runs": 1})
+        self.assertEqual(row["prompts_asked"], 1)
+
+    def test_a_run_call_is_counted_by_program_and_a_known_first_word_and_anything_else_is_other(self):
+        line = 'FOO=1 git commit -m "a && b | c" && npm test 2>&1 | tail -5; ./internal-tool --x; git secret-alias; make build'
+        record = {"conversation": {"messages": rounds("run", command=line)}, "history": [turn_of(1, 0, 2)]}
+        shapes = self.rows(record)[1]["run_shapes"]
+        self.assertEqual(shapes, {"git commit": 1, "npm test": 1, "tail": 1, "other": 1, "git": 1, "make": 1})
+        self.assertNotIn("internal-tool", json.dumps(shapes))
+        self.assertNotIn("secret-alias", json.dumps(shapes))
+
+    def test_a_run_call_that_is_not_json_or_has_no_command_has_no_shape(self):
+        for arguments in ("not json", "{}", json.dumps({"command": 5}), json.dumps({"command": 'echo "open'})):
+            self.assertEqual(sr.digest.run_shapes(arguments), [], arguments)
+
     def test_a_session_with_no_trail_says_so_and_has_no_mode(self):
         digest = sr.digest.build({"history": [turn_of(1, 0, 0)]}, None, 0)
         self.assertIn("audit trail", digest["absent"])
@@ -880,6 +1049,72 @@ class Prompts(unittest.TestCase):
         ):
             self.assertTrue(phrase in text[name], f"{name} lacks: {phrase}")
         self.assertFalse("or behaviour a spec requires. Verdict `known`" in text["verify.md"], "verify.md calls a required behaviour known")
+
+
+class PromptReport(unittest.TestCase):
+    """`prompts` counts the permission prompts of recent sessions and says nothing of their content."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.store = Path(temp.name)
+        self.directory = self.store / "-w-project"
+        self.directory.mkdir()
+
+    def session(self, sid, events, updated=NOW - 3600, record=None):
+        base = {"id": sid, "updated": updated, "turns": 1, "directory": "/w/project", "history": [turn_of(1, 0, 2)]}
+        base["conversation"] = {"messages": rounds("run", command="git commit -m SECRET && npm test")}
+        (self.directory / f"{sid}.json").write_text(json.dumps(dict(base, **(record or {}))))
+        if events is not None:
+            (self.directory / f"{sid}.audit.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
+
+    def events(self, mode="ask"):
+        return [
+            audit_line(1, "gate_passed", gate="permission_mode", detail=f"the turn began in {mode} mode"),
+            audit_line(1, "gate_passed", gate="approval", detail="nothing can establish that a program changes nothing, and not every step was vouched for, asking"),
+            audit_line(1, "gate_passed", gate="approval", detail="a rule in the settings file says allow for this line, no prompt"),
+        ]
+
+    def test_it_counts_reasons_and_the_commands_run_in_turns_that_asked(self):
+        self.session("s1", self.events())
+        summary = sr.prompt_summary(self.store, 7, now=NOW)
+        self.assertEqual((summary["sessions"], summary["sessions_with_trail"], summary["turns"]), (1, 1, 1))
+        self.assertEqual(summary["reasons"], {"run_unprovable": 1, "rule_allow": 1})
+        self.assertEqual(summary["prompts_asked"], 1)
+        self.assertEqual(summary["run_shapes_in_turns_that_asked"], {"git commit": 1, "npm test": 1})
+        self.assertEqual(summary["turns_by_mode"], {"ask": 1})
+
+    def test_a_session_older_than_the_window_imported_or_without_turns_is_left_out_and_one_without_a_trail_is_counted_as_such(self):
+        self.session("old", self.events(), updated=NOW - 30 * 86400)
+        self.session("claude-code-1", self.events())
+        self.session("empty", self.events(), record={"turns": 0})
+        self.session("bare", None)
+        summary = sr.prompt_summary(self.store, 7, now=NOW)
+        self.assertEqual((summary["sessions"], summary["sessions_with_trail"]), (1, 0))
+
+    def test_the_output_holds_no_session_id_path_or_argument(self):
+        self.session("session-id-1234", self.events())
+        code, out = quiet(sr.prompts, argparse.Namespace(sessions_root=str(self.store), since=36500, workspace=None, json=False))
+        self.assertEqual(code, 0)
+        for word in ("SECRET", "session-id-1234", "/w/project", str(self.store)):
+            self.assertNotIn(word, out)
+        self.assertIn("run_unprovable", out)
+
+    def test_a_bypass_turn_is_not_counted_as_a_prompt(self):
+        self.session("asked", self.events())
+        self.session("bypassed", [
+            audit_line(1, "gate_passed", gate="permission_mode", detail="the turn began in bypass mode"),
+            audit_line(1, "gate_passed", gate="approval", detail="nothing says who SECRET.example is, asking"),
+        ])
+        summary = sr.prompt_summary(self.store, 7, now=NOW)
+        self.assertEqual(summary["turns_by_mode"], {"ask": 1, "bypass": 1})
+        self.assertEqual(summary["reasons"], {"run_unprovable": 1, "rule_allow": 1})
+        self.assertEqual(summary["prompts_asked"], 1)
+        self.assertEqual(summary["run_shapes_in_turns_that_asked"], {"git commit": 1, "npm test": 1})
+
+    def test_a_missing_store_is_a_problem(self):
+        with self.assertRaises(sr.Problem):
+            sr.prompts(argparse.Namespace(sessions_root=str(self.store / "none"), since=7, workspace=None, json=False))
 
 
 if __name__ == "__main__":

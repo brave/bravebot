@@ -21,6 +21,8 @@ Recording the issue or pull request a session is for, on the planner's call, whe
 
 So a person reading the address could approve it alone ([TOOL-2](tool-surface.md#TOOL-2)): they wrote it. The call asks nothing, since the answer would be the address they already typed.
 
+The word is compared as the person typed it, and the session records it as [PANEL-12](../info-panel.md#PANEL-12) says: a GitHub issue or pull request address with an anchor, a query or a page after its number is recorded as the address of the item, and the result names that address. Any other address is recorded as typed.
+
 The refusals say that nothing was recorded and do not repeat the address.
 
 `verified-by: bravebot_agent::tools::tests::setting_a_link::an_address_the_person_typed_is_recorded_under_the_kind_asked_for`
@@ -31,6 +33,8 @@ The refusals say that nothing was recorded and do not repeat the address.
 `verified-by: bravebot_agent::tools::tests::setting_a_link::a_context_that_has_met_something_untrusted_cannot_set_a_link`
 `verified-by: bravebot_agent::tools::tests::setting_a_link::a_context_holding_private_content_still_records_a_typed_address_and_nothing_else`
 `verified-by: bravebot_agent::tools::tests::setting_a_link::an_address_on_another_tracker_is_recorded`
+`verified-by: bravebot_agent::tools::tests::setting_a_link::a_github_address_with_an_anchor_is_recorded_as_the_item_address`
+`verified-by: bravebot_agent::links::an_item_address_loses_what_follows_its_number`
 `verified-by: bravebot_agent::tools::tests::setting_a_link::only_the_address_the_planner_names_is_recorded_from_a_line_with_several`
 `verified-by: bravebot_agent::tools::tests::tool_names_at_dispatch::only_a_call_that_dispatches_as_set_link_is_handed_the_typed_lines`
 `verified-by: bravebot_agent::links::the_start_of_a_longer_address_is_not_found`

@@ -268,19 +268,41 @@ export function definitionMemoryPath(definition: string): string {
  * The turn the agent module writes, asked for by the session and the kind (BOT-15).
  *
  * `compaction` needs the definition's name. `carry-over` also needs the old slug. The window sends
- * neither the words nor these parameters.
+ * neither the words nor these parameters. `folder` is the working directory the turn would be
+ * sent in: where the person withdrew the definition's memory for it (MEMORY-15) the answer is
+ * `null`, and no turn is sent.
  */
 export async function consolidationTurn(
   kind: 'compaction' | 'carry-over',
   bot: Pick<Bot, 'slug' | 'definition'>,
-): Promise<string> {
+  folder = '',
+): Promise<string | null> {
   if (bot.definition === null) throw new Error('That bot has no definition.')
-  const params: { definition: string, kind: string, slug?: string } = { definition: bot.definition, kind }
+  const params: { definition: string, kind: string, slug?: string, folder?: string } = { definition: bot.definition, kind }
   if (kind === 'carry-over') params.slug = bot.slug
-  const answer = (await bridgeRequest('bot.consolidation_turn', params)) as { prompt?: unknown } | null
+  if (folder !== '') params.folder = folder
+  const answer = (await bridgeRequest('bot.consolidation_turn', params)) as { prompt?: unknown, withdrawn?: unknown } | null
+  if (answer?.withdrawn === true) return null
   const prompt = answer?.prompt
   if (typeof prompt !== 'string' || prompt.length === 0) throw new Error('the agent did not write the turn')
   return prompt
+}
+
+/**
+ * What `consolidate` sends for this kind in this folder, and whether a carry-over stays owed.
+ *
+ * Where the memory is withdrawn for the folder (MEMORY-15) nothing is sent, and a carry-over stays
+ * owed so that a turn that ends once the person has restored it sends it. A turn the agent did not
+ * write is also nothing sent, and owes nothing.
+ */
+export async function consolidationToSend(
+  kind: 'compaction' | 'carry-over',
+  bot: Pick<Bot, 'slug' | 'definition'>,
+  folder: string,
+): Promise<{ prompt: string | null, oweCarryOver: boolean }> {
+  const prompt = await consolidationTurn(kind, bot, folder).catch(() => undefined)
+  if (prompt === undefined) return { prompt: null, oweCarryOver: false }
+  return { prompt, oweCarryOver: prompt === null && kind === 'carry-over' }
 }
 
 /** What every memory file says about itself, at the top. */

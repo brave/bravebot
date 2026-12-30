@@ -47,6 +47,11 @@ overrides:
 # Known high and critical advisories in build-time tooling that is not shipped; braces has no
 # patched release, and neither has picomatch (GHSA-fc5q-39xc-vjpf, a ReDoS in extglob matching).
 # Remove the picomatch entry once a release above 4.0.7 is published and the lockfile uses it.
+# html-minifier-terser has no patched release for GHSA-8hjf-fpv2-qp3w (quadratic time on crafted
+# input) or GHSA-fqqw-8w82-9whr (template injection through escaped template delimiters). Docusaurus
+# runs it at build time on the pages of this site, which this repository writes, so no crafted input
+# reaches it and nothing of it is shipped. Remove both entries once a release above 8.0.0 is
+# published and the lockfile uses it.
 # Any other high or critical advisory fails `pnpm audit --audit-level=high` in CI.
 auditConfig:
   ignoreGhsas:
@@ -55,3 +60,5 @@ auditConfig:
     - GHSA-ch52-4w7c-c8xp
     - GHSA-vfj7-8cjw-p6xm
     - GHSA-fc5q-39xc-vjpf
+    - GHSA-8hjf-fpv2-qp3w
+    - GHSA-fqqw-8w82-9whr

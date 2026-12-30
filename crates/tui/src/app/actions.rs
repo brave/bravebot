@@ -567,6 +567,62 @@ impl Held<'_> {
         self.list_memories_in(bravebot_agent::home::directory().as_deref());
     }
 
+    /// `/memory withdraw <name>` and `/memory restore <name>` (MEMORY-15): record the change in
+    /// the state directory and say so. The typed command is the person's answer, and the other
+    /// command takes the change back.
+    pub(super) fn withdraw_memory_command(&mut self, name: &str, withdrawing: bool) {
+        let home = bravebot_agent::home::directory();
+        let writable = bravebot_agent::home::writable();
+        self.withdraw_memory_in(home.as_deref(), writable.as_deref(), name, withdrawing);
+    }
+
+    /// The body of [`Self::withdraw_memory_command`] for a state directory `home` that is read and
+    /// a `writable` one that is written.
+    ///
+    /// The name is checked against what the listing shows before anything is recorded, so only a
+    /// memory this session's definitions keep can be recorded.
+    pub(super) fn withdraw_memory_in(
+        &mut self,
+        home: Option<&std::path::Path>,
+        writable: Option<&std::path::Path>,
+        name: &str,
+        withdrawing: bool,
+    ) {
+        let (memories, _) = bravebot_agent::agents::memories_with_left(
+            self.workspace,
+            home,
+            &self.answers.trust,
+            self.answers.rules.permissions.clone(),
+            &mut Trail::new(),
+        );
+        if !memories.iter().any(|listed| listed.name == name) {
+            self.session.note(t!(memory_withdraw_unknown, name = name));
+            return;
+        }
+        let Some(writable) = writable else {
+            self.session.note(match home {
+                Some(_) => t!(memory_withdraw_incognito),
+                None => t!(memory_withdraw_no_home),
+            });
+            return;
+        };
+        let withdrawn = bravebot_agent::memory::is_withdrawn(self.workspace, Some(writable), name);
+        if !withdrawing && !withdrawn {
+            self.session
+                .note(t!(memory_restore_not_withdrawn, name = name));
+            return;
+        }
+        let recorded = match withdrawing {
+            true => bravebot_agent::memory::withdraw(self.workspace, writable, name),
+            false => bravebot_agent::memory::restore(self.workspace, writable, name),
+        };
+        self.session.note(match (recorded.is_ok(), withdrawing) {
+            (false, _) => t!(memory_withdraw_failed, name = name),
+            (true, true) => t!(memory_withdraw_done, name = name),
+            (true, false) => t!(memory_restore_done, name = name),
+        });
+    }
+
     /// `/memory` for a state directory `home`: each memory, the definitions left without one in
     /// the home directory, and the rule files, from one reading of the definitions (MEMORY-12).
     pub(super) fn list_memories_in(&mut self, home: Option<&std::path::Path>) {

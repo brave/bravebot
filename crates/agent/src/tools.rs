@@ -47,6 +47,7 @@ use crate::workspace::{Listing, Page, Paging, Workspace};
 mod image_generate;
 mod link;
 mod message;
+mod need_input;
 mod recall;
 mod team_board;
 mod wait_for_message;
@@ -63,12 +64,12 @@ use offered::checkouts_share_refs;
 use offered::state_withheld;
 pub use offered::{
     Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
-    for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_propose_plan,
-    offer_propose_rule, offer_recall, offer_remember, offer_set_link, offer_team_board,
-    offer_team_message, offer_team_tools, offer_tool_loader, offer_wait_for_message,
-    offer_web_search, offer_work_items, state_confinement, state_read_output_answer,
-    state_run_expansions, state_vet_content_answer, state_watching_route, state_what_is_beside,
-    state_what_is_held, state_withheld_variables, team_may_call,
+    for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_need_input,
+    offer_propose_plan, offer_propose_rule, offer_recall, offer_remember, offer_set_link,
+    offer_team_board, offer_team_message, offer_team_tools, offer_tool_loader,
+    offer_wait_for_message, offer_web_search, offer_work_items, state_confinement,
+    state_read_output_answer, state_run_expansions, state_vet_content_answer, state_watching_route,
+    state_what_is_beside, state_what_is_held, state_withheld_variables, team_may_call,
 };
 
 /// The argument every tool takes saying why the call is being made.
@@ -186,6 +187,11 @@ pub struct Output {
     /// `incomplete` is. Independent of `incomplete`: a listing both cut by a cap and stopped by the
     /// clock has both set. A fact about the walk and never a name (LIST-4).
     pub timed_out: bool,
+    /// Whether a listing's walk read its directories by path because the system cannot anchor a
+    /// walk to the directories it opened, so a directory replaced by a link while it ran may have
+    /// been followed (LIST-6). Beside the reference for the reason `incomplete` is, and
+    /// independent of it: it is a fact about the system, a boolean and never a name.
+    pub unanchored: bool,
     /// How many symbolic links the walk behind this result met and did not enter. A number and
     /// never a name, beside the reference for the reason `incomplete` is: a notice written into a
     /// quarantined body reaches nobody who could act on it.
@@ -473,6 +479,8 @@ pub struct DelegateCall<'a> {
     pub in_checkout: bool,
     /// The delegate's kind, as named in the refusal.
     pub kind: &'a str,
+    /// The delegate's number, which the trail names a question by.
+    pub id: bravebot_core::delegate::DelegateId,
 }
 
 /// Everything a tool works with that is not the policy.
@@ -744,6 +752,9 @@ pub struct Tools<'a> {
     ///
     /// Read by dispatch as well as by the tool list, for the reason `messaging` is.
     pub team: Option<crate::messages::Team>,
+    /// The token a delegate that names `need_input` parks its question on, or `None` for a turn
+    /// that has none. Read by dispatch, which refuses the tool where it is `None`.
+    pub stop: Option<bravebot_core::cancel::DelegateStop>,
 }
 
 /// A host list a unit test sets for the runs on its thread, read in place of the settled one.
@@ -1191,6 +1202,9 @@ struct Job {
     /// What its programs were confined to, where they were, told with a failure so the planner
     /// reads a refusal as the sandbox's and not the file's.
     confinement: Option<String>,
+    /// The directory the line ran in as the planner typed it, where the call named none and the
+    /// line ran in one an earlier call named (CMDLINE-12), told with a failure.
+    carried_directory: Option<String>,
     /// The workspace tree as the line found it, compared once when the job's end is learned
     /// (GROUND-1). `None` once compared, so a job is counted as a write at most once, by whichever
     /// route reports its end first.
@@ -1206,6 +1220,31 @@ struct TreeBefore {
     mark: crate::workspace::TreeMark,
     root: std::path::PathBuf,
     stores: Vec<std::path::PathBuf>,
+    /// A line run in a delegate's checkout gets no record of its own: the checkout is compared
+    /// with its commit once, when the delegate ends (TRACE-14).
+    in_checkout: bool,
+}
+
+/// What comparing the tree with a line's mark found.
+#[derive(Debug, Default)]
+struct Compared {
+    /// The one fact the run's own count takes (GROUND-1).
+    changed_a_file: bool,
+    /// The record for the trail, where there is one to make (TRACE-14).
+    paths: Option<bravebot_core::event::ChangedPaths>,
+}
+
+/// Write the changed files a comparison found to the trail (TRACE-14). The names are a program's
+/// to choose, so nothing here reads them and nothing else is given them.
+pub(crate) fn record_changed_paths<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    paths: Option<bravebot_core::event::ChangedPaths>,
+) {
+    if let Some(paths) = paths {
+        policy
+            .sink()
+            .emit(bravebot_core::event::Event::ChangedPaths(paths));
+    }
 }
 
 impl TreeBefore {
@@ -1217,26 +1256,42 @@ impl TreeBefore {
             }),
             root: workspace.root().to_path_buf(),
             stores: workspace.stores().to_vec(),
+            in_checkout: workspace.checkout().is_some(),
         }
     }
 
-    /// Whether the tree is different now from how this mark found it.
-    fn differs_now(&self) -> bool {
+    /// Whether the tree is different now from how this mark found it, and which files differ.
+    fn compare_now(&self, operation: bravebot_core::event::ChangeOperation) -> Compared {
         let stores = &self.stores;
-        self.mark
-            .differs_from(&crate::workspace::TreeMark::take(&self.root, &|path| {
-                crate::workspace::within_stores(stores, path)
-            }))
+        let later = crate::workspace::TreeMark::take(&self.root, &|path| {
+            crate::workspace::within_stores(stores, path)
+        });
+        let changed = self.mark.changed(&later, &self.root);
+        let worth_saying = !changed.paths.is_empty() || !changed.complete;
+        Compared {
+            changed_a_file: self.mark.differs_from(&later),
+            paths: (worth_saying && !self.in_checkout).then_some(
+                bravebot_core::event::ChangedPaths {
+                    operation,
+                    paths: changed.paths,
+                    omitted: changed.omitted,
+                    complete: changed.complete,
+                },
+            ),
+        }
     }
 }
 
 impl Job {
-    /// Whether the job left the workspace tree different from how its line found it, asked once
-    /// at the point its end is reported: the mark is dropped here, so a second report counts
-    /// nothing (GROUND-1). A comparison of metadata the driver took itself, and nothing the job
-    /// printed.
-    fn wrote(&mut self) -> bool {
-        self.tree.take().is_some_and(|tree| tree.differs_now())
+    /// Whether the job left the workspace tree different from how its line found it, and which
+    /// files differ, asked once at the point its end is reported: the mark is dropped here, so a
+    /// second report counts and records nothing (GROUND-1, TRACE-14). A comparison of metadata
+    /// the driver took itself, and nothing the job printed.
+    fn compare_tree(&mut self) -> Compared {
+        self.tree
+            .take()
+            .map(|tree| tree.compare_now(bravebot_core::event::ChangeOperation::Job))
+            .unwrap_or_default()
     }
 
     /// Take what the job has printed since the last look, and say which lines of everything it has
@@ -1454,6 +1509,8 @@ pub struct Ended {
     /// Measured from names, lengths and times when this end was learned, never from what it
     /// printed.
     pub changed_a_file: bool,
+    /// Which files differ, for the trail alone (TRACE-14).
+    pub(crate) changed_paths: Option<bravebot_core::event::ChangedPaths>,
 }
 
 impl Jobs {
@@ -1596,10 +1653,21 @@ impl Jobs {
                 stopped_by_the_person: None,
                 stopped_by_a_signal: None,
                 confinement: None,
+                carried_directory: None,
                 tree: None,
             },
         );
         (name, stop)
+    }
+
+    /// How far the output of job `name` has been read, standard output then standard error, for a
+    /// test that waits for a read to have failed before it acts. `None` where no such job is held.
+    #[cfg(test)]
+    pub(crate) fn capture_for_a_test(
+        &self,
+        name: &str,
+    ) -> Option<(crate::exec::Capture, crate::exec::Capture)> {
+        self.running.get(name).map(|job| job.running.capture())
     }
 
     /// Start `line` as a job whose output carries `label`, for a test that holds jobs without a
@@ -1647,6 +1715,14 @@ impl Jobs {
     pub(crate) fn record_look(&mut self, name: &str, reference: String) {
         if let Some(job) = self.running.get_mut(name) {
             job.looks.push(reference);
+        }
+    }
+
+    /// Record the directory the job named ran in, where an earlier call named it, for the account
+    /// of a failed finish.
+    fn ran_in_carried(&mut self, name: &str, told: Option<&str>) {
+        if let Some(job) = self.running.get_mut(name) {
+            job.carried_directory = told.map(str::to_string);
         }
     }
 
@@ -1709,11 +1785,15 @@ impl Jobs {
                     },
                     job.confinement.as_deref(),
                 )
+                .run_in_carried(job.carried_directory.as_deref())
             } else {
                 continue;
             };
+            // Beside how it ended and never in place of it, as for a foreground run (RUN-13).
+            let (stdout_capture, stderr_capture) = job.running.capture();
+            let outcome = outcome.with_capture(stdout_capture, stderr_capture);
             job.reported = true;
-            let changed_a_file = job.wrote();
+            let compared = job.compare_tree();
             let (printed, look) = job.take();
             job.label = job.label_now();
             // Capped only where the planner is shown it, exactly as a run's output is: what it is
@@ -1738,7 +1818,8 @@ impl Jobs {
                 look,
                 covered_by_record: job.covered_by_record,
                 read_asked: job.read_asked,
-                changed_a_file,
+                changed_a_file: compared.changed_a_file,
+                changed_paths: compared.paths,
             });
         }
         finished
@@ -1810,7 +1891,8 @@ impl Jobs {
                             hardened: job.running.hardened(),
                         },
                         job.confinement.as_deref(),
-                    ),
+                    )
+                    .run_in_carried(job.carried_directory.as_deref()),
                 }
             } else if job.stop.is_requested() {
                 let ran_for = job.running.ran_for();
@@ -1835,12 +1917,14 @@ impl Jobs {
         crate::exec::Background::stop_together(&mut jobs);
         // A job reported before this call has had its mark taken already, so only the ones
         // reported here are compared.
-        let wrote = self
-            .running
-            .values_mut()
-            .map(Job::wrote)
-            .filter(|wrote| *wrote)
-            .count();
+        let mut wrote = 0usize;
+        for job in self.running.values_mut() {
+            let compared = job.compare_tree();
+            if compared.changed_a_file {
+                wrote += 1;
+            }
+            record_changed_paths(policy, compared.paths);
+        }
         self.running.clear();
         wrote
     }
@@ -1989,6 +2073,7 @@ fn how_it_ended(ended: &StepsEnded<'_>, confinement: Option<&str>) -> crate::rep
             detail,
             confinement: confinement.map(str::to_string),
             hardened_python: a_hardened_step_exited_nonzero(ended),
+            carried_directory: None,
         }
     } else if !handled.is_empty() {
         crate::report::Outcome::Handled { detail: handled }
@@ -2079,6 +2164,8 @@ struct Produced {
     incomplete: bool,
     /// Whether a listing's walk stopped at the time budget, as [`Output::timed_out`].
     timed_out: bool,
+    /// Whether a listing's walk read its directories by path, as [`Output::unanchored`].
+    unanchored: bool,
     /// How many symbolic links the walk behind this result did not enter, as [`Output::links`].
     links: usize,
     /// How many lines of a search were cut, as [`Output::shortened`].
@@ -2274,6 +2361,7 @@ impl Produced {
             entries: None,
             incomplete: false,
             timed_out: false,
+            unanchored: false,
             links: 0,
             shortened: 0,
             unmatched: None,
@@ -2561,6 +2649,12 @@ impl Produced {
         self
     }
 
+    /// Say a listing's walk read its directories by path, whoever ends up being allowed to read it.
+    fn unanchored(mut self, unanchored: bool) -> Self {
+        self.unanchored = unanchored;
+        self
+    }
+
     /// How many symbolic links the walk did not enter, whoever ends up being allowed to read it.
     fn linked(mut self, links: usize) -> Self {
         self.links = links;
@@ -2805,6 +2899,57 @@ pub(crate) fn file_wait_tag(name: &str) -> Option<&'static str> {
         "list_files" => Some("list_files"),
         _ => None,
     }
+}
+
+/// Whether `name` matches one of the built-in tools this program dispatches on at all, whether or
+/// not this turn offers it. A built-in name outside this set falls through the match below to the
+/// final arm, which answers it with "no such tool". An `mcp__` name is never in this set either,
+/// but is not answered that way: an offered one is dispatched to its server from a match arm of
+/// its own, and the guard beside this call lets the name through to the delegate refusal
+/// separately, by its prefix. Checked before `refused_to_delegate` so a built-in name no tool has
+/// gets "no such tool" instead of a DELEGATE-35 refusal, which says a kind may not call a tool and
+/// so implies the name is real.
+fn is_a_dispatched_tool_name(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file"
+            | "list_files"
+            | "search"
+            | "read_git"
+            | "repo_map"
+            | "lsp"
+            | "write_file"
+            | "edit_file"
+            | "apply_checkout"
+            | "todo_write"
+            | "spawn_processor"
+            | "spawn_agent"
+            | "load_skill"
+            | "search_skills"
+            | "ask_user"
+            | "propose_plan"
+            | "request_path"
+            | "run"
+            | "read_output"
+            | "vet_content"
+            | "fetch_url"
+            | "download_url"
+            | "image_generate"
+            | "web_search"
+            | "job_output"
+            | "schedule_next"
+            | "watch_file"
+            | "advisor"
+            | "remember"
+            | "propose_rule"
+            | "set_link"
+            | "recall"
+            | "message_session"
+            | "wait_for_message"
+            | "work_items"
+            | "team_board"
+            | "load_tool"
+    )
 }
 
 /// Which argument names what a call is about.
@@ -3176,6 +3321,14 @@ pub(crate) fn map_links_clause(links: usize) -> String {
 /// How a listing that ran out of time is narrowed, in the words both its body and the sentence
 /// beside a quarantined one end with. Fixed words and no name (LIST-4).
 pub(crate) const LISTING_NARROWING: &str = "narrow it with a directory, a pattern or a depth";
+
+/// What a listing says where its walk read directories by path because the system cannot anchor it
+/// to open directories, so a directory replaced by a link while it ran may have been followed.
+/// The body and the sentence beside a quarantined listing's references say it in these words.
+/// Fixed words and no name (LIST-6).
+pub(crate) const UNANCHORED_LISTING_SAID: &str = "(this system reads a listing's directories by \
+    path, so a directory replaced by a link while this listing ran may have been followed and \
+    this listing may name files outside the tree it was asked for; treat it as unchecked)";
 
 /// What a listing says when its `pattern` selected no file. Fixed words, with the advice of
 /// [`reads_as_an_unsupported_glob`] where the pattern leans on syntax the matcher does not have.
@@ -3591,10 +3744,10 @@ pub(crate) fn read_ahead<S: Sink>(
 /// answer it in a way a spec pins, so a call naming one reaches the tool rather than this check.
 ///
 /// `watch_file` and `download_url` read `path_ref` to refuse a real reference with their own
-/// sentence and let a blank one by. `fetch_url` reads `read` in a turn whose schema lost it for
-/// want of `vet_content`, and keeps the page as a reference. `spawn_processor` reads `read` to say
-/// the argument is `reads` (SPAWN-5). `schedule_next` takes `stop` from a turn arranging a look,
-/// whose schema does not offer it, and does not read it there (SCHED-4).
+/// sentence and let a blank one by. `fetch_url` and `spawn_processor` read `read` in a turn whose
+/// schema lost it for want of `vet_content`, and keep the result as a reference; `spawn_processor`
+/// also reads it to say the argument is `reads` (SPAWN-5). `schedule_next` takes `stop` from a
+/// turn arranging a look, whose schema does not offer it, and does not read it there (SCHED-4).
 const READ_THOUGH_UNDECLARED: &[(&str, &str)] = &[
     ("watch_file", "path_ref"),
     ("download_url", "path_ref"),
@@ -3845,11 +3998,28 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         .workspace
         .hold_bypass_reach(tools.reach_facts().for_call(policy, tools.workspace, &name));
     // The kind of the delegate whose turn this is, where its kind may not call the tool named.
-    // Computed before the match so the arm below holds a plain boolean guard.
+    // Computed before the match so the arm below holds a plain boolean guard. `server_tool` is
+    // `None` alike for a name no server offers at all and for a server tool this delegate's own
+    // offer dropped (its definition or capabilities hold a narrower set of servers than the
+    // team's), so an `mcp__` name is let through here too: team_may_call decides whether this
+    // delegate reaches that server, and a real tool outside its reach still gets DELEGATE-35's
+    // refusal rather than falling to "no such tool".
+    // A server's tool a capability class took out of this run's offer is still named in the list
+    // a delegate shares with its parent, so a call to it reaches the kernel's refusal, which
+    // names the class (SERVERS-34). The name is compared with the wire names the filter removed.
+    let outside_a_class: Option<(String, String)> = tools
+        .mcp
+        .and_then(|offer| offer.outside_a_class(&name))
+        .map(|(alias, tool)| (alias.to_string(), tool.to_string()));
     let refused_to_delegate = match tools.delegate {
         Some(delegate)
             if server_tool.is_none()
+                && outside_a_class.is_none()
                 && !loads_a_tool
+                && (name.starts_with("mcp__") || is_a_dispatched_tool_name(&name))
+                // Not offered unless the definition names it, and then it is not refused here: a
+                // delegate without it is answered as a tool that does not exist (DELEGATE-72).
+                && name != "need_input"
                 && !(matches!(strip_namespace(&name), "write_file" | "edit_file")
                     && !delegate
                         .capabilities
@@ -3868,6 +4038,16 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         _ => None,
     };
     let mut produced = match name.as_str() {
+        _ if outside_a_class.is_some() => {
+            let (alias, tool) = outside_a_class.unwrap_or_default();
+            match policy.before_mcp_call_rules(&alias, &tool) {
+                Err(denial) => Produced::problem(format!(
+                    "refused: {denial}. Do not retry {alias}:{tool} and do not look for another \
+                     route to what it does: say in your reply what you needed from it."
+                )),
+                Ok(()) => Produced::problem(format!("error: no such tool '{alias}:{tool}'")),
+            }
+        }
         // A delegate is offered the parent's whole list, so a name its kind may not call is
         // refused here, before anything runs and before anyone is asked. Decided from the held
         // capabilities, the tools line, the delegate's place and the tool's name alone.
@@ -4027,7 +4207,7 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // Offered to a delegate by where it sits, and dispatched whoever asks: a delegate at the
         // bottom of the tree that calls it anyway is refused by the kernel, which is the check
         // that holds whatever the list said, and the trail then says why.
-        "spawn_agent" => spawn_agent(policy, tools, reporter, &arguments),
+        "spawn_agent" => spawn_agent(policy, tools, reporter, &arguments, Some(call_id)),
         "load_skill" => load_skill(policy, tools.skills, tools.beside, &arguments),
         "search_skills" => search_skills(policy, tools.skills, &arguments),
         // A delegate's task came from a planner, so the question would ask the person to
@@ -4143,6 +4323,24 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // the board (DELEGATE-42). Any other delegate was refused above.
         "message_session" if tools.delegated && tools.team.is_some() && policy.swarm() => {
             message::team_message(policy, tools, reporter, &arguments)
+        }
+        // A delegate whose definition names `need_input` may put one question to the planner and
+        // wait for its answer. Any other call is answered as an unknown name.
+        "need_input"
+            if tools.delegated
+                && tools.stop.is_some()
+                && tools.delegate.is_some()
+                && tools
+                    .confined_to
+                    .is_some_and(|named| named.iter().any(|t| t == "need_input"))
+                // Not on the delegate's own list where its parent cannot answer (DELEGATE-72).
+                && tools.offered.is_none_or(|offered| {
+                    offered
+                        .iter()
+                        .any(|tool| tool.function.name == "need_input")
+                }) =>
+        {
+            need_input::need_input(policy, tools, &arguments)
         }
         // A delegate that is a task of a shared-goal board may wait for a message from another
         // (DELEGATE-57). A delegate of an explicit-tasks board, and anything else, is answered as an
@@ -4308,6 +4506,7 @@ fn output_of(
         entries: produced.entries,
         incomplete: produced.incomplete,
         timed_out: produced.timed_out,
+        unanchored: produced.unanchored,
         links: produced.links,
         shortened: produced.shortened,
         unmatched: produced.unmatched,
@@ -6946,18 +7145,20 @@ fn list_files<S: Sink>(
             // the same question `present` would ask a moment later.
             // Shape, not content, and released for the same reason as the count below: a planner
             // handed exactly the cap with nothing said about it reads a sample as the whole tree.
-            let (truncated, unreadable, links, timed_out) = {
+            let (truncated, unreadable, links, timed_out, unanchored) = {
                 let shaped = policy.render_in_place("list_files", &listing, |listing| {
                     (
                         listing.truncated,
                         listing.unreadable,
                         listing.links,
                         listing.timed_out,
+                        listing.unanchored,
                     )
                 });
                 let proof = policy.authorise_display_release(
                     "whether a listing hit its cap, ran out of time, left out a directory it \
-                     could not open, or did not enter symbolic links, and how many",
+                     could not open, was read by path where the system cannot anchor it, or \
+                     did not enter symbolic links, and how many",
                 );
                 shaped.declassify(&proof)
             };
@@ -7028,6 +7229,7 @@ fn list_files<S: Sink>(
                         .of_content()
                         .capped(incomplete)
                         .timed_out(timed_out)
+                        .unanchored(unanchored)
                         .linked(links)
                         // A listing that ran out of time did not look at the whole tree, so its
                         // empty selection is not the pattern's doing and the time sentence says
@@ -7067,6 +7269,7 @@ fn list_files<S: Sink>(
                     .of_content()
                     .capped(incomplete)
                     .timed_out(timed_out)
+                    .unanchored(unanchored)
                     .linked(links)
             }
         }
@@ -7103,6 +7306,10 @@ pub(crate) fn left_out_clause(files: usize, directories: usize, more: bool) -> S
 /// A listing as the planner reads it where it may: one entry a line, a directory with a trailing
 /// slash, and the driver's sentences about a cap, a pattern that matched nothing, a directory that
 /// could not be opened and links not entered. Rendered inside the kernel under the listing's label.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sentence for each way a listing can be incomplete, in the order it is said"
+)]
 fn render_listing<S: Sink>(
     policy: &mut Policy<'_, S>,
     listing: &Labelled<Listing>,
@@ -7144,6 +7351,7 @@ fn render_listing<S: Sink>(
             links: listing.links,
             partly_listed: Vec::new(),
             timed_out: listing.timed_out,
+            unanchored: listing.unanchored,
         };
         // An empty walk that ran out of time says so in place of `(no files)`, which would read as
         // an empty directory. Where links were met the sentence for them already says the directory
@@ -7212,6 +7420,10 @@ fn render_listing<S: Sink>(
             body.push_str(&format!(
                 "\n\n(this listing ran out of time and is incomplete; {LISTING_NARROWING})"
             ));
+        }
+        if listing.unanchored {
+            // A fact about the system and no name (LIST-2, LIST-6).
+            body.push_str(&format!("\n\n{UNANCHORED_LISTING_SAID}"));
         }
         // Not said of a walk that ran out of time: it did not look at the whole tree, so the
         // pattern selecting nothing is not what the empty answer is about.
@@ -7388,9 +7600,10 @@ fn quarantined_body<S: Sink>(
     workspace: &Workspace,
     slots: &mut SlotStore,
     named: &Labelled<String>,
-    path: &str,
-    destination: Destination,
+    landing: &Landing,
+    beside: Beside,
 ) -> Result<Quarantined, String> {
+    let (path, destination) = (landing.proposed_path.as_str(), landing.destination);
     let slot = accept_named_reference(
         policy,
         slots,
@@ -7420,6 +7633,16 @@ fn quarantined_body<S: Sink>(
     let picture = slots.picture_of(&slot).map(str::to_string);
     if let Some(media) = &picture {
         a_picture_may_be_written_here(&slot, media, destination, path)?;
+    }
+
+    // A fetched body is decoded text, so under a name that says picture or PDF it would be a
+    // corrupt file reported as created (WRITE-9). The extension is read of a path the planner
+    // named and of no other, as above, and the server's bytes and media type decide nothing.
+    if slots.is_fetched(&slot)
+        && destination == Destination::Named
+        && let Some(media) = bravebot_filetype::by_name::media_for(path)
+    {
+        return Err(fetched_body_refusal(&slot, media, path, beside));
     }
 
     // Asked before the bytes are taken, and answered from where the slot came from rather than
@@ -7494,6 +7717,23 @@ fn a_picture_may_be_written_here(
          does not. Nothing was written.",
         extensions.join(" or ")
     ))
+}
+
+/// The refusal of a write of a fetched body to a path whose extension is a picture's or a PDF's,
+/// naming the tool that saves the file only as the turn's list allows (TOOL-6, TOOL-8).
+fn fetched_body_refusal(slot: &SlotId, media: &str, path: &str, beside: Beside) -> String {
+    let save = if beside.holds(Named::DownloadUrl) {
+        " Save the URL with download_url."
+    } else if beside.loadable(Named::DownloadUrl) {
+        " Save the URL with the tool load_tool lists for downloading a URL to a file."
+    } else {
+        ""
+    };
+    format!(
+        "refused: {slot} holds what fetch_url returned, a body decoded as text and not the bytes \
+         the server sent, so it cannot be written to {path} as a {media} file. Nothing was \
+         written.{save}"
+    )
 }
 
 /// The refusal for a write by a run that holds no `file_write` capability, such as a reader or a
@@ -7597,8 +7837,8 @@ fn write_file<S: Sink, C: Confirmer>(
                 tools.workspace,
                 tools.slots,
                 &reference,
-                &landing.proposed_path,
-                landing.destination,
+                &landing,
+                tools.beside,
             ) {
                 Ok(Quarantined {
                     body,
@@ -10017,6 +10257,18 @@ fn read_output<S: Sink, C: Confirmer, R: Reporter>(
         ));
     }
 
+    // A slot the driver could only partly read is refused before anything else is answered about
+    // its size, so one left empty by a pipe read that failed is not reported as a program that
+    // printed nothing (RUN-24, OUTPUT-1). From the driver's record that a read failed; no byte of
+    // the slot is looked at.
+    if tools.slots.is_incomplete(&slot) {
+        return Produced::problem(format!(
+            "refused: {slot} holds only part of what the program printed, because its output \
+             could not be read to the end, so it cannot be read as the whole. Do not ask for it \
+             again. Run the command again, or say in your reply what you needed from it."
+        ));
+    }
+
     // A slot that holds no bytes has nothing for a check to read or for anybody to be asked about,
     // so no check is made and nothing is released (RUN-24). Answered from the figure the slot
     // states for its reference, which the planner was shown, so no byte is read to decide. The
@@ -10430,6 +10682,13 @@ pub(crate) fn read_in_the_result<S: Sink, C: Confirmer, R: Reporter>(
         stopped: None,
         completed: false,
     };
+    // A slot the driver could only partly read is not checked or released as the whole of what
+    // the program printed, so no check is spent on it (OUTPUT-1). From the driver's record that a
+    // read failed; no byte is looked at. Both the result of a run and the account of an ended
+    // job come through here, and `release_output` and the kernel refuse it again.
+    if slots.is_incomplete(slot) {
+        return nothing(None);
+    }
     if !mode.checks_before_promoting(auto_vetting) {
         return nothing(
             release_output(
@@ -10553,6 +10812,18 @@ fn release_output<S: Sink, C: Confirmer>(
     // same shape on both routes: one slot, once, with no rule written.
     let endorsed = mode.released_by(auto_vetting, verdict);
 
+    // Refused before anybody is asked, so a person is not shown output to approve for a release
+    // that is then refused. From the driver's record that a read of the pipe failed; no byte of the
+    // slot is looked at (OUTPUT-1). The kernel refuses it as well, so a route that skips this
+    // does not release it.
+    if slots.is_incomplete(slot) {
+        return Err(Box::new(Produced::problem(format!(
+            "refused: {slot} holds only part of what the program printed, because its output \
+             could not be read to the end, so it cannot be read as the whole. Do not ask for it \
+             again. Run the command again, or say in your reply what you needed from it."
+        ))));
+    }
+
     // A `match` rather than an `if`, so a fourth way of endorsing cannot be added and default to
     // skipping the prompt: a new variant stops compiling here until somebody says which it is.
     // Bypassing with nothing screening asks in the sense that the request is built and put to a
@@ -10634,6 +10905,19 @@ fn release_output<S: Sink, C: Confirmer>(
     }
 }
 
+/// The refusal of a slot the driver could only partly read, where it is one, for the tools that
+/// release a slot as the whole of what a program printed (OUTPUT-1). Decided from the driver's
+/// record that a read of the pipe failed and from no byte of the slot.
+fn refused_as_partial(slots: &SlotStore, slot: &SlotId) -> Option<Box<Produced>> {
+    slots.is_incomplete(slot).then(|| {
+        Box::new(Produced::problem(format!(
+            "refused: {slot} holds only part of what the program printed, because its output \
+             could not be read to the end, so it cannot be read as the whole. Do not ask for it \
+             again. Run the command again, or say in your reply what you needed from it."
+        )))
+    })
+}
+
 /// Put one quarantined slot of text to whoever answers for reading it, and hand the planner the
 /// text if they agree. The half of `vet_content` that comes after the reference is accepted and
 /// the check has spoken, returning the text, how many lines it holds and who released it, or the
@@ -10667,6 +10951,12 @@ fn release_vetted_text<S: Sink, C: Confirmer>(
     // with the banner they would have carried anyway. Written down as the third known cost in
     // `docs/specs/labels.md`.
     let endorsed = mode.released_by(auto_vetting, verdict);
+
+    // Refused before anybody is asked, so a person is not shown part of a program's output to
+    // approve for a release the kernel then refuses (OUTPUT-1).
+    if let Some(refusal) = refused_as_partial(slots, slot) {
+        return Err(refusal);
+    }
 
     // How many lines the planner is told it got: the check's count where one was made, and what
     // the prompt was built over where none was. The two are the same slot and agree.
@@ -10987,6 +11277,12 @@ fn vet_content<S: Sink, C: Confirmer, R: Reporter>(
     // is also the model the check runs on.
     let model = tools.chat.model.unwrap_or(&tools.chat.config.default_model);
     let listed = tools.chat.config.listed_inputs(model);
+    // A slot the driver could only partly read is refused before any check is spent or anybody
+    // is asked, as `read_output` refuses it (OUTPUT-1, VET-2). From the driver's record that a
+    // read failed; no byte of the slot is looked at. The kernel refuses it again.
+    if let Some(refusal) = refused_as_partial(tools.slots, &slot) {
+        return *refusal;
+    }
     if let Err(denial) = policy.before_promoting(&slot, tools.slots, listed) {
         return Produced::problem(format!("refused: {denial}"));
     }
@@ -12969,6 +13265,9 @@ struct JobStart<'a> {
     said: &'a str,
     /// The directory the line ran in, spelled as the planner typed it.
     told_directory: &'a str,
+    /// `told_directory` where the call named none and the line ran in the one an earlier call
+    /// named (CMDLINE-12), and `None` otherwise, including at the workspace root.
+    carried_directory: Option<&'a str>,
     label: Label,
     authority: &'a bravebot_core::file_authority::FileAuthority,
     started_revision: u64,
@@ -13015,6 +13314,7 @@ fn start_the_job<S: Sink, R: Reporter>(
             )
         }),
     );
+    tools.jobs.ran_in_carried(&name, job.carried_directory);
     tools.jobs.tree_found(&name, tree);
     if let Some(after) = job.moved_after {
         match job.move_cause {
@@ -14160,6 +14460,11 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
     // test below is of the landing against the workspace root, two paths the driver resolved, and
     // reads nothing of the directory's name.
     let at_the_root = plan.directory.as_path() == tools.workspace.root();
+    // The directory a failure says the line ran in, where this call named none and the line ran
+    // in the one an earlier call named (CMDLINE-12). Nothing at the workspace root, which an
+    // earlier call may have named as `.`: a line there ran where a call naming none would have.
+    let carried_directory =
+        (carried && !at_the_root && !told_directory.is_empty()).then_some(told_directory.clone());
     let in_directory = |line: String, spelled: &str| match at_the_root {
         true => line,
         false => format!("{line} (in {spelled})"),
@@ -14190,6 +14495,7 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
         displayed: &displayed,
         said: &said,
         told_directory: &told_directory,
+        carried_directory: carried_directory.as_deref(),
         label,
         authority: &authority,
         started_revision,
@@ -14272,10 +14578,15 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             // the same request (SANDBOX-17, SANDBOX-29), whether it is the whole of the line or
             // one a `$(...)` it read ran.
             Err(error) => {
-                let text = match not_confined_within(&error) {
+                let mut text = match not_confined_within(&error) {
                     Some(_) => noted_failure_text(policy, tools, &said, &error),
                     None => format!("error: `{said}` did not start: {error}"),
                 };
+                // As for a foreground line that did not start (CMDLINE-12).
+                if let Some(directory) = carried_directory.as_deref() {
+                    text.push(' ');
+                    text.push_str(&crate::report::ran_in_carried_directory(directory));
+                }
                 failed_line_result(text, &error).having_started_a_program()
             }
         };
@@ -14685,7 +14996,9 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
     // so that write is not counted; one that existed is written back with its old bytes and a new
     // modification time, so the mark reads it as changed and it is counted. Whether the line ended well does not enter into it: a line that failed halfway has
     // still left what it got to.
-    let changed_a_file = tree_before.differs_now();
+    let compared = tree_before.compare_now(bravebot_core::event::ChangeOperation::Line);
+    let changed_a_file = compared.changed_a_file;
+    record_changed_paths(policy, compared.paths);
     let gained_names: Vec<String> = gained
         .iter()
         .flat_map(|(_, names)| names.iter().cloned())
@@ -14830,7 +15143,12 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                     },
                     confinement.as_deref(),
                 )
+                .run_in_carried(carried_directory.as_deref())
             };
+            // Beside how it ended, never in place of it: a pipe that could not be read says
+            // nothing of the exit codes, and the codes say nothing of whether the output arrived
+            // whole. Read off the status of each stream, which holds a count and no byte (RUN-13).
+            let outcome = outcome.with_capture(ran.stdout_capture, ran.stderr_capture);
             let lines = text.lines().count();
             let mut note = format!("{}, {}", outcome.summary(), tally(lines, "line", "lines"));
             // A read the planner's own call did not make and nothing else on the screen would show:
@@ -14897,7 +15215,14 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 &plan.directory,
                 (!at_the_root).then_some(told_directory.as_str()),
             );
-            let text = noted_failure_text(policy, tools, &said, &error);
+            let mut text = noted_failure_text(policy, tools, &said, &error);
+            // Where the line ran in a directory an earlier call named, the failure says so: the
+            // planner's own line may have been written for the root, and a path it names fails
+            // the same way for want of the directory it expected (CMDLINE-12).
+            if let Some(directory) = carried_directory.as_deref().filter(|_| !stopped) {
+                text.push(' ');
+                text.push_str(&crate::report::ran_in_carried_directory(directory));
+            }
             let mut produced = failed_line_result(text, &error);
             produced.changed_a_file = changed_a_file;
             match stopped {
@@ -15020,7 +15345,8 @@ fn fetch_url_not_approved<S: Sink, C: Confirmer>(
 ) -> Option<Produced> {
     let workspace = tools.workspace;
     let kept = |host: &str| workspace.fetch_host_kept(host);
-    let classified = match policy.fetch_needs_approval_keeping(url, &kept) {
+    let needed = policy.fetch_needs_approval_keeping(url, &kept);
+    let classified = match needed {
         true => consult_about_a_fetch(policy, tools, url, host),
         false => crate::confirm::Classified::NotAsked,
     };
@@ -15033,6 +15359,7 @@ fn fetch_url_not_approved<S: Sink, C: Confirmer>(
         host,
         classified,
         tools.permission_mode.get(),
+        Some(needed),
     )
 }
 
@@ -15056,9 +15383,11 @@ fn fetch_not_approved<S: Sink, C: Confirmer>(
     host: &str,
     classified: crate::confirm::Classified,
     mode: crate::PermissionMode,
+    decided: Option<bool>,
 ) -> Option<Produced> {
     let kept = |host: &str| keeping.is_some_and(|workspace| workspace.fetch_host_kept(host));
-    if !policy.fetch_needs_approval_keeping(url, &kept) {
+    let needed = decided.unwrap_or_else(|| policy.fetch_needs_approval_keeping(url, &kept));
+    if !needed {
         return None;
     }
     let private_value = policy.fetch_names_a_private_value(url);
@@ -15437,6 +15766,7 @@ fn download_url<S: Sink, C: Confirmer>(
         &host,
         crate::confirm::Classified::NotAsked,
         tools.permission_mode.get(),
+        None,
     ) {
         return refusal;
     }
@@ -15670,6 +16000,39 @@ fn call_server_tool<S: Sink, C: Confirmer, R: Reporter>(
     produced
 }
 
+/// The planner's answer to a delegate that stopped to ask it a question (DELEGATE-72). The answer
+/// is the planner's own text and reaches the parked delegate as the result of its call. What the
+/// planner is told is the driver's fixed words and the limit it broke, never the delegate's text.
+fn answer_a_delegate<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    id: bravebot_core::delegate::DelegateId,
+    stop: &bravebot_core::cancel::DelegateStop,
+    answer: &str,
+) -> Produced {
+    use bravebot_core::cancel::AnswerRefused;
+    let label = bravebot_core::label::Label::new(
+        bravebot_core::label::Integrity::Trusted,
+        policy.context_confidentiality(),
+    );
+    match stop.answer(answer, label) {
+        Ok(()) => Produced::new(
+            Labelled::trusted(format!("{id} has your answer and continues.")),
+            String::new(),
+            format!("answered {id}"),
+        ),
+        Err(AnswerRefused::NoOpenQuestion) => {
+            Produced::problem(format!("refused: {id} has no open question to answer."))
+        }
+        Err(AnswerRefused::Empty) => Produced::problem(format!(
+            "refused: the answer to {id} is empty, so it was not sent."
+        )),
+        Err(AnswerRefused::TooLong) => Produced::problem(format!(
+            "refused: the answer to {id} is over {} characters, so it was not sent.",
+            bravebot_core::cancel::MOST_ANSWER_CHARACTERS
+        )),
+    }
+}
+
 /// What a planner is told of a delegate that is still working, and what happens when it asks that
 /// one be stopped (DELEGATE-67).
 ///
@@ -15745,6 +16108,67 @@ fn about_a_running_delegate<S: Sink>(
     )
 }
 
+/// Hand one running delegate a line of advice from the planner that started it (DELEGATE-71).
+///
+/// The text is read through the gate every planner argument passes, so a planner whose context has
+/// met untrusted content is refused. The target is looked up among the delegates this turn started
+/// and has not taken back, by the number the kernel minted. Every refusal holds nothing, and a
+/// message sent with `kill` is refused so one call does one thing.
+fn send_to_a_delegate<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    tools: &Tools<'_>,
+    name: &str,
+    advice: &Labelled<String>,
+    kill: bool,
+) -> Produced {
+    use bravebot_core::cancel::NotHeld;
+    let text = match policy.read_planner_argument("job_output", "send", advice) {
+        Ok(text) => text,
+        Err(denial) => return Produced::problem(format!("refused: {denial}")),
+    };
+    if kill {
+        return Produced::problem(
+            "error: send and kill are separate calls; nothing was sent and nothing was stopped",
+        );
+    }
+    let Some((id, stop)) = tools
+        .running_delegates
+        .iter()
+        .find(|(id, _)| id.to_string() == name)
+    else {
+        let started = policy.delegates_started().any(|id| id.to_string() == name);
+        return Produced::problem(if started {
+            format!("error: {name} is no longer running, so nothing was sent")
+        } else {
+            format!("error: {name} is not a delegate you started, so nothing was sent")
+        });
+    };
+    match stop.send_by_planner(&text, policy.context_confidentiality()) {
+        Ok(()) => {
+            policy.record_delegate_message_by_planner(*id);
+            Produced::new(
+                Labelled::trusted(format!(
+                    "Sent to {id}. It reads the advice at its next request, as advice from you \
+                     and not as the person's words, and it changes none of its tools, limits or \
+                     task."
+                )),
+                String::new(),
+                format!("sent advice to {id}"),
+            )
+        }
+        Err(why) => Produced::problem(format!(
+            "error: nothing was sent to {id}: {}",
+            match why {
+                NotHeld::Blank => "the text is blank",
+                NotHeld::TooLong => "the text is over 4,000 characters",
+                NotHeld::Ended => "it has ended",
+                NotHeld::TooMany => "ten messages were already sent to it",
+                NotHeld::Full => "eight lines wait unread, so wait for it to read them",
+            }
+        )),
+    }
+}
+
 /// What a background pipeline has printed since it was last looked at.
 ///
 /// The job name is routing, and it is the driver's own: a name this module minted and looked up in
@@ -15777,6 +16201,19 @@ fn job_output<S: Sink, R: Reporter>(
         .get("kill")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+
+    // Advice for a delegate is handled before anything is waited for or read (DELEGATE-71). An
+    // answer in the same call is refused with it, so the answer is not dropped while the planner
+    // is told the advice was sent and the delegate stays parked on its question (DELEGATE-72).
+    if let Some(advice) = argument(arguments, "send") {
+        if arguments.get("answer").is_some() {
+            return Produced::problem(format!(
+                "refused: send and answer cannot be given together; nothing was sent to {name} \
+                 and it was not answered."
+            ));
+        }
+        return send_to_a_delegate(policy, tools, &name, &advice, kill);
+    }
 
     // Refused before anything happens, so a planner that believed it had asked is not handed a
     // reference instead, and a kill in the same call is not carried out (RUN-22).
@@ -15813,7 +16250,22 @@ fn job_output<S: Sink, R: Reporter>(
             .iter()
             .find(|(id, _)| id.to_string() == name)
         {
+            if let Some(answer) = arguments.get("answer").and_then(Value::as_str) {
+                if kill {
+                    return Produced::problem(format!(
+                        "refused: answer and kill cannot be given together; {id} was not stopped \
+                         and was not answered."
+                    ));
+                }
+                return answer_a_delegate(policy, *id, stop, answer);
+            }
             return about_a_running_delegate(policy, *id, stop, kill, wait.is_some());
+        }
+        if arguments.get("answer").is_some() {
+            return Produced::problem(format!(
+                "refused: '{name}' is not a delegate that is running, so there is no question \
+                 to answer."
+            ));
         }
         // Started, not still running: the kernel does not know which have been collected, so
         // the answer has to hold whether the report is still to come or already above.
@@ -15903,6 +16355,7 @@ fn job_output<S: Sink, R: Reporter>(
             },
             job.confinement.as_deref(),
         )
+        .run_in_carried(job.carried_directory.as_deref())
     } else if kill {
         crate::report::Outcome::Stopped(ran_for)
     } else {
@@ -15910,7 +16363,10 @@ fn job_output<S: Sink, R: Reporter>(
         // was stopped stops asking about a program that is still printing.
         crate::report::Outcome::Running { ran_for, waited }
     };
-
+    // As a foreground run's outcome carries it: beside how it ended, from the status of each
+    // stream. A pipe that failed while the job was still going is told at this look (RUN-13).
+    let (stdout_capture, stderr_capture) = job.running.capture();
+    let outcome = outcome.with_capture(stdout_capture, stderr_capture);
     // This answer is the account of the finish, so the turn's own look between rounds does not give
     // it a second time (CMDLINE-14). A killed job is finished too: the planner asked for the end of
     // it and was told what it had done, and news of it exiting afterwards is news of nothing.
@@ -15932,7 +16388,12 @@ fn job_output<S: Sink, R: Reporter>(
     // Compared at the look that gives the account of the end and at no other, so a job still
     // running keeps its mark for the end, and one already reported counts nothing again
     // (GROUND-1). After the kill, so what a killed job left is in it.
-    let changed_a_file = finishing && job.wrote();
+    let compared = match finishing {
+        true => job.compare_tree(),
+        false => Compared::default(),
+    };
+    let changed_a_file = compared.changed_a_file;
+    record_changed_paths(policy, compared.paths);
 
     // Composed from the outcome the planner is given rather than written out again here, so the
     // screen and the planner cannot come to disagree about the same job. The window a wait watched
@@ -16046,7 +16507,12 @@ fn bounded(text: &str, cap: usize) -> Option<String> {
 /// sentence. Told only that `reads` is required, a planner that had sent `read` holding a string
 /// sent the same call again word for word.
 fn unreadable_reads(arguments: &Value) -> &'static str {
-    match (arguments.get("reads"), arguments.get("read")) {
+    // A boolean `read` is the declared argument (SPAWN-7) and a null one reads as absent, so
+    // neither is a misnamed `reads`.
+    let misnamed = arguments
+        .get("read")
+        .filter(|sent| !sent.is_boolean() && !sent.is_null());
+    match (arguments.get("reads"), misnamed) {
         (None, Some(sent)) if sent.is_string() => {
             "error: the argument is 'reads', not 'read', and it takes an array rather than a \
              string holding one, e.g. \"reads\": [\"ref:0\"]"
@@ -16181,7 +16647,9 @@ fn request_denied(
 ///
 /// The tool that makes an untrusted workspace workable. Everything the planner cannot read, a
 /// processor can, and everything a processor produces the planner still cannot read: what comes
-/// back is a reference, exactly as a read of an untrusted file is.
+/// back is a reference, exactly as a read of an untrusted file is. A call that asked to `read` is
+/// marked so here, and the turn releases the reference's content as `vet_content` would, or does
+/// not (VET-6).
 ///
 /// Nothing here decides anything from content. The references are names the driver handed out,
 /// the instruction is the planner's, and the label on the result is computed by the kernel from
@@ -16207,6 +16675,12 @@ fn spawn_processor<S: Sink>(
                 + write_it_yourself(tools.beside),
         );
     }
+    // The planner's own boolean, checked before a reference is opened and after `reads`, so a
+    // call that sent its references under this name is told about `reads`.
+    let read_asked = match read_asked_of(arguments) {
+        Ok(read_asked) => read_asked,
+        Err(refusal) => return *refusal,
+    };
 
     let mut reads = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -16409,6 +16883,7 @@ fn spawn_processor<S: Sink>(
                 .waiting(waited)
                 .of_content();
             produced.answers_for = Some(spec.clone());
+            produced.read_asked = read_asked;
             produced.said = done.note;
             produced.substituted = done.substituted;
             produced
@@ -16464,6 +16939,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
     tools: &mut Tools<'_>,
     reporter: &mut R,
     arguments: &Value,
+    spawned_by: Option<CallId>,
 ) -> Produced {
     let Some(kind) = argument(arguments, "kind") else {
         return Produced::problem(format!(
@@ -16485,6 +16961,11 @@ fn spawn_agent<S: Sink, R: Reporter>(
     };
     let total_budget = match total_budget_asked(arguments) {
         Ok(total_budget) => total_budget,
+        Err(refusal) => return Produced::problem(refusal),
+    };
+    // One condition for every delegate of the call, as the budget is (DELEGATE-70).
+    let goal = match goal_asked(arguments) {
+        Ok(goal) => goal,
         Err(refusal) => return Produced::problem(refusal),
     };
     // One value per delegate, in the order of `tasks` (AGENT-9).
@@ -16554,6 +17035,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
                 budget: budget.as_ref(),
                 total_budget: total_budget.as_ref(),
                 delegates_of_the_call: tasks.len(),
+                goal: goal.as_ref(),
                 model: models
                     .as_ref()
                     .and_then(|models| models.get(n))
@@ -16683,6 +17165,10 @@ fn spawn_agent<S: Sink, R: Reporter>(
             // one reason a skill's name is: a name from a source nobody vouched for never
             // reached the set this was selected out of.
             kind: spec.definition().to_string(),
+            // The capability kind, from the closed enum the kernel resolved the definition to,
+            // and the call dispatch gave this `spawn_agent`. Neither is read from the call's text.
+            holds: spec.kind(),
+            spawned_by,
             task: asked,
         });
 
@@ -16851,7 +17337,7 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
     if let Some(isolation) = isolation {
         arguments["isolation"] = json!(isolation);
     }
-    let produced = spawn_agent(policy, tools, reporter, &arguments);
+    let produced = spawn_agent(policy, tools, reporter, &arguments, None);
     if produced.delegate.is_empty() {
         return match produced.tree_is_full {
             true => TaskStart::WaitsForAPlace,
@@ -17178,6 +17664,33 @@ fn budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
 fn total_budget_asked(arguments: &Value) -> Result<Option<Labelled<u64>>, String> {
     Ok(budget_figure(arguments, "total_budget")?
         .map(|figure| Labelled::new(figure, bravebot_core::label::Label::untrusted_public())))
+}
+
+/// The condition a `spawn_agent` call judges each of its delegates against, where it names one
+/// (DELEGATE-70).
+///
+/// A non-empty string of at most [`bravebot_core::delegate::MOST_GOAL_CHARS`] characters once
+/// trimmed, which is the condition's own form: it is never rewritten, and it is labelled as the
+/// planner's argument, so the kernel refuses a private one and reads none until the integrity gate
+/// has passed, as it does `budget` and the task (AGENT-7).
+fn goal_asked(arguments: &Value) -> Result<Option<Labelled<String>>, String> {
+    let refusal = || {
+        format!(
+            "error: 'goal' must be a condition in a sentence or two, at most {} characters, that \
+             the delegate's own transcript can show; leave it out to set none",
+            bravebot_core::delegate::MOST_GOAL_CHARS
+        )
+    };
+    match arguments.get("goal") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(written)) if bravebot_core::delegate::is_a_goal(written) => {
+            Ok(Some(Labelled::new(
+                written.trim().to_string(),
+                bravebot_core::label::Label::untrusted_public(),
+            )))
+        }
+        Some(_) => Err(refusal()),
+    }
 }
 
 /// The model a `spawn_agent` call names for each of its `delegates`, where it names one
@@ -19169,6 +19682,12 @@ mod tests {
     /// planner's own words are the same bytes, so the gate a tool went through is the only thing
     /// that tells the two apart. The second is the refusal the clause requires.
     mod arguments;
+    /// OUTPUT-1: the routes that release command output refuse a slot the driver could only
+    /// partly read.
+    mod incomplete_output;
+    /// OUTPUT-1 and RUN-24: `read_output` and `vet_content` refuse a slot the driver could only
+    /// partly read, an empty one included.
+    mod incomplete_release;
     /// RECALL-4 to RECALL-8: the `remember` tool, called against a state directory of its own.
     #[cfg(unix)]
     mod remember;
@@ -19232,6 +19751,9 @@ mod tests {
 
     /// A delegate naming a tool its kind lacks is refused at dispatch.
     mod delegate_refusal;
+
+    /// `need_input`: a delegate puts one question to the planner and waits for the answer.
+    mod need_input;
 
     /// The descriptions of the tools, which name only the tools the list holds.
     mod tool_descriptions;

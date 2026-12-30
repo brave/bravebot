@@ -197,6 +197,18 @@ pub fn migrate(request: &Request) -> Result<Value, Failure> {
 
 pub fn consolidation_turn(request: &Request) -> Result<Value, Failure> {
     let definition = request.string("definition")?;
+    // The working directory the turn would be sent in. Where the person withdrew this
+    // definition's memory for it (MEMORY-15), no turn is written, and the answer says so, so
+    // the caller leaves a carry-over owed.
+    if let Some(folder) = request.params.get("folder").and_then(Value::as_str)
+        && bravebot_agent::memory::is_withdrawn_in_folder(
+            std::path::Path::new(folder),
+            bravebot_agent::home::directory().as_deref(),
+            &definition,
+        )
+    {
+        return Ok(json!({ "prompt": Value::Null, "withdrawn": true }));
+    }
     let text = match request.params.get("kind").and_then(Value::as_str) {
         Some("compaction") => bots::consolidation_turn(&definition, bots::AFTER_COMPACTION),
         Some("carry-over") => {

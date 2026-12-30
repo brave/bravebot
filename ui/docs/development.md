@@ -14,10 +14,10 @@ once with `corepack enable` (ships with Node 18+); `pnpm install --frozen-lockfi
 | --- | --- |
 | `pnpm install --frozen-lockfile` | Install locked dependencies and set up Electron |
 | `pnpm run dev` | Set up Electron, build the three Rust executables, start hot reload |
-| `pnpm run bridge` | Build `bravebot-rpc`, `bravebot-acp` and `bravebot-ui-files`, loading credentials where configured |
+| `pnpm run bridge` | Build `bravebot-rpc`, `bravebot-acp` and `bravebot-ui-files`, loading credentials where configured, and the WebAssembly session client into `../dist/session-wasm` |
 | `pnpm run setup:electron` | Install the Electron runtime if needed and name the development app |
 | `pnpm run name-dev-app` | Restore “Brave Bot” as the development app's menu-bar name |
-| `pnpm run typecheck` | Run `tsc --noEmit` |
+| `pnpm run typecheck` | Copy the session client's loader from `../dist/session-wasm` (build it first with `pnpm run bridge` or `make session-wasm`), then run `tsc --noEmit` |
 | `pnpm run build` | Build the three Rust executables, typecheck, bundle into `out/` |
 | `pnpm start` | Set up Electron and preview the existing bundle; does not rebuild it |
 | `pnpm run package` | Build the three Rust executables, bundle, package for macOS or Linux; does not typecheck |
@@ -268,7 +268,10 @@ main UI are visible and the Rust bridge responds, then saves a screenshot under
 every piece the conversation can show. See [playground](playground.md).
 
 `scripts/build-bridge.sh` builds the Rust bridge, the secure-file helper and the ACP server for
-editors. TypeScript
+editors, and `scripts/build-session-wasm.sh`, which `pnpm run bridge` runs next, builds the Rust
+session client for WebAssembly into `../dist/session-wasm`, which needs the `wasm32-unknown-unknown`
+target (`rustup target add wasm32-unknown-unknown`, which the script runs where it finds rustup).
+electron-vite copies the `.wasm` beside the main process's code, and stops a build that has none. TypeScript
 then checks the code and electron-vite bundles the main process, preload and React
 renderer into `out/`. Development executables are in the workspace `../target/debug/`.
 
@@ -279,6 +282,7 @@ not drive a terminal. See the [protocol design](phase-0-rpc-protocol.md) and
 ## Packaging
 
 ```bash
+pnpm run bridge
 pnpm run typecheck
 pnpm run package
 ```

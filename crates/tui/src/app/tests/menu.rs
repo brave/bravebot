@@ -668,6 +668,8 @@ fn the_menu_does_not_open_where_it_must_not_and_is_dropped_on_a_resize() {
     let (mut session, cell) = over_a_reply();
     session.delegate_started(bravebot_agent::report::Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id: bravebot_agent::report::DelegateId::nth(1),
         kind: "reader".to_string(),
         task: "find the parser".to_string(),
@@ -994,6 +996,8 @@ fn the_menu_of_a_held_selection_does_not_open_in_a_delegates_view_or_the_files_s
             "a delegate's view" => {
                 session.delegate_started(bravebot_agent::report::Delegation {
                     stop: Default::default(),
+                    holds: bravebot_core::delegate::Kind::Reader,
+                    spawned_by: None,
                     id: bravebot_agent::report::DelegateId::nth(1),
                     kind: "reader".to_string(),
                     task: "find the parser".to_string(),

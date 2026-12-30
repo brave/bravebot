@@ -28,6 +28,13 @@ RUN --mount=type=secret,id=bravebot_env,target=/run/secrets/bravebot_env \
     && cargo zigbuild --release --locked --target "$TARGET" \
        --config profile.release.strip=false
 
+# The WebAssembly session client the desktop's client loads, and the module that loads it. It is the
+# same bytes whatever the target, since it is built for `wasm32-unknown-unknown`, and every image
+# keeps it so the bundle of each platform has what it loads from the image that built that bundle's
+# executables. The paths in it are /src paths, so the build does not depend on the machine's. The
+# script is the one `make session-wasm` and the desktop's own build run, so they build it one way.
+RUN SESSION_WASM_OUT=/out/session-wasm ./ui/scripts/build-session-wasm.sh
+
 # Normalise the artifact name so extraction does not need to know about .exe.
 #
 # Every target also keeps the desktop application's three executables, `bravebot-rpc`,

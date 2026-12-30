@@ -9,7 +9,7 @@
  */
 
 /** What the map says of a memory path, as `memory.list` spells it. */
-export type MemoryStanding = 'withheld' | 'notRead' | 'empty' | 'kept'
+export type MemoryStanding = 'withheld' | 'withdrawn' | 'notRead' | 'empty' | 'kept'
 
 /** One definition's memory. */
 export interface ListedMemory {
@@ -28,7 +28,7 @@ export interface MemoryListing {
   left: string[]
 }
 
-const STANDINGS: readonly string[] = ['withheld', 'notRead', 'empty', 'kept']
+const STANDINGS: readonly string[] = ['withheld', 'withdrawn', 'notRead', 'empty', 'kept']
 
 /**
  * The listing in `value`, or null when it is not a `memory.list` answer, as from an older bridge.
@@ -66,6 +66,8 @@ export function standingSentence(entry: Pick<ListedMemory, 'standing' | 'recorde
       return entry.recorded
         ? 'Withheld, since a write left that path untrusted and the record of it still names the path'
         : 'Withheld, since the map does not trust that path'
+    case 'withdrawn':
+      return 'Withdrawn by you, so it is not offered to the bot as live'
     case 'notRead':
       return 'Not read: the path is a link, passes through one, or is not a file'
     case 'empty':

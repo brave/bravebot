@@ -114,7 +114,13 @@ The record keeps the next reference number and whether any text or choice slot w
 A resume or fork keeps both. Reserving a name for an answer the planner could see advances the
 number without occupying a slot. Only a session that occupied a slot gets a note on each resume
 that the old references no longer work. The note covers the whole reserved range and is not saved.
-For older records without the flag, a nonzero counter still triggers the note.
+For older records without the flag, a nonzero counter still triggers the note. The note is put
+after the saved messages on each resume and left out when the session is saved again, so a session
+that gets no note, and is saved and resumed after every turn, sends requests that each begin with
+every message of the one before, apart from the cache marks, which move to the newest message. In
+a session that gets the note, the first request after a resume holds the saved messages and then
+the new note, so it differs from the last request before the resume from where that request's note
+stood.
 
 A rewind point is the one part of a record built from bytes no message carried: it keeps what the
 files a turn wrote over held, read off the disk rather than out of the conversation, so a later
@@ -144,6 +150,7 @@ route; [SESSION-44](#SESSION-44) pins that no path leads from the field into a r
 `verified-by: bravebot_session::sessions::a_file_in_a_distrusted_directory_on_a_drive_letter_is_not_vouched_for`
 `verified-by: bravebot_agent::turn::the_trail_records_the_slot_and_the_path_rather_than_the_content`
 `verified-by: bravebot_agent::conversation::reservations_alone_add_no_note_on_repeated_resume`
+`verified-by: bravebot_agent::turn::each_request_after_a_resume_begins_with_every_message_of_the_one_before`
 `verified-by: bravebot_agent::conversation::a_resumed_conversation_is_told_its_references_are_dead`
 `verified-by: bravebot_agent::conversation::a_single_dead_reference_is_named_on_its_own`
 `verified-by: bravebot_agent::conversation::resuming_a_resumed_session_does_not_repeat_the_note`
@@ -1807,12 +1814,13 @@ into a conversation it was not started in.
 <a id="SESSION-32"></a>
 ### SESSION-32: another program's session is copied as words to read, and never as a request
 
-`bravebot sessions import claude-code [--project <dir>]` lists the sessions Claude Code kept for the
-workspace (the current directory, or `--project`), newest first, and copies none. Naming sessions by
-the start of their ids, or `--all`, copies them. Nothing is copied unless a person ran the command,
-and a session never runs it.
+`bravebot sessions import <claude-code|opencode> [--project <dir>]` lists the sessions that program
+kept for the workspace (the current directory, or `--project`), newest first, and copies none. Naming
+sessions by the start of their ids, or `--all`, copies them. A listing shows the first eight
+characters of a Claude Code id and the whole of an opencode one, whose ids open with a time that
+sessions share. Nothing is copied unless a person ran the command, and a session never runs it.
 
-A session is the workspace's when the directory Claude Code recorded inside it is that workspace,
+A session is the workspace's when the directory the program recorded inside it is that workspace,
 resolved as paths are everywhere else. The name of the directory it sits in is not consulted, since
 it is lossy ([Known costs](#known-costs)). A recorded directory that spells a network path
 (`\\host\share\x`, `//host/share/x`, `\\?\UNC\host\share`, `\\.\pipe\x`) is not resolved, since
@@ -1825,7 +1833,19 @@ results, the model's reasoning, pictures, summaries and the other program's own 
 not, nor is a prompt it composed rather than a person typing it, nor is a side conversation.
 Control characters and the characters that reorder text are stripped from what is taken.
 
-The copy is one record under the workspace, named `claude-code-` and the other program's session id.
+opencode keeps its sessions as rows of a SQLite database ([IMPORT-11](import.md#IMPORT-11)), in
+either or both of two layouts: `session`, `message` and `part`, and the `session_v2`,
+`session_message` and `session_part` of opencode 2. A session in both is taken from the second. A
+session with a parent is a sub-agent's and is skipped. Of the second layout what is taken is a `user`
+message's text and the `text` blocks of an `assistant` message, from the message or, where it holds
+none, from `session_part`; its other message types (what the program composes, compaction summaries,
+shell escapes) are not taken. Of the first layout the `text` parts are taken, less those marked
+`synthetic` (an attached file's contents among them) or `ignored`, and less an assistant message
+marked `summary`. A database that holds neither layout, or that SQLite cannot read, is an error that
+names the file, and nothing is copied.
+
+The copy is one record under the workspace, named `claude-code-` or `opencode-` and the other
+program's session id, and naming that program as the front end that wrote it.
 It holds the words in the archive, which a resume draws and no request is built from
 ([SESSION-25](#SESSION-25)), tagged as imported; the messages a request is built from are empty. It
 is written `untrusted` and `private`, as the least that may be claimed of words from a context this
@@ -1842,9 +1862,6 @@ Imported words are never moved into a request. A desktop fork cut inside the arc
 archived words back into the child's messages, so the desktop app refuses to fork a session whose
 archive holds imported words, and says why. `/branch` copies the record whole and keeps them as the
 archive they are.
-
-opencode is accepted as a name and refused with a line saying why: its sessions are rows in a
-database file, and no reader for one is built.
 
 **Why.** A person arriving from another tool has history there they want to refer to. Reading it
 back into a later turn is the route [SESSION-2](#SESSION-2) closes, so it is shown and never sent;
@@ -1865,9 +1882,18 @@ second copy a no-op without a field in the record that every earlier build would
 `verified-by: bravebot_session::import::a_copy_holds_the_words_beside_the_conversation_and_grants_nothing`
 `verified-by: bravebot_session::import::a_second_copy_changes_nothing`
 `verified-by: bravebot_session::import::a_session_whose_name_cannot_be_a_record_name_is_skipped`
+`verified-by: bravebot_session::import::opencode::the_newer_layout_gives_only_what_was_said_in_words`
+`verified-by: bravebot_session::import::opencode::the_older_layout_leaves_out_what_the_program_wrote`
+`verified-by: bravebot_session::import::opencode::only_this_workspaces_own_sessions_are_found_and_once_each`
+`verified-by: bravebot_session::import::opencode::an_older_copy_does_not_stand_in_for_a_newer_one_that_is_left_out`
+`verified-by: bravebot_session::import::opencode::a_copy_shows_the_words_sends_none_and_grants_nothing`
+`verified-by: bravebot_session::import::opencode::a_database_that_cannot_be_read_is_not_an_empty_one`
+`verified-by: bravebot_session::import::opencode::nothing_that_draws_or_reorders_is_taken_from_either_layout`
+`verified-by: bravebot_cli::session_import::a_refused_database_and_what_sqlite_said_of_it_are_drawn_as_pictures`
 `verified-by: bravebot_cli::session_import::the_words_after_the_tool_say_what_to_copy`
 `verified-by: bravebot_cli::session_import::a_muddled_request_is_refused_rather_than_guessed_at`
 `verified-by: bravebot_cli::running::a_claude_code_session_is_copied_once_and_only_when_asked`
+`verified-by: bravebot_cli::running::a_resumed_opencode_copy_sends_none_of_its_words_and_carries_no_trust`
 `verified-by: bravebot_ui_bridge::fork::a_fork_never_moves_copied_words_into_the_request`
 
 <a id="SESSION-33"></a>
@@ -2225,8 +2251,7 @@ stay behind because they were given for work that the brief describes only in wo
 - **Records tagged as imported are not read by an earlier build.** The tag is a new word in the
   record, and a build that has not heard of it refuses the record rather than reading it as
   something it is not.
-- **Only Claude Code is read.** opencode keeps its sessions in a database file and no reader for
-  one is built.
+- **Only Claude Code and opencode are read.** No other program's sessions have a reader.
 - **The other places that tell the person how to resume a session print no flags.** The Sessions
   screen reopens a session from another directory by starting the program again with `--resume
   <id>` or `--fork <id>` and nothing else (`arguments()` in `crates/cli/src/reopen.rs`,

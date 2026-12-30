@@ -23,13 +23,15 @@ guards:
       - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
       - crates/agent/src/swarm_record.rs: 1
-      - crates/agent/src/tools.rs: 37
+      - crates/agent/src/tools.rs: 38
       - crates/agent/src/tools/image_generate.rs: 1
+      - crates/agent/src/tools/need_input.rs: 1
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/work_items.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
+      - crates/agent/src/tools/tests/delegate_offers.rs: 2
       - crates/agent/src/turn.rs: 7
-      - crates/agent/src/workspace.rs: 53
+      - crates/agent/src/workspace.rs: 55
       - crates/agent/src/workspace/durability_tests.rs: 2
       - crates/voice/src/session.rs: 1
       - crates/agent/tests/incognito.rs: 1
@@ -43,8 +45,8 @@ guards:
       - crates/aichat/src/ollama_chat.rs: 5
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
-      - crates/core/src/board.rs: 4
-      - crates/core/src/policy.rs: 191
+      - crates/core/src/board.rs: 5
+      - crates/core/src/policy.rs: 193
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/adaptive_adversarial.rs: 6
@@ -70,7 +72,7 @@ guards:
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/recall.rs: 1
       - crates/agent/src/tools/tests/arguments.rs: 1
-      - crates/agent/src/tools/tests/delegate_offers.rs: 2
+      - crates/agent/src/tools/tests/delegate_offers.rs: 4
       - crates/agent/src/tools/tests/editing.rs: 5
       - crates/agent/src/tools/tests/questions.rs: 1
       - crates/agent/src/tools/tests/scheduling.rs: 3
@@ -79,7 +81,7 @@ guards:
       - crates/agent/src/turn.rs: 7
       - crates/agent/src/turn/round_steps.rs: 1
       - crates/agent/src/vet.rs: 2
-      - crates/agent/src/workspace.rs: 8
+      - crates/agent/src/workspace.rs: 11
       - crates/voice/src/session.rs: 2
       - crates/agent/tests/audited_environment.rs: 1
       - crates/agent/tests/workspace.rs: 76
@@ -87,7 +89,7 @@ guards:
       - crates/core/tests/adaptive_adversarial.rs: 5
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 99
+      - crates/core/src/policy.rs: 100
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/elicitation.rs: 1
       - crates/mcp/tests/http.rs: 8
@@ -112,14 +114,15 @@ guards:
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5
       - crates/agent/src/styles.rs: 1
-      - crates/agent/src/tools.rs: 19
+      - crates/agent/src/tools.rs: 21
       - crates/agent/src/tools/tests/activity.rs: 3
+      - crates/agent/src/tools/tests/arguments.rs: 3
       - crates/agent/src/tools/tests/editing.rs: 9
       - crates/agent/src/tools/tests/todos.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
       - crates/session/src/audit.rs: 2
-      - crates/agent/src/turn.rs: 13
-      - crates/agent/src/workspace.rs: 44
+      - crates/agent/src/turn.rs: 19
+      - crates/agent/src/workspace.rs: 51
       - crates/core/src/board.rs: 8
       - crates/tui/src/app/tests/board.rs: 1
       - crates/tui/tests/sessions.rs: 4
@@ -141,7 +144,7 @@ guards:
       - crates/core/src/value.rs: 6
   - symbol: Declassification::authorise
     sites:
-      - crates/core/src/policy.rs: 92
+      - crates/core/src/policy.rs: 93
   - symbol: SlotStore::path_of
     sites:
       - crates/core/src/policy.rs: 5
@@ -290,7 +293,7 @@ guards:
   - symbol: Policy::promote_vetted
     sites:
       - crates/agent/src/tools.rs: 1
-      - crates/core/src/policy.rs: 20
+      - crates/core/src/policy.rs: 22
       - crates/core/tests/adaptive_adversarial.rs: 4
   - symbol: Policy::promote_vetted_picture
     sites:
@@ -299,7 +302,7 @@ guards:
   - symbol: Policy::read_planner_argument
     sites:
       - crates/agent/src/mcp.rs: 1
-      - crates/agent/src/tools.rs: 19
+      - crates/agent/src/tools.rs: 20
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/tools/web_search.rs: 1
@@ -1533,8 +1536,9 @@ arrives at all.
   slot holds what, and any destination or argument of a later call. The `data:` URI held for a picture
   is this client's own writing, a type from the list and the base64 alphabet and nothing else, so
   turning it back into bytes cannot fail on what the picture holds. A picture's pixels reach a model
-  in two ways. A processor is given it, which holds no tools and answers in text the planner cannot
-  read ([PROC-15](processors.md#PROC-15)). The planner is shown it after `vet_content`
+  in two ways. A processor is given it, which holds no tools and answers in text the planner reads
+  only where that answer is released as any processor's answer is
+  ([PROC-15](processors.md#PROC-15)). The planner is shown it after `vet_content`
   ([VET-4](tools/vet-content.md#VET-4)), which is the existing exception for a picture and costs
   there what it costs for a picture read from a file.
 

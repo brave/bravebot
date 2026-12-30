@@ -488,6 +488,12 @@ ok      delegate: d1: ended after 2.0s and 4 of 60 rounds on claude-opus at effo
 
 The cause comes from which way the result came back, the run's round count and the failure's
 category. None of it is text a service or a tool produced, so the entry holds no content (TRACE-2).
+A delegate that has a goal ([DELEGATE-70](delegation.md#DELEGATE-70)) also has it recorded, as
+an entry of its own that names the delegate by its number: one at the end of the goal, giving its
+outcome (met, can never be met, gave up or budget spent) and the number of rounds it took. No
+entry is made for each judgement. The reason the judge gave is model text and the condition is
+the planner's, so neither is recorded, nor any word of the transcript: the entry holds numbers and
+words from a fixed set (TRACE-2).
 The entry keeps the category alone. Which part of a request a transport failure ended (the
 connection, the wait for the reply to begin, or the gap between two pieces of it) is said to the
 planner and in the person's note ([DELEGATE-26](delegation.md#DELEGATE-26)) and is not recorded.
@@ -496,13 +502,20 @@ the delegate ended, which part of the request ended, the round limit it reached,
 what it ran and wrote, what became of its checkout, and the punctuation that joins these parts are
 read from the catalog the person chose ([LOCALE-1](localization.md#LOCALE-1)). The planner's message beside them
 is written in the source and is the same in every language. The planner is told how long the delegate ran, and how long the turn has run, only in whole
-minutes ([DELEGATE-9](delegation.md#DELEGATE-9)), and none of its rounds. It is told only
-that the delegate did not finish, except for a rate-limited, unavailable, transport or incomplete
-ending, which it is told by name and with the sentence that starting the same delegate again meets
-the same limit, silence or stop
-([BACKEND-37](backends.md#BACKEND-37), [DELEGATE-26](delegation.md#DELEGATE-26)), or for a refused
-answer (cause `answer-refused`), which it is told by the one fixed sentence of
-[DELEGATE-65](delegation.md#DELEGATE-65) with no byte of the answer.
+minutes ([DELEGATE-9](delegation.md#DELEGATE-9)), and none of the rounds it made. For a delegate
+that did not answer, the planner is told that it did not finish, and of the cause only these:
+
+- a rate-limited, unavailable, transport or incomplete ending, by name and with the sentence that
+  starting the same delegate again meets, or may meet, the same limit, silence or stop
+  ([BACKEND-37](backends.md#BACKEND-37));
+- a refused answer (cause `answer-refused`), by the one fixed sentence of
+  [DELEGATE-65](delegation.md#DELEGATE-65) with no byte of the answer;
+- for a stopped delegate, whether the person, the planner or the turn's stop ended it. A delegate
+  that the person or the planner stopped and that then failed is told as stopped too;
+- for a lost thread, that the driver lost it.
+
+It is also told the round limit or token budget the delegate reached
+([DELEGATE-26](delegation.md#DELEGATE-26), [DELEGATE-29](delegation.md#DELEGATE-29)).
 
 **Why.** Without it, a delegate that ran for 26 minutes and then did not finish leaves the reader of
 the trail unable to tell whether it ran out of rounds, lost its backend or was stopped. Each calls
@@ -517,6 +530,8 @@ for a different response: raise the bound, retry, or nothing.
 `verified-by: bravebot_agent::turn::delegate_end::the_note_for_a_delegate_that_did_not_finish_is_said_in_the_chosen_catalog`
 `verified-by: bravebot_agent::turn::delegate_end::the_rest_of_a_delegate_s_note_is_said_in_the_chosen_catalog`
 `verified-by: bravebot_agent::turn::a_delegate_that_ended_on_a_limit_an_outage_a_silence_or_a_stopped_reply_is_told_to_the_planner`
+`verified-by: bravebot_agent::turn::delegate_end::the_kind_the_trail_records_holds_none_of_the_judges_words`
+`verified-by: bravebot_core::policy::a_delegates_goal_record_names_the_outcome_and_the_count_and_no_model_text`
 
 <a id="TRACE-9"></a>
 ### TRACE-9: `/request` shows the request already built, each span with where its words came from
@@ -824,6 +839,68 @@ chosen by configuration and the figures are numbers, so the entry holds no conte
 `verified-by: bravebot_agent::turn::each_request_is_attributed_to_the_service_and_model_it_was_sent_for`
 `verified-by: bravebot_agent::turn::a_request_sent_to_the_fallback_is_attributed_to_it`
 `verified-by: bravebot_core::policy::a_served_request_stays_one_line_whatever_the_provider_id_holds`
+
+<a id="TRACE-14"></a>
+### TRACE-14: the trail names the files found changed across a program's run
+
+The listing that [GROUND-1](grounding.md#GROUND-1) takes before and after a `run` line also gives
+the paths that differed. Where there are any, or where the listing was not complete, the trail has
+one `changed_paths` record with these fields:
+
+- `operation`: `line` for a foreground line, `job` for a background command, or `checkout` for a
+  delegate's kept checkout.
+- `paths`: the added, removed or changed paths, relative to the workspace or checkout, at most 1,000.
+- `omitted`: how many differing paths were left out, past the limit or because the name is not text.
+- `complete`: false where a directory or entry could not be read, the tree is over the listing's
+  limit, or paths were omitted. An incomplete record claims no complete set. A line's or job's tree
+  over the limit is recorded with no path.
+
+The record is filed under the delegate that ran the program, and under no delegate for the turn's
+own. It says the files differed across the run, not that the program wrote each of them: two
+delegates sharing a directory can both name a file one of them wrote. Complete means complete over
+what that listing covers, so `target`, `node_modules`, `.git` and the session stores are not in it.
+
+A background command has its record when the turn learns that it ended, or when the turn stops it.
+A job the session keeps past its turn ([RUN-15](tools/run.md#RUN-15)) and never reports to a turn
+has none.
+
+A line inside a delegate's checkout has no record of its own. When the delegate ends and the
+checkout is kept, its status is read once, on the terms of [CHECKOUT-12](checkouts.md#CHECKOUT-12),
+and the record names what differs from the commit the checkout was made at, which includes anything
+carried into it and anything a program committed there. The checkout is also listed, as
+[GROUND-1](grounding.md#GROUND-1) lists a tree, when it is made, before anything is carried into it,
+and again when the delegate ends, and the record adds the paths that differed. That names a file git
+ignores, which the status leaves out, except one in a directory that listing skips, and can name one
+that was rewritten and holds what the commit
+does. Like a line's listing it applies no deny rule to the names, and where it is over the limit the
+record keeps what the status listed and is not complete. Nor is it complete where the status could
+not list every file, as with a repository made inside the checkout. Where the checkout's root is no longer a
+directory, such as one a program replaced with a link, neither its status nor its files are read,
+since both would follow the link, and the record names no path and is not complete. A kept checkout
+has its record even where neither lists a path, so whether there is one does not depend on what the
+files hold. Where the status is declined the record names no path and is not complete. Reading it
+adds the observation and its `trust` entry to the trail, refuses nothing, and changes neither the
+trust map nor any context.
+
+The names are chosen by programs. They go to the audit file, the live trace, the trail the terminal
+shows again when it resumes the session, and the window's audit panel, drawn under
+[TRACE-11](#TRACE-11), and nowhere else: no request to a model, no result, no
+delegate's report, no note to the person, and neither `--json` nor `--json-stream`. No count,
+gate or decision reads them. The record holds no file's contents and no program's output.
+
+`verified-by: bravebot_agent::turn::the_files_a_delegates_program_changed_are_named_in_the_trail_and_to_no_model`
+`verified-by: bravebot_agent::turn::the_files_changed_across_a_background_command_are_recorded_when_it_ends`
+`verified-by: bravebot_agent::turn::a_record_over_a_directory_that_cannot_be_listed_is_not_complete`
+`verified-by: bravebot_agent::turn::a_kept_checkouts_changed_files_are_named_in_the_trail_and_to_nobody_else`
+`verified-by: bravebot_agent::turn::a_kept_checkouts_record_names_a_file_a_program_committed_there`
+`verified-by: bravebot_agent::turn::a_kept_checkout_with_nothing_differing_still_has_its_record`
+`verified-by: bravebot_agent::turn::a_kept_checkout_whose_status_is_declined_is_recorded_as_incomplete`
+`verified-by: bravebot_agent::turn::a_kept_checkout_whose_status_lists_no_file_of_a_directory_is_recorded_as_incomplete`
+`verified-by: bravebot_agent::turn::a_kept_checkouts_record_names_a_file_git_ignores`
+`verified-by: bravebot_agent::turn::a_kept_checkouts_record_names_an_ignored_file_carried_into_it`
+`verified-by: bravebot_agent::workspace::tree_mark::a_name_that_is_not_text_is_counted_and_not_listed_as_its_lookalike`
+`verified-by: bravebot_agent::workspace::tree_mark::a_tree_past_the_bound_keeps_the_listed_paths_and_is_not_complete`
+`verified-by: bravebot_agent::turn::a_kept_checkout_replaced_by_a_link_is_not_listed_through_it`
 
 ## Known costs
 

@@ -111,6 +111,21 @@ pub struct ConverseRequest {
     /// nobody asked a level of sends the body it always sent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub additional_model_request_fields: Option<serde_json::Map<String, Value>>,
+    /// The processing tier the request asks for, in the field Converse and ConverseStream define
+    /// for it ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)).
+    ///
+    /// Absent unless the entry states one, so a request nobody asked a tier of sends the body it
+    /// always sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<ServiceTierField>,
+}
+
+/// The member of a request that names its service tier: `{"type": "flex"}`.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ServiceTierField {
+    /// One of the words the person's entry may state, which is not a word read from anywhere else.
+    #[serde(rename = "type")]
+    pub tier: &'static str,
 }
 
 /// The beta that has a Claude model stream a tool's arguments as it writes them.
@@ -516,6 +531,24 @@ impl ConverseRequest {
         self
     }
 
+    /// Ask for a processing tier, or leave the service to its default.
+    ///
+    /// A parameter of this API's own, unlike the level, so it is a field of the request and not a
+    /// part of the passthrough.
+    pub fn with_service_tier(
+        mut self,
+        tier: Option<bravebot_config::bedrock::ServiceTier>,
+    ) -> Self {
+        self.service_tier = tier.map(|tier| ServiceTierField { tier: tier.name() });
+        self
+    }
+
+    /// The same request without the tier it asked for.
+    pub fn without_service_tier(mut self) -> Self {
+        self.service_tier = None;
+        self
+    }
+
     fn passthrough(&mut self) -> &mut serde_json::Map<String, Value> {
         self.additional_model_request_fields
             .get_or_insert_with(serde_json::Map::new)
@@ -693,6 +726,7 @@ pub fn request_from(
                 .collect(),
         }),
         additional_model_request_fields: None,
+        service_tier: None,
     }
 }
 
@@ -2280,5 +2314,41 @@ mod tests {
             "{body}"
         );
         assert!(!body.contains("ttl"), "{body}");
+    }
+
+    /// BACKEND-82: a request carries `serviceTier` as `{"type": <word>}`, with the key spelled
+    /// camel case, for each of the three words, and carries no such key where none was asked for
+    /// or where the tier was given up. The regressions rejected: a snake case key, the word under
+    /// another member than `type`, a tier sent where none was asked for, and a tier left on a
+    /// request that gave it up.
+    #[test]
+    fn a_request_states_the_service_tier_asked_for_and_only_that() {
+        use bravebot_config::bedrock::ServiceTier;
+        for tier in [
+            ServiceTier::Default,
+            ServiceTier::Flex,
+            ServiceTier::Priority,
+        ] {
+            let body = body_of(
+                &request_from(&[Message::user("hello")], None).with_service_tier(Some(tier)),
+            );
+            assert_eq!(
+                body["serviceTier"],
+                serde_json::json!({"type": tier.name()}),
+                "{tier:?}"
+            );
+            assert!(body.get("service_tier").is_none(), "{body}");
+
+            let given_up = body_of(
+                &request_from(&[Message::user("hello")], None)
+                    .with_service_tier(Some(tier))
+                    .without_service_tier(),
+            );
+            assert!(given_up.get("serviceTier").is_none(), "{given_up}");
+        }
+        let unasked = body_of(&request_from(&[Message::user("hello")], None));
+        assert!(unasked.get("serviceTier").is_none(), "{unasked}");
+        let none = body_of(&request_from(&[Message::user("hello")], None).with_service_tier(None));
+        assert!(none.get("serviceTier").is_none(), "{none}");
     }
 }

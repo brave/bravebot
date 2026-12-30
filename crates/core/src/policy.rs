@@ -262,6 +262,9 @@ pub struct DelegateChoices<'a> {
     pub delegates_of_the_call: usize,
     pub model: Option<&'a Labelled<String>>,
     pub effort: Option<&'a Labelled<String>>,
+    /// The condition the call judges every delegate it starts against (DELEGATE-70). Read as the
+    /// task is: refused where it is private, and read only after the integrity gate.
+    pub goal: Option<&'a Labelled<String>>,
     pub models_of_the_call: &'a [Option<Labelled<String>>],
     pub efforts_of_the_call: &'a [Option<Labelled<String>>],
     pub temperature: Option<&'a Labelled<String>>,
@@ -541,6 +544,15 @@ pub uninterp spec fn spec_rules_for_read<'sink, S: Sink>(policy: Policy<'sink, S
     -> crate::permissions::Decision;
 pub uninterp spec fn spec_rules_for_edit<'sink, S: Sink>(policy: Policy<'sink, S>, path: Seq<char>)
     -> crate::permissions::Decision;
+}
+
+// The capability classes a run is held to (SERVERS-34). `Policy` is opaque to Verus, so this is
+// uninterpreted: `Policy::mcp_classes_held` is assumed to return it. What a class covers and asks
+// about, and what the gates do with that, is proved.
+#[cfg(verus_keep_ghost)]
+verus! {
+pub uninterp spec fn spec_mcp_classes<'sink, S: Sink>(policy: Policy<'sink, S>)
+    -> Seq<crate::mcp_class::McpClass>;
 }
 
 // The capabilities a run holds. `Policy` is opaque to Verus, so this is uninterpreted:
@@ -1365,6 +1377,7 @@ fn fetch_reason(
 pub(crate) enum McpReason {
     AskedEveryCall,
     Private,
+    Classed,
     Ruled(crate::permissions::Ruling),
     PlanApproved,
     StoppedAsking,
@@ -1379,9 +1392,9 @@ impl McpReason {
     ))]
     fn asks(self) -> bool {
         match self {
-            // The declaration asks about every call, the arguments are private, or nothing
-            // answers for the tool.
-            Self::AskedEveryCall | Self::Private | Self::Unanswered => true,
+            // The declaration asks about every call, the arguments are private, a capability
+            // class asks about the tool, or nothing answers for it.
+            Self::AskedEveryCall | Self::Private | Self::Classed | Self::Unanswered => true,
             Self::Ruled(ruling) => {
                 let call_allowed = ruling == crate::permissions::Ruling::Allow;
                 !call_allowed
@@ -1395,15 +1408,18 @@ impl McpReason {
 /// they are asked.
 ///
 /// A declaration that every call is asked about is read first, and private arguments next, before
-/// any rule or standing answer (SERVERS-21, SERVERS-7, PERM-9). A rule then decides, and only where
-/// none matched does a standing answer: an approved plan or having said to stop asking.
+/// any rule or standing answer (SERVERS-21, SERVERS-7, PERM-9). A capability class that asks about
+/// the tool comes next, so neither a rule nor a standing answer answers it (SERVERS-34). A rule
+/// then decides, and only where none matched does a standing answer: an approved plan or having
+/// said to stop asking.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
-        crate::spec::mcp_reason_is_sound(standing, public_arguments, rule, r),
+        crate::spec::mcp_reason_is_sound(standing, public_arguments, class_asks, rule, r),
 ))]
 fn mcp_reason(
     standing: McpStanding,
     public_arguments: bool,
+    class_asks: bool,
     rule: crate::permissions::Decision,
 ) -> McpReason {
     if standing == McpStanding::AskedEveryCall {
@@ -1413,6 +1429,9 @@ fn mcp_reason(
     let private_arguments = !public_arguments;
     if private_arguments {
         return McpReason::Private;
+    }
+    if class_asks {
+        return McpReason::Classed;
     }
     if let crate::permissions::Decision::Ruled(ruling) = rule {
         return McpReason::Ruled(ruling);
@@ -2012,6 +2031,9 @@ pub struct Policy<'sink, S: Sink> {
     /// The limits on the files this run may write, where its definition or one above it wrote a
     /// `writes:` line (DELEGATE-28). A path has to be inside every one; none is no limit.
     write_limits: Vec<crate::permissions::Permissions>,
+    /// The capability classes this run is held to, where its definition or one above it named one
+    /// (SERVERS-34). A call to a server's tool has to be inside every one; none is no limit.
+    mcp_classes: Vec<crate::mcp_class::McpClass>,
     /// How many delegates this run has started, which is what numbers the next. A refused or
     /// withdrawn one is not counted.
     spawned: u32,
@@ -2192,6 +2214,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             vouch_answerable: true,
             spawns: None,
             write_limits: Vec::new(),
+            mcp_classes: Vec::new(),
             spawned: 0,
             tree: crate::delegate::Tree::default(),
             vouch_asked: std::collections::BTreeSet::new(),
@@ -2928,15 +2951,90 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     ///
     /// Matched on the alias and the tool and never on the arguments, which are what the planner
     /// wrote (SERVERS-7). In the same position as [`Policy::before_fetch_rules`], for its reason.
+    /// A call outside a capability class this run is held to is refused here too (SERVERS-34),
+    /// after the deny rules.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             r is Err <==> spec_rules_for_mcp(*old(self), alias@, tool@)
-                == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny),
+                == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny)
+                || !crate::mcp_class::every_class_covers(spec_mcp_classes(*old(self)), alias@, tool@),
     ))]
     pub fn before_mcp_call_rules(&mut self, alias: &str, tool: &str) -> Gated<()> {
         let decision = self.rules_for_mcp(alias, tool);
+        // Asked before either refusal is recorded, so the answer is the classes as they were.
+        let outside = crate::mcp_class::first_not_covering(self.mcp_classes_held(), alias, tool);
         let call = server_call(alias, tool);
-        self.refuse_if_denied("mcp_call", decision, &call)
+        self.refuse_if_denied("mcp_call", decision, &call)?;
+        match outside {
+            Some(class) => Err(self.refuse_outside_a_class(class, alias, tool)),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether a call to `tool` of the server `alias` is inside every capability class this run is
+    /// held to (SERVERS-34). Yes where it is held to none. The driver asks so a tool outside one is
+    /// not offered; [`Policy::before_mcp_call_rules`] refuses the call whatever was offered.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::mcp_class::every_class_covers(spec_mcp_classes(*self), alias@, tool@),
+    ))]
+    pub fn mcp_class_covers(&self, alias: &str, tool: &str) -> bool {
+        crate::mcp_class::first_not_covering(self.mcp_classes_held(), alias, tool).is_none()
+    }
+
+    /// Whether a capability class this run is held to asks about `tool` of `alias` every time
+    /// (SERVERS-34). The driver asks so the question offers no answer to stop asking, which no such
+    /// call would be let through by.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::mcp_class::some_class_asks(spec_mcp_classes(*self), alias@, tool@),
+    ))]
+    pub fn mcp_class_asks(&self, alias: &str, tool: &str) -> bool {
+        crate::mcp_class::any_asks(self.mcp_classes_held(), alias, tool)
+    }
+
+    /// The capability classes this run is held to.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r@ == spec_mcp_classes(*self),
+    ))]
+    fn mcp_classes_held(&self) -> &[crate::mcp_class::McpClass] {
+        &self.mcp_classes
+    }
+
+    /// The refusal for a call outside the class at `class`, naming it.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    fn refuse_outside_a_class(&mut self, class: usize, alias: &str, tool: &str) -> Denial {
+        let reason = format!(
+            "the capability class {} this run is held to does not cover {}",
+            self.mcp_classes[class].name(),
+            server_call(alias, tool)
+        );
+        self.deny("mcp_call", Principle::Capability, reason)
+    }
+
+    /// Which answer decides whether a call to `tool` of `alias` is put to the person.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            crate::spec::mcp_reason_is_sound(
+                standing,
+                public_arguments,
+                crate::mcp_class::some_class_asks(spec_mcp_classes(*self), alias@, tool@),
+                spec_rules_for_mcp(*self, alias@, tool@),
+                r,
+            ),
+    ))]
+    fn mcp_call_reason(
+        &self,
+        alias: &str,
+        tool: &str,
+        public_arguments: bool,
+        standing: McpStanding,
+    ) -> McpReason {
+        let class_asks = crate::mcp_class::any_asks(self.mcp_classes_held(), alias, tool);
+        let rule = self.rules_for_mcp(alias, tool);
+        mcp_reason(standing, public_arguments, class_asks, rule)
     }
 
     #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
@@ -2986,13 +3084,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         arguments: Label,
         standing: McpStanding,
     ) -> bool {
-        let reason = mcp_reason(
-            standing,
-            arguments.is_public(),
-            self.permissions.for_mcp(alias, tool),
-        );
+        let reason = self.mcp_call_reason(alias, tool, arguments.is_public(), standing);
         let needed = reason.asks();
         match reason {
+            McpReason::Classed => self.allow(
+                "approval",
+                format!(
+                    "a capability class this run is held to asks about {alias}:{tool}, so it \
+                     asks whatever a rule or an earlier answer says"
+                ),
+            ),
             McpReason::AskedEveryCall => self.allow(
                 "approval",
                 format!(
@@ -3718,6 +3819,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             vouch_answerable: self.vouch_answerable,
             spawns: self.spawns.clone(),
             write_limits: self.write_limits.clone(),
+            mcp_classes: self.mcp_classes.clone(),
             spawned: self.spawned,
             tree: self.tree.clone(),
             vouch_asked: self.vouch_asked.clone(),
@@ -4183,6 +4285,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.started_without = spec.without().to_vec();
         self.spawns = spec.spawns().map(<[String]>::to_vec);
         self.write_limits = spec.write_limits().to_vec();
+        self.mcp_classes = spec.mcp_classes().to_vec();
         self.tree = spec.tree().clone();
         self.hold(
             spec.holds(),
@@ -4417,6 +4520,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Hold what the planner's answer to this delegate's question held, once the delegate has been
+    /// given its words (DELEGATE-72). The answer carries the planner's context label, so a planner
+    /// holding private content hands the delegate words it then holds as private too.
+    pub fn heard_from_the_planner(&mut self, answer: Label) {
+        self.hold(
+            answer.confidentiality,
+            "the delegate was given the planner's private answer",
+        );
+    }
+
     /// Take in the text of a message another session sent, under the label it was sent with
     /// (MSG-9).
     ///
@@ -4476,6 +4589,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.hold(
             message.confidentiality,
             "the delegate was given a private message from another task of its team",
+        );
+    }
+
+    /// Hold what the planner that started this delegate held when it sent its advice
+    /// (DELEGATE-71). Advice from a planner that held private content makes what the delegate
+    /// writes from here private, as a private message from a teammate does.
+    pub fn heard_from_planner(&mut self, planner_held: crate::label::Confidentiality) {
+        self.hold(
+            planner_held,
+            "the delegate was given advice from a planner that held private content",
         );
     }
 
@@ -6304,6 +6427,33 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that a delegate put its `n`th question to the planner. Numbers only: the trail
+    /// carries no word of the question.
+    pub fn record_delegate_question(&mut self, id: crate::delegate::DelegateId, n: usize) {
+        self.allow(
+            "delegate_question",
+            format!("delegate {id}: asked, question {n} of 3"),
+        );
+    }
+
+    /// Record how a delegate's question ended. A word, the delegate's number and which question it
+    /// was, nothing the planner wrote. `n` is `None` where the call ended before the question was
+    /// put, which has no number: the turn was cancelled, the delegate was asked to stop, or its
+    /// questions were closed.
+    pub fn record_delegate_answer(
+        &mut self,
+        id: crate::delegate::DelegateId,
+        n: Option<usize>,
+        answered: bool,
+    ) {
+        let how = if answered { "answered" } else { "unanswered" };
+        let which = n.map_or_else(String::new, |n| format!(", question {n} of 3"));
+        self.allow(
+            "delegate_answer",
+            format!("planner to delegate {id}: {how}{which}"),
+        );
+    }
+
     /// Record that the session had spent its limit, what the person was asked, and what came of it
     /// (TURN-8).
     ///
@@ -7707,6 +7857,14 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record the dependencies an ended task settled, one record each (DELEGATE-73). The board
+    /// made each record from its own ids, statuses and attempt numbers.
+    pub fn record_dependency_progress(&mut self, settled: Vec<crate::board::Progress>) {
+        for progress in settled {
+            self.sink.emit(Event::DependencyProgress(progress));
+        }
+    }
+
     /// Record that the driver started the delegate `delegate` for the task `task` of the board
     /// (DELEGATE-47). The id is one the board accepted, so it holds only ASCII letters, digits, `.`,
     /// `_` and `-` ([`crate::board::valid_id`]). Nothing of the task's title or instruction is in it.
@@ -8425,6 +8583,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             delegates_of_the_call,
             model,
             effort,
+            goal,
             models_of_the_call,
             efforts_of_the_call,
             temperature,
@@ -8546,6 +8705,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             ));
         }
 
+        // A condition is read to a judge and said to a planner, so it is the task's own kind of
+        // text: private content must not become part of what steers a delegate (DELEGATE-70).
+        if let Some(label) = goal.map(Labelled::label).filter(|label| !label.is_public()) {
+            return Err(self.deny(
+                "delegate",
+                Principle::Confinement,
+                format!(
+                    "goal is {label} and private content must not become a planner's prompt; \
+                     say what to check rather than pasting what was read"
+                ),
+            ));
+        }
+
         // The call's cap, read only now that the integrity gate and the label checks have passed,
         // and divided equally among the delegates the call asks for (DELEGATE-69). Fewer tokens
         // than delegates leaves a share of zero, which is refused like a run with nothing left,
@@ -8638,6 +8810,25 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 ),
             ));
         };
+
+        // Read now and not before the integrity gate, as the task is. Where the delegate's
+        // definition gives its answer a shape it is one request with no round to judge, so a goal
+        // for it is refused with the form that is accepted (DELEGATE-66, DELEGATE-70).
+        let goal = goal.map(|named| {
+            let proof = Declassification::authorise("the condition a delegate is judged against");
+            named.clone().declassify(&proof).trim().to_string()
+        });
+        if goal.is_some() && selected.answer().is_some() {
+            return Err(self.deny(
+                "delegate",
+                Principle::Capability,
+                format!(
+                    "{} gives its answer a shape, so it is one request with no rounds to judge \
+                     and takes no goal; leave goal out or start a delegate without an answer shape",
+                    selected.name()
+                ),
+            ));
+        }
 
         // Compared against the servers this run holds for the reason the name above is compared
         // against the enumerated set, and before a place in the tree is taken so a refusal takes
@@ -8905,14 +9096,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             );
         }
 
+        let who = format!("{id}: {}", selected.name());
+        let classes = self.classes_with(&selected, &who, "delegate");
+
         let spec = crate::delegate::DelegateSpec::new(id, &selected, task, held, rounds, place)
             .holding(self.context.confidentiality())
             .limited_to(limits)
+            .classed(classes)
             .started_without(without)
             .budgeted_to(asked)
             .capped_by_call(share)
             .chosen_by_call(model, effort)
             .sampled_at(temperature)
+            .judged_by_call(goal)
             .spawning_within(self.spawns.as_deref());
 
         let beneath = if spec.may_delegate() {
@@ -9073,6 +9269,64 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record how a delegate's goal ended, beside its end record: the fixed kind and the number of
+    /// times its work was sent back, and nothing the judge said (TRACE-2, TRACE-8). The judge's
+    /// last reason is model text and has no place in the trail.
+    pub fn record_delegate_goal(
+        &mut self,
+        id: crate::delegate::DelegateId,
+        ended: crate::delegate::GoalEnded,
+        sent_back: usize,
+    ) {
+        self.allow(
+            "delegate",
+            format!(
+                "{id}: {} after its work was sent back {sent_back} {}",
+                ended.words(),
+                if sent_back == 1 { "time" } else { "times" }
+            ),
+        );
+    }
+
+    /// The capability classes this run is held to once it takes up `selected`: every one it is
+    /// already held to, then each the definition names (SERVERS-34).
+    ///
+    /// One the person's settings do not declare covers no tool, so a misspelt name, or a
+    /// definition from a checkout that names a class only its author has, takes the servers'
+    /// tools away rather than leaving them. Names from a definition and the person's settings
+    /// alone are read.
+    fn classes_with(
+        &mut self,
+        selected: &crate::delegate::Definition,
+        who: &str,
+        event: &'static str,
+    ) -> Vec<crate::mcp_class::McpClass> {
+        let mut classes = self.mcp_classes.clone();
+        for name in selected.mcp_classes() {
+            let class = match self.permissions.mcp_class(name).cloned() {
+                Some(class) => class,
+                None => {
+                    self.allow(
+                        event,
+                        format!(
+                            "{who} names the capability class {name}, which the settings do not \
+                             declare, so it may call no tool of an MCP server"
+                        ),
+                    );
+                    crate::mcp_class::McpClass::nothing(name)
+                }
+            };
+            classes.push(class);
+        }
+        for class in &classes[self.mcp_classes.len()..] {
+            self.allow(
+                event,
+                format!("{who} is held to the capability class {}", class.name()),
+            );
+        }
+        classes
+    }
+
     /// Select the definition a person's line addressed, and narrow this turn to it.
     ///
     /// `None` where the line addressed none. The name is the [`crate::delegate::ADDRESSED`]
@@ -9121,6 +9375,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 ),
             ));
         };
+
+        // A class only takes a call away or has it asked about, so a turn addressed to a
+        // definition is held to it as its delegates are (ADDRESS-7, SERVERS-34).
+        self.mcp_classes = self.classes_with(&selected, &name, "address");
 
         // The addressed definition's own list, so the turn it now runs starts the delegates the
         // file names and the ones those start are held to it (DELEGATE-30).
@@ -10018,6 +10276,26 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that the driver could not read everything the program behind a slot printed, so the
+    /// slot holds only the part that arrived (OUTPUT-1).
+    ///
+    /// The fact is the driver's own, from a read that failed, and no byte of the slot or text of
+    /// the failure is an input. It changes no label: the bytes stay quarantined exactly as they
+    /// were. It makes [`Policy::read_output`] refuse the slot, so a partial record is never
+    /// released to the planner as the whole of what the program printed. Only a slot that holds
+    /// command output takes it.
+    pub fn came_from_an_incomplete_command(
+        &mut self,
+        slot: &SlotId,
+        slots: &mut crate::slot::SlotStore,
+    ) {
+        slots.mark_incomplete(slot);
+        self.allow(
+            "slot",
+            format!("{slot} holds only part of what the program printed, so it is not released as the whole"),
+        );
+    }
+
     /// Record that a slot holds a picture, and the media type it is to be sent as.
     ///
     /// The media type is from a closed table: of extensions for a file, and of four media types
@@ -10038,6 +10316,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 "{slot} holds a {media} picture, which a processor may look at and the planner \
                  may not until vet_content promotes it"
             ),
+        );
+    }
+
+    /// Record that a slot holds the body `fetch_url` returned, decoded as text (FETCH-5).
+    ///
+    /// The text is not the bytes the server sent, so a write of it to a path named as a picture or
+    /// a PDF is refused (WRITE-9). Recorded from which tool filled the slot, never from what it
+    /// holds, and the label is untouched.
+    pub fn came_from_fetch(&mut self, slot: &SlotId, slots: &mut crate::slot::SlotStore) {
+        slots.mark_fetched(slot);
+        self.allow(
+            "slot",
+            format!("{slot} holds a fetched body decoded as text"),
         );
     }
 
@@ -10540,6 +10831,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             !slots.is_a_picture(slot),
             "is a picture, and a picture is attached rather than given as text",
         )?;
+        self.refused_if_incomplete("vet_content", slot, slots.is_incomplete(slot))?;
 
         let content = slots.take_for_effect(slot).map_err(|e| Denial {
             principle: Principle::Confinement,
@@ -10855,11 +11147,14 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// may have come out of the workspace and nothing about being read aloud makes them public.
     /// A private slot raises what the context holds, as [`Policy::promote_vetted`] does.
     ///
-    /// Three things must hold, and each refuses rather than degrading:
+    /// Four things must hold, and each refuses rather than degrading:
     ///
     /// - the slot must hold what a program printed, so a file cannot be promoted this way;
     /// - a single-use endorsement for this exact slot must be present, which only an approval
     ///   mints, so the planner cannot read its way through the quarantine unaided;
+    /// - the slot must not be one the driver could only read part of, since the planner would be
+    ///   handed a fragment as the program's output (OUTPUT-1). Decided from the driver's record
+    ///   that a read failed, never from a byte of the slot;
     /// - the slot must have been written, since a reference to nothing has nothing to show.
     pub fn read_output(
         &mut self,
@@ -10874,6 +11169,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             "is not something a program printed. Only command output may be read this way; \
              what a file is worth is the trust map's answer",
         )?;
+
+        self.refused_if_incomplete("read_output", slot, slots.is_incomplete(slot))?;
 
         let content = slots.take_for_effect(slot).map_err(|e| Denial {
             principle: Principle::Confinement,
@@ -11013,6 +11310,30 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             return Err(self.refuse_wrong_kind(tool, slot, wrong_kind));
         }
         self.consume_grant(tool, "ref", slot.as_str())
+    }
+
+    /// Refuses a slot the driver could only partly read, so a fragment is not released as the
+    /// whole of what a program printed (OUTPUT-1). `incomplete` is the driver's own record that a
+    /// read of the pipe failed, never a byte of the slot. Nothing is consumed either way.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Ok <==> !incomplete,
+    ))]
+    fn refused_if_incomplete(
+        &mut self,
+        tool: &'static str,
+        slot: &SlotId,
+        incomplete: bool,
+    ) -> Gated<()> {
+        if incomplete {
+            return Err(self.refuse_wrong_kind(
+                tool,
+                slot,
+                "holds only part of what the program printed, because the output could not be \
+                 read to the end, so it is not released as the whole of it",
+            ));
+        }
+        Ok(())
     }
 
     #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
@@ -12827,6 +13148,12 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 ran_for.as_secs_f64()
             ),
         );
+    }
+
+    /// Record that the planner sent one running delegate a message, by the delegate's number and
+    /// no word of the text (DELEGATE-71). The number is one the kernel minted.
+    pub fn record_delegate_message_by_planner(&mut self, delegate: crate::delegate::DelegateId) {
+        self.allow("delegate_message", format!("planner to {delegate}: sent"));
     }
 
     /// The gate a command line passes immediately before anything executes. Returns the label its
@@ -26029,6 +26356,140 @@ five
         );
     }
 
+    /// A slot the driver could only partly read is not released as the whole of what the program
+    /// printed, even with a person's approval in hand: they would be vouching for bytes that stop
+    /// where a read failed. Removing the check in `read_output` releases it and fails here.
+    #[test]
+    fn output_the_driver_could_only_partly_read_is_not_released() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (mut slots, slot) = printed("Darwin\n");
+        policy.came_from_an_incomplete_command(&slot, &mut slots);
+        policy.issue_grant("read_output", "ref", slot.as_str());
+
+        for by in [
+            Endorsed::ByAPerson,
+            Endorsed::ByASafeVerdict,
+            Endorsed::ByBypassing,
+        ] {
+            assert!(
+                policy.read_output(&slot, &slots, by).is_err(),
+                "{by:?} released a partial record as the whole"
+            );
+        }
+    }
+
+    /// The same slot, not marked, is released, so the refusal is the mark's and not a refusal of
+    /// every release (R10, R16). Refusing every slot rejects here.
+    #[test]
+    fn output_read_to_its_end_is_still_released() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (mut slots, partial) = printed("Darwin\n");
+        let whole = SlotId::new("ref:2");
+        slots
+            .writer_for(whole.clone(), Label::untrusted_private())
+            .unwrap()
+            .write("Linux\n")
+            .unwrap();
+        slots.mark_from_command(&whole, "another command");
+        policy.came_from_an_incomplete_command(&partial, &mut slots);
+        policy.issue_grant("read_output", "ref", whole.as_str());
+
+        assert!(!slots.is_incomplete(&whole));
+        let given = policy
+            .read_output(&whole, &slots, Endorsed::ByAPerson)
+            .unwrap();
+        assert_eq!(given.label(), Label::trusted_private());
+    }
+
+    /// `promote_vetted`, the release `vet_content` reaches, refuses a slot the driver could only
+    /// partly read, with a person's approval in hand, and hands out no bytes (OUTPUT-1, VET-2).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn vetting_refuses_output_the_driver_could_only_partly_read() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (mut slots, slot) = printed("Darwin\n");
+        policy.came_from_an_incomplete_command(&slot, &mut slots);
+        policy.issue_grant("vet_content", "ref", slot.as_str());
+
+        let refused = policy
+            .promote_vetted(&slot, &slots, Endorsed::ByAPerson)
+            .expect_err("partial output was released by vetting");
+        assert!(
+            refused
+                .message
+                .contains("holds only part of what the program printed"),
+            "{}",
+            refused.message
+        );
+        assert!(!refused.message.contains("Darwin"), "{}", refused.message);
+        assert_eq!(slots.label_of(&slot), Some(Label::untrusted_private()));
+    }
+
+    /// The same release over a slot read to its end still promotes it, so the refusal above is the
+    /// mark's.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn vetting_still_releases_output_read_to_its_end() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (slots, slot) = printed("Darwin\n");
+        policy.issue_grant("vet_content", "ref", slot.as_str());
+
+        let given = policy
+            .promote_vetted(&slot, &slots, Endorsed::ByAPerson)
+            .expect("whole output is released");
+        assert_eq!(given.label(), Label::trusted_private());
+    }
+
+    /// Only a slot that holds command output takes the mark, so a file read or a tool result is
+    /// never refused on the strength of it, and the mark changes no label.
+    #[test]
+    fn only_command_output_takes_the_incomplete_mark_and_no_label_changes() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (mut slots, slot) = printed("Darwin\n");
+        let plain = SlotId::new("ref:2");
+        slots
+            .writer_for(plain.clone(), Label::untrusted_private())
+            .unwrap()
+            .write("not a command")
+            .unwrap();
+
+        policy.came_from_an_incomplete_command(&plain, &mut slots);
+        assert!(
+            !slots.is_incomplete(&plain),
+            "a slot no command made took the mark"
+        );
+
+        let before = slots.label_of(&slot);
+        policy.came_from_an_incomplete_command(&slot, &mut slots);
+        assert!(slots.is_incomplete(&slot));
+        assert_eq!(slots.label_of(&slot), before, "the mark changed a label");
+        assert_eq!(before, Some(Label::untrusted_private()));
+    }
+
+    /// A refusal because the slot is partial hands out no bytes and relabels nothing: the slot is
+    /// still there, still command output and still quarantined afterwards.
+    #[test]
+    fn a_refused_partial_slot_keeps_its_bytes_and_its_label() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (mut slots, slot) = printed("Darwin\n");
+        policy.came_from_an_incomplete_command(&slot, &mut slots);
+        policy.issue_grant("read_output", "ref", slot.as_str());
+
+        assert!(
+            policy
+                .read_output(&slot, &slots, Endorsed::ByAPerson)
+                .is_err()
+        );
+        assert_eq!(slots.label_of(&slot), Some(Label::untrusted_private()));
+        assert!(slots.is_from_command(&slot));
+    }
+
     /// An approval for one result does not read another. The endorsement names the slot.
     #[test]
     fn an_approval_for_one_result_does_not_read_another() {
@@ -32069,6 +32530,7 @@ five
                 delegates_of_the_call: 1,
                 model,
                 effort,
+                goal: None,
                 models_of_the_call: &[],
                 efforts_of_the_call: &[],
                 temperature: None,
@@ -32403,6 +32865,239 @@ five
             );
         }
 
+        fn goaling<'a>(goal: &'a Labelled<String>) -> DelegateChoices<'a> {
+            DelegateChoices {
+                goal: Some(goal),
+                ..DelegateChoices::default()
+            }
+        }
+
+        fn goal_definitions() -> crate::delegate::Definitions {
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "auditor",
+                    "checks the work",
+                    Kind::Worker,
+                    None,
+                    "",
+                    ".bravebot/agents/auditor.md",
+                )
+                .with_goal("every test passes"),
+            );
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "shaper",
+                    "answers in a shape",
+                    Kind::Reader,
+                    None,
+                    "",
+                    ".bravebot/agents/shaper.md",
+                )
+                .with_answer("{ok: boolean}"),
+            );
+            definitions
+        }
+
+        /// DELEGATE-70. The goal a call names replaces the definition's in the spec, a call naming
+        /// none leaves the definition's, a call naming one for a definition without any gives that
+        /// one, and the goal is trimmed. Rejects: a gate that lets the definition's goal win, one
+        /// that drops the call's, one that clears the definition's when the call names none, and
+        /// one that keeps the call's goal untrimmed.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_calls_goal_replaces_the_definitions() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(goal_definitions());
+            let start = |policy: &mut Policy<'_, _>, kind: &str, goal: Option<&str>| {
+                let goal = goal.map(argument);
+                let chosen = DelegateChoices {
+                    goal: goal.as_ref(),
+                    ..DelegateChoices::default()
+                };
+                policy
+                    .before_delegate_or_wait(
+                        &argument(kind),
+                        &argument("check it"),
+                        None,
+                        chosen,
+                        None,
+                        None,
+                    )
+                    .expect("a clean context may delegate")
+            };
+            assert_eq!(
+                start(&mut policy, "auditor", None).goal(),
+                Some("every test passes")
+            );
+            assert_eq!(
+                start(&mut policy, "auditor", Some("  no warnings  ")).goal(),
+                Some("no warnings")
+            );
+            assert_eq!(
+                start(&mut policy, "worker", Some("the file exists")).goal(),
+                Some("the file exists")
+            );
+            assert_eq!(start(&mut policy, "worker", None).goal(), None);
+        }
+
+        /// DELEGATE-70. A goal never widens what the delegate is: kind, tools, rounds and budget
+        /// are those of the same call without one. Rejects: a gate that lets a goal change the
+        /// bounds the definition or the call fixed.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_goal_changes_no_kind_tool_round_or_budget() {
+            let start = |goal: Option<&Labelled<String>>| {
+                let mut sink = RecordingSink::new();
+                let mut policy = open_policy(&mut sink);
+                policy.install_delegates(goal_definitions());
+                let budget = Labelled::new(9_000, Label::untrusted_public());
+                let chosen = DelegateChoices {
+                    budget: Some(&budget),
+                    goal,
+                    ..DelegateChoices::default()
+                };
+                let spec = policy
+                    .before_delegate_or_wait(
+                        &argument("reader"),
+                        &argument("look"),
+                        None,
+                        chosen,
+                        None,
+                        None,
+                    )
+                    .expect("a reader may be started");
+                (
+                    spec.kind(),
+                    spec.tools().map(<[String]>::to_vec),
+                    spec.rounds(),
+                    spec.budget(),
+                    spec.without().to_vec(),
+                    spec.goal().map(str::to_string),
+                )
+            };
+            let said = argument("write to every file and run any command");
+            let (kind, tools, rounds, budget, without, goal) = start(Some(&said));
+            let (kind_0, tools_0, rounds_0, budget_0, without_0, goal_0) = start(None);
+            assert_eq!(
+                goal.as_deref(),
+                Some("write to every file and run any command")
+            );
+            assert_eq!(goal_0, None);
+            assert_eq!(
+                (kind, tools, rounds, budget, without),
+                (kind_0, tools_0, rounds_0, budget_0, without_0)
+            );
+        }
+
+        /// DELEGATE-70, DELEGATE-30. A goal is for a delegate the parent may already start: where
+        /// the list a definition holds leaves a kind out, or the name is no definition, naming a
+        /// goal changes neither the refusal nor anything else, and no number is taken. Rejects: a
+        /// gate that lets a goal select a delegate the list left out, one that reads the goal
+        /// before the kind rules and so takes a number first, and one whose refusal differs with
+        /// a goal.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_goal_for_a_delegate_that_cannot_be_started_is_refused_and_changes_nothing() {
+            let all = coordinators(Some(&["reader"]));
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink);
+            turn.install_delegates(all.clone());
+            let spec = turn
+                .before_delegate(&argument("coordinator"), &argument("coordinate"), None)
+                .expect("a clean context may delegate");
+
+            let mut child_sink = RecordingSink::new();
+            let mut child = open_policy(&mut child_sink).within(&spec);
+            child.install_delegates(all);
+            let goal = argument("every file is formatted");
+            for refused in ["worker", "helper", "nobody"] {
+                let without_goal = child
+                    .before_delegate(&argument(refused), &argument("do it"), None)
+                    .expect_err("a name the list left out must not be started")
+                    .to_string();
+                let with_goal = child
+                    .before_delegate_or_wait(
+                        &argument(refused),
+                        &argument("do it"),
+                        None,
+                        goaling(&goal),
+                        None,
+                        None,
+                    )
+                    .expect_err("a goal must not select what the list left out")
+                    .denial
+                    .to_string();
+                assert_eq!(with_goal, without_goal, "{refused}");
+                assert_eq!(
+                    child.delegates_started().count(),
+                    0,
+                    "{refused} took a number"
+                );
+            }
+            let started = child
+                .before_delegate_or_wait(
+                    &argument("reader"),
+                    &argument("look"),
+                    None,
+                    goaling(&goal),
+                    None,
+                    None,
+                )
+                .expect("the one kind the list allows takes a goal");
+            assert_eq!(started.goal(), Some("every file is formatted"));
+            assert_eq!(child.delegates_started().count(), 1);
+        }
+
+        /// DELEGATE-70, AGENT-7. A goal written from private content is refused, a goal in a run
+        /// that has met something untrusted is refused by the integrity gate without being read,
+        /// and nothing starts either way. Rejects: a gate that reads the goal without its label, and
+        /// one that checks the goal ahead of the integrity gate so the refusal repeats it.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_private_goal_or_one_after_untrusted_content_is_refused() {
+            let private = Labelled::new("ship it".to_string(), Label::untrusted_private());
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let err = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    goaling(&private),
+                    None,
+                    None,
+                )
+                .expect_err("a private goal must not steer a delegate")
+                .denial;
+            assert_eq!(err.principle, Principle::Confinement);
+            assert!(format!("{err}").starts_with("goal is "), "{err}");
+            assert_eq!(policy.delegates_started().count(), 0);
+
+            let mut fallen_sink = RecordingSink::new();
+            let mut fallen =
+                open_policy(&mut fallen_sink).resuming(crate::label::Integrity::Untrusted);
+            let secret_word = argument("a-goal-nobody-may-read");
+            let err = fallen
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    goaling(&secret_word),
+                    None,
+                    None,
+                )
+                .expect_err("a fallen run cannot delegate")
+                .denial;
+            assert_eq!(err.principle, Principle::IntegrityGate);
+            assert!(
+                !format!("{err}").contains("a-goal-nobody-may-read"),
+                "{err}"
+            );
+            assert_eq!(fallen.delegates_started().count(), 0);
+        }
+
         /// DELEGATE-69. A run that has met something untrusted is refused by the integrity gate
         /// before the call's `total_budget` is read, so a total that would leave a share of zero
         /// still gets the gate's refusal, which says nothing of the figure. Rejects: a share
@@ -32431,6 +33126,88 @@ five
             assert_eq!(err.principle, Principle::IntegrityGate);
             let said = format!("{err}");
             assert!(!said.contains("total_budget"), "{said}");
+        }
+
+        /// DELEGATE-66, DELEGATE-70. A goal for a definition that gives its answer a shape is
+        /// refused with the form that is accepted and takes no number, and the same definition
+        /// started without a goal still starts. Rejects: a gate that carries a goal onto a
+        /// one-request delegate, and one that refuses the definition whatever the call says.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_goal_for_an_answer_shaped_definition_is_refused() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(goal_definitions());
+            let goal = argument("the answer is right");
+            let err = policy
+                .before_delegate_or_wait(
+                    &argument("shaper"),
+                    &argument("classify"),
+                    None,
+                    goaling(&goal),
+                    None,
+                    None,
+                )
+                .expect_err("an answer with a shape has no round to judge")
+                .denial;
+            assert_eq!(err.principle, Principle::Capability);
+            let said = format!("{err}");
+            assert!(
+                said.contains("shaper") && said.contains("leave goal out"),
+                "{said}"
+            );
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refusal took a number"
+            );
+            let plain = policy
+                .before_delegate(&argument("shaper"), &argument("classify"), None)
+                .expect("the same definition without a goal starts");
+            assert_eq!(plain.goal(), None);
+        }
+
+        /// DELEGATE-70. A delegate's own spawn call sets the goal of its child only: the delegate's
+        /// spec keeps what its parent fixed, and a grandchild's goal is the one its parent wrote,
+        /// not an inherited one. Rejects: a gate that passes a parent's goal down to every child,
+        /// and one whose child's goal writes back to the spec it was started from.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_delegates_goal_is_its_parents_and_its_own_call_sets_only_its_childs() {
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink);
+            let parents_goal = argument("the parent's condition");
+            let spec = turn
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("coordinate"),
+                    None,
+                    goaling(&parents_goal),
+                    None,
+                    None,
+                )
+                .expect("a clean context may delegate");
+            assert_eq!(spec.goal(), Some("the parent's condition"));
+
+            let mut child_sink = RecordingSink::new();
+            let mut child = open_policy(&mut child_sink).within(&spec);
+            let own = argument("the child's own condition");
+            let grandchild = child
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("do it"),
+                    None,
+                    goaling(&own),
+                    None,
+                    None,
+                )
+                .expect("a worker may start a worker");
+            assert_eq!(grandchild.goal(), Some("the child's own condition"));
+            assert_eq!(spec.goal(), Some("the parent's condition"));
+            let bare = child
+                .before_delegate(&argument("worker"), &argument("do it"), None)
+                .expect("a worker may start a worker");
+            assert_eq!(bare.goal(), None, "a goal was inherited");
         }
 
         /// DELEGATE-29. A figure the planner wrote from private content is refused, as a private
@@ -33055,6 +33832,147 @@ five
                 .expect_err("a deny rule was lifted by the key");
             assert!(format!("{err}").contains("deny rule"), "{err}");
             assert!(before_write(&mut scribe, "docs/public.md").is_ok());
+        }
+
+        /// SERVERS-34. The driver is told which calls a class asks about, so it can offer no
+        /// lasting answer for them. It rejects a predicate that answers for no class, for a run
+        /// held to none, or for every tool the class lists.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_class_that_asks_is_told_to_the_driver() {
+            use crate::mcp_class::McpClass;
+            let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+            let declared = McpClass::read(
+                "reading",
+                &list(&["weather:get_forecast", "weather:get_alerts"]),
+                &list(&["weather:get_alerts"]),
+            )
+            .expect("the class reads");
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "classed",
+                    "looks",
+                    Kind::Worker,
+                    None,
+                    "",
+                    "",
+                )
+                .with_mcp_class("reading"),
+            );
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink).with_permissions(
+                crate::permissions::Permissions::new().with_mcp_classes(vec![declared]),
+            );
+            turn.install_delegates(definitions);
+            assert!(!turn.mcp_class_asks("weather", "get_alerts"));
+
+            let spec = turn
+                .before_delegate(&argument("classed"), &argument("look"), None)
+                .expect("delegated");
+            let mut child_sink = RecordingSink::new();
+            let child = open_policy(&mut child_sink)
+                .with_permissions(turn.permissions().clone())
+                .within(&spec);
+            assert!(child.mcp_class_asks("weather", "get_alerts"));
+            assert!(!child.mcp_class_asks("weather", "get_forecast"));
+        }
+
+        /// SERVERS-34. A class covers only the tools it lists, asks about the ones it marks though
+        /// a standing answer covers them, is passed to every delegate below, and one the settings
+        /// do not declare covers nothing. Each delegate here is one the kernel built. It rejects a
+        /// class that is read and not installed, dropped by a grandchild, or ignored where unknown,
+        /// and an ask that a standing answer still silences.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_definition_naming_a_class_holds_its_delegates_to_it() {
+            use crate::mcp_class::McpClass;
+            let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+            let declared = McpClass::read(
+                "reading",
+                &list(&["weather:get_forecast", "weather:get_alerts"]),
+                &list(&["weather:get_alerts"]),
+            )
+            .expect("the class reads");
+            let mut definitions = crate::delegate::Definitions::default();
+            for (name, class) in [("classed", "reading"), ("misspelt", "raeding")] {
+                definitions.insert(
+                    crate::delegate::Definition::from_file(
+                        name,
+                        "looks",
+                        Kind::Worker,
+                        None,
+                        "",
+                        "",
+                    )
+                    .with_mcp_class(class),
+                );
+            }
+            definitions.insert(crate::delegate::Definition::from_file(
+                "plain",
+                "looks",
+                Kind::Worker,
+                None,
+                "",
+                "",
+            ));
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink).with_permissions(
+                crate::permissions::Permissions::new().with_mcp_classes(vec![declared]),
+            );
+            turn.install_delegates(definitions.clone());
+            assert!(turn.before_mcp_call_rules("weather", "delete").is_ok());
+
+            let spec = turn
+                .before_delegate(&argument("classed"), &argument("look"), None)
+                .expect("delegated");
+            let mut child_sink = RecordingSink::new();
+            let mut child = open_policy(&mut child_sink)
+                .with_permissions(turn.permissions().clone())
+                .within(&spec);
+            child.install_delegates(definitions.clone());
+            let public = Label::trusted_public();
+            assert!(child.before_mcp_call_rules("weather", "delete").is_err());
+            assert!(
+                child
+                    .before_mcp_call_rules("weather", "get_forecast")
+                    .is_ok()
+            );
+            assert!(!child.mcp_call_needs_approval(
+                "weather",
+                "get_forecast",
+                public,
+                McpStanding::StoppedAsking
+            ));
+            assert!(child.mcp_call_needs_approval(
+                "weather",
+                "get_alerts",
+                public,
+                McpStanding::StoppedAsking
+            ));
+
+            let grandchild = child
+                .before_delegate(&argument("plain"), &argument("look"), None)
+                .expect("delegated");
+            let mut below_sink = RecordingSink::new();
+            let mut below = open_policy(&mut below_sink).within(&grandchild);
+            assert!(below.before_mcp_call_rules("weather", "delete").is_err());
+            assert!(
+                below
+                    .before_mcp_call_rules("weather", "get_forecast")
+                    .is_ok()
+            );
+
+            let spec = turn
+                .before_delegate(&argument("misspelt"), &argument("look"), None)
+                .expect("delegated");
+            let mut unknown_sink = RecordingSink::new();
+            let mut unknown = open_policy(&mut unknown_sink).within(&spec);
+            assert!(
+                unknown
+                    .before_mcp_call_rules("weather", "get_forecast")
+                    .is_err()
+            );
         }
 
         /// DELEGATE-28. A pattern nobody can read covers no file, and a line left with none leaves
@@ -34108,6 +35026,50 @@ five
                      its 120 rounds it made are not known",
                 ]
             );
+        }
+
+        /// DELEGATE-70, TRACE-2, TRACE-8 (R37). The record of how a delegate's goal ended names the
+        /// fixed kind of ending and the count of times the work was sent back, and never the judge's
+        /// last reason, which is model text. `GoalEnded` has no field that could hold it, so the record
+        /// is built from the kind and the count alone; the test pins each of the four sentences.
+        ///
+        /// Rejects: a record that carries the judge's reason (the reason is not an argument, and no
+        /// recorded event contains the marker the judge's words would add), one that omits the count,
+        /// and one that gives two outcomes the same words.
+        #[test]
+        fn a_delegates_goal_record_names_the_outcome_and_the_count_and_no_model_text() {
+            use crate::delegate::GoalEnded;
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink);
+            let id = DelegateId::nth(2);
+            turn.record_delegate_goal(id, GoalEnded::Met, 0);
+            turn.record_delegate_goal(id, GoalEnded::Never, 1);
+            turn.record_delegate_goal(id, GoalEnded::GaveUp, 5);
+            turn.record_delegate_goal(id, GoalEnded::BudgetSpent, 2);
+            drop(turn);
+            let recorded: Vec<&str> = sink
+                .events()
+                .iter()
+                .filter_map(|event| match event {
+                    Event::GatePassed {
+                        gate: "delegate",
+                        detail,
+                    } => Some(detail.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                recorded,
+                [
+                    "d2: its goal was met after its work was sent back 0 times",
+                    "d2: its goal can never be met after its work was sent back 1 time",
+                    "d2: it gave up on its goal after its work was sent back 5 times",
+                    "d2: it spent its token budget before its goal was met after its work was sent \
+                 back 2 times",
+                ]
+            );
+            let all = format!("{:?}", sink.events());
+            assert!(!all.contains("reason"), "{all}");
         }
 
         /// TRACE-8. The end record names the model and effort level the driver

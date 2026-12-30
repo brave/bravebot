@@ -248,15 +248,34 @@ ending line says how long it ran, how many rounds it made out of the most it may
 answered, it reached its round limit and answered with what it had, it was stopped, it did not finish
 (with the kind of failure), or its thread died and returned nothing. A delegate that ran for
 twenty minutes and produced nothing can be told apart this way from one that ran out of rounds. The
-same cause is in the note you are shown. The planner is told only that the delegate did not finish,
-except when the cause was a rate limit, an outage, a connection that went silent or a reply that
-stopped: it is then also told which, and that starting the same delegate again meets the same
-ending, and for the last two that the task should be split into smaller replies or writes. When the
-cause was a refused answer, the planner is told one fixed sentence that contains no byte of the
-answer, and not that starting the delegate again meets the same ending.
+same cause is in the note you are shown.
+
+For a delegate that did not answer, the planner is told that it did not finish, and of the cause
+only these:
+
+- A rate limit, an outage, a transport failure or a reply that stopped: which one, and that
+  starting the same delegate again meets, or may meet, the same ending. For the last two it is also
+  told to split the task into smaller replies or writes, unless the connection itself failed.
+- A refused answer: one fixed sentence that contains no byte of the answer.
+- A stop: whether you stopped that delegate, the planner stopped it, or the whole turn was stopped.
+- A thread that died: that the delegate's thread was lost.
+
+It is also told when the delegate reached its round limit or token budget.
 
 Each [checkout](../customize/agents.md#a-checkout-of-its-own) made for a delegate, and each one
 removed, is recorded as well.
+
+With [`swarm`](../customize/configuration.md#swarm) on, a task of a board that others depend on gets
+a `dependency_progress` line for each of them when it ends: the two task ids, whether it `finished`,
+`failed` or `stopped`, and which attempt that was, `0` where its delegate could not be started. The
+driver writes it from what it observed, and it holds nothing a delegate reported. It changes nothing:
+which task starts is decided by the board.
+
+Where a `run` line or a background command leaves files added, removed or changed, a
+`changed_paths` record names them, under the delegate that ran it. A delegate's kept checkout has one
+record instead, of what differs from its commit. It lists at most 1,000 paths and says when the list
+may be incomplete. It says the files differed while the program ran, not which program wrote them.
+The names are a program's to choose, and no model is sent them.
 
 The trail has no entry for a delegate's requests. A run with `swarm` on writes them, with each
 answer's label and the token counts, to a [swarm run record](swarm-run-record.md).

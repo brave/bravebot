@@ -131,7 +131,7 @@ impl Driven for AnthropicClient<'_> {
                 }
                 Concession::Breakpoints => true,
                 Concession::ArgumentsAsWritten => self.streams_arguments(request, true),
-                Concession::ThinkingShown => false,
+                Concession::ThinkingShown | Concession::ServiceTier => false,
             }
     }
 

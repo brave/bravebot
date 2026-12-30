@@ -447,11 +447,20 @@ A measurement of file names, lengths and modification times that the driver comp
 one bool is not a branch on untrusted content, for the same reason an exit status is not. The work
 record's write signal for a `run` line (`crates/agent/src/workspace/tree_mark.rs`) is one: the
 driver opens no file, reads no content or name into a decision (the only name match is against a
-fixed list of skipped directories), and the result is one fact. A program can make that fact true
-or false by what it writes, as it can with its exit status. A reviewer who sees a new measurement of
-this kind checks the same three things: no file is opened, no name or content appears in a
-condition, and one bounded fact comes out. A measurement that fails any of them is a violation of
-shape 1 or 3 and is not covered by this paragraph.
+fixed list of skipped directories), and the count is made from one fact. A program can make that
+fact true or false by what it writes, as it can with its exit status. A reviewer who sees a new
+measurement of this kind checks the same three things: no file is opened, no name or content appears
+in a condition, and one bounded fact reaches a count or a decision. A measurement that fails any of
+them is a violation of shape 1 or 3 and is not covered by this paragraph.
+
+The same comparison also lists the paths that differed, for the trail alone
+([TRACE-14](../specs/trace.md#TRACE-14)). The driver compares listed names with each other, to match
+the two listings and to list each path once, and with nothing else. Whether
+a name is text, and how many there are past 1,000, decide only what that record holds. For a line or
+a job, whether the list is empty or incomplete decides only whether the record is written, and a kept
+checkout's record is written whatever its status found. A change that read a
+listed name into a condition, or handed the list to anything but the trail, would be a violation of
+shape 1.
 
 The choice of a candidate spelling in `read_file` (READ-11, `Workspace::respelled_when_missing`) is
 a measurement of the same kind. The candidates are built from the name the planner typed alone,

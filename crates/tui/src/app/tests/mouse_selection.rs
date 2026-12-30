@@ -981,6 +981,8 @@ fn a_call_finishing_above_a_selection_in_a_delegates_view_does_not_leave_it_over
     let id = DelegateId::nth(1);
     session.delegate_started(Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id,
         kind: "reader".to_string(),
         task: "find the parser".to_string(),
@@ -1016,6 +1018,8 @@ fn watching_a_delegate_with_two_calls() -> Session {
     let id = DelegateId::nth(1);
     session.delegate_started(Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id,
         kind: "reader".to_string(),
         task: "find the parser".to_string(),
@@ -1064,6 +1068,8 @@ fn stepping_to_another_delegate_drops_a_selection_of_the_one_before() {
     session.reporting_for(None);
     session.delegate_started(Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id: DelegateId::nth(2),
         kind: "reader".to_string(),
         task: "find the lexer".to_string(),

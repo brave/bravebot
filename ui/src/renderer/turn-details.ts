@@ -155,8 +155,21 @@ export function auditDescription(event: Record<string, unknown>, pictured: Recor
     case 'slot_written': return { title: 'Slot written', detail: text(event.slot) }
     case 'slot_deferred': return { title: 'File reserved for later reading', detail: shown('origin') || shown('slot') }
     case 'declassified': return { title: 'Data authorized for release', detail: shown('reason') }
+    case 'dependency_progress': return { title: 'Dependency progress (informational)',
+      detail: `${text(event.dependent)} depends on ${text(event.dependency)} · ${text(event.status)} · attempt ${Number(event.attempt) || 0}` }
+    case 'changed_paths': return changedFiles(event, shown('paths'))
     default: return { title: 'Audit event', detail: text(event.kind) }
   }
+}
+
+/** The files the agent found changed, in the names the bridge drew for them. Which program changed one is not known. */
+function changedFiles(event: Record<string, unknown>, paths: string): { title: string; detail: string } {
+  const title = event.operation === 'line' ? 'Files changed across a command'
+    : event.operation === 'job' ? 'Files changed across a background command'
+    : 'Files in a checkout that differ from its commit'
+  const omitted = Number(event.omitted) || 0
+  return { title, detail: [paths, omitted > 0 ? `${omitted} more not listed` : '',
+    event.complete === true ? '' : 'The list may be incomplete'].filter(Boolean).join(' · ') }
 }
 
 /** The action fields a tool's call was checked on, in the order recorded. */

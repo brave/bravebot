@@ -21,7 +21,7 @@
 //! {"v":1,"kind":"delegate","at_ms":N,"delegate":"d1","definition":"reader","model":"m"|null,"effort":"high"|null}
 //! {"v":1,"kind":"context","at_ms":N,"delegate":"d1","round":0,"label":"(T,pub)","messages":3}
 //! {"v":1,"kind":"request","at_ms":N,"delegate":"d1","round":0,"purpose":"planner","provider":"p","model":"m","outcome":"answered"|"failed","tokens":N,"input_tokens":N,"output_tokens":N}
-//! {"v":1,"kind":"request","at_ms":N,"delegate":"d1","round":0,"purpose":"compaction"|"processor"|"check"|"server"|"advisor"|"image","outcome":"answered"|"failed","tokens":N,"input_tokens":N,"output_tokens":N}
+//! {"v":1,"kind":"request","at_ms":N,"delegate":"d1","round":0,"purpose":"compaction"|"processor"|"check"|"server"|"advisor"|"image"|"goal","outcome":"answered"|"failed","tokens":N,"input_tokens":N,"output_tokens":N}
 //! {"v":1,"kind":"answer","at_ms":N,"delegate":"d1","round":0,"label":"(U,priv)","text":"..."|null,"reference":"ref:3"|null,"calls":N,"tool_calls":[{"id":"c1"|null,"name":"read_file","arguments":"{...}"|null}]}
 //! ```
 //!
@@ -215,6 +215,8 @@ pub enum Spending {
     Advisor,
     /// An image generated for the delegate.
     Image,
+    /// The judge's request about the delegate's goal.
+    Goal,
 }
 
 impl Spending {
@@ -227,6 +229,7 @@ impl Spending {
             Self::Server => "server",
             Self::Advisor => "advisor",
             Self::Image => "image",
+            Self::Goal => "goal",
         }
     }
 }
@@ -538,6 +541,7 @@ mod tests {
             (Spending::Server, "server"),
             (Spending::Advisor, "advisor"),
             (Spending::Image, "image"),
+            (Spending::Goal, "goal"),
         ] {
             let line = spend_line(0, "d1", 0, purpose, &spend(false));
             assert!(line.contains(&format!(r#""purpose":"{word}""#)), "{line}");

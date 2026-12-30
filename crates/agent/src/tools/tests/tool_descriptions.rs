@@ -208,6 +208,79 @@ fn fetch_url_is_offered_read_only_where_vet_content_is_and_names_no_mode_or_chec
     }
 }
 
+/// SPAWN-7 and TOOL-6. `spawn_processor` is offered `read` only on a list that holds
+/// `vet_content`, the other arguments stay where it is removed, and the text names `vet_content`
+/// and neither the mode nor the check (VET-5).
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_processor_offers_read_only_beside_vet_content() {
+    let properties_of = |offered: &[bravebot_aichat::protocol::Tool]| {
+        offered
+            .iter()
+            .find(|tool| tool.function.name == "spawn_processor")
+            .expect("spawn_processor is offered")
+            .function
+            .parameters["properties"]
+            .clone()
+    };
+    let with = the_table_without(&[]);
+    let properties = properties_of(&with);
+    assert_eq!(
+        properties["read"]["type"], "boolean",
+        "a list holding vet_content was not offered read"
+    );
+
+    let without = the_table_without(&["vet_content"]);
+    let kept = properties_of(&without);
+    assert!(
+        kept.get("read").is_none(),
+        "read was offered on a list with no vet_content: {kept}"
+    );
+    assert!(
+        kept.get("reads").is_some() && kept.get("choose_upto").is_some(),
+        "the other arguments were lost with read: {kept}"
+    );
+    assert!(
+        !names_the_tool(&properties_of(&without).to_string(), "vet_content"),
+        "an argument of a list without vet_content names it"
+    );
+
+    let mentioned = properties["read"]["description"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    assert!(
+        mentioned.contains("vet_content"),
+        "read does not say which tool it asks the release of: {mentioned}"
+    );
+    let words: Vec<String> = mentioned
+        .to_ascii_lowercase()
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .map(str::to_string)
+        .collect();
+    for forbidden in [
+        "bypass",
+        "bypassing",
+        "bypassed",
+        "auto-vetting",
+        "screening",
+        "screened",
+        "permissions",
+        "plan",
+        "safe",
+        "unsafe",
+        "inconclusive",
+        "verdict",
+        "classifier",
+        "injection",
+    ] {
+        assert!(
+            !words.iter().any(|word| word == forbidden),
+            "the text names '{forbidden}': {mentioned}"
+        );
+    }
+}
+
 /// VET-6 and TOOL-6 for `search` and `list_files` (R12, R17 of #3995). `read` is offered only
 /// on a list that holds `vet_content`, the other arguments stay where it is removed, nothing
 /// on a list without it names `vet_content`, and the text names `vet_content` and neither the
@@ -685,7 +758,7 @@ fn a_list_holding_every_tool_gets_the_fetch_job_and_run_texts_it_always_had() {
          wait_seconds, or on an ended job, is held at the third in a row. Naming a delegate that \
          is still working returns the driver's counts of how far it has got (minutes running, \
          rounds, commands, writes and the tool it is in), and with kill stops that delegate, \
-         which then answers with what it has."
+         which then answers with what it has; with send, hands it advice."
     );
     let run = description_of(&everything, "run");
     assert!(
@@ -844,7 +917,7 @@ fn the_job_output_description_names_only_the_tools_the_list_holds() {
     let delegates = " Naming a delegate that is still working returns the driver's counts of how \
                      far it has got (minutes running, rounds, commands, writes and the tool it \
                      is in), and with kill stops that delegate, which then answers with what \
-                     it has.";
+                     it has; with send, hands it advice.";
     assert_eq!(
         description_of(&the_table_without(&["spawn_agent"]), "job_output"),
         full.replace(delegates, ""),

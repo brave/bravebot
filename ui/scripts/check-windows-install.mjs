@@ -1,6 +1,6 @@
 // This checks that a Windows installer does what crates/windows-setup says, on a machine of the
 // architecture it is for: it installs silently, per user and for the machine, the Start menu entry
-// starts the app and the app starts its agent, the ACP server for editors runs, the three ways into a fused Electron are shut, it
+// starts the app and the app starts its agent, the archive holds the session client the app loads, the ACP server for editors runs, the three ways into a fused Electron are shut, it
 // updates an install while the app runs, uninstalling while the app runs changes nothing, and
 // uninstalling leaves the app's data and the agent's where they are.
 //
@@ -22,6 +22,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { asarEntrySize } from './asar-entry.mjs'
 
 if (process.platform !== 'win32') {
   console.error(`RESULT: failed, because this installs the app, which needs Windows, and this is ${process.platform}`)
@@ -262,6 +263,15 @@ function iconCounts(files) {
   )
 }
 
+// That the installed app carries the WebAssembly session client in its archive, where the main
+// process loads it from. The app is not started as a host client here: on the Windows runners an
+// installed app's standard output, which is the host's channel, does not reach a probe's pipe.
+function checkSessionClient(scope, installed) {
+  const archive = join(SCOPES[scope].root, installed, 'resources', 'app.asar')
+  const size = asarEntrySize(archive, 'out/main/bravebot_session_wasm_bg.wasm')
+  check(size !== null && size > 0, `the installed app's archive holds the WebAssembly session client (${size ?? 'missing'} bytes)`)
+}
+
 async function startFromStartMenu(scope, installed) {
   powershell('Start-Process -FilePath $env:SHORTCUT', { SHORTCUT: SCOPES[scope].shortcut })
   const { agent } = await waitForAgent(scope, installed)
@@ -417,6 +427,7 @@ async function main() {
   await install('user', installer)
   checkInstalled('user', bundle)
   checkEditor('user', version)
+  checkSessionClient('user', version)
   const started = await startFromStartMenu('user', version)
   uninstallWhileRunning('user', started, bundle)
   await stop()

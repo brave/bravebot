@@ -9,6 +9,8 @@ fn spawn(session: &mut Session, kind: &'static str, task: &str) -> DelegateId {
     let id = DelegateId::nth(session.delegates().len() as u32 + 1);
     session.delegate_started(Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id,
         kind: kind.to_string(),
         task: task.to_string(),

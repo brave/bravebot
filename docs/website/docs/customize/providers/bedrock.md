@@ -137,6 +137,14 @@ requests and Bedrock API key are sent.
 has not checked that AWS accepts a signature scoped to the region on a host that is not a regional one:
 a VPC endpoint with private DNS reaches the regional name, and a proxy has to forward the request
 unchanged or sign it again.
+`options.serviceTier` asks for a processing tier, `default`, `flex` or `priority`, and every request to
+the entry then carries it. `reserved` is not accepted, since it needs a reservation the entry has no way
+to state. A value that is none of the three leaves the entry in use with no tier, and `bravebot doctor`
+names the text written. Like the host, it is read only from your own settings file, the file
+`--settings` names and the machine-level file, since it decides what you are billed. If the service
+refuses the tier, the request is sent again without it, before any other field is given up, and the tier
+is left out for the rest of that bravebot process, which `/status` says on its `Service tier` row. That
+row is drawn only for an entry that states a tier. The tier variables above have no equivalent.
 `options.maxRetries`, `options.retryWindowMs` and `options.idleTimeoutMs` state how many times a
 request is sent again, for how long after its first failure a failed connection is sent again, and
 how long a reply may go quiet, as they do for a

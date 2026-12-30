@@ -1,15 +1,18 @@
 ---
 sidebar_position: 6.5
-title: The TypeScript SDK
-description: Run bravebot from a Node program, read its events, and answer its questions by position.
+title: The TypeScript and Python SDKs
+description: Run bravebot from a Node or Python program, read its events, and answer its questions by position.
 ---
 
-# The TypeScript SDK
+# The TypeScript and Python SDKs
 
-`packages/sdk` is a TypeScript library that starts the `bravebot` command line and reads what it
+`packages/sdk` is a TypeScript library and `packages/sdk-python` is a Python one. Each starts the
+`bravebot` command line and reads what it
 writes. It is a thin wrapper over [`--json-stream`](../reference/cli.md#--json-stream) and
 [`--input-format lines`](../reference/cli.md#--input-format-lines), so it can do what a person
-typing those flags can do and nothing more. It is in the repository and is not published to npm.
+typing those flags can do and nothing more. Both are in the repository, and neither is published
+to npm or PyPI. The examples up to [Python](#python) are TypeScript, and the rules they describe
+hold for both.
 
 ```ts
 import { run, startSession } from '@brave/bravebot-sdk'
@@ -18,7 +21,7 @@ const { events, result } = await run('summarise what src/ does', { cwd: '/path/t
 console.log(result.status, result.reply)
 ```
 
-The package is not published, so a program uses a build of it. Build it once from a checkout of
+The library is not published, so a program uses it from a checkout. Build it once from a checkout of
 this repository and add it to the program as a local dependency. It starts the `bravebot` that is on
 the `PATH`, or the one named by the `command` option, so no build of bravebot is needed here.
 
@@ -94,11 +97,42 @@ No callback receives the content of a file, a fetched page or a tool result. `on
 `onError` and `onStderr` receive what the command line wrote, and the words of a prompt sent without
 `trustInputLines` are never passed back to them.
 
-The library is TypeScript only, because the repository already builds and tests Node packages with
-pnpm. A Python package would add a toolchain, a lockfile policy and a CI job, and is left to a
-follow-up. The name `@brave/bravebot-sdk` and the directory `packages/sdk` follow the repository's
-other package, `packages/agent-client`.
+## Python
 
-To build and test the package as a contributor, run `make check-sdk` from the repository root, which
-also builds `bravebot`. The behaviour is
+`bravebot_sdk` needs Python 3.9 or later and nothing outside the standard library. It has no
+packaging manifest, so put its directory on the module path of a checkout:
+
+```sh
+PYTHONPATH=/path/to/bravebot/packages/sdk-python python3 program.py
+```
+
+```python
+from bravebot_sdk import run, start_session
+
+turn = run("summarise what src/ does", cwd="/path/to/project")
+print(turn.result["status"], turn.result["reply"])
+
+with start_session(cwd="/path/to/project") as session:
+    first = session.prompt("review the diff")
+    second = session.prompt("now fix what you found")
+```
+
+The options are the same, in snake case: `trust_input_lines`, `answer_shapes`, `max_rounds`,
+`on_question`. An event and a result are dictionaries holding what the command line wrote. `abort`
+is a `threading.Event`, and the errors are `ArgumentError`, `ProtocolError`, `InputRefusedError`
+and `ProcessError`.
+
+The library is synchronous and has no `asyncio` form. It reads the output as it arrives and holds it in
+memory. It handles it, and calls your
+callbacks, only while you are inside `run`, the iterator of `stream`, `prompt`, `next_turn` or
+`close`, and on the thread that called it. `send`, `steer`, `stop`, `answer` and `kill` may be
+called from a callback or from another thread. Leaving a `with` block closes the session and waits
+for its turns, and leaving it on an exception stops the process.
+
+```python
+session = start_session(on_question=lambda event: [[0] for _ in event["questions"]])
+```
+
+To build and test the libraries as a contributor, run `make check-sdk` from the repository root,
+which also builds `bravebot`. The behaviour is
 specified in [the SDK spec](https://github.com/brave/bravebot/blob/main/docs/specs/sdk.md).

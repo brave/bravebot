@@ -12,6 +12,11 @@ crates/core/src/ambient.rs::dotted_octets/loop: invariant earlier.len() <= 3, ro
 crates/core/src/board/snapshot.rs::eligible: r => ensures r == ((self.status == Status::Failed || self.status == Status::Stopped) && self.previous + 2 <= MOST_ATTEMPTS && self.rounds != Some(0) && self.tokens != Some(0) && self.dependencies_finished),
 crates/core/src/board/snapshot.rs::accepts: r => ensures r == (target > 0 && same_epoch && same_board && selected == self.status && previous == self.previous && (selected == Status::Failed || selected == Status::Stopped) && previous + 2 <= MOST_ATTEMPTS && self.rounds != Some(0) && self.tokens != Some(0) && self.dependencies_finished),
 crates/core/src/board.rs::has_budget: r => ensures r == (rounds != Some(0) && tokens != Some(0)),
+crates/core/src/cancel.rs::a_planner_line_is_held: r => ensures r ==> !blank, r ==> characters <= 4000, r ==> !ended, r ==> sent < most, r ==> waiting < 8, (!blank && characters <= 4000 && !ended && sent < most && waiting < 8) ==> r,
+crates/core/src/cancel.rs::a_planners_line_is_private: r => ensures r == (holds == Confidentiality::Private),
+crates/core/src/cancel.rs::a_question_may_be_put: r => ensures r ==> integrity == Integrity::Trusted, r ==> confidentiality == Confidentiality::Public, r ==> !blank, r ==> characters <= 1000, (integrity == Integrity::Trusted && confidentiality == Confidentiality::Public && !blank && characters <= 1000) ==> r,
+crates/core/src/cancel.rs::a_question_is_within_the_limit: r => ensures r == (asked < most),
+crates/core/src/cancel.rs::an_answer_is_taken: r => ensures r ==> !blank, r ==> characters <= 4000, r ==> open, r ==> !answered, (!blank && characters <= 4000 && open && !answered) ==> r,
 crates/core/src/capability.rs::output_label: r => ensures crate::spec::output_label_is_untrusted(*self, r),
 crates/core/src/capability.rs::same_capability: r => ensures r == (*a == *b),
 crates/core/src/capability.rs::copy_of_alias: r => ensures r == *alias,
@@ -85,6 +90,15 @@ crates/core/src/label.rs::new: r => ensures r.integrity == integrity, r.confiden
 crates/core/src/label.rs::degrades_to: r => ensures r == crate::spec::degrades(self, other),
 crates/core/src/label.rs::is_trusted: r => ensures r == (self.integrity == Integrity::Trusted),
 crates/core/src/label.rs::is_public: r => ensures r == (self.confidentiality == Confidentiality::Public),
+crates/core/src/mcp_class.rs::covers: r => ensures r == entry_names(*self, alias@, tool@),
+crates/core/src/mcp_class.rs::listed: r => ensures r == some_entry_names(entries@, alias@, tool@),
+crates/core/src/mcp_class.rs::listed/loop: invariant at <= entries.len(), forall|i: int| 0 <= i < at ==> !entry_names(#[trigger] entries@[i], alias@, tool@), decreases entries.len() - at,
+crates/core/src/mcp_class.rs::first_not_covering: r => ensures r is None <==> every_class_covers(classes@, alias@, tool@), r matches Some(at) ==> at < classes@.len() && !class_covers(classes@[at as int], alias@, tool@),
+crates/core/src/mcp_class.rs::first_not_covering/loop: invariant at <= classes.len(), forall|i: int| 0 <= i < at ==> class_covers(#[trigger] classes@[i], alias@, tool@), decreases classes.len() - at,
+crates/core/src/mcp_class.rs::any_asks: r => ensures r == some_class_asks(classes@, alias@, tool@),
+crates/core/src/mcp_class.rs::any_asks/loop: invariant at <= classes.len(), forall|i: int| 0 <= i < at ==> !class_asks(#[trigger] classes@[i], alias@, tool@), decreases classes.len() - at,
+crates/core/src/mcp_class.rs::covers: r => ensures r == class_covers(*self, alias@, tool@),
+crates/core/src/mcp_class.rs::asks: r => ensures r == class_asks(*self, alias@, tool@),
 crates/core/src/paging.rs::within: r => ensures r is Some <==> used + more <= most, r is Some ==> r->Some_0 == used + more,
 crates/core/src/permissions.rs::ruling_of: r => ensures r == crate::spec::ruling_of(denied, asked, allowed),
 crates/core/src/permissions.rs::names_it_or_above: r => ensures r == (spec_names_prefix(*pattern, path@, path@.len() as int, restricting, *case) || ( restricting && exists|end: int| 0 <= end < path@.len() && #[trigger] spec_names_prefix( *pattern, path@, end, restricting, *case, ))),
@@ -128,7 +142,7 @@ crates/core/src/policy.rs::image_prompt_may_be_sent: r => ensures r == crate::sp
 crates/core/src/policy.rs::asks: r => ensures r == crate::spec::fetch_reason_asks(self),
 crates/core/src/policy.rs::fetch_reason: r => ensures crate::spec::fetch_reason_is_sound(rule, kept, public_context, private_value, r),
 crates/core/src/policy.rs::asks: r => ensures r == crate::spec::mcp_reason_asks(self),
-crates/core/src/policy.rs::mcp_reason: r => ensures crate::spec::mcp_reason_is_sound(standing, public_arguments, rule, r),
+crates/core/src/policy.rs::mcp_reason: r => ensures crate::spec::mcp_reason_is_sound(standing, public_arguments, class_asks, rule, r),
 crates/core/src/policy.rs::asks: r => ensures r == crate::spec::search_reason_asks(self),
 crates/core/src/policy.rs::search_reason: r => ensures crate::spec::search_reason_is_sound(public_context, rule, r),
 crates/core/src/policy.rs::asks: r => ensures r == crate::spec::write_reason_asks(self),
@@ -150,7 +164,11 @@ crates/core/src/policy.rs::before_search_rules: r => ensures r is Err <==> spec_
 crates/core/src/policy.rs::rules_for_search: r => ensures r == spec_rules_for_search(*self),
 crates/core/src/policy.rs::before_search: r => ensures r is Ok ==> crate::spec::output_label_is_untrusted(Capability::WebSearch, Some(r->Ok_0)),
 crates/core/src/policy.rs::promote_a_server_move: r => ensures r is Ok <==> spec_granted(*old(self), "mcp_move"@, "alias"@, alias@), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
-crates/core/src/policy.rs::before_mcp_call_rules: r => ensures r is Err <==> spec_rules_for_mcp(*old(self), alias@, tool@) == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny),
+crates/core/src/policy.rs::before_mcp_call_rules: r => ensures r is Err <==> spec_rules_for_mcp(*old(self), alias@, tool@) == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny) || !crate::mcp_class::every_class_covers(spec_mcp_classes(*old(self)), alias@, tool@),
+crates/core/src/policy.rs::mcp_class_covers: r => ensures r == crate::mcp_class::every_class_covers(spec_mcp_classes(*self), alias@, tool@),
+crates/core/src/policy.rs::mcp_class_asks: r => ensures r == crate::mcp_class::some_class_asks(spec_mcp_classes(*self), alias@, tool@),
+crates/core/src/policy.rs::mcp_classes_held: r => ensures r@ == spec_mcp_classes(*self),
+crates/core/src/policy.rs::mcp_call_reason: r => ensures crate::spec::mcp_reason_is_sound( standing, public_arguments, crate::mcp_class::some_class_asks(spec_mcp_classes(*self), alias@, tool@), spec_rules_for_mcp(*self, alias@, tool@), r, ),
 crates/core/src/policy.rs::rules_for_mcp: r => ensures r == spec_rules_for_mcp(*self, alias@, tool@),
 crates/core/src/policy.rs::rules_for_event: r => ensures r == spec_rules_for_event(*self, alias@, question),
 crates/core/src/policy.rs::promote_a_tool_list: r => ensures r is Ok <==> spec_granted(*old(self), "mcp_tools"@, "alias"@, alias@), r is Ok ==> crate::value::spec_label_of(&r->Ok_0) == crate::spec::trusted_public(),
@@ -182,6 +200,7 @@ crates/core/src/policy.rs::may_read_an_event: r => ensures r is Err <==> (spec_r
 crates/core/src/policy.rs::trusted_label_of_picture: r => ensures r is Ok <==> label.integrity == Integrity::Trusted, r is Ok ==> r->Ok_0 == label,
 crates/core/src/policy.rs::declassify_into_workspace: r => ensures crate::value::spec_label_of(&r) == crate::spec::released( crate::value::spec_label_of(&value), ),
 crates/core/src/policy.rs::endorsed_for_reading: r => ensures r is Ok <==> (right_kind && spec_granted( *old(self), tool@, "ref"@, spec_slot_name(*slot), )),
+crates/core/src/policy.rs::refused_if_incomplete: r => ensures r is Ok <==> !incomplete,
 crates/core/src/policy.rs::declassify_into_place: r => ensures r is Ok <==> spec_precommitted_into(*old(self), *slot, destination@),
 crates/core/src/policy.rs::declassify_written_into_workspace: r => ensures crate::value::spec_label_of(&r) == crate::spec::released( crate::value::spec_label_of(&value), ),
 crates/core/src/policy.rs::declassify_checkout_into_workspace: r => ensures crate::value::spec_label_of(&r) == crate::spec::released( crate::value::spec_label_of(&value), ),
@@ -430,6 +449,8 @@ crates/core/src/policy.rs::allow_fetched_body: assumes external_body
 crates/core/src/policy.rs::rules_for_search: assumes external_body
 crates/core/src/policy.rs::hold_search_to_the_host_of: assumes external_body
 crates/core/src/policy.rs::allow_search_results: assumes external_body
+crates/core/src/policy.rs::mcp_classes_held: assumes external_body
+crates/core/src/policy.rs::refuse_outside_a_class: assumes external_body
 crates/core/src/policy.rs::rules_for_mcp: assumes external_body
 crates/core/src/policy.rs::rules_for_event: assumes external_body
 crates/core/src/policy.rs::allow_a_trusted_result: assumes external_body

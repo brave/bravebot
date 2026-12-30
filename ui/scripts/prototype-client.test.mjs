@@ -10,8 +10,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { buildSync } from 'esbuild'
 import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
 
 const require = createRequire(import.meta.url)
+
+// The main process finds the session client's module beside its own code (`__dirname`). Here the
+// code is bundled and run in place, so `__dirname` is where the build puts the module.
+const sessionWasm = resolve(process.env.BRAVEBOT_SESSION_WASM_DIR || resolve('..', process.env.SESSION_WASM_OUT ?? 'dist/session-wasm'))
 
 function load(path) {
   const source = buildSync({
@@ -23,7 +28,7 @@ function load(path) {
     external: ['electron'],
   }).outputFiles[0].text
   const module = { exports: {} }
-  new Function('require', 'module', 'exports', source)(require, module, module.exports)
+  new Function('require', 'module', 'exports', '__dirname', source)(require, module, module.exports, sessionWasm)
   return module.exports
 }
 

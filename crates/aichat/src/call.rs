@@ -259,6 +259,8 @@ pub enum Concession {
     ArgumentsAsWritten,
     /// The ask to show thinking as it happens.
     ThinkingShown,
+    /// The service tier the person's entry asks for.
+    ServiceTier,
 }
 
 impl Concession {
@@ -272,6 +274,7 @@ impl Concession {
             Self::Ceiling => "ceiling",
             Self::ArgumentsAsWritten => "arguments-as-written",
             Self::ThinkingShown => "thinking-shown",
+            Self::ServiceTier => "service-tier",
         }
     }
 }
@@ -284,7 +287,7 @@ impl Concession {
 /// of it were tried without.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Conceded {
-    given: [Option<Concession>; 6],
+    given: [Option<Concession>; 7],
 }
 
 impl Conceded {
@@ -296,6 +299,22 @@ impl Conceded {
         if let Some(slot) = self.given.iter_mut().find(|slot| slot.is_none()) {
             *slot = Some(concession);
         }
+    }
+
+    /// Take `concession` back out: the request carried it again, so it is not one the call left
+    /// out. The fields after it move up, keeping their order.
+    pub fn forget(&mut self, concession: Concession) {
+        let kept = self
+            .given
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|&given| given != concession);
+        let mut given = [None; 7];
+        for (slot, kept) in given.iter_mut().zip(kept) {
+            *slot = Some(kept);
+        }
+        self.given = given;
     }
 
     /// Whether `concession` was given up.
@@ -325,6 +344,7 @@ impl Refusals {
             Concession::Ceiling => self.ceiling,
             Concession::ArgumentsAsWritten => self.arguments_as_written,
             Concession::ThinkingShown => self.thinking_shown,
+            Concession::ServiceTier => self.service_tier,
         }
     }
 
@@ -337,6 +357,7 @@ impl Refusals {
             Concession::Ceiling => self.ceiling = true,
             Concession::ArgumentsAsWritten => self.arguments_as_written = true,
             Concession::ThinkingShown => self.thinking_shown = true,
+            Concession::ServiceTier => self.service_tier = true,
         }
     }
 }
@@ -538,6 +559,21 @@ where
     )
 }
 
+/// Send the service tier again where `concession`, a field after it, is now given up: a refusal
+/// that outlives the tier shows the tier need not have been what was refused. An answer then proves
+/// the tier was accepted, and a refusal gives it up again first. Not where the process already knew
+/// the tier was refused (`recalled`).
+fn put_the_tier_back<C: Driven>(client: &mut C, recalled: bool, concession: Concession) {
+    if concession != Concession::ServiceTier && !recalled && client.state().refusals.service_tier {
+        client.state_mut().refusals.service_tier = false;
+        client
+            .state_mut()
+            .spent
+            .conceded
+            .forget(Concession::ServiceTier);
+    }
+}
+
 fn drive_prepared_with_rate<C, X, P>(
     client: &mut C,
     request: &ChatRequest,
@@ -628,6 +664,7 @@ where
             }
         }
         if let Some(concession) = conceded {
+            put_the_tier_back(client, recalled.service_tier, concession);
             client.state_mut().refusals.give_up(concession);
             client.state_mut().spent.conceded.push(concession);
             probed = true;
@@ -2044,6 +2081,94 @@ mod tests {
         };
         assert_eq!((retry.attempt, retry.pause), (2, pause));
         assert_eq!(retry.gives_up_in, None);
+    }
+
+    /// BACKEND-37, BACKEND-82: the tier is given up first and put back when the request without it
+    /// is refused too, so what is recorded is the field that was the cause. Rejects a driver that
+    /// keeps the tier given up after a later field is refused, one that reports the tier among the
+    /// fields left out, and one that records it as refused.
+    #[test]
+    fn a_tier_given_up_is_put_back_when_a_later_field_proves_the_cause() {
+        let mut client = Fake::ending(vec![Ended::Refused, Ended::Refused, Ended::Answered]);
+        let mut seen = Seen::new();
+        let order = [Concession::ServiceTier, Concession::Effort];
+        run_fake(&mut client, "driver-test\ntier-put-back", &order, &mut seen).unwrap();
+        let tier = |sent: &Refusals| sent.service_tier;
+        let effort = |sent: &Refusals| sent.effort;
+        assert_eq!(
+            seen.sent_with.iter().map(tier).collect::<Vec<_>>(),
+            [false, true, false],
+            "the tier was not put back once the level was refused"
+        );
+        assert_eq!(
+            seen.sent_with.iter().map(effort).collect::<Vec<_>>(),
+            [false, false, true]
+        );
+        assert_eq!(
+            client.call.spent.conceded.in_order().collect::<Vec<_>>(),
+            [Concession::Effort],
+        );
+        let kept = remembered("driver-test\ntier-put-back");
+        assert!(kept.effort && !kept.service_tier, "{kept:?}");
+    }
+
+    /// The same, where the tier is the cause as well: it is given up again on the next refusal and
+    /// recorded.
+    #[test]
+    fn a_tier_that_is_refused_along_with_a_later_field_is_given_up_again() {
+        let mut client = Fake::ending(vec![
+            Ended::Refused,
+            Ended::Refused,
+            Ended::Refused,
+            Ended::Answered,
+        ]);
+        let mut seen = Seen::new();
+        let order = [Concession::ServiceTier, Concession::Effort];
+        run_fake(
+            &mut client,
+            "driver-test\ntier-and-level",
+            &order,
+            &mut seen,
+        )
+        .unwrap();
+        assert_eq!(
+            seen.sent_with
+                .iter()
+                .map(|sent| (sent.service_tier, sent.effort))
+                .collect::<Vec<_>>(),
+            [(false, false), (true, false), (false, true), (true, true)]
+        );
+        let kept = remembered("driver-test\ntier-and-level");
+        assert!(kept.effort && kept.service_tier, "{kept:?}");
+    }
+
+    /// BACKEND-82: a tier the process already knows is refused is not sent again when a later field
+    /// is refused, and stays recorded. Rejects a driver that puts back a tier it recalled as
+    /// refused.
+    #[test]
+    fn a_tier_recalled_as_refused_is_not_put_back_when_a_later_field_is_refused() {
+        let key = "driver-test\ntier-recalled";
+        crate::remember(
+            key,
+            Refusals {
+                service_tier: true,
+                ..Refusals::default()
+            },
+        );
+        let mut client = Fake::ending(vec![Ended::Refused, Ended::Answered]);
+        let mut seen = Seen::new();
+        let order = [Concession::ServiceTier, Concession::Effort];
+        run_fake(&mut client, key, &order, &mut seen).unwrap();
+        assert_eq!(
+            seen.sent_with
+                .iter()
+                .map(|sent| (sent.service_tier, sent.effort))
+                .collect::<Vec<_>>(),
+            [(true, false), (true, true)],
+            "a tier recalled as refused was sent again"
+        );
+        let kept = remembered(key);
+        assert!(kept.effort && kept.service_tier, "{kept:?}");
     }
 
     /// BACKEND-37: the fields a call gave up are kept in the order it gave them up, and a later

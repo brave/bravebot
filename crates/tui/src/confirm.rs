@@ -1098,6 +1098,7 @@ mod tests {
             may_stand,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         }
     }
@@ -1940,6 +1941,7 @@ mod tests {
             may_stand: false,
             asked_every_call: true,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let mut deciding = vec![
@@ -1995,6 +1997,7 @@ mod tests {
                     may_stand: false,
                     asked_every_call: true,
                     asked_for_private_arguments: false,
+                    asked_by_a_class: false,
                     also: Vec::new(),
                 };
                 let mut deciding = pieces.clone();
