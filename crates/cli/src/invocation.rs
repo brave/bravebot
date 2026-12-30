@@ -87,7 +87,7 @@ pub(crate) struct Invocation {
     /// answer shape the person declares for it (CLI-45).
     pub(crate) answer_shapes: Vec<(String, String)>,
     /// `--organization <name>`: the entry of the `organizations` setting this run is held to
-    /// (CLI-47).
+    /// (CLI-48).
     pub(crate) organization: Option<String>,
     /// The condition the run works towards until a judge says it holds (CLI-35).
     pub(crate) goal: Option<String>,
@@ -552,7 +552,7 @@ pub(crate) struct Given {
 }
 
 /// The sentence refusing `--organization` beside a flag that would leave part of its run unmeasured
-/// (CLI-47): `--goal`, whose judge is asked outside the turn the record covers, and
+/// (CLI-48): `--goal`, whose judge is asked outside the turn the record covers, and
 /// `--input-format lines`, which runs more than one turn.
 pub(crate) fn organization_conflict(
     organization: bool,
@@ -569,7 +569,7 @@ pub(crate) fn organization_conflict(
 }
 
 /// The sentence refusing `--organization` for a run that works under the definition `agent`,
-/// whether `--agent`, the `agent` setting or the record it continues named it (CLI-47). That
+/// whether `--agent`, the `agent` setting or the record it continues named it (CLI-48). That
 /// definition is the run itself and not one of its delegates, so the organization would not describe
 /// what ran.
 pub(crate) fn organization_beside_a_definition(
@@ -581,7 +581,7 @@ pub(crate) fn organization_beside_a_definition(
 }
 
 /// The organization `name` selects from the person's settings, or the sentence refusing the run: a
-/// name a record cannot hold, no entry goes by that name, or the entry cannot be used (CLI-47).
+/// name a record cannot hold, no entry goes by that name, or the entry cannot be used (CLI-48).
 pub(crate) fn chosen_organization(
     organizations: &std::collections::BTreeMap<String, Option<bravebot_config::Organization>>,
     name: &str,
@@ -633,7 +633,7 @@ pub(crate) fn manifest_conflict(
         return Some(t!(cli_answer_shape_not_with_a_manifest).to_string());
     }
     // A manifest run is planned once and starts no delegate from the set an organization narrows,
-    // so the run would be recorded as an organization it was not (CLI-47).
+    // so the run would be recorded as an organization it was not (CLI-48).
     if given.organization {
         return Some(t!(cli_organization_not_with_a_manifest).to_string());
     }

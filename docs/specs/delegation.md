@@ -4345,13 +4345,13 @@ The `organizations` setting maps a name to `agents`, a list of delegate definiti
 kinds, and an optional `maxRunning`, a whole number above zero. It is read from
 `~/.bravebot/settings.json` and the file `--settings` names only. A project or local file's is
 ignored and reported. `--organization <name>` holds a one-shot run to an entry
-([CLI-47](cli.md#CLI-47)).
+([CLI-48](cli.md#CLI-48)).
 
 A held run, and every delegate of it, has only the listed definitions and kinds. A call naming
 another is refused as a call naming no definition is. `maxRunning` lowers the number of delegates
 that may run at once and never raises it. A name that is not defined, an entry that is not of the
 shape above, a name that a record cannot hold (more characters than a word of
-[CLI-47](cli.md#CLI-47) may have, or a control or invisible character), and a listed name that
+[CLI-48](cli.md#CLI-48) may have, or a control or invisible character), and a listed name that
 matches no definition or kind of the run are refused before any
 request is made. The last is not read as a shorter list, since the run would be recorded as an
 organization it was not.
@@ -4377,7 +4377,7 @@ delegate `planner` for what the run itself spends. The run says the record's id,
 could be written. An incognito session writes none.
 
 Nothing reads the record while the run goes on, and no run selects an organization from a record.
-[CLI-47](cli.md#CLI-47) prints a recommendation from what the person confirmed.
+[CLI-48](cli.md#CLI-48) prints a recommendation from what the person confirmed.
 
 **Not built.** Running two organizations on one task at once, and choosing or retrying one by a
 check's result, are not built. A check's exit status can be set by code a delegate or the checkout

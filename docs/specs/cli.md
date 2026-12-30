@@ -3470,7 +3470,7 @@ single file that is not a swarm record is the list of runs above, read as before
 for the numbers and fixed words of its lines only: `kind`, `at_ms`, `workers`, `delegate`, a
 delegate line's `model` and a request line's `input_tokens` and `output_tokens`. No answer's text,
 tool call or other key is read, and a line that holds a forged `kind` inside a string is one string,
-not a line. [CLI-47](#CLI-47) adds what is read of a run held to an organization. From a record the run's `workers` is the largest `workers` line, `setup_ms` is the least
+not a line. [CLI-48](#CLI-48) adds what is read of a run held to an organization. From a record the run's `workers` is the largest `workers` line, `setup_ms` is the least
 `at_ms` of a `delegate` line, and the model is the models the delegates ran on, each once, joined by
 `+`. The usage has one entry for each delegate: the sum of the `input_tokens` and `output_tokens` of
 its `request` lines, whatever their `purpose`, whose `at_ms` is no later than the confirmed time, so
