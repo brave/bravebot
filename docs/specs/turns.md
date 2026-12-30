@@ -1072,6 +1072,7 @@ writes one, as a run that finished does.
 `verified-by: bravebot_agent::turn::a_run_that_has_spent_its_token_limit_sends_no_further_request`
 `verified-by: bravebot_agent::turn::a_compaction_that_spends_the_token_limit_is_not_followed_by_a_planner_request`
 `verified-by: bravebot_agent::turn::what_a_delegate_spent_counts_towards_the_token_limit`
+`verified-by: bravebot_agent::turn::a_run_that_reaches_a_limit_waits_for_a_delegate_still_working`
 `verified-by: bravebot_agent::turn::a_run_that_has_used_its_seconds_sends_no_further_request`
 `verified-by: bravebot_agent::turn::a_run_inside_its_seconds_ends_as_an_answer`
 `verified-by: bravebot_agent::turn::spending_exactly_the_token_limit_reaches_it`

@@ -248,12 +248,19 @@ ending line says how long it ran, how many rounds it made out of the most it may
 answered, it reached its round limit and answered with what it had, it was stopped, it did not finish
 (with the kind of failure), or its thread died and returned nothing. A delegate that ran for
 twenty minutes and produced nothing can be told apart this way from one that ran out of rounds. The
-same cause is in the note you are shown. The planner is told only that the delegate did not finish,
-except when the cause was a rate limit, an outage, a connection that went silent or a reply that
-stopped: it is then also told which, and that starting the same delegate again meets the same
-ending, and for the last two that the task should be split into smaller replies or writes. When the
-cause was a refused answer, the planner is told one fixed sentence that contains no byte of the
-answer, and not that starting the delegate again meets the same ending.
+same cause is in the note you are shown.
+
+For a delegate that did not answer, the planner is told that it did not finish, and of the cause
+only these:
+
+- A rate limit, an outage, a transport failure or a reply that stopped: which one, and that
+  starting the same delegate again meets, or may meet, the same ending. For the last two it is also
+  told to split the task into smaller replies or writes, unless the connection itself failed.
+- A refused answer: one fixed sentence that contains no byte of the answer.
+- A stop: whether you stopped that delegate, the planner stopped it, or the whole turn was stopped.
+- A thread that died: that the delegate's thread was lost.
+
+It is also told when the delegate reached its round limit or token budget.
 
 Each [checkout](../customize/agents.md#a-checkout-of-its-own) made for a delegate, and each one
 removed, is recorded as well.

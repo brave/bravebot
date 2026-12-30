@@ -34659,6 +34659,70 @@ mod run_limits {
         );
     }
 
+    /// A run that reaches a limit while a delegate is working waits for it and takes it back,
+    /// rather than returning without its end or stopping it.
+    ///
+    /// The delegate's reply is held until the turn says it is waiting for that delegate, so the
+    /// delegate is still working when the planner asks for the round past the limit.
+    #[test]
+    fn a_run_that_reaches_a_limit_waits_for_a_delegate_still_working() {
+        let scratch = Scratch::new("run-limit-delegate-working");
+        let workspace = Workspace::new(&scratch.path).unwrap();
+        let gate = Gate::default();
+        let (endpoint, received) = serve_by_marker_gated(
+            vec![
+                (
+                    "LIMIT-WHILE-DELEGATING",
+                    vec![
+                        tool_request("spawn_agent", r#"{"kind":"reader","task":"STILL-WORKING"}"#),
+                        tool_request("list_files", r#"{"directory":"."}"#),
+                    ],
+                ),
+                ("STILL-WORKING", vec![reply_with("what the delegate found")]),
+            ],
+            "STILL-WORKING",
+            &gate,
+        );
+        let task = Task::new("LIMIT-WHILE-DELEGATING").with_run_limits(rounds_of(1));
+        let mut watched = Watched {
+            opens_when_waiting: Some(gate),
+            ..Watched::default()
+        };
+
+        let ended = turns::run_cancellable(
+            &config_for(&endpoint),
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &task,
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut watched,
+            &mut RecordingSink::new(),
+            trusting_the_workspace(),
+            &bravebot_core::cancel::Cancel::new(),
+        );
+
+        assert!(
+            matches!(
+                ended,
+                Err(TurnError::LimitReached(LimitReached::Rounds { most: 1 }))
+            ),
+            "{:?}",
+            ended.map(|outcome| outcome.steps)
+        );
+        assert!(
+            watched
+                .position("delegate d1 finished failed=false")
+                .is_some(),
+            "the run returned without taking back a delegate that answered: {:?}",
+            watched.lines()
+        );
+        assert_eq!(
+            every_request(&received).len(),
+            3,
+            "two planner requests and the delegate's one"
+        );
+    }
+
     /// A task given no limit runs as it always has, including past a number of rounds a limit
     /// might have been given. The built-in bound is the only one.
     #[test]
@@ -70356,6 +70420,9 @@ struct Watched {
         bravebot_agent::interjections::Interjections,
         String,
     )>,
+    /// A gate to open at the moment the turn starts waiting on a delegate. A reply held on it
+    /// cannot arrive before then, so the delegate is still working until the turn waits for it.
+    opens_when_waiting: Option<Gate>,
 }
 
 impl Watched {
@@ -70389,6 +70456,9 @@ impl bravebot_agent::report::Reporter for Watched {
 
     fn delegate_waiting(&mut self, delegate: bravebot_agent::report::DelegateId) {
         self.waited_on.push(delegate);
+        if let Some(gate) = self.opens_when_waiting.take() {
+            gate.open();
+        }
         if let Some((buffer, line)) = self.types_when_waiting.take() {
             assert!(buffer.push(line), "the line was not accepted");
         }
