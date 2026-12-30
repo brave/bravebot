@@ -308,9 +308,30 @@ fn records(place: &Place) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Every file under `projects/`, where a project's records and the id file naming it are kept.
+fn project_files(place: &Place) -> BTreeMap<PathBuf, String> {
+    let mut files = BTreeMap::new();
+    let mut directories = vec![place.home.join("projects")];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).into_iter().flatten() {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                directories.push(path);
+            } else {
+                let text = std::fs::read_to_string(&path).expect("file");
+                files.insert(path, text);
+            }
+        }
+    }
+    files
+}
+
 /// Runs one turn that calls `remember_ctr` with `arguments` and then undoes it, and returns the
-/// records as they stood between the two.
-fn save_then_undo(place: &Place, arguments: String) -> BTreeMap<String, String> {
+/// records kept for every project and the project's files as they stood between the two.
+fn save_then_undo(
+    place: &Place,
+    arguments: String,
+) -> (BTreeMap<String, String>, BTreeMap<PathBuf, String>) {
     let (endpoint, _received) = a_model(Some(("remember_ctr", arguments)));
     let workspace = place.workspace();
     let trust = bravebot_agent::workspace::trust_store(workspace.root());
@@ -330,7 +351,7 @@ fn save_then_undo(place: &Place, arguments: String) -> BTreeMap<String, String> 
     )
     .outcome
     .expect("turn runs");
-    let saved = records(place);
+    let saved = (records(place), project_files(place));
 
     let mut current = bravebot_agent::workspace::trust_store(workspace.root());
     let target = current.clone();
@@ -351,7 +372,7 @@ fn save_then_undo(place: &Place, arguments: String) -> BTreeMap<String, String> 
 #[test]
 fn a_saved_record_is_undone_by_undo() {
     let place = Place::new("undo");
-    let saved = save_then_undo(
+    let (saved, _) = save_then_undo(
         &place,
         r#"{"scope":"everywhere","condition":"a","transition":"b","reasoning":"c"}"#.to_string(),
     );
@@ -381,9 +402,61 @@ fn a_rewritten_record_is_restored_by_undo() {
         if let Some(old) = supersedes {
             arguments["supersedes"] = old.into();
         }
-        let saved = save_then_undo(&place, arguments.to_string());
+        let (saved, _) = save_then_undo(&place, arguments.to_string());
         assert_eq!(saved.len(), files, "{name}");
         assert_ne!(saved["a.md"], before["a.md"], "{name}");
         assert_eq!(records(&place), before, "{name}");
     }
+}
+
+/// Rejects: a first save for a project that leaves its record, or the file naming the project,
+/// after undo.
+#[test]
+fn a_first_project_save_is_undone_with_its_id_file() {
+    let place = Place::new("undo-project");
+    let (_, saved) = save_then_undo(
+        &place,
+        r#"{"scope":"project","condition":"a","transition":"b","reasoning":"c"}"#.to_string(),
+    );
+    assert_eq!(saved.len(), 2, "{saved:?}");
+    assert_eq!(project_files(&place), BTreeMap::new());
+}
+
+/// Rejects: undo leaving this project's records as a save for every project left them, both the
+/// replaced one it brought back and the one it marked.
+#[test]
+fn a_project_record_a_save_brought_back_is_restored_by_undo() {
+    let place = Place::new("undo-revived");
+    for (transition, supersedes) in [("b", None), ("d", Some(id_of("a", "b")))] {
+        let mut arguments = serde_json::json!({
+            "scope": "project",
+            "condition": "a",
+            "transition": transition,
+            "reasoning": "c",
+        });
+        if let Some(old) = supersedes {
+            arguments["supersedes"] = old.into();
+        }
+        run(
+            &place,
+            true,
+            task("keep what followed", &place.home),
+            Some(("remember_ctr", arguments.to_string())),
+        );
+    }
+    let before = project_files(&place);
+    let arguments = serde_json::json!({
+        "scope": "everywhere",
+        "condition": "a",
+        "transition": "b",
+        "reasoning": "c",
+        "supersedes": id_of("a", "d"),
+    });
+    let (_, saved) = save_then_undo(&place, arguments.to_string());
+    let rewritten = before
+        .iter()
+        .filter(|(path, text)| saved.get(*path) != Some(*text))
+        .count();
+    assert_eq!(rewritten, 2, "{saved:?}");
+    assert_eq!(project_files(&place), before);
 }

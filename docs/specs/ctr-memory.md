@@ -51,6 +51,8 @@ A record is one file, `<state>/ctr/<id>.md` for every project or `<state>/projec
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_record_is_saved_with_its_provenance_and_shown`
 `verified-by: bravebot_agent::ctr_memory::a_saved_record_is_undone_by_undo`
 `verified-by: bravebot_agent::ctr_memory::a_rewritten_record_is_restored_by_undo`
+`verified-by: bravebot_agent::ctr_memory::a_first_project_save_is_undone_with_its_id_file`
+`verified-by: bravebot_agent::ctr_memory::a_project_record_a_save_brought_back_is_restored_by_undo`
 `verified-by: bravebot_agent::recall::ctr::a_record_round_trips_through_its_file`
 `verified-by: bravebot_agent::recall::ctr::a_file_needs_a_condition_and_a_transition_and_is_private_unless_it_says`
 `verified-by: bravebot_agent::recall::ctr::a_record_is_written_under_its_own_directory_for_its_scope`
