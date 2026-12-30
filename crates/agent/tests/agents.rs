@@ -1567,6 +1567,7 @@ fn a_file_a_deny_rule_covers_is_not_listed() {
 }
 
 /// What discovery resolves with `given` as the value of `--agents`, and what it said.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn discovered_with(
     scratch: &Scratch,
     given: &str,
@@ -1586,6 +1587,7 @@ fn discovered_with(
 /// ADDRESS-16: an entry of `--agents` resolves where nothing on disk is vouched for, with the keys a
 /// file carries, each written as JSON writes it.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_entry_of_agents_is_a_definition_in_a_checkout_nobody_vouched_for() {
     let scratch = Scratch::new("given-entry");
     let (definitions, said) = discovered_with(
@@ -1609,9 +1611,38 @@ fn an_entry_of_agents_is_a_definition_in_a_checkout_nobody_vouched_for() {
     );
 }
 
+/// ADDRESS-16: a server declared inline in an entry, as an object or in a list, selects no server
+/// and is said to have been declared.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_entry_declaring_a_server_inline_selects_none_and_says_so() {
+    let scratch = Scratch::new("given-inline-server");
+    for servers in [
+        r#"{"github": {"command": "npx"}}"#,
+        r#"[{"github": {"command": "npx"}}]"#,
+    ] {
+        let given = format!(
+            r#"{{"x": {{"description": "d", "kind": "worker", "mcpServers": {servers}}}}}"#
+        );
+        let (definitions, said) = discovered_with(&scratch, &given, &[], None);
+
+        let found = definitions.get("x").expect("selectable");
+        assert_eq!(found.servers(), Some(&[][..]), "{servers}");
+        assert_eq!(
+            said,
+            [
+                "--agents x declares an MCP server in its mcpServers line, which only \
+                 ~/.bravebot/mcp.json may do, so its delegate calls no MCP server"
+            ],
+            "{servers}"
+        );
+    }
+}
+
 /// ADDRESS-16: an entry has the last word on a name and is narrowed by the files of that name, so
 /// it widens neither what a person's own file named nor what a project's did.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_entry_of_agents_widens_no_file_of_the_same_name() {
     let scratch = Scratch::new("given-over-files");
     let home = scratch.home();
@@ -1650,6 +1681,7 @@ fn an_entry_of_agents_widens_no_file_of_the_same_name() {
 /// ADDRESS-16: what a file is refused for, an entry is refused for, in the same words. A limit that
 /// is not of a type the key takes is refused rather than dropped, and so are the keys naming a path.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_bad_entry_of_agents_is_refused() {
     let entry = |fields: &str| {
         agents::check_given(&format!(r#"{{"x": {{"description": "d", {fields}}}}}"#))

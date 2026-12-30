@@ -549,6 +549,29 @@ fn a_settings_file_typed_is_carried_and_the_sandbox_paths_a_settings_file_holds_
     );
 }
 
+/// CLI-47: the line repeats `--agents`, since a session addressed to one of its definitions is not
+/// found without it.
+#[test]
+fn a_session_started_with_agents_prints_the_flag_on_the_line() {
+    let scratch = Scratch::new("agents", a_model_service());
+    let entries = plain(&scratch.file(
+        "agents.json",
+        r#"{"reviewer": {"description": "Reads.", "kind": "reader"}}"#,
+    ));
+    let shown = driven(
+        &scratch,
+        &["--agents", &entries],
+        &format!("10 n\n{A_PROMPT_THEN_LEAVING}"),
+    );
+    let line = the_line_printed(&shown);
+
+    assert_eq!(
+        line,
+        format!("bravebot --resume {} --agents {entries}", id_of(&line)),
+        "{shown}"
+    );
+}
+
 /// `--auto`, `--locked` and `--no-shell` are carried, `--locked` without the `--safe` it also turns
 /// on, and a path typed twice for one list flag is carried twice. They go on a session that was not
 /// opened on a prompt, since `--auto` and `--locked` refuse the flags the other tests type.

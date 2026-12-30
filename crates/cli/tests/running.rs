@@ -17859,6 +17859,7 @@ fn a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_pers
 /// `worker` entry holds no more than the session, so where `--tools` leaves the session one tool,
 /// that is what the run is offered. `--safe` keeps what the command line names.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_run_addresses_a_definition_given_on_the_command_line() {
     let gateway = a_gateway_listing(r#"["tools"]"#);
     let scratch = Scratch::new("cli-running-agents-given").with_settings(&settings_for(&gateway));
@@ -17921,12 +17922,21 @@ fn a_run_given_a_bad_entry_exits_before_the_first_turn() {
         stdout.contains("--agents x was refused: memory"),
         "{stdout}"
     );
+    // Nothing signals that a request was not sent, so the channel is watched briefly after the run
+    // has ended. The control below shows that a request from this gateway's run arrives on it.
     assert!(
         gateway
             .asked
             .recv_timeout(Duration::from_millis(200))
             .is_err(),
         "a bad entry sent a request"
+    );
+    let good = r#"{"x": {"description": "d", "kind": "reader"}}"#;
+    let control = ["--agents", good, "--agent", "x", "-p", "say something"];
+    let _ = bravebot(&scratch.path, AT_A_GATEWAY, &control);
+    assert!(
+        gateway.asked.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "a good entry sent no request, so the channel is not one that shows a request"
     );
 
     let output = bravebot(&scratch.path, AT_A_GATEWAY, &["--agents", "{}", "doctor"]);

@@ -157,6 +157,7 @@ fn the_named_settings_paths_are_what_the_tools_hold() {
 /// ADDRESS-16: the file `--agents` named is held as the `--settings` file is, beside it and not in
 /// its place, since the next launch reads its definitions as the person's own.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_file_agents_named_is_held_beside_the_named_settings_file() {
     let scratch = Scratch::new("named-agents-file");
     let settings = scratch.path.join("grant.json");

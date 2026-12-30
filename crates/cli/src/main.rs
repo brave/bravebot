@@ -3130,6 +3130,19 @@ fn continue_here(launch: Launch) -> ExitCode {
     }
 }
 
+/// `/bg` starts a process given none of these flags, so the interface is told to refuse the move.
+fn tell_background_what_it_cannot_carry(agent: bool, prompts: &SystemPrompts) {
+    if agent {
+        bravebot_tui::app::background_cannot_carry("--agent");
+    }
+    if given_agents::given() {
+        bravebot_tui::app::background_cannot_carry(given_agents::AGENTS);
+    }
+    if let Some(flag) = flag_named(prompts) {
+        bravebot_tui::app::background_cannot_carry(flag);
+    }
+}
+
 fn interactive(start: bravebot_tui::app::Start, launch: Launch) -> ExitCode {
     let Launch {
         agent,
@@ -3138,15 +3151,7 @@ fn interactive(start: bravebot_tui::app::Start, launch: Launch) -> ExitCode {
         asked_for_auto,
         prompts,
     } = launch;
-    if agent.is_some() {
-        bravebot_tui::app::background_cannot_carry("--agent");
-    }
-    if given_agents::given() {
-        bravebot_tui::app::background_cannot_carry(given_agents::AGENTS);
-    }
-    if let Some(flag) = flag_named(&prompts) {
-        bravebot_tui::app::background_cannot_carry(flag);
-    }
+    tell_background_what_it_cannot_carry(agent.is_some(), &prompts);
     let mut config = match Config::from_env() {
         Ok(c) => c,
         Err(err) => {
@@ -8170,6 +8175,10 @@ mod tests {
 
     /// The refusals a manifest run gives for flags it cannot take: none outside a manifest run,
     /// and the first in the order the checks run where several are given.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ordered list of refusals, read as a whole"
+    )]
     #[test]
     fn a_manifest_run_is_refused_the_flags_it_cannot_take_in_order() {
         let words = SystemPrompts {

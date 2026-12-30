@@ -1032,7 +1032,7 @@ also asked about whatever a rule, a vouched entry, a remembered line or the trus
 and no mode but bypassing answers it. It is a sixth question of the same kind and is specified in
 [credential-protection.md](credential-protection.md#CRED-27).
 
-The file `--agents` named is held the same way
+The file `--agents` named is held as the file `--settings` named is, below
 ([ADDRESS-16](addressing-a-definition.md#ADDRESS-16)), since the next launch that names it takes its
 definitions as the person's words.
 

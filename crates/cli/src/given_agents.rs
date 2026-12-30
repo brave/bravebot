@@ -83,7 +83,7 @@ fn read_on(value: &str, roots: &[PathBuf], can_hold_one_file_back: bool) -> Resu
 
 /// Hold the entries for the workspaces this process builds.
 pub(crate) fn settle(given: Given) {
-    let _ = GIVEN.set(given);
+    GIVEN.get_or_init(|| given);
 }
 
 /// Whether the command line gave any.
@@ -142,6 +142,7 @@ mod tests {
 
     /// The entries themselves name no file; a path is read and remembered, so that it can be held.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_value_is_the_entries_or_the_file_holding_them() {
         assert_eq!(
             read(ONE),
@@ -168,6 +169,7 @@ mod tests {
     /// A file a stage could rewrite before the next launch is not read as the person's own. Where
     /// the platform holds the one file back it is, as are entries on the line itself anywhere.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_file_a_stage_could_rewrite_is_refused() {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/test-scratch/writable-agents");
