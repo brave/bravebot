@@ -122,7 +122,8 @@ The options are the same, in snake case: `trust_input_lines`, `answer_shapes`, `
 is a `threading.Event`, and the errors are `ArgumentError`, `ProtocolError`, `InputRefusedError`
 and `ProcessError`.
 
-The library is synchronous and has no `asyncio` form. It reads the output, and calls your
+The library is synchronous and has no `asyncio` form. It reads the output as it arrives and holds it in
+memory. It handles it, and calls your
 callbacks, only while you are inside `run`, the iterator of `stream`, `prompt`, `next_turn` or
 `close`, and on the thread that called it. `send`, `steer`, `stop`, `answer` and `kill` may be
 called from a callback or from another thread. Leaving a `with` block closes the session and waits

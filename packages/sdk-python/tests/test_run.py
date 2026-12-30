@@ -95,10 +95,9 @@ class Runs(TestCase):
         with self.assertRaisesRegex(ProcessError, "was stopped"):
             run("x", abort=abort, on_event=lambda event: abort.set(), **fake.options)
         self.assertFalse(fake.running())
-        never = Fake(self, "echo")
+        # A command that does not exist: had one been started, the error would say it could not be.
         with self.assertRaisesRegex(ProcessError, "was stopped"):
-            run("x", abort=abort, **never.options)
-        self.assertFalse((never.root / "argv").exists())
+            run("x", abort=abort, command="/nonexistent/bravebot")
 
     def test_an_abort_from_another_thread_ends_a_run_that_is_waiting(self):
         fake = Fake(self, "hang")

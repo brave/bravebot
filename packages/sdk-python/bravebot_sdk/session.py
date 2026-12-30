@@ -32,7 +32,8 @@ def _positions(value: Any) -> Optional[List[List[int]]]:
 class Session:
     """One process and the conversation it carries. Turns run one after another.
 
-    Output is read, and every callback called, inside ``prompt``, ``next_turn`` and ``close``, on
+    Output is read by threads as it arrives and held until a call takes it. It is handled, and every
+    callback called, inside ``prompt``, ``next_turn`` and ``close``, on
     the thread that called it. One call reads at a time. ``send``, ``steer``, ``stop``, ``answer``
     and ``kill`` may be called from a callback or from another thread.
 

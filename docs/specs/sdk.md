@@ -287,7 +287,8 @@ it, and leaving it on an exception kills the process. An option is a keyword arg
 errors are `ArgumentError`, `ProtocolError`, `InputRefusedError` and `ProcessError`. An event and a
 result are the dictionaries the command line wrote.
 
-The library is synchronous. Output is read, and every callback is called, inside `run`, the
+The library is synchronous. Output is read by threads as it arrives and held in memory until a call
+takes it. It is handled, and every callback is called, inside `run`, the
 iterator of `stream`, `prompt`, `next_turn` and `close`, on the thread that called it, so a session
 whose caller is in none of them answers no question and calls nothing. One call at a time reads a
 session: `next_turn` or `prompt` called while another is reading raises, and `close` then closes
