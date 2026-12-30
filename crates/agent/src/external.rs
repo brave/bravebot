@@ -148,6 +148,8 @@ pub(crate) fn run(
         may_stand: false,
         asked_for_private_arguments: !arguments.label().is_public(),
         asked_every_call: true,
+        // Asked every time already, so no class is the reason the prompt gives (SERVERS-34).
+        asked_by_a_class: false,
     });
     if answered.unasked {
         // A client that draws no card for a call asked every time refuses it without asking, so
