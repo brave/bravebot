@@ -187,6 +187,7 @@ dependencies = [
  "bravebot-lsp",
  "bravebot-mcp",
  "bravebot-net",
+ "bravebot-peer",
  "bravebot-sandbox",
  "bravebot-skus",
  "cbc",

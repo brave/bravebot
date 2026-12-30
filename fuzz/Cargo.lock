@@ -108,6 +108,7 @@ dependencies = [
  "bravebot-lsp",
  "bravebot-mcp",
  "bravebot-net",
+ "bravebot-peer",
  "bravebot-sandbox",
  "bravebot-skus",
  "cbc",
@@ -253,6 +254,16 @@ dependencies = [
  "ureq",
  "webpki-roots",
  "zeroize",
+]
+
+[[package]]
+name = "bravebot-peer"
+version = "0.26.0"
+dependencies = [
+ "bravebot-core",
+ "bravebot-mcp",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
