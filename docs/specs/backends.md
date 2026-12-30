@@ -395,17 +395,20 @@ process in its group. The lines it wrote are drawn on the screen and are not add
 session in lines and a one-shot run the AWS CLI stays in bravebot's process group, so Ctrl-C ends both. A
 `cancel` line ([CLI-36](cli.md#CLI-36)) ends the turn when the command returns.
 
-A delegate's request refused before anything was sent in one of these clients runs no sign-in: it fails with
-the refusal, and no browser opens for it.
+While the sign-in runs in the terminal interface, keys and clicks do what they do during the rest of the
+turn.
+
+A delegate's refused sign-in is not shown: its request path runs `aws sso login` itself and discards what
+the command prints, as the desktop window and ACP do.
 
 None of this happens for a refusal the service returned for a signed request, or for a Bedrock API key
 ([BACKEND-77](#BACKEND-77)). The desktop window and ACP do not hold a turn for a sign-in.
 
 **Why.** A session can expire in the middle of a long turn, and ending the turn leaves the person to start it
 again. A sign-in the request path runs on its own discards the URL and code the command prints. Showing them
-needs no question: the sign-in before a turn asks none, and a stop key ends this one. A delegate runs on a
-worker thread and several can be refused at once, so it starts none, as
-[DELEGATE-22](delegation.md#DELEGATE-22) has it for a model that needs a sign-in.
+needs no question: the sign-in before a turn asks none, and a stop key ends this one. A delegate keeps the
+request path's sign-in, so one whose session expires can still sign in where the session's own model is on
+another account.
 
 **Known cost.** In the terminal interface the AWS CLI leads a process group of its own, so that a stop can
 kill what it forks. A terminal that closes during the sign-in therefore ends the session and leaves
@@ -421,10 +424,12 @@ kill what it forks. A terminal that closes during the sign-in therefore ends the
 `verified-by: bravebot_cli::running::a_session_in_lines_says_a_failed_aws_sign_in_and_ends_the_turn_with_the_refusal`
 `verified-by: bravebot_cli::running::a_one_shot_run_signs_in_to_aws_again_on_standard_error`
 `verified-by: bravebot_cli::running::a_one_shot_run_ends_with_the_refusal_where_the_aws_sign_in_fails`
-`verified-by: bravebot_cli::running::a_delegates_refused_aws_sign_in_runs_no_sign_in`
+`verified-by: bravebot_cli::running::a_delegates_refused_aws_sign_in_is_not_shown`
+`verified-by: bravebot_cli::acp::acp_runs_aws_sso_login_for_a_turn_it_cannot_show_a_sign_in_for`
 `verified-by: bravebot_tui::remote_confirm::the_sign_in_crosses_and_takes_only_its_own_answer`
 `verified-by: bravebot_tui::app::tests::signing_in::a_line_of_the_sign_in_is_shown_before_it_ends_under_why_it_runs`
 `verified-by: bravebot_tui::app::tests::signing_in::a_stop_key_ends_the_sign_in`
+`verified-by: bravebot_tui::app::tests::signing_in::a_command_and_a_send_now_typed_during_the_sign_in_are_carried_out`
 `verified-by: bravebot_tui::app::tests::signing_in::a_failed_sign_in_says_why_and_does_not_finish`
 `verified-by: bravebot_cli::layering::the_cancellable_aws_sign_in_is_started_by_the_window_and_the_terminal`
 

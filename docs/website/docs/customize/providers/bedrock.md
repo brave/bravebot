@@ -198,11 +198,10 @@ the same request again. Nothing is asked first, as with the sign-in before a tur
 writes these lines to standard error. A sign-in that fails ends the turn with the refusal. In the
 terminal interface, Ctrl-C ends a sign-in that is waiting and ends the turn.
 
-In those three, a delegate whose request is refused this way fails with the refusal and opens no
-browser. The desktop app and an ACP editor do not hold a turn: there `aws sso login` runs without
-showing what it prints, and a turn it cannot mend ends with the refusal. A request that was signed and
-then refused by the service ends the turn in every client. Sign in again (the desktop app has a Sign in
-button under Accounts), then send the message again.
+A turn is not held by the desktop app or an ACP editor, or for a delegate's request. There `aws sso
+login` runs without showing what it prints, and a turn it cannot mend ends with the refusal. A request
+that was signed and then refused by the service ends the turn in every client. Sign in again (the
+desktop app has a Sign in button under Accounts), then send the message again.
 
 Credentials are resolved by running the AWS CLI, which is the tool you already sign in with. It holds
 short-lived keys that expire during a session. `aws sso logout` clears them, and it takes no option to

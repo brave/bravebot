@@ -14378,12 +14378,12 @@ fn a_session_in_lines_says_a_failed_aws_sign_in_and_ends_the_turn_with_the_refus
     );
 }
 
-/// BACKEND-83: a delegate's request refused before it is sent starts no sign-in, in a session whose
-/// own turn would sign in. The delegate's model is on Bedrock and the session's is not, so the
-/// delegate's request is the only one AWS refuses.
+/// BACKEND-83: nothing is shown for a delegate's refused AWS sign-in, in a session whose own turn
+/// would show one. The delegate's model is on Bedrock and the session's is not, so the delegate's
+/// request is the only one AWS refuses. Its request path runs `aws sso login` itself, once.
 #[cfg(unix)]
 #[test]
-fn a_delegates_refused_aws_sign_in_runs_no_sign_in() {
+fn a_delegates_refused_aws_sign_in_is_not_shown() {
     let gateway = a_gateway(r#"["tools"]"#, |body| {
         let frame = match body.contains(r#""role":"tool""#) {
             true => serde_json::json!({"model":"reasons-only","choices":[{
@@ -14421,20 +14421,12 @@ fn a_delegates_refused_aws_sign_in_runs_no_sign_in() {
 
     assert!(
         !transcript.contains("the AWS credentials were refused"),
-        "a sign-in was started for a delegate: {transcript}\n{calls}"
+        "a delegate's refusal was shown: {transcript}\n{calls}"
     );
-    // Two exports: the check before the delegate starts, and the one for its request.
     assert_eq!(
-        calls
-            .lines()
-            .filter(|call| *call == "configure export-credentials")
-            .count(),
-        2,
-        "the delegate's request was not the one refused: {calls}\n{transcript}"
-    );
-    assert!(
-        !calls.lines().any(|call| call == "sso login"),
-        "a browser sign-in ran with nothing to show its code on: {calls}\n{transcript}"
+        calls.lines().filter(|call| *call == "sso login").count(),
+        1,
+        "the delegate's request did not sign in on its own: {calls}\n{transcript}"
     );
     assert!(transcript.contains("all done"), "{transcript}\n{calls}");
 }
