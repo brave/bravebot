@@ -873,8 +873,9 @@ left it untrusted where the record [MEMORY-5](#MEMORY-5) keeps names it. Where n
 memory, it says so. Where a session left definitions without one because its working directory is
 the home directory or inside it ([MEMORY-2](#MEMORY-2)), it names them in one note. A memory the
 person withdrew ([MEMORY-15](#MEMORY-15)) says so and names `/memory restore`. The bare word lists,
-`withdraw <name>` and `restore <name>` are [MEMORY-15](#MEMORY-15), and any other words after it
-are answered by saying what the command takes ([CMD-2](commands.md#CMD-2)).
+`withdraw <name>` and `restore <name>` are [MEMORY-15](#MEMORY-15), `show <name>` and
+`delete <name> <number>` are [MEMORY-17](#MEMORY-17), and any other words after it are answered by
+saying what the command takes ([CMD-2](commands.md#CMD-2)).
 
 The desktop lists the same thing from a conversation's More menu: "Memories…" opens a window that
 asks the bridge's `memory.list` for the session and draws one row for each definition, with its
@@ -1056,6 +1057,8 @@ The desktop has neither command.
 `verified-by: bravebot_tui::app::tests::instructions::the_memory_command_deletes_a_record_only_on_a_yes`
 `verified-by: bravebot_tui::app::tests::instructions::the_memory_command_lists_and_takes_withdraw_and_restore`
 `verified-by: bravebot_tui::confirm::grants::a_record_deletion_prompt_shows_the_record_and_that_its_text_stays`
+`verified-by: bravebot_tui::confirm::a_record_deletion_takes_no_yes_before_every_row_of_the_record_is_drawn`
+`verified-by: bravebot_tui::confirm::a_record_with_no_text_says_so_and_takes_a_yes`
 
 ## Open questions
 

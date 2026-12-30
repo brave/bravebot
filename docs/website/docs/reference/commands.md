@@ -1235,8 +1235,8 @@ memory that is not withdrawn says so and records nothing. A bot's compaction and
 not sent while its memory is withdrawn. The change is recorded under `withdrawn/` in `~/.bravebot`, one
 file for each working directory, and holds only the path. A path your trust map does not trust stays
 withheld whether or not it is withdrawn, and restoring does not trust it. An incognito session
-records nothing and says so. Any other words after `/memory` are answered by saying what the
-command takes.
+records nothing and says so. Any other words after `/memory`, apart from the forms below, are
+answered by saying what the command takes.
 
 ```
 /memory show <name>
