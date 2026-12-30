@@ -175,6 +175,11 @@ impl Client {
     ///
     /// The [`Failure`] that ended the handshake.
     pub fn open(&mut self, cwd: &str, bound: Bound<'_>) -> Result<(), Failure> {
+        #[derive(Deserialize)]
+        struct Opened {
+            #[serde(rename = "sessionId")]
+            session_id: String,
+        }
         let mut collected = None;
         self.request(
             "initialize",
@@ -197,11 +202,6 @@ impl Client {
             &mut collected,
             &mut NobodyToAsk,
         )?;
-        #[derive(Deserialize)]
-        struct Opened {
-            #[serde(rename = "sessionId")]
-            session_id: String,
-        }
         let opened: Opened = serde_json::from_value(opened).map_err(|_| Failure::Unusable)?;
         self.session = Some(SessionId(opened.session_id));
         Ok(())

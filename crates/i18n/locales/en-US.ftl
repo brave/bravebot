@@ -6901,9 +6901,33 @@ delegate-worker-not-owned = { $definition } was skipped: an acp line is read onl
 # A definition with an "acp" line that cannot be used. The definition is its file's path. "acp",
 # "kind" and "reader" are typed in the file and stay as they are.
 delegate-worker-not-a-worker = { $definition } was skipped: a definition with an acp line names one declared worker, has kind: reader, and has no line that only a delegate of this program can follow
-# The planner started a definition with an "acp" line, and this version starts no external agent, so
-# the delegate did not run. The definition is the name the person gave it.
-delegate-worker-not-started = the { $definition } delegate did not run: it names an external agent, and this version cannot start one
+# A delegate that runs another program's agent did not run or did not finish. In each message the
+# definition is the name the person gave it and the alias is the agent's name in their settings.
+# "acpWorkers" is a settings key and stays as it is.
+delegate-worker-not-declared = the { $definition } delegate did not run: no external agent called { $alias } is declared under acpWorkers in your settings
+delegate-worker-not-for-a-delegate = the { $definition } delegate did not run: only the turn itself can send a task to { $alias }
+delegate-worker-not-approved = the { $definition } delegate did not run: sending its task to { $alias } was not approved
+# The reason is a short sentence from this program or from the operating system.
+delegate-worker-not-started = the { $definition } delegate did not run: { $alias } was not started: { $reason }
+delegate-worker-not-confined-here = this machine cannot confine an external agent the way one has to be confined
+delegate-worker-directory-not-text = the working directory's name is not text the protocol can carry
+delegate-worker-workspace-holds-scratch = the workspace contains the directory the agent would write
+delegate-worker-workspace-holds-credentials = the agent reads the workspace, and this one holds credentials
+delegate-worker-error-reply = the { $definition } delegate did not finish: { $alias } answered with an error
+delegate-worker-exited = the { $definition } delegate did not finish: { $alias } exited or closed its output before answering
+delegate-worker-timed-out = the { $definition } delegate did not finish: { $alias } took longer than its time limit
+delegate-worker-stopped = the { $definition } delegate was stopped before { $alias } answered
+delegate-worker-unusable = the { $definition } delegate did not finish: what { $alias } sent was not the Agent Client Protocol this version speaks
+# The limit is a number of bytes.
+delegate-worker-cut = the answer from { $alias } was longer than { $limit } bytes, and the rest was left out
+# Shown on the question asked before a task is sent to an external agent, above the text it is sent.
+delegate-worker-describes = Sends the task of the { $definition } delegate to this external agent. The agent runs as its own program, confined to what your settings declare for it.
+# A form drawing what an external agent asked permission for, in the agent's own words, followed by
+# the question of whether to send the choice back to it.
+delegate-worker-asks-header = { $alias } asks for permission
+delegate-worker-asks-send = Send your choice to { $alias }? Skipping this question, or closing the form, refuses the request.
+delegate-worker-asks-send-row = Send it
+delegate-worker-asks-decline-row = Refuse the request
 # --answer-shape on the command line named a definition this run does not have, so the shape applies
 # to nothing. The definition is the name typed after the flag. "--answer-shape" is typed and stays.
 delegate-answer-names-no-definition = --answer-shape names { $definition }, which is not a definition this run has, so no answer shape was set for it

@@ -1711,6 +1711,10 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
             .map(|reviewer| (reviewer.seeded.spec.id(), reviewer.seeded.spec.budget()));
         let kind = seeded.spec.definition().to_string();
         let stop = seeded.stop.clone();
+        // Before the thread starts, so no call sees the delegate without it.
+        if seeded.spec.worker().is_some() {
+            crate::external::mark_a_worker(&stop);
+        }
         // Counted as running from here, where the driver starts the thread, until the thread ends
         // by any route (the guard drops on a return and on an unwind).
         let running = seeded

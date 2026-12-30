@@ -1218,20 +1218,27 @@ pub fn run(
         id: seeded.spec.id(),
         sink,
     };
-    // Refused rather than run here: the person's definition sends this task to another program
-    // (WORKER-8), and nothing starts one yet.
-    if seeded.spec.worker().is_some() {
-        let said = t!(
-            delegate_worker_not_started,
-            definition = seeded.spec.definition()
+    // The person's definition sends this task to another program (WORKER-8), so no request is made
+    // of a model for it and nothing of this program's runs it (WORKER-9).
+    if let Some(alias) = seeded.spec.worker() {
+        let mut notices = Vec::new();
+        let delegated = crate::external::run(
+            seeded,
+            alias,
+            config,
+            seeded.workspace.as_ref().unwrap_or(workspace).root(),
+            cancel,
+            confirmer,
+            &mut notices,
+            &mut *ending.sink,
         );
-        reporter.notice(said.clone());
+        for said in &notices {
+            reporter.notice(said.clone());
+        }
         return Ended {
-            delegated: Err(TurnError::Precommit(
-                "no external worker can be started yet".to_string(),
-            )),
+            delegated,
             vouched: seeded.vouched.clone(),
-            notices: vec![said],
+            notices,
             rounds: 0,
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),

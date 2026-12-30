@@ -4744,8 +4744,44 @@ delegate-worker-not-owned =
     { $definition } a été ignoré : une ligne acp n'est lue que d'une définition dans ~/.bravebot/agents
 delegate-worker-not-a-worker =
     { $definition } a été ignoré : une définition avec une ligne acp nomme un agent externe déclaré, a kind: reader, et n'a aucune ligne que seul un délégué de ce programme peut suivre
+delegate-worker-not-declared =
+    le délégué { $definition } n'a pas été exécuté : aucun agent externe nommé { $alias } n'est déclaré sous acpWorkers dans vos réglages
+delegate-worker-not-for-a-delegate =
+    le délégué { $definition } n’a pas été lancé : seul le tour lui-même peut envoyer une tâche à { $alias }
+delegate-worker-not-approved =
+    le délégué { $definition } n'a pas été exécuté : l'envoi de sa tâche à { $alias } n'a pas été approuvé
 delegate-worker-not-started =
-    le délégué { $definition } n'a pas été exécuté : il nomme un agent externe, et cette version ne peut pas en démarrer
+    le délégué { $definition } n'a pas été exécuté : { $alias } n'a pas été démarré : { $reason }
+delegate-worker-not-confined-here =
+    cette machine ne peut pas confiner un agent externe comme il doit l'être
+delegate-worker-directory-not-text =
+    le nom du répertoire de travail n'est pas un texte que le protocole peut transporter
+delegate-worker-workspace-holds-scratch =
+    l'espace de travail contient le répertoire que l'agent écrirait
+delegate-worker-workspace-holds-credentials =
+    l'agent lit l'espace de travail, et celui-ci contient des identifiants
+delegate-worker-error-reply =
+    le délégué { $definition } n'a pas terminé : { $alias } a répondu par une erreur
+delegate-worker-exited =
+    le délégué { $definition } n'a pas terminé : { $alias } s'est arrêté ou a fermé sa sortie avant de répondre
+delegate-worker-timed-out =
+    le délégué { $definition } n'a pas terminé : { $alias } a dépassé son délai
+delegate-worker-stopped =
+    le délégué { $definition } a été arrêté avant la réponse de { $alias }
+delegate-worker-unusable =
+    le délégué { $definition } n'a pas terminé : ce que { $alias } a envoyé n'est pas le Agent Client Protocol que parle cette version
+delegate-worker-cut =
+    la réponse de { $alias } dépassait { $limit } octets, et la suite a été omise
+delegate-worker-describes =
+    Envoie la tâche du délégué { $definition } à cet agent externe. L'agent s'exécute dans son propre programme, confiné à ce que vos réglages déclarent pour lui.
+delegate-worker-asks-header =
+    { $alias } demande une autorisation
+delegate-worker-asks-send =
+    Envoyer votre choix à { $alias } ? Ignorer cette question, ou fermer le formulaire, refuse la demande.
+delegate-worker-asks-send-row =
+    Envoyer
+delegate-worker-asks-decline-row =
+    Refuser la demande
 delegate-answer-names-no-definition =
     --answer-shape nomme { $definition }, qui n'est pas une définition de cette exécution, donc aucune forme de réponse n'a été fixée pour elle
 delegate-rounds-held =

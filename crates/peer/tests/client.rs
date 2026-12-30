@@ -1,5 +1,15 @@
 //! The client against a worker scripted on a pair of pipes.
 
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "what the scripted worker was sent is drained so it can finish, and is not looked at"
+)]
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "the scripted worker's messages are built where they are sent"
+)]
+
 use bravebot_core::capability::CapabilitySet;
 use bravebot_core::event::RecordingSink;
 use bravebot_core::label::Label;

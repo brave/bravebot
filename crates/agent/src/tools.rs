@@ -16160,10 +16160,15 @@ fn about_a_running_delegate<S: Sink>(
         if asked {
             policy.record_delegate_stop_by_planner(id, ran_for);
         }
+        let ends = if crate::external::is_a_worker(stop) {
+            "Its program is ended and none of its answer is returned."
+        } else {
+            "It finishes the round it is in and then answers with what it has."
+        };
         let said = if asked {
             format!(
-                "You asked {id} to stop. It finishes the round it is in and then answers with \
-                 what it has. {counts} Its report reaches you on its own, saying you stopped it.{waiting}"
+                "You asked {id} to stop. {ends} {counts} Its report reaches you on its own, \
+                 saying you stopped it.{waiting}"
             )
         } else {
             format!(
@@ -16224,6 +16229,12 @@ fn send_to_a_delegate<S: Sink>(
             format!("error: {name} is not a delegate you started, so nothing was sent")
         });
     };
+    if crate::external::is_a_worker(stop) {
+        return Produced::problem(format!(
+            "error: nothing was sent to {id}: it runs another program's agent, which takes no \
+             messages after its task"
+        ));
+    }
     match stop.send_by_planner(&text, policy.context_confidentiality()) {
         Ok(()) => {
             policy.record_delegate_message_by_planner(*id);
@@ -17719,6 +17730,18 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
     instruction: &str,
     reports: &[(String, Labelled<String>)],
 ) -> TaskStart {
+    // A board's task is told the reports of the tasks it depends on, and another program's agent is
+    // sent its instructions and the task alone, so no task is one (WORKER-9).
+    if policy
+        .delegates()
+        .get(kind)
+        .is_some_and(|definition| definition.worker().is_some())
+    {
+        return TaskStart::Refused(format!(
+            "'{kind}' runs another program's agent, which a board's task cannot be. Start it with \
+             spawn_agent."
+        ));
+    }
     let mut arguments = json!({ "kind": kind, "task": instruction });
     if let Some(isolation) = isolation {
         arguments["isolation"] = json!(isolation);

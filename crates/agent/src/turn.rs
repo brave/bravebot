@@ -13849,13 +13849,13 @@ mod tests {
             );
         }
 
-        /// WORKER-8. A definition naming an external agent sends its task to that program, so while
-        /// nothing starts one the task is not run by a model here instead.
+        /// WORKER-9. A definition naming an external agent sends its task to that program, so where
+        /// nothing declares it the task is not run by a model here instead.
         ///
         /// Rejects: running the task as the definition's kind, which answers from the scripted
         /// model.
         #[test]
-        fn a_delegate_naming_a_worker_is_not_run_here() {
+        fn a_worker_nobody_declared_is_not_run_by_a_model_here() {
             use bravebot_core::delegate::{Definition, Definitions, Kind};
 
             let scratch = crate::testutil::scratch_dir("worker-definition-not-run");

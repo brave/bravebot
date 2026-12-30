@@ -3885,7 +3885,8 @@ The send is refused, and nothing is held, when the planner's context has met unt
 ([DELEGATE-43](#DELEGATE-43)), when the name is not a delegate this turn started and has not
 taken back, when the delegate's run has ended, when the text is blank or over 4,000 characters,
 when ten messages were already sent to that delegate over its run, when eight lines wait unread
-(the person's lines count toward the same eight), and when `kill` is asked in the same call.
+(the person's lines count toward the same eight), when the delegate is another program's agent
+([WORKER-11](external-workers.md#WORKER-11)), and when `kill` is asked in the same call.
 Advice unread when the run ends is dropped and counted in the trail as `planner to dN: not read by
 the delegate`; it is never given to the person as their own line. The trail records each message
 as a `delegate_message` entry naming the delegate and no word of the text.

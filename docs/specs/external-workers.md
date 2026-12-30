@@ -5,7 +5,8 @@ status: normative
 governs:
   - crates/peer/src/lib.rs
   - crates/config/src/acp_workers.rs
-documented-by: none (nothing a person can run reaches a worker yet)
+  - crates/agent/src/external.rs
+documented-by: none (the website does not describe workers yet)
 ---
 
 ## Scope
@@ -14,8 +15,9 @@ A **worker** is a program other than bravebot that a delegated task is handed to
 Agent Client Protocol over its standard input and output. This spec is bravebot as the client.
 Bravebot as the program an editor speaks to is [acp.md](acp.md).
 
-Built so far are the protocol client, `bravebot-peer`, and the declaration (WORKER-7). Nothing
-starts or offers a worker yet, so no run of bravebot reaches the client.
+A declared worker (WORKER-7) named by a definition (WORKER-8) runs as one delegate, which sends
+it one task and returns its answer. There is no follow-up message to a running worker, no wait for
+one, and no managed setting that turns workers off.
 
 ## Clauses
 
@@ -115,12 +117,57 @@ that name. Such a definition is `kind: reader`, has none of `tools`, `model`, `s
 is not `mode: primary`. One that breaks any of this is not loaded. A definition with an `acp:` line
 in a project or a plugin is not loaded either. The planner selects a worker by the definition's name,
 and only the planner starts one. A later definition of the same name keeps the worker the earlier one
-named. Nothing starts a worker yet, so such a delegate ends without running: no model is asked its
-task and no program is started.
-
-`verified-by: bravebot_agent::turn::a_delegate_naming_a_worker_is_not_run_here`
+named. What starting one takes is WORKER-9.
 
 **Why.** The line sends the task to another program, so only the person may write it. A definition
 loaded without it would run the task here, which its author did not ask for.
 
 `verified-by: bravebot_agent::agents::an_acp_line_is_obeyed_from_the_persons_own_definition_alone`
+
+<a id="WORKER-9"></a>
+### WORKER-9: a worker is started only on the person's answer
+
+Only the planner's own delegate starts a worker; a delegate of a delegate is refused. Before the
+program starts, the person is asked with the whole text it will be sent (the definition's
+instructions, a blank line, the task), every time and in every permission mode, bypass included.
+Where they refuse or there is nobody to ask, nothing starts. A deny rule `Mcp(<alias>:prompt)`
+refuses it without asking. A worker nobody declared is not started, and no model runs its task here.
+
+`spawn_agent` lists a definition that names a worker with the external agent's alias and no round
+limit. It is not a task of a team board: `team_board` does not offer the name, and a task that uses
+it is refused, since a worker is sent no report of the tasks it would depend on.
+
+`verified-by: bravebot_agent::external_worker::a_worker_nobody_approved_is_not_started`
+`verified-by: bravebot_agent::external_worker::a_deny_rule_keeps_a_worker_from_being_asked_about`
+`verified-by: bravebot_agent::turn::a_worker_nobody_declared_is_not_run_by_a_model_here`
+`verified-by: bravebot_agent::external_worker::a_delegate_of_a_delegate_starts_no_worker`
+`verified-by: bravebot_agent::external_worker::a_team_board_is_not_offered_a_worker_and_starts_none`
+
+<a id="WORKER-10"></a>
+### WORKER-10: a worker is confined, and writes only a directory of its own
+
+A worker may read the workspace, its own program and the files its `reads` names, write one new
+directory that is removed afterwards, and reach the hosts its `allowedHosts` names, with no network
+where it names none. Its standard error is discarded. It is not started where this machine cannot
+confine it, or where the workspace holds credentials. Its process group is killed when its delegate
+ends.
+
+**Why.** A file a worker writes into a trusted directory would be read as trusted.
+
+`verified-by: none`
+
+<a id="WORKER-11"></a>
+### WORKER-11: a worker's delegate answers by reference
+
+The delegate's report is the worker's answer, labelled as WORKER-2 says. A permission request is
+drawn as a form: the request and its options, then whether to send the choice. A worker that fails
+is a delegate that did not finish: the person is told which failure it was, and the planner is given
+none of the worker's words.
+
+`job_output` with `send` naming a running worker's delegate is refused and nothing is held, since
+a worker is sent nothing after its task. With `kill` the program is ended, and none of its answer
+is returned.
+
+`verified-by: bravebot_agent::external_worker::a_running_worker_takes_no_message_and_a_stop_returns_no_answer`
+`verified-by: bravebot_agent::external_worker::an_approved_worker_answers_by_reference`
+`verified-by: bravebot_agent::external_worker::a_worker_that_exits_is_a_delegate_that_did_not_finish`

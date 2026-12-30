@@ -15,6 +15,7 @@ guards:
       - crates/agent/src/commit_message.rs: 1
       - crates/agent/src/conversation.rs: 1
       - crates/agent/src/delegate.rs: 8
+      - crates/agent/src/external.rs: 1
       - crates/agent/src/hunks.rs: 2
       - crates/agent/src/kept_answers.rs: 2
       - crates/agent/src/lsp.rs: 6
@@ -63,6 +64,7 @@ guards:
     sites:
       - crates/agent/src/aside.rs: 3
       - crates/agent/src/commit_message.rs: 2
+      - crates/agent/src/external.rs: 3
       - crates/agent/src/file_preview.rs: 1
       - crates/agent/src/images.rs: 1
       - crates/agent/src/manifest.rs: 5
@@ -1833,6 +1835,9 @@ arrives at all.
   holds no `declassify`, and what it keeps is labelled untrusted and private before the driver has it.
   The driver reads one of five failures the crate chose and whether the answer was cut. A worker
   chooses among those outcomes and nothing else in them: none holds a word or a number of its own.
+  To draw a permission request the driver also reads whether it holds arguments and how many options
+  it offers. Its words are released to the screen alone, and what goes back to the worker is the
+  option at the position the person picked ([WORKER-4](external-workers.md#WORKER-4)).
 
   `verified-by: bravebot_peer::client::the_answer_is_the_message_text_alone_and_is_untrusted`
   `verified-by: bravebot_peer::client::an_error_reply_is_a_failure_with_none_of_the_workers_words`

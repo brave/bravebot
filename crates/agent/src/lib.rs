@@ -36,6 +36,7 @@ mod delegate_checks;
 pub mod diff;
 pub mod dropped_keys;
 pub mod exec;
+mod external;
 pub mod file_preview;
 pub mod findings;
 pub mod gcloud;

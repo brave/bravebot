@@ -1,0 +1,480 @@
+//! A turn whose delegate is another program's agent, started for real and spoken to over the Agent
+//! Client Protocol (WORKER-9, WORKER-10, WORKER-11). The agent is a shell script; the model is
+//! scripted.
+
+#![cfg(unix)]
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+#![expect(clippy::panic, reason = "a test fails by panicking")]
+
+#[path = "../test-support/mock_model.rs"]
+mod mock_model;
+
+use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use bravebot_agent::confirm::{CallDecision, Confirmer, McpCallRequest, Unattended};
+use bravebot_agent::report::RecordingReporter;
+use bravebot_agent::turn::{self, Task};
+use bravebot_agent::{PermissionMode, Workspace};
+use bravebot_config::acp_workers::Worker;
+use bravebot_core::ask::{Answer, Asking};
+use bravebot_core::cancel::Cancel;
+use bravebot_core::event::RecordingSink;
+use bravebot_core::permissions::{Anchors, Permissions};
+use bravebot_core::programs::TrustedPrograms;
+use mock_model::{
+    Scratch, config_for, reply_with, serve_by_marker, serve_sequence, tool_request, trust_of,
+};
+
+/// Answers the three initial messages, asks one permission, and says whether it was sent both the
+/// definition's instructions and the task, and which option it was told was picked.
+const AGENT: &str = r#"#!/bin/sh
+read -r _
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r _
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
+read -r prompt
+case "$prompt" in
+  *ROLE-OF-THE-HELPER*THE-TASK-GIVEN*) got=whole ;;
+  *) got=part ;;
+esac
+printf '%s\n' '{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"title":"TITLE-FROM-WORKER"},"options":[{"optionId":"no","name":"Refuse it"},{"optionId":"yes","name":"Allow it"}]}}'
+read -r reply
+case "$reply" in
+  *'"optionId":"yes"'*) chose=yes ;;
+  *) chose=other ;;
+esac
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"WORKER-SAID-'"$got-$chose"'"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+while read -r _; do :; done
+"#;
+
+/// Where a confinement this program can hold a worker to exists. Elsewhere none is started.
+fn confines_a_worker() -> bool {
+    bravebot_sandbox::for_current_platform()
+        .is_ok_and(|sandbox| sandbox.capabilities().governs_sockets_with_a_path)
+}
+
+/// Approves a call or refuses it, picks the second option a worker offers, and approves writes.
+struct Person {
+    approves: bool,
+    calls: Vec<McpCallRequest>,
+    forms: Vec<Asking>,
+}
+
+impl Person {
+    fn who(approves: bool) -> Self {
+        Self {
+            approves,
+            calls: Vec::new(),
+            forms: Vec::new(),
+        }
+    }
+}
+
+macro_rules! as_nobody {
+    ($($method:ident($request:ty) -> $answer:ty;)*) => {$(
+        fn $method(&mut self, request: &$request) -> $answer {
+            Unattended.$method(request)
+        }
+    )*};
+}
+
+impl Confirmer for Person {
+    as_nobody! {
+        confirm_run(bravebot_agent::RunRequest) -> bravebot_agent::RunDecision;
+        confirm_read_output(bravebot_agent::confirm::OutputRequest) -> bravebot_agent::Decision;
+        confirm_vetted_read(bravebot_agent::confirm::VetRequest) -> bravebot_agent::Decision;
+        confirm_fetch(bravebot_agent::confirm::FetchRequest) -> bravebot_agent::Decision;
+        confirm_server(bravebot_agent::confirm::ServerRequest) -> bravebot_agent::Decision;
+        confirm_manifest(bravebot_agent::confirm::ManifestRequest) -> bravebot_agent::Decision;
+        confirm_vouch(bravebot_agent::confirm::VouchRequest) -> bravebot_agent::Decision;
+        confirm_exposing_read(bravebot_agent::confirm::ExposureRequest) -> bravebot_agent::Decision;
+        confirm_tool_list(bravebot_agent::confirm::ToolListRequest) -> bravebot_agent::Decision;
+        confirm_move(bravebot_agent::confirm::MoveRequest) -> bravebot_agent::Decision;
+        confirm_path(bravebot_agent::confirm::PathRequest) -> bravebot_agent::Decision;
+        confirm_host(bravebot_agent::confirm::HostRequest) -> bravebot_agent::Decision;
+        confirm_message(bravebot_agent::confirm::MessageRequest) -> bravebot_agent::confirm::MessageDecision;
+    }
+
+    fn confirm_write(&mut self, _: &bravebot_agent::WriteRequest) -> bravebot_agent::WriteDecision {
+        bravebot_agent::WriteDecision::approve()
+    }
+
+    fn confirm_mcp_call(&mut self, request: &McpCallRequest) -> CallDecision {
+        self.calls.push(request.clone());
+        match self.approves {
+            true => CallDecision::approve(),
+            false => CallDecision::reject(),
+        }
+    }
+
+    fn ask_user(&mut self, asking: &Asking) -> Vec<Answer> {
+        self.forms.push(asking.clone());
+        vec![Answer::Chosen(vec![1]), Answer::Chosen(vec![0])]
+    }
+
+    fn interjection(&mut self) -> Option<String> {
+        None
+    }
+}
+
+struct Ran {
+    person: Person,
+    bodies: Vec<String>,
+    notices: Vec<String>,
+    /// What the file the planner wrote the delegate's answer into holds.
+    written: Option<String>,
+}
+
+/// One turn whose planner starts the worker `helper` and then writes its answer to a file.
+fn a_turn(name: &str, script: &str, approves: bool, mode: PermissionMode, denied: &[&str]) -> Ran {
+    let model = serve_sequence(vec![
+        tool_request(
+            "spawn_agent",
+            r#"{"kind":"helper","task":"THE-TASK-GIVEN"}"#,
+        ),
+        // The planner is asked once while the delegate runs, and again with its report.
+        reply_with("waiting"),
+        tool_request(
+            "write_file",
+            r#"{"path":"answer.txt","contents_ref":"ref:3"}"#,
+        ),
+        reply_with("done"),
+    ]);
+    turn_of(name, script, approves, mode, denied, false, model)
+}
+
+/// One turn against `model` in a run whose definition `helper` names a declared worker.
+fn turn_of(
+    name: &str,
+    script: &str,
+    approves: bool,
+    mode: PermissionMode,
+    denied: &[&str],
+    swarm: bool,
+    model: (String, std::sync::mpsc::Receiver<String>),
+) -> Ran {
+    let scratch = Scratch::new(name);
+    let work = scratch.path.join("work");
+    let home = scratch.path.join("home");
+    let programs = scratch.path.join("programs");
+    for directory in [&work, &home.join("agents"), &programs] {
+        std::fs::create_dir_all(directory).expect("create");
+    }
+    std::fs::write(
+        home.join("agents/helper.md"),
+        "---\nname: helper\ndescription: d\nkind: reader\nacp: stand-in\n---\nROLE-OF-THE-HELPER\n",
+    )
+    .expect("definition");
+    let program = programs.canonicalize().expect("programs").join("agent");
+    std::fs::write(&program, script).expect("agent");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let (endpoint, received) = model;
+    let mut config = config_for(&endpoint);
+    config.swarm = swarm;
+    config.acp_workers = BTreeMap::from([(
+        "stand-in".to_string(),
+        Worker {
+            command: vec![text(&program)],
+            env: Vec::new(),
+            reads: Vec::new(),
+            allowed_hosts: Vec::new(),
+            timeout: Duration::from_secs(60),
+        },
+    )]);
+    let workspace = Workspace::new(&work).expect("workspace");
+    let deny: Vec<String> = denied.iter().map(|rule| rule.to_string()).collect();
+    let (permissions, rejected) = Permissions::parse(&deny, &[], &[], &Anchors::default());
+    assert!(rejected.is_empty(), "{rejected:?}");
+    let task = Task::new("run it PLANNER-MARK")
+        .offering_every_tool_in_full()
+        .with_home(Some(home))
+        .with_profile(Some(PathBuf::from(&scratch.path)))
+        .with_permissions(permissions)
+        .with_permission_mode(mode);
+    let mut person = Person::who(approves);
+    let mut reporter = RecordingReporter::default();
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &task,
+        &mut bravebot_agent::Conversation::new(),
+        &mut person,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trust_of(&workspace, false),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    Ran {
+        person,
+        bodies: received.try_iter().collect(),
+        notices: reporter.notices,
+        written: std::fs::read_to_string(work.join("answer.txt")).ok(),
+    }
+}
+
+fn text(path: &Path) -> String {
+    path.to_str().expect("a UTF-8 path").to_string()
+}
+
+/// Fails on a worker that is not started, one not sent the definition's instructions, a permission
+/// answer that does not reach it, or an answer whose words reach the planner instead of a
+/// reference.
+#[test]
+fn an_approved_worker_answers_by_reference() {
+    if !confines_a_worker() {
+        return;
+    }
+    let ran = a_turn(
+        "external-worker-answers",
+        AGENT,
+        true,
+        PermissionMode::Ask,
+        &[],
+    );
+
+    let [call] = ran.person.calls.as_slice() else {
+        panic!("asked {} times; {:?}", ran.person.calls.len(), ran.notices);
+    };
+    assert_eq!(
+        (call.alias.as_str(), call.tool.as_str()),
+        ("stand-in", "prompt")
+    );
+    assert!(call.asked_every_call && !call.may_stand);
+    assert_eq!(
+        call.arguments,
+        [(
+            "prompt".to_string(),
+            "ROLE-OF-THE-HELPER\n\nTHE-TASK-GIVEN".to_string()
+        )]
+    );
+
+    let [form] = ran.person.forms.as_slice() else {
+        panic!("put {} forms; {:?}", ran.person.forms.len(), ran.notices);
+    };
+    assert_eq!(form.prompts[0].question, "TITLE-FROM-WORKER");
+    let labels: Vec<&str> = form.prompts[0]
+        .rows
+        .iter()
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(labels, ["Refuse it", "Allow it"]);
+    assert_eq!(
+        form.server.as_ref().map(|server| server.alias.as_str()),
+        Some("stand-in")
+    );
+
+    assert_eq!(
+        ran.written.as_deref(),
+        Some("WORKER-SAID-whole-yes"),
+        "{:?}",
+        ran.notices
+    );
+    for body in &ran.bodies {
+        assert!(!body.contains("WORKER-SAID"), "{body}");
+        assert!(!body.contains("TITLE-FROM-WORKER"), "{body}");
+    }
+}
+
+/// Fails on a worker started before, or in spite of, the person's answer: a started one asks its
+/// permission, which puts a form.
+#[test]
+fn a_worker_nobody_approved_is_not_started() {
+    if !confines_a_worker() {
+        return;
+    }
+    for mode in [PermissionMode::Ask, PermissionMode::Bypass] {
+        let ran = a_turn("external-worker-refused", AGENT, false, mode, &[]);
+        assert_eq!(ran.person.calls.len(), 1, "{mode:?} {:?}", ran.notices);
+        assert!(ran.person.forms.is_empty());
+        assert_eq!(ran.written, None);
+        assert!(
+            ran.notices.iter().any(|said| said.contains("not approved")),
+            "{:?}",
+            ran.notices
+        );
+    }
+}
+
+/// Fails on a deny rule that is asked about or passed over.
+#[test]
+fn a_deny_rule_keeps_a_worker_from_being_asked_about() {
+    if !confines_a_worker() {
+        return;
+    }
+    let ran = a_turn(
+        "external-worker-denied",
+        AGENT,
+        true,
+        PermissionMode::Ask,
+        &["Mcp(stand-in:prompt)"],
+    );
+    assert!(ran.person.calls.is_empty());
+    assert!(ran.person.forms.is_empty());
+    assert_eq!(ran.written, None);
+}
+
+/// Fails on a delegate of the planner's delegate reaching the question that starts a worker.
+#[test]
+fn a_delegate_of_a_delegate_starts_no_worker() {
+    // The planner's marker is first, since its requests replay the task it handed out.
+    let model = serve_by_marker(vec![
+        (
+            "PLANNER-MARK",
+            vec![
+                tool_request("spawn_agent", r#"{"kind":"worker","task":"OUTER-TASK"}"#),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "OUTER-TASK",
+            vec![
+                tool_request("spawn_agent", r#"{"kind":"helper","task":"INNER-TASK"}"#),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    // Refused, so that a worker which does reach the question starts nothing.
+    let ran = turn_of(
+        "external-worker-nested",
+        AGENT,
+        false,
+        PermissionMode::Ask,
+        &[],
+        false,
+        model,
+    );
+    assert!(ran.person.calls.is_empty(), "{:?}", ran.person.calls);
+    assert!(
+        ran.notices
+            .iter()
+            .any(|said| said.contains("only the turn itself")),
+        "{:?}",
+        ran.notices
+    );
+}
+
+/// Fails on a board that offers a worker's name, or starts it and drops the reports its task
+/// would be told.
+#[test]
+fn a_team_board_is_not_offered_a_worker_and_starts_none() {
+    let model = serve_sequence(vec![
+        tool_request(
+            "team_board",
+            r#"{"tasks":[{"id":"a","title":"t","instruction":"BOARD-TASK","kind":"helper"}]}"#,
+        ),
+        reply_with("waiting"),
+        reply_with("done"),
+    ]);
+    let ran = turn_of(
+        "external-worker-board",
+        AGENT,
+        false,
+        PermissionMode::Ask,
+        &[],
+        true,
+        model,
+    );
+
+    let first: serde_json::Value = serde_json::from_str(&ran.bodies[0]).expect("a request");
+    let parameters = |name: &str| {
+        first["tools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .find(|tool| tool["function"]["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is offered"))["function"]["parameters"]["properties"]
+            .clone()
+    };
+    let board = parameters("team_board");
+    for kinds in [
+        &board["kind"]["enum"],
+        &board["tasks"]["items"]["properties"]["kind"]["enum"],
+    ] {
+        let kinds = kinds.as_array().expect("kinds");
+        assert!(kinds.iter().any(|kind| kind == "reader"), "{kinds:?}");
+        assert!(!kinds.iter().any(|kind| kind == "helper"), "{kinds:?}");
+    }
+    let spawn = parameters("spawn_agent");
+    let described = spawn["kind"]["description"].as_str().expect("described");
+    assert!(
+        described.contains("- helper: d (runs stand-in, another program's agent"),
+        "{described}"
+    );
+
+    assert!(ran.person.calls.is_empty(), "{:?}", ran.person.calls);
+    assert!(
+        ran.bodies
+            .iter()
+            .any(|body| body.contains("which a board's task cannot be")),
+        "{:?}",
+        ran.notices
+    );
+}
+
+/// Fails on advice reported as sent to a worker, which reads none, or on a stop that promises an
+/// answer the worker never gives.
+#[test]
+fn a_running_worker_takes_no_message_and_a_stop_returns_no_answer() {
+    if !confines_a_worker() {
+        return;
+    }
+    let model = serve_sequence(vec![
+        tool_request(
+            "spawn_agent",
+            r#"{"kind":"helper","task":"THE-TASK-GIVEN"}"#,
+        ),
+        tool_request("job_output", r#"{"job":"d1","send":"THE-ADVICE"}"#),
+        tool_request("job_output", r#"{"job":"d1","kill":true}"#),
+        reply_with("waiting"),
+        reply_with("done"),
+    ]);
+    // Never answers the first message, so it is still running when the planner asks about it.
+    let ran = turn_of(
+        "external-worker-messaged",
+        "#!/bin/sh\nwhile read -r _; do :; done\n",
+        true,
+        PermissionMode::Ask,
+        &[],
+        false,
+        model,
+    );
+    let said = |words: &str| ran.bodies.iter().any(|body| body.contains(words));
+    assert!(said("takes no messages after its task"), "{:?}", ran.bodies);
+    assert!(said("none of its answer is returned"), "{:?}", ran.bodies);
+    assert!(!said("Sent to d1"), "{:?}", ran.bodies);
+}
+
+/// Fails on a worker that exits without answering being taken for one that answered nothing.
+#[test]
+fn a_worker_that_exits_is_a_delegate_that_did_not_finish() {
+    if !confines_a_worker() {
+        return;
+    }
+    let ran = a_turn(
+        "external-worker-exits",
+        "#!/bin/sh\nread -r _\nexit 0\n",
+        true,
+        PermissionMode::Ask,
+        &[],
+    );
+    assert_eq!(ran.person.calls.len(), 1);
+    assert_eq!(ran.written, None);
+    assert!(
+        ran.notices
+            .iter()
+            .any(|said| said.contains("exited or closed its output")),
+        "{:?}",
+        ran.notices
+    );
+}
