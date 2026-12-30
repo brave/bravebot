@@ -4806,7 +4806,62 @@ fn a_run_asked_for_a_result_object_puts_one_on_stdout() {
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_result_object_counts_every_delegate_one_call_started() {
-    let gateway = a_gateway(r#"["tools"]"#, |body| {
+    let gateway = a_gateway_fanning_out();
+    let scratch = Scratch::new("cli-running-json-delegates").with_settings(&settings_for(&gateway));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    let output = bravebot_started_in(
+        &scratch.path,
+        &project,
+        AT_A_GATEWAY,
+        &["--json", "--dangerously-skip-permissions", "-p", "fan out"],
+    );
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}\n{stderr}");
+    assert_eq!(
+        stdout.matches(r#"{"tool":"spawn_agent""#).count(),
+        1,
+        "the run did not make exactly one spawn_agent call: {stdout}"
+    );
+    assert!(stdout.contains(r#""delegates":3,"#), "{stdout}");
+}
+
+/// CLI-47: the delegates of the first run are in the result object a replay is given, and a replay
+/// starts none.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_keyed_run_is_answered_again_with_the_delegates_it_started() {
+    let gateway = a_gateway_fanning_out();
+    let scratch =
+        Scratch::new("cli-running-keyed-delegates").with_settings(&settings_for(&gateway));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    let arguments = [
+        "--idempotency-key",
+        "job-1",
+        "--json",
+        "--dangerously-skip-permissions",
+        "-p",
+        "fan out",
+    ];
+
+    let first = bravebot_started_in(&scratch.path, &project, AT_A_GATEWAY, &arguments);
+    let (first_result, first_said) = said(&first);
+    assert_eq!(first.status.code(), Some(0), "{first_result}\n{first_said}");
+    assert!(first_result.contains(r#""delegates":3,"#), "{first_result}");
+    assert!(asked_of(&gateway) > 0);
+
+    let again = bravebot_started_in(&scratch.path, &project, AT_A_GATEWAY, &arguments);
+    assert_eq!(said(&again).0, first_result);
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+}
+
+/// A gateway whose model hands three tasks to delegates in one call, and then says it is done.
+#[cfg(unix)]
+fn a_gateway_fanning_out() -> Gateway {
+    a_gateway(r#"["tools"]"#, |body| {
         let answered = body.contains(r#""role":"tool""#);
         let frame = match (body.contains("You are a delegated agent"), answered) {
             (false, false) => serde_json::json!({"model":"reasons-only","choices":[{
@@ -4827,25 +4882,7 @@ fn a_result_object_counts_every_delegate_one_call_started() {
             "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         )
-    });
-    let scratch = Scratch::new("cli-running-json-delegates").with_settings(&settings_for(&gateway));
-    let project = scratch.path.join("project");
-    std::fs::create_dir_all(&project).expect("a project");
-    let output = bravebot_started_in(
-        &scratch.path,
-        &project,
-        AT_A_GATEWAY,
-        &["--json", "--dangerously-skip-permissions", "-p", "fan out"],
-    );
-
-    let (stdout, stderr) = said(&output);
-    assert_eq!(output.status.code(), Some(0), "{stdout}\n{stderr}");
-    assert_eq!(
-        stdout.matches(r#"{"tool":"spawn_agent""#).count(),
-        1,
-        "the run did not make exactly one spawn_agent call: {stdout}"
-    );
-    assert!(stdout.contains(r#""delegates":3,"#), "{stdout}");
+    })
 }
 
 /// A gateway whose model asks to write `out.txt` and, once that call has an answer in the
@@ -21221,6 +21258,10 @@ fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
             &["--bg", "say hello", "--max-tokens", "100"][..],
             "--max-tokens",
         ),
+        (
+            &["--bg", "say hello", "--idempotency-key", "job-1"][..],
+            "--idempotency-key",
+        ),
         (&["--bg", "say hello", "--model", "haiku"][..], "--model"),
         (&["--bg", "say hello", "--effort", "low"][..], "--effort"),
         // BG-2: `--model` and `--effort` are read before the prompt and checked as `-i` checks
@@ -36910,4 +36951,629 @@ fn stats_confirm_with_no_record_and_no_swarm_run_is_refused_and_writes_nothing()
         assert_eq!(names(), before, "{held:?} wrote a file");
         assert_eq!(directory.exists(), held.is_some(), "{held:?}");
     }
+}
+
+/// How long a test of CLI-47 waits for a line or a request before it says the run is stuck.
+#[cfg(unix)]
+const KEYED_WITHIN: Duration = Duration::from_secs(60);
+
+/// A gateway whose model answers only when the returned sender says so, and which says on the
+/// returned channel that a request has arrived. A sender dropped answers everything after it.
+#[cfg(unix)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a test that has ended neither counts a request nor holds its answer"
+)]
+fn a_gateway_held() -> (Gateway, mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (arrived, asked) = mpsc::channel();
+    let (answer, answered) = mpsc::channel::<()>();
+    let gateway = a_gateway(r#"["tools"]"#, move |_| {
+        let _ = arrived.send(());
+        let _ = answered.recv_timeout(KEYED_WITHIN);
+        streamed("all done")
+    });
+    (gateway, asked, answer)
+}
+
+/// Start a run and hand back the process beside each line it writes to stderr.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a test that stopped listening wants no more lines"
+)]
+fn started(scratch: &Scratch, arguments: &[&str]) -> (std::process::Child, mpsc::Receiver<String>) {
+    let mut child = prepared(&scratch.path, None, AT_A_GATEWAY, arguments)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the built binary runs");
+    let stderr = child.stderr.take().expect("a piped stderr");
+    let (sender, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let _ = sender.send(line);
+        }
+    });
+    (child, lines)
+}
+
+/// What `child` ended with, failing the test where it is still going at the deadline.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn output_within(child: std::process::Child, why: &str) -> std::process::Output {
+    let (sender, ended) = mpsc::channel();
+    std::thread::spawn(move || {
+        sender.send(child.wait_with_output()).ok();
+    });
+    ended
+        .recv_timeout(KEYED_WITHIN)
+        .expect(why)
+        .expect("the run is reaped")
+}
+
+/// How many turns the gateway was asked for and not yet counted. A title or another side request
+/// would be counted too, so a replay that sent anything fails.
+fn asked_of(gateway: &Gateway) -> usize {
+    gateway.asked.try_iter().count()
+}
+
+/// CLI-47: the second run with a key and the same command is given the whole result object of the
+/// first, refusals and calls included, with the first run's status, and sends nothing. A third run
+/// with another command under the key is refused. Without `--json` the reply is said again.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_keyed_run_is_answered_again_from_its_record_and_another_request_conflicts() {
+    let gateway = a_gateway_asking_for_a_run();
+    let scratch = Scratch::new("cli-running-keyed-replay").with_settings(&settings_for(&gateway));
+    let mut environment = AT_A_GATEWAY.to_vec();
+    environment.push(("PATH", "/usr/bin:/bin"));
+    let arguments = ["--idempotency-key", "job-1", "--json", "-p", "say hello"];
+
+    let first = bravebot(&scratch.path, &environment, &arguments);
+    let (first_result, first_said) = said(&first);
+    assert_eq!(first.status.code(), Some(4), "{first_said}{first_result}");
+    let object: serde_json::Value = serde_json::from_str(&first_result).expect("a result object");
+    assert_eq!(object["refusals"].as_array().map(Vec::len), Some(1));
+    assert_eq!(object["calls"].as_array().map(Vec::len), Some(1));
+    assert!(asked_of(&gateway) > 0);
+
+    let again = bravebot(&scratch.path, &environment, &arguments);
+    let (again_result, again_said) = said(&again);
+    assert_eq!(again.status.code(), Some(4), "{again_said}");
+    assert_eq!(again_result, first_result);
+    assert!(
+        again_said.contains(t!(cli_idempotency_key_replayed)),
+        "{again_said}"
+    );
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+
+    let other = bravebot(
+        &scratch.path,
+        &environment,
+        &["--idempotency-key", "job-1", "--json", "-p", "say goodbye"],
+    );
+    let (other_result, other_said) = said(&other);
+    assert_eq!(other.status.code(), Some(9), "{other_said}");
+    let object: serde_json::Value = serde_json::from_str(&other_result).expect("a result object");
+    assert_eq!(object["identifier"], "BB1009");
+    assert_eq!(asked_of(&gateway), 0, "a conflict sent a request");
+
+    let plain = ["--idempotency-key", "job-2", "-p", "say hello"];
+    let first = bravebot(&scratch.path, &environment, &plain);
+    assert!(asked_of(&gateway) > 0);
+    let again = bravebot(&scratch.path, &environment, &plain);
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+    assert_eq!(again.status.code(), first.status.code());
+    assert_eq!(said(&again).0, said(&first).0);
+    assert_eq!(said(&again).0, "all done\n");
+
+    // The same words from another directory are another request.
+    let elsewhere = scratch.path.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("a directory");
+    let moved = bravebot_started_in(&scratch.path, &elsewhere, &environment, &plain);
+    assert_eq!(moved.status.code(), Some(9), "{}", said(&moved).1);
+    assert_eq!(asked_of(&gateway), 0, "a conflict sent a request");
+
+    let records = scratch.path.join(".bravebot").join("idempotency");
+    for entry in std::fs::read_dir(records).expect("the records") {
+        let path = entry.expect("an entry").path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
+            std::fs::write(path, "{").expect("damaged");
+        }
+    }
+    let damaged = bravebot(&scratch.path, &environment, &plain);
+    let (_, told) = said(&damaged);
+    assert_eq!(damaged.status.code(), Some(1), "{told}");
+    let problem = t!(cli_idempotency_key_record_problem, problem = "");
+    assert!(told.contains(problem.trim_end()), "{told}");
+    assert_eq!(asked_of(&gateway), 0, "a run with no usable record sent");
+}
+
+/// Make every file the key records are kept in look 40 days unwritten.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn age_the_keys(home: &Path) {
+    let then = std::time::SystemTime::now() - Duration::from_secs(40 * 24 * 60 * 60);
+    for entry in std::fs::read_dir(home.join(".bravebot").join("idempotency")).expect("the records")
+    {
+        std::fs::File::options()
+            .write(true)
+            .open(entry.expect("an entry").path())
+            .expect("the file opens")
+            .set_modified(then)
+            .expect("its time is set");
+    }
+}
+
+/// CLI-47: a period that cannot be determined expires nothing, so an old record still answers
+/// (STATE-4).
+#[cfg(unix)]
+#[test]
+fn an_old_record_still_answers_where_the_retention_period_cannot_be_determined() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let settings = settings_for(&gateway).replacen("{", r#"{"retentionDays": 0,"#, 1);
+    let scratch = Scratch::new("cli-running-keyed-paused").with_settings(&settings);
+    let arguments = ["--idempotency-key", "job-1", "-p", "say hello"];
+    let first = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+    assert_eq!(first.status.code(), Some(0), "{}", said(&first).1);
+    assert!(asked_of(&gateway) > 0);
+
+    age_the_keys(&scratch.path);
+    let again = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+    let (reply, told) = said(&again);
+    assert_eq!(reply, "all done\n", "{told}");
+    assert!(told.contains(t!(cli_idempotency_key_replayed)), "{told}");
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+}
+
+/// CLI-47: a record past the retention period is answered from by nothing, though the run that
+/// would replay it starts no sweep. The key is unused again (STATE-4).
+#[cfg(unix)]
+#[test]
+fn a_key_whose_record_is_past_the_retention_period_is_unused_again() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let scratch = Scratch::new("cli-running-keyed-expired").with_settings(&settings_for(&gateway));
+    let arguments = ["--idempotency-key", "job-1", "-p", "say hello"];
+    let first = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+    assert_eq!(first.status.code(), Some(0), "{}", said(&first).1);
+    assert!(asked_of(&gateway) > 0);
+
+    age_the_keys(&scratch.path);
+    let again = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["--idempotency-key", "job-1", "-p", "something else"],
+    );
+    assert_eq!(again.status.code(), Some(0), "{}", said(&again).1);
+    assert!(
+        asked_of(&gateway) > 0,
+        "an expired record was answered from"
+    );
+}
+
+/// CLI-47: a turn that failed is a result too. The same command under the key gets the failure
+/// again though its cause is gone, and input lines are refused.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_keyed_run_that_failed_is_answered_with_the_same_failure() {
+    let gateway = a_gateway_asking_for_a_run();
+    let scratch = Scratch::new("cli-running-keyed-failed").with_settings(&settings_for(&gateway));
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    let run =
+        |arguments: &[&str]| bravebot_started_in(&scratch.path, &project, AT_A_GATEWAY, arguments);
+    let arguments = [
+        "--idempotency-key",
+        "job-1",
+        "--json",
+        "--file",
+        "notes.txt",
+        "-p",
+        "say hello",
+    ];
+
+    let first = run(&arguments);
+    let (first_result, first_said) = said(&first);
+    assert_ne!(first.status.code(), Some(0), "{first_said}{first_result}");
+
+    std::fs::write(project.join("notes.txt"), "here now").expect("write");
+    let again = run(&arguments);
+    let (again_result, again_said) = said(&again);
+    assert_eq!(again.status.code(), first.status.code(), "{again_said}");
+    assert_eq!(again_result, first_result);
+    assert!(
+        again_said.contains(t!(cli_idempotency_key_replayed)),
+        "{again_said}"
+    );
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+
+    std::fs::remove_file(project.join("notes.txt")).expect("removed");
+    let plain = [
+        "--idempotency-key",
+        "job-3",
+        "--file",
+        "notes.txt",
+        "-p",
+        "say hello",
+    ];
+    let first = run(&plain);
+    let (first_reply, first_said) = said(&first);
+    assert_eq!(first_reply, "", "{first_said}");
+    std::fs::write(project.join("notes.txt"), "here now").expect("write");
+    let again = run(&plain);
+    let (again_reply, again_said) = said(&again);
+    assert_eq!(again.status.code(), first.status.code(), "{again_said}");
+    assert_eq!(again_reply, "", "{again_said}");
+    assert!(
+        again_said.contains(t!(cli_idempotency_key_replayed)),
+        "{again_said}"
+    );
+    let failure = first_said
+        .lines()
+        .find(|line| line.starts_with("BB1"))
+        .expect("the failure is said under its identifier");
+    assert!(again_said.contains(failure), "{again_said}");
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+
+    let lines = run(&["--idempotency-key", "job-2", "--input-format", "lines"]);
+    let (_, told) = said(&lines);
+    assert_eq!(lines.status.code(), Some(2), "{told}");
+    assert!(
+        told.contains(t!(cli_idempotency_key_not_with_piped_input)),
+        "{told}"
+    );
+}
+
+/// CLI-47: a second run with the key of one still going sends nothing, waits, and is given the
+/// result the first one ends with.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_duplicate_of_a_running_keyed_run_waits_for_its_result() {
+    let (gateway, arrived, answer) = a_gateway_held();
+    let scratch = Scratch::new("cli-running-keyed-wait").with_settings(&settings_for(&gateway));
+    let arguments = ["--idempotency-key", "job-1", "--json", "-p", "say hello"];
+
+    let (first, _first_lines) = started(&scratch, &arguments);
+    arrived.recv_timeout(KEYED_WITHIN).expect("the first asks");
+    let (second, second_lines) = started(&scratch, &arguments);
+    loop {
+        let line = second_lines
+            .recv_timeout(KEYED_WITHIN)
+            .expect("the second says it waits");
+        if line.contains(t!(cli_idempotency_key_waiting)) {
+            break;
+        }
+    }
+    drop(answer);
+
+    let first = output_within(first, "the first ends");
+    let second = output_within(second, "the second is released");
+    assert_eq!(first.status.code(), Some(0));
+    assert_eq!(second.status.code(), Some(0));
+    assert!(said(&first).0.contains("all done"));
+    assert_eq!(said(&second).0, said(&first).0);
+    assert_eq!(asked_of(&gateway), 1, "one turn for two runs");
+}
+
+/// CLI-47: a key whose run was killed or interrupted before it had a result is taken over by the
+/// next run with the same command, which sends the request again and says that it does.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_keyed_run_that_was_killed_is_taken_over() {
+    for signal in ["-KILL", "-INT"] {
+        let (gateway, arrived, answer) = a_gateway_held();
+        let scratch = Scratch::new(&format!("cli-running-keyed{signal}"))
+            .with_settings(&settings_for(&gateway));
+        let arguments = ["--idempotency-key", "job-1", "--json", "-p", "say hello"];
+
+        let (first, _first_lines) = started(&scratch, &arguments);
+        arrived.recv_timeout(KEYED_WITHIN).expect("the first asks");
+        let status = Command::new("kill")
+            .args([signal, &first.id().to_string()])
+            .status()
+            .expect("kill runs");
+        assert!(status.success(), "kill {signal}");
+        let first = output_within(first, "the signal ends the first");
+        assert_eq!(first.status.code(), None, "{signal} did not end it");
+        drop(answer);
+
+        let second = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+        let (result, told) = said(&second);
+        assert_eq!(second.status.code(), Some(0), "{signal}: {told}");
+        assert!(told.contains(t!(cli_idempotency_key_taken_over)), "{told}");
+        assert!(result.contains("all done"), "{result}");
+        assert_eq!(asked_of(&gateway), 2, "{signal}");
+    }
+}
+
+/// CLI-47: a command that is not a one-shot run refuses the key rather than ignoring it.
+#[test]
+fn a_key_is_refused_on_a_command_that_is_not_a_one_shot_run() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let scratch =
+        Scratch::new("cli-running-keyed-not-a-run").with_settings(&settings_for(&gateway));
+    for line in [
+        &["doctor", "--idempotency-key", "job-3"][..],
+        &["--plain", "--idempotency-key", "job-3"][..],
+        &["sessions", "--idempotency-key", "job-3"][..],
+    ] {
+        let not_a_run = bravebot(&scratch.path, AT_A_GATEWAY, line);
+        let (_, told) = said(&not_a_run);
+        assert_eq!(not_a_run.status.code(), Some(2), "{line:?}: {told}");
+        assert!(
+            told.contains(t!(cli_idempotency_key_needs_a_run)),
+            "{line:?}: {told}"
+        );
+    }
+}
+
+/// CLI-47: a gateway with no token is refused inside the turn with nothing sent, so the same key
+/// runs the request once the token is set. The regression it rejects is that refusal kept under the
+/// key and answered again after the configuration is fixed.
+#[test]
+fn a_key_is_not_used_by_a_run_the_gateway_has_no_token_for() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let scratch = Scratch::new("cli-running-keyed-no-token").with_settings(&settings_for(&gateway));
+    let without: Vec<(&str, &str)> = AT_A_GATEWAY
+        .iter()
+        .copied()
+        .filter(|(name, _)| *name != "OPENROUTER_API_KEY")
+        .collect();
+    let arguments = ["--idempotency-key", "job-1", "-p", "say hello"];
+
+    let refused = bravebot(&scratch.path, &without, &arguments);
+    let (_, told) = said(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{told}");
+    let planned = bravebot(
+        &scratch.path,
+        &without,
+        &[
+            "--idempotency-key",
+            "job-2",
+            "--mode",
+            "manifest",
+            "-p",
+            "say hello",
+        ],
+    );
+    let (_, told) = said(&planned);
+    assert_eq!(planned.status.code(), Some(1), "{told}");
+    assert_eq!(asked_of(&gateway), 0, "a run with no token sent a request");
+    assert_eq!(records_in(&scratch), [".guard"]);
+
+    let fixed = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+    let (answer, told) = said(&fixed);
+    assert_eq!(fixed.status.code(), Some(0), "{told}");
+    assert!(answer.contains("all done"), "{answer}");
+}
+
+/// What the ledger of keys holds under `scratch`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn records_in(scratch: &Scratch) -> Vec<String> {
+    let mut names: Vec<String> =
+        std::fs::read_dir(scratch.path.join(".bravebot").join("idempotency"))
+            .expect("the run made the directory")
+            .map(|entry| entry.expect("an entry").file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+    names.sort();
+    names
+}
+
+/// CLI-47: a Vertex AI gateway with no Google token and no CLI to ask leaves the key free.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_key_is_not_used_by_a_run_with_no_google_token() {
+    let scratch = Scratch::new("cli-running-keyed-no-google-token").with_settings(
+        r#"{"provider": {"google-vertex": {"options": {"project": "example-project-1", "location": "global"}}},
+            "model": "google-vertex/google/gemini-2.5-flash"}"#,
+    );
+    let bin = scratch.path.join("empty-bin");
+    std::fs::create_dir_all(&bin).expect("create the bin directory");
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", bin.to_str().expect("a UTF-8 path")));
+
+    let refused = bravebot_beside_the_stand_in(
+        &scratch,
+        &environment,
+        &["--idempotency-key", "job-1", "-p", "say hello"],
+    );
+    let (stdout, stderr) = said(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stderr.contains("gcloud"), "{stdout}{stderr}");
+    assert_eq!(records_in(&scratch), [".guard"]);
+}
+
+/// CLI-47: a Bedrock account whose AWS session has lapsed leaves the key free.
+#[cfg(unix)]
+#[test]
+fn a_key_is_not_used_by_a_run_with_no_aws_credentials() {
+    let scratch = Scratch::new("cli-running-keyed-no-aws");
+    let path = aws_stand_in(&scratch);
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.extend([
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"),
+        ("PATH", path.as_str()),
+        ("AWS_PROFILE", "lapsed"),
+    ]);
+
+    let refused = bravebot_beside_the_stand_in(
+        &scratch,
+        &environment,
+        &[
+            "--idempotency-key",
+            "job-1",
+            "-p",
+            "say hi",
+            "--model",
+            "opus",
+        ],
+    );
+    let (stdout, stderr) = said(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stderr.contains(AWS_SIGN_IN_REFUSED), "{stdout}{stderr}");
+    assert_eq!(records_in(&scratch), [".guard"]);
+}
+
+/// CLI-47: a key file that goes missing after the turn has sent a request leaves the failure
+/// recorded, so the key does not send that request again.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_key_stays_used_where_the_key_file_goes_missing_during_the_turn() {
+    let scratch = Scratch::new("cli-running-keyed-key-file-removed");
+    let key_file = scratch.path.join("gateway-key");
+    std::fs::write(&key_file, "a-token\n").expect("the key file");
+    let removed = key_file.clone();
+    let gateway = a_gateway(r#"["tools"]"#, move |_| {
+        std::fs::remove_file(&removed).expect("the key file is removed");
+        let frame = serde_json::json!({"model":"reasons-only","choices":[{
+            "index":0,"delta":{"role":"assistant","tool_calls":[{
+                "index":0,"id":"call-1","type":"function","function":{
+                    "name":"run",
+                    "arguments":"{\"command\":\"echo hello\",\"why\":\"say hello\"}"}}]},
+            "finish_reason":"tool_calls"}]});
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    });
+    let settings = serde_json::json!({
+        "provider": {"openrouter": {"options": {
+            "baseURL": format!("http://127.0.0.1:{}/api/v1", gateway.port),
+            "keyFile": key_file.to_str().expect("a UTF-8 path"),
+        }}},
+        "model": "openrouter/reasons-only",
+    });
+    let scratch = scratch.with_settings(&settings.to_string());
+    let environment: Vec<(&str, &str)> = AT_A_GATEWAY
+        .iter()
+        .copied()
+        .filter(|(name, _)| *name != "OPENROUTER_API_KEY")
+        .collect();
+    let arguments = ["--idempotency-key", "job-1", "-p", "say hello"];
+
+    let failed = bravebot(&scratch.path, &environment, &arguments);
+    let (_, told) = said(&failed);
+    assert_eq!(failed.status.code(), Some(1), "{told}");
+    assert!(told.contains("options.keyFile"), "{told}");
+    assert_eq!(asked_of(&gateway), 1, "{told}");
+
+    std::fs::write(&key_file, "a-token\n").expect("the key file again");
+    let again = bravebot(&scratch.path, &environment, &arguments);
+    let (_, told) = said(&again);
+    assert_eq!(again.status.code(), Some(1), "{told}");
+    assert_eq!(asked_of(&gateway), 0, "the replay sent a request: {told}");
+}
+
+/// CLI-47: a run refused before its request is sent leaves the key free, piped input and incognito
+/// are refused without a record, and a run with no key writes none.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_key_is_not_used_by_a_run_that_sends_nothing() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let scratch = Scratch::new("cli-running-keyed-unused").with_settings(&settings_for(&gateway));
+    let records = scratch.path.join(".bravebot").join("idempotency");
+
+    let refused = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &[
+            "--idempotency-key",
+            "job-1",
+            "--output-schema",
+            "not-there.json",
+            "-p",
+            "say hello",
+        ],
+    );
+    assert_ne!(refused.status.code(), Some(0));
+
+    for key in ["", "--json"] {
+        let unnamed = bravebot(
+            &scratch.path,
+            AT_A_GATEWAY,
+            &["-p", "say hello", "--idempotency-key", key],
+        );
+        let (_, told) = said(&unnamed);
+        assert_eq!(unnamed.status.code(), Some(2), "{key:?}: {told}");
+        assert!(
+            told.contains(t!(cli_idempotency_key_needs_a_value)),
+            "{key:?}: {told}"
+        );
+    }
+
+    let incognito = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &[
+            "--incognito",
+            "--idempotency-key",
+            "job-2",
+            "-p",
+            "say hello",
+        ],
+    );
+    let (_, told) = said(&incognito);
+    assert_eq!(incognito.status.code(), Some(2), "{told}");
+    assert!(
+        told.contains(t!(cli_idempotency_key_not_while_incognito)),
+        "{told}"
+    );
+
+    let mut piped = prepared(
+        &scratch.path,
+        None,
+        AT_A_GATEWAY,
+        &["--idempotency-key", "job-3", "-p", "say hello"],
+    )
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .expect("the built binary runs");
+    piped
+        .stdin
+        .take()
+        .expect("a pipe")
+        .write_all(b"some notes\n")
+        .expect("written");
+    let piped = piped.wait_with_output().expect("it ends");
+    let (_, told) = said(&piped);
+    assert_eq!(piped.status.code(), Some(2), "{told}");
+    assert!(
+        told.contains(t!(cli_idempotency_key_not_with_piped_input)),
+        "{told}"
+    );
+    assert_eq!(asked_of(&gateway), 0, "a refused run sent a request");
+
+    let unkeyed = bravebot(&scratch.path, AT_A_GATEWAY, &["-p", "say hello"]);
+    assert_eq!(unkeyed.status.code(), Some(0));
+    let left: Vec<_> = std::fs::read_dir(&records)
+        .expect("the refused run made the directory")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert_eq!(
+        left,
+        [".guard"],
+        "a record outlived a run that sent nothing"
+    );
+
+    let now = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["--idempotency-key", "job-1", "-p", "something else"],
+    );
+    let (_, told) = said(&now);
+    assert_eq!(now.status.code(), Some(0), "{told}");
 }

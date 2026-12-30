@@ -1,10 +1,11 @@
 //! Removing what the state directory keeps past the period a person set (STATE-4).
 //!
-//! Three things accumulate for as long as a machine is used and have no other bound: a session
-//! record with the trail beside it, a language server's index of a workspace, and a file of what a
-//! scan found. Each is removed once nothing has written it for the retention period
-//! ([`bravebot_config::Retention`]), by the crate that owns it: the records here, the indexes in
-//! `bravebot-lsp` and the findings in `bravebot-agent`.
+//! Four things accumulate for as long as a machine is used and have no other bound: a session
+//! record with the trail beside it, a language server's index of a workspace, a file of what a
+//! scan found, and the record of an idempotency key. Each is removed once nothing has written it
+//! for the retention period ([`bravebot_config::Retention`]), by the crate that owns it: the
+//! session and key records here, the indexes in `bravebot-lsp` and the findings in
+//! `bravebot-agent`.
 //!
 //! What a person asked to keep past a session is not touched, whatever its age: the rules they
 //! granted, the answers to the startup question, the memories they left untrusted, the prompt
@@ -28,9 +29,19 @@ pub struct Removed {
     pub indexes: usize,
     /// Files of findings.
     pub findings: usize,
+    /// Records of idempotency keys (CLI-47).
+    pub keys: usize,
 }
 
 const SECONDS_PER_DAY: u64 = 86_400;
+
+/// What was last written before this is past a period of `period` days at `now`. `None` where the
+/// period reaches back past what the clock can say, which leaves everything.
+pub fn cutoff(period: NonZeroU32, now: SystemTime) -> Option<SystemTime> {
+    now.checked_sub(Duration::from_secs(
+        u64::from(period.get()) * SECONDS_PER_DAY,
+    ))
+}
 
 /// What the process starting a session has open, which the sweep leaves whatever its age.
 ///
@@ -50,9 +61,7 @@ pub struct InUse<'a> {
 /// The least `period` can be is one day, which is what protects whatever was written recently.
 /// Nothing here fails: an entry that cannot be read or removed is left where it is.
 pub fn sweep(state: &Path, period: NonZeroU32, now: SystemTime, in_use: InUse<'_>) -> Removed {
-    let Some(cutoff) = now.checked_sub(Duration::from_secs(
-        u64::from(period.get()) * SECONDS_PER_DAY,
-    )) else {
+    let Some(cutoff) = cutoff(period, now) else {
         return Removed::default();
     };
     let sessions = crate::sessions::state_sessions(state);
@@ -70,6 +79,7 @@ pub fn sweep(state: &Path, period: NonZeroU32, now: SystemTime, in_use: InUse<'_
         ),
         indexes: bravebot_agent::lsp::remove_unused_indexes(state, cutoff, in_use.workspace),
         findings: bravebot_agent::findings::remove_unwritten_since(state, cutoff),
+        keys: crate::idempotency::remove_unwritten_since(state, cutoff),
     }
 }
 
@@ -481,7 +491,22 @@ mod tests {
         assert!(theirs.exists(), "the directory of projects was followed");
     }
 
-    /// STATE-4: three kinds of file are swept and nothing else. What a person asked to keep past a
+    /// A link in place of the directory of keys would have the sweep delete somebody's own files.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_sweep_does_not_follow_a_link_where_the_keys_are_kept() {
+        let state = State::new("retention-linked-keys");
+        let theirs = state.put("elsewhere/record.json", "somebody's own", 400 * DAY);
+        let keys = state.path.join("keys-state");
+        std::fs::create_dir_all(&keys).expect("state");
+        std::os::unix::fs::symlink(state.path.join("elsewhere"), keys.join("idempotency"))
+            .expect("link the keys");
+        sweep(&keys, days(30), SystemTime::now(), InUse::default());
+        assert!(theirs.exists(), "the directory of keys was followed");
+    }
+
+    /// STATE-4: four kinds of file are swept and nothing else. What a person asked to keep past a
     /// session, and what they wrote there themselves, is left however old it is.
     #[test]
     fn what_a_person_asked_to_keep_is_left_whatever_its_age() {
@@ -507,11 +532,14 @@ mod tests {
         .iter()
         .map(|relative| state.put(relative, "kept", 400 * DAY))
         .collect();
+        let key = state.put("idempotency/aa.json", "{}", 400 * DAY);
 
         let removed = sweep(&state.path, days(30), SystemTime::now(), InUse::default());
 
         assert_eq!(removed.sessions, 1);
         assert_eq!(removed.findings, 1);
+        assert_eq!(removed.keys, 1);
+        assert!(!key.exists());
         assert!(!record_of_findings.exists());
         assert_eq!(
             removed.indexes, 0,

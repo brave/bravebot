@@ -22,6 +22,7 @@ mod host;
 mod import;
 mod invocation;
 mod json;
+mod keyed;
 mod lines;
 mod mcp;
 mod mcp_auth;
@@ -564,6 +565,19 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
         bravebot_config::disable_quarantine();
     }
 
+    // Refused rather than ignored: a caller would take the command as protected against a retry. Asked
+    // before the words after a bare `--` rejoin the line. `--bg` says it in its own words.
+    if args.iter().any(|arg| arg == "--idempotency-key")
+        && args.first().map(String::as_str) != Some("--bg")
+        && !is_a_one_shot(args, continues_with_a_task(args))
+    {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_needs_a_run).to_string(),
+        ));
+    }
+
     args.extend(foreign);
     // Refused rather than ignored where there is no one-shot run and no terminal session to open in
     // the mode: a line that asked for a run to write unasked and was started as something that asks
@@ -988,6 +1002,7 @@ fn background_start(
         "--max-rounds",
         "--max-tokens",
         "--max-seconds",
+        "--idempotency-key",
     ];
     if skip_permissions {
         return fail(Ending::Argument, t!(bg_bypass_refused));
@@ -1160,6 +1175,8 @@ struct Prepared {
     /// Whether the person let the program sending those lines answer the write, run and fetch
     /// questions of the run.
     approve_input_lines: bool,
+    /// The key `--idempotency-key` gave, held until the run is over (CLI-47).
+    claim: Option<bravebot_session::idempotency::Claim>,
 }
 
 impl Prepared {
@@ -1236,7 +1253,25 @@ fn prepare_the_run(
         trust_input_lines,
         approve_input_lines,
         limits,
+        idempotency_key,
     } = invocation;
+
+    // Refused before stdin is read and before anything is written: a key is kept on disk, which an
+    // incognito run does not do, and lines are piped input, which no request is matched on.
+    if idempotency_key.is_some() && bravebot_core::incognito::engaged() {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_not_while_incognito),
+        ));
+    }
+    if idempotency_key.is_some() && input_lines {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_not_with_piped_input),
+        ));
+    }
 
     // Refused before stdin is read, since a run that reads lines owns the rest of the stream.
     if let Some(conflict) =
@@ -1294,6 +1329,24 @@ fn prepare_the_run(
     {
         return Err(stopped_before_the_turn(as_json, Ending::Argument, conflict));
     }
+    // Claimed before any file the command line names is read and before anything is sent, so a
+    // replay does neither. A run refused from here on leaves the key unused, since the claim is
+    // dropped before the request is sent.
+    if idempotency_key.is_some() && piped.is_some() {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_not_with_piped_input),
+        ));
+    }
+    let claim = match &idempotency_key {
+        Some(key) => Some(keyed::claim(
+            key,
+            as_json,
+            draws_the_reply(mode, as_json, std::io::stdout().is_terminal()),
+        )?),
+        None => None,
+    };
     // Read and vetted before anything is sent, so a schema outside what is checked is a refused
     // argument and not a constraint the run quietly did not hold the reply to.
     let output_schema = match output_schema.as_deref().map(load_output_schema).transpose() {
@@ -1666,6 +1719,7 @@ fn prepare_the_run(
         input_lines,
         trust_input_lines,
         approve_input_lines,
+        claim,
     })
 }
 
@@ -1915,6 +1969,12 @@ fn run_and_report(
         *named_on_the_command_line,
     );
     let permission_mode = *permission_mode;
+    let claim = prepared.claim.as_ref();
+    // From here the request is sent, so the key is used whatever becomes of the run, except where
+    // the turn finds no credential to send it with (CLI-47).
+    if let Some(claim) = claim {
+        claim.dispatched();
+    }
     let mut sink = json::Streaming::new(as_stream.then(|| json::Stream::new(std::io::stdout())));
     // The trail goes to stderr as each gate decides, so a run that never finishes still shows
     // what it decided (TRACE-5).
@@ -2161,7 +2221,7 @@ fn run_and_report(
 
             // Built before the reply is chosen, because with `--json` the result object is what
             // goes on stdout in the reply's place and it has to hold the reply itself.
-            let rendered = as_json.then(|| {
+            let rendered = (as_json || claim.is_some()).then(|| {
                 json::render(&json::Report {
                     ending,
                     message: failure_with_the_goal(
@@ -2194,8 +2254,14 @@ fn run_and_report(
                 })
             });
 
+            if let (Some(claim), Some(result)) = (claim, &rendered) {
+                keyed::keep(claim, ending, true, result);
+            }
             let finished = Finished {
-                reply: rendered.as_deref().unwrap_or(outcome.reply_for_display()),
+                reply: rendered
+                    .as_deref()
+                    .filter(|_| as_json)
+                    .unwrap_or(outcome.reply_for_display()),
                 notices: &outcome.notices,
                 attempt: attempt.as_deref(),
                 model: trace.then_some(outcome.model.as_str()),
@@ -2234,10 +2300,16 @@ fn run_and_report(
         // A run that stopped is the one worth looking at, so what it produced is printed
         // whether or not --trace was asked for. Without it a failed plan is a one-line
         // complaint about a document nobody can see.
-        Err(bravebot_agent::TurnError::Manifest { attempt, cause }) => {
-            report_a_failed_turn(&cause, Some(&attempt), as_json, &reporter, &sink, &declined)
-        }
-        Err(err) => report_a_failed_turn(&err, None, as_json, &reporter, &sink, &declined),
+        Err(bravebot_agent::TurnError::Manifest { attempt, cause }) => report_a_failed_turn(
+            &cause,
+            Some(&attempt),
+            as_json,
+            claim,
+            &reporter,
+            &sink,
+            &declined,
+        ),
+        Err(err) => report_a_failed_turn(&err, None, as_json, claim, &reporter, &sink, &declined),
     };
     (code, session, answered)
 }
@@ -2553,6 +2625,7 @@ fn report_a_failed_turn(
     error: &bravebot_agent::TurnError,
     attempt: Option<&bravebot_agent::manifest::Attempt>,
     as_json: bool,
+    claim: Option<&bravebot_session::idempotency::Claim>,
     reporter: &progress::Progress<std::io::Stderr>,
     sink: &json::Streaming,
     declined: &[one_shot::Declined],
@@ -2570,13 +2643,26 @@ fn report_a_failed_turn(
     // is drawn (LAYER-3). The result object below keeps the text as it is.
     let message = failure_message(error);
     let stopped = fail(ending, progress::printable_lines(&message));
+    // A turn that finds no credential sends nothing, so the key is free for the run that follows
+    // the fix (CLI-47). Not so where the turn has already spent tokens or made a call.
+    let claim = claim.filter(|claim| {
+        let unsent = matches!(
+            error,
+            bravebot_agent::TurnError::Chat(failure) if failure.found_no_credential()
+        ) && reporter.spent().tokens == 0
+            && reporter.calls().is_empty();
+        if unsent {
+            claim.unsent();
+        }
+        !unsent
+    });
     say_notices(&mut std::io::stderr().lock(), reporter.notices());
     // The trail, where `--trace` asked for one, was written as the gates ran.
     if let Some(attempt) = attempt {
         say_what_a_stopped_manifest_produced(&mut std::io::stderr().lock(), attempt);
     }
-    if as_json {
-        say_the_result(&what_ran(
+    if as_json || claim.is_some() {
+        let result = what_ran(
             ending,
             &message,
             error
@@ -2590,7 +2676,13 @@ fn report_a_failed_turn(
             },
             &with_declined(refusals(sink.recorded()), declined),
             reporter.notices(),
-        ));
+        );
+        if let Some(claim) = claim {
+            keyed::keep(claim, ending, false, &result);
+        }
+        if as_json {
+            say_the_result(&result);
+        }
     }
     stopped
 }
@@ -4933,10 +5025,12 @@ mod tests {
         }];
         let refused = format!("{:?}", ExitCode::from(Ending::Refused.status()));
 
-        let stopped = report_a_failed_turn(&cancelled, None, false, &reporter, &sink, &stopped_at);
+        let stopped =
+            report_a_failed_turn(&cancelled, None, false, None, &reporter, &sink, &stopped_at);
         assert_eq!(format!("{stopped:?}"), refused);
 
-        let interrupted = report_a_failed_turn(&cancelled, None, false, &reporter, &sink, &[]);
+        let interrupted =
+            report_a_failed_turn(&cancelled, None, false, None, &reporter, &sink, &[]);
         assert_ne!(
             format!("{interrupted:?}"),
             refused,

@@ -33,6 +33,8 @@ pub enum Ending {
     Unmet,
     /// The run reached a limit it was given on the command line and stopped before going past it.
     Limit,
+    /// The idempotency key was already used for another request, so nothing ran.
+    Conflict,
 }
 
 impl Ending {
@@ -51,6 +53,7 @@ impl Ending {
             Self::Schema => 6,
             Self::Unmet => 7,
             Self::Limit => 8,
+            Self::Conflict => 9,
         }
     }
 
@@ -69,6 +72,7 @@ impl Ending {
             Self::Schema => "schema",
             Self::Unmet => "unmet",
             Self::Limit => "limit",
+            Self::Conflict => "conflict",
         }
     }
 
@@ -174,6 +178,7 @@ mod tests {
             Ending::Schema,
             Ending::Unmet,
             Ending::Limit,
+            Ending::Conflict,
         ];
 
         let mut seen: Vec<u8> = endings.iter().map(|e| e.status()).collect();
@@ -200,6 +205,7 @@ mod tests {
         assert_eq!(Ending::Schema.identifier().as_deref(), Some("BB1006"));
         assert_eq!(Ending::Unmet.identifier().as_deref(), Some("BB1007"));
         assert_eq!(Ending::Limit.identifier().as_deref(), Some("BB1008"));
+        assert_eq!(Ending::Conflict.identifier().as_deref(), Some("BB1009"));
     }
 
     /// Said in front of the message rather than instead of it: the sentence is what tells the

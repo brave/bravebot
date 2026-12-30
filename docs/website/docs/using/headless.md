@@ -326,6 +326,16 @@ so a job can tell a run that was cut short from one that finished. One case has 
 expected to pass `--max-tokens` on its next request sends that request without tools, writes the
 answer it gets (to `reply` under `--json`), and ends on status 8 with `"reason": "limit"`.
 
+## Retrying without running twice
+
+```sh
+bravebot --json --idempotency-key deploy-notes-1482 -p "write the release notes"
+```
+
+A script that lost a reply can run the same command again. If the first run is still going, the
+retry waits for it; if it has ended, the retry is given its result and exit status, and nothing is
+sent. [The reference](../reference/cli.md#--idempotency-key-key) has the rules.
+
 ## Exit codes
 
 A failure exits non-zero, and **the status says which failure it was**. A configuration error, a
@@ -343,6 +353,7 @@ explanation on stdout.
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` gave, and it did not hold |
 | 8 | `BB1008` | reached the limit `--max-rounds`, `--max-tokens` or `--max-seconds` gave it, and stopped before going past it, or answered at `--max-tokens` on a last request without tools |
+| 9 | `BB1009` | was given an `--idempotency-key` already used for another request, so nothing ran |
 
 A status is never renumbered and never given a second meaning, so a script can branch on one: "the
 endpoint was not there, try again", "the configuration is wrong, fail the build" and "a gate refused
@@ -385,6 +396,7 @@ the wrong thing to search for.
 | `--max-rounds <n>` | stop the run when the agent asks for a round of tool calls past this many; ends on status 8 |
 | `--max-tokens <n>` | stop the run before a request once this many tokens are spent; ends on status 8, as does a run that answers on a last request without tools because it was about to pass it |
 | `--max-seconds <n>` | stop the run before a request once it has run this many seconds; ends on status 8, and no delegate is started with 30 seconds or fewer left |
+| `--idempotency-key <key>` | run the request once for this key; a retry is given the same result |
 | `--settings <path>` | read a settings file above the ones found, for this run |
 | `--mode manifest` | plan the whole run first, then walk the plan |
 
