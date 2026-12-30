@@ -213,9 +213,15 @@ class RealBinary(TestCase):
         session = self.session(trust_input_lines=True, **options)
         session.send("plan:slow")
         stub.reached("slow")
-        release = threading.Timer(0.5, stub.release, ["slow"])
-        release.start()
-        self.addCleanup(release.cancel)
+        write = session._process.write
+
+        def writes_then_releases(line):
+            written = write(line)
+            stub.release("slow")
+            return written
+
+        # The slow turn is released only once the second prompt is on its way.
+        session._process.write = writes_then_releases
         self.assertEqual(session.prompt("plan:next").result["reply"], "next answer")
         self.assertEqual(session.next_turn().result["reply"], "late")
 

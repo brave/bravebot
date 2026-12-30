@@ -290,8 +290,9 @@ The library is synchronous. Output is read, and every callback is called, inside
 iterator of `stream`, `prompt`, `next_turn` and `close`, on the thread that called it, so a session
 whose caller is in none of them answers no question and calls nothing. One call at a time reads a
 session: `next_turn` or `prompt` called while another is reading raises, and `close` then closes
-stdin and returns nothing. A callback declared `async` is refused before anything is started,
-because nothing would await it.
+stdin and returns nothing. `abort` does not wait for a reading call: the process is stopped when the
+event is set, and a line sent after that raises. A callback declared `async`, or an object whose
+`__call__` is, is refused before anything is started, because nothing would await it.
 
 Turns end in the order their lines were sent, and `prompt()` returns the turn of its own line,
 keeping the turns of earlier lines for `next_turn()`. It therefore sends no probe line. With
@@ -301,4 +302,4 @@ from a prompt's, and `prompt()` returns it when it ends first.
 **Why.** A Python program that runs one command and reads its answer needs no event loop, and a
 library that reads on the caller's thread runs no callback while the caller's own code is running.
 
-`verified-by: by-construction (packages/sdk-python/tests/test_args.py holds the exact option list and command lines and faults each refused value; test_public_surface.py holds the exported names and the methods of a session; test_run.py and test_session.py hold the envelope, the failures, the questions, the order of turns, a second reading call and a handler that fails; test_real_binary.py holds a refusal, the words of an unvouched prompt, a question answered by position, a refused line and a stop against a real bravebot; make check-sdk runs them)`
+`verified-by: by-construction (packages/sdk-python/tests/test_args.py holds the exact option list and command lines and faults each refused value; test_public_surface.py holds the exported names and the methods of a session; test_run.py and test_session.py hold the envelope, the failures, the questions, the order of turns, a second reading call, an abort and an end that no call was reading and a handler that fails; test_real_binary.py holds a refusal, the words of an unvouched prompt, a question answered by position, a refused line and a stop against a real bravebot; make check-sdk runs them)`

@@ -6,6 +6,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -51,6 +52,15 @@ class Fake:
         if not path.exists():
             return []
         return [json.loads(line) for line in path.read_bytes().decode("utf-8").split("\n") if line]
+
+    def ends(self, within=10):
+        """Waits for the stand-in to be gone, and says whether it went in time."""
+        deadline = time.monotonic() + within
+        while self.running():
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.01)
+        return True
 
     def running(self):
         """Whether the stand-in that started last is still a process."""

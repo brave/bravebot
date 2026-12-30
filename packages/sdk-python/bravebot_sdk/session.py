@@ -54,6 +54,7 @@ class Session:
         self._events: List[BravebotEvent] = []
         self._lines = 0
         self._input_closed = False
+        self._exited_before_close = False
         self._over = False
         self._failure: Optional[BaseException] = None
         self._process = Process(args, options)
@@ -190,7 +191,7 @@ class Session:
         info = self._process.exit
         assert info is not None
         self._over = True
-        if not self._input_closed:
+        if not self._input_closed or self._exited_before_close:
             self._failure = ProcessError("bravebot ended while the session was open", info.code, info.signal)
         elif info.signal is not None:
             # A signal is not the process's own status: the turns still to end did not.
@@ -241,6 +242,8 @@ class Session:
         """
         with self._lock:
             if not self._input_closed:
+                # Asked before stdin closes: an end nobody has read yet was not this close's doing.
+                self._exited_before_close = self._process.has_exited()
                 self._input_closed = True
                 self._process.end_input()
         if not self._reading.acquire(blocking=False):

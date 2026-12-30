@@ -77,7 +77,11 @@ class Arguments(TestCase):
         async def handler(event):
             return []
 
+        class Handler:
+            async def __call__(self, event):
+                return []
+
         for name in ("on_event", "on_stderr", "on_question", "on_error"):
-            for value in (handler, 5):
+            for value in (handler, Handler(), 5):
                 with self.subTest(name=name, value=value), self.assertRaises(ArgumentError):
                     session_arguments({name: value})

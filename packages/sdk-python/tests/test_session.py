@@ -72,11 +72,15 @@ class Sessions(TestCase):
             self.assertEqual(fake.stdin()[1], {"type": "answer", "id": 1, "choices": [[], []]})
 
     def test_without_a_handler_the_library_answers_nothing(self):
-        abort = threading.Event()
-        fake, session = self.open(abort=abort, on_event=lambda event: abort.set())
-        with self.assertRaises(ProcessError):
-            session.prompt("ASK x")
-        self.assertEqual(fake.stdin(), [{"type": "prompt", "text": "ASK x"}])
+        def stops_at_the_question(event):
+            if event["event"] == "question":
+                session.stop()
+
+        fake, session = self.open(on_event=stops_at_the_question)
+        self.assertEqual(session.prompt("ASK x").result["reason"], "stopped")
+        # The stand-in has read everything written once it has ended.
+        session.close()
+        self.assertEqual(fake.stdin(), [{"type": "prompt", "text": "ASK x"}, {"type": "stop"}])
 
     def test_answer_stop_and_steer_are_the_lines_of_cli_36(self):
         fake, session = self.open()
@@ -131,6 +135,9 @@ class Sessions(TestCase):
         for bad in (["x"], [["1"]], [[1.5]], "words", None):
             with self.subTest(bad=bad), self.assertRaises(ArgumentError):
                 session.answer(3, bad)
+        for bad_id in (True, "1", 1.0, None):
+            with self.subTest(id=bad_id), self.assertRaises(ArgumentError):
+                session.answer(bad_id, [[0]])
         with self.assertRaises(ArgumentError):
             session.send(5)
         with self.assertRaises(ArgumentError):
@@ -177,6 +184,25 @@ class Sessions(TestCase):
     def test_a_process_that_ends_while_the_session_is_open_raises(self):
         _, session = self.open("no-result")
         with self.assertRaisesRegex(ProcessError, "while the session was open"):
+            session.next_turn()
+
+    def test_a_process_that_ended_before_close_raises_though_its_end_was_not_read(self):
+        fake, session = self.open("no-result")
+        session._process._child.wait(30)
+        session.close()
+        with self.assertRaisesRegex(ProcessError, "while the session was open"):
+            session.next_turn()
+
+    def test_abort_stops_the_process_while_no_call_is_reading(self):
+        abort = threading.Event()
+        fake, session = self.open(abort=abort)
+        session.prompt("hello")
+        abort.set()
+        self.assertTrue(fake.ends())
+        with self.assertRaisesRegex(ProcessError, "was stopped"):
+            session.send("late")
+        self.assertEqual(fake.stdin(), [{"type": "prompt", "text": "hello"}])
+        with self.assertRaisesRegex(ProcessError, "was stopped"):
             session.next_turn()
 
     def test_output_that_ends_in_the_middle_of_a_line_raises(self):

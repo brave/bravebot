@@ -66,7 +66,11 @@ def _check(options: Mapping[str, Any], allowed: "frozenset[str]") -> None:
         if callback is None:
             continue
         # The callbacks are called and never awaited, so an `async def` would do nothing.
-        if not callable(callback) or inspect.iscoroutinefunction(callback):
+        if (
+            not callable(callback)
+            or inspect.iscoroutinefunction(callback)
+            or inspect.iscoroutinefunction(type(callback).__call__)
+        ):
             raise ArgumentError(f"{name} must be a function that is not async")
 
 

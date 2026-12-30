@@ -45,6 +45,28 @@ class Process:
         self._reader("out", self._child.stdout)
         if self._sink:
             self._reader("err", self._child.stderr)
+        if self._abort is not None:
+            threading.Thread(target=self._watch_abort, daemon=True).start()
+
+    def _watch_abort(self) -> None:
+        """Stops the child once ``abort`` is set, whether or not a call is reading."""
+        while self._child.poll() is None:
+            if self._abort.wait(_POLL):
+                self._stopped = True
+                self._terminate()
+                return
+
+    def _terminate(self) -> None:
+        self._child.terminate()
+        try:
+            self._child.wait(_GRACE)
+        except subprocess.TimeoutExpired:
+            self._child.kill()
+            self._child.wait()
+
+    def has_exited(self) -> bool:
+        """Whether the child is over, whether or not all it wrote has been read."""
+        return self._child.poll() is not None
 
     def _reader(self, name: str, stream: Any) -> None:
         self._open += 1
@@ -62,7 +84,9 @@ class Process:
         threading.Thread(target=pump, daemon=True).start()
 
     def write(self, line: str) -> bool:
-        """Writes one line to stdin and says whether it could."""
+        """Writes one line to stdin and says whether it could. Raises once the process was stopped."""
+        if self._stop_requested():
+            raise ProcessError(f"{self._command} was stopped")
         stdin = self._child.stdin
         if stdin is None or stdin.closed:
             return False
@@ -128,10 +152,5 @@ class Process:
         if self.exit is not None:
             return self.exit
         self._stopped = True
-        self._child.terminate()
-        try:
-            self._child.wait(_GRACE)
-        except subprocess.TimeoutExpired:
-            self._child.kill()
-            self._child.wait()
+        self._terminate()
         return self._ended()
