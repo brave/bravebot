@@ -14221,41 +14221,59 @@ case "$1 $2" in
 esac
 "#;
 
+/// Run `--plain` in a terminal with `aws` standing in for the AWS CLI and the Opus tier on Bedrock
+/// beside what `configured` names, type `answers`, and return the transcript and the commands the
+/// stand-in was given.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn in_lines_with_an_aws_account(
+    scratch: &Scratch,
+    aws: &str,
+    configured: &[(&str, &str)],
+    answers: &str,
+) -> (String, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = aws_stand_in(scratch);
+    let installed = Path::new(&path).join("aws");
+    std::fs::write(&installed, aws).expect("write the stand-in aws");
+    std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755))
+        .expect("make it executable");
+    // `script` is found on the same `PATH`, so the system directories follow the stand-in.
+    let found_on = format!("{path}:/usr/bin:/bin");
+    let mut environment = configured.to_vec();
+    environment.extend([
+        ("PATH", found_on.as_str()),
+        ("BRAVEBOT_USE_BEDROCK", "1"),
+        ("AWS_REGION", "us-east-1"),
+        ("AWS_PROFILE", "work"),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"),
+    ]);
+    let output = in_a_terminal_answering_started_in(
+        &scratch.path,
+        Some(&checkout_in(scratch)),
+        &environment,
+        &["--plain"],
+        answers,
+    );
+    let (transcript, _) = said(&output);
+    let calls = std::fs::read_to_string(scratch.path.join("aws-calls")).unwrap_or_default();
+    (transcript, calls)
+}
+
 /// BACKEND-83: a turn whose AWS sign-in has expired asks before `aws sso login` is run, a no runs
 /// none, and a yes runs it and shows what it writes.
 #[cfg(unix)]
 #[test]
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_session_in_lines_asks_before_it_signs_in_to_aws_again() {
-    use std::os::unix::fs::PermissionsExt;
     let run = |name: &str, answer: &str| {
         let scratch = Scratch::new(name).with_settings(r#"{"model": "opus"}"#);
-        let path = aws_stand_in(&scratch);
-        let aws = Path::new(&path).join("aws");
-        // `script` is found on the same `PATH`, so the system directories follow the stand-in.
-        let found_on = format!("{path}:/usr/bin:/bin");
-        std::fs::write(&aws, AWS_THAT_EXPIRES_AFTER_ONE_EXPORT).expect("write the stand-in aws");
-        std::fs::set_permissions(&aws, std::fs::Permissions::from_mode(0o755))
-            .expect("make it executable");
-        let mut environment = NOTHING_CONFIGURED.to_vec();
-        environment.extend([
-            ("PATH", found_on.as_str()),
-            ("BRAVEBOT_USE_BEDROCK", "1"),
-            ("AWS_REGION", "us-east-1"),
-            ("AWS_PROFILE", "work"),
-            ("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"),
-        ]);
         // Trusts the directory, says one thing, answers the question and ends the input.
-        let output = in_a_terminal_answering_started_in(
-            &scratch.path,
-            Some(&checkout_in(&scratch)),
-            &environment,
-            &["--plain"],
+        in_lines_with_an_aws_account(
+            &scratch,
+            AWS_THAT_EXPIRES_AFTER_ONE_EXPORT,
+            NOTHING_CONFIGURED,
             &format!("y\nhello\n{answer}\n\u{4}"),
-        );
-        let (transcript, _) = said(&output);
-        let calls = std::fs::read_to_string(scratch.path.join("aws-calls")).unwrap_or_default();
-        (transcript, calls)
+        )
     };
 
     let (transcript, calls) = run("cli-running-aws-sign-in-no", "n");
@@ -14281,6 +14299,109 @@ fn a_session_in_lines_asks_before_it_signs_in_to_aws_again() {
         asked.is_some() && asked < code,
         "the question did not come before the code: {transcript}"
     );
+}
+
+/// [`AWS_THAT_EXPIRES_AFTER_ONE_EXPORT`] with a `sso login` that exits without signing in.
+#[cfg(unix)]
+const AWS_THAT_EXPIRES_AND_CANNOT_SIGN_IN: &str = r#"#!/bin/sh
+echo "$1 $2" >> "$HOME/aws-calls"
+case "$1 $2" in
+  "configure list-profiles") printf 'work\n' ;;
+  "sso login") exit 1 ;;
+  "configure export-credentials")
+    if [ -e "$HOME/aws-expired" ]; then exit 255; fi
+    : > "$HOME/aws-expired"
+    printf '{"Version":1,"AccessKeyId":"placeholder","SecretAccessKey":"placeholder"}\n' ;;
+  *) exit 2 ;;
+esac
+"#;
+
+/// BACKEND-83: a yes whose `aws sso login` exits non-zero is followed by what failed, and the turn
+/// ends with the refusal instead of sending the request again. A session that dropped the failure
+/// would leave the person with no reason their yes did nothing.
+#[cfg(unix)]
+#[test]
+fn a_session_in_lines_says_a_failed_aws_sign_in_and_ends_the_turn_with_the_refusal() {
+    let scratch =
+        Scratch::new("cli-running-aws-sign-in-fails").with_settings(r#"{"model": "opus"}"#);
+    let (transcript, calls) = in_lines_with_an_aws_account(
+        &scratch,
+        AWS_THAT_EXPIRES_AND_CANNOT_SIGN_IN,
+        NOTHING_CONFIGURED,
+        "y\nhello\ny\n\u{4}",
+    );
+
+    let asked = transcript.find("sign in to AWS again?");
+    let failed = transcript.find("the sign-in did not complete");
+    let refused = transcript.find("BB1001: AWS credentials could not be resolved");
+    assert!(
+        asked.is_some() && asked < failed && failed < refused,
+        "the failure and then the refusal were not said: {transcript}\n{calls}"
+    );
+    // Nothing follows the sign-in: an export after it would be the request being sent again.
+    assert_eq!(
+        calls.lines().last(),
+        Some("sso login"),
+        "{calls}\n{transcript}"
+    );
+    assert_eq!(
+        calls.lines().filter(|call| *call == "sso login").count(),
+        1,
+        "{calls}\n{transcript}"
+    );
+}
+
+/// BACKEND-83: a delegate's refused AWS sign-in is not asked about, in a session whose own turn
+/// would be. The delegate's model is on Bedrock and the session's is not, so the delegate's request
+/// is the only one AWS refuses. Its request path runs `aws sso login` itself, once.
+#[cfg(unix)]
+#[test]
+fn a_delegates_refused_aws_sign_in_is_not_asked_about() {
+    let gateway = a_gateway(r#"["tools"]"#, |body| {
+        let frame = match body.contains(r#""role":"tool""#) {
+            true => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","content":"all done"},
+                "finish_reason":"stop"}]}),
+            false => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","tool_calls":[{
+                    "index":0,"id":"call-1","type":"function","function":{
+                        "name":"spawn_agent",
+                        "arguments":serde_json::json!({
+                            "kind": "scout", "task": "say hello",
+                            "why": "hand it on"}).to_string()}}]},
+                "finish_reason":"tool_calls"}]}),
+        };
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    });
+    let scratch = Scratch::new("cli-running-aws-sign-in-delegate")
+        .with_settings(&settings_for(&gateway))
+        .with_state(
+            "agents/scout.md",
+            &a_definition("scout", "kind: reader\nmodel: opus\n"),
+        );
+    // The stand-in's one good export goes to the check made before the delegate starts, so its
+    // request is refused. An `n` answers the question if one is put, so the run ends either way.
+    let (transcript, calls) = in_lines_with_an_aws_account(
+        &scratch,
+        AWS_THAT_EXPIRES_AFTER_ONE_EXPORT,
+        AT_A_GATEWAY,
+        "y\nhello\nn\n\u{4}",
+    );
+
+    assert!(
+        !transcript.contains("sign in to AWS again?"),
+        "a delegate's refusal was asked about: {transcript}\n{calls}"
+    );
+    assert_eq!(
+        calls.lines().filter(|call| *call == "sso login").count(),
+        1,
+        "the delegate's request did not sign in on its own: {calls}\n{transcript}"
+    );
+    assert!(transcript.contains("all done"), "{transcript}\n{calls}");
 }
 
 /// CLI-18: picking Bedrock is the opt-in, so once the account the tier variables name signs in the

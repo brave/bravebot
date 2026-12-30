@@ -383,11 +383,12 @@ Where the credential export for a turn's own request is refused before anything 
 interface and a session in lines ask their person whether to sign in, naming the command a yes runs. Each runs
 `aws sso login` only on a yes, shows what the command prints as it arrives, and then sends the same request
 again. No `aws sso login` runs for that request before the question. A no or a sign-in that fails ends the turn
-with the refusal, as [BACKEND-37](#BACKEND-37) words it. No permission mode answers the question. It is asked
+with the refusal, which the terminal interface words as [BACKEND-37](#BACKEND-37) does and a session in lines
+says in the error's own words. No permission mode answers the question. It is asked
 once until a request is answered.
 
-The sign-in each of these two clients already runs where a session is not good before it starts a turn, or
-before a line session opens, is not changed by this clause and asks nothing.
+Before it starts a turn, or before a line session opens, each of these two clients also signs in where a
+session is not good, and asks nothing.
 
 In the terminal interface a stop key at the question or during the sign-in ends the turn, and the AWS CLI is
 killed with every process in its group. The lines it wrote are drawn on the screen and are not added to the
@@ -397,7 +398,7 @@ It is not asked for a refusal the service returned for a signed request, for a B
 ([BACKEND-77](#BACKEND-77)), or for a delegate. The desktop window, ACP and a one-shot run do not ask.
 
 **Why.** A session can expire in the middle of a long turn, and ending the turn leaves the person to start it
-again. The sign-in the request path ran on its own discarded the URL and code the command printed.
+again. A sign-in the request path runs on its own discards the URL and code the command prints.
 
 **Known cost.** In the terminal interface the AWS CLI leads a process group of its own, so that a stop can
 kill what it forks. A terminal that closes during the sign-in therefore ends the session and leaves
@@ -407,6 +408,9 @@ kill what it forks. A terminal that closes during the sign-in therefore ends the
 `verified-by: bravebot_agent::permission_mode::no_permission_mode_answers_the_sign_in_question`
 `verified-by: bravebot_agent::shared::a_lent_confirmer_passes_the_sign_in_question_on`
 `verified-by: bravebot_cli::running::a_session_in_lines_asks_before_it_signs_in_to_aws_again`
+`verified-by: bravebot_cli::running::a_session_in_lines_says_a_failed_aws_sign_in_and_ends_the_turn_with_the_refusal`
+`verified-by: bravebot_cli::running::a_delegates_refused_aws_sign_in_is_not_asked_about`
+`verified-by: bravebot_agent::turn::round_steps::a_bedrock_api_key_account_is_not_asked_to_sign_in`
 `verified-by: bravebot_tui::remote_confirm::the_sign_in_question_crosses_and_takes_only_its_own_answer`
 `verified-by: bravebot_tui::confirm::grants::the_sign_in_question_names_the_command_and_both_answers`
 `verified-by: bravebot_tui::app::tests::signing_in::a_line_of_the_sign_in_is_shown_before_it_ends_and_a_finished_one_approves`

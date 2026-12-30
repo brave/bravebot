@@ -3663,57 +3663,11 @@ mod tests {
     /// sends the same request again. A second refusal in a row, a no, and a refusal that counted an
     /// attempt do not.
     #[test]
-    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_refused_aws_sign_in_before_sending_is_asked_about_once_and_a_yes_sends_again() {
         use crate::confirm::Decision;
-        use bravebot_config::env_var;
-        let config = Config::from_lookup(|key| match key {
-            env_var::USE_BEDROCK => Some("1".into()),
-            env_var::AWS_REGION => Some("us-west-2".into()),
-            env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
-            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
-            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
-            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9".into()),
-            _ => None,
-        })
-        .expect("config");
+        let config = with_an_opus_account(None);
         let after = |attempts: u32, answer: Decision, retries: &mut Retries| {
-            let mut routing = Routing::new();
-            routing.insert_trusted("task", "ask a model");
-            let mut sink = RecordingSink::new();
-            let mut policy = Policy::begin(
-                routing,
-                ReleasePlan::new(),
-                CapabilitySet::from_iter([Capability::WebFetch]),
-                &mut sink,
-            )
-            .expect("a policy");
-            let mut confirmer = crate::confirm::AnswersHooks::new(Decision::Reject);
-            confirmer.sign_in = Some(answer);
-            let error = BackendError::from(bravebot_bedrock::BedrockError::Credentials(
-                bravebot_bedrock::credentials::CredentialError::Refused {
-                    detail: String::new(),
-                },
-            ))
-            .counted(attempts, None, None);
-            let recovered = recover_from_failed_request(
-                Err(error),
-                &ChatRequest::new("opus-arn", vec![Message::user("hello")]),
-                &config,
-                &mut policy,
-                &mut Conversation::new(),
-                &mut RecordingReporter::default(),
-                0,
-                &mut Some("opus-arn".to_string()),
-                retries,
-                false,
-                false,
-                true,
-                Some(&mut confirmer),
-                &Cancel::new(),
-                &mut std::time::Duration::default(),
-            );
-            (matches!(recovered, Ok(Recovery::Retry)), confirmer.sign_ins)
+            after_a_refused_export(&config, attempts, answer, retries)
         };
 
         let mut retries = Retries::default();
@@ -3727,6 +3681,87 @@ mod tests {
             after(1, Decision::Approve, &mut Retries::default()),
             (false, 0)
         );
+    }
+
+    /// BACKEND-77, BACKEND-83: an account holding a Bedrock API key has no session to sign in to, so
+    /// it is not asked about even for a failure marked as one a sign-in mends. Its client runs no
+    /// export and marks no refusal of the key, so the failure is handed to the recovery here.
+    #[test]
+    fn a_bedrock_api_key_account_is_not_asked_to_sign_in() {
+        let config = with_an_opus_account(Some("a-bedrock-key"));
+        assert_eq!(
+            after_a_refused_export(
+                &config,
+                0,
+                crate::confirm::Decision::Approve,
+                &mut Retries::default()
+            ),
+            (false, 0)
+        );
+    }
+
+    /// The Opus tier on Bedrock, holding `key` as its Bedrock API key where one is given.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn with_an_opus_account(key: Option<&str>) -> Config {
+        use bravebot_config::env_var;
+        Config::from_lookup(|name| match name {
+            env_var::USE_BEDROCK => Some("1".into()),
+            env_var::AWS_REGION => Some("us-west-2".into()),
+            env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+            env_var::BEDROCK_BEARER_TOKEN => key.map(str::to_string),
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9".into()),
+            _ => None,
+        })
+        .expect("config")
+    }
+
+    /// Recover from a credential export refused after `attempts`, with a person who gives `answer`:
+    /// whether the request is sent again, and how many times they were asked.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn after_a_refused_export(
+        config: &Config,
+        attempts: u32,
+        answer: crate::confirm::Decision,
+        retries: &mut Retries,
+    ) -> (bool, u32) {
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "ask a model");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::WebFetch]),
+            &mut sink,
+        )
+        .expect("a policy");
+        let mut confirmer = crate::confirm::AnswersHooks::new(crate::confirm::Decision::Reject);
+        confirmer.sign_in = Some(answer);
+        let error = BackendError::from(bravebot_bedrock::BedrockError::Credentials(
+            bravebot_bedrock::credentials::CredentialError::Refused {
+                detail: String::new(),
+            },
+        ))
+        .counted(attempts, None, None);
+        let recovered = recover_from_failed_request(
+            Err(error),
+            &ChatRequest::new("opus-arn", vec![Message::user("hello")]),
+            config,
+            &mut policy,
+            &mut Conversation::new(),
+            &mut RecordingReporter::default(),
+            0,
+            &mut Some("opus-arn".to_string()),
+            retries,
+            false,
+            false,
+            true,
+            Some(&mut confirmer),
+            &Cancel::new(),
+            &mut std::time::Duration::default(),
+        );
+        (matches!(recovered, Ok(Recovery::Retry)), confirmer.sign_ins)
     }
 
     /// A reporter that keeps the closed value a move to the fallback model is handed, which is what a

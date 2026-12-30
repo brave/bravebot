@@ -2842,7 +2842,7 @@ pub trait Confirmer {
     }
 
     /// Whether [`Confirmer::confirm_sign_in`] is put to a person here (BACKEND-83). Where it is
-    /// not, the request path signs in as it did before there was a question.
+    /// not, the request path runs `aws sso login` itself without asking.
     fn can_ask_to_sign_in(&self) -> bool {
         false
     }

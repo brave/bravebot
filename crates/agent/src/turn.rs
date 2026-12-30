@@ -5607,7 +5607,8 @@ where
             may_fall_back,
             state.may_compact,
             state.may_call_tools,
-            // A delegate's refused sign-in is its own failure, reported as before (BACKEND-83).
+            // A delegate's refused sign-in is its own failure: nobody is asked about it
+            // (BACKEND-83).
             task.delegate.is_none().then_some(&mut *confirmer),
             cancel,
             &mut state.spent.stalled,

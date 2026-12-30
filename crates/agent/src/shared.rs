@@ -1779,10 +1779,10 @@ mod tests {
         }
     }
 
-    /// SERVERS-28, E13, E31: the handle a turn is given forwards what the lent confirmer says about
-    /// putting a server's form, and why not, and a delegate's handle says the same. Rejects: a handle
-    /// that takes the trait's default, which answers every server `Headless` whatever the confirmer
-    /// behind it says, so bypass would be reported as a run with no terminal.
+    /// BACKEND-83: the handle a turn is given puts the sign-in question to the confirmer behind it.
+    /// A handle that takes the trait's default says nobody can be asked, so a session with a person
+    /// at it would run `aws sso login` unasked and discard the URL and code it prints. A delegate's
+    /// handle passes the question on too, and the turn loop is what withholds it from a delegate.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_lent_confirmer_passes_the_sign_in_question_on() {
@@ -1809,6 +1809,10 @@ mod tests {
         assert_eq!(person.sign_ins, 2);
     }
 
+    /// SERVERS-28, E13, E31: the handle a turn is given forwards what the lent confirmer says about
+    /// putting a server's form, and why not, and a delegate's handle says the same. Rejects: a handle
+    /// that takes the trait's default, which answers every server `Headless` whatever the confirmer
+    /// behind it says, so bypass would be reported as a run with no terminal.
     #[test]
     fn a_lent_confirmer_says_whether_it_can_put_a_servers_form() {
         use bravebot_core::policy::NobodyToAsk;

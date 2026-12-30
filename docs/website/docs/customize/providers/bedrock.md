@@ -197,7 +197,7 @@ whether to run `aws sso login` again, naming the command. A yes runs it, shows t
 they are written, and sends the same request again. A no, or a sign-in that fails, ends the turn
 saying how to sign in. In the terminal interface, Ctrl-C ends a sign-in that is waiting. No
 permission mode answers this question, and it opens no browser before you answer. The sign-in before a
-turn starts, described above, still runs without asking.
+turn starts, described above, runs without asking.
 
 A turn is not held by the desktop app, a one-shot run or an ACP editor, or for a delegate's request.
 There `aws sso login` runs without showing what it prints, and a turn it cannot mend ends with the

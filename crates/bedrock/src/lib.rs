@@ -1249,7 +1249,7 @@ impl<'a> BedrockClient<'a> {
         }
         let profile = self.config.profile.as_deref();
         // Only before anything was sent, which is the refusal the caller holds its turn for
-        // (BACKEND-83). A refusal met on a later attempt is signed in for here, as it always was.
+        // (BACKEND-83). A refusal met on a later attempt is signed in for here.
         Ok(Some(
             if self.asks_before_signing_in && self.call.attempts() == 0 {
                 credentials::resolve_without_signing_in(profile)?
