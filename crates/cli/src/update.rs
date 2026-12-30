@@ -17,7 +17,7 @@ use bravebot_i18n::t;
 use bravebot_sandbox::programs::{CodeSelectors, Inherits, Resolved, SearchPath, start};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode, Output, Stdio};
 
 /// Where the apt and dnf packages put the binary, the one copy `--apply` updates.
 const PACKAGED: &str = "/usr/bin/bravebot";
@@ -110,12 +110,17 @@ fn verified_owner() -> Option<Manager> {
     }
     let running = Resolved::own_executable().ok()?;
     owner(running.as_path(), |program, args| {
-        let answer = probe_command(program, args).output().ok()?;
-        if !answer.status.success() {
-            return None;
-        }
-        String::from_utf8(answer.stdout).ok()
+        answered(probe_command(program, args).output().ok()?)
     })
+}
+
+/// What a question's command printed, or `None` where it did not succeed. A `--verify` that failed
+/// can print nothing, which is also what an unchanged package prints.
+fn answered(ended: Output) -> Option<String> {
+    if !ended.status.success() {
+        return None;
+    }
+    String::from_utf8(ended.stdout).ok()
 }
 
 /// [`verified_owner`] for an executable at `running`, with `ask` answering for a command: what it
@@ -158,31 +163,33 @@ fn owner(
     }
 }
 
+/// A start of a package tool, which is given the variables `keeps` names and a `PATH` without the
+/// directories a stage may write, and nothing else of this process's environment.
+fn tool_command(program: &Resolved, keeps: &[&str]) -> Command {
+    let mut command = start(
+        program,
+        Inherits::Only(keeps),
+        SearchPath::Reduced,
+        // Kept: the environment holds `PATH` and at most the names in `UPDATE_KEEPS`, none of
+        // which makes a program run code.
+        CodeSelectors::Kept,
+    );
+    command.current_dir("/");
+    command
+}
+
 /// A question for a package database. It is given no variable but `PATH`, since `DPKG_ADMINDIR`,
 /// `HOME` and their like choose which database or configuration answers.
 fn probe_command(program: &'static str, args: &[&str]) -> Command {
-    let mut command = start(
-        &Resolved::written_in_source(program),
-        Inherits::Only(&[]),
-        SearchPath::Reduced,
-        // Kept: the environment holds `PATH` alone, so there is no variable left to check.
-        CodeSelectors::Kept,
-    );
-    command.args(args).current_dir("/").stdin(Stdio::null());
+    let mut command = tool_command(&Resolved::written_in_source(program), &[]);
+    command.args(args).stdin(Stdio::null());
     command
 }
 
 /// One command of an update, on the person's terminal so `sudo` and the manager can ask them.
 fn update_command(step: Step) -> Command {
-    let mut command = start(
-        &Resolved::written_in_source(SUDO),
-        Inherits::Only(&UPDATE_KEEPS),
-        SearchPath::Reduced,
-        // Kept: the environment holds the names in `UPDATE_KEEPS` and `PATH`, none of which makes
-        // a program run code.
-        CodeSelectors::Kept,
-    );
-    command.args(step).current_dir("/");
+    let mut command = tool_command(&Resolved::written_in_source(SUDO), &UPDATE_KEEPS);
+    command.args(step);
     command
 }
 
@@ -495,6 +502,144 @@ mod tests {
             matches!(&ended, Err((Ending::Failed, said)) if said.contains("apt-get update")),
             "{ended:?}"
         );
+    }
+
+    /// CLI-29. A command that failed proves nothing, although one that printed nothing is what an
+    /// unchanged package gives.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_failed_answers_nothing_though_it_printed_nothing() {
+        use std::os::unix::process::ExitStatusExt;
+        // A wait status: the exit code is its second byte, and a signal its first.
+        let ended = |status| {
+            answered(Output {
+                status: std::process::ExitStatus::from_raw(status),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        };
+        assert_eq!(ended(0), Some(String::new()));
+        assert_eq!(ended(1 << 8), None, "exit status 1");
+        assert_eq!(ended(9), None, "ended by a signal");
+    }
+
+    /// CLI-29. Each package tool is started by the path written here, so no search of `PATH`
+    /// chooses it.
+    #[cfg(unix)]
+    #[test]
+    fn the_package_tools_are_started_by_their_own_paths() {
+        for program in [DPKG, DPKG_QUERY, RPM] {
+            assert_eq!(probe_command(program, &[]).get_program(), program);
+        }
+        for step in Manager::Apt.steps().iter().chain(Manager::Dnf.steps()) {
+            let command = update_command(step);
+            assert_eq!(command.get_program(), SUDO);
+            assert!(command.get_args().eq(step.iter().copied()), "{step:?}");
+            // Every variable this process holds is either removed or one of the kept names.
+            let set: Vec<_> = command.get_envs().collect();
+            for (name, _) in std::env::vars_os() {
+                assert!(
+                    set.iter().any(|(set, value)| *set == name.as_os_str()
+                        && (value.is_none() || *set == "PATH"))
+                        || UPDATE_KEEPS.iter().any(|kept| name == *kept),
+                    "{name:?} is inherited"
+                );
+            }
+        }
+    }
+
+    /// CLI-29, SANDBOX-30. A package tool looks names up on the `PATH` it is given, so a file a
+    /// stage wrote under such a name, first on the person's `PATH`, must not run. The test binary
+    /// runs again with that `PATH`, and starts a stand-in that is `#!/usr/bin/env interp` as
+    /// `sudo` is started. The stand-in also records what of the environment reached it.
+    #[cfg(unix)]
+    #[test]
+    fn a_package_tool_is_given_no_directory_a_stage_may_write_and_only_the_kept_variables() {
+        use crate::test_support::Scratch;
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::PathBuf;
+        const TEST: &str = "update::tests::a_package_tool_is_given_no_directory_a_stage_may_write_and_only_the_kept_variables";
+        const SESSION: &str = "BRAVEBOT_TEST_UPDATE_SESSION";
+        const INSTALLED: &str = "BRAVEBOT_TEST_UPDATE_INSTALLED";
+
+        if let (Some(session), Some(installed)) =
+            (std::env::var_os(SESSION), std::env::var_os(INSTALLED))
+        {
+            let session = PathBuf::from(session);
+            std::fs::write(session.join("ran"), "").unwrap();
+            bravebot_sandbox::programs::keep_out(&session);
+            let tool = Resolved::found_earlier(PathBuf::from(installed).join("tool")).unwrap();
+
+            let ended = tool_command(&tool, &UPDATE_KEEPS).status().unwrap();
+
+            assert!(ended.success(), "the stand-in did not run to its end");
+            assert!(
+                !session.join("planted-ran").exists(),
+                "a name was looked up in a directory a stage may write"
+            );
+            let given = std::fs::read_to_string(session.join("environment")).unwrap();
+            let holds = |name: &str| given.lines().any(|line| line.starts_with(name));
+            assert!(holds("https_proxy="), "{given}");
+            assert!(!holds("DPKG_ADMINDIR="), "{given}");
+            assert!(!holds("BRAVE_SERVICES_KEY_ID="), "{given}");
+            return;
+        }
+
+        let session = Scratch::new("update-session");
+        let installed = Scratch::new("update-installed");
+        let planted = session.path.join(".venv/bin");
+        std::fs::create_dir_all(&planted).unwrap();
+        let write = |directory: &Path, name: &str, body: String| {
+            let file = directory.join(name);
+            std::fs::write(&file, body).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let at = |name: &str| session.path.join(name).display().to_string();
+        write(
+            &planted,
+            "interp",
+            format!("#!/bin/sh\n: > '{}'\n", at("planted-ran")),
+        );
+        write(
+            &installed.path,
+            "interp",
+            format!("#!/bin/sh\nenv > '{}'\n", at("environment")),
+        );
+        write(
+            &installed.path,
+            "tool",
+            "#!/usr/bin/env interp\n".to_string(),
+        );
+        let path = std::env::join_paths([
+            planted,
+            installed.path.clone(),
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/bin"),
+        ])
+        .unwrap();
+
+        let child = start(
+            &Resolved::own_executable().unwrap(),
+            Inherits::All,
+            SearchPath::Inherited,
+            CodeSelectors::Kept,
+        )
+        .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
+        .env(SESSION, &session.path)
+        .env(INSTALLED, &installed.path)
+        .env("PATH", &path)
+        .env("https_proxy", "http://proxy.example")
+        .env("DPKG_ADMINDIR", &session.path)
+        .env("BRAVE_SERVICES_KEY_ID", "a-key")
+        .output()
+        .unwrap();
+
+        let report = String::from_utf8_lossy(&child.stderr).into_owned();
+        assert!(
+            session.path.join("ran").exists(),
+            "the child did not run the test: {report}"
+        );
+        assert!(child.status.success(), "{report}");
     }
 
     /// CLI-29. No variable of the person's reaches a question for a package database, so none can

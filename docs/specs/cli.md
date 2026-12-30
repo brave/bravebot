@@ -2222,6 +2222,9 @@ Accepted costs of `--apply`:
 `verified-by: bravebot_cli::update::a_yes_runs_the_commands_the_question_showed`
 `verified-by: bravebot_cli::update::anything_but_a_yes_runs_nothing`
 `verified-by: bravebot_cli::update::an_unproven_copy_or_no_terminal_runs_nothing`
+`verified-by: bravebot_cli::update::a_command_that_failed_answers_nothing_though_it_printed_nothing`
+`verified-by: bravebot_cli::update::the_package_tools_are_started_by_their_own_paths`
+`verified-by: bravebot_cli::update::a_package_tool_is_given_no_directory_a_stage_may_write_and_only_the_kept_variables`
 `verified-by: bravebot_cli::update::a_command_that_fails_stops_the_update`
 `verified-by: bravebot_cli::update::a_package_database_is_asked_without_the_persons_environment`
 `verified-by: bravebot_config::install::each_installation_is_updated_the_way_it_was_installed`
