@@ -7543,8 +7543,8 @@ where
     if let Some(line) = task.check.as_ref().filter(|_| !stopped) {
         // An ordinary `run` call of this delegate that the driver makes: the same compile, rules,
         // sandbox and confirmer. At the workspace root, whatever directory the delegate's last
-        // line was in. Its result goes to the person and nowhere else, and only whether it exited
-        // zero is kept (DELEGATE-74).
+        // line was in. What it prints goes to the person and nowhere else, and of its result only
+        // how it ended is kept (DELEGATE-74).
         state.run_directory = tools::RunDirectory::at(inputs.workspace.root());
         let call = bravebot_aichat::protocol::ToolCall {
             id: None,
@@ -7562,7 +7562,18 @@ where
         let reserved = round_steps::reserved_by(delegates);
         let running = round_steps::running_of(delegates);
         let (quarantine, reads) = conversation.for_a_tool();
-        let output = tools::dispatch_with(
+        // What surrounds a call the loop makes surrounds this one, so the command it runs is
+        // counted and timed, and a checkout it ran in is kept (CHECKOUT-15, GROUND-1).
+        policy.call_began();
+        let mut asking = crate::confirm::Timed::new(confirmer);
+        let ran_at = Instant::now();
+        let wait_mark = policy.file_authority().wait_mark();
+        let untagged = tools::file_wait_tag("run")
+            .map(|tag| policy.exchange_file_authority(policy.file_authority().tagged(tag)));
+        if let Some(stop) = &task.stop {
+            stop.note_tool(Some("run"));
+        }
+        let mut output = tools::dispatch_with(
             policy,
             &mut round_steps::tools_for_a_call(
                 inputs,
@@ -7579,17 +7590,51 @@ where
                 reserved,
                 running,
             ),
-            &mut crate::confirm::Timed::new(confirmer),
+            &mut asking,
             reporter,
             &call,
             None,
         );
         policy.call_ended("run");
-        state.worked.checked = output.verdict;
-        state.worked.ran_a_program |= output.ran_a_program;
-        if output.changed_a_file {
-            state.worked.changed_at.get_or_insert(state.steps);
+        if let Some(stop) = &task.stop {
+            stop.note_tool(None);
         }
+        if let Some(untagged) = untagged {
+            policy.exchange_file_authority(untagged);
+        }
+        let took = ran_at.elapsed();
+        let waits = policy.file_authority().waits_after(wait_mark);
+        let file_wait = crate::timing::blocked_since(waits.clone(), ran_at);
+        let file_wait_by_tool = crate::timing::share_by_tool(
+            &waits,
+            &[],
+            crate::timing::Interval::since(ran_at),
+            file_wait,
+        );
+        round_steps::after_a_call(
+            scope,
+            inputs,
+            plan,
+            state,
+            match &grown {
+                Some((system, _)) => system,
+                None => &plan.system,
+            },
+            reporter,
+            delegates,
+            confirming,
+            reporting,
+            recording,
+            // A `run` call attaches no picture, and no request follows to carry one.
+            &mut Vec::new(),
+            &call,
+            took,
+            asking.waited(),
+            file_wait,
+            file_wait_by_tool,
+            &mut output,
+        );
+        state.worked.checked = output.verdict;
     }
     Ok(completion)
 }

@@ -4250,7 +4250,7 @@ The `delegateChecks` setting maps a definition's name to a program and its argum
 `{"fixer": ["make", "test"]}`. It is read from `~/.bravebot/settings.json` and the file
 `--settings` names only. A project or local file's is ignored and reported. An entry that is not a
 list of strings with a non-blank first word refuses the delegate, and the person is told. A
-definition with no entry is run as before.
+definition with no entry has no check: nothing is run after its delegates and nothing is recorded.
 
 **Why.** The entry names a program the driver runs, so a checkout's file would be choosing it.
 
@@ -4265,15 +4265,18 @@ When a delegate whose definition has a check ends, the driver runs the check as 
 delegate at its workspace root: the same rules, confinement and confirmer, so a delegate that holds
 no `run` and a check the person refuses give no result. Every argument is quoted. A delegate the
 person stopped, or whose turn was stopped, is not checked. A definition that declares an answer
-shape is not checked, and the person is told.
+shape is not checked, and the person is told. The check is accounted for as any call of the delegate
+is: it is counted among the commands it ran ([GROUND-1](grounding.md#GROUND-1)), a checkout it ran in
+is kept ([CHECKOUT-15](checkouts.md#CHECKOUT-15)), and as the last command that ran it is what the
+failed-command loop reads ([OPEN-1](open-loops.md#OPEN-1)).
 
-Only how the check ended is read ([RUN-13](tools/run.md#RUN-13)). It goes three places: a fixed
-sentence after the delegate's report, for the planner and the person; a `delegate_check` event in
-the trail; and, where the check ran to its end, one line holding the definition's name, the model
-and `pass`, appended to `delegate-outcomes/` under the person's state directory for the working
-directory. No incognito session writes the line, and a reply from another model than the one named
-is not recorded ([DELEGATE-22](#DELEGATE-22)). What the check prints reaches no planner and no
-record.
+Only how the check ended is read ([RUN-13](tools/run.md#RUN-13)). Besides that accounting it goes
+three places: a fixed sentence after the delegate's report, for the planner and the person; a
+`delegate_check` event in the trail; and, where the check ran to its end, one line holding the
+definition's name, the model and `pass`, appended to `delegate-outcomes/` under the person's state
+directory for the working directory. No incognito session writes the line, and a reply from another
+model than the one named is not recorded ([DELEGATE-22](#DELEGATE-22)). What the check prints
+reaches no planner and no record.
 
 **It starts no other attempt and picks no model.** The check runs code the delegate and the checkout
 may have written, so whether it exits zero is something a file nobody vouched for can set.
@@ -4287,6 +4290,8 @@ check passes is therefore not built. Nothing reads the record back.
 `verified-by: bravebot_agent::delegate_checks::what_a_check_prints_changes_no_verdict_and_reaches_no_model`
 `verified-by: bravebot_agent::delegate_checks::the_record_names_the_model_the_delegate_ran_on`
 `verified-by: bravebot_agent::delegate_checks::a_check_the_person_refuses_records_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_check_that_does_not_run_to_its_end_records_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_checkout_only_the_check_ran_in_is_kept_and_the_check_is_counted`
 `verified-by: bravebot_agent::delegate_checks::a_delegate_that_may_not_run_programs_has_no_check_result`
 `verified-by: bravebot_agent::delegate_checks::a_delegate_the_person_stopped_is_not_checked`
 `verified-by: bravebot_agent::delegate_checks::a_check_a_rule_allows_runs_with_no_prompt`
@@ -4298,6 +4303,7 @@ check passes is therefore not built. Nothing reads the record back.
 `verified-by: bravebot_agent::delegate_checks::a_check_is_written_as_a_line_of_quoted_words`
 `verified-by: bravebot_agent::delegate_checks::outcomes_recorded_at_once_are_all_kept`
 `verified-by: bravebot_agent::delegate_checks::roots_whose_readable_names_collide_have_separate_records`
+`verified-by: bravebot_agent::delegate_checks::a_root_that_is_not_utf8_has_a_record_apart_from_its_lossy_lookalike`
 `verified-by: bravebot_agent::delegate_checks::the_record_is_readable_by_its_owner_only`
 
 ## Known costs

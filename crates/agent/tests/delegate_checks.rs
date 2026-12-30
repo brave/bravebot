@@ -206,6 +206,43 @@ fn a_delegate_in_a_checkout_is_checked_there_and_recorded_for_the_repository() {
     );
 }
 
+/// DELEGATE-74: the check is a command of the delegate, so it is counted, and a checkout only the
+/// check ran in is kept (CHECKOUT-15).
+///
+/// Rejects: a check run outside the accounting of a call, after which the checkout is removed with
+/// whatever the check wrote there and the planner is told that no command ran.
+#[test]
+fn a_checkout_only_the_check_ran_in_is_kept_and_the_check_is_counted() {
+    let mut fixture = Fixture::new("checks-checkout-kept");
+    repository::commit_files(&fixture.work.path, &[("README", "committed\n")], "first");
+    fixture.spawn = serde_json::json!({"kind": "fixer", "task": TASK, "isolation": "checkout"});
+    fixture.check = check(&["test", "-f", "README"]);
+
+    let ran = fixture.turn(|_| say(reply_with("finished")));
+    assert_eq!(fixture.recorded(), [outcome("small", true)]);
+    assert!(ran.planner_read("was kept at"));
+    assert!(!ran.planner_read("since nothing was done in it"));
+    assert!(ran.planner_read("It ran 1 command and made"));
+}
+
+/// DELEGATE-74: a check that started and did not run to its end, here one a signal ended, is
+/// neither a pass nor a failure.
+///
+/// Rejects: a result read from whether the line succeeded, under which a killed or timed-out check
+/// is recorded as a failure of the model.
+#[cfg(unix)]
+#[test]
+fn a_check_that_does_not_run_to_its_end_records_nothing() {
+    let mut fixture = Fixture::new("checks-killed");
+    fixture.check = check(&["sh", "-c", "kill -KILL $$"]);
+
+    let ran = fixture.turn(|_| say(reply_with("finished")));
+    assert_eq!(ran.runs, 1);
+    assert!(ran.planner_read("It ran 1 command and made"), "it started");
+    assert!(ran.planner_read("The check the person set for it gave no result"));
+    assert!(fixture.recorded().is_empty());
+}
+
 /// DELEGATE-74: a delegate the person stopped is not checked.
 ///
 /// Rejects: a stopped delegate whose check runs and records an outcome. The check is allowed by a
@@ -222,7 +259,7 @@ fn a_delegate_the_person_stopped_is_not_checked() {
 }
 
 /// DELEGATE-74: an allow rule runs the check with no prompt, as it would any `run` line. It is the
-/// control for the stopped case below.
+/// control for the stopped case above.
 ///
 /// Rejects: a check that asks whatever the rules say, and the stopped case passing because the rule
 /// never matched.

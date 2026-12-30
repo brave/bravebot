@@ -1509,8 +1509,9 @@ pub fn run(
         }
     }
 
-    // Whether the check exited zero is the one thing about it that is read, and it goes into a
-    // fixed sentence, the trail and the record. Nothing chooses what runs by it (DELEGATE-74).
+    // How the check ended is the one thing about it that is read. The delegate's loop counted it as
+    // it does any command, and here it goes into a fixed sentence, the trail and the record.
+    // Nothing chooses what runs by it (DELEGATE-74).
     let checked = check.map(|_| {
         let model = ran_on
             .model

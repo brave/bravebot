@@ -100,6 +100,21 @@ mod tests {
         assert!(written.contains("small"), "{written}");
     }
 
+    /// DELEGATE-74: a root whose name is not UTF-8 has its own file, apart from the one for its
+    /// lossy rendering.
+    ///
+    /// Rejects: a key built from `to_string_lossy`, under which the two share a file.
+    #[cfg(unix)]
+    #[test]
+    fn a_root_that_is_not_utf8_has_a_record_apart_from_its_lossy_lookalike() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let home = Path::new("/state");
+        let raw = Path::new(std::ffi::OsStr::from_bytes(b"/work/p-\xff"));
+        let lookalike = Path::new("/work/p-\u{FFFD}");
+        assert_eq!(raw.to_string_lossy(), lookalike.to_string_lossy());
+        assert_ne!(path(home, raw), path(home, lookalike));
+    }
+
     /// DELEGATE-74: outcomes recorded at once by many delegates are all kept whole.
     ///
     /// Rejects: a rewrite of the whole file, and a line written in more than one append.
@@ -141,7 +156,10 @@ mod tests {
         assert_eq!(mode(&path(&home, root)), 0o600);
     }
 
-    /// Every word of the check reaches the line quoted, a quote included.
+    /// DELEGATE-73: the check runs the words the person wrote, so no character of one is read as
+    /// shell syntax, a pattern or a variable.
+    ///
+    /// Rejects: words joined with spaces, and a quote inside a word left to end its quoting.
     #[test]
     fn a_check_is_written_as_a_line_of_quoted_words() {
         let words = ["test", "-f", "it's $HOME *", ""].map(str::to_string);
