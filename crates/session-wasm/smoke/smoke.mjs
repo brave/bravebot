@@ -28,6 +28,9 @@ if (flag !== '--id') {
   writeFileSync(join(directory, 'package.json'), '{"type":"module"}\n')
   process.on('exit', () => rmSync(directory, { recursive: true, force: true }))
 }
+// The second process the random-part check starts has its clock stopped, so the only thing that can
+// make its id differ from the first's is the client's random source.
+if (flag === '--id') Date.now = () => 0
 const core = await import(pathToFileURL(join(directory, 'bravebot_session_wasm.js')).href)
 core.initSync({ module: new WebAssembly.Module(readFileSync(join(directory, 'bravebot_session_wasm_bg.wasm'))) })
 
@@ -147,10 +150,19 @@ if (flag === '--id') {
   assert.equal(cut.code, 'internal')
   assert.match(cut.messageId, /^[0-9a-f]+-[0-9a-f]+-[0-9a-f]{16}$/)
 
-  const bad = await caught(session3.decide(-1, 'approve', '[]'))
-  assert.equal(bad.name, 'UnsupportedError')
+  // An argument that is not what it is described as is refused before anything is sent, and a
+  // number that would be rounded to reach a request is refused rather than answering another question.
+  const before = unknown.sent.length
+  for (const request of [-1, 4.5, 2 ** 53 + 2, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const bad = await caught(session3.decide(request, 'approve', '[]'))
+    assert.equal(bad.name, 'UnsupportedError', `decide(${request})`)
+    const answered = await caught(session3.answer(request, '[]'))
+    assert.equal(answered.name, 'UnsupportedError', `answer(${request})`)
+  }
   const names = await caught(session3.answerTrust(true, 'not json'))
   assert.equal(names.name, 'UnsupportedError')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(unknown.sent.length, before, 'a refused argument sent nothing')
 }
 
 // Every deadline is run or taken back: none waits in Rust or in JavaScript once its request ends.
@@ -194,7 +206,7 @@ if (flag === '--id') {
 }
 
 // The random part of a message id differs from one process to the next, though the time and the
-// count may be the same.
+// count are the same: both processes run with their clocks stopped.
 {
   const ids = [0, 1].map(() => {
     const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), directory, '--id'], { encoding: 'utf8' })

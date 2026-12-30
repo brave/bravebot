@@ -323,7 +323,7 @@ The id of a send is made of the time in milliseconds, the count of sends, and 64
 **Why.** The standard library's hasher keys are the same in every process on that target, so two clients that start in the same millisecond with the same count would make the same id. The system clock panics when it is read there.
 
 `verified-by: bravebot_session_client::client::random_bits_for_the_same_count_and_time_differ_between_calls`
-`verified-by: by-construction (the WebAssembly binding's smoke test starts two processes and compares the random part of their ids)`
+`verified-by: by-construction (the WebAssembly binding's smoke test starts two processes with their clocks stopped and compares the random part of their ids)`
 
 <a id="CLIENT-23"></a>
 ### CLIENT-23: a request of any method can be sent for diagnosis, and it gives no authority the host does not

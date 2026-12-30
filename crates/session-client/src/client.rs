@@ -2332,8 +2332,9 @@ mod tests {
     /// A message id only has to differ from the client's other ids, and the random bits are what
     /// keep two clients that start in the same millisecond with the same count apart.
     ///
-    /// Rejects random bits that repeat for the same inputs, as the standard library's keys do in
-    /// every process on the browser-style WebAssembly target.
+    /// Rejects random bits that repeat for the same inputs on the machine's own build. The
+    /// WebAssembly build takes its bits from another source, and the Node smoke test of
+    /// `crates/session-wasm` is what rejects that source repeating from one process to the next.
     #[test]
     fn random_bits_for_the_same_count_and_time_differ_between_calls() {
         let millis = now_millis();
