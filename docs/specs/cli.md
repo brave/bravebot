@@ -2261,14 +2261,21 @@ The prompt is the one argument after the flag. It arrives whole, as a paste does
 a terminal draws as nothing are removed from it and counted as they are from a paste
 ([pasting.md](pasting.md)), and a carriage return, alone or before a line break, becomes one line
 break. Otherwise its line breaks and indentation are kept, and only the space around it is trimmed,
-as from a typed line. `-i` composes with every flag taken out of the line before anything dispatches
-on it, as a bare `bravebot` does, `--dangerously-skip-permissions` and `--agent` among them. It
-comes first among the rest, and is refused with the status for an argument (CLI-6), before the
-terminal is taken, when no prompt follows it, when the prompt is blank or opens with `-` and holds no
-whitespace, when anything but `--model` and `--effort` follows the prompt, when either has no value,
-when it follows a one-shot run's own options, and when it follows another way of starting a session:
-`--resume`, `--continue`, `--fork`, `--from-pr` or `--bg`. It is refused the same way where stdin or stdout is not a terminal, and the refusal names
-`-p`.
+as from a typed line.
+
+`--model <name>` and `--effort <level>` go before `-i`, after the prompt, or both, in either order.
+Where one is given more than once the last is used, so one after the prompt replaces one before
+`-i`. `-i` composes with every flag taken out of the line before anything dispatches on it, as a
+bare `bravebot` does, `--dangerously-skip-permissions` and `--agent` among them. Those and
+`--model` and `--effort` are all that may come before it.
+
+The line is refused with the status for an argument (CLI-6), before the terminal is taken, when no
+prompt follows `-i`, when the prompt is blank or opens with `-` and holds no whitespace, when
+anything but `--model` and `--effort` follows the prompt, when either has no value, when a one-shot
+run's own option or a task comes before `-i`, and when it follows another way of starting a
+session: `--resume`, `--continue`, `--fork`, `--from-pr` or `--bg`. Where a one-shot run's option
+came before `-i`, the refusal names the first such option and says it belongs with `-p`. It is
+refused the same way where stdin or stdout is not a terminal, and the refusal names `-p`.
 
 **Why.** A script that hands somebody a task to watch otherwise has the one-shot run, which nobody
 can interrupt or follow up, and a bare session, which waits for the task to be typed. Sending the
@@ -2283,26 +2290,28 @@ characters nothing draws, and sent unchanged it would reach the planner as words
 A flag of its own rather than the positional prompt, because scripts call `bravebot "<task>"` as the
 one-shot it is, and opening the interface there would leave them waiting at a screen nobody reads.
 
-`--model <name>` and `--effort <level>` may follow the prompt, in either order. They are read as a
-one-shot run reads them (CLI-9, CLI-16), so a blank name or a word that is no level is refused with
-the status for an argument. The session opens on them over every file and every pick recorded by
-`/model` and `/effort` ([BACKEND-11](backends.md#BACKEND-11), [BACKEND-43](backends.md#BACKEND-43)),
-and they record nothing: the line describes this start, so the next session opens on the pick it
-would have had without it, and the two commands change the model and the level once the session is
-open. A model that nothing serves or that the machine-level layer refuses ends the start before the
-terminal is taken, as it does a one-shot run, and names the file that refused
-([BACKEND-48](backends.md#BACKEND-48)). They follow the prompt rather than precede it because a
-one-shot run takes its first word that is no option as the task, and `-i` behind a task's options is
-refused for that reason.
+`--model` and `--effort` are read as a one-shot run reads them (CLI-9, CLI-16), so a blank name or
+a word that is no level is refused with the status for an argument. The session opens on them over
+every file and every pick recorded by `/model` and `/effort`
+([BACKEND-11](backends.md#BACKEND-11), [BACKEND-43](backends.md#BACKEND-43)), and they record
+nothing: the line describes this start, so the next session opens on the pick it would have had
+without it, and the two commands change the model and the level once the session is open. A model
+that nothing serves or that the machine-level layer refuses ends the start before the terminal is
+taken, as it does a one-shot run, and names the file that refused
+([BACKEND-48](backends.md#BACKEND-48)). They are accepted on either side because options are
+usually written before the arguments they qualify, and a launcher that added `--model` in front of
+`-i` was refused. Only the two, each with its value, are read past on the way to `-i`, so a
+one-shot run's `-i` is still never taken as the task it was not.
 
-Anything else after the prompt is refused rather than ignored, for the reason CLI-13 refuses a
-settings path that is not a file. `--file` and the other options for a task describe a one-shot run,
-and a session that dropped them would run without what the line asked for. The prompt is one
-argument because a prompt a script assembled holds line breaks and indentation that are part of it,
-and joining words would flatten them. After another way of starting, `-i` would be dropped by one
-that reads no further than its value, read as the start of a one-shot run's arguments by another, or
-sent as the first word of a background session's prompt, and none of those is the session the line
-asked for.
+Any other option of a one-shot run is refused rather than ignored, on either side of the prompt,
+for the reason CLI-13 refuses a settings path that is not a file. `--file` and the rest describe a
+one-shot run, and a session that dropped them would run without what the line asked for. A refusal
+names the option, so that somebody whose line holds several knows which one to move. The prompt is
+one argument because a prompt a script assembled holds line breaks and indentation that are part of
+it, and joining words would flatten them. After another way of starting, `-i` would be dropped by
+one that reads no further than its value, read as the start of a one-shot run's arguments by
+another, or sent as the first word of a background session's prompt, and none of those is the
+session the line asked for.
 
 Refused without a terminal rather than run as a one-shot, because the line asked for somebody to
 watch the task and be able to stop it. A one-shot in its place, with `--dangerously-skip-permissions`,
@@ -2318,11 +2327,15 @@ record nothing. Only `-i` takes them from the line.
 `verified-by: bravebot_cli::main::anything_else_after_the_prompt_is_refused_by_name`
 `verified-by: bravebot_cli::main::a_model_and_a_level_after_the_prompt_reach_the_session`
 `verified-by: bravebot_cli::main::a_blank_model_or_an_unknown_level_after_the_prompt_is_refused`
+`verified-by: bravebot_cli::main::a_model_and_a_level_before_the_flag_are_read_as_ones_after_the_prompt`
+`verified-by: bravebot_cli::main::a_line_that_is_not_i_behind_a_model_and_a_level_is_left_as_typed`
+`verified-by: bravebot_cli::main::a_flag_given_no_value_before_the_session_flag_is_refused_and_takes_no_other_word`
 `verified-by: bravebot_tui::persist::a_model_and_a_level_the_command_line_named_are_recorded_nowhere`
 `verified-by: bravebot_cli::running::a_model_given_to_a_session_on_a_prompt_that_nothing_serves_ends_the_start`
 `verified-by: bravebot_cli::main::a_session_flag_behind_a_tasks_options_is_refused_rather_than_run_as_the_task`
 `verified-by: bravebot_cli::main::a_session_flag_beside_another_way_of_starting_is_refused`
 `verified-by: bravebot_cli::running::a_session_on_a_prompt_is_refused_where_there_is_no_terminal_and_sends_nothing`
+`verified-by: bravebot_cli::running::a_model_and_a_level_before_the_session_flag_compose_with_the_other_flags`
 `verified-by: bravebot_tui::app::tests::remainder::a_prompt_from_the_command_line_loses_what_a_paste_loses_and_is_sent_once`
 `verified-by: bravebot_tui::app::tests::remainder::a_brief_over_a_typed_line_keeps_the_line_and_the_new_session_sends_the_brief`
 

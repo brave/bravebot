@@ -65,10 +65,11 @@ use crate::flags::{
     ACCEPT_EDITS, AUTO, BYPASS_APPROVALS_AND_SANDBOX, DISABLE_QUARANTINE, INCOGNITO, LAYOUT, SAFE,
     SKIP_PERMISSIONS, TASK_FLAGS, TakenOut, VET, bypass_made_unreachable, continues_with_a_task,
     disable_quarantine_refusal, flag_named, interactive_out_of_place, is_a_one_shot,
-    opens_a_session, sandbox_refusal, starts_no_program, take_agent, take_flag, take_links,
-    take_log_level, take_run_network, take_sandbox, take_sandbox_filesystem, take_settings,
-    take_system_prompts, take_tool_limit, take_valued, wants_json, what_layout_does_not_go_with,
-    without_a_definition, without_a_prompt_to_give, without_a_tool_set_to_limit,
+    opens_a_session, put_interactive_first, sandbox_refusal, starts_no_program, take_agent,
+    take_flag, take_links, take_log_level, take_run_network, take_sandbox, take_sandbox_filesystem,
+    take_settings, take_system_prompts, take_tool_limit, take_valued, wants_json,
+    what_layout_does_not_go_with, without_a_definition, without_a_prompt_to_give,
+    without_a_tool_set_to_limit,
 };
 use crate::invocation::{
     Given, Invocation, approve_input_lines_conflict, background_choice, input_lines_conflict,
@@ -412,11 +413,6 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     // Taken out beside `--agent`, for its reason: it names what the session it opens is about.
     let links = take_links(args)
         .map_err(|complaint| stopped_before_the_turn(as_json, Ending::Argument, complaint))?;
-    // Read before `--layout` leaves the line. Once it has, an empty line opens a session, and the
-    // conflict with a link would not be reached.
-    let links_need_a_session =
-        links != bravebot_tui::app::Links::default() && !opens_a_session(args);
-
     // Taken out here for the same reason: a session, a session in lines, a resumed session and a
     // one-shot run all carry the words the same way (CLI-19).
     let prompts = take_system_prompts(args)
@@ -443,6 +439,9 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     // `--plain` and hide it. A list that is refused is not taken out, and the refusal is returned
     // after the layout's own, which is the order a line that breaks both already met.
     let tool_limit = take_tool_limit(args);
+    // After every flag that composes with `-i` is out, so the `--model` and `--effort` typed before
+    // it lead what is left, and before anything below reads the first argument (CLI-31).
+    put_interactive_first(args);
     if layout.is_some()
         && let Some(other) = what_layout_does_not_go_with(
             args.first().map(String::as_str),
@@ -461,7 +460,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
             t!(cli_layout_not_with, other = other).to_string(),
         ));
     }
-    if links_need_a_session {
+    if links != bravebot_tui::app::Links::default() && !opens_a_session(args) {
         return Err(stopped_before_the_turn(
             as_json,
             Ending::Argument,
@@ -7170,6 +7169,14 @@ mod tests {
             (&["--continue", "-i"][..], "--continue"),
             (&["-c", "-i", "carry on"][..], "-c"),
             (&["--bg", "-i", "fix the tests"][..], "--bg"),
+            (
+                &["--model", "opus", "--resume", "abc", "-i", "go"][..],
+                "--resume",
+            ),
+            (
+                &["--effort", "high", "--fork", "abc", "-i", "go"][..],
+                "--fork",
+            ),
         ] {
             assert_eq!(
                 interactive_out_of_place(&args(typed)),
@@ -7179,6 +7186,7 @@ mod tests {
         }
         for typed in [
             &["-i", "fix it"][..],
+            &["--model", "opus", "--resume", "abc"][..],
             &["--resume", "abc"][..],
             &["permissions", "check", "Bash", "grep", "-i", "needle"][..],
             &["--bg", "explain what -i does"][..],
@@ -7187,21 +7195,158 @@ mod tests {
         }
     }
 
-    /// CLI-31. `-i` behind a task's options is refused rather than read as the task. A one-shot run
-    /// takes its first word that is no option as the prompt, so `bravebot --model opus -i` would run
-    /// the task `-i` with nobody watching, and `bravebot --model opus -i "fix it"` would be refused
-    /// over `fix it` with nothing said about where `-i` goes.
+    /// CLI-31. `--model` and `--effort` typed before `-i` reach the session as ones typed after the
+    /// prompt do, and one after the prompt replaces one before it.
+    #[test]
+    fn a_model_and_a_level_before_the_flag_are_read_as_ones_after_the_prompt() {
+        let asked = |model: Option<&str>, effort| AskedFor {
+            model: model.map(str::to_string),
+            effort,
+        };
+        for (typed, expected) in [
+            (
+                &["--model", "opus", "-i", "fix it"][..],
+                asked(Some("opus"), None),
+            ),
+            (
+                &["--effort", "high", "--interactive", "fix it"][..],
+                asked(None, Some(Effort::High)),
+            ),
+            (
+                &["--effort", "low", "--model", "brave/x", "-i", "fix it"][..],
+                asked(Some("brave/x"), Some(Effort::Low)),
+            ),
+            (
+                &["--model", "a", "--model", "b", "-i", "fix it"][..],
+                asked(Some("b"), None),
+            ),
+            (
+                &["--model", "a", "-i", "fix it", "--model", "b"][..],
+                asked(Some("b"), None),
+            ),
+            (
+                &["--model", "a", "-i", "fix it", "--effort", "max"][..],
+                asked(Some("a"), Some(Effort::Max)),
+            ),
+        ] {
+            let mut line = args(typed);
+            put_interactive_first(&mut line);
+            assert!(
+                line[0] == "-i" || line[0] == "--interactive",
+                "{typed:?}: {line:?}"
+            );
+            assert_eq!(
+                prompt_to_open_on(&line[1..]),
+                Ok(("fix it".to_string(), expected)),
+                "{typed:?}"
+            );
+        }
+    }
+
+    /// CLI-31. Only `--model` and `--effort` are read past on the way to `-i`. A line holding
+    /// anything else first stays a one-shot run's, which refuses the `-i` in it.
+    #[test]
+    fn a_line_that_is_not_i_behind_a_model_and_a_level_is_left_as_typed() {
+        for typed in [
+            &[][..],
+            &["--model", "opus"][..],
+            &["--model", "opus", "fix it"][..],
+            &["--model", "opus", "--file", "a.txt", "-i", "fix it"][..],
+            &["--model", "opus", "-p", "-i"][..],
+            &["--advisor", "reviewer", "-i", "fix it"][..],
+            &["fix it", "--model", "opus", "-i"][..],
+            &["permissions", "check", "Bash", "grep", "-i", "needle"][..],
+        ] {
+            let mut line = args(typed);
+            put_interactive_first(&mut line);
+            assert_eq!(line, args(typed));
+        }
+    }
+
+    /// CLI-31. A `--model` or `--effort` that `-i` directly follows has no value and is refused,
+    /// as a blank one is. Moving the pair must not hand the flag another word of the line, and must
+    /// not leave `--model` to be taken as the prompt of a `-i` that was given none. Without the
+    /// move, `--model -i hello` ran the task `hello` on a model named `-i`.
+    #[test]
+    fn a_flag_given_no_value_before_the_session_flag_is_refused_and_takes_no_other_word() {
+        for (typed, refused) in [
+            (
+                &["--model", "-i", "hello"][..],
+                Some(t!(cli_model_needs_a_name).to_string()),
+            ),
+            (
+                &["--model", "-i", "hello", "--model", "opus"][..],
+                Some(t!(cli_model_needs_a_name).to_string()),
+            ),
+            (
+                &["--model", "", "-i", "hello"][..],
+                Some(t!(cli_model_needs_a_name).to_string()),
+            ),
+            (
+                &["--effort", "--interactive", "hello"][..],
+                effort_level(None).err(),
+            ),
+            (
+                &["--effort", "turbo", "-i", "hello"][..],
+                effort_level(Some(&"turbo".to_string())).err(),
+            ),
+            (
+                &["--model", "opus", "-i"][..],
+                Some(t!(cli_interactive_needs_a_prompt).to_string()),
+            ),
+            (
+                &["--model", "opus", "-i", "--json"][..],
+                Some(t!(cli_interactive_needs_a_prompt).to_string()),
+            ),
+        ] {
+            let mut line = args(typed);
+            put_interactive_first(&mut line);
+            assert_eq!(
+                prompt_to_open_on(&line[1..]).err(),
+                refused,
+                "{typed:?}: {line:?}"
+            );
+        }
+    }
+
+    /// CLI-31. `-i` behind a task or one of its options is refused rather than read as the task,
+    /// which `bravebot -p -i` would otherwise run with nobody watching. The refusal names the
+    /// first flag that does not go before `-i`, so that a line holding several says which to move.
     #[test]
     fn a_session_flag_behind_a_tasks_options_is_refused_rather_than_run_as_the_task() {
-        let refused = t!(cli_interactive_not_with_a_task).to_string();
-        for typed in [
-            &["--model", "opus", "-i"][..],
-            &["--model", "opus", "--interactive", "fix it"][..],
-            &["-p", "fix it", "-i"][..],
+        for (typed, refused) in [
+            (
+                &["--model", "opus", "--file", "a.txt", "-i", "fix it"][..],
+                t!(cli_interactive_not_after, flag = "--file"),
+            ),
+            (
+                &["--trace", "--advisor", "a", "--interactive", "fix it"][..],
+                t!(cli_interactive_not_after, flag = "--trace"),
+            ),
+            (
+                &["-p", "fix it", "-i"][..],
+                t!(cli_interactive_not_after, flag = "-p"),
+            ),
+            (
+                &["fix it", "--resume", "abc", "-i"][..],
+                t!(cli_interactive_not_with_another_start, flag = "--resume"),
+            ),
+            (
+                &["--model", "opus", "--plain", "-i", "fix it"][..],
+                t!(cli_interactive_not_with_another_start, flag = "--plain"),
+            ),
+            (
+                &["--model", "opus", "--nonsense", "-i", "fix it"][..],
+                t!(cli_unknown_option, flag = "--nonsense"),
+            ),
+            (
+                &["- one item", "-i"][..],
+                t!(cli_interactive_not_with_a_task).to_string(),
+            ),
         ] {
             assert_eq!(
                 parse_invocation(&args(typed)).err(),
-                Some(refused.clone()),
+                Some(refused),
                 "{typed:?}"
             );
         }
