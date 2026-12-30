@@ -4265,8 +4265,11 @@ definition with no entry has no check: nothing is run after its delegates and no
 When a delegate whose definition has a check ends, the driver runs the check as a `run` call of that
 delegate at its workspace root: the same rules, confinement and confirmer, so a delegate that holds
 no `run` and a check the person refuses give no result. Every argument is quoted. A delegate the
-person stopped, or whose turn was stopped, is not checked. A definition that declares an answer
-shape is not checked, and the person is told. The check is accounted for as any call of the delegate
+person or the planner stopped is not checked, and where it still reports, the check is reported as
+giving no result. One whose turn was stopped is not checked either. A delegate that ends with
+an error instead of a report, such as a model request the service refused, is not checked either:
+nothing is run, and no sentence, event or line is written for it. A definition that declares an
+answer shape is not checked, and the person is told. The check is accounted for as any call of the delegate
 is: it is counted among the commands it ran ([GROUND-1](grounding.md#GROUND-1)), a checkout it ran in
 is kept ([CHECKOUT-15](checkouts.md#CHECKOUT-15)), and as the last command that ran it is what the
 failed-command loop reads ([OPEN-1](open-loops.md#OPEN-1)).
@@ -4276,7 +4279,11 @@ three places: a fixed sentence after the delegate's report, for the planner and 
 `delegate_check` event in the trail; and, where the check ran to its end, one line holding the
 definition's name, the model and `pass`, appended to `delegate-outcomes/` under the person's state
 directory for the working directory. No incognito session writes the line. What the check prints
-reaches no planner and no record.
+is shown to the person as any command's output is, and reaches no planner and no record.
+
+What the person types beside their answer to the check's prompt
+([PROMPT-12](prompting.md#PROMPT-12)) is given to the planner that started the delegate, after its
+report.
 
 The record holds one model, so two runs write no line. One is a delegate that a skill moved to
 another model ([SKILL-15](skills.md#SKILL-15)), which ran on two; the sentence and the event name the
@@ -4300,6 +4307,11 @@ check passes is therefore not built. Nothing reads the record back.
 `verified-by: bravebot_agent::delegate_checks::a_checkout_only_the_check_ran_in_is_kept_and_the_check_is_counted`
 `verified-by: bravebot_agent::delegate_checks::a_delegate_that_may_not_run_programs_has_no_check_result`
 `verified-by: bravebot_agent::delegate_checks::a_delegate_the_person_stopped_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_the_planner_stopped_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_that_ends_in_an_error_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::the_check_runs_at_the_root_after_the_delegate_ran_elsewhere`
+`verified-by: bravebot_agent::delegate_checks::what_a_check_prints_is_shown_to_the_person`
+`verified-by: bravebot_agent::delegate_checks::a_note_typed_at_the_check_reaches_the_planner`
 `verified-by: bravebot_agent::delegate_checks::a_check_a_rule_allows_runs_with_no_prompt`
 `verified-by: bravebot_agent::delegate_checks::a_cancelled_turn_checks_nothing`
 `verified-by: bravebot_agent::delegate_checks::a_pass_from_a_substituted_model_is_not_recorded`

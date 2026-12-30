@@ -11,7 +11,7 @@ mod repository;
 #[path = "../test-support/checks.rs"]
 mod checks;
 use checks::{
-    Fixture, Said, TASK, check, definition, reply_with, say, skill, tool_request, writes,
+    Fixture, Said, TASK, check, definition, refused, reply_with, say, skill, tool_request, writes,
 };
 
 fn outcome(model: &str, pass: bool) -> (String, bool) {
@@ -309,6 +309,7 @@ fn a_delegate_the_person_stopped_is_not_checked() {
     assert_eq!(ran.models(), ["small"]);
     assert_eq!(ran.runs, 0);
     assert!(fixture.recorded().is_empty());
+    assert!(ran.planner_read("The check the person set for it gave no result"));
 }
 
 /// DELEGATE-74: an allow rule runs the check with no prompt, as it would any `run` line. It is the
@@ -352,5 +353,108 @@ fn a_delegate_that_may_not_run_programs_has_no_check_result() {
     let ran = fixture.turn(|_| say(reply_with("finished")));
     assert_eq!(ran.models(), ["small"]);
     assert_eq!(ran.runs, 0);
+    assert!(fixture.recorded().is_empty());
+    assert!(ran.planner_read("The check the person set for it gave no result"));
+}
+
+/// DELEGATE-74, PROMPT-12: what the person types beside their answer to the check's prompt reaches
+/// the planner that started the delegate.
+///
+/// Rejects: the note dropped with the check's result, or kept inside the delegate, whose run has
+/// ended.
+#[test]
+fn a_note_typed_at_the_check_reaches_the_planner() {
+    for (name, answer, told) in [
+        (
+            "checks-note-declined",
+            bravebot_agent::RunDecision::reject(),
+            "The user declined this and wrote: USE-THE-OTHER-TARGET",
+        ),
+        (
+            "checks-note-approved",
+            bravebot_agent::RunDecision::approve(),
+            "The user approved this and wrote: USE-THE-OTHER-TARGET",
+        ),
+    ] {
+        let mut fixture = Fixture::new(name);
+        fixture.run = answer.with_note("USE-THE-OTHER-TARGET");
+
+        let ran = fixture.turn(|_| say(reply_with("finished")));
+        assert_eq!(ran.runs, 1);
+        assert!(ran.planner_read(told), "{name}: the planner was not told");
+    }
+}
+
+/// DELEGATE-74: what the check prints is shown to the person as any command's output is.
+///
+/// Rejects: a check whose output reaches nobody, so the person cannot see why it failed.
+#[test]
+fn what_a_check_prints_is_shown_to_the_person() {
+    let mut fixture = Fixture::new("checks-shown");
+    fixture.check = check(&["sh", "-c", "echo PRINTED-BY-THE-CHECK; exit 1"]);
+
+    let ran = fixture.turn(|_| say(reply_with("finished")));
+    let shown: Vec<(Vec<String>, bool)> = ran
+        .printed
+        .iter()
+        .map(|printed| (printed.lines.clone(), printed.read_by_the_planner))
+        .collect();
+    assert_eq!(shown, [(vec!["PRINTED-BY-THE-CHECK".to_string()], false)]);
+}
+
+/// DELEGATE-74: the check runs at the workspace root, whatever directory the delegate's last line
+/// was in.
+///
+/// Rejects: the check run in `sub`, which holds no `done.txt`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_check_runs_at_the_root_after_the_delegate_ran_elsewhere() {
+    let mut fixture = Fixture::new("checks-elsewhere");
+    std::fs::create_dir(fixture.work.path.join("sub")).expect("the subdirectory");
+    fixture.allow = vec!["Bash(true)".to_string(), "Bash(test *)".to_string()];
+
+    let requests = std::sync::atomic::AtomicUsize::new(0);
+    let ran = fixture.turn(move |_| {
+        say(
+            match requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => tool_request("write_file", r#"{"path":"done.txt","contents":"X"}"#),
+                1 => tool_request("run", r#"{"command":"true","directory":"sub"}"#),
+                _ => reply_with("finished"),
+            },
+        )
+    });
+    assert!(ran.planner_read("It ran 2 commands"), "both lines ran");
+    assert_eq!(fixture.recorded(), [outcome("small", true)]);
+}
+
+/// DELEGATE-74: a delegate that ends with an error instead of a report is not checked.
+///
+/// Rejects: a check run over half-done work, or its failure recorded against the model for a
+/// request the service refused.
+#[test]
+fn a_delegate_that_ends_in_an_error_is_not_checked() {
+    let mut fixture = Fixture::new("checks-errored");
+    fixture.allow = vec!["Bash(test *)".to_string()];
+
+    let ran = fixture.turn(|_| refused());
+    assert!(!ran.models().is_empty());
+    assert!(ran.trail.is_empty(), "{:?}", ran.trail);
+    assert!(ran.printed.is_empty(), "{:?}", ran.printed);
+    assert!(fixture.recorded().is_empty());
+    assert!(!ran.planner_read("The check the person set for it"));
+}
+
+/// DELEGATE-74: a delegate the planner stopped is not checked, and is reported as giving no result.
+///
+/// Rejects: only the person's stop skipping the check.
+#[test]
+fn a_delegate_the_planner_stopped_is_not_checked() {
+    let mut fixture = Fixture::new("checks-planner-stopped");
+    fixture.planner_stops_each_delegate = true;
+    fixture.allow = vec!["Bash(test *)".to_string()];
+
+    let ran = fixture.turn(|_| say(reply_with("as far as I got")));
+    assert!(ran.printed.is_empty(), "{:?}", ran.printed);
+    assert!(ran.planner_read("The check the person set for it gave no result"));
     assert!(fixture.recorded().is_empty());
 }

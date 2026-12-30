@@ -1074,7 +1074,8 @@ pool name refuses the whole board. A pool grants no permission and does not lift
 
 For the delegate definition `fixer`, give a program and its arguments. When a `fixer` delegate
 finishes, bravebot runs that check in its workspace and says after the delegate's report whether it
-passed or failed, and on which model. It does not retry the delegate or change its model.
+passed or failed, and on which model. It does not retry the delegate or change its model. A delegate
+that was stopped, or that ended with an error, is not checked.
 
 The check is an ordinary command of the delegate: your permission rules apply, and you are asked
 where you would be asked for any command. A one-shot run needs an allow rule for it. A check that

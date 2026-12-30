@@ -708,6 +708,8 @@ pub struct Checked {
     pub model: String,
     /// Whether the check exited zero, where it ran to its end.
     pub passed: Option<bool>,
+    /// What the person typed beside their answer to the check's prompt (PROMPT-12).
+    pub note: Option<Labelled<String>>,
 }
 
 /// Everything about a delegate that was settled before it existed.
@@ -1550,7 +1552,11 @@ pub fn run(
             reporter.notice(said.clone());
             notices.push(said);
         }
-        Checked { model, passed }
+        Checked {
+            model,
+            passed,
+            note: worked.check_note.clone(),
+        }
     });
 
     Ended {

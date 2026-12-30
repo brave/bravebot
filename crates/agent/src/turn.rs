@@ -1482,6 +1482,9 @@ pub(crate) struct Worked {
     /// What the check of a delegate said, where it ran to its end (DELEGATE-74). Read by the
     /// thread of that delegate and not taken into a parent's record by `adopt`.
     pub(crate) checked: Option<bool>,
+    /// What the person typed beside their answer to the check's prompt (PROMPT-12), for the planner
+    /// that started the delegate. Not taken into a parent's record by `adopt`.
+    pub(crate) check_note: Option<Labelled<String>>,
     /// The model a skill moved a delegate onto, where one did (SKILL-15). Read by the thread of that
     /// delegate, for what is said and recorded about its check (DELEGATE-74), and not taken into a
     /// parent's record by `adopt`.
@@ -2383,6 +2386,57 @@ fn told_and_drawn_report<S: Sink>(
     }
 }
 
+/// What the person typed beside an answer, in the form a planner is given it (PROMPT-12).
+fn the_persons_note<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    told: &Labelled<String>,
+    quarantine: &mut bravebot_core::slot::SlotStore,
+) -> Option<String> {
+    match policy.present(
+        "tool_result",
+        bravebot_core::SlotId::new("note"),
+        "the user's note",
+        told,
+        quarantine,
+    ) {
+        Ok(presented) if presented.is_visible() => Some(presented.for_context().clone()),
+        _ => None,
+    }
+}
+
+/// Send what a command printed to the person, where the call ran one.
+fn report_printed<S: Sink, R: Reporter>(
+    policy: &mut Policy<'_, S>,
+    reporter: &mut R,
+    output: &tools::Output,
+    read_by_the_planner: bool,
+) {
+    let Some(command) = &output.printed_by else {
+        return;
+    };
+    // Released once, by dispatch, for the finished call; the same lines are reported here. A
+    // result that did not come through dispatch's release is released now.
+    let (lines, total) = match output.printed.clone() {
+        Some(printed) => (printed.lines, printed.total),
+        None => released_lines(
+            policy,
+            &output.tool,
+            &output.text,
+            KEPT_LINES,
+            KEPT_WIDTH,
+            false,
+        ),
+    };
+    reporter.printed(crate::report::Printed {
+        command: command.line.clone(),
+        lines,
+        total,
+        read_by_the_planner,
+        outcome: command.outcome.clone(),
+        job: command.job.clone(),
+    });
+}
+
 /// Take back every delegate that has finished, or wait for one where `wait` is set.
 ///
 /// A report reaches the planner as a message of its own rather than as the result of the call
@@ -2653,6 +2707,19 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     ),
                 );
                 let from = provenance_of(&presented, "delegate report");
+                // What the person typed at the check's prompt, which was asked inside the
+                // delegate, goes to the planner that started it (DELEGATE-74, PROMPT-12).
+                let typed = delegated
+                    .checked
+                    .as_ref()
+                    .and_then(|checked| checked.note.as_ref())
+                    .and_then(|told| the_persons_note(policy, told, conversation.quarantine()));
+                let body = match typed {
+                    Some(typed) => {
+                        format!("{body}\n\nAbout the check the person set for it: {typed}")
+                    }
+                    None => body,
+                };
                 let incomplete = delegate_validation::not_passed(delegated.validation);
                 (note, body, incomplete, Some(reported), from)
             }
@@ -7040,30 +7107,12 @@ where
                 // whichever way the label went: what the planner may read decides what enters
                 // a model's context, and a screen is not a context. It is their directory,
                 // and a line saying "12 lines, quarantined" does not tell them what ran.
-                if let Some(command) = &output.printed_by {
-                    // Released once, by dispatch, for the finished call; the same lines are
-                    // reported here. A result that did not come through dispatch's release is
-                    // released now.
-                    let (lines, total) = match output.printed.clone() {
-                        Some(printed) => (printed.lines, printed.total),
-                        None => released_lines(
-                            policy,
-                            &output.tool,
-                            &output.text,
-                            KEPT_LINES,
-                            KEPT_WIDTH,
-                            false,
-                        ),
-                    };
-                    reporter.printed(crate::report::Printed {
-                        command: command.line.clone(),
-                        lines,
-                        total,
-                        read_by_the_planner: matches!(presented, Presentation::Visible(_)),
-                        outcome: command.outcome.clone(),
-                        job: command.job.clone(),
-                    });
-                }
+                report_printed(
+                    policy,
+                    reporter,
+                    &output,
+                    matches!(presented, Presentation::Visible(_)),
+                );
 
                 // How a run ended, for the caller, and in front of what it printed so that a
                 // long log does not bury the verdict. Said from the exit codes and the clock,
@@ -7409,23 +7458,12 @@ where
             // What the person typed beside their answer to the question this call asked, after the
             // result and in their own words (PROMPT-12). Trusted, so it is shown whatever the
             // result was: a result held back as a reference is still followed by the note.
-            let note = match &output.told {
-                Some(told) => match policy.present(
-                    "tool_result",
-                    bravebot_core::SlotId::new("note"),
-                    "the user's note",
-                    told,
-                    conversation.quarantine(),
-                ) {
-                    Ok(presented) if presented.is_visible() => {
-                        Some(format!("\n\n{}", presented.for_context()))
-                    }
-                    _ => None,
-                },
-                None => None,
-            };
+            let note = output
+                .told
+                .as_ref()
+                .and_then(|told| the_persons_note(policy, told, conversation.quarantine()));
             let body = match note {
-                Some(note) => format!("{body}{note}"),
+                Some(note) => format!("{body}\n\n{note}"),
                 None => body,
             };
 
@@ -7552,8 +7590,8 @@ where
     if let Some(line) = task.check.as_ref().filter(|_| !stopped) {
         // An ordinary `run` call of this delegate that the driver makes: the same compile, rules,
         // sandbox and confirmer. At the workspace root, whatever directory the delegate's last
-        // line was in. What it prints goes to the person and nowhere else, and of its result only
-        // how it ended is kept (DELEGATE-74).
+        // line was in. What it prints goes to the person and nowhere else. Of its result only how
+        // it ended is kept (DELEGATE-74), with what the person typed at its prompt (PROMPT-12).
         state.run_directory = tools::RunDirectory::at(inputs.workspace.root());
         let call = bravebot_aichat::protocol::ToolCall {
             id: None,
@@ -7643,7 +7681,9 @@ where
             file_wait_by_tool,
             &mut output,
         );
+        report_printed(policy, reporter, &output, false);
         state.worked.checked = output.verdict;
+        state.worked.check_note = output.told.take();
     }
     Ok(completion)
 }

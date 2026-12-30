@@ -54,6 +54,11 @@ pub fn say(reply: String) -> Said {
     }
 }
 
+/// A request the service refuses, which ends a delegate with an error instead of a report.
+pub fn refused() -> Said {
+    say("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string())
+}
+
 /// Serve the turn's `spawn` call and then its closing words, and give each delegate request to
 /// `delegate`. Every request body is reported.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -101,6 +106,10 @@ fn serve(
                 } else {
                     delegate(&asked)
                 };
+                if said.reply.starts_with("HTTP/") {
+                    let _ = stream.write_all(said.reply.as_bytes());
+                    return;
+                }
                 let frames = mock_model::as_sse(&said.reply).replace(
                     "test-model",
                     said.answered_as.as_deref().unwrap_or(&asked.model),
@@ -134,12 +143,15 @@ pub struct Fixture {
     pub work: Scratch,
     pub home: Scratch,
     pub workspace: Workspace,
-    /// The `delegateChecks` entry for `fixer`, or none. `Some(None)` is one that cannot be used.
+    /// The `delegateChecks` entry set for `entry_for`, or none. `Some(None)` is one that cannot be
+    /// used.
     pub check: Option<Option<Vec<String>>>,
     /// The definition the `delegateChecks` entry is for.
     pub entry_for: &'static str,
     /// Stop each delegate as it starts, as the person's `x` in its view does.
     pub stop_each_delegate: bool,
+    /// Stop each delegate as it starts, as the planner's `job_output` with `kill` does.
+    pub planner_stops_each_delegate: bool,
     /// Permission allow rules, under which a line runs with no question.
     pub allow: Vec<String>,
     /// The `spawn_agent` call the turn makes.
@@ -157,6 +169,8 @@ pub struct Ran {
     pub runs: usize,
     /// What the person was told.
     pub notices: Vec<String>,
+    /// What the person was shown of each command's output.
+    pub printed: Vec<bravebot_agent::report::Printed>,
 }
 
 impl Ran {
@@ -209,6 +223,7 @@ pub fn check(words: &[&str]) -> Option<Option<Vec<String>>> {
 struct Watching {
     kept: bravebot_agent::report::RecordingReporter,
     stop_each_delegate: bool,
+    planner_stops_each_delegate: bool,
 }
 
 impl bravebot_agent::report::Reporter for Watching {
@@ -218,9 +233,16 @@ impl bravebot_agent::report::Reporter for Watching {
         self.kept.notice(text);
     }
 
+    fn printed(&mut self, output: bravebot_agent::report::Printed) {
+        self.kept.printed(output);
+    }
+
     fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
         if self.stop_each_delegate {
             delegation.stop.request();
+        }
+        if self.planner_stops_each_delegate {
+            delegation.stop.request_by_planner();
         }
     }
 }
@@ -246,6 +268,7 @@ impl Fixture {
             check: check(&["test", "-f", "done.txt"]),
             entry_for: "fixer",
             stop_each_delegate: false,
+            planner_stops_each_delegate: false,
             allow: Vec::new(),
             spawn: serde_json::json!({"kind": "fixer", "task": TASK}),
             run: RunDecision::approve(),
@@ -268,6 +291,7 @@ impl Fixture {
         let mut reporter = Watching {
             kept: Default::default(),
             stop_each_delegate: self.stop_each_delegate,
+            planner_stops_each_delegate: self.planner_stops_each_delegate,
         };
         let outcome = turn::resume(
             &config,
@@ -304,6 +328,7 @@ impl Fixture {
                 .collect(),
             runs: confirmer.runs.len(),
             notices: reporter.kept.notices,
+            printed: reporter.kept.printed,
         }
     }
 
