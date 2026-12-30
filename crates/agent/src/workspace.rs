@@ -5492,6 +5492,7 @@ impl Workspace {
             left_out: made.left_out,
             source: self.clone(),
             carried: std::sync::OnceLock::new(),
+            as_made: TreeMark::take(&delegate.root, &|_| false),
         }));
         Ok(delegate)
     }

@@ -139102,35 +139102,53 @@ fn a_record_over_a_directory_that_cannot_be_listed_is_not_complete() {
 /// Runs a delegate in a checkout whose one line is `line`, with `distrusted` outside the map's
 /// trust where given, and returns the trail, what the person was told and every request.
 #[cfg(unix)]
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_delegate_whose_checkout_is_kept(
     test: &str,
     line: &str,
     distrusted: Option<&str>,
 ) -> (RecordingSink, Vec<String>, Vec<String>) {
+    a_delegate_whose_checkout_is_kept_after(test, Vec::new(), "checkout", line, distrusted)
+}
+
+/// [`a_delegate_whose_checkout_is_kept`] with the parent making the calls of `first` before it
+/// spawns the delegate with `isolation`.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_whose_checkout_is_kept_after(
+    test: &str,
+    first: Vec<String>,
+    isolation: &str,
+    line: &str,
+    distrusted: Option<&str>,
+) -> (RecordingSink, Vec<String>, Vec<String>) {
     let scratch = Scratch::new(test);
     let home = Scratch::new(&format!("{test}-home"));
-    repository::commit_files(
-        &scratch.path,
-        &[
-            ("make.sh", "echo PROGRAM-BYTES > \"zq-$1-output.dat\"\n"),
-            ("vendor/theirs.js", "theirs\n"),
-        ],
-        "first",
-    );
-    let workspace = Workspace::new(&scratch.path).expect("workspace");
-    let (endpoint, received) = serve_by_marker(vec![
+    let files = [
+        ("make.sh", "echo PROGRAM-BYTES > \"zq-$1-output.dat\"\n"),
+        ("vendor/theirs.js", "theirs\n"),
+        (".gitignore", "*.log\n"),
+        // Puts a link to another directory where the checkout was.
         (
-            "PARENT-OF-A-KEPT-CHECKOUT",
-            vec![
-                tool_request(
-                    "spawn_agent",
-                    r#"{"kind":"worker","task":"CHILD-THAT-RUNS","isolation":"checkout"}"#,
-                ),
-                reply_with("waiting"),
-                reply_with("done"),
-            ],
+            "relink.sh",
+            "d=$(pwd -P); mv \"$d\" \"$d-moved\" && mkdir \"$d-other\" \
+             && echo x > \"$d-other/zq-behind.dat\" && ln -s \"$d-other\" \"$d\"\n",
         ),
+    ];
+    repository::commit_files(&scratch.path, &files, "first");
+    // A carry compares the working tree with the commit, so the tree holds the commit's files.
+    repository::check_out(&scratch.path, &files);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut parent = first;
+    parent.extend([
+        tool_request(
+            "spawn_agent",
+            &format!(r#"{{"kind":"worker","task":"CHILD-THAT-RUNS","isolation":"{isolation}"}}"#),
+        ),
+        reply_with("waiting"),
+        reply_with("done"),
+    ]);
+    let (endpoint, received) = serve_by_marker(vec![
+        ("PARENT-OF-A-KEPT-CHECKOUT", parent),
         (
             "CHILD-THAT-RUNS",
             vec![
@@ -139240,6 +139258,68 @@ fn a_kept_checkouts_record_names_a_file_a_program_committed_there() {
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0].1.paths, ["zq-kept-output.dat"]);
     assert!(records[0].1.complete, "{records:?}");
+}
+
+/// TRACE-14: a file git ignores is in the record with the others, since a line in a checkout has
+/// no record of its own.
+///
+/// Rejects a record made from the checkout's status alone, which leaves an ignored file out and
+/// says it is complete.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkouts_record_names_a_file_git_ignores() {
+    let (sink, _told, _asked) = a_delegate_whose_checkout_is_kept(
+        "changed-paths-ignored",
+        "sh make.sh kept && cp make.sh zq-ignored.log",
+        None,
+    );
+
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].1.paths, ["zq-ignored.log", "zq-kept-output.dat"]);
+    assert!(records[0].1.complete, "{records:?}");
+}
+
+/// TRACE-14: an ignored file the parent wrote and carried into the checkout is in the record,
+/// as the rest of what was carried is.
+///
+/// Rejects listing the checkout after the carry, which leaves the file out: the status does not
+/// list it and nothing changed it afterwards.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkouts_record_names_an_ignored_file_carried_into_it() {
+    let (sink, _told, _asked) = a_delegate_whose_checkout_is_kept_after(
+        "changed-paths-carried-ignored",
+        vec![tool_request(
+            "write_file",
+            r#"{"path":"zq-carried.log","contents":"noted"}"#,
+        )],
+        "checkout_with_changes",
+        "cat make.sh",
+        None,
+    );
+
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].1.paths, ["zq-carried.log"]);
+    assert!(records[0].1.complete, "{records:?}");
+}
+
+/// TRACE-14: a program that leaves a link where its checkout was does not have the record name
+/// what is behind the link.
+///
+/// Rejects reading the status or listing the files through that link, which names another tree's
+/// files as the checkout's.
+#[cfg(unix)]
+#[test]
+fn a_kept_checkout_replaced_by_a_link_is_not_listed_through_it() {
+    let (sink, _told, _asked) =
+        a_delegate_whose_checkout_is_kept("changed-paths-relinked", "sh relink.sh", None);
+
+    let records = changed_records(&sink);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert!(records[0].1.paths.is_empty(), "{records:?}");
+    assert!(!records[0].1.complete, "{records:?}");
 }
 
 /// TRACE-14: a kept checkout has its record where nothing in it differs from the commit, so

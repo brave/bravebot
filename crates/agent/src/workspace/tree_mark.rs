@@ -80,25 +80,46 @@ impl TreeMark {
     /// marks having been taken below `root`. Not complete where either mark left something
     /// unread, and empty and not complete where either could not be taken in full.
     pub(crate) fn changed(&self, later: &Self, root: &Path) -> Changed {
-        let (Some(before), Some(after)) = (&self.files, &later.files) else {
-            return Changed {
-                paths: Vec::new(),
-                omitted: 0,
-                complete: false,
-            };
-        };
-        let differing: BTreeSet<&PathBuf> = before
-            .iter()
-            .filter(|(path, entry)| after.get(*path) != Some(*entry))
-            .map(|(path, _)| path)
-            .chain(after.keys().filter(|path| !before.contains_key(*path)))
-            .collect();
-        let (paths, omitted) = listed_paths(differing.into_iter().map(|path| {
-            let below = path.strip_prefix(root).unwrap_or(path).to_str()?;
-            Some(bravebot_core::spelling::to_slash(below, super::BACKSLASH_SEPARATES).into_owned())
-        }));
+        self.changed_with(later, root, BTreeSet::new())
+    }
+
+    /// [`TreeMark::changed`] with `listed`, paths already spelled as this spells them, counted
+    /// among the files that differ, each once.
+    pub(crate) fn changed_with(
+        &self,
+        later: &Self,
+        root: &Path,
+        mut listed: BTreeSet<String>,
+    ) -> Changed {
+        let mut not_text = 0;
+        let mut whole = false;
+        if let (Some(before), Some(after)) = (&self.files, &later.files) {
+            whole = !self.unread && !later.unread;
+            let differing: BTreeSet<&PathBuf> = before
+                .iter()
+                .filter(|(path, entry)| after.get(*path) != Some(*entry))
+                .map(|(path, _)| path)
+                .chain(after.keys().filter(|path| !before.contains_key(*path)))
+                .collect();
+            for path in differing {
+                match path.strip_prefix(root).unwrap_or(path).to_str() {
+                    Some(below) => {
+                        let spelled =
+                            bravebot_core::spelling::to_slash(below, super::BACKSLASH_SEPARATES);
+                        listed.insert(spelled.into_owned());
+                    }
+                    None => not_text += 1,
+                }
+            }
+        }
+        let (paths, omitted) = listed_paths(
+            listed
+                .into_iter()
+                .map(Some)
+                .chain(std::iter::repeat_n(None, not_text)),
+        );
         Changed {
-            complete: omitted == 0 && !self.unread && !later.unread,
+            complete: omitted == 0 && whole,
             paths,
             omitted,
         }

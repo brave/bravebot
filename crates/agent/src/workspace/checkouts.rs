@@ -193,6 +193,9 @@ pub struct CheckoutInfo {
     /// What was carried into it from the working directory, set once by the call that gave the
     /// checkout to its delegate (CHECKOUT-23).
     pub(super) carried: std::sync::OnceLock<super::carry::Carried>,
+    /// The checkout's files as the commit's were written, before anything was carried into it
+    /// (TRACE-14).
+    pub(super) as_made: super::TreeMark,
 }
 
 impl CheckoutInfo {
@@ -302,8 +305,9 @@ impl CheckoutInfo {
     /// The files of a kept checkout that differ from the commit it was made at, for the trail
     /// (TRACE-14). Read once, when the delegate's end is taken, through the workspace it was made
     /// from and on the terms of [`Workspace::checkout_status`], whether or not a program has
-    /// committed there since. Where the status is declined, the record names no file and is not
-    /// complete.
+    /// committed there since. The status leaves out what git ignores, so the files that differ
+    /// from how the checkout was made are added to what it lists. Where the status is declined,
+    /// the record names no file and is not complete.
     ///
     /// The names are a program's to choose. The caller writes them to the trail and nowhere else.
     pub(crate) fn changed_since_commit<S: Sink>(
@@ -313,18 +317,26 @@ impl CheckoutInfo {
         let operation = bravebot_core::event::ChangeOperation::Checkout {
             made_for: self.made.delegate,
         };
-        let status = self
-            .source
-            .checkout_status_since_made(policy, &self.made.id);
+        // A program can leave a link where the checkout was, and both reads would follow it into
+        // another tree, so neither is made then.
+        let status = std::fs::symlink_metadata(self.path())
+            .is_ok_and(|meta| meta.is_dir())
+            .then(|| {
+                self.source
+                    .checkout_status_since_made(policy, &self.made.id)
+            });
         let (paths, omitted, complete) = match status {
-            Ok(listing) => {
-                let differing: std::collections::BTreeSet<String> =
-                    listing.changed.into_iter().chain(listing.removed).collect();
-                let (paths, omitted) =
-                    super::tree_mark::listed_paths(differing.into_iter().map(Some));
-                (paths, omitted, listing.complete && omitted == 0)
+            Some(Ok(listing)) => {
+                let listed = listing.changed.into_iter().chain(listing.removed).collect();
+                let now = super::TreeMark::take(self.path(), &|_| false);
+                let found = self.as_made.changed_with(&now, self.path(), listed);
+                (
+                    found.paths,
+                    found.omitted,
+                    found.complete && listing.complete,
+                )
             }
-            Err(_) => (Vec::new(), 0, false),
+            Some(Err(_)) | None => (Vec::new(), 0, false),
         };
         bravebot_core::event::ChangedPaths {
             operation,
