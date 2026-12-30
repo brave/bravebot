@@ -15,6 +15,7 @@ use crate::provider::{
     Provider, RESPONSES_SDK,
 };
 use serde_json::{Map, Value};
+use std::ffi::OsString;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
@@ -287,14 +288,19 @@ pub struct Places {
 impl Places {
     /// Where the sources are for this process.
     pub fn from_env() -> Self {
-        Self::from_lookup(|name| std::env::var(name).ok())
+        Self::from_lookup(|name| std::env::var_os(name))
     }
 
     /// Where the sources are, given what the variables hold.
     ///
     /// Nothing where the platform names no profile directory, or names a relative one (STATE-2's
     /// rule): there is then no directory that is the person's own to read from.
-    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+    pub fn from_lookup<V: Into<OsString>>(lookup: impl Fn(&str) -> Option<V>) -> Self {
+        let exported = |name: &str| lookup(name).map(Into::<OsString>::into);
+        // `OPENCODE_DB` is a path, so it is taken as the OS holds it: read as text, a name that
+        // is not UTF-8 would open the default database in its place.
+        let database = exported("OPENCODE_DB").filter(|value| !value.is_empty());
+        let lookup = |name: &str| exported(name).and_then(|value| value.into_string().ok());
         let named = |name: &str| lookup(name).filter(|value| !value.is_empty());
         let absolute = |name: &str| named(name).map(PathBuf::from).filter(|p| p.is_absolute());
         let Some(profile) = crate::settings::PROFILE_VARIABLES
@@ -326,7 +332,7 @@ impl Places {
 
         // opencode reads OPENCODE_DB as the database's own path, a relative one against its data
         // directory and never against the working directory.
-        let sessions = data.join(named("OPENCODE_DB").unwrap_or_else(|| "opencode.db".into()));
+        let sessions = data.join(database.unwrap_or_else(|| "opencode.db".into()));
 
         let servers = vec![
             (
@@ -2312,6 +2318,25 @@ mod tests {
             !places.files().any(|file| file == data.join("opencode.db")),
             "setup would open the session database"
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+
+            let text = environment(&home.path, &[]);
+            let holding = |database: OsString| {
+                Places::from_lookup(|name| match name {
+                    "OPENCODE_DB" => Some(database.clone()),
+                    _ => text(name).map(OsString::from),
+                })
+                .opencode_sessions
+                .expect("a path")
+            };
+            let bytes = OsString::from_vec(b"db-\xff".to_vec());
+            let lookalike = OsString::from("db-\u{FFFD}");
+            assert_eq!(holding(bytes.clone()), data.join(&bytes));
+            assert_eq!(holding(lookalike.clone()), data.join(&lookalike));
+            assert_ne!(holding(bytes), holding(lookalike));
+        }
     }
 
     /// IMPORT-2: an absolute `XDG_DATA_HOME` is where opencode keeps `auth.json`, and a relative

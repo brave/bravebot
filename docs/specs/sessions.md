@@ -1880,9 +1880,12 @@ second copy a no-op without a field in the record that every earlier build would
 `verified-by: bravebot_session::import::opencode::only_this_workspaces_own_sessions_are_found_and_once_each`
 `verified-by: bravebot_session::import::opencode::a_copy_shows_the_words_sends_none_and_grants_nothing`
 `verified-by: bravebot_session::import::opencode::a_database_that_cannot_be_read_is_not_an_empty_one`
+`verified-by: bravebot_session::import::opencode::nothing_that_draws_or_reorders_is_taken_from_either_layout`
+`verified-by: bravebot_cli::session_import::a_refused_database_and_what_sqlite_said_of_it_are_drawn_as_pictures`
 `verified-by: bravebot_cli::session_import::the_words_after_the_tool_say_what_to_copy`
 `verified-by: bravebot_cli::session_import::a_muddled_request_is_refused_rather_than_guessed_at`
 `verified-by: bravebot_cli::running::a_claude_code_session_is_copied_once_and_only_when_asked`
+`verified-by: bravebot_cli::running::a_resumed_opencode_copy_sends_none_of_its_words_and_carries_no_trust`
 `verified-by: bravebot_ui_bridge::fork::a_fork_never_moves_copied_words_into_the_request`
 
 <a id="SESSION-33"></a>
@@ -2240,8 +2243,7 @@ stay behind because they were given for work that the brief describes only in wo
 - **Records tagged as imported are not read by an earlier build.** The tag is a new word in the
   record, and a build that has not heard of it refuses the record rather than reading it as
   something it is not.
-- **Only Claude Code is read.** opencode keeps its sessions in a database file and no reader for
-  one is built.
+- **Only Claude Code and opencode are read.** No other program's sessions have a reader.
 - **The other places that tell the person how to resume a session print no flags.** The Sessions
   screen reopens a session from another directory by starting the program again with `--resume
   <id>` or `--fork <id>` and nothing else (`arguments()` in `crates/cli/src/reopen.rs`,

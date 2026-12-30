@@ -33,7 +33,8 @@ pub fn opencode(database: &Path, project: &Path) -> Result<Vec<Found>, Unreadabl
     if matches!(database.try_exists(), Ok(false)) {
         return Ok(Vec::new());
     }
-    // No URI flag, so the path is only ever a file's name.
+    // The bundled SQLite reads a name starting `file:` as a URI whatever the flags, which the
+    // absolute path `Places` gives never does.
     let connection = Connection::open_with_flags(
         database,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -575,6 +576,81 @@ mod tests {
         assert!(record.programs.is_empty() && record.directories.is_empty());
         let conversation = Conversation::restored(record.conversation);
         assert!(conversation.messages().is_empty());
+    }
+
+    /// SESSION-32: what draws on a terminal or reorders a line is taken out of the words of
+    /// either layout.
+    #[test]
+    fn nothing_that_draws_or_reorders_is_taken_from_either_layout() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = project("hostile");
+        let cwd = root.to_str().expect("utf-8");
+        let (path, db) = database(&root, &format!("{OLDER}{NEWER}"));
+        let hostile = "a\u{1b}[2Jb\u{202e}c\u{9b}d";
+        session(&db, "session_v2", "ses_newer", None, cwd);
+        message(&db, "ses_newer", 1, "user", json!({"text": hostile}));
+        message(
+            &db,
+            "ses_newer",
+            2,
+            "assistant",
+            json!({"content": [{"type": "text", "text": hostile}]}),
+        );
+        session(&db, "session", "ses_older", None, cwd);
+        for (at, role) in [(1, "user"), (2, "assistant")] {
+            older_message(
+                &db,
+                "ses_older",
+                at,
+                json!({"role": role}),
+                &[json!({"type": "text", "text": hostile})],
+            );
+        }
+
+        let found = opencode(&path, &root).expect("read");
+        assert_eq!(found.len(), 2);
+        for one in &found {
+            assert_eq!(
+                words(one),
+                [("person", "a[2Jbcd"), ("agent", "a[2Jbcd")],
+                "{}",
+                one.source_id
+            );
+        }
+    }
+
+    /// IMPORT-11: the database is opened read-only. What is still in the write-ahead log of a
+    /// database is read, and is not written into the database file, which a connection that may
+    /// write does when it is the last to close.
+    #[test]
+    fn reading_leaves_a_write_ahead_log_where_it_is() {
+        if !in_isolated_profile() {
+            return;
+        }
+        let root = project("wal");
+        let cwd = root.to_str().expect("utf-8");
+        let (written, db) = database(&root.join("written"), "PRAGMA journal_mode=WAL;");
+        db.execute_batch(NEWER).expect("create the tables");
+        session(&db, "session_v2", "ses_wal", None, cwd);
+        message(&db, "ses_wal", 1, "user", json!({"text": "fix the parser"}));
+        // Copied while the writer is open: the files a program that stopped mid-session leaves.
+        let path = root.join("opencode.db");
+        std::fs::copy(&written, &path).expect("copy the database");
+        std::fs::copy(
+            written.with_extension("db-wal"),
+            path.with_extension("db-wal"),
+        )
+        .expect("copy the log");
+        let before = std::fs::read(&path).expect("the database");
+
+        let found = opencode(&path, &root).expect("read");
+        assert_eq!(words(&found[0]), [("person", "fix the parser")]);
+        assert!(
+            std::fs::read(&path).expect("the database") == before,
+            "the other program's database was written to"
+        );
     }
 
     /// SESSION-32: a database of neither layout, and a file that is not a database, are said to

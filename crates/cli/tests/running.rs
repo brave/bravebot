@@ -20831,6 +20831,87 @@ fn an_opencode_session_is_listed_and_copied_from_its_database() {
     );
 }
 
+/// SESSION-32: resuming an imported session sends a model none of the other program's words, not
+/// even the title taken from them, under the system message and tools a new session has, and the
+/// copy brings no trust or grant with it.
+///
+/// Rejects: a copy whose words are its conversation and not its archive, and one that records a
+/// trust map or a grant.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_resumed_opencode_copy_sends_none_of_its_words_and_carries_no_trust() {
+    let gateway = a_gateway(r#"["tools"]"#, answered("a reply"));
+    let scratch = Scratch::new("sessions-import-resume").with_settings(&settings_for(&gateway));
+    let work = a_checkout_of_its_own_under(&scratch.path)
+        .canonicalize()
+        .expect("canonical workspace");
+    let data = scratch.path.join(".local/share/opencode");
+    std::fs::create_dir_all(&data).expect("create opencode's directory");
+
+    let db = rusqlite::Connection::open(data.join("opencode.db")).expect("create a database");
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, directory text,
+             time_created integer, time_updated integer);
+         CREATE TABLE session_message (id text PRIMARY KEY, session_id text, type text,
+             seq integer, data text);",
+    )
+    .expect("create the tables");
+    db.execute(
+        "INSERT INTO session_v2 VALUES ('ses_resume', NULL, ?1, 1791000000000, 1791000000000)",
+        [work.to_str().expect("utf-8")],
+    )
+    .expect("insert a session");
+    for (seq, kind, said) in [
+        (1, "user", serde_json::json!({"text": "IMPORTED-QUESTION"})),
+        (
+            2,
+            "assistant",
+            serde_json::json!({"content": [
+                {"type": "tool", "state": {"output": "IMPORTED-RESULT"}},
+                {"type": "text", "text": "IMPORTED-ANSWER"},
+            ]}),
+        ),
+    ] {
+        db.execute(
+            "INSERT INTO session_message VALUES (?1, 'ses_resume', ?2, ?3, ?4)",
+            (format!("msg_{seq}"), kind, seq, said.to_string()),
+        )
+        .expect("insert a message");
+    }
+    drop(db);
+
+    let (out, err) = said(&bravebot(
+        &scratch.path,
+        &[],
+        &["sessions", "import", "opencode", "--all"],
+    ));
+    let id = "opencode-ses_resume";
+    assert!(out.contains(id), "{out} {err}");
+    let project = std::fs::read_dir(scratch.path.join(".bravebot/sessions"))
+        .expect("the sessions")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.is_dir())
+        .expect("the workspace's records");
+    let record: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(project.join(format!("{id}.json"))).expect("the record"),
+    )
+    .expect("a record is JSON");
+    for field in ["trust", "programs", "directories"] {
+        let held = &record[field];
+        assert!(
+            held.is_null() || held.as_array().is_some_and(Vec::is_empty),
+            "{field}: {held}"
+        );
+    }
+
+    let fresh = the_first_request_of_a_process(&gateway, &scratch, &["--incognito", "-p", "NEXT"]);
+    let resumed =
+        the_first_request_of_a_process(&gateway, &scratch, &["--resume", id, "-p", "NEXT"]);
+    assert!(!resumed.contains("IMPORTED"), "{resumed}");
+    assert_eq!(the_standing_prefix(&resumed), the_standing_prefix(&fresh));
+}
+
 /// LAYER-3: `sessions import claude-code` draws the directory it found no sessions for and the
 /// prefix a person typed that matched nothing, and a title read from a session file reaches the
 /// listing, the copy line and the already-copied line with its control characters already out.

@@ -336,6 +336,28 @@ mod tests {
         }
     }
 
+    /// SESSION-32: a refusal for a database names its path and can quote what SQLite read in it,
+    /// so neither draws a control character.
+    #[test]
+    fn a_refused_database_and_what_sqlite_said_of_it_are_drawn_as_pictures() {
+        let path = Path::new("/w/\u{1b}[31m\u{202e}db");
+        let path_pictured = "\u{241b}[31m\u{2039}U+202E\u{203A}db";
+        let said = rusqlite::Error::InvalidParameterName("x\u{1b}[2J\u{202e}y".to_string());
+        let said_pictured = "x\u{241b}[2J\u{2039}U+202E\u{203A}y";
+
+        for (err, quoted) in [
+            (Unreadable::Layout, None),
+            (Unreadable::Database(said), Some(said_pictured)),
+        ] {
+            let line = unreadable(path, &err);
+            assert!(!line.contains(['\u{1b}', '\u{202e}']), "{line:?}");
+            assert!(line.contains(path_pictured), "{line:?}");
+            if let Some(quoted) = quoted {
+                assert!(line.contains(quoted), "{line:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_muddled_request_is_refused_rather_than_guessed_at() {
         for muddled in [
