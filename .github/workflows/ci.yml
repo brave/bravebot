@@ -176,6 +176,20 @@ jobs:
           path: ~/.cache/bravebot-apt-opener/*.deb
           key: apt-opener-${{ runner.os }}-${{ steps.apt-week.outputs.image }}-${{ steps.apt-week.outputs.week }}
 
+      # crates/cli/tests/gix_path_starts.rs runs `cargo metadata --locked` on the workspace and on
+      # fuzz/, which needs every crate either lock names, for every target. Fetching them here, with
+      # retries, makes a crates.io outage fail this step and not those tests (#5280).
+      - name: Fetch the crates both locks name
+        run: |
+          for attempt in 1 2 3 4; do
+            if cargo fetch --locked && cargo fetch --locked --manifest-path fuzz/Cargo.toml; then
+              exit 0
+            fi
+            echo "cargo fetch attempt $attempt failed" >&2
+            sleep 10
+          done
+          exit 1
+
       # The usability suite is in this run. .config/nextest.toml prints its output at the end, where
       # the workflows skipped for want of a tool are named.
       - name: Test
@@ -371,6 +385,19 @@ jobs:
       # than a silent pass.
       - name: Alias a second loopback address
         run: sudo ifconfig lo0 alias 127.0.0.2 up
+
+      # As in the `check` job, the crates both locks name are fetched before the tests that run
+      # `cargo metadata --locked` on them.
+      - name: Fetch the crates both locks name
+        run: |
+          for attempt in 1 2 3 4; do
+            if cargo fetch --locked && cargo fetch --locked --manifest-path fuzz/Cargo.toml; then
+              exit 0
+            fi
+            echo "cargo fetch attempt $attempt failed" >&2
+            sleep 10
+          done
+          exit 1
 
       # As in the `check` job, the usability suite is in this run.
       - name: Test
@@ -1486,6 +1513,16 @@ jobs:
           cargo test -p bravebot-agent --locked --no-fail-fast --test hooks_windows \
             | tee "$RUNNER_TEMP/hooks.log"
           grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/hooks.log"
+
+      # RUN-11 on Windows: a stage that is not confined is started in a job that holds it and what it
+      # starts, so a cancellation, the limit and the stage's own exit end the programs it started,
+      # and the job adds no access. The test file is Windows only, and `4 passed` fails the step if
+      # a test was filtered out after a rename.
+      - name: Test that an unconfined stage ends the programs it started
+        run: |
+          cargo test -p bravebot-agent --locked --no-fail-fast --test exec_windows \
+            | tee "$RUNNER_TEMP/exec-windows.log"
+          grep -q 'test result: ok. 4 passed' "$RUNNER_TEMP/exec-windows.log"
 
       # The browser opener's Windows start, `rundll32 url.dll,FileProtocolHandler` (#3860). The
       # run test starts a child of the test binary with the eleven names of the list set to a

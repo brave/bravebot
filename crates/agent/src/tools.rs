@@ -187,6 +187,11 @@ pub struct Output {
     /// `incomplete` is. Independent of `incomplete`: a listing both cut by a cap and stopped by the
     /// clock has both set. A fact about the walk and never a name (LIST-4).
     pub timed_out: bool,
+    /// Whether a listing's walk read its directories by path because the system cannot anchor a
+    /// walk to the directories it opened, so a directory replaced by a link while it ran may have
+    /// been followed (LIST-6). Beside the reference for the reason `incomplete` is, and
+    /// independent of it: it is a fact about the system, a boolean and never a name.
+    pub unanchored: bool,
     /// How many symbolic links the walk behind this result met and did not enter. A number and
     /// never a name, beside the reference for the reason `incomplete` is: a notice written into a
     /// quarantined body reaches nobody who could act on it.
@@ -1612,6 +1617,16 @@ impl Jobs {
         (name, stop)
     }
 
+    /// How far the output of job `name` has been read, standard output then standard error, for a
+    /// test that waits for a read to have failed before it acts. `None` where no such job is held.
+    #[cfg(test)]
+    pub(crate) fn capture_for_a_test(
+        &self,
+        name: &str,
+    ) -> Option<(crate::exec::Capture, crate::exec::Capture)> {
+        self.running.get(name).map(|job| job.running.capture())
+    }
+
     /// Start `line` as a job whose output carries `label`, for a test that holds jobs without a
     /// turn around them, and hand back its name and the token that stops it.
     #[cfg(test)]
@@ -1731,6 +1746,9 @@ impl Jobs {
             } else {
                 continue;
             };
+            // Beside how it ended and never in place of it, as for a foreground run (RUN-13).
+            let (stdout_capture, stderr_capture) = job.running.capture();
+            let outcome = outcome.with_capture(stdout_capture, stderr_capture);
             job.reported = true;
             let changed_a_file = job.wrote();
             let (printed, look) = job.take();
@@ -2100,6 +2118,8 @@ struct Produced {
     incomplete: bool,
     /// Whether a listing's walk stopped at the time budget, as [`Output::timed_out`].
     timed_out: bool,
+    /// Whether a listing's walk read its directories by path, as [`Output::unanchored`].
+    unanchored: bool,
     /// How many symbolic links the walk behind this result did not enter, as [`Output::links`].
     links: usize,
     /// How many lines of a search were cut, as [`Output::shortened`].
@@ -2295,6 +2315,7 @@ impl Produced {
             entries: None,
             incomplete: false,
             timed_out: false,
+            unanchored: false,
             links: 0,
             shortened: 0,
             unmatched: None,
@@ -2579,6 +2600,12 @@ impl Produced {
     /// Say a listing's walk stopped at the time budget, whoever ends up being allowed to read it.
     fn timed_out(mut self, timed_out: bool) -> Self {
         self.timed_out = timed_out;
+        self
+    }
+
+    /// Say a listing's walk read its directories by path, whoever ends up being allowed to read it.
+    fn unanchored(mut self, unanchored: bool) -> Self {
+        self.unanchored = unanchored;
         self
     }
 
@@ -3248,6 +3275,14 @@ pub(crate) fn map_links_clause(links: usize) -> String {
 /// How a listing that ran out of time is narrowed, in the words both its body and the sentence
 /// beside a quarantined one end with. Fixed words and no name (LIST-4).
 pub(crate) const LISTING_NARROWING: &str = "narrow it with a directory, a pattern or a depth";
+
+/// What a listing says where its walk read directories by path because the system cannot anchor it
+/// to open directories, so a directory replaced by a link while it ran may have been followed.
+/// The body and the sentence beside a quarantined listing's references say it in these words.
+/// Fixed words and no name (LIST-6).
+pub(crate) const UNANCHORED_LISTING_SAID: &str = "(this system reads a listing's directories by \
+    path, so a directory replaced by a link while this listing ran may have been followed and \
+    this listing may name files outside the tree it was asked for; treat it as unchecked)";
 
 /// What a listing says when its `pattern` selected no file. Fixed words, with the advice of
 /// [`reads_as_an_unsupported_glob`] where the pattern leans on syntax the matcher does not have.
@@ -4407,6 +4442,7 @@ fn output_of(
         entries: produced.entries,
         incomplete: produced.incomplete,
         timed_out: produced.timed_out,
+        unanchored: produced.unanchored,
         links: produced.links,
         shortened: produced.shortened,
         unmatched: produced.unmatched,
@@ -7045,18 +7081,20 @@ fn list_files<S: Sink>(
             // the same question `present` would ask a moment later.
             // Shape, not content, and released for the same reason as the count below: a planner
             // handed exactly the cap with nothing said about it reads a sample as the whole tree.
-            let (truncated, unreadable, links, timed_out) = {
+            let (truncated, unreadable, links, timed_out, unanchored) = {
                 let shaped = policy.render_in_place("list_files", &listing, |listing| {
                     (
                         listing.truncated,
                         listing.unreadable,
                         listing.links,
                         listing.timed_out,
+                        listing.unanchored,
                     )
                 });
                 let proof = policy.authorise_display_release(
                     "whether a listing hit its cap, ran out of time, left out a directory it \
-                     could not open, or did not enter symbolic links, and how many",
+                     could not open, was read by path where the system cannot anchor it, or \
+                     did not enter symbolic links, and how many",
                 );
                 shaped.declassify(&proof)
             };
@@ -7127,6 +7165,7 @@ fn list_files<S: Sink>(
                         .of_content()
                         .capped(incomplete)
                         .timed_out(timed_out)
+                        .unanchored(unanchored)
                         .linked(links)
                         // A listing that ran out of time did not look at the whole tree, so its
                         // empty selection is not the pattern's doing and the time sentence says
@@ -7166,6 +7205,7 @@ fn list_files<S: Sink>(
                     .of_content()
                     .capped(incomplete)
                     .timed_out(timed_out)
+                    .unanchored(unanchored)
                     .linked(links)
             }
         }
@@ -7202,6 +7242,10 @@ pub(crate) fn left_out_clause(files: usize, directories: usize, more: bool) -> S
 /// A listing as the planner reads it where it may: one entry a line, a directory with a trailing
 /// slash, and the driver's sentences about a cap, a pattern that matched nothing, a directory that
 /// could not be opened and links not entered. Rendered inside the kernel under the listing's label.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sentence for each way a listing can be incomplete, in the order it is said"
+)]
 fn render_listing<S: Sink>(
     policy: &mut Policy<'_, S>,
     listing: &Labelled<Listing>,
@@ -7243,6 +7287,7 @@ fn render_listing<S: Sink>(
             links: listing.links,
             partly_listed: Vec::new(),
             timed_out: listing.timed_out,
+            unanchored: listing.unanchored,
         };
         // An empty walk that ran out of time says so in place of `(no files)`, which would read as
         // an empty directory. Where links were met the sentence for them already says the directory
@@ -7311,6 +7356,10 @@ fn render_listing<S: Sink>(
             body.push_str(&format!(
                 "\n\n(this listing ran out of time and is incomplete; {LISTING_NARROWING})"
             ));
+        }
+        if listing.unanchored {
+            // A fact about the system and no name (LIST-2, LIST-6).
+            body.push_str(&format!("\n\n{UNANCHORED_LISTING_SAID}"));
         }
         // Not said of a walk that ran out of time: it did not look at the whole tree, so the
         // pattern selecting nothing is not what the empty answer is about.
@@ -10116,6 +10165,18 @@ fn read_output<S: Sink, C: Confirmer, R: Reporter>(
         ));
     }
 
+    // A slot the driver could only partly read is refused before anything else is answered about
+    // its size, so one left empty by a pipe read that failed is not reported as a program that
+    // printed nothing (RUN-24, OUTPUT-1). From the driver's record that a read failed; no byte of
+    // the slot is looked at.
+    if tools.slots.is_incomplete(&slot) {
+        return Produced::problem(format!(
+            "refused: {slot} holds only part of what the program printed, because its output \
+             could not be read to the end, so it cannot be read as the whole. Do not ask for it \
+             again. Run the command again, or say in your reply what you needed from it."
+        ));
+    }
+
     // A slot that holds no bytes has nothing for a check to read or for anybody to be asked about,
     // so no check is made and nothing is released (RUN-24). Answered from the figure the slot
     // states for its reference, which the planner was shown, so no byte is read to decide. The
@@ -10529,6 +10590,13 @@ pub(crate) fn read_in_the_result<S: Sink, C: Confirmer, R: Reporter>(
         stopped: None,
         completed: false,
     };
+    // A slot the driver could only partly read is not checked or released as the whole of what
+    // the program printed, so no check is spent on it (OUTPUT-1). From the driver's record that a
+    // read failed; no byte is looked at. Both the result of a run and the account of an ended
+    // job come through here, and `release_output` and the kernel refuse it again.
+    if slots.is_incomplete(slot) {
+        return nothing(None);
+    }
     if !mode.checks_before_promoting(auto_vetting) {
         return nothing(
             release_output(
@@ -10652,6 +10720,18 @@ fn release_output<S: Sink, C: Confirmer>(
     // same shape on both routes: one slot, once, with no rule written.
     let endorsed = mode.released_by(auto_vetting, verdict);
 
+    // Refused before anybody is asked, so a person is not shown output to approve for a release
+    // that is then refused. From the driver's record that a read of the pipe failed; no byte of the
+    // slot is looked at (OUTPUT-1). The kernel refuses it as well, so a route that skips this
+    // does not release it.
+    if slots.is_incomplete(slot) {
+        return Err(Box::new(Produced::problem(format!(
+            "refused: {slot} holds only part of what the program printed, because its output \
+             could not be read to the end, so it cannot be read as the whole. Do not ask for it \
+             again. Run the command again, or say in your reply what you needed from it."
+        ))));
+    }
+
     // A `match` rather than an `if`, so a fourth way of endorsing cannot be added and default to
     // skipping the prompt: a new variant stops compiling here until somebody says which it is.
     // Bypassing with nothing screening asks in the sense that the request is built and put to a
@@ -10733,6 +10813,19 @@ fn release_output<S: Sink, C: Confirmer>(
     }
 }
 
+/// The refusal of a slot the driver could only partly read, where it is one, for the tools that
+/// release a slot as the whole of what a program printed (OUTPUT-1). Decided from the driver's
+/// record that a read of the pipe failed and from no byte of the slot.
+fn refused_as_partial(slots: &SlotStore, slot: &SlotId) -> Option<Box<Produced>> {
+    slots.is_incomplete(slot).then(|| {
+        Box::new(Produced::problem(format!(
+            "refused: {slot} holds only part of what the program printed, because its output \
+             could not be read to the end, so it cannot be read as the whole. Do not ask for it \
+             again. Run the command again, or say in your reply what you needed from it."
+        )))
+    })
+}
+
 /// Put one quarantined slot of text to whoever answers for reading it, and hand the planner the
 /// text if they agree. The half of `vet_content` that comes after the reference is accepted and
 /// the check has spoken, returning the text, how many lines it holds and who released it, or the
@@ -10766,6 +10859,12 @@ fn release_vetted_text<S: Sink, C: Confirmer>(
     // with the banner they would have carried anyway. Written down as the third known cost in
     // `docs/specs/labels.md`.
     let endorsed = mode.released_by(auto_vetting, verdict);
+
+    // Refused before anybody is asked, so a person is not shown part of a program's output to
+    // approve for a release the kernel then refuses (OUTPUT-1).
+    if let Some(refusal) = refused_as_partial(slots, slot) {
+        return Err(refusal);
+    }
 
     // How many lines the planner is told it got: the check's count where one was made, and what
     // the prompt was built over where none was. The two are the same slot and agree.
@@ -11086,6 +11185,12 @@ fn vet_content<S: Sink, C: Confirmer, R: Reporter>(
     // is also the model the check runs on.
     let model = tools.chat.model.unwrap_or(&tools.chat.config.default_model);
     let listed = tools.chat.config.listed_inputs(model);
+    // A slot the driver could only partly read is refused before any check is spent or anybody
+    // is asked, as `read_output` refuses it (OUTPUT-1, VET-2). From the driver's record that a
+    // read failed; no byte of the slot is looked at. The kernel refuses it again.
+    if let Some(refusal) = refused_as_partial(tools.slots, &slot) {
+        return *refusal;
+    }
     if let Err(denial) = policy.before_promoting(&slot, tools.slots, listed) {
         return Produced::problem(format!("refused: {denial}"));
     }
@@ -14946,6 +15051,10 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 )
                 .run_in_carried(carried_directory.as_deref())
             };
+            // Beside how it ended, never in place of it: a pipe that could not be read says
+            // nothing of the exit codes, and the codes say nothing of whether the output arrived
+            // whole. Read off the status of each stream, which holds a count and no byte (RUN-13).
+            let outcome = outcome.with_capture(ran.stdout_capture, ran.stderr_capture);
             let lines = text.lines().count();
             let mut note = format!("{}, {}", outcome.summary(), tally(lines, "line", "lines"));
             // A read the planner's own call did not make and nothing else on the screen would show:
@@ -16160,7 +16269,10 @@ fn job_output<S: Sink, R: Reporter>(
         // was stopped stops asking about a program that is still printing.
         crate::report::Outcome::Running { ran_for, waited }
     };
-
+    // As a foreground run's outcome carries it: beside how it ended, from the status of each
+    // stream. A pipe that failed while the job was still going is told at this look (RUN-13).
+    let (stdout_capture, stderr_capture) = job.running.capture();
+    let outcome = outcome.with_capture(stdout_capture, stderr_capture);
     // This answer is the account of the finish, so the turn's own look between rounds does not give
     // it a second time (CMDLINE-14). A killed job is finished too: the planner asked for the end of
     // it and was told what it had done, and news of it exiting afterwards is news of nothing.
@@ -19457,6 +19569,12 @@ mod tests {
     /// planner's own words are the same bytes, so the gate a tool went through is the only thing
     /// that tells the two apart. The second is the refusal the clause requires.
     mod arguments;
+    /// OUTPUT-1: the routes that release command output refuse a slot the driver could only
+    /// partly read.
+    mod incomplete_output;
+    /// OUTPUT-1 and RUN-24: `read_output` and `vet_content` refuse a slot the driver could only
+    /// partly read, an empty one included.
+    mod incomplete_release;
     /// RECALL-4 to RECALL-8: the `remember` tool, called against a state directory of its own.
     #[cfg(unix)]
     mod remember;

@@ -130,6 +130,21 @@ pub(super) fn listing_timed_out_note(timed_out: bool, leading: &str) -> String {
     )
 }
 
+/// What a result says about a listing whose walk read its directories by path because the system
+/// cannot anchor a walk to the directories it opened, so a directory replaced by a link while it ran
+/// may have been followed. Written beside the reference for the reason `listing_timed_out_note` is.
+/// Fixed words and no name (LIST-6).
+pub(super) fn listing_unanchored_note(unanchored: bool, leading: &str) -> String {
+    if !unanchored {
+        return String::new();
+    }
+    format!(
+        "{leading}This system reads a listing's directories by path, so a directory replaced by a \
+         link while the listing ran may have been followed and the listing may name files outside \
+         the tree it was asked for; treat it as unchecked."
+    )
+}
+
 /// What a result says after a `run` whose own words created an issue or a pull request and that
 /// exited with status 0, in a session whose record holds no link of that kind (PANEL-18).
 ///
@@ -825,6 +840,18 @@ mod tests {
             listing_capped_note(true, true, &[])
                 .starts_with(" The listing stopped at that many entries")
         );
+    }
+
+    /// LIST-6: a listing read by path is told beside the reference in fixed words with no name, and
+    /// one read from a descriptor says nothing. The regression it rejects: the sentence said for an
+    /// anchored walk, or dropped for a listing the planner may not read.
+    #[test]
+    fn a_listing_read_by_path_is_told_beside_the_reference() {
+        assert_eq!(listing_unanchored_note(false, " "), "");
+        let said = listing_unanchored_note(true, " ");
+        assert!(said.starts_with(" This system reads a listing's directories by path"));
+        assert!(said.ends_with("treat it as unchecked."), "{said}");
+        assert!(listing_unanchored_note(true, "\n\n").starts_with("\n\nThis system"));
     }
 
     /// The regression it rejects: the link count dropped for a result the planner may not read,

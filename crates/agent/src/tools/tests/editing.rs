@@ -1232,6 +1232,68 @@ fn a_quarantined_listing_carries_the_time_out_beside_its_references() {
     );
 }
 
+/// LIST-6: a listing whose walk was read by path, because the system cannot anchor it, says so in
+/// its body and is not marked as a cap or as an unopened directory; a listing on a system that
+/// anchors says nothing of it. The regressions it rejects: a listing read by path that reads as
+/// checked, the sentence said for an anchored walk, and the fact reported as a cap (`incomplete`).
+#[test]
+fn a_listing_read_by_path_says_so_in_its_body_and_is_not_a_cap() {
+    let scratch = Scratch::new("list-unanchored");
+    std::fs::write(scratch.path.join("a.txt"), "x").unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let said = "a directory replaced by a link while this listing ran may have been followed";
+
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_vouching(&mut sink);
+    let produced = list_files(&mut policy, &workspace, &json!({"directory": "."}));
+    let told = super::arguments::told(&mut policy, &produced.text);
+    assert_eq!(produced.unanchored, !bravebot_sandbox::beneath::ANCHORED);
+    assert_eq!(told.contains(said), produced.unanchored, "{told}");
+
+    workspace.list_as_if_unanchored();
+    let mut sink = RecordingSink::new();
+    let mut policy = policy_vouching(&mut sink);
+    let produced = list_files(&mut policy, &workspace, &json!({"directory": "."}));
+    assert!(produced.unanchored, "the fact was not carried");
+    assert!(!produced.incomplete, "the fact was carried as a cap");
+    let told = super::arguments::told(&mut policy, &produced.text);
+    assert!(told.contains("a.txt"), "the listing was lost: {told}");
+    assert!(told.contains(said), "{told}");
+    assert!(
+        !told.contains("could not be opened") && !told.contains("stopped at"),
+        "the fact was reported as an unopened directory or a cap: {told}"
+    );
+}
+
+/// LIST-6 for a listing the planner may not read: the fact travels beside the references. The
+/// regression it rejects: the fact kept only for the readable rendering.
+#[test]
+fn a_quarantined_listing_carries_the_read_by_path_fact_beside_its_references() {
+    let scratch = Scratch::new("list-unanchored-quarantined");
+    std::fs::create_dir(scratch.path.join("d")).unwrap();
+    std::fs::write(scratch.path.join("d/a.txt"), "x").unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    workspace.list_as_if_unanchored();
+
+    let mut store = TrustStore::new("/work");
+    store.trust(".");
+    store.distrust("d");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing(),
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+        &mut sink,
+    )
+    .unwrap()
+    .with_trust(store);
+    let produced = list_files(&mut policy, &workspace, &json!({"directory": "d"}));
+
+    assert!(produced.entries.is_some(), "the listing was not reserved");
+    assert!(produced.unanchored, "the fact was not carried");
+    assert!(!produced.incomplete, "the fact was carried as a cap");
+}
+
 /// LIST-7: a pattern that selects no file says so, and says that matching is
 /// case-sensitive. The regression it rejects: an empty answer that reads the same as an
 /// empty directory, so `readme*` against `README.md` is taken for proof that no readme

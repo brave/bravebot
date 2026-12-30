@@ -499,6 +499,16 @@ impl Workspace {
         LinkedNames::complete(Vec::new())
     }
 
+    /// How many names of the file at `landing` the walk of the open directories finds, at least
+    /// one. A write in place compares it with the file's link count and refuses the file when the
+    /// count is higher, since a name the walk did not find may be outside every directory the
+    /// session may write (TRUST-10). A walk that stopped finds fewer, so it refuses more.
+    pub(crate) fn names_known_of(&self, landing: &Path) -> u64 {
+        u64::try_from(self.names_of_a_linked_file(landing).found.len())
+            .unwrap_or(u64::MAX)
+            .max(1)
+    }
+
     /// Every name of each file under the open directories that has more than one, by device and
     /// inode (PERM-7), for a walk that asks the rules about the other names of each entry it meets.
     ///

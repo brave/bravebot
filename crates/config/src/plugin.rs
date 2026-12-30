@@ -839,7 +839,9 @@ pub fn read_hooks(tree: &Path, path: &PartPath, install_dir: &Path) -> Result<Ho
     let text = read_part_file(tree, path)?;
     let (hooks, unkept) = Hooks::parse_accounting(&text).ok_or(FileFault::NotHooks)?;
     Ok(HookList {
-        hooks: hooks.mapping_run(|word| expand_root(word, root)),
+        hooks: hooks
+            .mapping_run(|word| expand_root(word, root))
+            .of_a_plugin(),
         unkept,
     })
 }
@@ -1447,6 +1449,29 @@ mod tests {
                 expand_root("${PLUGIN_ROOT}", "/a/${PLUGIN_ROOT}"),
                 "/a/${PLUGIN_ROOT}"
             );
+        }
+
+        /// Every entry a plugin's hooks file gives is marked as carried by a plugin.
+        ///
+        /// Rejects: a reader that leaves the mark off, so a plugin's hook is started with the
+        /// environment a hook of the person's own has (HOOK-4).
+        #[test]
+        fn every_hook_read_from_a_plugin_is_marked_as_one() {
+            let (tree, path) = tree_with(
+                "plugin-hook-marked",
+                "hooks.json",
+                r#"{"hooks":[{"on":"turn-started","run":["a"]},{"on":"file-changed","path":"w","run":["b"]}]}"#,
+            );
+            let read = read_hooks(&tree, &path, Path::new(INSTALL)).unwrap();
+            assert_eq!(read.hooks.declared().len(), 2);
+            assert!(
+                read.hooks
+                    .declared()
+                    .iter()
+                    .all(crate::hooks::Hook::is_from_a_plugin)
+            );
+            let own = Hooks::parse(r#"{"hooks":[{"on":"turn-started","run":["a"]}]}"#);
+            assert!(!own.declared()[0].is_from_a_plugin());
         }
 
         /// The listing for a staged tree shows the installed path, not the staging path.

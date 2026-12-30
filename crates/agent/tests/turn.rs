@@ -12114,6 +12114,139 @@ fn a_resumed_transcript_shows_what_the_planner_was_given_of_each_message() {
     );
 }
 
+/// Where the messages of `later` stop agreeing with those of `earlier`, as the index of the first
+/// message that differs and the byte offset inside it, or `None` when `later` begins with every
+/// message of `earlier`. Holds no text of either request, so a failure that reports it prints no
+/// prompt and no file contents.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn first_difference_in_messages(earlier: &str, later: &str) -> Option<(usize, usize)> {
+    let messages_of = |body: &str| -> Vec<String> {
+        let request: serde_json::Value = serde_json::from_str(body).expect("a JSON request");
+        request["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .map(|message| {
+                // A cache mark moves to the newest message on every request, and a marked
+                // message carries its text as a list of parts. The marks are compared on their
+                // own (BACKEND-32), so what is compared here is the message without one.
+                let mut message = message.clone();
+                if let Some(parts) = message["content"].as_array().cloned() {
+                    let text: Vec<&str> = parts
+                        .iter()
+                        .filter_map(|part| part["text"].as_str())
+                        .collect();
+                    if text.len() == parts.len() {
+                        message["content"] = serde_json::Value::String(text.concat());
+                    }
+                }
+                message.to_string()
+            })
+            .collect()
+    };
+    let (earlier, later) = (messages_of(earlier), messages_of(later));
+    for (at, before) in earlier.iter().enumerate() {
+        let Some(after) = later.get(at) else {
+            return Some((at, 0));
+        };
+        if before != after {
+            let offset = before
+                .bytes()
+                .zip(after.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            return Some((at, offset));
+        }
+    }
+    None
+}
+
+/// The prefix a provider can reuse only grows. A session that is saved and resumed in a new process
+/// after every turn sends, on each request, every message of the one before it unchanged, so a
+/// resume adds no note that changes the front of the request and a cache read that began at the
+/// front reaches as far as the last request did. A visible answer reserves a reference name without
+/// occupying a slot, and that alone must not make a resume say the old references are dead
+/// ([SESSION-2](docs/specs/sessions.md)). Rejects a resume that adds a note on every load, so
+/// each turn writes the note's tokens again. The file is trusted, so what the first turn
+/// reads is not quarantined.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn each_request_after_a_resume_begins_with_every_message_of_the_one_before() {
+    let scratch = Scratch::new("resume-prefix");
+    std::fs::write(scratch.path.join("notes.txt"), "SYNTHETIC-NOTES-LINE").unwrap();
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request("read_file", r#"{"path":"notes.txt"}"#),
+        reply_with("first answer"),
+        reply_with("second answer"),
+        reply_with("third answer"),
+        reply_with("fourth answer"),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut conversation = bravebot_agent::Conversation::new();
+
+    for (turn_number, prompt) in [
+        "what is in notes.txt?",
+        "first question",
+        "second question",
+        "third question",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if turn_number > 0 {
+            // The record on disk and a new process, as `--resume <id>` does.
+            let saved = serde_json::to_string(&conversation.snapshot()).expect("serialises");
+            conversation = bravebot_agent::Conversation::restored(
+                serde_json::from_str(&saved).expect("reads"),
+            );
+        }
+        turn::resume(
+            &config,
+            &egress,
+            &workspace,
+            &Task::new(prompt),
+            &mut conversation,
+            &mut bravebot_agent::confirm::Unattended,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut sink,
+            trusting_the_workspace(),
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("the turn runs");
+    }
+
+    let bodies: Vec<String> = received.try_iter().collect();
+    assert_eq!(bodies.len(), 5, "a tool round, then one request per turn");
+    for (at, pair) in bodies.windows(2).enumerate() {
+        let (earlier, later) = (&pair[0], &pair[1]);
+        if let Some((message, offset)) = first_difference_in_messages(earlier, later) {
+            panic!(
+                "request {} (of {} bytes) does not begin with every message of request {} (of {} \
+                 bytes): the first difference is in message {message} at byte {offset}",
+                at + 1,
+                later.len(),
+                at,
+                earlier.len()
+            );
+        }
+        assert!(
+            later.len() > earlier.len(),
+            "request {} is no longer than request {}: {} and {} bytes",
+            at + 1,
+            at,
+            later.len(),
+            earlier.len()
+        );
+    }
+}
+
 /// MSG-7, MSG-8: the frame is a message of its own, apart from the person's prompt, and a message
 /// that names a file, starts with a bang or a slash, or looks like a command is carried and quoted
 /// like any other text: no file is attached for it and nothing runs.
@@ -46697,6 +46830,7 @@ fn a_grant_that_is_not_lent_to_a_vouched_line_does_not_ask_about_it() {
             allowed: "2026-10-07".to_string(),
             lifetime: bravebot_agent::reach::Lifetime::Always,
             workspace: bravebot_agent::reach::Workspace::of(root),
+            identity: None,
         }
     };
     for distractor in [
@@ -91592,19 +91726,16 @@ fn a_job_output_call_asking_for_the_exit_says_how_long_it_watched_a_job_still_pr
     );
 }
 
-/// Types `line` into `buffer` a moment after the planner's `job_output` call begins and records
-/// when.
+/// Types `line` into `buffer` as the planner's `job_output` call begins and records when.
 ///
-/// The pause is not a wait for anything. Whenever the line lands it is typed after the model's
-/// reply, so it cannot cut a request in flight, and it ends the wait either on the wait's first
-/// pass or part way through it. A pause that is too short or too long on a slow machine changes
-/// which of those two the test exercises, and either is a correct outcome.
+/// The line is pushed from the callback itself, with no pause, so it is in the queue before the
+/// wait starts. The model has already replied, so it cannot cut a request in flight, and it ends the
+/// wait on the wait's first pass.
 struct TypesWhenAJobIsLookedAt {
     buffer: bravebot_agent::interjections::Interjections,
     line: String,
     typed_at: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
-    /// Whether the buffer took the line, set by the thread that types it so the test can assert
-    /// it: a panic in that thread would not fail the test.
+    /// Whether the buffer took the line, so the test can assert it.
     taken: Arc<std::sync::Mutex<Option<bool>>>,
 }
 
@@ -91615,17 +91746,8 @@ impl bravebot_agent::report::Reporter for TypesWhenAJobIsLookedAt {
         if activity.tool != "job_output" {
             return;
         }
-        let (buffer, line, typed_at, taken) = (
-            self.buffer.clone(),
-            self.line.clone(),
-            Arc::clone(&self.typed_at),
-            Arc::clone(&self.taken),
-        );
-        thread::spawn(move || {
-            thread::sleep(std::time::Duration::from_millis(300));
-            *typed_at.lock().unwrap() = Some(std::time::Instant::now());
-            *taken.lock().unwrap() = Some(buffer.push(line));
-        });
+        *self.typed_at.lock().unwrap() = Some(std::time::Instant::now());
+        *self.taken.lock().unwrap() = Some(self.buffer.push(self.line.clone()));
     }
 }
 
@@ -97365,7 +97487,7 @@ fn a_run_handed_on_at_its_deadline_is_read_by_a_look() {
     assert_eq!(
         carried.matches("AFTER-THE-DEADLINE-HOVEL").count(),
         1,
-        "the line was started again at the deadline: {carried}"
+        "the planner was handed what the line printed more than once: {carried}"
     );
     assert!(
         carried.contains("reached the deadline it was given"),
@@ -100930,7 +101052,8 @@ fn a_process_is_alive(pid: &str) -> bool {
 /// The hook the cancel tests declare: it writes its process number to `hook.pid` in the directory
 /// it runs in and becomes `sleep 8`, so a hook that nothing ends holds the turn for eight seconds.
 #[cfg(unix)]
-const A_LINGERING_HOOK: &str = r#""/bin/sh", "-c", "echo $$ > hook.pid; exec sleep 8""#;
+const A_LINGERING_HOOK: &str =
+    r#""/bin/sh", "-c", "echo $$ > hook.part; mv hook.part hook.pid; exec sleep 8""#;
 
 /// Where a hook run in `dir` writes its process number.
 #[cfg(unix)]
@@ -101010,7 +101133,7 @@ fn a_cancel_stops_a_turn_started_hook_that_is_running() {
     let workspace = Workspace::new(&scratch.path).unwrap();
     let home = a_home_declaring(
         &scratch.path,
-        r#"{"on": "turn-started", "run": ["/bin/sh", "-c", "echo $$ > hook.pid; exec sleep 8"], "timeout": 60}"#,
+        r#"{"on": "turn-started", "run": ["/bin/sh", "-c", "echo $$ > hook.part; mv hook.part hook.pid; exec sleep 8"], "timeout": 60}"#,
     );
 
     let (endpoint, _received) = serve_sequence(vec![reply_with("never reached")]);
@@ -103164,7 +103287,7 @@ fn a_delegate_whose_setup_lingers(tag: &str) -> LingeringSetup {
     let workspace = Workspace::new(&scratch.path).unwrap();
     hooks_in_the_state_directory(
         &home.path,
-        r#"{"on": "checkout-made", "run": ["/bin/sh", "-c", "echo $$ > hook.pid; exec sleep 8"], "timeout": 60}"#,
+        r#"{"on": "checkout-made", "run": ["/bin/sh", "-c", "echo $$ > hook.part; mv hook.part hook.pid; exec sleep 8"], "timeout": 60}"#,
     );
     let (endpoint, received) = serve_by_marker(vec![
         (

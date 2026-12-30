@@ -2607,7 +2607,7 @@ fn collect_jobs<S: Sink, R: Reporter>(
     // Every finish is told before any is presented. A presentation that fails ends the turn, and a
     // job it never reached is marked reported already, so it would read as stopped with the turn.
     for ended in &finished {
-        if let crate::report::Outcome::StoppedByTheUser(after) = ended.outcome {
+        if let Some(after) = ended.outcome.stopped_by_the_user() {
             policy.record_job_stop(&ended.name, after);
         }
         reporter.job(crate::report::JobEvent::Ended {
@@ -2668,6 +2668,11 @@ fn collect_jobs<S: Sink, R: Reporter>(
         // Counts and names the driver minted; `record_look` drops it if the job is no longer held.
         if let Some(Presentation::Quarantined(reference)) = &presented {
             policy.came_from_command(&reference.slot, &ended.line, conversation.quarantine());
+            // From the driver's record that a read of a pipe failed, which no byte of the slot
+            // decides (OUTPUT-1).
+            if ended.outcome.is_incomplete() {
+                policy.came_from_an_incomplete_command(&reference.slot, conversation.quarantine());
+            }
             jobs.record_look(&ended.name, reference.slot.to_string());
         }
         let mut released_from = None;
@@ -2732,7 +2737,14 @@ fn collect_jobs<S: Sink, R: Reporter>(
         let body = match &presented {
             None => {
                 let earlier = ended.look.note_for_nothing_new(&ended.name);
-                format!("{told} It printed nothing {}.{earlier}", tools::Look::SINCE)
+                // Nothing came from the pipe, which is not the same as nothing having been
+                // printed where a read of it failed (RUN-24). `told` already says the output is
+                // incomplete.
+                let nothing = match ended.outcome.is_incomplete() {
+                    true => "None of it was read",
+                    false => "It printed nothing",
+                };
+                format!("{told} {nothing} {}.{earlier}", tools::Look::SINCE)
             }
             Some(Presentation::Visible(text)) => {
                 // A cap bounds what the conversation holds and not what the program printed, so
@@ -2761,6 +2773,12 @@ fn collect_jobs<S: Sink, R: Reporter>(
                             &ended.line,
                             conversation.quarantine(),
                         );
+                        if ended.outcome.is_incomplete() {
+                            policy.came_from_an_incomplete_command(
+                                &reference.slot,
+                                conversation.quarantine(),
+                            );
+                        }
                         format!(
                             "\n\nThe whole of this output, middle included, is a reference:\n{}",
                             reference.describe()
@@ -6178,6 +6196,9 @@ where
                 // Beside the references for the same reason, so a listing that ran out of time
                 // does not reach the planner looking like the whole tree.
                 let timed_out = sentences::listing_timed_out_note(output.timed_out, " ");
+                // And a listing read by path where the system cannot anchor a walk, which may have
+                // followed a link swapped in while it ran (LIST-6).
+                let unanchored = sentences::listing_unanchored_note(output.unanchored, " ");
                 // A count and no names, in the sentence every quarantined walk result shares.
                 let linked = sentences::links_note(&output.tool, output.links);
                 // The pattern's own sentence, which the tool wrote from the pattern the planner
@@ -6198,7 +6219,7 @@ where
                 let listed = |described: &str| {
                     format!(
                         "{TOOL_RESULT_PREFIX}{} could not be shown to you. Its {} entries are \
-             quarantined, one reference each.{capped}{timed_out}{linked}{unmatched}{read_instead}\n\n{described}",
+             quarantined, one reference each.{capped}{timed_out}{unanchored}{linked}{unmatched}{read_instead}\n\n{described}",
                         output.tool,
                         references.len(),
                     )
@@ -6368,6 +6389,12 @@ where
                         &command.line,
                         conversation.quarantine(),
                     );
+                    if command.outcome.is_incomplete() {
+                        policy.came_from_an_incomplete_command(
+                            &reference.slot,
+                            conversation.quarantine(),
+                        );
+                    }
                     // A look at a job that handed something over: remember the name the slot got,
                     // so the next result for the job can list it. A name the driver minted; the
                     // look is counted in lines by `Jobs`, and one that held no byte has no
@@ -6560,6 +6587,12 @@ where
                                 &command.line,
                                 conversation.quarantine(),
                             );
+                            if command.outcome.is_incomplete() {
+                                policy.came_from_an_incomplete_command(
+                                    &reference.slot,
+                                    conversation.quarantine(),
+                                );
+                            }
                         }
                         Some(reference)
                     }
@@ -6600,7 +6633,14 @@ where
                 // Nothing to keep from anybody, so no reference to it and no advice about
                 // one. From the size the slot states, which the reference would have put
                 // in front of the planner as "0 bytes" anyway, so no byte is read to decide.
-                let printed_nothing = output.printed_by.is_some()
+                //
+                // Not for a run whose capture failed (RUN-13, RUN-24): a slot of 0 bytes there
+                // says what was read before a read failed, which is not that the program printed
+                // nothing. Decided from the outcome's capture status, which no byte decides.
+                let printed_nothing = output
+                    .printed_by
+                    .as_ref()
+                    .is_some_and(|command| !command.outcome.is_incomplete())
                     && matches!(
                         &presented,
                         Presentation::Quarantined(reference) if reference.bytes == Some(0)
@@ -6886,6 +6926,8 @@ where
                         // A listing that ran out of time did not stop at a cap, and has its own
                         // sentence, said beside the cap's where both cut it.
                         let timed_out = sentences::listing_timed_out_note(output.timed_out, "\n\n");
+                        let unanchored =
+                            sentences::listing_unanchored_note(output.unanchored, "\n\n");
                         let linked = sentences::links_note(&output.tool, output.links);
                         // The lines a search cut, as a count. Said beside the reference because a
                         // sentence in the body reaches nobody who may not read it (SEARCH-16).
@@ -6981,7 +7023,7 @@ where
                         );
                         let composed = |described: &str, advice: &str| {
                             format!(
-                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{linked}{shortened}{unmatched}{left_out}{fetched_as_text}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
+                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{unanchored}{linked}{shortened}{unmatched}{left_out}{fetched_as_text}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
                                 output.tool,
                             )
                         };
@@ -10848,6 +10890,84 @@ mod tests {
             matches!(stopped.as_slice(), [detail] if detail.starts_with("job:2 stopped by the user")),
             "the person's stop was not recorded before the failure: {stopped:?}"
         );
+    }
+
+    /// RUN-27. A job the person stopped is recorded in the trail as stopped by them when the read
+    /// of its output also failed, so its outcome is the stop wrapped as incomplete. Matching only
+    /// the bare stop leaves that stop out of the trail.
+    #[test]
+    fn a_stop_of_a_job_whose_output_read_failed_is_recorded_in_the_trail() {
+        use crate::report::{JobEvent, Outcome};
+        use bravebot_core::event::Event;
+        use bravebot_core::label::Label;
+
+        let mut jobs = crate::tools::Jobs::new();
+        // The program prints once and then waits, so the drain's second read, the one made to fail,
+        // comes before the stop, and nothing more is written to the pipe the failure closed. The
+        // stop waits for that read to have failed, with a deadline.
+        crate::exec::fail_the_next_drain();
+        let (name, stop) =
+            jobs.start_for_a_test("sh -c 'echo first; sleep 30'", Label::untrusted_public());
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !jobs
+            .capture_for_a_test(&name)
+            .is_some_and(|(stdout, _)| stdout.failed())
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the armed read of {name} had not failed within 30 seconds"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        stop.request();
+
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "collect a stopped job");
+        let mut conversation = Conversation::new();
+        let mut reporter = crate::report::RecordingReporter::default();
+        {
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::default(),
+                &mut sink,
+            )
+            .unwrap();
+            collect_jobs(
+                &mut jobs,
+                tools::OUTPUT_CAP,
+                true,
+                ReadOutputIs::Asked,
+                tools::Beside::every(),
+                &mut policy,
+                &mut conversation,
+                &mut reporter,
+                &mut Worked::default(),
+                0,
+                &mut |_, _, _, _| None,
+            )
+            .unwrap();
+        }
+
+        assert!(
+            matches!(
+                reporter.jobs.as_slice(),
+                [JobEvent::Ended { name, outcome: Outcome::Incomplete { ended, .. } }]
+                    if name == "job:1" && matches!(**ended, Outcome::StoppedByTheUser(_))
+            ),
+            "{:?}",
+            reporter.jobs
+        );
+        let stopped = sink
+            .events()
+            .iter()
+            .filter(|event| {
+                matches!(event, Event::GatePassed { gate: "job_stop", detail }
+                    if detail.starts_with("job:1 stopped by the user"))
+            })
+            .count();
+        assert_eq!(stopped, 1, "{:?}", sink.events());
     }
 
     /// RUN-15. A delegate never borrows the session's jobs, even from a task that was handed
@@ -15559,6 +15679,311 @@ mod tests {
         asked
     }
 
+    /// One turn of `replies` in a workspace nobody vouched for, in which the first pipe the driver
+    /// reads fails part way through, with the requests it sent and whether the trail marked a slot
+    /// as holding only part of what a program printed.
+    #[cfg(unix)]
+    fn a_turn_whose_first_pipe_read_fails(
+        name: &str,
+        replies: Vec<Result<bravebot_aichat::Completion, crate::backend::BackendError>>,
+    ) -> (Vec<String>, bool) {
+        a_turn_whose_first_pipe_is_armed(name, crate::exec::fail_the_next_drain, replies)
+    }
+
+    /// Makes the file `looked` as a `job_output` call starts, which `UNTIL_THE_LOOK` waits for.
+    #[cfg(unix)]
+    struct MarksTheLook(std::path::PathBuf);
+
+    #[cfg(unix)]
+    impl crate::report::Reporter for MarksTheLook {
+        fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+        fn tool_started(&mut self, activity: crate::report::Activity) {
+            if activity.tool == "job_output" {
+                std::fs::write(&self.0, "").unwrap();
+            }
+        }
+    }
+
+    /// A background `run` that prints a line and then waits for `looked`, so it cannot end before a
+    /// `job_output` call starts and its end is that look's to report. The wait gives up after ten
+    /// seconds.
+    #[cfg(unix)]
+    const UNTIL_THE_LOOK: &str = r#"{"command":"sh -c 'echo first; n=0; until [ -e looked ]; do n=$((n+1)); [ $n -lt 1000 ] || exit 7; sleep 0.01; done'","background":true}"#;
+
+    /// One turn of `replies` in a workspace nobody vouched for, in which `arm` decides how the
+    /// first pipe the driver reads fails, with the requests it sent and whether the trail marked a
+    /// slot as holding only part of what a program printed.
+    #[cfg(unix)]
+    fn a_turn_whose_first_pipe_is_armed(
+        name: &str,
+        arm: fn(),
+        replies: Vec<Result<bravebot_aichat::Completion, crate::backend::BackendError>>,
+    ) -> (Vec<String>, bool) {
+        let scratch = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(&scratch).unwrap();
+        let workspace = Workspace::new(&scratch).unwrap();
+        let config = Config::from_lookup(|key| match key {
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9/never-asked".into()),
+            _ => None,
+        })
+        .unwrap();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        crate::backend::scripted::script(replies);
+        arm();
+        let outcome = resume(
+            &config,
+            &Egress::new(),
+            &workspace,
+            &Task::new("run it"),
+            &mut Conversation::new(),
+            &mut crate::confirm::ApproveRuns,
+            &mut MarksTheLook(scratch.join("looked")),
+            &mut sink,
+            TrustStore::new(workspace.root()),
+            TrustedPrograms::new(),
+            None,
+            &Cancel::new(),
+        )
+        .outcome;
+        let asked = crate::backend::scripted::asked();
+        crate::backend::scripted::clear();
+        outcome.unwrap();
+        let marked = sink.events().iter().any(|event| {
+            matches!(event, bravebot_core::event::Event::GatePassed { gate: "slot", detail }
+                if detail.contains("holds only part of what the program printed"))
+        });
+        (asked, marked)
+    }
+
+    /// A foreground `run` that returns once the background job that made the FIFO `ended` and holds
+    /// it open for writing has exited, so the turn finds the job ended between rounds. `cat` reads
+    /// the FIFO to its end, which comes when the job's process closes it by exiting; the wait for
+    /// the FIFO to exist gives up after ten seconds with status 7, which the job never exits with.
+    /// It prints a line, so its own result does not say it printed nothing.
+    #[cfg(unix)]
+    const UNTIL_THE_JOB_ENDS: &str = r#"{"command":"sh -c 'n=0; until [ -p ended ]; do n=$((n+1)); [ $n -lt 1000 ] || exit 7; sleep 0.01; done; cat ended; echo waited'"}"#;
+
+    /// The refusal `read_output` gives `reference` where it holds part of a program's output.
+    #[cfg(unix)]
+    fn refused_as_part(reference: &str) -> String {
+        format!("refused: {reference} holds only part of what the program printed")
+    }
+
+    /// OUTPUT-1 through the real pipes. A foreground run whose output read fails part way is
+    /// quarantined as incomplete, and `read_output` refuses the reference. Without the capture
+    /// beside the outcome of `run`, or without the turn marking the slot, the reference reads as
+    /// the whole of what the program printed.
+    #[cfg(unix)]
+    #[test]
+    fn a_foreground_run_whose_pipe_read_failed_is_not_read_as_the_whole() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-foreground",
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'echo first; sleep 0.3; echo second'"}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("read_output", r#"{"ref":"ref:1"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the run's slot was not marked incomplete");
+        assert_eq!(asked.len(), 3, "the turn did not make three requests");
+        assert!(asked[2].contains(&refused_as_part("ref:1")), "{}", asked[2]);
+    }
+
+    /// OUTPUT-1 for a job whose end a `job_output` look reports: the look's slot is marked
+    /// incomplete and `read_output` refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_pipe_read_failed_is_not_read_as_the_whole_from_its_look() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-job-look",
+            vec![
+                said("", &[("run", UNTIL_THE_LOOK)], None),
+                said(
+                    "",
+                    &[(
+                        "job_output",
+                        r#"{"job":"job:1","wait_seconds":20,"until_exit":true}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("read_output", r#"{"ref":"ref:3"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the look's slot was not marked incomplete");
+        assert_eq!(asked.len(), 4, "the turn did not make four requests");
+        assert!(
+            !asked[2].contains("step 1 exited 7"),
+            "the ten-second wait for `looked` ran out, so the job did not wait for the look"
+        );
+        assert!(asked[3].contains(&refused_as_part("ref:3")), "{}", asked[3]);
+    }
+
+    /// RUN-13 for a foreground run whose read of a standard error failed. The line has two stages,
+    /// so the first pipe the driver reads is the first stage's standard error. Without the standard
+    /// error capture folded into the run's, the reference reads as the whole.
+    #[cfg(unix)]
+    #[test]
+    fn a_foreground_run_whose_stderr_pipe_read_failed_is_not_read_as_the_whole() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-foreground-stderr",
+            vec![
+                said(
+                    "",
+                    &[("run", r#"{"command":"sh -c 'echo first >&2' | cat"}"#)],
+                    None,
+                ),
+                said("", &[("read_output", r#"{"ref":"ref:1"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the run's slot was not marked incomplete");
+        assert_eq!(asked.len(), 3, "the turn did not make three requests");
+        assert!(asked[2].contains(&refused_as_part("ref:1")), "{}", asked[2]);
+    }
+
+    /// RUN-13 for a job whose read of a standard error failed, on a line of two stages as above.
+    /// Without the standard error captures folded into the job's, the look's reference reads as the
+    /// whole.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_stderr_pipe_read_failed_is_not_read_as_the_whole_from_its_look() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-job-stderr",
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'echo first >&2; n=0; until [ -e looked ]; do n=$((n+1)); [ $n -lt 1000 ] || exit 7; sleep 0.01; done' | cat","background":true}"#,
+                    )],
+                    None,
+                ),
+                said(
+                    "",
+                    &[(
+                        "job_output",
+                        r#"{"job":"job:1","wait_seconds":20,"until_exit":true}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("read_output", r#"{"ref":"ref:3"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the look's slot was not marked incomplete");
+        assert_eq!(asked.len(), 4, "the turn did not make four requests");
+        assert!(
+            !asked[2].contains("step 1 exited 7"),
+            "the ten-second wait for `looked` ran out, so the job did not wait for the look"
+        );
+        assert!(asked[3].contains(&refused_as_part("ref:3")), "{}", asked[3]);
+    }
+
+    /// OUTPUT-1 for a job whose end the turn finds between rounds: the slot of its account is
+    /// marked incomplete and `read_output` refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_pipe_read_failed_is_not_read_as_the_whole_from_its_end_between_rounds() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-job-end",
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'mkfifo ended; exec 3>ended; echo first; sleep 0.3; echo second'","background":true}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("run", UNTIL_THE_JOB_ENDS)], None),
+                said("", &[("read_output", r#"{"ref":"ref:4"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(
+            asked.len() > 2 && !asked[2].contains("step 1 exited 7"),
+            "the wait for the job to end failed; the ten-second wait for `ended` may have run out"
+        );
+        assert!(marked, "the end's slot was not marked incomplete");
+        assert_eq!(asked.len(), 4, "the turn did not make four requests");
+        assert!(asked[3].contains(&refused_as_part("ref:4")), "{}", asked[3]);
+    }
+
+    /// RUN-24 for a foreground run whose first read of its output failed, so nothing of it was
+    /// read: the result says the output is incomplete and does not say the program printed
+    /// nothing. Without the `is_incomplete` guard on `printed_nothing`, the result says "It printed
+    /// nothing."
+    #[cfg(unix)]
+    #[test]
+    fn a_run_whose_first_read_failed_is_not_said_to_have_printed_nothing() {
+        use ceiling::said;
+        let (asked, _) = a_turn_whose_first_pipe_is_armed(
+            "incomplete-empty-run",
+            crate::exec::fail_the_first_read_of_the_next_drain,
+            vec![
+                said("", &[("run", r#"{"command":"sh -c 'echo first'"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert_eq!(asked.len(), 2, "the turn did not make two requests");
+        assert!(
+            asked[1].contains("The output is incomplete"),
+            "{}",
+            asked[1]
+        );
+        assert!(!asked[1].contains("It printed nothing"), "{}", asked[1]);
+    }
+
+    /// RUN-24 for a job whose first read of its output failed, whose end the turn finds between
+    /// rounds: the account says none of the output was read and does not say the job printed
+    /// nothing. Without the `is_incomplete` choice in the account of an ended job, it says "It
+    /// printed nothing".
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_first_read_failed_is_not_said_to_have_printed_nothing_at_its_end() {
+        use ceiling::said;
+        let (asked, _) = a_turn_whose_first_pipe_is_armed(
+            "incomplete-empty-job-end",
+            crate::exec::fail_the_first_read_of_the_next_drain,
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'mkfifo ended; exec 3>ended; echo first'","background":true}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("run", UNTIL_THE_JOB_ENDS)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(
+            asked.len() > 2 && !asked[2].contains("step 1 exited 7"),
+            "the wait for the job to end failed; the ten-second wait for `ended` may have run out"
+        );
+        assert_eq!(asked.len(), 3, "the turn did not make three requests");
+        assert!(asked[2].contains("None of it was read"), "{}", asked[2]);
+        assert!(!asked[2].contains("It printed nothing"), "{}", asked[2]);
+    }
+
     /// The first request of a second turn handed `loops`, after a first turn that started `job:1`
     /// and left it running, and, where `exits`, after the job's steps have exited.
     #[cfg(unix)]
@@ -16970,6 +17395,68 @@ mod tests {
                 told[0]
             );
             std::fs::remove_dir_all(scratch).unwrap();
+        }
+
+        /// LIST-6: a quarantined listing whose walk was read by path says so beside its references,
+        /// in both arms that name them (one reference per entry, and one for a kept-back listing).
+        /// The regression it rejects: the fact carried only for a listing the planner may read, so
+        /// a quarantined listing that may have followed a swapped link reads as checked.
+        #[test]
+        fn a_quarantined_listing_read_by_path_says_so_beside_its_references() {
+            let (scratch, workspace) = workspace("together-listing-unanchored");
+            workspace.list_as_if_unanchored();
+
+            let round = take(
+                &workspace,
+                &[("list_files", r#"{"directory":"m1"}"#)],
+                &Cancel::new(),
+                &mut crate::confirm::ApproveWrites,
+            );
+            round.outcome.as_ref().unwrap();
+            let told = results(&round.requests[1]);
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(
+                told[0].contains("quarantined, one reference each."),
+                "this is not the quarantined case: {}",
+                told[0]
+            );
+            assert!(
+                told[0].contains("This system reads a listing's directories by path"),
+                "{}",
+                told[0]
+            );
+            std::fs::remove_dir_all(scratch).unwrap();
+
+            let kept = kept_back_listing_by_path("together-kept-unanchored");
+            assert!(
+                !kept.contains("quarantined, one reference each."),
+                "this is not the kept-back arm: {kept}"
+            );
+            assert!(
+                kept.contains("This system reads a listing's directories by path"),
+                "{kept}"
+            );
+        }
+
+        /// A kept-back listing of `m1` on a walk read by path.
+        fn kept_back_listing_by_path(scratch_name: &str) -> String {
+            let (scratch, workspace) = workspace(scratch_name);
+            workspace.list_as_if_unanchored();
+            let task = Task::new("look around")
+                .with_permission_mode(crate::PermissionMode::Bypass)
+                .with_output_cap(Some(8));
+            let round = take_as(
+                &workspace,
+                &[("list_files", r#"{"directory":"m1","read":true}"#)],
+                &task,
+                &Cancel::new(),
+                &mut crate::confirm::ApproveWrites,
+            );
+            round.outcome.as_ref().unwrap();
+            let told = results(&round.requests[1]);
+            std::fs::remove_dir_all(scratch).unwrap();
+            assert_eq!(told.len(), 1, "{told:?}");
+            told.into_iter().next().unwrap_or_default()
         }
 
         /// A listing kept back after `read: true` is one reference, as the output cap forces here

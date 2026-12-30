@@ -377,9 +377,60 @@ pub struct Ran {
     /// branches has a second answer: `test -f x || echo missing` did what it was told even though
     /// its first step failed, and reporting that as a failure would be wrong.
     pub ended_well: bool,
+    /// Whether everything the last stage wrote to standard output was read (RUN-13).
+    ///
+    /// Separate from [`Ran::codes`] and the rest: a pipe that could not be read says nothing of how
+    /// the stage ended, and the exit evaluation above never looks at this.
+    pub stdout_capture: Capture,
+    /// Whether everything every stage wrote to standard error was read, for all stages together.
+    pub stderr_capture: Capture,
+}
+
+/// Whether a stream the driver reads from a program was read to its end.
+///
+/// One type for every stream, so a standard output and a standard error are told the same way. It
+/// holds a count and nothing a stream said: the error a failed read returned is dropped where it is
+/// caught, so no word of it, and no byte of what was printed, can reach a result (RUN-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Capture {
+    /// The stream reached its end, or the run ended before it did and the part read is what the
+    /// caller was always going to be given.
+    #[default]
+    Complete,
+    /// A read of the stream failed, so what was kept is only the part read before it did.
+    Failed {
+        /// How many bytes were read before the failure, summed over the streams of one kind.
+        read: usize,
+    },
+}
+
+impl Capture {
+    /// Whether a read failed.
+    pub fn failed(self) -> bool {
+        matches!(self, Self::Failed { .. })
+    }
+
+    /// The status of two reads taken together: failed if either failed, with the bytes of the
+    /// failed ones added.
+    #[must_use]
+    pub fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Complete, other) => other,
+            (this, Self::Complete) => this,
+            (Self::Failed { read: a }, Self::Failed { read: b }) => Self::Failed {
+                read: a.saturating_add(b),
+            },
+        }
+    }
 }
 
 impl Ran {
+    /// Whether any stream could not be read to its end, so the text of this run is only part of
+    /// what the programs printed.
+    pub fn capture_failed(&self) -> bool {
+        self.stdout_capture.failed() || self.stderr_capture.failed()
+    }
+
     /// Whether every stage reported success.
     ///
     /// A pipeline is as good as its worst stage. A shell would report only the last one, which
@@ -985,6 +1036,10 @@ struct Running<'a> {
     /// program exactly as printed or not at all. `None` for every other run.
     raw_stdout: Option<Vec<u8>>,
     stderr: String,
+    /// Whether every read of standard output, over the parts of the line, reached the end of its
+    /// pipe, and the same for standard error.
+    stdout_capture: Capture,
+    stderr_capture: Capture,
     codes: Vec<Option<i32>>,
     signals: Vec<Option<i32>>,
     closed: Vec<bool>,
@@ -1053,6 +1108,8 @@ impl<'a> Running<'a> {
             stdout: String::new(),
             raw_stdout: None,
             stderr: String::new(),
+            stdout_capture: Capture::Complete,
+            stderr_capture: Capture::Complete,
             codes: Vec::new(),
             signals: Vec::new(),
             closed: Vec::new(),
@@ -1087,6 +1144,8 @@ impl<'a> Running<'a> {
             stopped: self.stopped,
             stopped_by_signal: self.stopped_by_signal,
             ended_well,
+            stdout_capture: self.stdout_capture,
+            stderr_capture: self.stderr_capture,
         }
     }
 
@@ -1178,6 +1237,12 @@ impl<'a> Running<'a> {
                 None => "it failed".to_string(),
             };
             return Err(ended_in(&detail));
+        }
+        // A value the pipe could not be read to the end of is part of what the program printed, so
+        // the program that would receive it is not started on it. Decided from whether a read
+        // failed, which is a fact about the pipe, and from no byte it delivered.
+        if inner.stdout_capture.failed() {
+            return Err(ended_in("its output could not be read to the end"));
         }
         // The bytes the pipe delivered, not the text `Drain::text` makes of them: that is lossy, so
         // a program printing `\xff` would otherwise hand the next program U+FFFD and the line would
@@ -1459,9 +1524,11 @@ impl<'a> Running<'a> {
                 raw.extend_from_slice(&tail.bytes());
             }
             self.stdout.push_str(&tail.text());
+            self.stdout_capture = self.stdout_capture.and(tail.capture());
         }
         for drain in &draining {
             self.stderr.push_str(&drain.text());
+            self.stderr_capture = self.stderr_capture.and(drain.capture());
         }
         // Decided per pipeline, so a stage of one pipeline is never closed by a stage of another
         // line part (`a | b ; c | d`).
@@ -1613,11 +1680,15 @@ fn from_upstream(upstream: &mut Option<Handle>) -> Result<Handle, ExecError> {
     }
 }
 
-/// A started step: an ordinary child, or on Windows a process in a container.
+/// A started step: an ordinary child, or on Windows a process in a job or in a container.
 enum Process {
     /// On Unix the child leads a session of its own and so a process group of its own (see
     /// [`crate::confine::begin`]), so its number is also the number of the group everything it
-    /// started belongs to.
+    /// started belongs to. Windows starts no stage as a bare child, so nothing there builds this.
+    #[cfg_attr(
+        windows,
+        allow(dead_code, reason = "a Windows stage is a `Job` or a `Contained`")
+    )]
     Plain {
         child: Child,
         /// Whether the child has been waited for. Its number is free to be given to another
@@ -1626,11 +1697,20 @@ enum Process {
         #[cfg(unix)]
         reaped: bool,
     },
+    /// A stage that is not confined, started in a job that only holds it and what it starts
+    /// (RUN-11). The job carries no limit and no profile, so the stage has the access it would have
+    /// had as a bare child, and ending the job ends every program the stage started.
+    #[cfg(windows)]
+    Job(bravebot_sandbox::process::JobChild),
     #[cfg(windows)]
     Contained(crate::confine::Contained),
 }
 
 impl Process {
+    #[cfg_attr(
+        windows,
+        allow(dead_code, reason = "a Windows stage is a `Job` or a `Contained`")
+    )]
     fn plain(child: Child) -> Self {
         Self::Plain {
             child,
@@ -1642,6 +1722,17 @@ impl Process {
     fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
         let status = match self {
             Self::Plain { child, .. } => child.try_wait(),
+            #[cfg(windows)]
+            Self::Job(job) => {
+                let status = job.try_wait();
+                // A stage that has ended, by itself or not, ends what it started: nothing is
+                // left running behind a line that is done (RUN-11). Ending a job with no process
+                // in it is not an error that matters, so the answer is not read.
+                if !matches!(status, Ok(None)) {
+                    let _ = job.kill();
+                }
+                status
+            }
             #[cfg(windows)]
             Self::Contained(contained) => contained.child.try_wait(),
         };
@@ -1707,6 +1798,8 @@ impl Process {
         match self {
             Self::Plain { child, .. } => child.kill(),
             #[cfg(windows)]
+            Self::Job(job) => job.kill(),
+            #[cfg(windows)]
             Self::Contained(contained) => contained.child.kill(),
         }
     }
@@ -1714,6 +1807,12 @@ impl Process {
     fn wait(&mut self) -> std::io::Result<ExitStatus> {
         let status = match self {
             Self::Plain { child, .. } => child.wait(),
+            #[cfg(windows)]
+            Self::Job(job) => {
+                let status = job.wait();
+                let _ = job.kill();
+                status
+            }
             #[cfg(windows)]
             Self::Contained(contained) => contained.child.wait(),
         };
@@ -1781,13 +1880,21 @@ fn launch(
             // to read must not read that wait as the file being abandoned (SANDBOX-35). A
             // `Command` no backend wrote one for is read for nothing this looks for.
             bravebot_sandbox::process::confined_command_about_to_spawn(&command);
-            bravebot_sandbox::process::starting_a_program(|| command.spawn())
-                .map(Process::plain)
-                .map_err(|e| ExecError::NotStarted {
-                    program: step.program.clone(),
-                    detail: e.to_string(),
-                    before: StartedBefore::Nothing,
-                })
+            // A command on Windows is one nobody confined, since a confined step is a
+            // `Launch::Container`. It is started in a job that only holds it, so the end of the
+            // stage can end what it started (RUN-11). The job is entered under the same gate as
+            // every other start, and a stage it could not put in the job is ended before this
+            // returns, so a failed start leaves no program behind.
+            #[cfg(windows)]
+            let started = bravebot_sandbox::process::spawn_in_a_job(&mut command).map(Process::Job);
+            #[cfg(not(windows))]
+            let started = bravebot_sandbox::process::starting_a_program(|| command.spawn())
+                .map(Process::plain);
+            started.map_err(|e| ExecError::NotStarted {
+                program: step.program.clone(),
+                detail: e.to_string(),
+                before: StartedBefore::Nothing,
+            })
         }
         #[cfg(windows)]
         crate::confine::Launch::Container(container) => container
@@ -1877,22 +1984,87 @@ fn for_reading(path: &std::path::Path) -> Result<std::fs::File, ExecError> {
 struct Drain {
     read: Arc<Mutex<Vec<u8>>>,
     done: Arc<AtomicBool>,
+    /// Set when a read returned an error, before `done` is. Only the fact is kept: the error's own
+    /// text is not, so nothing the operating system or the stream said can reach a result.
+    failed: Arc<AtomicBool>,
+}
+
+// Which read of the next drain started on this thread is to fail, as a pipe that broke would, or 0
+// for none. See `Armed`.
+#[cfg(test)]
+thread_local! {
+    static NEXT_DRAIN_FAILS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Make the next drain started on this thread fail its second read, for a test outside this module
+/// that drives a run or a job through the real pipes.
+#[cfg(test)]
+pub(crate) fn fail_the_next_drain() {
+    NEXT_DRAIN_FAILS.with(|fails| fails.set(2));
+}
+
+/// Make the next drain started on this thread fail its first read, so nothing of the pipe is read,
+/// for a test of a run or a job whose output read failed before any byte arrived (RUN-24). Only
+/// tests that run on Unix call it.
+#[cfg(all(test, unix))]
+pub(crate) fn fail_the_first_read_of_the_next_drain() {
+    NEXT_DRAIN_FAILS.with(|fails| fails.set(1));
+}
+
+/// A source that reads as `inner` does until the read numbered `fails`, which fails, and every
+/// read after it, where a test asked the next drain of this thread to. Only the tests of a run
+/// built from real pipes use it: they cannot make a pipe fail, so the failed read is made here.
+#[cfg(test)]
+struct Armed<R> {
+    inner: R,
+    fails: usize,
+    reads: usize,
+}
+
+#[cfg(test)]
+impl<R: Read> Read for Armed<R> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        self.reads += 1;
+        if self.fails != 0 && self.reads >= self.fails {
+            return Err(std::io::Error::other("test failure reading the pipe"));
+        }
+        self.inner.read(into)
+    }
 }
 
 impl Drain {
     /// Start reading `source` into a buffer the caller can look at at any time.
-    fn reading<R: Read + Send + 'static>(mut source: R) -> Self {
+    fn reading<R: Read + Send + 'static>(source: R) -> Self {
+        #[cfg(test)]
+        let mut source = Armed {
+            inner: source,
+            fails: NEXT_DRAIN_FAILS.with(std::cell::Cell::take),
+            reads: 0,
+        };
+        #[cfg(not(test))]
+        let mut source = source;
         let read = Arc::new(Mutex::new(Vec::new()));
         let done = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(AtomicBool::new(false));
         let into = Arc::clone(&read);
         let ended = Arc::clone(&done);
+        let broke = Arc::clone(&failed);
         std::thread::spawn(move || {
             let mut chunk = [0u8; 8192];
             loop {
                 match source.read(&mut chunk) {
-                    // End of the pipe, or a pipe that can no longer be read. Either way there is
-                    // no more to come, and a read error is not a failure of the run.
-                    Ok(0) | Err(_) => break,
+                    // The end of the pipe.
+                    Ok(0) => break,
+                    // A read a signal cut short has read nothing and is asked again, as the
+                    // standard library's own readers do.
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                    // A pipe that can no longer be read. No more is to come, so the drain is done
+                    // and nothing waits on it, but what was read is not the whole of what the
+                    // stage printed, and that is kept beside it (RUN-13).
+                    Err(_) => {
+                        broke.store(true, Ordering::Release);
+                        break;
+                    }
                     Ok(n) => into
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -1901,12 +2073,29 @@ impl Drain {
             }
             ended.store(true, Ordering::Release);
         });
-        Self { read, done }
+        Self { read, done, failed }
     }
 
-    /// Whether the pipe has reached its end, so there is nothing further to wait for.
+    /// Whether the pipe has reached its end or failed, so there is nothing further to wait for.
     fn finished(&self) -> bool {
         self.done.load(Ordering::Acquire)
+    }
+
+    /// Whether the pipe stopped because a read failed, which leaves what was read short of what
+    /// the stage printed. Said only once the drain is finished: the flag is set before `done`, and
+    /// read after it, so a drain that has not finished is not reported as sound or as failed.
+    fn failed(&self) -> bool {
+        self.finished() && self.failed.load(Ordering::Acquire)
+    }
+
+    /// How this pipe was read: to its end, or only as far as a failed read.
+    fn capture(&self) -> Capture {
+        match self.failed() {
+            true => Capture::Failed {
+                read: self.bytes_read(),
+            },
+            false => Capture::Complete,
+        }
     }
 
     /// What has been read so far.
@@ -2204,6 +2393,16 @@ impl Background {
     /// Whether every pipe has reached its end, so nothing more of the output is to come.
     fn drained(&self) -> bool {
         self.stdout.finished() && self.stderr.iter().all(Drain::finished)
+    }
+
+    /// Whether each stream was read to its end: standard output, then standard error of every
+    /// stage together. A pipe that has not finished is not reported as failed.
+    pub fn capture(&self) -> (Capture, Capture) {
+        let stderr = self
+            .stderr
+            .iter()
+            .fold(Capture::Complete, |all, drain| all.and(drain.capture()));
+        (self.stdout.capture(), stderr)
     }
 
     /// What it has printed so far, standard output then standard error under the label
@@ -2626,7 +2825,7 @@ pub fn start_steps_within(
 
 #[cfg(test)]
 mod tests {
-    use super::{ExecError, StartedBefore, SubstitutionFailure};
+    use super::{Capture, Drain, ExecError, StartedBefore, SubstitutionFailure};
 
     /// The `before` of a `NotConfined` found through zero or more `Substitution`/`Inside`
     /// wrappers, or `None` where the shape is not that at all.
@@ -2696,5 +2895,238 @@ mod tests {
             Some(StartedBefore::EarlierStages),
             "{after:?}"
         );
+    }
+
+    /// A reader that hands out its steps one read at a time: some bytes, an error, or the end.
+    struct Script(std::collections::VecDeque<std::io::Result<Vec<u8>>>);
+
+    impl Script {
+        fn new(steps: Vec<std::io::Result<Vec<u8>>>) -> Self {
+            Self(steps.into())
+        }
+    }
+
+    impl std::io::Read for Script {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.pop_front() {
+                None => Ok(0),
+                Some(Err(error)) => Err(error),
+                Some(Ok(bytes)) => {
+                    into[..bytes.len()].copy_from_slice(&bytes);
+                    Ok(bytes.len())
+                }
+            }
+        }
+    }
+
+    /// Wait for a drain to finish, as the grace loop of a run does, so a test that hangs fails
+    /// instead of waiting for ever.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn wait_for(drain: &Drain) {
+        for _ in 0..500 {
+            if drain.finished() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the drain never finished");
+    }
+
+    /// A read that fails after some bytes is a pipe that was not read to its end. Taking the error
+    /// for the end of the stream (`Err(_) => break`) leaves the drain `Complete`, and a cut-short
+    /// capture then passes as the whole of what a program printed. The drain still finishes, so
+    /// the grace wait of a run does not hang on it, and keeps the part it read.
+    #[test]
+    fn a_failed_read_is_recorded_beside_the_end_of_the_stream() {
+        let drain = Drain::reading(Script::new(vec![
+            Ok(b"partial".to_vec()),
+            Err(std::io::Error::other("secret-error-text")),
+            Ok(b"never read".to_vec()),
+        ]));
+        wait_for(&drain);
+
+        assert!(drain.finished(), "a failed read left the drain unfinished");
+        assert_eq!(drain.capture(), Capture::Failed { read: 7 });
+        assert_eq!(drain.text(), "partial");
+        assert!(
+            !format!("{:?}", drain.capture()).contains("secret-error-text"),
+            "the text of the error was kept"
+        );
+    }
+
+    /// A pipe that ends is `Complete`, however much it held, so a run read to its end carries no
+    /// notice that its output is incomplete (RUN-13). Marking every drain failed rejects here.
+    #[test]
+    fn a_stream_read_to_its_end_is_complete() {
+        for steps in [
+            vec![],
+            vec![Ok(b"all of it".to_vec())],
+            vec![Ok(b"a".to_vec()), Ok(b"b".to_vec())],
+        ] {
+            let drain = Drain::reading(Script::new(steps));
+            wait_for(&drain);
+            assert_eq!(drain.capture(), Capture::Complete);
+        }
+    }
+
+    /// A read a signal cut short has read nothing and is asked again. Ending the stream on it loses
+    /// the bytes after it; recording it as a failure marks a sound capture incomplete.
+    #[test]
+    fn an_interrupted_read_is_asked_again() {
+        let drain = Drain::reading(Script::new(vec![
+            Ok(b"before ".to_vec()),
+            Err(std::io::Error::from(std::io::ErrorKind::Interrupted)),
+            Ok(b"after".to_vec()),
+        ]));
+        wait_for(&drain);
+
+        assert_eq!(drain.capture(), Capture::Complete);
+        assert_eq!(drain.text(), "before after");
+    }
+
+    /// A drain whose thread has not finished is reported as neither failed nor sound: the flag is
+    /// read only once `done` is.
+    #[test]
+    fn a_drain_still_reading_is_not_reported_failed() {
+        struct Blocked(std::sync::mpsc::Receiver<()>);
+        impl std::io::Read for Blocked {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the value is only a release signal"
+            )]
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                let _ = self.0.recv();
+                Err(std::io::Error::other("late"))
+            }
+        }
+        let (release, held) = std::sync::mpsc::channel();
+        let drain = Drain::reading(Blocked(held));
+        assert!(!drain.finished());
+        assert_eq!(drain.capture(), Capture::Complete);
+
+        release.send(()).unwrap();
+        wait_for(&drain);
+        assert_eq!(drain.capture(), Capture::Failed { read: 0 });
+    }
+
+    /// Streams of one kind are told together: failed if any failed, with the bytes of the failed
+    /// ones added, and `Complete` only where all were.
+    #[test]
+    fn captures_are_told_together() {
+        let ok = Capture::Complete;
+        let a = Capture::Failed { read: 3 };
+        let b = Capture::Failed { read: 4 };
+        assert_eq!(ok.and(ok), ok);
+        assert_eq!(ok.and(a), a);
+        assert_eq!(a.and(ok), a);
+        assert_eq!(a.and(b), Capture::Failed { read: 7 });
+        assert!(a.failed() && !ok.failed());
+    }
+
+    /// A failed read on a standard error drain is told as the standard error's, and a standard
+    /// output that was read to its end stays `Complete`.
+    #[test]
+    fn a_failed_stderr_read_does_not_fail_stdout() {
+        let out = Drain::reading(Script::new(vec![Ok(b"out".to_vec())]));
+        let err = Drain::reading(Script::new(vec![
+            Ok(b"er".to_vec()),
+            Err(std::io::Error::other("x")),
+        ]));
+        wait_for(&out);
+        wait_for(&err);
+
+        assert_eq!(Capture::Complete.and(out.capture()), Capture::Complete);
+        assert_eq!(
+            Capture::Complete.and(err.capture()),
+            Capture::Failed { read: 2 }
+        );
+    }
+
+    /// A step that runs `program` with `args` as the path it is, carrying `expansions`.
+    #[cfg(unix)]
+    fn step_of(
+        program: &str,
+        args: &[&str],
+        expansions: Vec<bravebot_core::command::Expansion>,
+    ) -> bravebot_core::command::Step {
+        bravebot_core::command::Step {
+            program: program.to_string(),
+            // What the program resolves to, as the planner records it: `/bin` is a link to
+            // `/usr/bin` on some systems, and `still_approved` compares against this.
+            resolved: std::fs::canonicalize(program).unwrap_or_else(|_| program.into()),
+            started_as: program.into(),
+            args: args.iter().map(|arg| (*arg).to_string()).collect(),
+            matched: Vec::new(),
+            hardened: false,
+            environment: Vec::new(),
+            expansions,
+            routes: Vec::new(),
+        }
+    }
+
+    /// A line whose one step is given the value `$(/bin/echo printed)` as `BRAVEBOT_TEST_VALUE`.
+    #[cfg(unix)]
+    fn a_line_run_on_a_substitution() -> bravebot_core::command::Plan {
+        use bravebot_core::command::{Expansion, Plan, Steps, ValuePart};
+        let inner = step_of("/bin/echo", &["printed"], Vec::new());
+        let outer = step_of(
+            "/bin/echo",
+            &["ran"],
+            vec![Expansion {
+                name: "BRAVEBOT_TEST_VALUE".to_string(),
+                parts: vec![ValuePart::Substitution {
+                    source: "echo printed".to_string(),
+                    steps: Box::new(Steps::Pipeline(vec![inner])),
+                }],
+            }],
+        );
+        Plan {
+            line: String::new(),
+            directory: std::path::PathBuf::from("/"),
+            steps: Steps::Pipeline(vec![outer]),
+            writes: Vec::new(),
+            reads: Vec::new(),
+            stdin: None,
+        }
+    }
+
+    #[cfg(unix)]
+    fn run_a_line(plan: &bravebot_core::command::Plan) -> Result<super::Ran, ExecError> {
+        super::run_plan_observed(
+            plan,
+            &bravebot_core::cancel::Cancel::new(),
+            super::LIMIT,
+            None,
+            None,
+            None,
+            &[],
+            &mut |_| Ok(()),
+        )
+    }
+
+    /// RUN-13: a `$(...)` whose standard output was cut short by a failed read fails, and the step
+    /// that would have received the value is not started. The regression it rejects is dropping the
+    /// check on `stdout_capture` in `substitute`, which hands the next program the part of the
+    /// value that was read as though it were everything the program printed. The same line
+    /// without the failed read runs, so the refusal is the failed read's and not the line's.
+    #[cfg(unix)]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    #[test]
+    fn a_substitution_whose_output_could_not_be_read_to_the_end_fails_and_the_line_does_not_run() {
+        let plan = a_line_run_on_a_substitution();
+        let whole = run_a_line(&plan).expect("a substitution read to its end runs the line");
+        assert!(whole.succeeded(), "{whole:?}");
+        assert_eq!(whole.stdout, "ran\n");
+
+        super::NEXT_DRAIN_FAILS.with(|fails| fails.set(2));
+        let error = run_a_line(&plan).expect_err("a value cut short by a failed read was used");
+
+        match &error {
+            ExecError::Substitution {
+                failure: SubstitutionFailure::Ended(words),
+                ..
+            } => assert_eq!(words, "its output could not be read to the end"),
+            other => panic!("not the refusal of a failed capture: {other:?}"),
+        }
     }
 }

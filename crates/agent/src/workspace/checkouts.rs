@@ -221,6 +221,8 @@ pub enum CheckoutRead {
     NotACandidate,
     /// A link stands in the path's place, or on the way to it.
     Linked,
+    /// The file has more than one hard link, so another name reaches it.
+    HardLinked,
     NotAFile,
     NotText,
     TooLarge,
@@ -235,6 +237,7 @@ impl CheckoutRead {
             Self::NoSuchCheckout => "the session keeps no such checkout",
             Self::NotACandidate => "the driver recorded no write to it in that checkout",
             Self::Linked => "a link stands in its place, and a link is not followed",
+            Self::HardLinked => "the file has another name, and a hard link is not read",
             Self::NotAFile => "it is not a file there any more",
             Self::NotText => "it is not text",
             Self::TooLarge => "it is too large to bring back",

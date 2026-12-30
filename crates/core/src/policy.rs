@@ -10121,6 +10121,26 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that the driver could not read everything the program behind a slot printed, so the
+    /// slot holds only the part that arrived (OUTPUT-1).
+    ///
+    /// The fact is the driver's own, from a read that failed, and no byte of the slot or text of
+    /// the failure is an input. It changes no label: the bytes stay quarantined exactly as they
+    /// were. It makes [`Policy::read_output`] refuse the slot, so a partial record is never
+    /// released to the planner as the whole of what the program printed. Only a slot that holds
+    /// command output takes it.
+    pub fn came_from_an_incomplete_command(
+        &mut self,
+        slot: &SlotId,
+        slots: &mut crate::slot::SlotStore,
+    ) {
+        slots.mark_incomplete(slot);
+        self.allow(
+            "slot",
+            format!("{slot} holds only part of what the program printed, so it is not released as the whole"),
+        );
+    }
+
     /// Record that a slot holds a picture, and the media type it is to be sent as.
     ///
     /// The media type is from a closed table: of extensions for a file, and of four media types
@@ -10643,6 +10663,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             !slots.is_a_picture(slot),
             "is a picture, and a picture is attached rather than given as text",
         )?;
+        self.refused_if_incomplete("vet_content", slot, slots.is_incomplete(slot))?;
 
         let content = slots.take_for_effect(slot).map_err(|e| Denial {
             principle: Principle::Confinement,
@@ -10958,11 +10979,14 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// may have come out of the workspace and nothing about being read aloud makes them public.
     /// A private slot raises what the context holds, as [`Policy::promote_vetted`] does.
     ///
-    /// Three things must hold, and each refuses rather than degrading:
+    /// Four things must hold, and each refuses rather than degrading:
     ///
     /// - the slot must hold what a program printed, so a file cannot be promoted this way;
     /// - a single-use endorsement for this exact slot must be present, which only an approval
     ///   mints, so the planner cannot read its way through the quarantine unaided;
+    /// - the slot must not be one the driver could only read part of, since the planner would be
+    ///   handed a fragment as the program's output (OUTPUT-1). Decided from the driver's record
+    ///   that a read failed, never from a byte of the slot;
     /// - the slot must have been written, since a reference to nothing has nothing to show.
     pub fn read_output(
         &mut self,
@@ -10977,6 +11001,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             "is not something a program printed. Only command output may be read this way; \
              what a file is worth is the trust map's answer",
         )?;
+
+        self.refused_if_incomplete("read_output", slot, slots.is_incomplete(slot))?;
 
         let content = slots.take_for_effect(slot).map_err(|e| Denial {
             principle: Principle::Confinement,
@@ -11116,6 +11142,30 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             return Err(self.refuse_wrong_kind(tool, slot, wrong_kind));
         }
         self.consume_grant(tool, "ref", slot.as_str())
+    }
+
+    /// Refuses a slot the driver could only partly read, so a fragment is not released as the
+    /// whole of what a program printed (OUTPUT-1). `incomplete` is the driver's own record that a
+    /// read of the pipe failed, never a byte of the slot. Nothing is consumed either way.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r is Ok <==> !incomplete,
+    ))]
+    fn refused_if_incomplete(
+        &mut self,
+        tool: &'static str,
+        slot: &SlotId,
+        incomplete: bool,
+    ) -> Gated<()> {
+        if incomplete {
+            return Err(self.refuse_wrong_kind(
+                tool,
+                slot,
+                "holds only part of what the program printed, because the output could not be \
+                 read to the end, so it is not released as the whole of it",
+            ));
+        }
+        Ok(())
     }
 
     #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
@@ -26136,6 +26186,140 @@ five
                 .is_err(),
             "one approval read the same output twice"
         );
+    }
+
+    /// A slot the driver could only partly read is not released as the whole of what the program
+    /// printed, even with a person's approval in hand: they would be vouching for bytes that stop
+    /// where a read failed. Removing the check in `read_output` releases it and fails here.
+    #[test]
+    fn output_the_driver_could_only_partly_read_is_not_released() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (mut slots, slot) = printed("Darwin\n");
+        policy.came_from_an_incomplete_command(&slot, &mut slots);
+        policy.issue_grant("read_output", "ref", slot.as_str());
+
+        for by in [
+            Endorsed::ByAPerson,
+            Endorsed::ByASafeVerdict,
+            Endorsed::ByBypassing,
+        ] {
+            assert!(
+                policy.read_output(&slot, &slots, by).is_err(),
+                "{by:?} released a partial record as the whole"
+            );
+        }
+    }
+
+    /// The same slot, not marked, is released, so the refusal is the mark's and not a refusal of
+    /// every release (R10, R16). Refusing every slot rejects here.
+    #[test]
+    fn output_read_to_its_end_is_still_released() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (mut slots, partial) = printed("Darwin\n");
+        let whole = SlotId::new("ref:2");
+        slots
+            .writer_for(whole.clone(), Label::untrusted_private())
+            .unwrap()
+            .write("Linux\n")
+            .unwrap();
+        slots.mark_from_command(&whole, "another command");
+        policy.came_from_an_incomplete_command(&partial, &mut slots);
+        policy.issue_grant("read_output", "ref", whole.as_str());
+
+        assert!(!slots.is_incomplete(&whole));
+        let given = policy
+            .read_output(&whole, &slots, Endorsed::ByAPerson)
+            .unwrap();
+        assert_eq!(given.label(), Label::trusted_private());
+    }
+
+    /// `promote_vetted`, the release `vet_content` reaches, refuses a slot the driver could only
+    /// partly read, with a person's approval in hand, and hands out no bytes (OUTPUT-1, VET-2).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn vetting_refuses_output_the_driver_could_only_partly_read() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (mut slots, slot) = printed("Darwin\n");
+        policy.came_from_an_incomplete_command(&slot, &mut slots);
+        policy.issue_grant("vet_content", "ref", slot.as_str());
+
+        let refused = policy
+            .promote_vetted(&slot, &slots, Endorsed::ByAPerson)
+            .expect_err("partial output was released by vetting");
+        assert!(
+            refused
+                .message
+                .contains("holds only part of what the program printed"),
+            "{}",
+            refused.message
+        );
+        assert!(!refused.message.contains("Darwin"), "{}", refused.message);
+        assert_eq!(slots.label_of(&slot), Some(Label::untrusted_private()));
+    }
+
+    /// The same release over a slot read to its end still promotes it, so the refusal above is the
+    /// mark's.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn vetting_still_releases_output_read_to_its_end() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (slots, slot) = printed("Darwin\n");
+        policy.issue_grant("vet_content", "ref", slot.as_str());
+
+        let given = policy
+            .promote_vetted(&slot, &slots, Endorsed::ByAPerson)
+            .expect("whole output is released");
+        assert_eq!(given.label(), Label::trusted_private());
+    }
+
+    /// Only a slot that holds command output takes the mark, so a file read or a tool result is
+    /// never refused on the strength of it, and the mark changes no label.
+    #[test]
+    fn only_command_output_takes_the_incomplete_mark_and_no_label_changes() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (mut slots, slot) = printed("Darwin\n");
+        let plain = SlotId::new("ref:2");
+        slots
+            .writer_for(plain.clone(), Label::untrusted_private())
+            .unwrap()
+            .write("not a command")
+            .unwrap();
+
+        policy.came_from_an_incomplete_command(&plain, &mut slots);
+        assert!(
+            !slots.is_incomplete(&plain),
+            "a slot no command made took the mark"
+        );
+
+        let before = slots.label_of(&slot);
+        policy.came_from_an_incomplete_command(&slot, &mut slots);
+        assert!(slots.is_incomplete(&slot));
+        assert_eq!(slots.label_of(&slot), before, "the mark changed a label");
+        assert_eq!(before, Some(Label::untrusted_private()));
+    }
+
+    /// A refusal because the slot is partial hands out no bytes and relabels nothing: the slot is
+    /// still there, still command output and still quarantined afterwards.
+    #[test]
+    fn a_refused_partial_slot_keeps_its_bytes_and_its_label() {
+        let mut sink = RecordingSink::new();
+        let mut policy = open_policy(&mut sink);
+        let (mut slots, slot) = printed("Darwin\n");
+        policy.came_from_an_incomplete_command(&slot, &mut slots);
+        policy.issue_grant("read_output", "ref", slot.as_str());
+
+        assert!(
+            policy
+                .read_output(&slot, &slots, Endorsed::ByAPerson)
+                .is_err()
+        );
+        assert_eq!(slots.label_of(&slot), Some(Label::untrusted_private()));
+        assert!(slots.is_from_command(&slot));
     }
 
     /// An approval for one result does not read another. The endorsement names the slot.

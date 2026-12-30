@@ -56,10 +56,6 @@ PERSISTENCE = (
 # A reason names the issue that tracks the difference, or says the function judges a read. An entry
 # is removed when its function is fixed: this script fails for one that is no longer flagged.
 EXCEPTIONS = {
-    ("crates/sandbox/src/scope.rs", "judged_directory"): (
-        "a remembered /reach write grant is judged by name here and persistence locations are "
-        "not refused (#4821)"
-    ),
     ("crates/agent/src/confine.rs", "reads_of"): (
         "judges a read: it lists directories a stage may read, and a write refusal has nothing "
         "to add"

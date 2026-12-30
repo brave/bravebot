@@ -1000,6 +1000,37 @@ fn program_to_start(program: &str) -> Option<PathBuf> {
     bravebot_sandbox::programs::find(OsStr::new(program))
 }
 
+/// The only variables a hook a plugin carried inherits from this process, each where this process
+/// holds it, and the reduced `PATH` the start gives it (HOOK-4): where the account's home,
+/// temporary files and shell are, who it is, the terminal type, the time zone and the language, and
+/// on Windows the names a program there needs to start. The rest of this process's environment stays
+/// here, so a socket that reaches an agent (`SSH_AUTH_SOCK`) or a daemon (`DOCKER_HOST`) and a
+/// token a person exported are not handed to a program they only read the argv of. The runtime
+/// directory (`XDG_RUNTIME_DIR`) is not among them: it holds the sockets of a rootless container
+/// daemon, the GPG agent and the SSH agent. A `checkout-made` hook is also given the checkout and
+/// the working directory (`CHECKOUT_VARIABLE`, `WORKING_DIRECTORY_VARIABLE`), which the start sets
+/// after this list, for a plugin's hook as for the person's own.
+const PLUGIN_HOOK_PASSED: [&str; 18] = [
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TERM",
+    "TZ",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    "USERPROFILE",
+    "SystemRoot",
+    "ComSpec",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "APPDATA",
+];
+
 /// Start one hook, hand it the line, and wait for it.
 fn run(
     hook: &Hook,
@@ -1027,9 +1058,18 @@ fn run(
     // shebang, a launcher) searching only the entries the lookup above searches, whether it was
     // named bare or by a path (SANDBOX-30).
     let withheld = bravebot_config::scrub::withheld();
+    // A hook a plugin carried is somebody else's program, so it inherits the names of
+    // `PLUGIN_HOOK_PASSED` and no others, and holds no name that reaches an agent or a daemon
+    // (HOOK-4); a `checkout-made` hook is then given the checkout and the working directory as
+    // well. The person's own hook keeps the environment it was started from.
+    let inherits = if hook.is_from_a_plugin() {
+        bravebot_sandbox::programs::Inherits::Only(&PLUGIN_HOOK_PASSED)
+    } else {
+        bravebot_sandbox::programs::Inherits::Without(&withheld)
+    };
     let mut command = bravebot_sandbox::programs::start(
         &resolved,
-        bravebot_sandbox::programs::Inherits::Without(&withheld),
+        inherits,
         bravebot_sandbox::programs::SearchPath::Reduced,
         // A hook is a command the person wrote for themselves (SANDBOX-30).
         bravebot_sandbox::programs::CodeSelectors::Kept,

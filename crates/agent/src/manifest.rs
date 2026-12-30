@@ -1897,8 +1897,14 @@ fn run_step<S: Sink, C: Confirmer, R: Reporter>(
                 } else {
                     ""
                 };
+                // A walk read by path may have followed a link swapped in while it ran (LIST-6).
+                let unchecked = if l.unanchored {
+                    "; read by path on this system, so the list is unchecked"
+                } else {
+                    ""
+                };
                 format!(
-                    "{}{incomplete}",
+                    "{}{incomplete}{unchecked}",
                     crate::tools::tally(l.files.len(), "file", "files")
                 )
             });
@@ -3641,6 +3647,38 @@ mod tests {
 
             assert_eq!(whole, "2 files");
             assert_eq!(cut, "1 file; ran out of time, so the list is incomplete");
+        }
+
+        /// LIST-6: a list step whose walk was read by path says on its line that the list is
+        /// unchecked. The regression it rejects: a plan step that lists a tree through a link a
+        /// swap may have put in place and tells the person nothing.
+        #[test]
+        fn a_listing_step_read_by_path_says_the_list_is_unchecked() {
+            let root = scratch("bravebot-manifest-list-unanchored");
+            std::fs::write(root.join("a.txt"), "a\n").unwrap();
+            let step = adopted(Draft::new(vec![
+                DraftStep::new("list_files")
+                    .with_text("directory", ".")
+                    .with_text("pattern", "")
+                    .with_text("out_slot", "files"),
+            ]));
+            let anchored = Workspace::new(&root).unwrap();
+            let by_path = Workspace::new(&root).unwrap();
+            by_path.list_as_if_unanchored();
+
+            let whole = note_in(&anchored, &step, &step);
+            let unchecked = note_in(&by_path, &step, &step);
+            std::fs::remove_dir_all(&root).unwrap();
+
+            assert_eq!(
+                whole == "1 file",
+                bravebot_sandbox::beneath::ANCHORED,
+                "{whole}"
+            );
+            assert_eq!(
+                unchecked,
+                "1 file; read by path on this system, so the list is unchecked"
+            );
         }
 
         /// Rejects a search that takes its pattern, directory or include from the step. The lock
