@@ -12,6 +12,8 @@
 //! It starts no program. The caller starts the worker under confinement and hands over its streams,
 //! and stops it: a [`Client`] that returns a failure leaves the process as it is.
 
+#![forbid(unsafe_code)]
+
 use bravebot_core::capability::{Capability, ServerAlias};
 use bravebot_core::label::Label;
 use bravebot_core::value::Labelled;
