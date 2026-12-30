@@ -247,14 +247,6 @@ fn every_task_and_every_backend_the_code_builds_is_in_a_session_or_listed_as_not
             BeginsOwn,
             1,
         ),
-        // The `/agent <name> details` preview builds a task only to ask what a run would be offered.
-        // It sends no request, so no session begins.
-        (
-            "crates/agent/src/turn/details.rs",
-            "Task::delegated",
-            BeginsOwn,
-            1,
-        ),
         (
             "crates/tui/src/app/agent_details.rs",
             "Task::new",
