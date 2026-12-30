@@ -234,6 +234,7 @@ exiting successfully with an explanation on stdout, and each of them has a statu
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` (CLI-28) asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` (CLI-35) gave, and it did not hold |
 | 8 | `BB1008` | reached a limit `--max-rounds`, `--max-tokens` or `--max-seconds` (CLI-38) gave it, and stopped before going past it, or answered at `--max-tokens` with its last request (CLI-38) |
+| 9 | `BB1009` | was given an `--idempotency-key` (CLI-47) already used for another request, so nothing ran |
 
 A status is never renumbered and never given a second meaning. A failure kind nothing here names
 is 1, and one worth telling apart takes the next number.
@@ -3661,3 +3662,92 @@ never runs one, however it reads.
 `verified-by: bravebot_cli::running::a_bare_mcp_word_in_plain_lists_the_servers_prompt_and_asks_the_planner_nothing`
 `verified-by: bravebot_cli::running::a_servers_multiline_description_is_flattened_in_the_plain_listing`
 `verified-by: bravebot_cli::running::a_later_turn_in_lines_does_not_refetch_an_earlier_turns_mcp_prompt`
+
+<a id="CLI-47"></a>
+### CLI-47: `--idempotency-key <key>` runs a one-shot request once, and answers a retry of it with what it ended with
+
+A one-shot run given `--idempotency-key <key>` claims the key before it sends anything. A run without
+the option keeps nothing under this clause. A key that is blank, or that is the next flag, is
+refused.
+
+**The request.** A key is used for one request: the working directory and every word of the command
+line after the program name. Those are the person's typed words and nothing else. No byte of a file,
+a tool result or a pipe is part of it ([LABEL-5](labels.md#LABEL-5)), so a file the prompt names that
+has changed does not make a new request. Any difference in the words does, their order and `--json`
+included.
+
+**Claim, waiting and conflict.** The first run holds the key until its process ends. A second run
+with the key and the same request says on stderr that it is waiting, sends nothing, and is given the
+result the first ends with. A run with the key and another request is refused at once on status 9
+(`BB1009`) with nothing sent, whether or not the first has ended.
+
+**Replay.** Once a run has ended, every later run with the key and the request sends nothing, says on
+stderr that it is repeating an earlier result, and exits with that run's status. With `--json` or
+`--json-stream` it prints the result object of [CLI-12](#CLI-12) as the first run rendered it, reply,
+calls, delegates and refusals included; `--json-stream` events are not repeated. Without either it
+prints the reply, and for a run that did not succeed the identifier and message of
+[CLI-6](#CLI-6). A reply withheld for being off `--output-schema` stays withheld. Notices and the
+`--trace` trail are not repeated. A replay changes nothing and decides nothing again: what the first
+run refused stays refused ([CLI-1](#CLI-1)). A failure is a result like any other, a backend that was
+not reached among them, so trying such a request again takes a new key. Two ends keep no result: a
+turn that finds no credential, and a run whose process ended first, both described below.
+
+**A run that ended with no result.** A run whose process ended first, killed or interrupted, leaves
+its request recorded with no result. The next run with the key and the same request takes it over:
+it says so on stderr and runs the request from the beginning, under whatever the command line then
+allows. What the earlier run changed is not undone, so a key bounds the turns that are sent for a
+request that ended, and not the effects of one that was cut short. Another request is still a
+conflict.
+
+**What leaves the key unused.** A run refused before its request is sent, for an argument, a file
+named to shape the run that cannot be used, or a configuration that cannot be, keeps no record, so
+the corrected command may use the key. So does a turn that finds no credential to send, and so
+sends nothing: a gateway with no token or an unusable `keyFile`, a Vertex AI gateway with no Google
+token, Bedrock with no AWS credentials, or an account not signed in. A turn that had already spent
+tokens or made a call keeps its result, and so does one whose token renewal failed. A `--file` is
+read by the turn, so one that cannot be read is a result like any other failure. In each case a
+record taken over from a run that ended with no result stays, since that run may have sent the
+request.
+
+**Refused.** `--idempotency-key` beside `--incognito`, which keeps nothing to answer a retry from
+([INCOG-1](incognito.md#INCOG-1)); beside piped input or `--input-format lines` (CLI-2, CLI-3), which
+no request is matched on; and on a command that is not a one-shot run, `--bg` included. A record that
+cannot be read or written stops the run with nothing sent, since a key whose state is unknown is not
+an unused one. A result that cannot be kept is said on stderr. A scheduled run (CLI-42) is given no
+key, so each firing runs.
+
+**Retention.** The record is `idempotency/<SHA-256 of the key>.json` in the state directory, beside a
+lock of the same name, readable only by the user ([STATE-1](state-directory.md#STATE-1)). It holds a
+digest of the request and, once ended, the status and the result object, reply included. It is
+removed with the other files the retention period covers ([STATE-4](state-directory.md#STATE-4)),
+after which the key is unused again. A run that asks for a key also treats a record past the period,
+which no run holds, as unused: one answered from a record starts no session and so no sweep. Where
+the period cannot be determined, nothing expires.
+
+**Why.** A script that lost a reply cannot tell it from a request that never started, and running it
+again can repeat what it did to the workspace.
+
+`verified-by: bravebot_cli::running::a_keyed_run_is_answered_again_from_its_record_and_another_request_conflicts`
+`verified-by: bravebot_cli::running::a_duplicate_of_a_running_keyed_run_waits_for_its_result`
+`verified-by: bravebot_cli::running::a_keyed_run_that_was_killed_is_taken_over`
+`verified-by: bravebot_cli::running::a_keyed_run_that_failed_is_answered_with_the_same_failure`
+`verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_that_sends_nothing`
+`verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_the_gateway_has_no_token_for`
+`verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_with_no_google_token`
+`verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_with_no_aws_credentials`
+`verified-by: bravebot_cli::running::a_key_stays_used_where_the_key_file_goes_missing_during_the_turn`
+`verified-by: bravebot_agent::backend::only_a_missing_credential_says_none_was_found`
+`verified-by: bravebot_session::idempotency::a_taken_over_record_outlives_a_run_that_sends_nothing`
+`verified-by: bravebot_cli::running::a_key_is_refused_on_a_command_that_is_not_a_one_shot_run`
+`verified-by: bravebot_cli::running::a_keyed_run_is_answered_again_with_the_delegates_it_started`
+`verified-by: bravebot_cli::running::an_old_record_still_answers_where_the_retention_period_cannot_be_determined`
+`verified-by: bravebot_cli::running::a_key_whose_record_is_past_the_retention_period_is_unused_again`
+`verified-by: bravebot_cli::running::bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal`
+`verified-by: bravebot_session::idempotency::a_record_past_the_retention_period_leaves_the_key_unused`
+`verified-by: bravebot_session::idempotency::a_record_a_run_holds_is_not_expired_at_any_age`
+`verified-by: bravebot_session::idempotency::a_record_of_another_version_is_an_error_and_not_an_unused_key`
+`verified-by: bravebot_cli::keyed::a_reply_said_again_to_a_terminal_writes_no_control_character_raw`
+`verified-by: bravebot_session::idempotency::bytes_that_are_not_utf8_are_not_merged_with_their_lossy_reading`
+`verified-by: bravebot_schedule::schedule::the_stored_prompt_is_the_one_word_after_dash_p_unchanged`
+`verified-by: bravebot_session::idempotency::a_record_that_cannot_be_read_is_an_error_and_not_an_unused_key`
+`verified-by: bravebot_session::idempotency::a_sweep_removes_ended_records_past_the_cutoff_and_leaves_held_ones`

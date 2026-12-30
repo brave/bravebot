@@ -117,6 +117,7 @@ Anything that is not a recognised flag or subcommand is treated as the task prom
 | `--max-rounds <n>` | stop the run when the agent asks for a round of tool calls past this many, and end on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
 | `--max-tokens <n>` | stop the run before a request once it has spent this many tokens, and end on status 8; a run expected to pass it answers on its last request without tools and also ends on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
 | `--max-seconds <n>` | stop the run before a request once it has run this many seconds, and end on status 8; no delegate is started with 30 seconds or fewer left ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
+| `--idempotency-key <key>` | run a one-shot request once for this key, and answer a retry with its result ([below](#--idempotency-key-key)) |
 | `--run-network <open\|closed>` | `closed` takes the network from a program the agent runs unless it needs to fetch or reach a remote ([`run.network`](../security/sandbox.md#runnetwork)) |
 | `--sandbox <mode>` | how far the programs the agent runs may reach: `strict`, `read-only` (which also stops the agent's file tools writing), `workspace-write` or `off`. Without it the mode is `workspace-write` ([`sandbox.mode`](../security/security.md)). Where a machine-level file pins `sandbox.mode`, a mode that reads more of the machine, writes more or both is refused, and the refusal says which and names the pinned mode to run with |
 | `--sandbox-allow-read <path>`, `--sandbox-deny-read <path>`, `--sandbox-allow-write <path>`, `--sandbox-deny-write <path>` | add a path or glob to one of the four lists that move what a program the agent runs reads and writes; repeatable ([`sandbox.filesystem`](../security/sandbox.md#sandboxfilesystem)) |
@@ -615,6 +616,32 @@ refused with status 3 before the first round.
 **Every round re-sends the conversation.** Ten rounds of a long task cost more than ten ordinary
 turns, and a condition the conversation can never show to be met spends all ten.
 :::
+
+## `--idempotency-key <key>`
+
+```sh
+bravebot --json --idempotency-key deploy-notes-1482 -p "write the release notes"
+```
+
+For a script that may have to retry. Use a new key for each new request. The same key with the same
+command, in the same directory:
+
+- **while the first run is going**, waits for it and is given its result, sending nothing
+- **after it has ended**, is given its result and exit status, sending nothing. `--json` prints the
+  whole result object again, refusals and calls included; without it, the reply. A failure is a
+  result too, so to try a failed request again use a new key
+- **after it was killed or interrupted**, runs the request again and says so on stderr. What the
+  first run had already changed stays changed
+
+The key with another command or in another directory runs nothing and ends on status 9 (`BB1009`).
+The command is compared word for word, and a file it names is not read, so editing that file does
+not make a new request.
+
+The key is not available with piped input, `--input-format lines` or `--incognito`, and a scheduled
+run is given none. A run refused before anything was sent leaves the key unused.
+
+The record, which holds the result including the reply, is kept in `~/.bravebot/idempotency/`,
+readable only by you, and is removed after `retentionDays` (30 unless you set it).
 
 ## `--max-rounds <n>`, `--max-tokens <n>` and `--max-seconds <n>`
 
@@ -1826,6 +1853,7 @@ different things to do about a failed run.
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` gave, and it did not hold |
 | 8 | `BB1008` | reached the limit `--max-rounds`, `--max-tokens` or `--max-seconds` gave it, and stopped before going past it, or answered at `--max-tokens` on a last request without tools |
+| 9 | `BB1009` | was given an `--idempotency-key` already used for another request, so nothing ran |
 
 Only the transport's own failures are status 5. A non-success answer from the service is the service
 answering, so a refused credential is a configuration problem rather than a connection to retry.

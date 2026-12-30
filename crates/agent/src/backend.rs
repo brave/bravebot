@@ -397,6 +397,35 @@ impl BackendError {
         }
     }
 
+    /// Whether the call found no credential to send, and so sent no request: signing in, or naming
+    /// a token or a key file, is what mends it. A renewal that failed is not one of these, since it
+    /// asked the authorization server and is answered as a service that was not reached is.
+    pub fn found_no_credential(&self) -> bool {
+        use bravebot_aichat::{AccountFailure, XaiFailure};
+        match self {
+            Self::Attempted {
+                attempts, cause, ..
+            } => *attempts == 0 && cause.found_no_credential(),
+            Self::NoGatewayToken { .. }
+            | Self::NoGatewayKeyFile { .. }
+            | Self::GoogleCloud(_)
+            | Self::Bedrock(BedrockError::Credentials(_)) => true,
+            Self::GoogleAccount(failure) => {
+                !matches!(failure, crate::google::GoogleFailure::Renewal(_))
+            }
+            Self::Aichat(ChatError::Account(failure)) => matches!(
+                failure,
+                AccountFailure::NotSignedIn
+                    | AccountFailure::Ended
+                    | AccountFailure::Unusable
+                    | AccountFailure::Xai(
+                        XaiFailure::NotSignedIn | XaiFailure::Ended | XaiFailure::Unusable
+                    )
+            ),
+            _ => false,
+        }
+    }
+
     /// Classify the error without copying response text, headers, or endpoint URLs.
     #[expect(
         clippy::too_many_lines,
@@ -5673,6 +5702,42 @@ mod tests {
             panic!("a gateway model did not select a gateway");
         };
         assert_eq!(provider.protocol(), Protocol::ChatCompletions);
+    }
+
+    /// CLI-47 frees a key on these alone, so each failure that sent nothing for want of a
+    /// credential is named, and one that sent a request or asked a server to renew is not.
+    #[test]
+    fn only_a_missing_credential_says_none_was_found() {
+        use bravebot_aichat::{AccountFailure, RenewalFailure, XaiFailure};
+        let account = |failure| BackendError::from(ChatError::Account(failure));
+        for failure in [
+            BackendError::NoGatewayToken {
+                provider: "openrouter".to_string(),
+            },
+            BackendError::NoGatewayKeyFile {
+                provider: "openrouter".to_string(),
+                fault: bravebot_config::provider::KeyFileFault::Unreadable,
+            },
+            BackendError::GoogleCloud(crate::gcloud::GcloudError::NotInstalled),
+            BackendError::GoogleAccount(crate::google::GoogleFailure::NotSignedIn),
+            BackendError::from(BedrockError::Credentials(CredentialError::NotInstalled))
+                .counted(0, None, None),
+            account(AccountFailure::NotSignedIn),
+            account(AccountFailure::Xai(XaiFailure::Ended)).counted(0, None, None),
+        ] {
+            assert!(failure.found_no_credential(), "{failure:?}");
+        }
+        for failure in [
+            BackendError::from(BedrockError::Credentials(CredentialError::NotInstalled))
+                .counted(1, None, None),
+            BackendError::GoogleAccount(crate::google::GoogleFailure::Renewal(
+                RenewalFailure::Transport,
+            )),
+            account(AccountFailure::Refused),
+            BackendError::from(ChatError::NoContent),
+        ] {
+            assert!(!failure.found_no_credential(), "{failure:?}");
+        }
     }
 
     /// A `google-vertex` entry naming no project is reached in the `generateContent` protocol, and

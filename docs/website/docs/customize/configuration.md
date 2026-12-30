@@ -93,6 +93,7 @@ Everything that should outlive a session lives here:
 | `~/.bravebot/sessions/<directory>/` | session records and audit trails, removed after [`retentionDays`](#retentiondays) |
 | `~/.bravebot/lsp/<workspace>/` | a language server's index, one per workspace, removed after [`retentionDays`](#retentiondays) ([`lsp`](../reference/lsp-tool.md#the-index-is-cached-and-it-is-not-small)) |
 | `~/.bravebot/findings/<workspace>.jsonl` | the credentials a turn's own writes were found to hold, one per workspace, removed after [`retentionDays`](#retentiondays) |
+| `~/.bravebot/idempotency/` | the results kept for [`--idempotency-key`](../reference/cli.md#--idempotency-key-key), replies included, removed after [`retentionDays`](#retentiondays) |
 | `~/.bravebot/granted/<directory>.jsonl` | the permission rules a checkout proposed that you granted, one file per directory ([`permissions`](#permissions)) |
 | `~/.bravebot/trusted/<directory>.jsonl` | the yes to the startup question, one file per directory ([remembering the answer](../security/trust.md#remembering-the-answer)) |
 | `~/.bravebot/untrusted/<directory>.jsonl` | the [delegate definitions' memories](agents.md#memory) a write left untrusted, one per directory |
@@ -432,7 +433,7 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `sessionsKeys` | the keys of the [Sessions screen](../using/sessions-screen.md) rebound to your own choice ([below](#sessionskeys)) |
 | `search` | how large a tree a search may walk ([below](#search)) |
 | `deferMcpToolsAbove` | the size past which a server's tools are offered by name until one is loaded ([below](#defermcptoolsabove)) |
-| `retentionDays` | how many days a session record, a language server index and a findings file are kept ([below](#retentiondays)) |
+| `retentionDays` | how many days a session record, a language server index, a findings file and an idempotency record are kept ([below](#retentiondays)) |
 | `awaySummaryEnabled` | whether a session is recapped by itself after you have been away ([below](#awaysummaryenabled)) |
 | `awaySummaryIdleSeconds` | how long after a turn finishes the automatic recap waits ([below](#awaysummaryidleseconds)) |
 | `askIdleSeconds` | how long a question from the agent waits with no key pressed before it is closed ([below](#askidleseconds)) |
