@@ -764,7 +764,7 @@ shape is asked once with no tools and no servers ([DELEGATE-66](delegation.md#DE
 delegated run lists no tools, writes nowhere, and the difference lines give the shape as the reason.
 
 Both lists come from the functions a turn builds its own list with, run under the session's own
-restrictions, so the preview and a run cannot disagree. A delegate is sent its parent's list
+restrictions. A delegate is sent its parent's list
 ([DELEGATE-35](delegation.md#DELEGATE-35)), so the delegated list is the list the session's planner
 sends, after the built-ins it holds back for `load_tool`, less each tool the delegate is refused at
 dispatch. A built-in the session holds back and has not loaded is in the direct list only, and its
@@ -780,6 +780,12 @@ where its run can load something with it, and where only the direct list holds `
 line says that the delegate has nothing it can load with it. An answer shape declared on the command line counts as the
 definition's own ([DELEGATE-65](delegation.md#DELEGATE-65)). A name the standing definition's
 `spawns:` line leaves out has no delegated run ([DELEGATE-30](delegation.md#DELEGATE-30)).
+
+The delegated run shown is one the session's planner starts with `spawn_agent` and no `answer`,
+`isolation` or `mcp_servers` argument, before that turn loads a tool. A call that passes one of those
+arguments, a delegate started after the turn loaded a tool, a task of a team board
+([DELEGATE-42](delegation.md#DELEGATE-42)) and a delegate started by another delegate can be given a
+different list or write somewhere else, and none of them is shown.
 
 The line is read-only: no turn is sent, no
 tool or server is reached, no checkout is made and nothing is granted. It is not a dispatch, so
