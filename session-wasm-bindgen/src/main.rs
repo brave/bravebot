@@ -14,6 +14,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use wasm_bindgen_cli_support::Bindgen;
@@ -21,12 +22,13 @@ use wasm_bindgen_cli_support::Bindgen;
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
+    // Paths stay as the OS gave them, so one that is not Unicode is used and does not panic.
+    let mut args = std::env::args_os().skip(1);
     let (Some(input), Some(out_dir), None) = (args.next(), args.next(), args.next()) else {
         eprintln!("usage: bravebot-session-wasm-bindgen INPUT.wasm OUT_DIR");
         return ExitCode::from(2);
     };
-    match generate(&input, &out_dir) {
+    match generate(input.as_ref(), out_dir.as_ref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("bravebot-session-wasm-bindgen: {error:#}");
@@ -40,7 +42,7 @@ fn main() -> ExitCode {
 /// producers sections. The names say where in the Rust source each function came from and the
 /// producers say which tool versions built it, so leaving them out makes the output the same on
 /// every machine that builds the same code.
-fn generate(input: &str, out_dir: &str) -> Result<(), Failure> {
+fn generate(input: &Path, out_dir: &Path) -> Result<(), Failure> {
     let mut bindgen = Bindgen::new();
     bindgen
         .input_path(input)
