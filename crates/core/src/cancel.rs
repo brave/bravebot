@@ -1335,6 +1335,7 @@ mod tests {
     /// What `ask` returned, taken within three seconds: well under the ten second fallback of
     /// [`after_ten_seconds`], so a wait that ignores the release fails here instead of being
     /// released by the fallback.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn released_soon(done: &std::sync::mpsc::Receiver<Asked>) -> Asked {
         done.recv_timeout(std::time::Duration::from_secs(3))
             .unwrap_or_else(|_| panic!("the question was not released within three seconds"))

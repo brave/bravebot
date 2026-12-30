@@ -4918,6 +4918,7 @@ fn a_planner_answer_continues_the_same_delegate_and_widens_nothing() {
 /// planner held.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn an_answer_from_a_private_planner_reaches_the_delegate_labelled_private() {
     use bravebot_core::cancel::{Asked, DelegateStop};
     use bravebot_core::label::Confidentiality;

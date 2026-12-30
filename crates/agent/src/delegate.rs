@@ -2236,6 +2236,7 @@ mod tests {
     /// Rejects: a briefing that tells a `need_input` delegate nobody can answer it, and one that
     /// tells any other delegate it may ask.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_delegate_offered_need_input_is_told_it_may_ask_its_parent() {
         let held = Kind::from_name("reader").expect("a kind").capabilities();
         let prompt = |may_ask| {

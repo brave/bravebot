@@ -288,6 +288,7 @@ fn a_question_from_a_context_that_met_untrusted_content_is_refused_and_opens_not
 /// Rejects: a dispatch arm that checks only the definition's tools line and not the list the
 /// delegate was given.
 #[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_need_input_left_off_the_delegates_list_is_refused_and_opens_nothing() {
     let reader = Kind::from_name("reader").map(|kind| kind.capabilities());
     let reader = reader.unwrap_or_else(|| panic!("a kind"));
