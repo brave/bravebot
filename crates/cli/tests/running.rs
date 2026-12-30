@@ -30838,27 +30838,54 @@ fn a_repair_is_asked_of_the_named_processor_model() {
     assert!(repair.get("response_format").is_none(), "{repair}");
 }
 
-/// CLI-47, CLI-10: a repair asked of the run's model and answered by another is said on stderr, and
-/// fails the run where `--model` named the model in force.
+/// CLI-47, CLI-10: a repair asked of the run's model, or of a definition's, and answered by another
+/// is said on stderr. It fails a `--model` run where its answer is the reply, and one whose answer
+/// is not used leaves the run to end on the turn's reply, off its schema.
 ///
-/// Rejects a repair whose served model is dropped, which would write another model's reply with
-/// nothing to show for it.
+/// Rejects a repair whose served model is dropped or compared only where the turn's was, and one
+/// that was not used failing the run, which would write the off-schema reply to stdout.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_repair_answered_by_another_model_says_so_and_fails_a_named_one() {
+    let repair = ["--output-repair", "1"];
     let named = ["--output-repair", "1", "--model", "openrouter/reasons-only"];
-    for (name, extra, status) in [("configured", &named[..2], 0), ("named", &named[..], 1)] {
-        let gateway = a_gateway(r#"["tools", "structured_outputs"]"#, |body| {
-            match body.contains("You rewrite one reply") {
-                true => a_reply_from("another-model", r#"{"verdict": "pass"}"#),
-                false => usage_reply(None, "I think it passes.", 30, 4),
-            }
+    let defined = ["--output-repair", "1", "--agent", "judge"];
+    let matching = r#"{"verdict": "pass"}"#;
+    let reply = r#"{"verdict":"pass"}"#;
+    for (name, extra, rewrite, status, written) in [
+        ("configured", &repair[..], matching, 0, reply),
+        ("named", &named[..], matching, 1, reply),
+        ("unused", &named[..], "Still not JSON.", 6, ""),
+        ("defined", &defined[..], matching, 0, reply),
+    ] {
+        let gateway = a_gateway(r#"["tools", "structured_outputs"]"#, move |body| match body
+            .contains("You rewrite one reply")
+        {
+            true => a_reply_from("another-model", rewrite),
+            false => usage_reply(None, "I think it passes.", 30, 4),
         });
         let scratch = Scratch::new(&format!("cli-running-output-repair-served-{name}"))
-            .with_settings(&settings_for(&gateway));
+            .with_settings(&settings_for(&gateway))
+            .with_state(
+                "agents/judge.md",
+                &a_definition(
+                    "judge",
+                    "kind: reader\nmodel: openrouter/reasons-and-answers\n",
+                ),
+            );
 
-        let (output, _, stderr) = held_to_a_verdict(&scratch, extra);
+        // Run below the home directory, so the definition is read as the person's own.
+        let cwd = scratch.path.join("checkout");
+        std::fs::create_dir_all(&cwd).expect("create the working directory");
+        std::fs::write(cwd.join("verdict.json"), A_VERDICT_SCHEMA).expect("write the schema");
+        let mut arguments = vec!["--output-schema", "verdict.json", "-p", "judge it"];
+        arguments.extend_from_slice(extra);
 
+        let output = bravebot_started_in(&scratch.path, &cwd, AT_A_GATEWAY, &arguments);
+
+        let (stdout, stderr) = said(&output);
         assert_eq!(output.status.code(), Some(status), "{name}: {stderr}");
+        assert_eq!(stdout.trim(), written, "{name}: {stderr}");
         assert!(stderr.contains("another-model"), "{name}: {stderr}");
         assert_eq!(requests(&gateway).len(), 2, "{name}");
     }

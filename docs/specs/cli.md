@@ -3772,8 +3772,9 @@ otherwise, and only the latter is also sent the schema as `response_format`. The
 asked again, and the conversation and the session record keep the reply the turn gave. What the
 request cost is added to the run's tokens.
 
-A repair asked of the run's model and answered by another is reported, and fails a `--model` run, as
-the turn's own reply would ([CLI-10](#CLI-10)).
+A repair asked of the run's model, or of a definition's, and answered by another is reported,
+whatever the turn's own requests were compared with. Where its answer is the run's `reply`, it fails a
+`--model` run as the turn's own reply would ([CLI-10](#CLI-10)).
 
 Where the answer matches, it is the run's `reply`, on one line as CLI-28 writes a value, and
 `structured` holds it. Where it does not, or the request fails, or no request is made, the run ends

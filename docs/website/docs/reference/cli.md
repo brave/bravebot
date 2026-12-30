@@ -585,7 +585,7 @@ does not conform. It holds the schema and that reply, with no tools and no conve
 the [processor model](#--processor-model-name) where one is named, else the run's model. A conforming
 answer becomes the `reply` and `structured`; the saved session keeps the reply the turn gave. Its
 tokens are counted with the run's. Where the run's model was asked and another answered, the run
-says so, and exits non-zero if `--model` named it. No request is made for an empty reply, a reply the planner could
+says so, and exits non-zero if `--model` named it and the rewrite is used. No request is made for an empty reply, a reply the planner could
 not be shown, or a run whose limits are used up, and if the rewrite does not conform either, the run
 ends on status 6 as it would without the flag. The default, `0`, never makes the request. Any other
 count, or `1` without `--output-schema`, is refused with status 2.

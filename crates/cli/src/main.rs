@@ -2195,8 +2195,12 @@ fn run_and_report(
             // settings file is the one a repository commits beside its scripts, so a substitution
             // of that is the case the reporting is for, and a session is told about it whatever
             // named the model.
-            let not_served =
-                not_served_in(config, model, under.as_deref(), &outcome).or(repaired.not_served);
+            let of_the_turn = not_served_in(config, model, under.as_deref(), &outcome);
+            // A rewrite that was not used did not write the reply, so another model answering it
+            // is said and does not decide how the run ends (CLI-47).
+            let another_wrote_it = of_the_turn.is_some()
+                || (repaired.reply.is_some() && repaired.not_served.is_some());
+            let not_served = of_the_turn.or(repaired.not_served);
             let reply = repaired
                 .reply
                 .as_deref()
@@ -2208,7 +2212,7 @@ fn run_and_report(
             let ending = ending_of_a_turn(
                 outcome.clean && declined.is_empty(),
                 named_on_the_command_line,
-                not_served.is_some(),
+                another_wrote_it,
             );
             let ending = ending_with_the_goal(ending, unmet.as_ref());
             // A run that answered at a limit its person gave it ends on the status of that limit,
@@ -2493,23 +2497,17 @@ fn not_served_in(
     under: Option<&str>,
     outcome: &turn::Outcome,
 ) -> Option<String> {
-    served_instead(config, model, under, outcome, &outcome.model)
+    (under.is_none() && outcome.ran_on_the_sessions_model())
+        .then(|| served_instead(config, model, &outcome.model))
+        .flatten()
 }
 
-/// [`not_served_in`] for a request answered by `served` on behalf of the turn.
-fn served_instead(
-    config: &Config,
-    model: &str,
-    under: Option<&str>,
-    outcome: &turn::Outcome,
-    served: &str,
-) -> Option<String> {
+/// The complaint where a request for `model` was answered by `served`, another one.
+fn served_instead(config: &Config, model: &str, served: &str) -> Option<String> {
     let asked = bravebot_agent::backend::Backend::name_as_asked(config, model);
     let comparable =
         bravebot_agent::backend::Backend::reports_the_model_it_was_asked_for(config, model);
-    (under.is_none() && outcome.ran_on_the_sessions_model())
-        .then(|| model_not_served(&asked, comparable, served))
-        .flatten()
+    model_not_served(&asked, comparable, served)
 }
 
 /// The `Mode::Turn` arm of a one-shot run: the turn, continued from `continued` where there is one,
@@ -2685,9 +2683,10 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
         last.timing.add(made.spent.timing);
         last.notices.extend(made.notice);
         repaired.reply = made.reply;
-        // Compared as the turn's last round is (CLI-10): this request's answer is the reply.
+        // Compared whatever the turn compared for itself: a definition's model, a skill's or the
+        // fallback was never held against this request (CLI-10).
         if let Some(served) = &made.served {
-            repaired.not_served = served_instead(config, model, repair.under, last, served);
+            repaired.not_served = served_instead(config, model, served);
         }
     }
     if let Ok(finished) = &completed.outcome {
