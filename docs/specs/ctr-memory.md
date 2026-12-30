@@ -25,7 +25,7 @@ Opt-in records of a condition, the transition that followed it and why, kept wit
 <a id="CTR-2"></a>
 ### CTR-2: only the session's own planner keeps and is shown records
 
-A delegate cannot call `remember_ctr`, and the block of recalled records is taken out of the system prompt it inherits. A run of a definition the person addressed gets neither the tool nor records. A prompt the driver wrote recalls nothing. An incognito session recalls records and keeps none. The tool works in every permission mode.
+A delegate cannot call `remember_ctr`, and the block of recalled records is taken out of the system prompt it inherits. A run of a definition the person addressed gets neither the tool nor records. A prompt the driver wrote or composed recalls nothing. An incognito session recalls records and keeps none. The tool works in every permission mode.
 
 `verified-by: bravebot_agent::ctr_memory::a_delegate_is_given_neither_records_nor_the_tool`
 `verified-by: bravebot_agent::ctr_memory::a_definitions_run_is_given_neither_records_nor_the_tool`
@@ -45,10 +45,11 @@ The condition, the transition and the reasoning are literal text from the planne
 <a id="CTR-4"></a>
 ### CTR-4: a save is shown and can be undone
 
-A record is one file, `<state>/ctr/<id>.md` for every project or `<state>/projects/<project>/ctr/<id>.md` for one, holding its label, the date it was verified, the condition, the transition and the reasoning. The person is shown each save, and `/undo` removes or restores what it wrote. A file without a condition or a transition is not a record, and one that states no label is private.
+A record is one file, `<state>/ctr/<id>.md` for every project or `<state>/projects/<project>/ctr/<id>.md` for one (`<id>-<n>.md` where a file has that name already, [CTR-5](#CTR-5)), holding its label, the date it was verified, the condition, the transition and the reasoning. The person is shown each save, and `/undo` removes or restores what it wrote. A file without a condition or a transition is not a record, and one that states no label is private.
 
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_record_is_saved_with_its_provenance_and_shown`
 `verified-by: bravebot_agent::ctr_memory::a_saved_record_is_undone_by_undo`
+`verified-by: bravebot_agent::ctr_memory::a_rewritten_record_is_restored_by_undo`
 `verified-by: bravebot_agent::recall::ctr::a_record_round_trips_through_its_file`
 `verified-by: bravebot_agent::recall::ctr::a_file_needs_a_condition_and_a_transition_and_is_private_unless_it_says`
 `verified-by: bravebot_agent::recall::ctr::a_record_is_written_under_its_own_directory_for_its_scope`
@@ -56,16 +57,21 @@ A record is one file, `<state>/ctr/<id>.md` for every project or `<state>/projec
 <a id="CTR-5"></a>
 ### CTR-5: the same pair is one record, and competing transitions are all kept
 
-A record is identified by its scope, condition and transition, compared after trimming, collapsing spaces and lowercasing. Saving the same pair again updates that record. A different transition for a kept condition is kept beside it and named in the answer. `supersedes` marks every copy of the record it names as replaced; a replaced record is kept and not recalled, and naming an id that is not kept writes nothing. A record the person wrote is not saved over, and a record too long to be recalled is refused. A project's record shadows the same pair kept for every project. Consolidation happens at save and at recall, and recall writes nothing.
+A record is identified by its scope, condition and transition, compared after trimming, collapsing spaces and lowercasing. Saving the same pair again updates that record, except that a replaced one is refused unless `supersedes` names what replaced it. A different transition for a kept condition is kept beside it and named in the answer. `supersedes` marks every copy of the record it names as replaced; a replaced record is kept and not recalled, and naming an id that is not kept writes nothing. A save for one project cannot replace a record kept for every project, since no other project reads the replacement, and it writes nothing; where such a record replaced this project's own, naming it brings the project's back and marks nothing. A record the person wrote is not saved over, a record too long to be recalled is refused, and so is a blank condition, transition or reasoning or a scope other than the two. A new record takes a file name nothing has, so a save never writes over a file that states another pair or no record, such as one the person edited in place. A project's record shadows the same pair kept for every project, also once replaced. Consolidation happens at save and at recall, and recall writes nothing.
 
 `verified-by: bravebot_agent::recall::ctr::an_id_follows_the_canonical_condition_and_transition`
 `verified-by: bravebot_agent::recall::ctr::duplicates_are_consolidated_and_competing_transitions_are_not`
 `verified-by: bravebot_agent::recall::ctr::a_project_record_shadows_the_same_pair_kept_everywhere`
+`verified-by: bravebot_agent::recall::ctr::a_replaced_project_record_still_shadows_the_pair_kept_everywhere`
+`verified-by: bravebot_agent::tools::tests::remember_ctr::a_project_save_cannot_replace_a_record_kept_for_every_project`
+`verified-by: bravebot_agent::tools::tests::remember_ctr::a_project_record_replaced_from_every_project_comes_back`
+`verified-by: bravebot_agent::tools::tests::remember_ctr::a_blank_field_or_an_unknown_scope_keeps_nothing`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::saving_the_same_pair_again_keeps_one_record_at_the_joined_label`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_competing_transition_is_kept_beside_the_first_and_named`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_superseded_record_is_marked_in_every_copy_and_kept`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::superseding_what_is_not_kept_keeps_nothing`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_record_the_person_wrote_is_not_saved_over`
+`verified-by: bravebot_agent::tools::tests::remember_ctr::a_file_that_says_something_else_is_not_saved_over`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_record_too_long_to_be_recalled_is_refused`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_save_leaves_the_facts_and_definition_memory_alone`
 

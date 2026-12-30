@@ -243,6 +243,18 @@ impl Store {
         self.directory(scope).join(format!("{id}.md"))
     }
 
+    /// Where a new record with `id` goes in `scope`: [`Store::record_path`], or the first
+    /// `<id>-<n>.md` beside it where a file is there already. Such a file states another pair or
+    /// none, as after the person edits one in place, so it is not written over (CTR-5).
+    pub fn new_path(&self, scope: Scope, id: &str) -> PathBuf {
+        let first = self.record_path(scope, id);
+        let numbered = (2u32..).map(|n| self.directory(scope).join(format!("{id}-{n}.md")));
+        std::iter::once(first.clone())
+            .chain(numbered)
+            .find(|path| path.symlink_metadata().is_err())
+            .unwrap_or(first)
+    }
+
     /// Every record in both scopes, in file name order. Makes no directory and fails on none.
     pub fn load(&self) -> Loaded {
         let mut loaded = Loaded::default();
@@ -370,11 +382,12 @@ pub fn recall(prompt: &str, loaded: &Loaded, already: &BTreeSet<String>) -> Opti
         return None;
     }
     let mut consolidated = consolidate(&loaded.records);
-    consolidated.retain(|held| held.record.is_live());
-    // The project's own first, and it shadows the same pair kept for every project.
+    // The project's own first, and it shadows the same pair kept for every project, also once
+    // replaced: otherwise replacing it here would bring the other one back.
     consolidated.sort_by_key(|held| held.scope != Scope::Project);
     let mut ids = BTreeSet::new();
     consolidated.retain(|held| ids.insert(held.record.id()));
+    consolidated.retain(|held| held.record.is_live());
 
     let mut conditions: BTreeMap<String, Vec<&Record>> = BTreeMap::new();
     for held in &consolidated {
@@ -697,6 +710,21 @@ mod tests {
         let recalled = recall(PROMPT, &records, &BTreeSet::new()).expect("recalled");
         assert!(!recalled.block.contains("everywhere words"));
         assert_eq!(recalled.keys.len(), 1);
+    }
+
+    /// Rejects: a project's record, replaced there, bringing back the same pair kept for every
+    /// project.
+    #[test]
+    fn a_replaced_project_record_still_shadows_the_pair_kept_everywhere() {
+        let replaced = Record {
+            superseded_by: Some("0123456789abcdef".to_string()),
+            ..record(PROMPT, "retry")
+        };
+        let records = loaded(vec![
+            held(Scope::Everywhere, "a", record(PROMPT, "retry")),
+            held(Scope::Project, "b", replaced),
+        ]);
+        assert!(recall(PROMPT, &records, &BTreeSet::new()).is_none());
     }
 
     /// Rejects: records kept among the facts' files, and a write that leaves a file others on the

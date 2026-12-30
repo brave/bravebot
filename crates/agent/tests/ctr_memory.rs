@@ -8,10 +8,13 @@
               closed, decide nothing: the assertions decide the test"
 )]
 
+use bravebot_agent::conversation::Composed;
+use bravebot_agent::recall::ctr::id_of;
 use bravebot_agent::turn::{self, Task};
 use bravebot_agent::workspace::Workspace;
 use bravebot_config::Config;
 use bravebot_core::event::RecordingSink;
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -210,19 +213,23 @@ fn competing_transitions_are_recalled_once_in_a_session() {
     assert!(!bodies[0].contains(HEADING), "{}", bodies[0]);
 }
 
-/// Rejects: records recalled for a prompt the driver composed, such as a goal's next step.
+/// Rejects: records recalled for a prompt the driver wrote or composed, such as a goal's next step
+/// or what a watch asks.
 #[test]
 fn a_prompt_the_driver_wrote_recalls_nothing() {
     let place = Place::new("driver-prompt");
     place.seed("a.md", PROMPT, "a clean rebuild fixed it");
-    let (bodies, injected) = run(
-        &place,
-        true,
+    for task in [
         task(PROMPT, &place.home).written_by_the_driver(),
-        None,
-    );
-    assert!(!bodies[0].contains(HEADING), "{}", bodies[0]);
-    assert!(injected.is_empty());
+        task(PROMPT, &place.home).composed_rather_than_typed(Composed::Watch {
+            number: 1,
+            path: "build.log".to_string(),
+        }),
+    ] {
+        let (bodies, injected) = run(&place, true, task, None);
+        assert!(!bodies[0].contains(HEADING), "{}", bodies[0]);
+        assert!(injected.is_empty());
+    }
 }
 
 /// Rejects: a definition's run given the records or the tool in its system prompt.
@@ -285,14 +292,26 @@ fn a_delegate_is_given_neither_records_nor_the_tool() {
     }
 }
 
-/// Rejects: a save the session's undo leaves behind.
-#[test]
-fn a_saved_record_is_undone_by_undo() {
-    let place = Place::new("undo");
-    let (endpoint, _received) = a_model(Some((
-        "remember_ctr",
-        r#"{"scope":"everywhere","condition":"a","transition":"b","reasoning":"c"}"#.to_string(),
-    )));
+/// The files of the records kept for every project, and what each holds.
+fn records(place: &Place) -> BTreeMap<String, String> {
+    std::fs::read_dir(place.home.join("ctr"))
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            let path = entry.expect("entry").path();
+            let name = path.file_name().expect("name").to_string_lossy();
+            (
+                name.into_owned(),
+                std::fs::read_to_string(&path).expect("record"),
+            )
+        })
+        .collect()
+}
+
+/// Runs one turn that calls `remember_ctr` with `arguments` and then undoes it, and returns the
+/// records as they stood between the two.
+fn save_then_undo(place: &Place, arguments: String) -> BTreeMap<String, String> {
+    let (endpoint, _received) = a_model(Some(("remember_ctr", arguments)));
     let workspace = place.workspace();
     let trust = bravebot_agent::workspace::trust_store(workspace.root());
     turn::resume(
@@ -311,13 +330,7 @@ fn a_saved_record_is_undone_by_undo() {
     )
     .outcome
     .expect("turn runs");
-
-    let records = || {
-        std::fs::read_dir(place.home.join("ctr"))
-            .map(|entries| entries.count())
-            .unwrap_or_default()
-    };
-    assert_eq!(records(), 1, "nothing was saved");
+    let saved = records(place);
 
     let mut current = bravebot_agent::workspace::trust_store(workspace.root());
     let target = current.clone();
@@ -331,5 +344,46 @@ fn a_saved_record_is_undone_by_undo() {
         &mut bravebot_agent::confirm::Unattended,
     );
     assert!(refused.is_empty(), "{refused:?}");
-    assert_eq!(records(), 0, "undo left the record it made");
+    saved
+}
+
+/// Rejects: a save the session's undo leaves behind.
+#[test]
+fn a_saved_record_is_undone_by_undo() {
+    let place = Place::new("undo");
+    let saved = save_then_undo(
+        &place,
+        r#"{"scope":"everywhere","condition":"a","transition":"b","reasoning":"c"}"#.to_string(),
+    );
+    assert_eq!(saved.len(), 1, "nothing was saved");
+    assert_eq!(records(&place).len(), 0, "undo left the record it made");
+}
+
+/// Rejects: undo leaving a record as a save rewrote it, whether the same pair was saved again or
+/// every copy of one was marked as replaced.
+#[test]
+fn a_rewritten_record_is_restored_by_undo() {
+    let replaced = id_of("a", "b");
+    for (name, transition, supersedes, files) in [
+        ("undo-again", "b", None, 2),
+        ("undo-replaced", "d", Some(replaced.as_str()), 3),
+    ] {
+        let place = Place::new(name);
+        place.seed("a.md", "a", "b");
+        place.seed("copy.md", "a", "b");
+        let before = records(&place);
+        let mut arguments = serde_json::json!({
+            "scope": "everywhere",
+            "condition": "a",
+            "transition": transition,
+            "reasoning": "c",
+        });
+        if let Some(old) = supersedes {
+            arguments["supersedes"] = old.into();
+        }
+        let saved = save_then_undo(&place, arguments.to_string());
+        assert_eq!(saved.len(), files, "{name}");
+        assert_ne!(saved["a.md"], before["a.md"], "{name}");
+        assert_eq!(records(&place), before, "{name}");
+    }
 }

@@ -305,6 +305,61 @@ fn superseding_what_is_not_kept_keeps_nothing() {
     }
 }
 
+/// Rejects: a blank field written as a file no read takes for a record, and an unknown scope read
+/// as every project.
+#[test]
+fn a_blank_field_or_an_unknown_scope_keeps_nothing() {
+    let place = Place::new("ctr-blank");
+    for (field, value) in [
+        ("condition", " \n "),
+        ("transition", ""),
+        ("reasoning", "  "),
+        ("scope", "global"),
+    ] {
+        let mut arguments = saving(CONDITION, CLEAN);
+        arguments[field] = json!(value);
+        let called = place.call(arguments);
+        assert!(called.failed, "{field}: {}", called.told);
+        assert!(!place.home.join("ctr").exists(), "{field}");
+        assert!(!place.home.join("projects").exists(), "{field}");
+    }
+}
+
+/// Rejects: a project's save marking a record every project reads as replaced by one only this
+/// project reads.
+#[test]
+fn a_project_save_cannot_replace_a_record_kept_for_every_project() {
+    let place = Place::new("ctr-supersede-scope");
+    place.seed(CONDITION, RETRY, |_| {});
+    let mut arguments = saving(CONDITION, CLEAN);
+    arguments["scope"] = json!("project");
+    arguments["supersedes"] = json!(id_of(CONDITION, RETRY));
+    let called = place.call(arguments);
+    assert!(called.failed, "{}", called.told);
+    assert_eq!(place.records().len(), 1);
+    assert!(place.record(CONDITION, RETRY).unwrap().is_live());
+}
+
+/// Rejects: a project's record that one kept for every project replaced having no way back.
+#[test]
+fn a_project_record_replaced_from_every_project_comes_back() {
+    let place = Place::new("ctr-supersede-back");
+    let mut arguments = saving(CONDITION, RETRY);
+    arguments["scope"] = json!("project");
+    assert!(!place.call(arguments.clone()).failed);
+    let mut replacing = saving(CONDITION, CLEAN);
+    replacing["supersedes"] = json!(id_of(CONDITION, RETRY));
+    assert!(!place.call(replacing).failed);
+    assert!(!place.record(CONDITION, RETRY).unwrap().is_live());
+
+    arguments["supersedes"] = json!(id_of(CONDITION, CLEAN));
+    let back = place.call(arguments);
+    assert!(!back.failed, "{}", back.told);
+    assert!(place.record(CONDITION, RETRY).unwrap().is_live());
+    assert!(place.record(CONDITION, CLEAN).unwrap().is_live());
+    assert!(!back.told.contains("replaced"), "{}", back.told);
+}
+
 #[test]
 fn a_record_the_person_wrote_is_not_saved_over() {
     let place = Place::new("ctr-person");
@@ -315,6 +370,31 @@ fn a_record_the_person_wrote_is_not_saved_over() {
         place.record(CONDITION, CLEAN).unwrap().reasoning,
         "seeded\n"
     );
+}
+
+/// Rejects: a file the person edited in place saved over because it kept the name of the pair it
+/// first held, and the same for one that no longer reads as a record.
+#[test]
+fn a_file_that_says_something_else_is_not_saved_over() {
+    let edited = format!(
+        "---\nsource: person\nlabel: public\ncondition: {CONDITION}\ntransition: {RETRY}\n---\nmine\n"
+    );
+    for (name, held) in [
+        ("ctr-edited-in-place", edited.as_str()),
+        ("ctr-not-a-record", "notes of my own\n"),
+    ] {
+        let place = Place::new(name);
+        let path = place
+            .store()
+            .record_path(Scope::Everywhere, &id_of(CONDITION, CLEAN));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, held).unwrap();
+        let called = place.call(saving(CONDITION, CLEAN));
+        assert!(!called.failed, "{name}: {}", called.told);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), held, "{name}");
+        let record = place.record(CONDITION, CLEAN).expect("kept");
+        assert_eq!(record.reasoning, "the cache was stale\n", "{name}");
+    }
 }
 
 /// Rejects: comparing under a lower label than the records read, which would let an id of a

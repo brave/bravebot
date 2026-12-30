@@ -140,6 +140,23 @@ pub(super) fn remember_ctr<S: Sink>(
     let replaced = match supersedes {
         None => None,
         Some(old) => match find(&kept, old, scope) {
+            // A project's record is read in its own project alone, so one replacing a record kept
+            // for every project would leave the other projects with neither (CTR-5).
+            Some(held) if scope == Scope::Project && held.scope == Scope::Everywhere => {
+                // Except where it is what replaced this project's record: naming it brings that
+                // record back and marks nothing.
+                if existing.and_then(|held| held.record.superseded_by.as_deref()) != Some(old) {
+                    return refused(
+                        policy,
+                        format!(
+                            "refused: {old} is kept for every project, so a save for this \
+                             project cannot replace it and nothing was kept. Pass scope: \
+                             everywhere to replace it."
+                        ),
+                    );
+                }
+                None
+            }
             Some(held) => Some(held),
             None => {
                 return refused(
@@ -182,7 +199,7 @@ pub(super) fn remember_ctr<S: Sink>(
     // Each file is backed up before it is written, so the session's undo takes the save apart.
     let path = existing
         .and_then(|held| held.copies.first())
-        .map_or_else(|| store.record_path(scope, &id), |held| held.path.clone());
+        .map_or_else(|| store.new_path(scope, &id), |held| held.path.clone());
     tools.workspace.record_home_backup(&path);
     let replaced_copies = replaced.map_or(&[][..], |held| &held.copies[..]);
     for copy in replaced_copies {
@@ -208,7 +225,7 @@ pub(super) fn remember_ctr<S: Sink>(
     }
 
     let mut told = format!("kept condition record {id}");
-    if let Some(old) = supersedes {
+    if let Some(old) = supersedes.filter(|_| replaced.is_some()) {
         told.push_str(&format!(" and marked {old} as replaced"));
     }
     told.push('.');
