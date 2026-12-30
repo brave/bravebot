@@ -3260,8 +3260,8 @@ an entry, resume it, show the question a firing stopped at and delete that quest
 overlaps the previous one, and the ranges an expression is held to.
 
 An entry holds the expression, the prompt, the directory (this one where `--dir` is not given) and
-the mode. The prompt is the person's own text, fixed when the entry is written, as the line of a
-loop is ([LOOP-1](loop.md#LOOP-1)). A run is the one-shot run of CLI-1, started with `--json` in the
+the mode. The prompt is the person's own text, fixed when the entry is written or edited, as the
+line of a loop is ([LOOP-1](loop.md#LOOP-1)). A run is the one-shot run of CLI-1, started with `--json` in the
 entry's directory, with the prompt as its task. It writes only where the entry holds
 `--accept-edits` or `--dangerously-skip-permissions`, typed on the `add` line, which are the flags
 CLI-1 describes and which `add` reads in no other way; `--auto`, and the flag that also switches off

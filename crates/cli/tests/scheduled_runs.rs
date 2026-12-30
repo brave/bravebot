@@ -2693,3 +2693,109 @@ fn an_edit_from_the_command_line_changes_the_prompt_of_an_entry_that_may_write()
         );
     }
 }
+
+/// SCHEDULE-15: a `/schedule edit` line reaches the session's rule: the expression of any entry
+/// changes, and the prompt only of one that reads. Rejects a session routed to the command line's
+/// `edit`. The test binary runs again so that `in_session` finds the scratch home and stand-ins.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_reads() {
+    const TEST: &str =
+        "a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_reads";
+    const CHILD: &str = "BRAVEBOT_TEST_SCHEDULE_SESSION_EDIT";
+
+    if std::env::var_os(CHILD).is_some() {
+        for (id, flag, value, done) in [
+            ("1", "--prompt", "from a session", false),
+            ("1", "--cron", "30 17 * * *", true),
+            ("2", "--prompt", "from a session", true),
+        ] {
+            let reply = match bravebot_schedule::in_session(
+                &words(&["edit", id, flag, value]),
+                bravebot_schedule::TypedLine::of_a_person(),
+                Path::new("."),
+            ) {
+                bravebot_schedule::InSession::Ended(reply) => reply,
+                bravebot_schedule::InSession::Running(_) => panic!("edit started a run"),
+            };
+            assert_eq!(
+                reply.outcome == bravebot_schedule::Outcome::Done,
+                done,
+                "{id} {flag}: {:?}",
+                reply.err
+            );
+        }
+        return;
+    }
+
+    let scratch = Scratch::new("schedule-edit-session");
+    added(&scratch, &["--accept-edits"]);
+    added(&scratch, &[]);
+    let prepared = scratch.command(&[]);
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
+        .env_clear()
+        .envs(prepared.get_envs().filter_map(|(k, v)| Some((k, v?))))
+        .env(CHILD, "1")
+        .current_dir(scratch.path.join("work"))
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}{}",
+        out(&child),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert_eq!(prompt_text(&scratch, "1"), "list merged pull requests");
+    assert!(entry_text(&scratch, "1").contains("cron=30 17 * * *\n"));
+    assert_eq!(prompt_text(&scratch, "2"), "from a session");
+}
+
+/// SCHEDULE-15: `edit` and `remove` wait for the lock a change holds, and `edit` then reads what
+/// that change left. Rejects an edit made from an earlier reading and a remove that does not wait.
+#[test]
+fn an_edit_and_a_remove_wait_for_a_change_under_way() {
+    let scratch = Scratch::new("schedule-edit-lock");
+    added(&scratch, &[]);
+    let before = entry_text(&scratch, "1");
+    let lock = std::fs::File::create(scratch.state().join("changes.lock")).unwrap();
+    // Long enough that a command which does not wait has finished.
+    let pause = std::time::Duration::from_secs(3);
+    let edit = [
+        "schedule",
+        "edit",
+        "1",
+        "--revision",
+        "2",
+        "--prompt",
+        "new",
+    ];
+
+    lock.lock().unwrap();
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| scratch.run_at_a_terminal(&edit));
+        std::thread::sleep(pause);
+        let wrote = std::fs::write(
+            scratch.state().join("1.entry"),
+            format!("{before}revision=2\n"),
+        );
+        lock.unlock().unwrap();
+        wrote.unwrap();
+        let output = running.join().unwrap();
+        assert!(output.status.success(), "{}", out(&output));
+    });
+    assert!(entry_text(&scratch, "1").ends_with("revision=3\n"));
+
+    lock.lock().unwrap();
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| scratch.run(&["schedule", "remove", "1"]));
+        std::thread::sleep(pause);
+        let waited = scratch.state().join("1.entry").exists();
+        // Before the assertion, so a failure does not leave the command waiting for ever.
+        lock.unlock().unwrap();
+        let output = running.join().unwrap();
+        assert!(waited, "remove did not wait");
+        assert!(output.status.success(), "{}", out(&output));
+    });
+    assert!(!scratch.state().join("1.entry").exists());
+}
