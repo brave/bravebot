@@ -36,6 +36,7 @@ cli-usage-fork = Fork a session and start exploring a different path
 cli-usage-doctor = Check configuration and confinement
 cli-usage-doctor-sandbox = Run everyday workflows under the sandbox and report which work
 cli-usage-update = Print the command that updates this copy
+cli-usage-update-apply = Update an apt or dnf copy, after its package database confirms it and you answer yes
 cli-usage-bug-report = Write the version, what doctor reports and the newest log's name to a file to attach to a bug report
 # Said when the retired `bravebot import-leo-creds` is typed, in place of starting a task named by that word.
 cli-import-leo-creds-retired = bravebot no longer imports a Leo subscription from Brave. Premium requests use a key stored with `bravebot auth login brave`
@@ -268,7 +269,7 @@ cli-acp-refuses-bypass = acp does not take --dangerously-skip-permissions or --d
 cli-acp-unreadable-line = acp: unreadable line
 cli-acp-sessions-still-working = acp: some sessions were still working when the process stopped
 cli-bug-report-takes-nothing-else = bug-report takes no arguments
-cli-update-takes-nothing-else = update takes no arguments
+cli-update-takes-nothing-else = update takes no argument but --apply
 bug-report-no-state-directory = bug-report writes nothing in an incognito session or where there is no home directory
 bug-report-not-written = the bug report was not written: { $problem }
 cli-file-needs-a-path = --file requires a path
@@ -5371,6 +5372,19 @@ update-available =
 # updates this copy depends on how it was installed, and it is not a translator's to reword.
 # Nothing is asked of a registry, so this says how to update rather than whether to.
 update-how = update with: { $command }
+# Said by `bravebot update --apply` when nothing proves a package manager installed this copy.
+# `--apply`, `bravebot update` and the path are typed as written.
+update-apply-unverified =
+    update --apply updates only the copy at /usr/bin/bravebot that apt or dnf confirms it installed
+    and finds unchanged. That was not confirmed for this copy, so nothing was run. `bravebot update`
+    prints how to update it, where there is a command
+update-apply-needs-a-terminal = update --apply asks before it runs anything, so it needs a terminal to ask on
+# { $manager } is apt or dnf. { $commands } is what will be run, never translated. The person
+# answers y or yes, so the letters in the brackets stay as they are.
+update-apply-question =
+    { $manager } confirms it installed the running copy at { $path }. Run { $commands } now? [y/N]
+update-apply-declined = not confirmed, so nothing was run
+update-apply-failed = the update stopped because this command did not succeed: { $command }
 # Printed by `bravebot update` for a copy none of the supported installers put here, a build from
 # source above all. There is no command to name, and naming one would replace a binary this
 # program did not install.

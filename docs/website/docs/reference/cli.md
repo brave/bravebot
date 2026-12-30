@@ -26,6 +26,7 @@ Usage:
   bravebot doctor --push-identity [<host>/<owner>]  Ask GitHub which account each of your ssh keys pushes as
   bravebot bug-report                    Write the version, what doctor reports and the newest log's name to a file to attach to a bug report
   bravebot update                        Print the command that updates this copy
+  bravebot update --apply                Update an apt or dnf copy, after its package database confirms it and you answer yes
   bravebot auth login [way]              Sign in to a model service, listing every way when none is named
   bravebot auth logout <way>             Forget the stored Brave premium key, a gateway key, a ChatGPT or xAI sign-in, or the Google project block
   bravebot auth status [way]             Say whether a sign-in is usable, exiting 0 only if it is
@@ -58,6 +59,7 @@ Usage:
 | `bravebot doctor --push-identity [<host>/<owner>]` | print each ssh public key's fingerprint and the GitHub login that key pushes as. A key you chose for the owner at a run prompt is marked as chosen; `/reach keys` in the terminal client lists it and forgets it |
 | `bravebot bug-report` | write a text file to attach to a bug report ([below](#bug-report)) |
 | `bravebot update` | print the command that updates this copy, and run nothing ([below](#update)) |
+| `bravebot update --apply` | update a copy apt or dnf confirms it installed, after you answer yes ([below](#update)) |
 | `bravebot auth login [way]` | sign in to a model service, listing the ways when none is named ([below](#auth)) |
 | `bravebot auth logout brave` | forget the premium key `auth login brave` stored |
 | `bravebot auth logout gateway [id]` | forget a gateway key `auth login gateway` stored |
@@ -954,10 +956,11 @@ with no home directory, is told a report is not available.
 
 ```sh
 bravebot update
+bravebot update --apply
 ```
 
-Prints the command that updates this copy, and runs nothing. Seven installations have a command it
-can name:
+With no argument it prints the command that updates this copy, and runs nothing. Seven
+installations have a command it can name:
 
 | How this copy was installed | What it prints |
 |---|---|
@@ -982,7 +985,19 @@ over the path that script recorded.
 
 It asks nothing of any registry, so the command is the same whether or not a newer version has been
 published and no version is named. Whether one is out is said once at the top of an interface
-session instead. Any argument is refused with status 2.
+session instead. Any argument but `--apply` is refused with status 2.
+
+`bravebot update --apply` runs the update for one kind of copy: `/usr/bin/bravebot` on Linux, where
+dpkg or rpm says the `bravebot` package owns it and the file still matches what the package
+installed. It shows the path and the commands, and runs them when you answer `y` or `yes`:
+`sudo /usr/bin/apt-get update` and `sudo /usr/bin/apt-get install --only-upgrade bravebot`, or
+`sudo /usr/bin/dnf upgrade bravebot`. `sudo` and the package manager ask their own questions as
+usual, and nothing is restarted.
+
+Anything else is refused with status 1 and nothing runs: an npm, script, Homebrew or WinGet copy, a
+build from source, a changed binary, or a package dpkg holds no digest for, which can be upgraded
+with the printed command. With no terminal to ask on it is refused with status 2.
+`BRAVEBOT_INSTALLED_VIA` and the install records have no effect on `--apply`.
 
 ## `--vet`
 

@@ -1585,6 +1585,7 @@ cli-packages-linux-deb:
 			'Description: A general-purpose agent with structural resistance to indirect prompt injection' \
 			' bravebot is a general-purpose agent that runs in a terminal. Untrusted content can be' \
 			' carried and written, and it never decides what happens.'; } > "$$dir/DEBIAN/control"; \
+		(cd "$$dir" && md5sum usr/bin/bravebot > DEBIAN/md5sums); \
 		dpkg-deb --build --root-owner-group "$$dir" "$$stage/out-$$arch.deb"; \
 		mv -f "$$stage/out-$$arch.deb" dist/bravebot-linux-$$arch.deb; \
 		echo "wrote dist/bravebot-linux-$$arch.deb"; \

@@ -2138,7 +2138,7 @@ a regular-expression `pattern` would need one the dependency policy bans.
 `verified-by: bravebot_cli::running::an_output_schema_that_cannot_be_honoured_is_refused_before_the_run`
 
 <a id="CLI-29"></a>
-### CLI-29: `update` says the command that updates this copy, and runs nothing
+### CLI-29: `update` says the command that updates this copy, and runs one only for `--apply` on a copy a package database proves
 
 `bravebot update` prints the command for the way this copy was installed: the npm package's line
 for one the npm launcher started, the install script's own line for the binary that script
@@ -2148,12 +2148,39 @@ Homebrew or WinGet unpacked, and `sudo apt update && sudo apt upgrade bravebot` 
 `sudo dnf upgrade bravebot` for the binary at `/usr/bin/bravebot` that apt or dnf owns
 ([UPDATE-2](updates.md#UPDATE-2)). A copy none of those put here, a build from source above all, is told
 there is no update command for it and that a build is updated by building again; that is a success
-rather than a failure, since nothing about the machine is wrong. It takes no argument, and a word
-after it is refused with the status for an argument (CLI-6).
+rather than a failure, since nothing about the machine is wrong. The one argument it takes is
+`--apply`, and any other word is refused with the status for an argument (CLI-6).
 
-Nothing is fetched, so the command is the same whether or not a newer version has been published,
-and the output never names a version. The command is a literal per installation and no part of it
-comes from a file, an environment variable or a response.
+With no argument nothing is run or fetched, so the command is the same whether or not a newer
+version has been published, and the output never names a version. The command is a literal per
+installation and no part of it comes from a file, an environment variable or a response.
+
+`bravebot update --apply` runs the update only for a copy proven to be the one apt or dnf
+installed. The recognition above takes no part in it: `BRAVEBOT_INSTALLED_VIA`, the install
+records and words in a path neither select nor permit anything. The proof is all of these:
+
+- it is Linux, and the running executable is `/usr/bin/bravebot`;
+- exactly one of the two databases says the package `bravebot` owns that path: `/usr/bin/dpkg-query
+  --search` answering with that one line, so a diverted file is refused, or `/usr/bin/rpm --query
+  --file`;
+- the file is the one the package recorded. For apt, the package's `md5sums` lists
+  `usr/bin/bravebot`, since `dpkg --verify` passes a file it holds no digest for, and
+  `/usr/bin/dpkg --verify bravebot` succeeds printing nothing. For dnf, `/usr/bin/rpm --verify
+  bravebot` succeeds printing nothing.
+
+Those commands are started with no variable of the person's, since `DPKG_ADMINDIR` or `HOME` would
+choose which database or configuration answers. What they print is compared with constants and is
+not shown or kept.
+
+A copy not proven is refused with the status for a failure, and nothing is run. A proven copy, on
+a terminal for both stdin and stderr, is shown the path and the commands and asked; only `y` or
+`yes` runs them, any other line or the end of input is a refusal with that status, and with no
+terminal it is refused with the status for an argument. The commands are `/usr/bin/sudo
+/usr/bin/apt-get update` then `/usr/bin/sudo /usr/bin/apt-get install --only-upgrade bravebot`,
+or `/usr/bin/sudo /usr/bin/dnf upgrade bravebot`, with no part composed, and the first that fails
+ends the run. They are given `TERM`, `LANG`, `LC_ALL` and the proxy variables, and a `PATH`
+without the directories a stage may write. The answer is to this run and is not remembered, and
+bravebot restarts nothing.
 
 **Why.** How to update is a question with an answer the program already holds and the person does
 not: which of the seven installers put this binary here is not something somebody can read off their
@@ -2162,17 +2189,44 @@ manager's copy, so sent to a script install it leaves the running binary untouch
 elsewhere; the script's line writes over the path the script recorded, so sent to a build from
 source it would replace a binary this program did not install.
 
-It prints rather than runs for the same reason the startup notice prints: replacing the running
-binary is an effect nobody approved by typing one word, and the line goes to a shell the person
-reads first. A copy nothing here installed gets no command rather than a guess, which is the rule
-the startup notice already follows by saying nothing to such a copy
+With no argument it prints rather than runs for the same reason the startup notice prints:
+replacing the running binary is an effect nobody approved by typing one word, and the line goes to
+a shell the person reads first. A copy nothing here installed gets no command rather than a guess,
+which is the rule the startup notice already follows by saying nothing to such a copy
 ([LAYER-1](layering.md#LAYER-1) puts the facts both read in the configuration surface).
+
+Recognition can name the wrong line, which a person reading it can reject and a program running it
+cannot. So `--apply` asks the package manager, whose database only root writes, and every doubt is
+a refusal. The other five installations have no record that ties the running file to what would
+update it, so they are printed their line and no more.
+
+Accepted costs of `--apply`:
+
+- An npm, script, PowerShell, Homebrew or WinGet copy is refused.
+- The dpkg digest is MD5 and is evidence that the file was not replaced by accident, not against
+  somebody who can write it, who is already root.
+- A package dpkg holds no digest for, or an rpm whose binary `prelink` or an administrator
+  changed, is refused.
+- `dnf upgrade` asks its own question and may also upgrade what the new package requires.
+- The package manager, and not bravebot, chooses the repository it upgrades from.
 
 `verified-by: bravebot_cli::running::update_says_the_command_for_the_way_this_copy_was_installed`
 `verified-by: bravebot_cli::running::update_says_there_is_no_command_for_a_build_from_source`
 `verified-by: bravebot_cli::running::update_takes_no_argument`
+`verified-by: bravebot_cli::running::update_apply_refuses_a_copy_no_package_database_proves`
 `verified-by: bravebot_cli::update::a_copy_apt_or_dnf_installed_is_told_that_managers_upgrade_line`
 `verified-by: bravebot_cli::update::a_copy_nothing_recognised_is_told_there_is_no_command`
+`verified-by: bravebot_cli::update::the_packaged_copy_its_database_owns_and_finds_unchanged_is_proven`
+`verified-by: bravebot_cli::update::a_copy_elsewhere_is_not_proven_by_the_package_beside_it`
+`verified-by: bravebot_cli::update::provenance_that_is_absent_mismatched_or_ambiguous_is_refused`
+`verified-by: bravebot_cli::update::a_yes_runs_the_commands_the_question_showed`
+`verified-by: bravebot_cli::update::anything_but_a_yes_runs_nothing`
+`verified-by: bravebot_cli::update::an_unproven_copy_or_no_terminal_runs_nothing`
+`verified-by: bravebot_cli::update::a_command_that_failed_answers_nothing_though_it_printed_nothing`
+`verified-by: bravebot_cli::update::the_package_tools_are_started_by_their_own_paths`
+`verified-by: bravebot_cli::update::a_package_tool_is_given_no_directory_a_stage_may_write_and_only_the_kept_variables`
+`verified-by: bravebot_cli::update::a_command_that_fails_stops_the_update`
+`verified-by: bravebot_cli::update::a_package_database_is_asked_without_the_persons_environment`
 `verified-by: bravebot_config::install::each_installation_is_updated_the_way_it_was_installed`
 
 <a id="CLI-30"></a>
