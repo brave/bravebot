@@ -140,11 +140,18 @@ test('after the module traps the client is dead: calls fail, views end, the clos
   const { client, session } = await aSession({ onClosed: (detail) => closed.push(detail), onDiagnostic: () => undefined })
   const ended: string[] = []
   session.subscribe((view) => { if (view.ended) ended.push(view.ended.reason) })
+  client.receive(JSON.stringify({ event: 'trust.request', session: 's1', data: { directory: '/work' } }) + '\n')
+  client.receive(JSON.stringify({ event: 'session.devices', session: 's1', data: { devices: ['kitchen'] } }) + '\n')
+  assert.deepEqual(session.startupTrust, { directory: '/work' })
+  assert.deepEqual(session.devices, ['kitchen'])
   const error = await trapping(WasmSession.prototype, 'send', () => session.send('hello').then(() => assert.fail('the send succeeded'), (failure: unknown) => failure))
   assert.ok(error instanceof ConnectionLostError, String(error))
   assert.equal(closed.length, 1)
   assert.deepEqual(ended, ['connection_lost'])
   assert.equal(session.view.ended?.reason, 'connection_lost')
+  // What the window reads of a session whose module is lost is what it last read: it does not throw.
+  assert.deepEqual(session.startupTrust, { directory: '/work' })
+  assert.deepEqual(session.devices, ['kitchen'])
   // The patch is gone, so a call that reached the module would work: it must not be made.
   await assert.rejects(client.describe(), ConnectionLostError)
   await assert.rejects(session.send('again'), ConnectionLostError)

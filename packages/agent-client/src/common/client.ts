@@ -101,6 +101,8 @@ function convert(error: unknown): Error {
 
 /** What a session needs of the client that made it. */
 interface Guard {
+  /** Whether the module trapped, after which it is not called again. */
+  dead(): boolean
   /** Runs a call that gives a promise, and settles with what it gives, read, or with the failure as an error. */
   call<T>(run: () => Promise<unknown>, read: (value: unknown) => T): Promise<T>
   /** Runs a call that gives its result at once. */
@@ -123,6 +125,9 @@ class Session implements AgentSession {
   /** The last view read, kept when the module changes it so the view can end where it was if the module is lost. */
   #last: ViewState | null = null
   readonly #subscription: number
+  /** The startup question and the devices as last read, kept so they can still be read once the module is lost. */
+  #trust: JsonValue | null = null
+  #watching: readonly string[] = []
 
   constructor(session: WasmSession, guard: Guard) {
     this.#core = session
@@ -132,6 +137,7 @@ class Session implements AgentSession {
     // from here, so one that is let go of is not told again.
     this.#subscription = guard.sync(() => session.subscribe(() => this.#changed()))
     this.#read()
+    this.#remember()
   }
 
   get view(): ViewState {
@@ -141,12 +147,22 @@ class Session implements AgentSession {
   }
 
   get startupTrust(): JsonValue | null {
-    const text = this.#guard.sync(() => this.#core.startupTrust()) as string | null | undefined
-    return text === null || text === undefined ? null : parse<JsonValue>(text)
+    if (this.#guard.dead()) return this.#trust
+    this.#remember()
+    return this.#trust
   }
 
   get devices(): readonly string[] {
-    return parse<string[]>(this.#guard.sync(() => this.#core.devices()))
+    if (this.#guard.dead()) return this.#watching
+    this.#remember()
+    return this.#watching
+  }
+
+  /** Reads the startup question and the devices from the module and keeps them. */
+  #remember(): void {
+    const text = this.#guard.sync(() => this.#core.startupTrust()) as string | null | undefined
+    this.#trust = text === null || text === undefined ? null : parse<JsonValue>(text)
+    this.#watching = parse<string[]>(this.#guard.sync(() => this.#core.devices()))
   }
 
   subscribe(listener: ViewListener): () => void {
@@ -191,6 +207,11 @@ class Session implements AgentSession {
   /** The module changed the view: forget what was read, and tell the listeners. */
   #changed(): void {
     this.#view = undefined
+    try {
+      this.#remember()
+    } catch (error) {
+      this.#guard.report(describeThrown('the startup question or the devices could not be read', error))
+    }
     if (this.#listeners.size === 0) return
     let view: ViewState | null
     try {
@@ -364,6 +385,7 @@ export class RpcAgentClient implements AgentClient {
   }
 
   readonly #guard: Guard = {
+    dead: () => this.#dead !== null,
     call: (run, read) => this.#call(run, read),
     sync: (run) => {
       if (this.#dead !== null) throw new ConnectionLostError(this.#dead)
