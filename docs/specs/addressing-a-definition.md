@@ -859,7 +859,9 @@ under one, holds no more than the session does ([ADDRESS-7](#ADDRESS-7)).
 `memory` and `isolation` are refused, since each names a path on disk. The value is read and checked
 once, before any turn, by the loader a file goes through, and one bad entry ends the run with the
 sentence a file gets for the same fault. A value of a JSON type a key does not take is such a fault,
-since dropping it would drop a limit.
+since dropping it would drop a limit. The exception is `mcpServers` written as an object, or as an
+array holding one: it declares a server inline, which selects no server and is reported
+([DELEGATE-24](delegation.md#DELEGATE-24)).
 
 A file the value named is the person's own file, as the one `--settings` names is. No edit or
 redirected output in the session changes it unasked, and where the platform cannot hold one file
