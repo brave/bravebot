@@ -5640,6 +5640,7 @@ schedule-added = Planification { $id } ajoutée.
 schedule-edit-usage = schedule edit accepte le numéro d'une entrée, puis --cron et cinq champs entre guillemets, --prompt et le texte, ou les deux, et peut y ajouter --revision et le numéro de la révision où se trouve l'entrée
 schedule-edit-needs-a-terminal = schedule edit se tape dans un terminal, pour qu'une exécution ne puisse pas modifier ce qui s'exécutera de nouveau.
 schedule-edit-prompt-on-the-command-line = la planification { $id } peut écrire, son texte ne se modifie donc pas ici. Modifiez-le avec bravebot schedule edit en ligne de commande.
+schedule-edit-cron-on-the-command-line = l'expression de la planification { $id } ne se modifie pas depuis la fenêtre. Modifiez-la avec bravebot schedule edit en ligne de commande.
 schedule-edit-stale = la planification { $id } est à la révision { $current }, pas { $given } ; rien n'a changé.
 schedule-edit-running = la planification { $id } est en cours d'exécution, et remplacer sa tâche launchd arrêterait cette exécution. Modifiez l'expression une fois qu'elle est terminée.
 schedule-edit-install-failed = Le planificateur n'a pas pu être lu ou modifié ; la planification { $id } reste telle qu'elle était.

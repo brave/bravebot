@@ -492,7 +492,25 @@ pub fn in_session(args: &[String], typed: TypedLine, project: &Path) -> InSessio
     InSession::Ended(command(args, &session_context(typed, project)))
 }
 
-/// What a client calls to carry out a typed line: [`in_session`] or a stand-in for a test.
+/// [`in_session`] for a line typed in the desktop window. The window's process does not serve
+/// `run-now` and a scheduler job names the process that wrote it, so an expression is not changed
+/// there (SCHEDULE-15).
+pub fn in_window(args: &[String], typed: TypedLine, project: &Path) -> InSession {
+    if let [word, id, rest @ ..] = args
+        && word == "edit"
+        && is_an_id(id)
+        && read_change(rest).is_some_and(|change| change.cron.is_some())
+    {
+        return InSession::Ended(Reply::said(
+            Outcome::Argument,
+            t!(schedule_edit_cron_on_the_command_line, id = id),
+        ));
+    }
+    in_session(args, typed, project)
+}
+
+/// What a client calls to carry out a typed line: [`in_session`], [`in_window`] or a stand-in for
+/// a test.
 pub type SessionRun = fn(&[String], TypedLine, &Path) -> InSession;
 
 /// Cut the argument of `/schedule` into words and carry it out with `carry_out`, for every client
@@ -1755,7 +1773,7 @@ fn row(entry: &Entry, paused: bool, health: Health) -> String {
     } else {
         format!("{base}  {destination}  {state}")
     };
-    // An entry never edited is listed as it was before there were revisions.
+    // An entry at revision 1, never edited, shows no revision.
     if entry.revision > 1 {
         format!(
             "{row}  {}",

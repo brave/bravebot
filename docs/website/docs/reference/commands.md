@@ -867,7 +867,8 @@ unclosed quote is refused.
 and refuses `--accept-edits` and `--dangerously-skip-permissions`: use the command line for an entry
 that writes. The entry's directory is the session's unless `--dir` names another. `edit` changes the
 expression of any entry, but the prompt only of an entry that reads and reports only: change the
-prompt of an entry that writes with `bravebot schedule edit`. Only a line you
+prompt of an entry that writes with `bravebot schedule edit`. The desktop window changes a prompt
+but not an expression. Only a line you
 type runs it. The model cannot, and a reply that contains the line is text. The answer is drawn on
 the screen and is not sent to the model. While a turn runs, `list`, `pending`, `history` and
 `/schedule` alone answer at once, and every other form waits until the turn ends. The desktop

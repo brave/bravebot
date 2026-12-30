@@ -2751,6 +2751,28 @@ fn a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_r
     assert_eq!(prompt_text(&scratch, "2"), "from a session");
 }
 
+/// SCHEDULE-15: the window changes no expression, whose job would name a program that cannot serve
+/// `run-now`. Rejects a window that takes `--cron`, alone or beside a prompt.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_window_changes_no_expression() {
+    for extra in [&[][..], &["--prompt", "x"][..]] {
+        let mut line = words(&["edit", "1", "--cron", "30 17 * * *"]);
+        line.extend(words(extra));
+        let reply = match bravebot_schedule::in_window(
+            &line,
+            bravebot_schedule::TypedLine::of_a_person(),
+            Path::new("."),
+        ) {
+            bravebot_schedule::InSession::Ended(reply) => reply,
+            bravebot_schedule::InSession::Running(_) => panic!("edit started a run"),
+        };
+        assert_eq!(reply.outcome, bravebot_schedule::Outcome::Argument);
+        let said = reply.err.unwrap_or_default();
+        assert!(said.contains("not changed from the window"), "{said}");
+    }
+}
+
 /// SCHEDULE-15: `edit` and `remove` wait for the lock a change holds, and `edit` then reads what
 /// that change left. Rejects an edit made from an earlier reading and a remove that does not wait.
 #[test]

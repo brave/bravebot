@@ -245,7 +245,8 @@ the person's authority at the next delivery. This is accepted.
 
 `/schedule list|add|edit|remove|pause|resume|pending|clear|history|run-now` typed into the terminal's or
 the window's box is carried out by `bravebot_schedule::in_session`, the code `bravebot schedule`
-uses, with the same arguments, the same checks and the same refusal sentences. Only a line a person
+uses, with the same arguments, the same checks and the same refusal sentences. The window enters it
+through `in_window`, which also refuses a new expression ([SCHEDULE-15](#SCHEDULE-15)). Only a line a person
 typed ([CMD-1](commands.md#CMD-1)) reaches it. A reply that reads `/schedule add ...` is text, no
 tool the planner is offered adds, removes or runs an entry, and `schedule.command`, the bridge method
 the window sends, is denied to clients of the host.
@@ -338,14 +339,17 @@ is running is not changed.
 
 A session's `/schedule edit` changes the expression of any entry and the prompt of an entry that only
 reads. The prompt of an entry that writes is changed on the command line, since what it may do was
-decided where the flags are typed ([SCHEDULE-8](#SCHEDULE-8)).
+decided where the flags are typed ([SCHEDULE-8](#SCHEDULE-8)). The window's `/schedule edit` changes
+no expression: a scheduler job names the program that wrote it, and the window's process does not
+serve `run-now`, so the entry would stop firing.
 
 **Why.** Removing an entry and adding it again gives it a new id and leaves its history, kept
 question and pause behind.
 
-**Known costs.** A session cannot change the prompt of an entry that writes. An edit that is killed
-between writing the entry and installing the job leaves the old job with the new entry, and the same
-edit run again installs it.
+**Known costs.** A session cannot change the prompt of an entry that writes, and the window cannot
+change an expression. An edit that is killed between writing the entry and installing the job leaves
+the old job with the new entry, and the same edit run again installs it, without `--revision` or
+with the revision `list` now shows.
 
 `verified-by: bravebot_cli::scheduled_runs::an_edit_replaces_only_what_it_names_under_every_scheduler`
 `verified-by: bravebot_cli::scheduled_runs::a_refused_edit_changes_nothing`
@@ -355,6 +359,7 @@ edit run again installs it.
 `verified-by: bravebot_cli::scheduled_runs::an_edit_from_the_command_line_changes_the_prompt_of_an_entry_that_may_write`
 `verified-by: bravebot_cli::scheduled_runs::a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_reads`
 `verified-by: bravebot_cli::scheduled_runs::an_edit_and_a_remove_wait_for_a_change_under_way`
+`verified-by: bravebot_cli::scheduled_runs::the_window_changes_no_expression`
 `verified-by: bravebot_schedule::schedule::a_session_does_not_change_the_prompt_of_an_entry_that_may_write`
 `verified-by: bravebot_schedule::schedule::an_edit_with_no_person_behind_it_is_refused`
 `verified-by: bravebot_schedule::schedule::an_entry_without_a_revision_line_is_at_the_first`

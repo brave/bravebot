@@ -7866,6 +7866,7 @@ schedule-added = Added schedule { $id }.
 schedule-edit-usage = schedule edit takes the number of an entry, then --cron and five fields in quotes, --prompt and the text, or both, and may add --revision and the number of the revision the entry is at
 schedule-edit-needs-a-terminal = schedule edit is typed at a terminal, so that a run cannot change what runs again.
 schedule-edit-prompt-on-the-command-line = schedule { $id } may write, so its prompt is not changed here. Change it with bravebot schedule edit on the command line.
+schedule-edit-cron-on-the-command-line = the expression of schedule { $id } is not changed from the window. Change it with bravebot schedule edit on the command line.
 schedule-edit-stale = schedule { $id } is at revision { $current }, not { $given }, so nothing changed.
 schedule-edit-running = schedule { $id } is running, and replacing its launchd job would stop the run. Change the expression after it ends.
 schedule-edit-install-failed = The scheduler could not be read or changed, so schedule { $id } is as it was.
