@@ -15741,10 +15741,10 @@ mod tests {
     /// A foreground `run` that returns once the background job that made the FIFO `ended` and holds
     /// it open for writing has exited, so the turn finds the job ended between rounds. `cat` reads
     /// the FIFO to its end, which comes when the job's process closes it by exiting; the wait for
-    /// the FIFO to exist gives up after ten seconds. It prints a line, so its own result does not
-    /// say it printed nothing.
+    /// the FIFO to exist gives up after ten seconds with status 7, which the job never exits with.
+    /// It prints a line, so its own result does not say it printed nothing.
     #[cfg(unix)]
-    const UNTIL_THE_JOB_ENDS: &str = r#"{"command":"sh -c 'n=0; until [ -p ended ]; do n=$((n+1)); [ $n -lt 1000 ] || exit 1; sleep 0.01; done; cat ended; echo waited'"}"#;
+    const UNTIL_THE_JOB_ENDS: &str = r#"{"command":"sh -c 'n=0; until [ -p ended ]; do n=$((n+1)); [ $n -lt 1000 ] || exit 7; sleep 0.01; done; cat ended; echo waited'"}"#;
 
     /// The refusal `read_output` gives `reference` where it holds part of a program's output.
     #[cfg(unix)]
@@ -15836,6 +15836,10 @@ mod tests {
                 said("done", &[], None),
             ],
         );
+        assert!(
+            asked.len() > 2 && !asked[2].contains("step 1 exited 7"),
+            "the wait for the job to end failed; the ten-second wait for `ended` may have run out"
+        );
         assert!(marked, "the end's slot was not marked incomplete");
         assert_eq!(asked.len(), 4, "the turn did not make four requests");
         assert!(asked[3].contains(&refused_as_part("ref:4")), "{}", asked[3]);
@@ -15889,6 +15893,10 @@ mod tests {
                 said("", &[("run", UNTIL_THE_JOB_ENDS)], None),
                 said("done", &[], None),
             ],
+        );
+        assert!(
+            asked.len() > 2 && !asked[2].contains("step 1 exited 7"),
+            "the wait for the job to end failed; the ten-second wait for `ended` may have run out"
         );
         assert_eq!(asked.len(), 3, "the turn did not make three requests");
         assert!(asked[2].contains("None of it was read"), "{}", asked[2]);
