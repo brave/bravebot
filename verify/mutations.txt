@@ -1718,6 +1718,10 @@ mutation: a_replacement_keeps_a_use gives a use the later definition did not ask
 file: crates/core/src/policy.rs
 replace: earlier && later => earlier
 
+mutation: a_worker_is_asked_for_what_it_cannot_take lets a goal through that nothing will judge
+file: crates/core/src/policy.rs
+replace: worker && (model || effort || temperature || budget || goal || mcp_servers) => worker && (model || effort || temperature || budget || mcp_servers)
+
 mutation: a_definition_may_be_started lets a planner start a definition kept for a person
 file: crates/core/src/policy.rs
 replace: (by_a_person && for_a_person) || (!by_a_person && for_a_planner) => (by_a_person && for_a_person) || !by_a_person

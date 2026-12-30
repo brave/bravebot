@@ -227,6 +227,7 @@ crates/core/src/policy.rs::promote_confined_read: r => ensures r is Ok <==> crat
 crates/core/src/policy.rs::consume_grant: r => ensures r is Ok <==> spec_granted(*old(self), tool@, field@, concrete@), r is Ok ==> exists|i: int| 0 <= i < spec_grants(*old(self)).len() && grant_is_for( #[trigger] spec_grants(*old(self))[i], tool@, field@, concrete@, ) && spec_grants(*final(self)) == spec_grants(*old(self)).remove(i), r is Err ==> spec_grants(*final(self)) == spec_grants(*old(self)),
 crates/core/src/policy.rs::a_team_may_act: r => ensures r ==> swarm, r ==> integrity == Integrity::Trusted, (swarm && integrity == Integrity::Trusted) ==> r,
 crates/core/src/policy.rs::a_replacement_keeps_a_use: r => ensures r ==> earlier, r ==> later, (earlier && later) ==> r,
+crates/core/src/policy.rs::a_worker_is_asked_for_what_it_cannot_take: r => ensures r == (worker && (model || effort || temperature || budget || goal || mcp_servers)),
 crates/core/src/policy.rs::a_definition_may_be_started: r => ensures r ==> (by_a_person ==> for_a_person), r ==> (!by_a_person ==> for_a_planner), (by_a_person && for_a_person) ==> r, (!by_a_person && for_a_planner) ==> r,
 crates/core/src/policy.rs::a_team_send_is_allowed: r => ensures r ==> swarm, r ==> fields_fit, (r && integrity != Integrity::Trusted) ==> !worded, (fields_fit && swarm && (integrity == Integrity::Trusted || !worded)) ==> r,
 crates/core/src/policy.rs::a_team_message_fits: r => ensures r ==> text <= most, r ==> fields <= most, r ==> text + fields <= most, (text + fields <= most) ==> r,

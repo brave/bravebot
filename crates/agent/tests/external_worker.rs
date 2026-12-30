@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use bravebot_agent::confirm::{CallDecision, Confirmer, McpCallRequest, Unattended};
 use bravebot_agent::report::RecordingReporter;
-use bravebot_agent::turn::{self, Task};
+use bravebot_agent::turn::{self, RunLimits, Task};
 use bravebot_agent::{PermissionMode, Workspace};
 use bravebot_config::acp_workers::Worker;
 use bravebot_core::ask::{Answer, Asking};
@@ -61,6 +61,8 @@ fn confines_a_worker() -> bool {
 /// Approves a call or refuses it, answers a worker's form with `answers`, and approves writes.
 struct Person {
     approves: bool,
+    /// Whether the client draws no card for the call, so nobody is asked.
+    cannot_ask: bool,
     answers: Vec<Answer>,
     calls: Vec<McpCallRequest>,
     forms: Vec<Asking>,
@@ -71,6 +73,7 @@ impl Person {
     fn who(approves: bool) -> Self {
         Self {
             approves,
+            cannot_ask: false,
             answers: vec![Answer::Chosen(vec![1]), Answer::Chosen(vec![0])],
             calls: Vec::new(),
             forms: Vec::new(),
@@ -109,6 +112,9 @@ impl Confirmer for Person {
 
     fn confirm_mcp_call(&mut self, request: &McpCallRequest) -> CallDecision {
         self.calls.push(request.clone());
+        if self.cannot_ask {
+            return CallDecision::unasked();
+        }
         match self.approves {
             true => CallDecision::approve(),
             false => CallDecision::reject(),
@@ -168,11 +174,39 @@ fn a_spawn_and_a_write() -> (String, std::sync::mpsc::Receiver<String>) {
 fn turn_of(
     name: &str,
     script: &str,
+    person: Person,
+    mode: PermissionMode,
+    denied: &[&str],
+    swarm: bool,
+    model: (String, std::sync::mpsc::Receiver<String>),
+) -> Ran {
+    turn_set_up(name, script, person, mode, denied, swarm, model, |_, _| {})
+}
+
+/// What a test changes before the turn runs: the declaration, the program it names, the task.
+struct Setup {
+    worker: Worker,
+    /// The file name the worker's program is written under.
+    program: &'static str,
+    script: String,
+    task: Task,
+    /// The directory under the scratch root the turn works in.
+    workspace: PathBuf,
+    /// Whether the turn has to end as an answer.
+    must_answer: bool,
+}
+
+/// [`turn_of`] after `set_up`, which is given the scratch root.
+#[expect(clippy::too_many_arguments, reason = "one test harness")]
+fn turn_set_up(
+    name: &str,
+    script: &str,
     mut person: Person,
     mode: PermissionMode,
     denied: &[&str],
     swarm: bool,
     model: (String, std::sync::mpsc::Receiver<String>),
+    set_up: impl FnOnce(&Path, &mut Setup),
 ) -> Ran {
     let scratch = Scratch::new(name);
     let work = scratch.path.join("work");
@@ -186,31 +220,43 @@ fn turn_of(
         "---\nname: helper\ndescription: d\nkind: reader\nacp: stand-in\n---\nROLE-OF-THE-HELPER\n",
     )
     .expect("definition");
-    let program = programs.canonicalize().expect("programs").join("agent");
-    std::fs::write(&program, script).expect("agent");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-
     let (endpoint, received) = model;
-    let mut config = config_for(&endpoint);
-    config.swarm = swarm;
-    config.acp_workers = BTreeMap::from([(
-        "stand-in".to_string(),
-        Worker {
-            command: vec![text(&program)],
+    let mut setup = Setup {
+        worker: Worker {
+            command: Vec::new(),
             env: Vec::new(),
             reads: Vec::new(),
             allowed_hosts: Vec::new(),
             timeout: Duration::from_secs(60),
         },
-    )]);
-    let workspace = Workspace::new(&work).expect("workspace");
+        program: "agent",
+        script: script.to_string(),
+        task: Task::new("run it PLANNER-MARK")
+            .offering_every_tool_in_full()
+            .with_home(Some(home))
+            .with_profile(Some(PathBuf::from(&scratch.path))),
+        workspace: work.clone(),
+        must_answer: true,
+    };
+    set_up(&scratch.path, &mut setup);
+
+    let program = programs
+        .canonicalize()
+        .expect("programs")
+        .join(setup.program);
+    std::fs::write(&program, &setup.script).expect("agent");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let mut config = config_for(&endpoint);
+    config.swarm = swarm;
+    setup.worker.command = vec![text(&program)];
+    config.acp_workers = BTreeMap::from([("stand-in".to_string(), setup.worker)]);
+    let workspace = Workspace::new(&setup.workspace).expect("workspace");
     let deny: Vec<String> = denied.iter().map(|rule| rule.to_string()).collect();
     let (permissions, rejected) = Permissions::parse(&deny, &[], &[], &Anchors::default());
     assert!(rejected.is_empty(), "{rejected:?}");
-    let task = Task::new("run it PLANNER-MARK")
-        .offering_every_tool_in_full()
-        .with_home(Some(home))
-        .with_profile(Some(PathBuf::from(&scratch.path)))
+    let task = setup
+        .task
         .with_permissions(permissions)
         .with_permission_mode(mode);
     let mut reporter = RecordingReporter::default();
@@ -228,7 +274,9 @@ fn turn_of(
         None,
         &Cancel::new(),
     );
-    completed.outcome.expect("the turn runs");
+    if setup.must_answer {
+        completed.outcome.expect("the turn runs");
+    }
     Ran {
         person,
         bodies: received.try_iter().collect(),
@@ -510,6 +558,131 @@ fn a_choice_the_person_does_not_send_is_answered_cancelled() {
             ran.notices
         );
     }
+}
+
+/// Fails on a client that cannot ask being reported as a person who refused, which leaves the
+/// person with no way to tell why no worker starts.
+#[test]
+fn a_client_that_cannot_ask_is_said_to_be_why_no_worker_starts() {
+    if !confines_a_worker() {
+        return;
+    }
+    let mut person = Person::who(true);
+    person.cannot_ask = true;
+    let ran = turn_of(
+        "external-worker-unasked",
+        AGENT,
+        person,
+        PermissionMode::Ask,
+        &[],
+        false,
+        a_spawn_and_a_write(),
+    );
+    assert_eq!(ran.person.calls.len(), 1, "{:?}", ran.notices);
+    assert!(ran.person.forms.is_empty());
+    assert_eq!(ran.written, None);
+    assert!(
+        ran.notices
+            .iter()
+            .any(|said| said.contains("this client cannot ask you")),
+        "{:?}",
+        ran.notices
+    );
+    assert!(
+        !ran.notices.iter().any(|said| said.contains("not approved")),
+        "{:?}",
+        ran.notices
+    );
+}
+
+/// Asks the proxy it is sent through for two hosts and says what each was answered.
+const HOSTS_PROBE: &str = r#"#!/bin/bash
+read -r _
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r _
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
+read -r _
+asked() {
+  exec 3<>"/dev/tcp/127.0.0.1/${HTTPS_PROXY##*:}" || return
+  printf 'CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n' "$1" "$1" >&3
+  read -r _ status _ <&3
+  printf '%s' "$status"
+  exec 3>&-
+}
+declared=$(asked only.example)
+registry=$(asked registry.npmjs.org)
+said="$declared $registry"
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"'"$said"'"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+while read -r _; do :; done
+"#;
+
+/// Fails on a worker started by a package runner reaching the registry its toolchain fetches from,
+/// which its declaration does not name.
+#[test]
+fn a_worker_reaches_no_host_its_declaration_does_not_name() {
+    if !confines_a_worker() {
+        return;
+    }
+    let ran = turn_set_up(
+        "external-worker-hosts",
+        HOSTS_PROBE,
+        Person::who(true),
+        PermissionMode::Ask,
+        &[],
+        false,
+        a_spawn_and_a_write(),
+        |_, setup| {
+            // A name the toolchain detection takes for Node's package runner.
+            setup.program = "npx";
+            setup.worker.allowed_hosts = vec!["only.example".to_string()];
+        },
+    );
+
+    let said = ran.written.expect("the worker answered");
+    let (declared, registry) = said.split_once(' ').expect("two answers");
+    assert_ne!(declared, "403", "{said}");
+    assert_eq!(registry, "403", "{said}");
+}
+
+/// Fails on a run's time limit ending a worker that is running (CLI-38): the worker asks its
+/// permission only after the limit has passed.
+#[test]
+fn a_runs_time_limit_does_not_end_a_running_worker() {
+    if !confines_a_worker() {
+        return;
+    }
+    // Over the reserve under which no delegate is started, by enough for the first round.
+    let limit = bravebot_core::policy::INTEGRATION_RESERVE.as_secs() + 5;
+    let script = AGENT.replace(
+        "read -r prompt\n",
+        &format!("read -r prompt\nsleep {}\n", limit + 1),
+    );
+    let ran = turn_set_up(
+        "external-worker-past-limit",
+        &script,
+        Person::who(true),
+        PermissionMode::Ask,
+        &[],
+        false,
+        a_spawn_and_a_write(),
+        |_, setup| {
+            setup.task = setup.task.clone().with_run_limits(RunLimits {
+                rounds: None,
+                tokens: None,
+                seconds: Some(limit),
+            });
+            // The run itself ends at its limit, once the worker has answered.
+            setup.must_answer = false;
+        },
+    );
+
+    assert_eq!(ran.person.forms.len(), 1, "{:?}", ran.notices);
+    assert!(
+        !ran.notices.iter().any(|said| said.contains("took longer")),
+        "{:?}",
+        ran.notices
+    );
 }
 
 /// Tries what a worker may not do, and says how each attempt went.

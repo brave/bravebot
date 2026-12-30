@@ -2143,6 +2143,49 @@ fn each_kind_the_planner_may_pick_names_the_rounds_it_allows() {
     }
 }
 
+/// AGENT-8: a definition naming an external worker runs no rounds here, so its line names the
+/// worker's alias and no round limit.
+///
+/// Rejects: the kind's round limit on a worker's line.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_definition_naming_a_worker_is_listed_with_no_round_limit() {
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+
+    let mut delegates = Definitions::default();
+    delegates.insert(
+        Definition::from_file(
+            "helper",
+            "An outside agent.",
+            Kind::Reader,
+            None,
+            "",
+            "home",
+        )
+        .with_worker("stand-in"),
+    );
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &delegates,
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    let described = spawn.function.parameters["properties"]["kind"]["description"]
+        .as_str()
+        .expect("a description");
+    let line = described
+        .lines()
+        .find(|line| line.starts_with("- helper: "))
+        .expect("a line for the definition");
+    assert!(line.contains("stand-in"), "{line}");
+    assert!(!line.contains("limit:"), "{line}");
+}
+
 /// AGENT-5: an `each` that names no delegate is refused with a sentence saying it was empty. An
 /// empty array is not read as a missing `each`, which would be one delegate on the shared task,
 /// and is not accepted as naming zero delegates, which would start nothing and answer nothing.

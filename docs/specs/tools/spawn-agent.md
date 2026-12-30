@@ -348,7 +348,8 @@ kind makes before it loses its tools, and the description says once what a round
 its tool calls. The number is [`Kind::rounds`](../delegation.md#DELEGATE-6) of the line's kind. A line
 for a definition carries its kind's number, not the definition's own `rounds:` and not the kind's
 ceiling. A person's `maxDelegateRounds` ([DELEGATE-59](../delegation.md#DELEGATE-59)) lowers the number to
-the setting where it is smaller.
+the setting where it is smaller. A line for a definition that names an external worker carries no round
+limit, since that delegate runs no rounds here ([WORKER-9](../external-workers.md#WORKER-9)).
 
 **Why.** The planner writes the task and has no other way to learn how much work fits in a
 delegate. A task sized to a figure it was never given ends with the delegate's tools removed part
@@ -361,6 +362,7 @@ stated in the text of `each`. The lines of `kind` serve an entry's own `kind` as
 call's ([AGENT-5](#AGENT-5)).
 
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_kind_the_planner_may_pick_names_the_rounds_it_allows`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_definition_naming_a_worker_is_listed_with_no_round_limit`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_way_to_delegate_is_described_without_the_numbers_that_bound_it`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_each_field_says_one_call_starts_at_most_the_fan_out_limit`
 

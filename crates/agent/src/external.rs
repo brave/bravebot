@@ -9,7 +9,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bravebot_config::acp_workers::Worker;
 use bravebot_core::ask;
@@ -149,6 +149,19 @@ pub(crate) fn run(
         asked_for_private_arguments: !arguments.label().is_public(),
         asked_every_call: true,
     });
+    if answered.unasked {
+        // A client that draws no card for a call asked every time refuses it without asking, so
+        // the person is not told they refused it.
+        return Err(unfinished(
+            notices,
+            t!(
+                delegate_worker_cannot_ask,
+                definition = &definition,
+                alias = alias
+            )
+            .to_string(),
+        ));
+    }
     if answered.decision != Decision::Approve {
         return Err(unfinished(notices, not_approved()));
     }
@@ -169,11 +182,6 @@ pub(crate) fn run(
     )
     .map_err(|reason| unfinished(notices, not_started(reason)))?;
 
-    let within = seeded.deadline.map_or(worker.timeout, |deadline| {
-        worker
-            .timeout
-            .min(deadline.saturating_duration_since(Instant::now()))
-    });
     let stopped = AtomicBool::new(false);
     let over = AtomicBool::new(false);
     let answer = std::thread::scope(|scope| {
@@ -186,8 +194,9 @@ pub(crate) fn run(
             }
         });
         let _over = Over(&over);
+        // Its declared limit and not the run's deadline, which ends no delegate (CLI-38).
         let bound = Bound {
-            within,
+            within: worker.timeout,
             stop: &stopped,
         };
         client.open(cwd, bound)?;
@@ -396,13 +405,9 @@ fn start(
     };
     let session = bravebot_config::sandbox_network::settled().map(|settled| &settled.hosts);
     let hosts = crate::confine::hosts_for_a_server(session, Some(&worker.allowed_hosts));
-    let (policy, proxied) = crate::confine::held_to_the_session_network(
-        policy,
-        program,
-        network,
-        hosts.as_ref(),
-        &granted,
-    )?;
+    // The declared hosts and no other: the registries a server's toolchain is given are not added.
+    let (policy, proxied) =
+        crate::confine::held_to_a_declared_list(policy, network, hosts.as_ref(), &granted)?;
     let (policy, note) = crate::servers::nameable_for_a_worker(alias, policy, &granted);
     notices.extend(note);
     crate::servers::keep_out_what_it_may_write(&policy);

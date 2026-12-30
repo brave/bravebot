@@ -136,8 +136,14 @@ loaded without it would run the task here, which its author did not ask for.
 Only the planner's own delegate starts a worker; a delegate of a delegate is refused. Before the
 program starts, the person is asked with the whole text it will be sent (the definition's
 instructions, a blank line, the task), every time and in every permission mode, bypass included.
-Where they refuse or there is nobody to ask, nothing starts. A deny rule `Mcp(<alias>:prompt)`
+Where they refuse or there is nobody to ask, nothing starts. A client that draws no card for a call
+asked every time asks nobody, so no worker starts there and the person is told that the client
+cannot ask them. A deny rule `Mcp(<alias>:prompt)`
 refuses it without asking. A worker nobody declared is not started, and no model runs its task here.
+
+A worker runs no model or round here, so a call for one that names `model`, `effort`,
+`temperature`, `budget`, `total_budget`, `goal` or `mcp_servers` is refused in words and starts
+nothing.
 
 `spawn_agent` lists a definition that names a worker with the external agent's alias and no round
 limit. It is not a task of a team board: `team_board` does not offer the name, and a task that uses
@@ -148,13 +154,15 @@ it is refused, since a worker is sent no report of the tasks it would depend on.
 `verified-by: bravebot_agent::turn::a_worker_nobody_declared_is_not_run_by_a_model_here`
 `verified-by: bravebot_agent::external_worker::a_delegate_of_a_delegate_starts_no_worker`
 `verified-by: bravebot_agent::external_worker::a_team_board_is_not_offered_a_worker_and_starts_none`
+`verified-by: bravebot_agent::external_worker::a_client_that_cannot_ask_is_said_to_be_why_no_worker_starts`
+`verified-by: bravebot_core::policy::a_call_choosing_what_a_worker_cannot_take_is_refused`
 
 <a id="WORKER-10"></a>
 ### WORKER-10: a worker is confined, and writes only a directory of its own
 
 A worker may read the workspace, its own program and the files its `reads` names, write one new
 directory that is removed afterwards, and reach the hosts its `allowedHosts` names, with no network
-where it names none. Its standard error is discarded. It is not started where this machine cannot
+where it names none. No registry host of a toolchain is added to them, whatever its program is. Its standard error is discarded. It is not started where this machine cannot
 confine it, or where the workspace is, is inside or holds a place credentials are kept. Its process
 group is killed when its delegate ends.
 
@@ -166,6 +174,7 @@ program, and the program's own sign-in may be kept in one.
 **Why.** A file a worker writes into a trusted directory would be read as trusted.
 
 `verified-by: bravebot_agent::external_worker::a_worker_writes_only_its_own_directory_reaches_no_network_and_leaves_no_process`
+`verified-by: bravebot_agent::external_worker::a_worker_reaches_no_host_its_declaration_does_not_name`
 `verified-by: bravebot_agent::external::a_workspace_that_holds_credentials_or_lies_among_them_starts_no_worker`
 `verified-by: bravebot_agent::external::a_declared_read_in_the_state_directory_is_not_granted`
 
@@ -179,8 +188,10 @@ none of the worker's words.
 
 `job_output` with `send` naming a running worker's delegate is refused and nothing is held, since
 a worker is sent nothing after its task. With `kill` the program is ended, and none of its answer
-is returned.
+is returned. A running worker is ended at its `timeoutSeconds`, and a run's own time limit does not
+end it ([CLI-38](cli.md#CLI-38)).
 
 `verified-by: bravebot_agent::external_worker::a_running_worker_takes_no_message_and_a_stop_returns_no_answer`
 `verified-by: bravebot_agent::external_worker::an_approved_worker_answers_by_reference`
 `verified-by: bravebot_agent::external_worker::a_worker_that_exits_is_a_delegate_that_did_not_finish`
+`verified-by: bravebot_agent::external_worker::a_runs_time_limit_does_not_end_a_running_worker`

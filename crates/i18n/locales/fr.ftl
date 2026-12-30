@@ -4750,6 +4750,8 @@ delegate-worker-not-for-a-delegate =
     le délégué { $definition } n’a pas été lancé : seul le tour lui-même peut envoyer une tâche à { $alias }
 delegate-worker-not-approved =
     le délégué { $definition } n'a pas été exécuté : l'envoi de sa tâche à { $alias } n'a pas été approuvé
+delegate-worker-cannot-ask =
+    le délégué { $definition } n'a pas été exécuté : ce client ne peut pas vous demander d'envoyer sa tâche à { $alias } ; lancez-le depuis le client en terminal
 delegate-worker-not-started =
     le délégué { $definition } n'a pas été exécuté : { $alias } n'a pas été démarré : { $reason }
 delegate-worker-not-confined-here =

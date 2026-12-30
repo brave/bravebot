@@ -3772,8 +3772,9 @@ fn offer_kinds(tools: &mut [Tool], delegates: &bravebot_core::delegate::Definiti
             let bound = match definition.worker() {
                 Some(alias) => format!(
                     " (runs {alias}, another program's agent, which is sent this definition's \
-                     instructions and the task; it takes no model, effort or budget, a delegate \
-                     cannot start it, and a team board's task cannot be it)"
+                     instructions and the task; it takes no model, effort, temperature, budget, \
+                     goal or mcp_servers, a delegate cannot start it, and a team board's task \
+                     cannot be it)"
                 ),
                 None => format!(
                     " (limit: {} rounds; a round is one reply with its tool calls){apart}{alone}",
