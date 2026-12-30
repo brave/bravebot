@@ -129,12 +129,7 @@ fn no_condition_in_the_crates_depends_on_more_than_the_operating_system() {
             source
         };
         for condition in uncovered(&source) {
-            offending.push(format!(
-                "{}: {condition}",
-                file.strip_prefix(root)
-                    .expect("a path under the root")
-                    .display()
-            ));
+            offending.push(format!("{relative}: {condition}"));
         }
     }
     assert!(
