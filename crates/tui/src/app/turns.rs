@@ -1285,18 +1285,21 @@ pub(super) fn answer_in_a_turn(
         }
         // What `show_in_a_turn` took above is not here. A question added to `ToMain` that no
         // arm draws is refused, as in a manifest run, since the worker is blocked on it.
-        other => {
-            if let Some(reply) = refusal(&other) {
-                #[expect(
-                    clippy::let_underscore_must_use,
-                    reason = "the worker may have ended, and a refusal to nobody has no one to be told"
-                )]
-                let _ = replying.answer_tx.send(reply);
-            }
-        }
+        other => refuse_in_a_turn(replying, &other),
     }
     if asks {
         mark_title(terminal, crate::title::State::Working);
+    }
+}
+
+/// Send the refusal for a question nothing draws, where `message` is a question.
+fn refuse_in_a_turn(replying: &Replying<'_>, message: &crate::remote_confirm::ToMain) {
+    if let Some(reply) = refusal(message) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the worker may have ended, and a refusal to nobody has no one to be told"
+        )]
+        let _ = replying.answer_tx.send(reply);
     }
 }
 
@@ -1356,7 +1359,10 @@ fn answer_sign_in_in_a_turn(
             },
         );
     }
-    // A closed channel means the worker is already gone, so there is nothing to answer.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a send fails only where the worker has ended, which leaves nobody to answer"
+    )]
     let _ = replying
         .answer_tx
         .send(crate::remote_confirm::Reply::SignIn(decision));
@@ -1391,7 +1397,10 @@ where
     let (lines, arriving) = mpsc::channel::<String>();
     let worker = thread::spawn(move || {
         let mut say = |line| {
-            // A closed channel is an interface that has stopped listening.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a send fails only where nothing is left to draw the line on"
+            )]
             let _ = lines.send(line);
         };
         sign_in(&mut say, &worker_stop)

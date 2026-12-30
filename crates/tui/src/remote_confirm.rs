@@ -801,6 +801,11 @@ mod tests {
 
     /// BACKEND-83: the sign-in question crosses to the terminal from a delegate's handle on the
     /// confirmer as well as from the turn's own, and a yes to a path does not sign anybody in.
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
     #[test]
     fn the_sign_in_question_crosses_and_takes_only_its_own_answer() {
         let (outbound, inbound) = channel::<ToMain>();

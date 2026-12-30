@@ -1853,6 +1853,51 @@ impl AskedAfterCeilingStops {
     }
 }
 
+/// Ask the person to sign in to AWS where this request's credentials were refused before anything
+/// was sent, and say whether the same request is to be sent again (BACKEND-83).
+///
+/// Decided from the closed values the driver put in the diagnosis and from the configuration, so
+/// nothing the CLI or a service wrote reaches it. A refusal the service sent back counts an attempt
+/// and is not asked about.
+fn sign_in_again<C: Confirmer + ?Sized>(
+    completion: &Result<Completion, BackendError>,
+    config: &Config,
+    model: &str,
+    retries: &mut Retries,
+    confirmer: Option<&mut C>,
+    cancel: &Cancel,
+    waited: &mut std::time::Duration,
+) -> Result<bool, TurnError> {
+    let Err(error) = completion else {
+        // The next refusal can be asked about once a request has been answered, and a long turn
+        // can outlive more than one session.
+        retries.asked_to_sign_in = false;
+        return Ok(false);
+    };
+    if !retries.asked_to_sign_in
+        && !cancel.is_cancelled()
+        && let Some(confirmer) = confirmer
+        && confirmer.can_ask_to_sign_in()
+        && let diagnosis = error.diagnosis()
+        && diagnosis.aws_sign_in
+        && diagnosis.attempts == Some(0)
+        && let Some(account) = crate::backend::Backend::aws_account_to_sign_in(config, model)
+    {
+        retries.asked_to_sign_in = true;
+        let asked = Instant::now();
+        let answer = confirmer.confirm_sign_in(&crate::confirm::SignInRequest {
+            account: account.clone(),
+        });
+        *waited += asked.elapsed();
+        // A stop pressed at the question or during the sign-in is the person ending the turn.
+        if cancel.is_cancelled() {
+            return Err(TurnError::Cancelled { attempts: Some(0) });
+        }
+        return Ok(matches!(answer, crate::confirm::Decision::Approve));
+    }
+    Ok(false)
+}
+
 /// Settle a request's result: retry it after a failure the turn may answer for, fail the turn, or
 /// hand back the completion.
 ///
@@ -1880,39 +1925,16 @@ pub(super) fn recover_from_failed_request<S: Sink, R: Reporter, C: Confirmer + ?
     waited: &mut std::time::Duration,
 ) -> Result<Recovery, TurnError> {
     let model = turn_model.as_deref().unwrap_or(&config.default_model);
-    // The AWS credentials were refused before anything was sent: the turn holds and asks its
-    // person to sign in, then sends the same request again (BACKEND-83). Decided from the closed
-    // values the driver put in the diagnosis and from the configuration, so nothing the CLI or a
-    // service wrote reaches it. A refusal the service sent back counts an attempt and ends the
-    // turn as it did.
-    if let Err(error) = &completion
-        && !retries.asked_to_sign_in
-        && !cancel.is_cancelled()
-        && let Some(confirmer) = confirmer
-        && confirmer.can_ask_to_sign_in()
-        && let diagnosis = error.diagnosis()
-        && diagnosis.aws_sign_in
-        && diagnosis.attempts == Some(0)
-        && let Some(account) = crate::backend::Backend::aws_account_to_sign_in(config, model)
-    {
-        retries.asked_to_sign_in = true;
-        let asked = Instant::now();
-        let answer = confirmer.confirm_sign_in(&crate::confirm::SignInRequest {
-            account: account.clone(),
-        });
-        *waited += asked.elapsed();
-        // A stop pressed at the question or during the sign-in is the person ending the turn.
-        if cancel.is_cancelled() {
-            return Err(TurnError::Cancelled { attempts: Some(0) });
-        }
-        if matches!(answer, crate::confirm::Decision::Approve) {
-            return Ok(Recovery::Retry);
-        }
-    }
-    // The next refusal can be asked about once a request has been answered, and a long turn can
-    // outlive more than one session.
-    if completion.is_ok() {
-        retries.asked_to_sign_in = false;
+    if sign_in_again(
+        &completion,
+        config,
+        model,
+        retries,
+        confirmer,
+        cancel,
+        waited,
+    )? {
+        return Ok(Recovery::Retry);
     }
     // A failure the person's fallback model may answer for: the same request goes to it
     // and the rest of the turn runs on it (BACKEND-53). Decided from the category the

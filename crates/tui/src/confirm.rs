@@ -1127,6 +1127,7 @@ mod tests {
     }
 
     /// A sign-in question for an account in the AWS profile `profile`.
+    #[expect(clippy::expect_used, reason = "a test helper fails by panicking")]
     pub(super) fn a_sign_in_request_for(profile: &str) -> bravebot_agent::confirm::SignInRequest {
         let config = bravebot_config::Config::from_lookup(|key| match key {
             bravebot_config::env_var::USE_BEDROCK => Some("1".into()),

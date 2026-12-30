@@ -33,6 +33,10 @@ fn a_line_of_the_sign_in_is_shown_before_it_ends_and_a_finished_one_approves() {
         },
         |session| {
             if says(session, "open https://device.example and enter ABCD-EFGH") {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the stand-in drops its receiver when it ends, and a later frame still sees the line"
+                )]
                 let _ = shown.send(());
             }
             assert!(began.elapsed() < Duration::from_secs(30), "never ended");

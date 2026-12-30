@@ -2179,10 +2179,8 @@ impl<'a> Backend<'a> {
                 asks_before_signing_in,
             } => {
                 let mut client =
-                    bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref());
-                if *asks_before_signing_in {
-                    client = client.asking_before_signing_in();
-                }
+                    bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref())
+                        .asking_before_signing_in(*asks_before_signing_in);
                 counted!(client, client.complete(policy, request))
             }
             Self::Gateway {
@@ -2307,10 +2305,8 @@ impl<'a> Backend<'a> {
                 // stream, and what this one found is kept after it (BACKEND-63).
                 crate::bedrock_refusals::around(wire_model, || {
                     let mut client =
-                        bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref());
-                    if *asks_before_signing_in {
-                        client = client.asking_before_signing_in();
-                    }
+                        bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref())
+                            .asking_before_signing_in(*asks_before_signing_in);
                     counted!(client, client.complete_streaming(policy, request, progress))
                 })
             }

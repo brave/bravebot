@@ -673,10 +673,10 @@ impl<'a> BedrockClient<'a> {
     }
 
     /// Report a refused credential export before the first request in place of running
-    /// `aws sso login` with nothing to show its code on, for a caller that asks its person
-    /// (BACKEND-83).
-    pub fn asking_before_signing_in(mut self) -> Self {
-        self.asks_before_signing_in = true;
+    /// `aws sso login` with nothing to show its code on, where `asks` says the caller asks its
+    /// person (BACKEND-83).
+    pub fn asking_before_signing_in(mut self, asks: bool) -> Self {
+        self.asks_before_signing_in = asks;
         self
     }
 
