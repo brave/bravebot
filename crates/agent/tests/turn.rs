@@ -2424,6 +2424,123 @@ fn a_planner_reply_that_leaves_a_shown_question_unanswered_declines_it_so_the_de
     );
 }
 
+/// DELEGATE-72, AGENT-5: an entry of `each` that names a definition of its own may ask where that
+/// definition names `need_input`, whatever kind the call names. Its question wakes the planner
+/// before the call's `wake_after` of two is reached, names the entry's kind, and the answer goes to
+/// that delegate alone while its sibling goes on.
+///
+/// Rejects: offering `need_input` by the call's kind, which would leave the entry unable to ask, or
+/// to the sibling too; and holding the question back until the call's count of delegates has ended,
+/// which the parked delegate would never let happen.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_each_entry_of_its_own_kind_asks_and_is_answered_before_the_calls_count_is_reached() {
+    let scratch = Scratch::new("each-entry-asks");
+    let home = Scratch::new("each-entry-asks-home");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    define(
+        &home,
+        "asker",
+        "kind: worker\ntools: read_file, need_input\n",
+        "ASKER-DEFINITION-BODY",
+    );
+    let (endpoint, received, kept) = serve_by_marker_in(
+        vec![
+            (
+                "PROMPT-OF-THE-TURN",
+                vec![
+                    tool_request_with_usage(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"SHARED","each":[{"task":"ENTRY-THAT-ASKS","kind":"asker"},"ENTRY-PLAIN"],"wake_after":2}"#,
+                        1_000,
+                        5,
+                    ),
+                    reply_with_usage("waiting", 1_001, 5),
+                    tool_request_with_usage(
+                        "job_output",
+                        r#"{"job":"d1","answer":"THE-ANSWER-GIVEN"}"#,
+                        1_002,
+                        5,
+                    ),
+                    reply_with_usage("noted", 1_003, 5),
+                    reply_with_usage("done", 1_004, 5),
+                    reply_with_usage("done", 1_005, 5),
+                ],
+            ),
+            (
+                "ENTRY-THAT-ASKS",
+                vec![
+                    tool_request_with_usage(
+                        "need_input",
+                        r#"{"question":"Which file is meant?"}"#,
+                        2_000,
+                        5,
+                    ),
+                    reply_with_usage("reported", 2_001, 5),
+                ],
+            ),
+            ("ENTRY-PLAIN", vec![reply_with_usage("plain", 3_000, 5)]),
+        ],
+        // The asker asks only once the planner has made its second request, and its sibling
+        // answers only once the planner has made the third, the one that holds the question.
+        Order::StagedAll(&[
+            ("ENTRY-THAT-ASKS", "PROMPT-OF-THE-TURN", 2),
+            ("ENTRY-PLAIN", "PROMPT-OF-THE-TURN", 3),
+        ]),
+    );
+    turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("PROMPT-OF-THE-TURN").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::Conversation::new(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+    let sent = every_request(&received);
+    assert!(
+        kept.load(Ordering::SeqCst),
+        "the order was not kept: {sent:#?}"
+    );
+    let of = |entry: &str| -> Vec<&String> {
+        sent.iter()
+            .filter(|body| body.contains(entry) && !body.contains("PROMPT-OF-THE-TURN"))
+            .collect()
+    };
+    let asker = of("ENTRY-THAT-ASKS");
+    let plain = of("ENTRY-PLAIN");
+    assert!(
+        asker[0].contains(r#""name":"need_input""#),
+        "the entry naming the definition was not offered need_input: {}",
+        asker[0]
+    );
+    assert!(
+        !plain[0].contains(r#""name":"need_input""#),
+        "the entry of the call's kind was offered need_input: {}",
+        plain[0]
+    );
+    assert!(
+        sent.iter().any(|body| body.contains("PROMPT-OF-THE-TURN")
+            && body.contains("The asker delegate d1 stopped to ask you one question")),
+        "the planner was not told the question under the entry's kind: {sent:#?}"
+    );
+    assert!(
+        asker.iter().any(|body| body.contains("THE-ANSWER-GIVEN")),
+        "the answer did not reach the delegate that asked: {sent:#?}"
+    );
+    assert!(
+        plain.iter().all(|body| !body.contains("THE-ANSWER-GIVEN")),
+        "the answer reached the sibling: {plain:#?}"
+    );
+}
+
 /// DELEGATE-72: a reader delegate shares its parent's list, which holds `job_output`, but its kind
 /// may not call it, so a delegate it starts whose definition names `need_input` is not offered
 /// `need_input`.
