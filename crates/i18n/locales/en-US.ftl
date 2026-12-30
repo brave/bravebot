@@ -24,7 +24,7 @@ cli-tagline = bravebot { $version }: a general-purpose agent resistant to prompt
 cli-usage-heading = Usage:
 cli-usage-interactive = Start an interactive session
 cli-usage-interactive-prompt = Start an interactive session and send the prompt as its first turn
-cli-usage-plain = Start a session in lines, taking nothing from the terminal
+cli-usage-plain = Session in lines, joining one running here unless --fresh
 cli-usage-task = Run a single task
 cli-usage-piped = ...with piped input, never trusted
 cli-usage-resume = Choose a session to pick up
@@ -106,9 +106,13 @@ cli-plain-needs-a-terminal =
 # Said where --plain was given alongside another way of starting. It starts a session rather than
 # describing one, so there is nothing for it to combine with.
 cli-plain-takes-nothing-else =
-    --plain starts a session and takes no other arguments. --incognito,
-    --dangerously-skip-permissions, --settings and --agent go with it; everything else is another
-    way of starting.
+    --plain starts a session and takes no other arguments but --fresh, written after it.
+    --incognito, --dangerously-skip-permissions, --settings and --agent go with it; everything else
+    is another way of starting.
+# Said by --plain before it joins the one background session running in this directory.
+plain-joining = Session { $id } is already running in this directory, so this terminal joins it. To start a new session instead: bravebot --plain --fresh
+plain-several-running = More than one session is running in this directory: { $ids }. Join one with bravebot attach <id>, or start a new one with bravebot --plain --fresh.
+plain-running-takes-no-flag = Session { $id } is running in this directory, and joining it would not apply { $flag }. Start a new session with --plain --fresh, or drop { $flag } to join it.
 # Said where the startup question was not put because an earlier session here was answered yes and
 # the yes was kept (TRUST-23). A session in lines has no slash commands, so the ways to be asked again are
 # the ones it can name: the command in the interface that draws, or the lines in the file. The

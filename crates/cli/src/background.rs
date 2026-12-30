@@ -657,6 +657,43 @@ fn one_line(text: &str) -> String {
         .collect()
 }
 
+/// What `bravebot --plain` does about a session already running in the directory it was started
+/// in (BG-20): `None` where it goes on to start one of its own, and otherwise how it ended.
+///
+/// `not_taken` is a flag the line carried that joining would not apply, so a line holding one is
+/// refused rather than joined without it. An incognito session reads no
+/// roster, and a line with no terminal on standard input is left to the start, which refuses it.
+/// Where no session runs in the background (BG-1) there is none to join.
+pub(crate) fn attach_in_this_directory(not_taken: Option<&str>) -> Option<ExitCode> {
+    if !cfg!(unix) || bravebot_core::incognito::engaged() || !std::io::stdin().is_terminal() {
+        return None;
+    }
+    let roster = Roster::readable()?;
+    let ids = roster.live_in(&std::env::current_dir().ok()?);
+    let id = match ids.as_slice() {
+        [] => return None,
+        [only] => only,
+        several => {
+            let ids: Vec<String> = several.iter().map(|id| short_id(id)).collect();
+            return Some(fail(
+                Ending::Argument,
+                t!(plain_several_running, ids = ids.join(", ")),
+            ));
+        }
+    };
+    // Read once more, and not started again where it has ended since: this joins a running
+    // session, and where there is none any more the start below is what was asked for.
+    let seen = roster.get(id).filter(|seen| seen.live)?;
+    if let Some(flag) = not_taken {
+        return Some(fail(
+            Ending::Argument,
+            t!(plain_running_takes_no_flag, id = short_id(id), flag = flag),
+        ));
+    }
+    eprintln!("{}", t!(plain_joining, id = short_id(id)));
+    Some(talk(&roster, &seen).code())
+}
+
 /// `bravebot attach <id>`: the terminal of a background session, for as long as this one stays.
 ///
 /// What the session wrote is drawn the way a listing is: control characters pictured, so the

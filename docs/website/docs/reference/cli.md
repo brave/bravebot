@@ -12,7 +12,7 @@ bravebot 0.9.0: a general-purpose agent resistant to prompt injection
 Usage:
   bravebot                               Start an interactive session
   bravebot -i "<prompt>"                 Start an interactive session and send the prompt as its first turn
-  bravebot --plain                       Start a session in lines, taking nothing from the terminal
+  bravebot --plain [--fresh]             Session in lines, joining one running here unless --fresh
   bravebot "<task>" [--file <path>]...   Run a single task
   cat file | bravebot -p "<task>"        ...with piped input, never trusted
   bravebot --resume [id]                 Choose a session to pick up
@@ -44,7 +44,7 @@ Usage:
 |---|---|
 | `bravebot` | start an interactive session in the current directory |
 | `bravebot -i "<prompt>"`, `--interactive` | start the same session and send the prompt as its first turn ([below](#-i-prompt)) |
-| `bravebot --plain` | start a session in lines, drawing nothing ([below](#--plain)) |
+| `bravebot --plain [--fresh]` | start a session in lines, drawing nothing, or join the background session running in this directory ([below](#--plain)) |
 | `bravebot "<task>"` | run one task and print the reply |
 | `bravebot --resume`, `-r` | open the [Sessions screen](../using/sessions-screen.md) to choose a session to pick up; Esc leaves it for an ordinary session |
 | `bravebot --resume <id>` | resume that session by id |
@@ -886,7 +886,21 @@ lines about the directory from it to be asked again.
 
 stdin must be a terminal, and `--plain` is refused where it is not, naming `-p` as the invocation
 that reads a pipe. It composes with `--incognito`, `--dangerously-skip-permissions`, `--settings` and
-`--agent`, and with nothing else: it starts a session rather than describing one.
+`--agent`, and with `--fresh` written after it, and with nothing else: it starts a session rather
+than describing one.
+
+**A background session running in this directory is joined instead.** Where exactly one
+[background session](../using/sessions.md#sessions-in-the-background) is running and was started in
+the directory you are in, `bravebot --plain` says so and does what `bravebot attach` does with it:
+what the session holds is drawn, your lines go to it, and `/detach` or the end of the input leaves
+it running. A link to the directory counts as the directory; a directory above or beneath it does
+not. Where several are running there, the line is refused and names their ids.
+
+`bravebot --plain --fresh` starts a new session whatever is running. So do `--incognito`, which
+reads no list of sessions, and a directory where nothing is running. A session that is already
+running keeps what it was started with, so a line with `--agent`, `--settings`,
+`--dangerously-skip-permissions` or another flag that would not reach it is refused rather than
+joined without the flag.
 
 **What it does not have**, each being a thing the interface draws or a thing that needs what it
 draws: the scroller and its search, the key list, the slash commands, `@` naming a file, a picture on

@@ -896,6 +896,10 @@ stdin must be a terminal, and `--plain` is refused where it is not, naming `-p` 
 that reads a pipe. The reply goes to stdout and everything else to stderr, which is CLI-5's
 division, so a session in lines is as pipeable as a one-shot run.
 
+Where a background session is running in the working directory, the line attaches to it in place of
+starting one ([BG-20](background-sessions.md#BG-20)). Everything below about a session in lines is
+about one this flag starts.
+
 Every question is put the same way: what it is about, a line at a time, then the question, then how
 to answer it. Only the affirmative approves. Any other line refuses, and so does the end of the
 input. One answer per question and no second key, so the answers that record something, stop asking
@@ -911,8 +915,8 @@ read here as it is there, and the session says it is trusting the directory for 
 and how to be asked again.
 
 It composes with `--incognito`, `--dangerously-skip-permissions` and the `--settings` file of
-CLI-13, which belong to every way of starting, with the `--agent` of CLI-17, and with nothing else:
-it starts a session rather than describing one.
+CLI-13, which belong to every way of starting, with the `--agent` of CLI-17, with `--fresh` written
+after it, and with nothing else: it starts a session rather than describing one.
 
 **Why.** A viewport repainted in place is not a document a screen reader can follow, and what
 leaves the top of it is in this program's own scroller rather than in the terminal's scrollback,
