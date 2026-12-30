@@ -1063,7 +1063,7 @@ mod tests {
         }
     }
 
-    /// CLI-47: where the directory the file was read from is not text, the line leaves `--agents`
+    /// CLI-48: where the directory the file was read from is not text, the line leaves `--agents`
     /// off and says so. The regression it rejects is a lossy join, which names the file in the
     /// directory spelled with U+FFFD.
     #[cfg(unix)]

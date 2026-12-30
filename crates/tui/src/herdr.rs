@@ -543,7 +543,7 @@ mod tests {
         );
     }
 
-    /// HERDR-10, CLI-47. A session given `--agents` is sent no command: its record keeps a
+    /// HERDR-10, CLI-48. A session given `--agents` is sent no command: its record keeps a
     /// definition's name and not the entry, so reopening it would lose the entry's narrowing. The
     /// regression it rejects is modes that never hear of the flag.
     #[test]
