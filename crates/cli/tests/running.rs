@@ -4971,6 +4971,48 @@ fn a_write_run_made_the_file(
     project.join(path).exists()
 }
 
+/// ADDRESS-15: the next launch naming the file takes its definitions as the person's words, so a
+/// real run holds it against the model. The control makes the same write with no flag naming the
+/// file, so the refusal is the flag's doing. Only where the platform can hold one file back inside
+/// a directory a command may write; elsewhere such a file is refused at startup.
+#[cfg(target_os = "macos")]
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test fails by panicking"
+)]
+#[test]
+fn a_run_does_not_let_the_model_write_the_file_agents_named() {
+    const HELD: &str = r#"{"reviewer": {"description": "Reads.", "kind": "reader"}}"#;
+    let after = |name: &str, flags: &[&str]| {
+        let gateway = a_gateway_writing("agents.json", "{}");
+        let scratch = Scratch::new(name).with_settings(&settings_for(&gateway));
+        let project = scratch.path.join("project");
+        std::fs::create_dir_all(&project).expect("a project");
+        std::fs::write(project.join("agents.json"), HELD).expect("the entries");
+        let mut arguments = flags.to_vec();
+        arguments.extend(["--accept-edits", "-p", "write a file"]);
+        let output = bravebot_started_in(&scratch.path, &project, AT_A_GATEWAY, &arguments);
+        let (_, stderr) = said(&output);
+        gateway
+            .asked
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|_| panic!("the run reached the gateway: {stderr}"));
+        std::fs::read_to_string(project.join("agents.json")).expect("the entries")
+    };
+
+    assert_eq!(
+        after("cli-running-agents-unheld", &[]),
+        "{}",
+        "the control did not write, so the refusal below says nothing"
+    );
+    assert_eq!(
+        after("cli-running-agents-held", &["--agents", "agents.json"]),
+        HELD,
+        "the run let the model rewrite the file --agents named"
+    );
+}
+
 /// CLI-1, MODE-2: `--accept-edits` lets a one-shot run write where nobody can be asked, and the
 /// same run without it does not, so the file is the flag's doing and not the sandbox's or the
 /// gateway's. The bypass run is the third arm: it is the other way a write lands, and a flag that

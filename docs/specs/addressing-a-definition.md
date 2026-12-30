@@ -881,6 +881,7 @@ definition its author believes it has.
 `verified-by: bravebot_agent::agents::an_entry_declaring_a_server_inline_selects_none_and_says_so`
 `verified-by: bravebot_agent::tools::tests::named_settings::the_file_agents_named_is_held_beside_the_named_settings_file`
 `verified-by: bravebot_cli::given_agents::a_file_a_stage_could_rewrite_is_refused`
+`verified-by: bravebot_cli::running::a_run_does_not_let_the_model_write_the_file_agents_named`
 
 ## Known costs
 

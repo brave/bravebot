@@ -1611,8 +1611,9 @@ fn an_entry_of_agents_is_a_definition_in_a_checkout_nobody_vouched_for() {
     );
 }
 
-/// ADDRESS-16: a server declared inline in an entry, as an object or in a list, selects no server
-/// and is said to have been declared.
+/// ADDRESS-16: a server is declared only in `~/.bravebot/mcp.json`. A worker entry naming no tools
+/// holds every server the session holds, so one whose inline declaration was simply dropped would
+/// call them all: it must select none, and the person must be told.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_entry_declaring_a_server_inline_selects_none_and_says_so() {
