@@ -1925,6 +1925,24 @@ pub struct PathRequest {
     pub why: String,
 }
 
+/// The AWS account whose credentials were refused before a request was sent, for
+/// [`Confirmer::confirm_sign_in`] (BACKEND-83). It is the person's own configuration and holds
+/// nothing a model or a service wrote.
+#[derive(Debug, Clone)]
+pub struct SignInRequest {
+    pub account: bravebot_config::bedrock::Bedrock,
+}
+
+impl SignInRequest {
+    /// The command a yes runs, as a person would type it.
+    pub fn command(&self) -> String {
+        match &self.account.profile {
+            Some(profile) => format!("aws sso login --profile {profile}"),
+            None => "aws sso login".to_string(),
+        }
+    }
+}
+
 /// Programs a line started asked an allowed-hosts proxy for hosts no entry covers (SANDBOX-24).
 ///
 /// `hosts` are names or addresses a program chose and the proxy refused. Each is a valid host name
@@ -2823,6 +2841,19 @@ pub trait Confirmer {
         false
     }
 
+    /// Whether [`Confirmer::confirm_sign_in`] is put to a person here (BACKEND-83). Where it is
+    /// not, the request path signs in as it did before there was a question.
+    fn can_ask_to_sign_in(&self) -> bool {
+        false
+    }
+
+    /// Ask whether to sign in to AWS again and, on a yes, run the sign-in with what it prints in
+    /// front of the person (BACKEND-83). Approval means the sign-in finished and the request is
+    /// to be sent again.
+    fn confirm_sign_in(&mut self, _request: &SignInRequest) -> Decision {
+        Decision::Reject
+    }
+
     /// Whether a request for input an MCP server made while a call waits is put to a person through
     /// [`Confirmer::ask_user`] (SERVERS-28), and where it is not, why not.
     ///
@@ -3030,6 +3061,10 @@ pub struct AnswersHooks {
     pub answer: Decision,
     /// The questions put, in order.
     pub asked: Vec<HookRequest>,
+    /// What the sign-in question is answered, or `None` where it cannot be put.
+    pub sign_in: Option<Decision>,
+    /// How many times the sign-in question was put.
+    pub sign_ins: u32,
     /// Run each time a question is put, before it is answered: what happens while a person reads it.
     during: Option<Box<dyn FnMut() + Send>>,
 }
@@ -3048,6 +3083,8 @@ impl AnswersHooks {
         Self {
             answer,
             asked: Vec::new(),
+            sign_in: None,
+            sign_ins: 0,
             during: None,
         }
     }
@@ -3061,6 +3098,15 @@ impl AnswersHooks {
 }
 
 impl Confirmer for AnswersHooks {
+    fn can_ask_to_sign_in(&self) -> bool {
+        self.sign_in.is_some()
+    }
+
+    fn confirm_sign_in(&mut self, _request: &SignInRequest) -> Decision {
+        self.sign_ins += 1;
+        self.sign_in.unwrap_or(Decision::Reject)
+    }
+
     fn can_ask_about_a_hook(&self) -> bool {
         true
     }
@@ -4032,6 +4078,14 @@ impl<C: Confirmer + ?Sized> Confirmer for Timed<'_, C> {
 
     fn can_ask_about_a_hook(&self) -> bool {
         self.inner.can_ask_about_a_hook()
+    }
+
+    fn can_ask_to_sign_in(&self) -> bool {
+        self.inner.can_ask_to_sign_in()
+    }
+
+    fn confirm_sign_in(&mut self, request: &SignInRequest) -> Decision {
+        self.timing(|confirmer| confirmer.confirm_sign_in(request))
     }
 
     fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {

@@ -1762,12 +1762,13 @@ fn the_scan_for_the_drop_grant_finds_each_way_to_name_it_and_not_a_comment_or_a_
 }
 
 /// BACKEND-70 says the window's AWS sign-in is started by its main process after its person said
-/// yes. The sign-in that can be stopped from another thread is that one: the agent's wrapper names
-/// it to reach the AWS crate, and the bridge's file for the AWS row is its only caller. The sign-in
-/// a turn makes before it starts (BACKEND-9) and the command's own are the other, uncancellable
-/// one.
+/// yes, and BACKEND-83 says the terminal interface starts one in a turn after its person said yes.
+/// Those are the two that can be stopped from another thread, since neither has a terminal Ctrl-C to
+/// send the AWS CLI: the agent's wrapper names it to reach the AWS crate, and the bridge's file for
+/// the AWS row and the terminal's turn loop are its only callers. The sign-in a turn makes before it
+/// starts (BACKEND-9), the line client's and the command's own are the other, uncancellable one.
 #[test]
-fn the_cancellable_aws_sign_in_is_started_by_the_window_and_nothing_else() {
+fn the_cancellable_aws_sign_in_is_started_only_where_a_person_said_yes() {
     let callers = shipped::sources()
         .iter()
         .filter(|source| {
@@ -1781,6 +1782,7 @@ fn the_cancellable_aws_sign_in_is_started_by_the_window_and_nothing_else() {
         [
             "crates/agent/src/backend.rs",
             "crates/bedrock/src/credentials.rs",
+            "crates/tui/src/app/turns.rs",
             "crates/ui-bridge/src/accounts_bedrock.rs"
         ]
         .map(String::from)

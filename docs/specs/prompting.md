@@ -60,6 +60,8 @@ kept_in:
   - Confirmer::confirm_move: MCP server moves
   - Confirmer::confirm_hook: plugin hooks approved
   - Confirmer::can_ask_about_a_hook: nothing
+  - Confirmer::confirm_sign_in: AWS sign-ins approved
+  - Confirmer::can_ask_to_sign_in: nothing
   - Confirmer::can_put_a_server_question: nothing
   - Confirmer::confirm_path: paths reached
   - Confirmer::confirm_host: hosts answered

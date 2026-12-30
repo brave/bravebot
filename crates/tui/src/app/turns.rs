@@ -1260,6 +1260,9 @@ pub(super) fn answer_in_a_turn(
             let answer = crate::confirm::ask_path(terminal, session.wheel_rows(), &request);
             replying.plainly(session, answer, crate::remote_confirm::Reply::Path);
         }
+        crate::remote_confirm::ToMain::SignIn(request) => {
+            answer_sign_in_in_a_turn(terminal, session, replying, &request);
+        }
         crate::remote_confirm::ToMain::Hook(request) => {
             let answer = crate::confirm::ask_hook(terminal, session.wheel_rows(), &request);
             replying.plainly(session, answer, crate::remote_confirm::Reply::Hook);
@@ -1311,6 +1314,118 @@ fn answer_server_form_in_a_turn(
         .answer_tx
         .send(crate::remote_confirm::Reply::Ask(answers))
         .ok();
+}
+
+/// Put the sign-in question to the person, run the sign-in on a yes, and send the worker how it
+/// ended: it sends the held request again on an approval and ends the turn otherwise (BACKEND-83).
+///
+/// The sign-in runs while the worker waits, so the answer goes back only once the AWS CLI has
+/// finished or a stop key has ended it.
+fn answer_sign_in_in_a_turn(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    session: &mut Session,
+    replying: &Replying<'_>,
+    request: &bravebot_agent::confirm::SignInRequest,
+) {
+    use bravebot_agent::confirm::Decision;
+
+    let answer = crate::confirm::ask_sign_in(terminal, session.wheel_rows(), request);
+    if crate::confirm::Answered::stops_the_turn(&answer) {
+        stop_what_is_running(session, replying.cancel);
+    }
+    let mut decision = crate::confirm::Answered::decision(answer);
+    if decision == Decision::Approve {
+        mark_title(terminal, crate::title::State::Working);
+        let account = request.account.clone();
+        let cancel = replying.cancel;
+        decision = follow_sign_in(
+            session,
+            cancel,
+            move |say, stop| {
+                bravebot_agent::backend::Backend::sign_in_to_until(&account, say, stop)
+            },
+            |session| {
+                redraw(terminal, session)?;
+                pump_terminal(
+                    terminal,
+                    session,
+                    only_keys(|session, key| {
+                        super::side_requests::one_request_key(session, key, cancel)
+                    }),
+                )
+            },
+        );
+    }
+    // A closed channel means the worker is already gone, so there is nothing to answer.
+    let _ = replying
+        .answer_tx
+        .send(crate::remote_confirm::Reply::SignIn(decision));
+}
+
+/// Run `sign_in` on a thread of its own, saying each line it writes as it arrives, and end it when
+/// `cancel` is cancelled, which a stop key does in `frame`. Approves where it ended signed in.
+///
+/// The lines go to the screen and nowhere else. They are said as a command's answer is during a
+/// turn, so a stopped turn that recorded nothing still gives its prompt back to the box.
+pub(super) fn follow_sign_in<S>(
+    session: &mut Session,
+    cancel: &Cancel,
+    sign_in: S,
+    mut frame: impl FnMut(&mut Session) -> io::Result<()>,
+) -> bravebot_agent::confirm::Decision
+where
+    S: FnOnce(
+            &mut dyn FnMut(String),
+            &bravebot_agent::backend::AwsStop,
+        ) -> Result<(), bravebot_agent::backend::AwsStopped>
+        + Send
+        + 'static,
+{
+    use bravebot_agent::backend::{AwsStop, AwsStopped};
+    use bravebot_agent::confirm::Decision;
+
+    session.answer_while_working(|session| session.note(t!(session_signing_in)));
+
+    let stop = std::sync::Arc::new(AwsStop::new());
+    let worker_stop = std::sync::Arc::clone(&stop);
+    let (lines, arriving) = mpsc::channel::<String>();
+    let worker = thread::spawn(move || {
+        let mut say = |line| {
+            // A closed channel is an interface that has stopped listening.
+            let _ = lines.send(line);
+        };
+        sign_in(&mut say, &worker_stop)
+    });
+
+    loop {
+        if cancel.is_cancelled() {
+            stop.stop();
+        }
+        let ended = loop {
+            match arriving.try_recv() {
+                Ok(line) => session.answer_while_working(|session| session.note(line)),
+                Err(mpsc::TryRecvError::Empty) => break false,
+                Err(mpsc::TryRecvError::Disconnected) => break true,
+            }
+        };
+        if ended {
+            break;
+        }
+        // A screen that cannot be drawn or read leaves nobody to finish the sign-in.
+        if frame(session).is_err() {
+            stop.stop();
+            break;
+        }
+    }
+
+    match worker.join() {
+        Ok(Ok(())) => Decision::Approve,
+        Ok(Err(AwsStopped::Failed(failure))) => {
+            session.answer_while_working(|session| session.note(failure.to_string()));
+            Decision::Reject
+        }
+        Ok(Err(AwsStopped::Cancelled)) | Err(_) => Decision::Reject,
+    }
 }
 
 /// Put a fetch to the person and send the answer back.

@@ -121,6 +121,7 @@ pub(crate) fn show_in_a_turn(
         | ToMain::Apply(_)
         | ToMain::Move(_)
         | ToMain::Path(_)
+        | ToMain::SignIn(_)
         | ToMain::Host(_)
         | ToMain::Hook(_)
         | ToMain::Ask(_)) => return Some(question),

@@ -14204,6 +14204,85 @@ fn aws_stand_in(scratch: &Scratch) -> String {
     bin.to_str().expect("a UTF-8 path").to_string()
 }
 
+/// An AWS CLI whose profile gives credentials once, for the check a session makes before its first
+/// prompt, and refuses every export after that. No request is ever signed with them, so nothing
+/// reaches the network. Each command is recorded in `$HOME/aws-calls`.
+#[cfg(unix)]
+const AWS_THAT_EXPIRES_AFTER_ONE_EXPORT: &str = r#"#!/bin/sh
+echo "$1 $2" >> "$HOME/aws-calls"
+case "$1 $2" in
+  "configure list-profiles") printf 'work\n' ;;
+  "sso login") printf 'open the page and enter the code PLACEHOLDER\n' ;;
+  "configure export-credentials")
+    if [ -e "$HOME/aws-expired" ]; then exit 255; fi
+    : > "$HOME/aws-expired"
+    printf '{"Version":1,"AccessKeyId":"placeholder","SecretAccessKey":"placeholder"}\n' ;;
+  *) exit 2 ;;
+esac
+"#;
+
+/// BACKEND-83: a turn whose AWS sign-in has expired asks before `aws sso login` is run, a no runs
+/// none, and a yes runs it and shows what it writes.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_session_in_lines_asks_before_it_signs_in_to_aws_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let run = |name: &str, answer: &str| {
+        let scratch = Scratch::new(name).with_settings(r#"{"model": "opus"}"#);
+        let path = aws_stand_in(&scratch);
+        let aws = Path::new(&path).join("aws");
+        // `script` is found on the same `PATH`, so the system directories follow the stand-in.
+        let found_on = format!("{path}:/usr/bin:/bin");
+        std::fs::write(&aws, AWS_THAT_EXPIRES_AFTER_ONE_EXPORT).expect("write the stand-in aws");
+        std::fs::set_permissions(&aws, std::fs::Permissions::from_mode(0o755))
+            .expect("make it executable");
+        let mut environment = NOTHING_CONFIGURED.to_vec();
+        environment.extend([
+            ("PATH", found_on.as_str()),
+            ("BRAVEBOT_USE_BEDROCK", "1"),
+            ("AWS_REGION", "us-east-1"),
+            ("AWS_PROFILE", "work"),
+            ("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"),
+        ]);
+        // Trusts the directory, says one thing, answers the question and ends the input.
+        let output = in_a_terminal_answering_started_in(
+            &scratch.path,
+            Some(&checkout_in(&scratch)),
+            &environment,
+            &["--plain"],
+            &format!("y\nhello\n{answer}\n\u{4}"),
+        );
+        let (transcript, _) = said(&output);
+        let calls = std::fs::read_to_string(scratch.path.join("aws-calls")).unwrap_or_default();
+        (transcript, calls)
+    };
+
+    let (transcript, calls) = run("cli-running-aws-sign-in-no", "n");
+    assert!(
+        transcript.contains("sign in to AWS again?")
+            && transcript.contains("aws sso login --profile work"),
+        "the question was not put: {transcript}\n{calls}"
+    );
+    assert!(
+        !calls.contains("sso login"),
+        "a no, or the question itself, ran a sign-in: {calls}\n{transcript}"
+    );
+
+    let (transcript, calls) = run("cli-running-aws-sign-in-yes", "y");
+    assert_eq!(
+        calls.lines().filter(|call| *call == "sso login").count(),
+        1,
+        "{calls}\n{transcript}"
+    );
+    let asked = transcript.find("sign in to AWS again?");
+    let code = transcript.find("enter the code PLACEHOLDER");
+    assert!(
+        asked.is_some() && asked < code,
+        "the question did not come before the code: {transcript}"
+    );
+}
+
 /// CLI-18: picking Bedrock is the opt-in, so once the account the tier variables name signs in the
 /// switch is recorded in the person's own settings file, beside what it says already, and a session
 /// that does not export it uses the account. Recorded once: a second sign-in writes nothing.

@@ -365,6 +365,23 @@ pub fn resolve(profile: Option<&str>) -> Result<Credentials, CredentialError> {
     })
 }
 
+/// [`resolve`] for a caller that asks its person before anything signs them in (BACKEND-83): a
+/// refused export drops the kept answer and is reported, and no browser opens. A profile the machine
+/// does not have is still named as one, since no sign-in mends it.
+pub fn resolve_without_signing_in(profile: Option<&str>) -> Result<Credentials, CredentialError> {
+    resolve_with(known_good(), profile, export, |profile| {
+        Err(unsigned(profile, profiles()))
+    })
+}
+
+/// What [`resolve_without_signing_in`] answers in place of a sign-in. [`resolve_with`] reports the
+/// export's own refusal for anything but an unknown profile, so the detail here is never read.
+fn unsigned(profile: Option<&str>, known: Option<Vec<String>>) -> CredentialError {
+    absent_from(profile, known).unwrap_or(CredentialError::Refused {
+        detail: String::new(),
+    })
+}
+
 /// [`resolve`] with the kept answers and the two commands passed in, so the order of what it does
 /// can be tested without an AWS CLI.
 fn resolve_with(

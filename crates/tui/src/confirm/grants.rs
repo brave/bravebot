@@ -1,8 +1,8 @@
-//! The prompts that grant something to the agent: a fetch, a path, a host, a checkout, an exposure and a manifest.
+//! The prompts that grant something to the agent: a fetch, a path, a host, a checkout, an exposure, a manifest and a sign-in.
 
 use bravebot_agent::confirm::{
     ApplyRequest, ExposureRequest, FetchDecision, FetchRequest, HostRequest, ManifestRequest,
-    PathRequest,
+    PathRequest, SignInRequest,
 };
 use bravebot_i18n::t;
 use ratatui::Terminal;
@@ -313,6 +313,51 @@ pub(super) fn draw_path(
     body.extend(indented(t!(path_not_trusted), muted, width));
 
     let keys = |answerable| vec![answer_keys(t!(path_yes), t!(path_no), answerable)];
+    let question = Question::scrolled(body, deciding, 0, &keys);
+    pinned::draw(frame, inside, question, scroll, seen)
+}
+
+/// Ask whether to sign in to AWS again so that the request the turn is holding can be sent,
+/// blocking until answered (BACKEND-83).
+pub fn ask_sign_in<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    request: &SignInRequest,
+) -> Answer {
+    ask_plain(
+        terminal,
+        wheel_rows,
+        |frame, scroll, seen| draw_sign_in(frame, request, scroll, seen),
+        answer_for,
+    )
+}
+
+/// Draw the question of whether to sign in to AWS again, naming the command a yes runs.
+pub(super) fn draw_sign_in(
+    frame: &mut ratatui::Frame,
+    request: &SignInRequest,
+    scroll: u16,
+    seen: &mut Seen,
+) -> Drawn {
+    let area = centred(frame.area());
+    let inside = panel(frame, area, theme::note(), t!(sign_in_again_title));
+    let command = bravebot_agent::confirm::printable(&request.command());
+    let mut body = indented(
+        t!(sign_in_again_explained),
+        Style::default().add_modifier(Modifier::BOLD),
+        inside.width as usize,
+    );
+    body.push(Line::default());
+    body.extend(indented(&command, Style::default(), inside.width as usize));
+    let deciding = body.len();
+
+    let keys = |answerable| {
+        vec![answer_keys(
+            t!(sign_in_again_yes),
+            t!(sign_in_again_no),
+            answerable,
+        )]
+    };
     let question = Question::scrolled(body, deciding, 0, &keys);
     pinned::draw(frame, inside, question, scroll, seen)
 }
@@ -778,6 +823,26 @@ mod tests {
         pinned_screen(size, |frame| {
             draw_fetch(frame, request, scroll, &mut Seen::default())
         })
+    }
+
+    /// BACKEND-83: the question names the command a yes runs, with the account's profile, and both
+    /// answers, so a person knows what they agree to before a browser opens.
+    #[test]
+    fn the_sign_in_question_names_the_command_and_both_answers() {
+        let request = a_sign_in_request_for("work");
+        let (rows, drawn) = pinned_screen((100, 24), |frame| {
+            draw_sign_in(frame, &request, 0, &mut Seen::default())
+        });
+        let screen = rows.join("\n");
+        assert!(drawn.answerable(), "{screen}");
+        for said in [
+            t!(sign_in_again_title),
+            "aws sso login --profile work",
+            t!(sign_in_again_yes),
+            t!(sign_in_again_no),
+        ] {
+            assert!(screen.contains(said), "{said} missing from {screen}");
+        }
     }
 
     fn path_screen(request: &PathRequest, size: (u16, u16), scroll: u16) -> (Vec<String>, Drawn) {

@@ -1,0 +1,99 @@
+//! BACKEND-83: the sign-in a person said yes to in a turn shows what the AWS CLI writes as it
+//! arrives, and a stop key ends it.
+
+use super::*;
+use crate::app::turns::follow_sign_in;
+use bravebot_agent::backend::{AwsCredentialError, AwsStopped};
+use bravebot_agent::confirm::Decision;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// Whether `said` is on the transcript.
+fn says(session: &Session, said: &str) -> bool {
+    session.transcript.iter().any(|entry| entry.text == said)
+}
+
+/// The URL and the code have to be on screen while the CLI is still waiting on them: the stand-in
+/// here finishes only once a drawn frame has seen its line. The answer is a yes, so the turn sends
+/// its request again.
+#[test]
+fn a_line_of_the_sign_in_is_shown_before_it_ends_and_a_finished_one_approves() {
+    let mut session = a_turn_running_on("first");
+    let cancel = Cancel::new();
+    let (shown, seen) = mpsc::channel::<()>();
+    let began = Instant::now();
+
+    let decision = follow_sign_in(
+        &mut session,
+        &cancel,
+        move |say, _| {
+            say("open https://device.example and enter ABCD-EFGH".to_string());
+            seen.recv_timeout(Duration::from_secs(20))
+                .map_err(|_| AwsStopped::Cancelled)
+        },
+        |session| {
+            if says(session, "open https://device.example and enter ABCD-EFGH") {
+                let _ = shown.send(());
+            }
+            assert!(began.elapsed() < Duration::from_secs(30), "never ended");
+            std::thread::sleep(Duration::from_millis(5));
+            Ok(())
+        },
+    );
+
+    assert_eq!(decision, Decision::Approve);
+    assert!(says(&session, t!(session_signing_in)));
+}
+
+/// A stop key is the only way out of a sign-in the browser was closed on, since the terminal is raw
+/// and the CLI is in a process group of its own, so no signal reaches it.
+#[test]
+fn a_stop_key_ends_the_sign_in_and_refuses() {
+    let mut session = a_turn_running_on("first");
+    let cancel = Cancel::new();
+
+    let decision = follow_sign_in(
+        &mut session,
+        &cancel,
+        |_, stop| {
+            let began = Instant::now();
+            while !stop.stopped() {
+                if began.elapsed() > Duration::from_secs(10) {
+                    // A sign-in nobody stopped would end signed in, which the decision below shows.
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(AwsStopped::Cancelled)
+        },
+        |_| {
+            cancel.cancel();
+            Ok(())
+        },
+    );
+
+    assert_eq!(decision, Decision::Reject);
+}
+
+/// A sign-in that failed says why, and the request is not sent again.
+#[test]
+fn a_failed_sign_in_says_why_and_refuses() {
+    let mut session = a_turn_running_on("first");
+    let failure = AwsCredentialError::Refused {
+        detail: "no such profile".to_string(),
+    };
+    let said = failure.to_string();
+
+    let decision = follow_sign_in(
+        &mut session,
+        &Cancel::new(),
+        move |_, _| Err(AwsStopped::Failed(failure)),
+        |_| {
+            std::thread::sleep(Duration::from_millis(5));
+            Ok(())
+        },
+    );
+
+    assert_eq!(decision, Decision::Reject);
+    assert!(says(&session, &said), "{said} was not said");
+}

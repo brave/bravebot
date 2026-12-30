@@ -505,6 +505,9 @@ pub struct BedrockClient<'a> {
     /// assumed ceiling, takes the ask for arguments as they are written, or takes the ask to show
     /// thinking. A model that refuses the ceiling is sent the fallback.
     call: CallState,
+    /// Whether the caller asks its person before a sign-in, set by
+    /// [`BedrockClient::asking_before_signing_in`].
+    asks_before_signing_in: bool,
     // Tests replace signing and credentials while exercising the real HTTP and retry paths.
     #[cfg(test)]
     test_request: Option<Request>,
@@ -643,6 +646,7 @@ impl<'a> BedrockClient<'a> {
     pub fn new(config: &'a Bedrock, egress: &'a Egress) -> Self {
         Self {
             call: CallState::new(BACKOFF),
+            asks_before_signing_in: false,
             #[cfg(test)]
             test_request: None,
             wire_model: None,
@@ -665,6 +669,14 @@ impl<'a> BedrockClient<'a> {
     /// Stop reading a streamed reply as soon as this says to.
     pub fn with_cancel(mut self, cancel: Cancel) -> Self {
         self.call = self.call.with_cancel(cancel);
+        self
+    }
+
+    /// Report a refused credential export before the first request in place of running
+    /// `aws sso login` with nothing to show its code on, for a caller that asks its person
+    /// (BACKEND-83).
+    pub fn asking_before_signing_in(mut self) -> Self {
+        self.asks_before_signing_in = true;
         self
     }
 
@@ -1235,7 +1247,16 @@ impl<'a> BedrockClient<'a> {
         if self.test_request.is_some() {
             return Ok(None);
         }
-        Ok(Some(credentials::resolve(self.config.profile.as_deref())?))
+        let profile = self.config.profile.as_deref();
+        // Only before anything was sent, which is the refusal the caller holds its turn for
+        // (BACKEND-83). A refusal met on a later attempt is signed in for here, as it always was.
+        Ok(Some(
+            if self.asks_before_signing_in && self.call.attempts() == 0 {
+                credentials::resolve_without_signing_in(profile)?
+            } else {
+                credentials::resolve(profile)?
+            },
+        ))
     }
 
     /// The signed request for one attempt on the model resolved at the start of the call.

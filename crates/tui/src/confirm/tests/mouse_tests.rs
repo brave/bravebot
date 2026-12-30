@@ -261,6 +261,10 @@ fn questions_of(kind: Kind, wheel_rows: u16) -> Vec<Row> {
         Kind::Move => vec![row("move", vec![interrupt()], move |terminal| {
             format!("{:?}", ask_move(terminal, wheel_rows, &a_move(false)))
         })],
+        Kind::SignIn => vec![row("sign in", vec![interrupt()], move |terminal| {
+            let request = a_sign_in_request_for("work");
+            format!("{:?}", ask_sign_in(terminal, wheel_rows, &request))
+        })],
         Kind::Path => vec![row("path", vec![interrupt()], move |terminal| {
             format!(
                 "{:?}",

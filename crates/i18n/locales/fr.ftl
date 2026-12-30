@@ -3602,6 +3602,11 @@ session-using-model = utilise { $model }
 session-using-model-from = utilise { $model } via { $service }
 session-signing-in =
     connexion à AWS ; suivez les instructions ci-dessous, cela reprend une fois terminé
+sign-in-again-title = se reconnecter à AWS ?
+sign-in-again-yes = Oui, se reconnecter
+sign-in-again-no = Non
+sign-in-again-explained =
+    AWS a refusé les identifiants, la requête n’a donc pas été envoyée. Un oui lance cette commande, puis l’envoie :
 session-context-budget = compactage au-delà de { $budget } jetons, selon ce que ce modèle annonce
 session-models-unavailable = impossible de lister les modèles : { $problem }
 # Dit à l'ouverture du sélecteur quand une connexion ChatGPT est enregistrée et que sa liste n'a pas pu

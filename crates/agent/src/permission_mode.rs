@@ -1316,6 +1316,17 @@ impl<C: Confirmer> Confirmer for Confining<'_, C> {
         self.inner.can_ask_about_a_hook()
     }
 
+    fn can_ask_to_sign_in(&self) -> bool {
+        self.inner.can_ask_to_sign_in()
+    }
+
+    /// Asked in every mode. A mode answers for what a person would otherwise be asked about a
+    /// program or a file; a sign-in opens their browser on their account, so only they say yes
+    /// (MODE-4, BACKEND-83).
+    fn confirm_sign_in(&mut self, request: &crate::confirm::SignInRequest) -> Decision {
+        self.asking().confirm_sign_in(request)
+    }
+
     /// Never put in bypass, whatever the confirmer behind it draws: no mode answers a request for
     /// information, and a yes to one would be the mode putting words into a server's call that
     /// nobody typed (MODE-7, SERVERS-28). Every other mode leaves it to the confirmer behind.
@@ -2766,6 +2777,47 @@ mod tests {
             assert!(!confining.can_ask_about_a_hook(), "{mode:?}");
             assert_eq!(
                 confining.confirm_hook(&request),
+                Decision::Reject,
+                "{mode:?}"
+            );
+        }
+    }
+
+    /// BACKEND-83: signing in again is the person's answer in every mode, the two that answer for
+    /// them included, and no where there is nobody to ask.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn no_permission_mode_answers_the_sign_in_question() {
+        use crate::confirm::{AnswersHooks, SignInRequest};
+        let request = SignInRequest {
+            account: bravebot_config::bedrock::Bedrock::from_provider(
+                "us-east-1".into(),
+                None,
+                Vec::new(),
+            )
+            .expect("a region"),
+        };
+        for mode in [
+            PermissionMode::Ask,
+            PermissionMode::AcceptEdits,
+            PermissionMode::Plan,
+            PermissionMode::Auto,
+            PermissionMode::AcceptRuns,
+            PermissionMode::Bypass,
+        ] {
+            for answer in [Decision::Approve, Decision::Reject] {
+                let mut person = AnswersHooks::new(Decision::Reject);
+                person.sign_in = Some(answer);
+                let mut confining = Confining::new(&mut person, mode, false);
+                assert!(confining.can_ask_to_sign_in(), "{mode:?}");
+                assert_eq!(confining.confirm_sign_in(&request), answer, "{mode:?}");
+                assert_eq!(person.sign_ins, 1, "{mode:?} did not put the question");
+            }
+            let mut nobody = Unattended;
+            let mut confining = Confining::new(&mut nobody, mode, false);
+            assert!(!confining.can_ask_to_sign_in(), "{mode:?}");
+            assert_eq!(
+                confining.confirm_sign_in(&request),
                 Decision::Reject,
                 "{mode:?}"
             );
