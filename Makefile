@@ -81,8 +81,11 @@ help:
 	@echo "  make check-msrv            Build against the declared minimum toolchain ($(MSRV))"
 	@echo "  make check-windows         Lint the Windows target that ships, cross-compiled"
 	@echo "  make check-ui              Build the desktop UI, run the tests pinning what it marks, drive it"
+	@echo "  make check-ui-packaged     Package the desktop UI and check the packaged app runs its client of the host, which is the WebAssembly session client"
 	@echo "  make check-extension       Test the two Brave extensions against a fake browser and a fake debugger"
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
+	@echo "  make check-session-wasm    Check the session client for WebAssembly: it builds without its link feature, its tests pass, its graph reaches no link crate, and its module loads and plays a scripted host in Node"
+	@echo "  make session-wasm          Build the WebAssembly session client and its loader into dist/session-wasm (SESSION_WASM_OUT=...)"
 	@echo "  make check-sdk             Build and test the TypeScript SDK against a real bravebot"
 	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets, and UniFFI's generator"
 	@echo "  make check-android         Build the Android app (Kotlin, lint, JVM tests, both build types), check that the :ui and :app sources use none of the listed APIs that keep content, and check the release APK holds no recorded session; needs the Android SDK, JDK 21 and NDK 27.1, and no device"
@@ -205,6 +208,7 @@ check:
 	@python3 contrib/check-fuzz-lints.py --selftest
 	@python3 contrib/check-fuzz-lints.py
 	@python3 contrib/check-fuzz-lints.py --fuzz uniffi-bindgen/Cargo.toml
+	@python3 contrib/check-fuzz-lints.py --fuzz session-wasm-bindgen/Cargo.toml
 	@python3 contrib/check-verus-contracts.py --selftest
 	@python3 contrib/check-verus-contracts.py
 
@@ -448,6 +452,8 @@ check-deps:
 		--allow unmatched-skip --allow unnecessary-skip --deny license-exception-not-encountered
 	"$(CARGO_DENY_ROOT)/bin/cargo-deny" --manifest-path uniffi-bindgen/Cargo.toml --config .config/deny.toml --locked check \
 		--allow unmatched-skip --allow unnecessary-skip --allow license-exception-not-encountered
+	"$(CARGO_DENY_ROOT)/bin/cargo-deny" --manifest-path session-wasm-bindgen/Cargo.toml --config .config/deny.toml --locked check \
+		--allow unmatched-skip --allow unnecessary-skip --allow license-exception-not-encountered
 
 # The fuzz targets in fuzz/, which is a package of its own with its own workspace and lockfile, so
 # nothing above compiles libFuzzer's C++.
@@ -531,7 +537,8 @@ fuzz-cmin: fuzz-prerequisites fuzz-named-target
 	$(FUZZ_ENV) cargo +$(FUZZ_TOOLCHAIN) fuzz cmin -a $(TARGET) fuzz/corpus/$(TARGET) -- -max_len=$(call fuzz_max_len,$(TARGET))
 
 # Formatting, clippy and the unit tests of the code the targets share, a build of every target, a
-# Whether the [lints.clippy] tables of fuzz/Cargo.toml and uniffi-bindgen/Cargo.toml still match the
+# Whether the [lints.clippy] tables of fuzz/Cargo.toml, uniffi-bindgen/Cargo.toml and
+# session-wasm-bindgen/Cargo.toml still match the
 # root workspace's [workspace.lints.clippy]. Neither package can inherit it with `[lints] workspace
 # = true`: each declares its own `[workspace]`, so the root workspace never compiles libFuzzer or
 # UniFFI's generator, and a package in a workspace of its own has no outer table to inherit from.
@@ -543,6 +550,7 @@ check-fuzz-lints:
 	@python3 contrib/check-fuzz-lints.py --selftest
 	@python3 contrib/check-fuzz-lints.py
 	@python3 contrib/check-fuzz-lints.py --fuzz uniffi-bindgen/Cargo.toml
+	@python3 contrib/check-fuzz-lints.py --fuzz session-wasm-bindgen/Cargo.toml
 
 # Formatting, clippy and the unit tests of the code the targets share, a build of every target, a
 # replay of the seeds and the reproducers of fixed crashes with -runs=0, and then each target for
@@ -781,7 +789,7 @@ clean-worktrees:
 # All local checks before pushing, including the UI and Linux code paths.
 # Requires Docker and the desktop runtime dependencies described in checks.md.
 .PHONY: check-all-local check-all
-check-all-local: check-scripts check check-spec check-security check-locales check-versions check-narration check-docs check-npm check-deps check-ui check-agent-client check-sdk check-mobile check-reviewdog
+check-all-local: check-scripts check check-spec check-security check-locales check-versions check-narration check-docs check-npm check-deps check-ui check-agent-client check-session-wasm check-sdk check-mobile check-reviewdog
 check-all: check-all-local check-msrv check-windows check-linux
 
 # The gates this branch's changes need, against its merge base with BASE, which check-reviewdog
@@ -910,6 +918,7 @@ check-extension:
 .PHONY: check-agent-client
 check-agent-client:
 	ls packages/agent-client/test-fixtures/scenarios/*.json >/dev/null
+	ui/scripts/build-session-wasm.sh
 	BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1 cargo build -p bravebot-ui-bridge --bin bravebot-rpc --bin bravebot-host
 	pnpm --dir packages/agent-client install --frozen-lockfile --ignore-scripts
 	pnpm --dir packages/agent-client run check
@@ -955,6 +964,41 @@ check-mobile:
 	python3 contrib/check-bindings.py --selftest
 	python3 contrib/check-bindings.py
 
+# The session client as the desktop's client uses it: built for `wasm32-unknown-unknown`, which
+# has no operating system, without the `link` feature that brings in the phone's pairing and the
+# `ring` and `rustls` crates under it. The graph check names the one package, since building it
+# together with another that wants `link` turns the feature back on. Nothing here needs more than
+# the target's standard library, which `rustup` installs. The generator under session-wasm-bindgen/ is a
+# workspace of its own, like uniffi-bindgen/, so its manifest's lint table is compared with the root's,
+# it is formatted and linted with warnings failing, and its lockfile is compared with the root's.
+SESSION_WASM_TARGET := wasm32-unknown-unknown
+# Where `make session-wasm` puts the module the desktop loads: the JavaScript that loads it, its
+# type declarations and the `.wasm`, built from the root release profile and written by the
+# generator under session-wasm-bindgen/.
+SESSION_WASM_OUT ?= dist/session-wasm
+.PHONY: session-wasm
+session-wasm:
+	SESSION_WASM_OUT="$(SESSION_WASM_OUT)" ui/scripts/build-session-wasm.sh
+
+.PHONY: check-session-wasm
+check-session-wasm:
+	python3 contrib/check-wasm-graph.py --selftest
+	rustup target add $(SESSION_WASM_TARGET)
+	cargo check --locked --target $(SESSION_WASM_TARGET) -p bravebot-session-client --no-default-features
+	cargo clippy --locked --target $(SESSION_WASM_TARGET) -p bravebot-session-client --no-default-features -- -D warnings
+	cargo test --locked -p bravebot-session-client --no-default-features
+	python3 contrib/check-wasm-graph.py bravebot-session-client --no-default-features
+	cargo clippy --locked --target $(SESSION_WASM_TARGET) -p bravebot-session-wasm -- -D warnings
+	python3 contrib/check-wasm-graph.py bravebot-session-wasm
+	$(MAKE) --no-print-directory session-wasm SESSION_WASM_OUT=target/session-wasm-smoke
+	node crates/session-wasm/smoke/smoke.mjs target/session-wasm-smoke
+	python3 contrib/check-session-wasm.py --selftest
+	python3 contrib/check-session-wasm.py
+	python3 contrib/check-fuzz-lints.py --fuzz session-wasm-bindgen/Cargo.toml
+	cargo fmt --manifest-path session-wasm-bindgen/Cargo.toml -- --check
+	cargo clippy --manifest-path session-wasm-bindgen/Cargo.toml --locked -- -D warnings
+	cargo run --quiet --manifest-path session-wasm-bindgen/Cargo.toml --locked > /dev/null 2>&1 || test $$? -eq 2
+
 # The Android app (apps/android), built by Gradle, which runs contrib/android-rust.py for the
 # Rust half. `check-android` needs the Android SDK (ANDROID_HOME), JDK 21 and NDK 27.1, and no
 # device. It builds both build types: the debug one carries the replay transport and the release
@@ -994,6 +1038,7 @@ check-android-device:
 UI_INSTALL ?= pnpm --dir ui install --frozen-lockfile
 check-ui-build: check-extension
 	$(UI_INSTALL)
+	ui/scripts/build-session-wasm.sh
 	pnpm --dir ui run typecheck
 	BRAVEBOT_BUILD_UNCONFIGURED=1 pnpm --dir ui run build
 	cd ui && ls scripts/*.test.mjs >/dev/null && node --test scripts/*.test.mjs
@@ -1005,6 +1050,21 @@ check-ui-walkthrough:
 	else \
 		node scripts/drive-manual-walkthrough.mjs && \
 		node scripts/drive-reports.mjs; \
+	fi
+
+# That the packaged desktop runs its client of the host, which is the Rust session client built for
+# WebAssembly: the app is packaged from this checkout's build, started as the host starts a client,
+# and played a host of the script's own. It needs no credentials and sends nothing to a model. Linux
+# has no display in CI, so it runs under `xvfb-run` there. The Front end job and the Desktop on macOS
+# job run it, and the Windows install job checks that the installed app's archive holds the module, since on the Windows runners the app's standard output does not reach the probe.
+.PHONY: check-ui-packaged
+check-ui-packaged:
+	$(UI_INSTALL)
+	cd ui && BRAVEBOT_BUILD_UNCONFIGURED=1 pnpm run package
+	cd ui && if [ "$$(uname -s)" = Linux ]; then \
+		xvfb-run -a node scripts/check-packaged-host-client.mjs; \
+	else \
+		node scripts/check-packaged-host-client.mjs; \
 	fi
 
 # The two drivers that take turns through the built bridge before the window opens, and so share
@@ -1150,6 +1210,7 @@ all-platforms: darwin-arm64 darwin-amd64 linux-amd64 linux-arm64 windows-amd64 w
 app-bundle:
 	BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=0 cargo build --release --locked \
 		-p bravebot-ui-bridge -p bravebot-ui-files
+	ui/scripts/build-session-wasm.sh
 	cd ui && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm exec electron-vite build && \
 		node scripts/package.mjs --release
 
@@ -1192,6 +1253,21 @@ app-bundles app-bundles-windows: export pnpm_config_offline = true
 app-bundles app-bundles-windows: export ELECTRON_SKIP_BINARY_DOWNLOAD = 1
 endif
 
+# The WebAssembly session client of the desktop, in the one place the build of the desktop's main
+# process reads it: dist/session-wasm/. It is the same module whatever platform's image built it,
+# so the copies for the architectures being packaged have to be the same bytes, and a build that
+# differs between machines is refused here. $(1) is the platform's name in dist/.
+define stage_session_wasm
+	@set -e; first=; for pair in $(APP_ARCHES); do \
+		arch=$${pair%%:*}; copy=dist/session-wasm-$(1)-$$arch; \
+		if [ -z "$$first" ]; then first=$$copy; \
+		else for file in bravebot_session_wasm_bg.wasm bravebot_session_wasm.js bravebot_session_wasm.d.ts bravebot_session_wasm_bg.wasm.d.ts; do \
+			cmp -s "$$first/$$file" "$$copy/$$file" || { echo "$$file in $$copy is not the one in $$first" >&2; exit 1; }; \
+		done; fi; \
+	done; \
+	rm -rf dist/session-wasm; cp -R "$$first" dist/session-wasm
+endef
+
 .PHONY: app-release
 app-release: app-bundles
 	$(MAKE) app-dmg
@@ -1203,13 +1279,15 @@ app-bundles:
 		for name in bravebot-rpc bravebot-ui-files bravebot-acp; do \
 			test -f dist/$$name-darwin-$$arch || lacks="$$lacks $$name-darwin-$$arch"; \
 		done; \
+		test -f dist/session-wasm-darwin-$$arch/bravebot_session_wasm_bg.wasm || lacks="$$lacks session-wasm-darwin-$$arch"; \
 		if [ -n "$$lacks" ]; then missing="$$missing$$lacks"; builds="$$builds darwin-$$arch"; fi; \
 	done; \
 	if [ -n "$$missing" ]; then \
 		echo "missing from dist/:$$missing" >&2; \
 		echo "run \`make$$builds strip\` first" >&2; exit 1; \
 	fi
-	cd ui && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm exec electron-vite build
+	$(call stage_session_wasm,darwin)
+	cd ui && pnpm install --frozen-lockfile && SESSION_WASM_OUT=dist/session-wasm pnpm run typecheck && BRAVEBOT_SESSION_WASM_DIR= SESSION_WASM_OUT=dist/session-wasm pnpm exec electron-vite build
 	@set -e; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
 	for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; electron=$${pair#*:}; \
@@ -1290,13 +1368,15 @@ app-bundles-linux:
 		for name in bravebot-rpc bravebot-ui-files bravebot-acp; do \
 			test -f dist/$$name-linux-$$arch || lacks="$$lacks $$name-linux-$$arch"; \
 		done; \
+		test -f dist/session-wasm-linux-$$arch/bravebot_session_wasm_bg.wasm || lacks="$$lacks session-wasm-linux-$$arch"; \
 		if [ -n "$$lacks" ]; then missing="$$missing$$lacks"; builds="$$builds linux-$$arch"; fi; \
 	done; \
 	if [ -n "$$missing" ]; then \
 		echo "missing from dist/:$$missing" >&2; \
 		echo "run \`make$$builds strip\` first" >&2; exit 1; \
 	fi
-	cd ui && pnpm install --frozen-lockfile && pnpm run typecheck && pnpm exec electron-vite build
+	$(call stage_session_wasm,linux)
+	cd ui && pnpm install --frozen-lockfile && SESSION_WASM_OUT=dist/session-wasm pnpm run typecheck && BRAVEBOT_SESSION_WASM_DIR= SESSION_WASM_OUT=dist/session-wasm pnpm exec electron-vite build
 	@set -e; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
 	for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; electron=$${pair#*:}; \
@@ -1382,14 +1462,16 @@ app-bundles-windows:
 		for name in bravebot-rpc bravebot-ui-files bravebot-acp; do \
 			test -f dist/$$name-windows-$$arch.exe || lacks="$$lacks $$name-windows-$$arch.exe"; \
 		done; \
+		test -f dist/session-wasm-windows-$$arch/bravebot_session_wasm_bg.wasm || lacks="$$lacks session-wasm-windows-$$arch"; \
 		if [ -n "$$lacks" ]; then missing="$$missing$$lacks"; builds="$$builds windows-$$arch"; fi; \
 	done; \
 	if [ -n "$$missing" ]; then \
 		echo "missing from dist/:$$missing" >&2; \
 		echo "run \`make$$builds strip\` first" >&2; exit 1; \
 	fi
+	$(call stage_session_wasm,windows)
 	$(UI_INSTALL)
-	cd ui && pnpm run typecheck && pnpm exec electron-vite build
+	cd ui && SESSION_WASM_OUT=dist/session-wasm pnpm run typecheck && BRAVEBOT_SESSION_WASM_DIR= SESSION_WASM_OUT=dist/session-wasm pnpm exec electron-vite build
 	@set -e; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
 	for pair in $(APP_ARCHES); do \
 		arch=$${pair%%:*}; electron=$${pair#*:}; \
@@ -1788,7 +1870,9 @@ endef
 # runs; the container exists only so the binary can be copied out. Every target's image also
 # holds the desktop application's two executables and its editor server `bravebot-acp`, which
 # land beside the CLI under the names `app-bundles`, `app-bundles-linux` and `app-bundles-windows`
-# read, and are stripped with it.
+# read, and are stripped with it. Every image also holds the WebAssembly session client, the module
+# the desktop's client loads: the same bytes in each, kept as dist/session-wasm-<target>/ and read
+# by the same `app-bundles` targets.
 # Windows adds the installer's setup program and launcher, which `app-tars-windows` reads. The
 # Windows executables get the `.exe` the CLI asset beside them has, since that is the name the
 # bundle carries.
@@ -1801,6 +1885,8 @@ define extract
 		docker cp tmp-$(BINARY)-$(2):/$$helper dist/$$helper-$(2) || exit 1; done)
 	$(if $(findstring windows,$(2)),for helper in bravebot-rpc bravebot-acp bravebot-ui-files bravebot-desktop-setup bravebot-desktop-launcher; do \
 		docker cp tmp-$(BINARY)-$(2):/$$helper dist/$$helper-$(2).exe || exit 1; done)
+	rm -rf dist/session-wasm-$(2)
+	docker cp tmp-$(BINARY)-$(2):/session-wasm dist/session-wasm-$(2)
 	docker rm tmp-$(BINARY)-$(2)
 endef
 

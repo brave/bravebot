@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parent.parent
 GATES = (
     "check-scripts", "check", "check-spec", "check-security", "check-locales", "check-versions",
     "check-narration", "check-docs", "check-npm", "check-deps", "check-msrv", "check-windows",
-    "check-linux", "check-ui", "check-agent-client", "check-sdk", "check-mobile", "check-reviewdog",
+    "check-linux", "check-ui", "check-agent-client", "check-session-wasm", "check-sdk", "check-mobile",
+    "check-reviewdog",
 )
 
 
@@ -31,6 +32,7 @@ class CheckTargets(unittest.TestCase):
         shutil.copy(ROOT / "Makefile", self.root)
         shutil.copy(ROOT / "Cargo.toml", self.root)
         (self.root / "ui/scripts").mkdir(parents=True)
+        shutil.copy(ROOT / "ui/scripts/build-session-wasm.sh", self.root / "ui/scripts")
         (self.root / "ui/scripts/fixture.test.mjs").touch()
         (self.root / "extension/tests").mkdir(parents=True)
         (self.root / "extension/tests/fixture.test.mjs").touch()
@@ -45,7 +47,11 @@ class CheckTargets(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.log = self.root / "calls"
-        self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
+        # Where the build of the WebAssembly client writes is the machine's own when these are set,
+        # and the tests expect the paths of the temporary tree.
+        self.env = dict({name: value for name, value in os.environ.items()
+                         if name not in ("CARGO_TARGET_DIR", "SESSION_WASM_OUT")},
+                        PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                         CALL_LOG=str(self.log), CWD_LOG=str(self.root / "cwds"), FAIL_COMMAND="", TEST_PLATFORM="Darwin")
         for name in ("pnpm", "node", "xvfb-run", "python3", "cargo", "rustup"):
             tool = self.bin / name
@@ -186,9 +192,14 @@ class CheckTargets(unittest.TestCase):
     def test_ui_stops_at_each_failed_build_stage_and_reports_walkthrough_failures(self):
         """An app that cannot build or complete its walkthrough must fail the UI gate, and so must
         the extension's tests, which the UI gate runs first."""
+        root = self.root.resolve()
+        wasm = ["rustup target add wasm32-unknown-unknown",
+                "cargo build --release --locked -p bravebot-session-wasm --target wasm32-unknown-unknown",
+                "cargo run --quiet --manifest-path session-wasm-bindgen/Cargo.toml --locked -- "
+                f"{root}/target/wasm32-unknown-unknown/release/bravebot_session_wasm.wasm {root}/dist/session-wasm"]
         commands = ["node --test --test-timeout=120000 extension/tests/fixture.test.mjs "
                     "extension-trusted/tests/fixture.test.mjs",
-                    "pnpm --dir ui install --frozen-lockfile", "pnpm --dir ui run typecheck",
+                    "pnpm --dir ui install --frozen-lockfile", *wasm, "pnpm --dir ui run typecheck",
                     "pnpm --dir ui run build", "node --test scripts/fixture.test.mjs",
                     "node scripts/drive-manual-walkthrough.mjs", "node scripts/drive-reports.mjs"]
         for failing in ("", *commands):
@@ -200,8 +211,14 @@ class CheckTargets(unittest.TestCase):
 
     def test_the_client_gate_builds_the_bridge_before_its_tests_and_preserves_each_failure(self):
         """The client's tests drive a built bravebot-rpc and bravebot-host and never build them, so
-        a bridge that fails to build must stop the gate before they run."""
-        commands = ["cargo build -p bravebot-ui-bridge --bin bravebot-rpc --bin bravebot-host",
+        a bridge that fails to build must stop the gate before they run. The client calls the Rust
+        client through its WebAssembly build, which is built first and which they load."""
+        root = self.root.resolve()
+        commands = ["rustup target add wasm32-unknown-unknown",
+                    "cargo build --release --locked -p bravebot-session-wasm --target wasm32-unknown-unknown",
+                    "cargo run --quiet --manifest-path session-wasm-bindgen/Cargo.toml --locked -- "
+                    f"{root}/target/wasm32-unknown-unknown/release/bravebot_session_wasm.wasm {root}/dist/session-wasm",
+                    "cargo build -p bravebot-ui-bridge --bin bravebot-rpc --bin bravebot-host",
                     "pnpm --dir packages/agent-client install --frozen-lockfile --ignore-scripts",
                     "pnpm --dir packages/agent-client run check"]
         for failing in ("", *commands):
@@ -318,6 +335,48 @@ class CheckTargets(unittest.TestCase):
                 self.assertEqual(result.returncode != 0, bool(failing), result.stderr)
                 expected = commands[:commands.index(failing) + 1] if failing else commands
                 self.assertEqual(self.log.read_text().splitlines(), expected)
+
+    def test_the_packaged_app_check_packages_the_app_and_runs_under_a_display_only_on_linux(self):
+        """The packaged app is started by a script that needs a display on Linux and nothing more
+        on the other systems, after the app is packaged from the build the install made."""
+        commands = ["pnpm --dir ui install --frozen-lockfile", "pnpm run package"]
+        for platform, check in (("Linux", "xvfb-run -a node scripts/check-packaged-host-client.mjs"),
+                                ("Darwin", "node scripts/check-packaged-host-client.mjs")):
+            for failing in ("", *commands, check):
+                with self.subTest(platform=platform, failing=failing):
+                    result = self.run_make("check-ui-packaged", TEST_PLATFORM=platform, FAIL_COMMAND=failing)
+                    self.assertEqual(result.returncode != 0, bool(failing), result.stderr)
+                    expected = [*commands, check]
+                    expected = expected[:expected.index(failing) + 1] if failing else expected
+                    self.assertEqual(self.log.read_text().splitlines(), expected)
+
+    def test_a_release_refuses_module_copies_that_differ_between_architectures_before_it_builds(self):
+        """The desktop of each platform ships one WebAssembly session client. Copies made for the two
+        architectures that are not the same bytes are refused before the app is built, whichever of
+        the module and its loader differs, and identical copies go on to the build."""
+        names = ("bravebot_session_wasm_bg.wasm", "bravebot_session_wasm.js",
+                 "bravebot_session_wasm.d.ts", "bravebot_session_wasm_bg.wasm.d.ts")
+        for differing in (None, *names):
+            with self.subTest(differing=differing):
+                dist = self.root / "dist"
+                shutil.rmtree(dist, ignore_errors=True)
+                dist.mkdir()
+                for arch in ("arm64", "amd64"):
+                    for tool in ("bravebot-rpc", "bravebot-ui-files", "bravebot-acp"):
+                        (dist / f"{tool}-linux-{arch}").write_text("tool")
+                    copy = dist / f"session-wasm-linux-{arch}"
+                    copy.mkdir()
+                    for name in names:
+                        (copy / name).write_text("same" if name != differing or arch == "arm64" else "other")
+                result = self.run_make("app-bundles-linux")
+                calls = self.log.read_text().splitlines()
+                if differing is None:
+                    self.assertTrue(any(call.startswith("pnpm install") for call in calls), result.stderr)
+                    self.assertTrue((dist / "session-wasm" / names[0]).exists())
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"{differing} in dist/session-wasm-linux-amd64 is not the one in dist/session-wasm-linux-arm64", result.stderr)
+                    self.assertEqual(calls, [], "nothing was built after the refusal")
 
     def test_linux_drivers_run_under_a_virtual_display_in_order_and_preserve_their_failure(self):
         """CI has no desktop display, so the two drivers that seed the bridge run under a virtual

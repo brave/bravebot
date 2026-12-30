@@ -1,3 +1,4 @@
+import './core.js'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { RpcAgentClient, type Workspace } from '../common/client.js'
 import type { AgentClient } from '../common/index.js'

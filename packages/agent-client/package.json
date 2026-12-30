@@ -17,9 +17,10 @@
     }
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.common.json && tsc -p tsconfig.json --noEmit",
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
-    "test": "node --test --test-timeout=120000 dist/tests/*.test.js",
+    "session-core": "node scripts/session-core.mjs",
+    "typecheck": "pnpm run session-core && tsc -p tsconfig.common.json && tsc -p tsconfig.json --noEmit",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run session-core && tsc -p tsconfig.json && node scripts/session-core.mjs --into dist",
+    "test": "node --import ./dist/src/node/core.js --test --test-timeout=120000 dist/tests/*.test.js",
     "check": "pnpm run typecheck && pnpm run build && pnpm test"
   },
   "engines": {

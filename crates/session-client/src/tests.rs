@@ -481,6 +481,63 @@ fn timed(transport: Arc<dyn Transport>) -> (Arc<Clock>, Client) {
     )
 }
 
+/// A transport that answers each request from inside the write, as a transport across a binding
+/// can.
+#[derive(Default)]
+struct AnswersInTheWrite(Mutex<Weak<ClientCell>>);
+
+impl Transport for AnswersInTheWrite {
+    fn close(&self) {}
+
+    fn write_line(&self, text: &str) -> Result<(), String> {
+        let request: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        let client = self.0.lock().unwrap().upgrade().map(|cell| cell.0.clone());
+        if let Some(client) = client {
+            client.receive(&line(json!({"id": request["id"], "ok": {}})));
+        }
+        Ok(())
+    }
+}
+
+/// Every deadline a request sets is run or taken back by the time the request ends, however it
+/// ends, so a platform that keeps a timer per deadline has none left over.
+///
+/// Rejects a client that leaves a deadline scheduled after an answer read inside the write, or
+/// after the connection ended: each would keep a timer, and the memory behind it, for as long as
+/// the deadline's period.
+#[test]
+fn a_deadline_is_run_or_taken_back_when_its_request_ends_however_it_ends() {
+    let answering = Arc::new(AnswersInTheWrite::default());
+    let (clock, client) = timed(answering.clone());
+    let cell = Arc::new(ClientCell(client.clone()));
+    *answering.0.lock().unwrap() = Arc::downgrade(&cell);
+    assert!(matches!(
+        now(client.raw("answered", json!({}))),
+        Some(Ok(_))
+    ));
+    assert!(
+        clock.set.lock().unwrap().is_empty(),
+        "an answer read inside the write left its deadline"
+    );
+
+    let recorder = Arc::new(Recorder::default());
+    let (clock, client) = timed(recorder.clone());
+    let mut waiting = Box::pin(client.raw("ended", json!({})));
+    assert!(now(waiting.as_mut()).is_none());
+    assert_eq!(clock.set.lock().unwrap().len(), 1);
+    // `disconnect` only asks the transport to close, and the end reaches the client as any end does.
+    client.disconnect();
+    client.transport_closed("the host went");
+    assert!(matches!(
+        now(waiting),
+        Some(Err(ClientError::ConnectionLost { .. }))
+    ));
+    assert!(
+        clock.set.lock().unwrap().is_empty(),
+        "the end of the connection left a deadline"
+    );
+}
+
 #[test]
 fn a_request_with_no_answer_within_its_deadline_ends_the_connection_and_an_answered_one_leaves_none()
  {
@@ -1481,6 +1538,7 @@ fn a_refusal_outside_a_join_says_why_by_its_reason() {
     );
 }
 
+#[cfg(feature = "link")]
 /// A pairing and sends kept in memory, which can be told to fail.
 #[derive(Default)]
 pub(crate) struct Kept {
@@ -1493,6 +1551,7 @@ pub(crate) struct Kept {
     pub(crate) panic_listing: AtomicBool,
 }
 
+#[cfg(feature = "link")]
 impl crate::pairing::Storage for Kept {
     fn keep_pairing(&self, record: &crate::pairing::PairingRecord) -> Result<(), String> {
         if self.failing.load(Ordering::SeqCst) {
@@ -1531,6 +1590,7 @@ impl crate::pairing::Storage for Kept {
     }
 }
 
+#[cfg(feature = "link")]
 /// A phone's identity, made once for the tests that pair.
 fn a_phone() -> &'static bravebot_listener::identity::Identity {
     static PHONE: std::sync::OnceLock<bravebot_listener::identity::Identity> =
@@ -1538,6 +1598,7 @@ fn a_phone() -> &'static bravebot_listener::identity::Identity {
     PHONE.get_or_init(|| bravebot_listener::identity::Identity::generate("a-phone").unwrap())
 }
 
+#[cfg(feature = "link")]
 /// A host's identity, made once for the tests that pair.
 fn a_host() -> &'static bravebot_listener::identity::Identity {
     static HOST: std::sync::OnceLock<bravebot_listener::identity::Identity> =
@@ -1545,12 +1606,14 @@ fn a_host() -> &'static bravebot_listener::identity::Identity {
     HOST.get_or_init(|| bravebot_listener::identity::Identity::generate("bravebot-host").unwrap())
 }
 
+#[cfg(feature = "link")]
 fn an_invitation() -> (crate::pairing::Invitation, std::net::SocketAddr) {
     let address: std::net::SocketAddr = "192.0.2.7:4711".parse().unwrap();
     let link = bravebot_listener::invitation::link(&a_host().key_hash(), &[address], &[6; 32]);
     (crate::pairing::read_invitation(&link).unwrap(), address)
 }
 
+#[cfg(feature = "link")]
 fn a_request<'a>(
     invitation: &'a crate::pairing::Invitation,
     address: std::net::SocketAddr,
@@ -1566,6 +1629,7 @@ fn a_request<'a>(
     }
 }
 
+#[cfg(feature = "link")]
 /// Pairing is the connection's first line, `pair.begin` with the host's proof; the phone shows
 /// the host's code at once, and keeps the record only once the host answers that it is paired.
 #[test]
@@ -1607,6 +1671,7 @@ fn pairing_sends_the_proof_first_shows_the_code_and_keeps_the_record_once_paired
     assert_eq!(kept.pairing().unwrap(), Some(record));
 }
 
+#[cfg(feature = "link")]
 /// A pairing that is not the connection's first line is refused without sending, and one the host
 /// ends, or answers in another shape, or whose record cannot be kept, keeps nothing.
 #[test]
@@ -1708,6 +1773,7 @@ fn the_phone_writes_a_blank_line_at_every_tick_once_it_has_sent_a_request() {
     );
 }
 
+#[cfg(feature = "link")]
 /// Pairing is refused once anything, a blank line included, has gone out on the connection, and
 /// a client with a keepalive that waited past a tick before it paired still pairs.
 #[test]
@@ -1753,6 +1819,7 @@ fn pairing_is_refused_after_any_line_and_a_keepalive_does_not_get_in_first() {
     assert_eq!(recorder.lines.lock().unwrap()[0]["method"], "pair.begin");
 }
 
+#[cfg(feature = "link")]
 /// A storage that panics fails the pairing rather than leaving it waiting.
 #[test]
 fn a_storage_that_panics_fails_the_pairing() {
@@ -1785,6 +1852,7 @@ fn a_storage_that_panics_fails_the_pairing() {
     assert!(matches!(now(paired), Some(Err(ClientError::Storage(_)))));
 }
 
+#[cfg(feature = "link")]
 /// A new pairing drops the sends kept for the host before it, which it cannot settle.
 #[test]
 fn a_new_pairing_drops_the_sends_kept_for_the_host_before_it() {
@@ -1815,6 +1883,7 @@ fn a_new_pairing_drops_the_sends_kept_for_the_host_before_it() {
     );
 }
 
+#[cfg(feature = "link")]
 /// A storage that panics while it drops the kept sends does not fail a pairing it kept.
 #[test]
 fn a_storage_that_panics_while_dropping_kept_sends_does_not_fail_the_pairing() {
@@ -1832,6 +1901,7 @@ fn a_storage_that_panics_while_dropping_kept_sends_does_not_fail_the_pairing() {
     assert!(storage.record.lock().unwrap().is_some());
 }
 
+#[cfg(feature = "link")]
 /// A transport that runs the keepalive's tick while it writes a line, as a tick on the reading
 /// thread can come while another thread is writing the first line.
 struct TicksWhileWriting {
@@ -1839,6 +1909,7 @@ struct TicksWhileWriting {
     clock: Arc<Clock>,
 }
 
+#[cfg(feature = "link")]
 impl Transport for TicksWhileWriting {
     /// A bridge written as a transport holds no connection to close.
     fn close(&self) {}
@@ -1849,6 +1920,7 @@ impl Transport for TicksWhileWriting {
     }
 }
 
+#[cfg(feature = "link")]
 /// A tick that comes while the pairing line is being written writes no blank line ahead of it:
 /// the keepalive starts only once a request's line has gone out.
 #[test]
@@ -1881,6 +1953,7 @@ fn a_tick_while_the_pairing_line_is_written_writes_nothing_ahead_of_it() {
     );
 }
 
+#[cfg(feature = "link")]
 /// While a pairing waits for the host's answer, every other request is refused without sending,
 /// since the host reads nothing but the pairing on a connection until it pairs it; once paired,
 /// requests go out.
@@ -1907,10 +1980,12 @@ fn a_request_made_while_a_pairing_waits_is_refused_without_sending() {
     assert_eq!(recorder.lines.lock().unwrap()[1]["method"], "instance.info");
 }
 
+#[cfg(feature = "link")]
 /// A timer that records the waits it is asked for and runs nothing.
 #[derive(Default)]
 struct Waits(Mutex<Vec<Duration>>);
 
+#[cfg(feature = "link")]
 impl Timer for Arc<Waits> {
     fn schedule(&self, after: Duration, _: Box<dyn FnOnce() + Send>) -> Box<dyn FnOnce() + Send> {
         self.0.lock().unwrap().push(after);
@@ -1918,6 +1993,7 @@ impl Timer for Arc<Waits> {
     }
 }
 
+#[cfg(feature = "link")]
 /// A keepalive asked for an interval too short to be meant, such as zero from a setting nobody
 /// filled in, ticks at the floor rather than as fast as the timer runs.
 #[test]
