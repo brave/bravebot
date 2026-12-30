@@ -1061,6 +1061,7 @@ fn a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded() {
 /// Rejects: a turn that bounds its delegates by the turn's own figure and leaves the
 /// organization's unread.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_run_held_to_one_running_delegate_refuses_a_second_beside_it() {
     let _environment = own_the_environment();
     let scratch = Scratch::new("swarm-record-organization-bound");
