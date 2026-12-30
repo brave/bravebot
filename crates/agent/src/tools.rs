@@ -414,6 +414,8 @@ pub struct Output {
     /// How many of `delegate` have to end before the planner is asked again: the call's own
     /// `wake_after`, or 1 where it named none (DELEGATE-17).
     pub wake_after: usize,
+    /// The entries of this call that wait for another, where it has any (DELEGATE-73).
+    pub(crate) chain: Option<crate::chain::Call>,
     /// The skill the planner loaded and how its file asks the rounds after it to run.
     ///
     /// Travels back for the reason a wakeup does: what it changes is the next request rather than
@@ -2330,6 +2332,8 @@ struct Produced {
     delegate: Vec<(crate::report::DelegateId, crate::delegate::Seeded)>,
     /// How many of `delegate` have to end before the planner is asked again (DELEGATE-17).
     wake_after: usize,
+    /// The entries of the call that wait for another (DELEGATE-73).
+    chain: Option<crate::chain::Call>,
     /// The skill the planner loaded and how its file asks the rounds after it to run.
     ///
     /// Settled by the turn rather than here, because what it changes is the next request rather
@@ -2424,6 +2428,7 @@ impl Produced {
             created: None,
             delegate: Vec::new(),
             wake_after: 1,
+            chain: None,
             loaded: None,
             skill: None,
             message_sent: None,
@@ -4577,6 +4582,7 @@ fn output_of(
         created: produced.created,
         delegate: produced.delegate,
         wake_after: produced.wake_after,
+        chain: produced.chain,
         loaded: produced.loaded,
         skill: produced.skill,
         message_sent: produced.message_sent,
@@ -16977,6 +16983,19 @@ fn spawn_agent<S: Sink, R: Reporter>(
     arguments: &Value,
     spawned_by: Option<CallId>,
 ) -> Produced {
+    spawn_entries(policy, tools, reporter, arguments, spawned_by, None)
+}
+
+/// A call's delegates: every entry that starts as the call is made, or with `late` the one waiting
+/// entry it names (DELEGATE-73).
+fn spawn_entries<S: Sink, R: Reporter>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    reporter: &mut R,
+    arguments: &Value,
+    spawned_by: Option<CallId>,
+    late: Option<&crate::chain::Ready>,
+) -> Produced {
     let Some(kind) = argument(arguments, "kind") else {
         return Produced::problem(format!(
             "error: 'kind' is required and must be one of {}",
@@ -17043,10 +17062,19 @@ fn spawn_agent<S: Sink, R: Reporter>(
     // What the run has left is shared by the delegates of one call, so a fan-out divides it
     // rather than giving each the whole of it (DELEGATE-29). Fewer tokens than delegates leaves a
     // share of zero, which the kernel refuses like a run with nothing left, so the delegates
-    // never carry more between them than the parent had.
+    // never carry more between them than the parent had. A waiting entry shares what is left
+    // with the entries of its call that have not started.
     let parent_left = tools
         .budget_left
-        .map(|left| left / tasks.len().max(1) as u64);
+        .map(|left| left / late.map_or(tasks.len(), |late| late.unstarted).max(1) as u64);
+    // An entry naming `after` is gated and started when the one it names finishes, not here
+    // (DELEGATE-73).
+    let starts_now = |at: usize| match late {
+        Some(late) => at == late.at,
+        None => tasks.get(at).is_some_and(|entry| entry.after.is_none()),
+    };
+    // The position and number of each delegate started here.
+    let mut positions: Vec<(usize, crate::report::DelegateId)> = Vec::new();
 
     let mut produced = Produced::new(
         Labelled::trusted(String::new()),
@@ -17086,6 +17114,9 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let mut prepared: Vec<Option<crate::workspace::Workspace>> = Vec::new();
 
     for (n, entry) in tasks.iter().enumerate() {
+        if !starts_now(n) {
+            continue;
+        }
         let task = &entry.task;
         // Numbered by the kernel, beneath this run's own number in the order this run started
         // them, when it approves the delegate. Everything recorded or reported about this
@@ -17161,7 +17192,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
         // The rule is read after the gate, which has compared every kind an entry names. The
         // delegates of one call are numbered one after another, so the number each checkout is
         // made for is known before the gate has approved its delegate.
-        if n == 0 {
+        if started.is_empty() {
             let wanted =
                 match checkouts_wanted_by_every_entry(arguments, policy, tools, tasks.len()) {
                     Ok(wanted) => wanted,
@@ -17171,15 +17202,18 @@ fn spawn_agent<S: Sink, R: Reporter>(
                     }
                 };
             for (at, wanted) in wanted.into_iter().enumerate() {
-                let Some(wanted) = wanted else {
+                // A waiting entry's checkout is made when it starts, so it holds what was
+                // written while the entry waited.
+                let Some(wanted) = wanted.filter(|_| starts_now(at)) else {
                     prepared.push(None);
                     continue;
                 };
+                let before = (0..at).filter(|&earlier| starts_now(earlier)).count();
                 match make_checkout(
                     policy,
                     tools,
                     &wanted,
-                    id.later_sibling(u32::try_from(at).unwrap_or(u32::MAX)),
+                    id.later_sibling(u32::try_from(before).unwrap_or(u32::MAX)),
                     &mut plan,
                 ) {
                     Ok(made) => prepared.push(Some(made)),
@@ -17262,6 +17296,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
             kind_names.push(definition);
         }
         started.push(id.to_string());
+        positions.push((n, id));
         budgets.push(spec.budget());
         if spec.lowered_by_total() {
             lowered.push(n + 1);
@@ -17348,12 +17383,35 @@ fn spawn_agent<S: Sink, R: Reporter>(
         discard_checkout(policy, made);
     }
 
+    // The entries that wait for one started here, or for another that waits. One waiting for an
+    // entry the gate refused above is refused with it.
+    let mut waiting: Vec<(usize, usize)> = Vec::new();
+    if late.is_none() {
+        for (at, entry) in tasks.iter().enumerate() {
+            let Some(after) = entry.after else { continue };
+            if positions.iter().any(|&(held, _)| held == after)
+                || waiting.iter().any(|&(held, _)| held == after)
+            {
+                waiting.push((at, after));
+            }
+        }
+    }
+
     // Started rather than finished. The turn hears about the report when there is one, and in the
     // meantime the planner has its round back: a turn that had to sit still until a delegate
     // answered could only ever have one working.
     let named = started.join(", ");
     let kind_name = delegates_named(&kind_names);
     let asked_again = when_asked_again(started.len(), produced.wake_after, !tools.delegated);
+    // Set where this call starts entries later, which the planner is told in place of the counts
+    // above (DELEGATE-73).
+    let asked_again = if waiting.is_empty() {
+        asked_again
+    } else {
+        "the turn asks you again as reports come in, by your wake_after, and not for a delegate \
+         whose finishing only starts a waiting entry."
+            .to_string()
+    };
     let body = if started.len() == 1 {
         format!(
             "the {kind_name} delegate {named} has started. Its report will reach you when it is \
@@ -17372,14 +17430,26 @@ fn spawn_agent<S: Sink, R: Reporter>(
             stopping = offered::STOPPING_A_DELEGATE
         )
     };
-    let body = match budget_sentence(
-        budget_figure(arguments, "total_budget").ok().flatten(),
-        tasks.len(),
-        arguments.get("each").is_some(),
-        &lowered,
-        &budgets,
-        tools.budget_left.is_some(),
-    ) {
+    let said_of_the_budget = match budget_figure(arguments, "total_budget").ok().flatten() {
+        // The waiting entries have not been gated, so neither a sum nor which bounds the share
+        // lowered is known.
+        Some(total) if !waiting.is_empty() => Some(format!(
+            "The call's total_budget of {total} tokens was divided equally among its {} \
+             delegates, those waiting included, a share of {} tokens each.",
+            tasks.len(),
+            bravebot_core::policy::share_of_total(total, tasks.len())
+        )),
+        None if !waiting.is_empty() => None,
+        total => budget_sentence(
+            total,
+            tasks.len(),
+            arguments.get("each").is_some(),
+            &lowered,
+            &budgets,
+            tools.budget_left.is_some(),
+        ),
+    };
+    let body = match said_of_the_budget {
         Some(said) => format!("{body} {said}"),
         None => body,
     };
@@ -17471,13 +17541,27 @@ fn spawn_agent<S: Sink, R: Reporter>(
         ),
         None => body,
     };
-    let body = match (rest_refused, tasks.len() - started.len()) {
+    let not_started = tasks.len() - started.len() - waiting.len();
+    let body = match (rest_refused, not_started) {
         (Some(denial), 1) => format!("{body} The last one was not started, refused: {denial}"),
         (Some(denial), left) => {
             format!("{body} The other {left} were not started, refused: {denial}")
         }
         (None, _) => body,
     };
+    let body = waiting.iter().fold(body, |body, &(at, after)| {
+        let named = positions
+            .iter()
+            .find(|&&(held, _)| held == after)
+            .map(|(_, id)| format!(", delegate {id},"))
+            .unwrap_or_default();
+        format!(
+            "{body} Entry {} has not started: the driver starts it when entry {}{named} \
+             finishes, without asking you first, and tells you if it cannot.",
+            at + 1,
+            after + 1
+        )
+    });
     let note = if started.len() == 1 {
         format!("a {kind_name} delegate started")
     } else {
@@ -17487,6 +17571,16 @@ fn spawn_agent<S: Sink, R: Reporter>(
     produced.text = Labelled::trusted(body);
     produced.origin = format!("a {kind_name} delegate");
     produced.note = note;
+    if !waiting.is_empty() {
+        produced.chain = Some(crate::chain::Call::new(
+            arguments.clone(),
+            spawned_by,
+            produced.wake_after,
+            tasks.len(),
+            &positions,
+            &waiting,
+        ));
+    }
     produced
 }
 
@@ -17527,6 +17621,48 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
         arguments["isolation"] = json!(isolation);
     }
     let produced = spawn_agent(policy, tools, reporter, &arguments, None);
+    let reports = reports
+        .iter()
+        .map(|(id, report)| (format!("task {id}"), "team_board", report.clone()))
+        .collect::<Vec<_>>();
+    started_with(produced, &reports)
+}
+
+/// Start the one waiting entry `ready` names, of a `spawn_agent` call made earlier in this turn,
+/// and give it the report of the delegate it waited for (DELEGATE-73).
+///
+/// The call's own arguments are read again, so the gate the entry passes now is the one it would
+/// have passed then, and its kind, model, budget and checkout come from the call. The report is
+/// carried with the label it has and is never read here.
+pub(crate) fn start_entry<S: Sink, R: Reporter>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    reporter: &mut R,
+    ready: crate::chain::Ready,
+) -> TaskStart {
+    let produced = spawn_entries(
+        policy,
+        tools,
+        reporter,
+        &ready.arguments,
+        ready.spawned_by,
+        Some(&ready),
+    );
+    started_with(
+        produced,
+        &[(
+            format!("delegate {}", ready.from),
+            "spawn_agent",
+            ready.report,
+        )],
+    )
+}
+
+/// What a start the driver makes came to, with `reports` given to the delegate it started.
+fn started_with(
+    produced: Produced,
+    reports: &[(String, &'static str, Labelled<String>)],
+) -> TaskStart {
     if produced.delegate.is_empty() {
         return match produced.tree_is_full {
             true => TaskStart::WaitsForAPlace,
@@ -17943,6 +18079,8 @@ const MAX_FANOUT: usize = 8;
 /// applies, `Some(None)` for `inherit`, which keeps the definition's value, and `Some(Some(_))`
 /// for a word. `kind` and `budget` are `None` where the entry says nothing.
 struct Entry {
+    /// The position, counting from 0, of the earlier entry this one waits for (DELEGATE-73).
+    after: Option<usize>,
     task: Labelled<String>,
     kind: Option<Labelled<String>>,
     model: Option<Option<Labelled<String>>>,
@@ -17952,7 +18090,7 @@ struct Entry {
 
 /// What an entry of `each` may name for itself (AGENT-5). Nothing else is read, so an entry has no
 /// field for a tool, a server, a checkout, a goal or a stop.
-const ENTRY_FIELDS: [&str; 5] = ["task", "kind", "model", "effort", "budget"];
+const ENTRY_FIELDS: [&str; 6] = ["task", "kind", "model", "effort", "budget", "after"];
 
 /// The delegates one `spawn_agent` call asks for, one per delegate.
 ///
@@ -17974,6 +18112,7 @@ fn tasks_in(arguments: &Value) -> Result<Vec<Entry>, String> {
 
     let Some(each) = arguments.get("each") else {
         return Ok(vec![Entry {
+            after: None,
             task: public(task.to_string()),
             kind: None,
             model: None,
@@ -18051,6 +18190,7 @@ fn entry_in(task: &str, at: usize, entry: &Value) -> Result<Entry, String> {
         model: None,
         effort: None,
         budget: None,
+        after: None,
     };
     let Some(fields) = fields else {
         return Ok(made);
@@ -18058,6 +18198,23 @@ fn entry_in(task: &str, at: usize, entry: &Value) -> Result<Entry, String> {
     let field = |key: &str| match fields.get(key) {
         None | Some(Value::Null) => None,
         Some(value) => Some(value),
+    };
+    // A position in the planner's own list, and only an earlier one, so no cycle can be written
+    // (DELEGATE-73).
+    made.after = match field("after") {
+        None => None,
+        Some(named) => Some(
+            named
+                .as_u64()
+                .filter(|&named| bravebot_core::policy::names_an_earlier_entry(named, at as u64))
+                .and_then(|named| usize::try_from(named - 1).ok())
+                .ok_or_else(|| {
+                    refusal(
+                        "must give 'after' as the position in 'each', counting from 1, of an \
+                         earlier entry",
+                    )
+                })?,
+        ),
     };
     made.kind = match field("kind") {
         None => None,

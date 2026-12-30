@@ -219,6 +219,7 @@ crates/core/src/policy.rs::a_definition_may_be_started: r => ensures r ==> (by_a
 crates/core/src/policy.rs::a_team_send_is_allowed: r => ensures r ==> swarm, r ==> fields_fit, (r && integrity != Integrity::Trusted) ==> !worded, (fields_fit && swarm && (integrity == Integrity::Trusted || !worded)) ==> r,
 crates/core/src/policy.rs::a_team_message_fits: r => ensures r ==> text <= most, r ==> fields <= most, r ==> text + fields <= most, (text + fields <= most) ==> r,
 crates/core/src/policy.rs::a_reference_list_fits: r => ensures r ==> count <= most, (count <= most) ==> r,
+crates/core/src/policy.rs::names_an_earlier_entry: r => ensures r ==> 1 <= after && after <= at, (1 <= after && after <= at) ==> r,
 crates/core/src/policy.rs::a_reference_is_new: r => ensures r ==> !repeated, (!repeated) ==> r,
 crates/core/src/policy.rs::a_slot_may_be_carried: r => ensures r ==> text, r ==> !picture, r ==> !unread, r ==> !decoded, r ==> anywhere, (text && !picture && !unread && !decoded && anywhere) ==> r,
 crates/core/src/policy.rs::a_reference_may_be_carried: r => ensures r ==> held, r ==> name.confidentiality == Confidentiality::Public, (held && name.confidentiality == Confidentiality::Public) ==> r,

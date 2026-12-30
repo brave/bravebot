@@ -174,8 +174,11 @@ many and that a further call with the same `task` starts more, and takes the fig
 the refusal enforces.
 
 An entry is a string, which is added to the shared `task` as above, or an object with only the keys
-`task`, `kind`, `model`, `effort` and `budget`. An object's `task` is added to the shared `task` as a
-string entry is. A key an object leaves out takes the call's value: the call's `kind`, and the
+`task`, `kind`, `model`, `effort`, `budget` and `after`. An object's `task` is added to the shared `task` as a
+string entry is. `after` is the position, counting from 1, of an earlier entry of the same list,
+and makes the entry wait for that entry's delegate to finish
+([DELEGATE-73](../delegation.md#DELEGATE-73)). A string entry waits for nothing.
+A key an object leaves out takes the call's value: the call's `kind`, and the
 call's `model`, `effort` and `budget` where the call names any. An entry's `model` and `effort`
 replace, for that delegate, the call's string or the call's list element at the entry's position
 ([AGENT-9](#AGENT-9)), and its `budget` and `kind` are read as the call's are
@@ -185,10 +188,13 @@ tool, a server, a checkout, a goal or a stop to what the call and the delegate's
 delegate an object starts passes the same gate as one started by a separate call, so nothing an
 entry names is read more loosely than the call's own field would be. A refusal about an entry
 (an entry that is neither a string nor an object, an unknown key, an unknown kind, a model outside
-the set a call may name, a malformed or private budget) names the entry's position, counting from 1,
+the set a call may name, a malformed or private budget, an `after` that is not the position of an
+earlier entry) names the entry's position, counting from 1,
 and is made before any delegate starts, so a call with one bad entry starts none. The checkout rule
-is read for every entry before the first delegate starts, and so is every checkout the call needs,
-which is made then in the order of the entries. A reader entry under the call's `isolation`, an
+is read for every entry before the first delegate starts, and so is every checkout the call needs.
+The checkouts of the entries that start with the call are made then in the order of the entries,
+and a waiting entry's checkout is made when it starts, so it holds what was written while the
+entry waited. A reader entry under the call's `isolation`, an
 entry whose definition asks for a checkout where none can be made (the planner already works in
 one, the sandbox is read-only, or the working directory is not a repository `read_git` would
 open) is refused naming the entry and starts none, however many entries came before it, and the
@@ -237,6 +243,8 @@ field turning one sentence into an unbounded number of runs at once is worth a b
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_a_task_that_is_not_text_is_refused_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_a_model_that_is_not_a_name_is_refused_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_effort_schema_matches_the_calls`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_waiting_entry_is_not_started_or_checked_out_and_keeps_its_share`
 `verified-by: bravebot_agent::turn::a_command_approved_always_in_one_delegate_stays_out_of_a_sibling`
 `verified-by: bravebot_core::policy::what_a_person_vouched_for_running_inside_a_delegate_is_kept`
 `verified-by: bravebot_core::policy::a_delegate_that_answered_nothing_takes_nothing_away`

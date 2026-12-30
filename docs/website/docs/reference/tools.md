@@ -1171,7 +1171,7 @@ of capabilities, and gets back one report.
 |---|---|
 | `kind` | `reader`, `checker` or `worker`, or the name of a [definition](../customize/agents.md). Only the kinds the run's own capabilities reach are offered: a `checker` is not offered the `worker`, and a `spawns:` line in a definition narrows the list further |
 | `task` | the whole of what the spawning planner tells the delegate; a person may type guidance for one running delegate later, which it reads at its next round |
-| `each` | optional; starts one delegate per entry, each told `task` followed by its own entry. An entry is a string or an object of `task`, `kind`, `model`, `effort` and `budget`; a key left out takes the call's value, and a refusal names the entry and starts none. One call starts at most eight; a further call with the same `task` starts more |
+| `each` | optional; starts one delegate per entry, each told `task` followed by its own entry. An entry is a string or an object of `task`, `kind`, `model`, `effort`, `budget` and `after`; a key left out takes the call's value, and a refusal names the entry and starts none. `after` makes an entry wait for an earlier one (see [A fan-out with `each`](#a-fan-out-with-each)). One call starts at most eight; a further call with the same `task` starts more |
 | `mcp_servers` | optional; the [MCP servers](../customize/mcp-servers.md) a `worker` keeps, out of the ones its parent may call. `[]` keeps none |
 | `budget` | optional; the most tokens each delegate may spend, as `500000`, `500k` or `2m`. Every request counts the whole conversation so far, so a figure buys a few dozen requests, not a few dozen thousand tokens of reading: `2m` is about thirty requests at 70k tokens each. It can only lower the budget a [definition](../customize/agents.md) sets |
 | `wake_after` | optional; how many of this call's delegates have to end before the planner is asked again, 1 unless given. A figure at or above the number of delegates the call starts means all of them |
@@ -1324,6 +1324,17 @@ part-way starts the ones that fit and says how many did not start, and why.
 
 ```json
 {"kind": "reader", "task": "Review it.", "each": ["a.rs", {"task": "run tests", "kind": "checker"}]}
+```
+
+**An entry can wait for an earlier one.** `after` is the position of an earlier entry of the same
+list, counting from 1. The entry's delegate starts when that one's delegate finishes, with no
+request to the planner between, and is given its report as a message of its own, under the label the
+report carries. If the delegate it waits for does not finish (it is stopped, fails, or runs out of
+rounds or budget), the entry is not started and the planner is told. The entry's kind, tools, budget
+and checkout come from the call, never from the report.
+
+```json
+{"kind": "worker", "task": "Do your step.", "each": ["write notes.txt with three lines", {"task": "count the lines of notes.txt", "kind": "checker", "after": 1}]}
 ```
 
 ## A call's total budget

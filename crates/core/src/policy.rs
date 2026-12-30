@@ -14679,6 +14679,19 @@ fn a_team_message_fits(text: usize, fields: usize, most: usize) -> bool {
     fields <= most && text <= most - fields
 }
 
+/// Whether `after`, the position an entry of `each` names counting from one, is that of an entry
+/// before the one at `at`, counting from zero (DELEGATE-73). Both are positions in the planner's
+/// own list. An entry that may only wait for an earlier one cannot be part of a cycle.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> 1 <= after && after <= at,
+        (1 <= after && after <= at) ==> r,
+))]
+pub fn names_an_earlier_entry(after: u64, at: u64) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    1 <= after && after <= at
+}
+
 /// Whether a message of `count` reference ids fits the cap of `most` (DELEGATE-45). The count is
 /// the length of the planner's own list, which is not read for anything else here.
 ///

@@ -4111,7 +4111,56 @@ the two share stops without handing anything back, the trail records that no rev
 `verified-by: bravebot_agent::turn::a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were`
 `verified-by: bravebot_core::policy::an_untrusted_run_is_approved_no_reviewer`
 
+<a id="DELEGATE-73"></a>
+### DELEGATE-73: an entry may wait for an earlier one of the same call, and the driver starts it
+
+An entry of `each` with `after` ([AGENT-5](tools/spawn-agent.md#AGENT-5)) is not started by the
+call. The call names the entry it waits for by its position, which must be an earlier one, so no
+cycle can be written and no name can be unknown; anything else refuses the whole call. An entry
+waits for one other, and only for one of its own call.
+
+When the driver records the delegate it waits for as having finished, it starts the entry before
+asking the planner for anything. The end that starts an entry does not count toward `wake_after`
+([DELEGATE-17](#DELEGATE-17)): the planner is asked when the call's ends that start nothing reach
+the number, and waiting entries count among the call's delegates that have not ended. The start is
+an ordinary one. The entry's kind, tools, model, effort, budget and checkout are read from the
+call's own arguments, it passes the delegate gate then, it takes its number then, and its share of
+`total_budget` ([AGENT-11](tools/spawn-agent.md#AGENT-11)) was set aside when the call was made.
+Where the ceiling on running delegates is full ([DELEGATE-7](#DELEGATE-7)) the entry waits for one
+of the turn's delegates to end.
+
+The delegate is given the report of the one it waited for in a message of its own, after its task,
+with the label the producing delegate's context gave it, as a task of a team is given its
+dependencies' reports ([DELEGATE-40](#DELEGATE-40)): a trusted report is shown with its label
+named, and any other is a reference. The report is never added to the task, and the driver reads
+nothing in it. The planner is still given every report as usual.
+
+A dependency that did not finish leaves the entry unstarted, and every entry waiting for that one,
+and the planner is told which in the driver's words. "Finished" is the driver's own record of how
+the run ended ([DELEGATE-37](#DELEGATE-37)). Waiting entries are likewise dropped, and said to be,
+when the turn is stopped, has no more tool calls, or has reached a limit a person gave the run.
+A turn does not end while an entry waits to be started. Waiting entries belong to the turn and are
+never saved with the session. None of this uses the swarm board, and it is the same with `swarm` on
+or off.
+
+**Why.** Without it a planner that wants one delegate after another spends a request at each end to
+read a report and make the next call, and copies the report into that call's words.
+
+`verified-by: bravebot_agent::turn::an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_request_between`
+`verified-by: bravebot_agent::turn::an_entry_after_a_delegate_that_did_not_finish_is_not_started_and_the_planner_is_told`
+`verified-by: bravebot_agent::turn::a_waiting_entry_the_ceiling_refuses_starts_when_a_place_frees`
+`verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_once_the_run_has_reached_its_limit`
+`verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_with_too_little_of_the_time_limit_left`
+`verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_once_the_run_has_no_tool_calls_left`
+`verified-by: bravebot_agent::turn::a_stop_as_a_delegate_ends_starts_nothing_that_waited_for_it`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_waiting_entry_is_not_started_or_checked_out_and_keeps_its_share`
+
 ## Known costs
+
+- **An entry that waits for an isolated worker does not see the worker's files.** Each checkout is
+  made from the working directory, and a worker's changes stay in its own checkout until they are
+  applied. The waiting delegate has the worker's report and not its files.
 
 - **A goal is judged from the delegate's transcript and counts, not from the world.** The judge
   cannot run a command or open a file, so a condition the transcript can never show ("the code is

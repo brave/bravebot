@@ -855,6 +855,14 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             reporter
                 .narration("the tool budget was spent, so the last calls were not run".to_string());
         }
+        // Nothing more is started, so what waits for another is dropped and said so
+        // (DELEGATE-73).
+        drop_waiting_entries(
+            state,
+            conversation,
+            reporter,
+            "the turn has spent its tool budget.",
+        );
         // Waited for even here, where the planner will not read what they say. They are
         // writing to a person's workspace, and a turn that reported itself finished while
         // that was still going would be reporting something untrue.
@@ -911,6 +919,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
                 state.scheduled_target.map(|n| (conversation.board(), n)),
                 state.team_pools.has_tickets(),
                 &|| state.team_pools.granted_since_start_pass(),
+                an_entry_is_ready(state),
             ) {
                 return Ok(AfterReply::Reschedule);
             }
@@ -1611,13 +1620,12 @@ pub(super) fn running_of(
 /// Start the delegates a call asked for, each on a thread of the turn's scope.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "the arguments are the turn's scope, the delegates to start and each collaborator a delegate thread borrows, and the body is one pass that seeds each thread and records it as working"
+    reason = "the turn's scope, the delegates to start and each collaborator a delegate thread borrows are each a separate borrow of a separate owner"
 )]
 pub(super) fn start_delegates<'scope, 'env, S, C, R>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
     started: Vec<(DelegateId, crate::delegate::Seeded)>,
-    wake_after: usize,
+    batch: &super::Batch,
     delegates: &mut Vec<Working<'scope>>,
     servers: Option<&crate::lsp::LanguageServers>,
     confirming: &'scope crate::shared::Lent<'_, C>,
@@ -1650,15 +1658,11 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
     // started, which is the one its parent was asking at the time.
     let spawning_model = turn_model.clone();
     let spawning_effort = effort;
-    // One call's delegates are one batch, named by the first of them (DELEGATE-17).
-    let size = started.len();
-    let Some(lead) = started.first().map(|(lead, _)| *lead) else {
-        return;
-    };
-    let batch = super::Batch::of_call(lead, size, wake_after);
+    // One call's delegates are one batch, named by the first of them (DELEGATE-17). An entry
+    // that started late keeps the batch of its call (DELEGATE-73).
     // The first delegate's first request goes out at once and the others' wait for it, so they
-    // read the prefix it wrote (DELEGATE-35). From the call's size alone.
-    let orders = crate::delegate::FirstRequest::for_call(size);
+    // read the prefix it wrote (DELEGATE-35). From how many start together alone.
+    let orders = crate::delegate::FirstRequest::for_call(started.len());
     for ((id, mut seeded), order) in started.into_iter().zip(orders) {
         seeded.first_request = order;
         // What this turn gives a delegate it starts, and the reviewer of its work alike.
@@ -1830,7 +1834,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
             rounds,
             budget,
             stop,
-            batch,
+            batch: batch.clone(),
             handle,
         });
     }
@@ -3226,6 +3230,10 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
                 *id,
             ));
         }
+        let Some((lead, _)) = seeded.first().map(|(id, seeded)| (*id, seeded)) else {
+            continue;
+        };
+        let batch = super::Batch::of_call(lead, seeded.len(), 1);
         let record = crate::swarm_record::for_run(
             &mut state.swarm_record,
             &mut state.swarm_record_tried,
@@ -3240,7 +3248,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         start_delegates(
             scope,
             seeded,
-            1,
+            &batch,
             delegates,
             state.servers.as_deref(),
             confirming,
@@ -3259,6 +3267,216 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         );
     }
     reporter.board_changed(conversation.board().snapshot());
+}
+
+/// Whether some entry's dependency has finished and the entry has not started (DELEGATE-73).
+pub(super) fn an_entry_is_ready(state: &State<'_>) -> bool {
+    state.chains.iter().any(|batch| {
+        batch
+            .chain
+            .as_ref()
+            .is_some_and(|chain| chain.borrow().has_ready())
+    })
+}
+
+/// Every entry that still waits for another will not start, for the reason `why`.
+pub(super) fn drop_waiting_entries<R: Reporter>(
+    state: &mut State<'_>,
+    conversation: &mut Conversation,
+    reporter: &mut R,
+    why: &str,
+) -> bool {
+    let mut dropped = false;
+    for batch in &state.chains {
+        let Some(chain) = &batch.chain else {
+            continue;
+        };
+        let count = chain.borrow().unstarted();
+        for said in chain.borrow_mut().drop_waiting(why) {
+            conversation.push_composed_from(
+                Message::user(said),
+                Composed::Notice,
+                Provenance::Driver,
+            );
+            dropped = true;
+        }
+        if count > 0 {
+            reporter.narration(t!(delegation_entries_not_started, count = count).to_string());
+        }
+    }
+    dropped
+}
+
+/// Start each entry of a `spawn_agent` call whose dependency has finished (DELEGATE-73).
+///
+/// The entry goes through the same gate as one started by the call, when it starts, with the
+/// call's own arguments. Where the delegate ceiling is full it waits for one of this run's own
+/// delegates to end; with none working there is nothing to wait for, so it is refused. Returns
+/// whether the planner was told that an entry will not start.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the turn's inputs, plan and state, the two stores and the delegate handles are each a separate borrow of a separate owner"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one waiting entry is gated, started and recorded in order, and much of the length is the argument lists of the calls that take the turn's borrows"
+)]
+pub(super) fn start_waiting_entries<'scope, 'env, S, C, R, P, K>(
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    inputs: Inputs<'scope>,
+    plan: &Plan<'scope>,
+    state: &mut State<'_>,
+    system: &Prompt,
+    policy: &mut Policy<'_, K>,
+    conversation: &mut Conversation,
+    reporter: &mut P,
+    delegates: &mut Vec<Working<'scope>>,
+    confirming: &'scope crate::shared::Lent<'_, C>,
+    reporting: &'scope crate::shared::Lent<'_, R>,
+    recording: &'scope crate::shared::Lent<'_, S>,
+) -> bool
+where
+    S: Sink + ?Sized + Send,
+    C: Confirmer + ?Sized + Send,
+    R: Reporter + ?Sized + Send,
+    P: Reporter,
+    K: Sink,
+{
+    let Inputs {
+        config,
+        egress,
+        workspace,
+        task,
+        cancel,
+        ..
+    } = inputs;
+    // Read before the person's stop is, so a stopped turn starts nothing.
+    if cancel.is_cancelled() || task.stop.as_ref().is_some_and(|stop| stop.is_requested()) {
+        return drop_waiting_entries(state, conversation, reporter, "the turn was stopped.");
+    }
+    // A limit that ends the turn's own work starts no more delegates. The report just collected
+    // may be what reached it.
+    if !state.may_call_tools {
+        return drop_waiting_entries(
+            state,
+            conversation,
+            reporter,
+            "the turn has no more tool calls.",
+        );
+    }
+    if token_limit_reached(task, state)
+        .or_else(|| time_limit_reached(task, state))
+        .is_some()
+    {
+        return drop_waiting_entries(
+            state,
+            conversation,
+            reporter,
+            "the run has reached its limit.",
+        );
+    }
+    let mut refused = false;
+    for batch in state.chains.clone() {
+        let Some(chain) = batch.chain.clone() else {
+            continue;
+        };
+        loop {
+            let Some(ready) = chain.borrow().next_ready() else {
+                break;
+            };
+            let at = ready.at;
+            let outcome = {
+                let delegate_may_delegate = task.delegate.as_ref().is_some_and(|spec| {
+                    super::setup::delegate_may_delegate(spec, policy.delegates())
+                });
+                let (quarantine, reads) = conversation.for_a_tool();
+                let mut tools = tools_for_a_call(
+                    inputs,
+                    plan,
+                    &mut *state,
+                    quarantine,
+                    reads,
+                    &[],
+                    &[],
+                    &crate::interjections::Arrival::never(),
+                    delegate_may_delegate,
+                    false,
+                    None,
+                    reserved_by(delegates),
+                    running_of(delegates),
+                );
+                tools::start_entry(policy, &mut tools, reporter, ready)
+            };
+            let seeded = match outcome {
+                tools::TaskStart::Started(seeded) => seeded,
+                tools::TaskStart::WaitsForAPlace if !delegates.is_empty() => break,
+                tools::TaskStart::WaitsForAPlace => {
+                    let said = chain.borrow_mut().refused(
+                        at,
+                        "there is no free place for a delegate and none of yours is working.",
+                    );
+                    conversation.push_composed_from(
+                        Message::user(said),
+                        Composed::Notice,
+                        Provenance::Driver,
+                    );
+                    refused = true;
+                    continue;
+                }
+                tools::TaskStart::Refused(why) => {
+                    let said = chain.borrow_mut().refused(at, &why);
+                    conversation.push_composed_from(
+                        Message::user(said),
+                        Composed::Notice,
+                        Provenance::Driver,
+                    );
+                    refused = true;
+                    continue;
+                }
+            };
+            if let Some((id, _)) = seeded.first() {
+                chain.borrow_mut().started(at, *id);
+            }
+            let inherited = super::Inherited {
+                parent_may_answer: state.kind_may_answer
+                    && super::Inherited::may_answer(&state.offered),
+                tools: state.offered.clone(),
+                system: system.clone().without_trusted("kept facts"),
+            };
+            let record = crate::swarm_record::for_run(
+                &mut state.swarm_record,
+                &mut state.swarm_record_tried,
+                &mut state.swarm_record_unopened,
+                config.swarm,
+                task.delegate.is_some(),
+                workspace.state_directory(),
+                state.swarm_began,
+            )
+            .cloned();
+            crate::swarm_record::trace_an_unopened_record(&mut state.swarm_record_unopened, policy);
+            start_delegates(
+                scope,
+                seeded,
+                &batch,
+                delegates,
+                state.servers.as_deref(),
+                confirming,
+                reporting,
+                recording,
+                config,
+                egress,
+                workspace,
+                task,
+                cancel,
+                plan.premium_key,
+                &state.turn_model,
+                state.effort,
+                &inherited,
+                record.as_ref(),
+            );
+        }
+    }
+    refused
 }
 
 /// A task of a checkpoint as the question names it: its id, the attempt the driver is on and the
@@ -3589,26 +3807,43 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         )
         .cloned(),
     };
-    start_delegates(
-        scope,
-        std::mem::take(&mut output.delegate),
-        output.wake_after,
-        delegates,
-        state.servers.as_deref(),
-        confirming,
-        reporting,
-        recording,
-        config,
-        egress,
-        workspace,
-        task,
-        cancel,
-        plan.premium_key,
-        &state.turn_model,
-        state.effort,
-        &inherited,
-        record.as_ref(),
-    );
+    let started = std::mem::take(&mut output.delegate);
+    // A call with entries that wait counts them in its batch from the start, and the turn keeps
+    // that batch until it ends (DELEGATE-73).
+    let batch = started.first().map(|(lead, _)| {
+        let lead = *lead;
+        match output.chain.take() {
+            Some(call) => {
+                let batch = super::Batch::chained(lead, call);
+                state.chains.push(batch.clone());
+                batch
+            }
+            None => super::Batch::of_call(lead, started.len(), output.wake_after),
+        }
+    });
+    // A call that started nothing has nothing to hand on.
+    if let Some(batch) = batch {
+        start_delegates(
+            scope,
+            started,
+            &batch,
+            delegates,
+            state.servers.as_deref(),
+            confirming,
+            reporting,
+            recording,
+            config,
+            egress,
+            workspace,
+            task,
+            cancel,
+            plan.premium_key,
+            &state.turn_model,
+            state.effort,
+            &inherited,
+            record.as_ref(),
+        );
+    }
     state.spent.stalled += stalled;
     // Blocked at the file-authority boundary, which is neither the call's work nor a person's
     // answer: a call is held there while another effect, or a delegate's, finishes. Clamped to

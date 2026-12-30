@@ -2000,7 +2000,8 @@ fn table(
                             "One delegate per entry, told the task and its entry; at most \
                              {MAX_FANOUT} delegates per call; a further call starts more. An \
                              entry is text or an object setting its own task, kind, model, \
-                             effort, budget, else the call's apply."
+                             effort, budget, else the call's apply; after, an earlier entry's \
+                             place from 1, starts it with that one's report when it finishes."
                         ),
                         "items": {
                             "anyOf": [
@@ -2015,7 +2016,8 @@ fn table(
                                         },
                                         "model": {"type": "string"},
                                         "effort": {"type": "string", "enum": effort_words()},
-                                        "budget": {"type": "string"}
+                                        "budget": {"type": "string"},
+                                        "after": {"type": "integer"}
                                     },
                                     "additionalProperties": false
                                 }

@@ -21,6 +21,7 @@ pub mod bedrock_refusals;
 pub mod bots;
 pub mod breakdown;
 pub mod calendar;
+mod chain;
 pub mod chatgpt;
 pub mod classifier;
 pub mod cmdline;

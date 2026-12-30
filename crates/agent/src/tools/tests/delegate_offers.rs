@@ -2728,11 +2728,71 @@ fn each_entry_with_unknown_key_is_refused_naming_it_and_starts_none() {
             "each": [{"task": "a"}, {"task": "b", "colour": "red"}]
         }),
         "error: entry 2 of 'each' names 'colour', which an entry may not set; \
-         an entry may set task, kind, model, effort, budget",
+         an entry may set task, kind, model, effort, budget, after",
     );
     assert_refused_starting_none(
         &json!({"kind": "reader", "task": "t", "each": [{"kind": "reader", "colour": 1}, "b"]}),
         "error: entry 1 of 'each' names 'colour'",
+    );
+}
+
+/// DELEGATE-73, AGENT-5. `after` names an earlier entry of the same list by its place, so a name
+/// that is the entry itself, a later one, 0, outside the list or no whole number refuses the
+/// whole call naming the entry, and nothing starts. No cycle can then be written.
+///
+/// Rejects: accepting any entry of the list, which lets two wait for each other, and one that
+/// starts the earlier entries before refusing the later one.
+#[test]
+fn an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none() {
+    for named in [
+        json!(2),
+        json!(3),
+        json!(0),
+        json!(9),
+        json!(-1),
+        json!(1.5),
+        json!("1"),
+        json!([1]),
+    ] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "reader", "task": "t",
+                "each": ["a", {"task": "b", "after": named}, "c"]
+            }),
+            "error: entry 2 of 'each' must give 'after' as the position in 'each', counting \
+             from 1, of an earlier entry",
+        );
+    }
+    assert_refused_starting_none(
+        &json!({"kind": "reader", "task": "t", "each": [{"after": 1}, "b"]}),
+        "error: entry 1 of 'each' must give 'after'",
+    );
+}
+
+/// DELEGATE-73, AGENT-11. A waiting entry is not started by the call, holds no checkout yet, and
+/// its share of `total_budget` was set aside when the call was made.
+///
+/// Rejects: starting it at once, making its checkout with the others, so it would not hold what
+/// was written while it waited, and dividing the total over the started entries alone.
+#[test]
+fn a_waiting_entry_is_not_started_or_checked_out_and_keeps_its_share() {
+    let ran = fan_out_in(
+        &json!({
+            "kind": "checker", "task": "t", "isolation": "checkout", "total_budget": "100k",
+            "each": [{"task": "a"}, {"task": "b", "after": 1}]
+        }),
+        true,
+    );
+    assert!(!ran.failed, "{}", ran.told);
+    let budgets: Vec<Option<u64>> = ran.started.iter().map(|one| one.budget).collect();
+    assert_eq!(budgets, [Some(50_000)], "{}", ran.told);
+    assert_eq!(ran.made.len(), 1, "{:?}", ran.made);
+    assert!(ran.removed.is_empty(), "{:?}", ran.removed);
+    assert!(
+        ran.told
+            .contains("Entry 2 has not started: the driver starts it when entry 1, delegate d1,"),
+        "{}",
+        ran.told
     );
 }
 

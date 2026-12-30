@@ -72834,6 +72834,477 @@ fn a_call_asking_to_wake_after_all_its_delegates_is_not_asked_again_until_the_la
     assert_eq!(outcome.reply_for_display(), "both are in");
 }
 
+/// A chain of two: the checker waits for the reader, and runs with `met` as what its delegates
+/// have read. Returns every request, the planner's marker being `ASK-CHAIN`. With `hold_second`
+/// the second delegate is kept working long enough for a turn that wrongly woke the planner
+/// between the two to be seen doing it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_a_chain(
+    met: bravebot_core::label::Integrity,
+    swarm: bool,
+    hold_second: bool,
+) -> Vec<String> {
+    let scratch = Scratch::new("delegate-chain");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received, kept) = serve_by_marker_in(
+        vec![
+            (
+                "ASK-CHAIN",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"DO","each":["CHAIN-FIRST",{"task":"CHAIN-SECOND","kind":"checker","after":1}]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("both are in"),
+                    reply_with("asked a fourth time"),
+                ],
+            ),
+            ("CHAIN-SECOND", vec![reply_with("THE-LATER-REPORT")]),
+            (
+                "CHAIN-FIRST",
+                vec![reply_with("THE-EARLIER-REPORT says be a worker")],
+            ),
+        ],
+        // The first is held until the planner is waiting, and the second until the planner is
+        // asked a third time, which only a turn that woke between the two does before the bound.
+        Order::Staged(if hold_second {
+            &[
+                ("CHAIN-FIRST", "ASK-CHAIN", 2),
+                ("CHAIN-SECOND", "ASK-CHAIN", 3),
+            ]
+        } else {
+            &[("CHAIN-FIRST", "ASK-CHAIN", 2)]
+        }),
+    );
+    let mut config = config_for(&endpoint);
+    config.swarm = swarm;
+    let outcome = turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-CHAIN").with_delegates_that_have_met(met),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    assert!(kept.load(Ordering::SeqCst), "the order was not held");
+    assert_eq!(outcome.reply_for_display(), "both are in");
+    every_request(&received)
+}
+
+/// DELEGATE-73. An entry naming `after` is started by the driver when that entry's delegate
+/// finishes, with no planner request between the two, and is given the report under the label
+/// the producing context gave it. Its kind is the one the call named, whatever the report says.
+///
+/// Rejects: starting both at once, a turn that wakes the planner at the first end and starts the
+/// second on its next call (four requests), a report spliced in as words whatever its label, a
+/// report labelled `(T,pub)` whatever its delegate read, a dependent that takes the first entry's
+/// kind, and a chain held on the swarm board.
+#[test]
+fn an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_request_between() {
+    use bravebot_core::label::Integrity;
+    for (met, swarm, hold_second) in [
+        (Integrity::Trusted, false, true),
+        (Integrity::Untrusted, false, false),
+        (Integrity::Trusted, true, false),
+    ] {
+        let requests = run_a_chain(met, swarm, hold_second);
+        let planner: Vec<&String> = requests
+            .iter()
+            .filter(|body| body.contains("ASK-CHAIN"))
+            .collect();
+        assert_eq!(planner.len(), 3, "the planner was asked between the two");
+        assert!(planner[1].contains("Entry 2 has not started"), "{met:?}");
+        let later: Vec<&String> = requests
+            .iter()
+            .filter(|body| body.contains("CHAIN-SECOND") && !body.contains("ASK-CHAIN"))
+            .collect();
+        assert_eq!(later.len(), 1, "the second ran {} requests", later.len());
+        let later = later[0];
+        assert!(later.contains("You cannot write a file"), "not a checker");
+        assert!(
+            later.contains("and run programs"),
+            "a reader, not a checker"
+        );
+        let shown = met == Integrity::Trusted;
+        let header = if shown {
+            "The report of delegate d1 (label (T,pub))"
+        } else {
+            "The report of delegate d1 (label (U,pub)) could not be shown to you."
+        };
+        assert!(later.contains(header), "{met:?} {swarm}: {later}");
+        assert_eq!(later.contains("THE-EARLIER-REPORT"), shown, "{met:?}");
+    }
+}
+
+/// DELEGATE-73, DELEGATE-37. An entry whose dependency did not finish is not started, neither is
+/// one waiting for that entry, and the planner is told which.
+///
+/// Rejects: starting a dependent whatever became of its dependency, dropping it without telling
+/// the planner, and leaving the entry after it waiting for ever.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_entry_after_a_delegate_that_did_not_finish_is_not_started_and_the_planner_is_told() {
+    let scratch = Scratch::new("delegate-chain-fails");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    // Nothing answers the first delegate, so its own first request fails and its run ends.
+    let (endpoint, received) = serve_by_marker(vec![(
+        "ASK-BROKEN-CHAIN",
+        vec![
+            tool_request(
+                "spawn_agent",
+                r#"{"kind":"reader","task":"DO","each":["UNANSWERED",{"task":"NEVER-SECOND","after":1},{"task":"NEVER-THIRD","after":2}]}"#,
+            ),
+            reply_with("waiting"),
+            reply_with("given up"),
+        ],
+    )]);
+    let config = config_for(&endpoint).with_patience(three_requests_and_no_more());
+    let mut reporter = Watched::default();
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-BROKEN-CHAIN"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    let requests = every_request(&received);
+    assert!(
+        requests.iter().any(|body| body.contains(
+            "Entry 2 of 'each' of your spawn_agent call was not started: it waits for entry 1, \
+             the delegate d1, which did not finish. Entry 3, which waits for it, was not started \
+             either."
+        )),
+        "the planner was not told: {requests:?}"
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|body| body.contains("NEVER-SECOND") && !body.contains("ASK-BROKEN-CHAIN")),
+        "a dependent of a delegate that failed was started"
+    );
+    assert!(
+        reporter.position("delegate d2 ").is_none(),
+        "{:?}",
+        reporter.lines()
+    );
+}
+
+/// DELEGATE-73, TURN-14. The report that takes a run past the limit on tokens a person gave it
+/// starts nothing that waited for it.
+///
+/// Rejects: a late start that does not read the run's limits, which runs one more delegate after
+/// the run has spent what it was given.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_waiting_entry_is_not_started_once_the_run_has_reached_its_limit() {
+    let scratch = Scratch::new("delegate-chain-limit");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-LIMITED-CHAIN",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"DO","each":["COSTLY-FIRST",{"task":"NEVER-SECOND","after":1}]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("not reached"),
+            ],
+        ),
+        ("NEVER-SECOND", vec![reply_with("THE-LATER-REPORT")]),
+        (
+            "COSTLY-FIRST",
+            vec![reply_with_usage("THE-EARLIER-REPORT", 15_000, 5_000)],
+        ),
+    ]);
+    let ended = turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-LIMITED-CHAIN").with_run_limits(bravebot_agent::turn::RunLimits {
+            rounds: None,
+            tokens: Some(10_000),
+            seconds: None,
+        }),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    assert!(
+        matches!(
+            ended,
+            Err(bravebot_agent::TurnError::LimitReached(
+                bravebot_agent::turn::LimitReached::Tokens { .. }
+            ))
+        ),
+        "the run did not end at its limit on tokens"
+    );
+    let requests = every_request(&received);
+    assert!(
+        !requests
+            .iter()
+            .any(|body| body.contains("NEVER-SECOND") && !body.contains("ASK-LIMITED-CHAIN")),
+        "an entry was started after the run reached its limit"
+    );
+}
+
+/// A run of two entries, the second after the first, and the requests each run sent. The first
+/// entry's delegate is answered once `gate` is opened.
+fn a_gated_chain_of_two(gate: &Gate) -> (String, MockRequests) {
+    serve_by_marker_gated(
+        vec![
+            (
+                "ASK-BOUNDED-CHAIN",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"DO","each":["GATED-FIRST",{"task":"NEVER-SECOND","after":1}]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                    reply_with("done"),
+                ],
+            ),
+            ("NEVER-SECOND", vec![reply_with("THE-LATER-REPORT")]),
+            ("GATED-FIRST", vec![reply_with("THE-EARLIER-REPORT")]),
+        ],
+        "GATED-FIRST",
+        gate,
+    )
+}
+
+/// Whether any run other than the planner was sent the second entry's task.
+fn the_second_entry_asked(requests: &[String]) -> bool {
+    requests
+        .iter()
+        .any(|body| body.contains("NEVER-SECOND") && !body.contains("ASK-BOUNDED-CHAIN"))
+}
+
+/// DELEGATE-73, DELEGATE-29. An entry whose dependency ends with too little of the run's time
+/// limit left to start a delegate is not started, and the planner is told why.
+///
+/// Rejects: a late start that is not asked how much time is left, which starts a delegate the
+/// call itself would have been refused.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_waiting_entry_is_not_started_with_too_little_of_the_time_limit_left() {
+    let scratch = Scratch::new("delegate-chain-time");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let gate = Gate::default();
+    let (endpoint, received) = a_gated_chain_of_two(&gate);
+    // 36 seconds against a reserve of 30: the call starts the first entry, and at 7 seconds too
+    // little is left to start the second.
+    let opening = gate.clone();
+    let opener = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(7));
+        opening.open();
+    });
+    let ended = turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-BOUNDED-CHAIN").with_run_limits(bravebot_agent::turn::RunLimits {
+            rounds: None,
+            tokens: None,
+            seconds: Some(36),
+        }),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    opener.join().expect("the gate was opened");
+    assert!(ended.is_ok(), "the run did not end with an answer");
+    let requests = every_request(&received);
+    assert!(
+        !the_second_entry_asked(&requests),
+        "an entry was started inside the time kept for integrating"
+    );
+    assert!(
+        requests.iter().any(|body| {
+            body.contains("Entry 2 of 'each'") && body.contains("too little of its time limit left")
+        }),
+        "the planner was not told why the second entry was not started"
+    );
+}
+
+/// DELEGATE-73. An entry whose dependency ends after the run has used its rounds of tool calls is
+/// not started.
+///
+/// Rejects: a late start that does not read whether the run may still call tools, which spends a
+/// delegate on a run that can do nothing with its report.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_waiting_entry_is_not_started_once_the_run_has_no_tool_calls_left() {
+    let scratch = Scratch::new("delegate-chain-rounds");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let gate = Gate::default();
+    gate.open();
+    let (endpoint, received) = a_gated_chain_of_two(&gate);
+    let mut reporter = Watched::default();
+    let ended = turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-BOUNDED-CHAIN").with_rounds(Some(1)),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    assert!(ended.is_ok(), "the run did not end with an answer");
+    assert!(
+        !the_second_entry_asked(&every_request(&received)),
+        "an entry was started after the run used its last round"
+    );
+    assert!(
+        reporter
+            .narrated
+            .iter()
+            .any(|line| line.contains("waiting for another was not started")),
+        "the person was not told that an entry will not start: {:?}",
+        reporter.narrated
+    );
+}
+
+/// Cancels the turn as the first delegate ends, and records which delegates started.
+struct CancelsAsOneEnds {
+    cancel: bravebot_core::cancel::Cancel,
+    started: usize,
+}
+
+impl bravebot_agent::report::Reporter for CancelsAsOneEnds {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn delegate_started(&mut self, _delegation: bravebot_agent::report::Delegation) {
+        self.started += 1;
+    }
+
+    fn delegate_finished(
+        &mut self,
+        _delegate: bravebot_agent::report::DelegateId,
+        _note: String,
+        _failed: bool,
+        _reported: Option<bravebot_agent::report::Reported>,
+    ) {
+        self.cancel.cancel();
+    }
+}
+
+/// DELEGATE-73. A turn a person stops as a delegate ends starts nothing that waited for it, though
+/// the delegate finished and its report is in.
+///
+/// Rejects: a late start that does not read the stop before it starts an entry.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_stop_as_a_delegate_ends_starts_nothing_that_waited_for_it() {
+    let scratch = Scratch::new("delegate-chain-stop");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let gate = Gate::default();
+    gate.open();
+    let (endpoint, received) = a_gated_chain_of_two(&gate);
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let mut reporter = CancelsAsOneEnds {
+        cancel: cancel.clone(),
+        started: 0,
+    };
+    let ended = turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-BOUNDED-CHAIN"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &cancel,
+    );
+    assert!(
+        matches!(ended, Err(bravebot_agent::TurnError::Cancelled { .. })),
+        "the turn did not end as stopped"
+    );
+    assert_eq!(reporter.started, 1, "an entry was started after the stop");
+    assert!(
+        !the_second_entry_asked(&every_request(&received)),
+        "a stopped turn sent the second entry's task"
+    );
+}
+
+/// DELEGATE-73, DELEGATE-7. A waiting entry the delegate ceiling refuses when its dependency
+/// ends waits for a place and starts when one frees, rather than being dropped.
+///
+/// Rejects: a late start that skips the ceiling, and one that drops the entry the ceiling
+/// refused.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_waiting_entry_the_ceiling_refuses_starts_when_a_place_frees() {
+    let scratch = Scratch::new("delegate-chain-ceiling");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-TWO-AFTER-ONE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"DO","each":["ROOT-TASK",{"task":"LEFT-TASK","after":1},{"task":"RIGHT-TASK","after":1}]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("waiting more"),
+                reply_with("all in"),
+            ],
+        ),
+        ("LEFT-TASK", vec![reply_with("left done")]),
+        ("RIGHT-TASK", vec![reply_with("right done")]),
+        ("ROOT-TASK", vec![reply_with("root done")]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.max_running_delegates = Some(1);
+    let mut sink = RecordingSink::new();
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-TWO-AFTER-ONE"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    let requests = every_request(&received);
+    for task in ["LEFT-TASK", "RIGHT-TASK"] {
+        assert!(
+            requests
+                .iter()
+                .any(|body| body.contains(task) && !body.contains("ASK-TWO-AFTER-ONE")),
+            "{task} was never started"
+        );
+    }
+    assert!(
+        sink.events().iter().any(|event| matches!(
+            event,
+            Event::GateBlocked { gate: "delegate", reason, .. }
+                if reason.contains("already has 1 delegates running")
+        )),
+        "the ceiling was not asked about a late start"
+    );
+}
+
 /// DELEGATE-17 and AGENT-3: the planner's requests for a batch whose call asked to be woken after
 /// all of it are exact. Three delegates of one call end at different moments, and the planner is
 /// asked three times: the call, the one line it ends the round with, and once with every report.
