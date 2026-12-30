@@ -5714,6 +5714,10 @@ mod tests {
             BackendError::NoGatewayToken {
                 provider: "openrouter".to_string(),
             },
+            BackendError::NoGatewayKeyFile {
+                provider: "openrouter".to_string(),
+                fault: bravebot_config::provider::KeyFileFault::Unreadable,
+            },
             BackendError::GoogleCloud(crate::gcloud::GcloudError::NotInstalled),
             BackendError::GoogleAccount(crate::google::GoogleFailure::NotSignedIn),
             BackendError::from(BedrockError::Credentials(CredentialError::NotInstalled))
