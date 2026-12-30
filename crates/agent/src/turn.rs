@@ -6357,6 +6357,13 @@ where
                 }
                 .map_err(|d| TurnError::Precommit(d.to_string()))?;
 
+                // Recorded where the slot is minted, from the name of the tool that filled it.
+                if let Presentation::Quarantined(reference) = &presented
+                    && output.tool == "fetch_url"
+                {
+                    policy.came_from_fetch(&reference.slot, conversation.quarantine());
+                }
+
                 // Only a slot a program printed may be offered to the user for reading, so
                 // the provenance is recorded here, where the slot is minted, together with
                 // the command as the person approved it.

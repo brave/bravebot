@@ -1883,3 +1883,27 @@ fn an_edit_is_offered_only_for_the_planners_own_text_in_a_trusted_context() {
     assert!(!offers_an_edit(true, Label::untrusted_private()));
     assert!(!offers_an_edit(false, Label::untrusted_public()));
 }
+
+/// WRITE-9 and TOOL-6. The refusal of a fetched body under a picture's name sends the planner
+/// to `download_url` only where the turn holds it, to `load_tool` where the turn holds it back,
+/// and names neither elsewhere.
+#[test]
+fn the_refusal_of_a_fetched_body_names_download_url_only_as_the_list_allows() {
+    use crate::tools::{Beside, Named, SlotId, fetched_body_refusal};
+
+    let said =
+        |beside| fetched_body_refusal(&SlotId::new("ref:1"), "image/png", "shot.png", beside);
+    let held = said(Beside::every());
+    assert!(
+        held.ends_with("Nothing was written. Save the URL with download_url."),
+        "{held}"
+    );
+
+    let without = Beside::every().without(Named::DownloadUrl);
+    let held_back = said(without.with_loadable(&["download_url".to_string()]));
+    assert!(held_back.contains("load_tool"), "{held_back}");
+    assert!(!held_back.contains("download_url"), "{held_back}");
+
+    let absent = said(without);
+    assert!(absent.ends_with("Nothing was written."), "{absent}");
+}
