@@ -175,3 +175,48 @@ test('text is written as the UTF-8 the Rust client reads, including a lone surro
     assert.deepEqual([...utf8(text)], [...encoder.encode(text)], JSON.stringify(text))
   }
 })
+
+/** Counts the calls that let go of a session's subscription, for the length of `run`. */
+async function countingUnsubscribes(run: (count: () => number) => Promise<void>): Promise<void> {
+  const original = WasmSession.prototype.unsubscribe
+  let calls = 0
+  WasmSession.prototype.unsubscribe = function (this: WasmSession, number: number) {
+    calls++
+    return original.call(this, number)
+  }
+  try {
+    await run(() => calls)
+  } finally {
+    WasmSession.prototype.unsubscribe = original
+  }
+}
+
+test('a session that closed lets go of its subscription, and one whose close failed keeps it', async () => {
+  await countingUnsubscribes(async (count) => {
+    const closed = aBridge((request) => request.method === 'session.close' ? { ok: { saved: 'yes' } } : null)
+    const session = await closed.client.createSession({ workspace: 'work' })
+    await session.close()
+    await settle()
+    assert.equal(count(), 1)
+
+    const refused = aBridge((request) => request.method === 'session.close' ? { error: { code: 'busy', message: 'later' } } : null)
+    const open = await refused.client.createSession({ workspace: 'work' })
+    await assert.rejects(open.close(), RpcError)
+    await settle()
+    assert.equal(count(), 1, 'a session whose close failed is still listened to')
+  })
+})
+
+test('a session the host ended is let go of even when nobody listens to it', async () => {
+  await countingUnsubscribes(async (count) => {
+    const { client, session } = await aSession()
+    client.receive(JSON.stringify({ event: 'session.view.update', session: 's1', data: { sequence: 1, turn: 0, target: 0, status: 'detached', pending: null, rows: [] } }) + '\n')
+    await settle()
+    assert.equal(session.view.ended?.reason, 'detached')
+    assert.equal(count(), 1)
+    // Told again of nothing: a later event for the session changes nothing and lets go of nothing more.
+    client.receive(JSON.stringify({ event: 'session.view.update', session: 's1', data: { sequence: 2, turn: 0, target: 0, status: 'idle', pending: null, rows: [] } }) + '\n')
+    await settle()
+    assert.equal(count(), 1)
+  })
+})

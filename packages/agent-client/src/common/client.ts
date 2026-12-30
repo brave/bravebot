@@ -103,6 +103,8 @@ function convert(error: unknown): Error {
 interface Guard {
   /** Whether the module trapped, after which it is not called again. */
   dead(): boolean
+  /** The session has ended, so the client no longer needs to keep it. */
+  done(session: Session): void
   /** Runs a call that gives a promise, and settles with what it gives, read, or with the failure as an error. */
   call<T>(run: () => Promise<unknown>, read: (value: unknown) => T): Promise<T>
   /** Runs a call that gives its result at once. */
@@ -125,6 +127,7 @@ class Session implements AgentSession {
   /** The last view read, kept when the module changes it so the view can end where it was if the module is lost. */
   #last: ViewState | null = null
   readonly #subscription: number
+  #released = false
   /** The startup question and the devices as last read, kept so they can still be read once the module is lost. */
   #trust: JsonValue | null = null
   #watching: readonly string[] = []
@@ -138,6 +141,35 @@ class Session implements AgentSession {
     this.#subscription = guard.sync(() => session.subscribe(() => this.#changed()))
     this.#read()
     this.#remember()
+  }
+
+  #ended(): boolean {
+    try {
+      return this.#guard.sync(() => this.#core.ended()) as boolean
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Lets go of what the module keeps for this session: its subscription and the function behind it.
+   * The view, the startup question and the devices stay readable as they were. Done once, a turn
+   * after the change that ended the session, since the module is calling this session's listener
+   * when it ends.
+   */
+  #release(): void {
+    if (this.#released) return
+    this.#released = true
+    void Promise.resolve().then(() => {
+      if (!this.#guard.dead()) {
+        try {
+          this.#guard.sync(() => this.#core.unsubscribe(this.#subscription))
+        } catch {
+          // A client that was lost in the meantime has nothing left to let go of.
+        }
+      }
+      this.#guard.done(this)
+    })
   }
 
   get view(): ViewState {
@@ -201,12 +233,17 @@ class Session implements AgentSession {
   }
 
   close(): Promise<CloseOutcome> {
-    return this.#guard.call(() => this.#core.close(), parse<CloseOutcome>)
+    const closing = this.#guard.call(() => this.#core.close(), parse<CloseOutcome>)
+    // A session that closed is not driven again. One whose close failed stays open, and is let go
+    // of when its view ends.
+    closing.then(() => this.#release(), () => undefined)
+    return closing
   }
 
   /** The module changed the view: forget what was read, and tell the listeners. */
   #changed(): void {
     this.#view = undefined
+    if (!this.#released && this.#ended()) this.#release()
     try {
       this.#remember()
     } catch (error) {
@@ -386,6 +423,9 @@ export class RpcAgentClient implements AgentClient {
 
   readonly #guard: Guard = {
     dead: () => this.#dead !== null,
+    done: (session) => {
+      this.#sessions.delete(session)
+    },
     call: (run, read) => this.#call(run, read),
     sync: (run) => {
       if (this.#dead !== null) throw new ConnectionLostError(this.#dead)

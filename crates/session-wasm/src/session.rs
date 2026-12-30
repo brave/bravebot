@@ -353,6 +353,12 @@ impl WasmSession {
             .map_or(Ok(JsValue::NULL), |view| json(&*view))
     }
 
+    /// Whether the view has ended, so no more changes will come. It reads no more than that, so the
+    /// adapter can let go of a session nobody listens to without reading its view.
+    pub fn ended(&self) -> bool {
+        self.session.view().is_some_and(|view| view.ended.is_some())
+    }
+
     /// The startup trust question, as JSON, or none.
     ///
     /// # Errors
