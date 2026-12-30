@@ -124,7 +124,7 @@ struct Collected {
 impl Collected {
     /// Keep `chunk`, unless it or an earlier one passed the cap.
     fn keep(&mut self, chunk: &str) {
-        if self.cut || self.text.len().saturating_add(chunk.len()) > MAX_ANSWER_BYTES {
+        if !bravebot_core::paging::keeps(self.cut, self.text.len(), chunk.len(), MAX_ANSWER_BYTES) {
             self.cut = true;
             return;
         }

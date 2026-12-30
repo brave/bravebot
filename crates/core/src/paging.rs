@@ -24,6 +24,18 @@ pub fn within(used: usize, more: usize, most: usize) -> Option<usize> {
     Some(used + more)
 }
 
+/// Whether an answer collected in chunks keeps the next one: nothing was left out before it, and
+/// the `held` bytes with its `more` are at most `most`. Once a chunk is left out, so is every later
+/// one, so what is held is the start of the answer with no gap in it. `bravebot-peer` asks this of
+/// each chunk a worker writes (WORKER-6).
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r <==> !cut && held + more <= most,
+))]
+pub fn keeps(cut: bool, held: usize, more: usize, most: usize) -> bool {
+    !cut && within(held, more, most).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -35,6 +47,16 @@ mod tests {
         assert_eq!(within(19_990, 10, 20_000), Some(20_000));
         assert_eq!(within(19_990, 11, 20_000), None);
         assert_eq!(within(20_001, 0, 20_000), None);
+    }
+
+    /// A chunk that fills the cap exactly is kept, one past it is not, and nothing is kept after a
+    /// chunk was left out, however small.
+    #[test]
+    fn a_collected_answer_keeps_up_to_its_cap_and_nothing_after_a_cut() {
+        assert!(keeps(false, 90, 10, 100));
+        assert!(!keeps(false, 90, 11, 100));
+        assert!(!keeps(true, 0, 0, 100));
+        assert!(!keeps(false, usize::MAX, 1, 100));
     }
 
     /// Counts whose sum is past what a `usize` holds are refused rather than wrapped to a small

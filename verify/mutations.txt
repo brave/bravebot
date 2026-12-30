@@ -1098,6 +1098,14 @@ mutation: paging::within lets a page pass its bound by one byte
 file: crates/core/src/paging.rs
 replace: if used > most || more > most - used { => if used > most || more > most - used + 1 {
 
+mutation: paging::keeps takes a chunk after an earlier one was left out, so what is held has a gap
+file: crates/core/src/paging.rs
+replace: !cut && within(held, more, most).is_some() => within(held, more, most).is_some()
+
+mutation: paging::keeps takes a chunk that passes the cap, so a worker decides how much is held
+file: crates/core/src/paging.rs
+replace: !cut && within(held, more, most).is_some() => !cut
+
 mutation: counts::saturating_token_sum adds the counts without asking whether they fit, so a sum past u64 panics a debug build and wraps in a release build to a number below both counts
 file: crates/core/src/counts.rs
 replace: if a > u64::MAX - b { => if false {
