@@ -238,7 +238,7 @@ impl Store {
         self.facts().id_path()
     }
 
-    /// Where `remember_ctr` puts a new record with `id` in `scope`.
+    /// The first file name tried for a new record with `id` in `scope`.
     pub fn record_path(&self, scope: Scope, id: &str) -> PathBuf {
         self.directory(scope).join(format!("{id}.md"))
     }

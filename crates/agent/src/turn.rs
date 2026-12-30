@@ -18120,6 +18120,32 @@ mod tests {
         }
 
         #[test]
+        fn a_turn_is_labelled_by_the_condition_records_injected_into_it() {
+            for (label, held) in [
+                ("public", Confidentiality::Public),
+                ("private", Confidentiality::Private),
+            ] {
+                let (home, workspace) = kept_in(&format!("record-label-{label}"), "public");
+                std::fs::create_dir_all(home.join("ctr")).unwrap();
+                std::fs::write(
+                    home.join("ctr/r.md"),
+                    format!(
+                        "---\nlabel: {label}\ncondition: the staging forge deploy fails\n\
+                         transition: retry the push\n---\nwhy\n"
+                    ),
+                )
+                .unwrap();
+                let mut sink = bravebot_core::event::RecordingSink::new();
+                let mut policy = begun(&mut sink);
+                let task = Task::new("the staging forge deploy fails").with_home(Some(home));
+                let (mut block, mut injected) = (String::new(), Default::default());
+                inject_ctr_records(&mut policy, &workspace, &task, &mut block, &mut injected);
+                assert!(block.contains("retry the push"), "{block}");
+                assert_eq!(policy.context_confidentiality(), held);
+            }
+        }
+
+        #[test]
         fn a_prompt_the_driver_wrote_or_composed_injects_nothing() {
             let (home, workspace) = kept_in("injection-driver", "public");
             let mut sink = bravebot_core::event::RecordingSink::new();

@@ -20,6 +20,7 @@ Opt-in records of a condition, the transition that followed it and why, kept wit
 `ctrMemory: true` in the person's own settings file, or in the file `--settings` names, turns the feature on. No other settings layer can. While it is off, `remember_ctr` is not offered and no record is recalled.
 
 `verified-by: bravebot_config::settings::only_the_persons_boolean_true_turns_ctr_memory_on`
+`verified-by: bravebot_config::lib::ctr_memory_reaches_the_configuration_off_unless_the_persons_file_says_on`
 `verified-by: bravebot_agent::ctr_memory::only_the_setting_offers_the_tool_and_recalls_records`
 
 <a id="CTR-2"></a>
@@ -57,7 +58,7 @@ A record is one file, `<state>/ctr/<id>.md` for every project or `<state>/projec
 <a id="CTR-5"></a>
 ### CTR-5: the same pair is one record, and competing transitions are all kept
 
-A record is identified by its scope, condition and transition, compared after trimming, collapsing spaces and lowercasing. Saving the same pair again updates that record, except that a replaced one is refused unless `supersedes` names what replaced it. A different transition for a kept condition is kept beside it and named in the answer. `supersedes` marks every copy of the record it names as replaced; a replaced record is kept and not recalled, and naming an id that is not kept writes nothing. A save for one project cannot replace a record kept for every project, since no other project reads the replacement, and it writes nothing; where such a record replaced this project's own, naming it brings the project's back and marks nothing. A record the person wrote is not saved over, a record too long to be recalled is refused, and so is a blank condition, transition or reasoning or a scope other than the two. A new record takes a file name nothing has, so a save never writes over a file that states another pair or no record, such as one the person edited in place. A project's record shadows the same pair kept for every project, also once replaced. Consolidation happens at save and at recall, and recall writes nothing.
+A record is identified by its scope, condition and transition, compared after trimming, collapsing spaces and lowercasing. Saving the same pair again updates that record, except that a replaced one is refused unless `supersedes` names what replaced it, for as long as that record is kept. A project save answers for the record recall reads here, and a save for every project for both scopes' records of the pair, so neither scope brings a replaced pair back without that name. A different transition for a kept condition is kept beside it and named in the answer, whichever scope it is kept in, unless the project's own record shadows it. `supersedes` marks every copy of the record it names as replaced; a replaced record is kept and not recalled, and naming an id that is not kept writes nothing. A save for one project cannot replace a record kept for every project, since no other project reads the replacement, and it writes nothing; where such a record replaced this project's own, naming it brings the project's back and marks nothing. A save for every project also marks this project's record of the replaced pair, and brings back this project's replaced record of the pair it saves. A record the person wrote is not saved over, a project save does not shadow one kept for every project, a record too long to be recalled is refused, and so is a blank condition, transition or reasoning or a scope other than the two. A new record takes a file name nothing has, so a save never writes over a file that states another pair or no record, such as one the person edited in place. A project's record shadows the same pair kept for every project, also once replaced. Consolidation happens at save and at recall, and recall writes nothing.
 
 `verified-by: bravebot_agent::recall::ctr::an_id_follows_the_canonical_condition_and_transition`
 `verified-by: bravebot_agent::recall::ctr::duplicates_are_consolidated_and_competing_transitions_are_not`
@@ -70,6 +71,12 @@ A record is identified by its scope, condition and transition, compared after tr
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_competing_transition_is_kept_beside_the_first_and_named`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_superseded_record_is_marked_in_every_copy_and_kept`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::superseding_what_is_not_kept_keeps_nothing`
+`verified-by: bravebot_agent::tools::tests::remember_ctr::superseding_the_pair_being_saved_keeps_nothing`
+`verified-by: bravebot_agent::tools::tests::remember_ctr::a_replaced_record_is_saved_again_once_its_replacement_is_gone`
+`verified-by: bravebot_agent::tools::tests::remember_ctr::a_replaced_record_is_not_brought_back_through_the_other_scope`
+`verified-by: bravebot_agent::tools::tests::remember_ctr::a_project_save_does_not_shadow_a_record_the_person_wrote`
+`verified-by: bravebot_agent::tools::tests::remember_ctr::a_save_for_every_project_replaces_and_restores_this_projects_record_too`
+`verified-by: bravebot_agent::tools::tests::remember_ctr::a_competing_transition_of_the_other_scope_is_named_where_it_is_recalled`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_record_the_person_wrote_is_not_saved_over`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_file_that_says_something_else_is_not_saved_over`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_record_too_long_to_be_recalled_is_refused`
@@ -83,6 +90,7 @@ A record saved from a private context is private, and saving a pair again keeps 
 `verified-by: bravebot_agent::tools::tests::remember_ctr::a_record_saved_from_a_private_context_is_private`
 `verified-by: bravebot_agent::tools::tests::remember_ctr::comparing_with_a_private_record_makes_the_context_private`
 `verified-by: bravebot_agent::recall::ctr::the_block_is_held_at_the_join_of_every_live_record_compared`
+`verified-by: bravebot_agent::turn::a_turn_is_labelled_by_the_condition_records_injected_into_it`
 
 <a id="CTR-7"></a>
 ### CTR-7: recall is bounded and marked as background

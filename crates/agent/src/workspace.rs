@@ -388,11 +388,13 @@ pub struct Workspace {
     ///
     /// [MEMORY-5]: ../../../docs/specs/definition-memory.md
     memories: Option<PathBuf>,
-    /// Where the person's facts and rules are kept, each as the file system resolves it (RECALL-8).
+    /// Where the person's facts, rules and condition records are kept, each as the file system
+    /// resolves it (RECALL-8).
     ///
     /// Refused to every file tool whatever else reaches them: a workspace rooted at the home
     /// directory or above holds the state directory inside its root, and the tools may not write
-    /// or read there, because only `remember` and the person put bytes in a fact or a rule.
+    /// or read there, because only `remember`, `remember_ctr`, `propose_rule` and the person put
+    /// bytes in them.
     stores: Vec<PathBuf>,
     /// How many files a search may walk. [`MAX_SEARCH_FILES`] unless the settings named another.
     ///
@@ -617,7 +619,7 @@ pub struct Backup {
     pub was: Before,
     /// What the map said about the path at the moment these bytes were read.
     pub captured_trust: bravebot_core::label::Integrity,
-    /// Whether this is a write into the person's fact or rule stores (RECALL-5), which a rewind
+    /// Whether this is a write into the person's fact, rule or record stores (RECALL-5), which a rewind
     /// puts back by `rewind::put_back_kept` and not through the workspace,
     /// where those stores are refused. Only [`Workspace::record_home_backup`] sets it.
     pub kept: bool,
@@ -2891,8 +2893,8 @@ impl Workspace {
         self.keep_backup(resolved, captured_trust, false);
     }
 
-    /// Keep what a write into the person's fact or rule stores replaced, so the session's undo can
-    /// take the write apart (RECALL-5). A fact is trusted, and these bytes are put back by
+    /// Keep what a write into the person's fact, rule or record stores replaced, so the session's
+    /// undo can take the write apart (RECALL-5). What is kept there is trusted, and these bytes are put back by
     /// `rewind::put_back_kept` and not through the workspace.
     pub(crate) fn record_home_backup(&self, path: &Path) {
         self.keep_backup(path, bravebot_core::label::Integrity::Trusted, true);
@@ -4902,8 +4904,8 @@ impl Workspace {
             || self.names_a_store(&spelled)
     }
 
-    /// Whether `spelled`, a name relative to the root or absolute, is in the person's fact or rule
-    /// stores, is their home rules file, or is in the session records (RECALL-8). For git, which
+    /// Whether `spelled`, a name relative to the root or absolute, is in the person's fact, rule or
+    /// record stores, is their home rules file, or is in the session records (RECALL-8). For git, which
     /// reads a file's contents from its object store and never through the file tools, so a
     /// repository tracking `~/.bravebot` would otherwise show what the file tools refuse. The file
     /// need not exist on disk, so a name whose destination cannot be found is tested as spelled.

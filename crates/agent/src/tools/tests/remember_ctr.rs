@@ -305,6 +305,151 @@ fn superseding_what_is_not_kept_keeps_nothing() {
     }
 }
 
+/// Rejects: `supersedes` accepted where it names the pair being saved, which marks that pair's
+/// record as replaced by itself so it is never recalled again.
+#[test]
+fn superseding_the_pair_being_saved_keeps_nothing() {
+    let place = Place::new("ctr-supersede-itself");
+    place.seed(CONDITION, CLEAN, |_| {});
+    let mut arguments = saving(CONDITION, CLEAN);
+    arguments["supersedes"] = json!(id_of(CONDITION, CLEAN));
+    let called = place.call(arguments);
+    assert!(called.failed, "{}", called.told);
+    let kept = place.record(CONDITION, CLEAN).unwrap();
+    assert!(kept.is_live());
+    assert_eq!(kept.reasoning, "seeded\n");
+}
+
+/// Rejects: a replaced pair refused for good once the person has deleted what replaced it, since
+/// `supersedes` can then name nothing.
+#[test]
+fn a_replaced_record_is_saved_again_once_its_replacement_is_gone() {
+    let place = Place::new("ctr-replacement-gone");
+    place.seed(CONDITION, RETRY, |record| {
+        record.superseded_by = Some(id_of(CONDITION, CLEAN));
+    });
+    let called = place.call(saving(CONDITION, RETRY));
+    assert!(!called.failed, "{}", called.told);
+    assert!(place.record(CONDITION, RETRY).unwrap().is_live());
+}
+
+/// Rejects: a save for every project that marks only the record kept for every project, so this
+/// project's record of the replaced pair is still recalled here. And the reverse: a save for every
+/// project that brings a pair back while this project's replaced record of it still shadows it.
+#[test]
+fn a_save_for_every_project_replaces_and_restores_this_projects_record_too() {
+    let place = Place::new("ctr-both-scopes");
+    place.seed(CONDITION, RETRY, |_| {});
+    let mut arguments = saving(CONDITION, RETRY);
+    arguments["scope"] = json!("project");
+    assert!(!place.call(arguments).failed);
+    let states = |wanted: &str| -> Vec<(Scope, bool)> {
+        place
+            .records()
+            .into_iter()
+            .filter(|held| held.record.id() == wanted)
+            .map(|held| (held.scope, held.record.is_live()))
+            .collect()
+    };
+    let retry = id_of(CONDITION, RETRY);
+
+    let mut arguments = saving(CONDITION, CLEAN);
+    arguments["supersedes"] = json!(retry);
+    let called = place.call(arguments);
+    assert!(!called.failed, "{}", called.told);
+    assert_eq!(
+        states(&retry),
+        [(Scope::Everywhere, false), (Scope::Project, false)]
+    );
+
+    let mut arguments = saving(CONDITION, RETRY);
+    arguments["supersedes"] = json!(id_of(CONDITION, CLEAN));
+    let back = place.call(arguments);
+    assert!(!back.failed, "{}", back.told);
+    assert_eq!(
+        states(&retry),
+        [(Scope::Everywhere, true), (Scope::Project, true)]
+    );
+}
+
+/// Rejects: a transition kept for the other scope left unnamed although a turn here is shown both,
+/// and one this project's replaced record shadows named as though it were recalled.
+#[test]
+fn a_competing_transition_of_the_other_scope_is_named_where_it_is_recalled() {
+    let place = Place::new("ctr-competing-scope");
+    place.seed(CONDITION, RETRY, |_| {});
+    let mut arguments = saving(CONDITION, CLEAN);
+    arguments["scope"] = json!("project");
+    let called = place.call(arguments.clone());
+    assert!(
+        called.told.contains(&id_of(CONDITION, RETRY)),
+        "{}",
+        called.told
+    );
+
+    // Replaced for this project only, so the one kept for every project is not recalled here.
+    let store = place.store();
+    let mut shadow = place.record(CONDITION, RETRY).unwrap();
+    shadow.superseded_by = Some(id_of(CONDITION, CLEAN));
+    let path = store.record_path(Scope::Project, &shadow.id());
+    store.write(Scope::Project, &path, &shadow).unwrap();
+    let called = place.call(arguments);
+    assert!(!called.failed, "{}", called.told);
+    assert!(
+        !called.told.contains(&id_of(CONDITION, RETRY)),
+        "{}",
+        called.told
+    );
+}
+
+/// Rejects: a replaced pair brought back, or saved where this project's replaced record shadows it,
+/// by saving it in the other scope without naming what replaced it.
+#[test]
+fn a_replaced_record_is_not_brought_back_through_the_other_scope() {
+    for (name, replaced_in, save_in) in [
+        ("ctr-other-scope-project", Scope::Everywhere, "project"),
+        ("ctr-other-scope-everywhere", Scope::Project, "everywhere"),
+    ] {
+        let place = Place::new(name);
+        let store = place.store();
+        place.seed(CONDITION, CLEAN, |_| {});
+        place.seed(CONDITION, RETRY, |_| {});
+        let mut replaced = place.record(CONDITION, RETRY).unwrap();
+        replaced.superseded_by = Some(id_of(CONDITION, CLEAN));
+        let path = store.record_path(replaced_in, &replaced.id());
+        store.write(replaced_in, &path, &replaced).unwrap();
+
+        let mut arguments = saving(CONDITION, RETRY);
+        arguments["scope"] = json!(save_in);
+        let refused = place.call(arguments.clone());
+        assert!(refused.failed, "{name}: {}", refused.told);
+
+        arguments["supersedes"] = json!(id_of(CONDITION, CLEAN));
+        let back = place.call(arguments);
+        assert!(!back.failed, "{name}: {}", back.told);
+        let loaded = store.load();
+        let read = crate::recall::ctr::consolidate(&loaded.records)
+            .into_iter()
+            .filter(|held| held.record.id() == id_of(CONDITION, RETRY))
+            .min_by_key(|held| held.scope != Scope::Project)
+            .unwrap();
+        assert!(read.record.is_live(), "{name}");
+    }
+}
+
+/// Rejects: a project save that shadows, in this project, a record the person wrote for every
+/// project.
+#[test]
+fn a_project_save_does_not_shadow_a_record_the_person_wrote() {
+    let place = Place::new("ctr-person-shadow");
+    place.seed(CONDITION, CLEAN, |record| record.source = Source::Person);
+    let mut arguments = saving(CONDITION, CLEAN);
+    arguments["scope"] = json!("project");
+    let called = place.call(arguments);
+    assert!(called.failed, "{}", called.told);
+    assert_eq!(place.records().len(), 1);
+}
+
 /// Rejects: a blank field written as a file no read takes for a record, and an unknown scope read
 /// as every project.
 #[test]

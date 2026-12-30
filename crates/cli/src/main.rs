@@ -4528,6 +4528,10 @@ mod tests {
             Some(vec!["read_file".to_string(), "search".to_string()])
         );
 
+        let mut arguments = args(&["-p", "x", "--tools", "remember_ctr"]);
+        let only = take_tool_limit(&mut arguments).map(|limit| limit.only);
+        assert_eq!(only, Ok(Some(vec!["remember_ctr".to_string()])));
+
         let mut arguments = args(&["-p", "explain --no-shell and --tools"]);
         let limit = take_tool_limit(&mut arguments).expect("no flag");
         assert!(limit.is_none());

@@ -1670,7 +1670,7 @@ pub struct StoredBackup {
     /// bytes the planner was never allowed to see, and this is on disk.
     #[serde(default)]
     pub bytes: Option<String>,
-    /// Whether this is a write into the person's fact or rule stores (RECALL-5), whose path is
+    /// Whether this is a write into the person's fact, rule or record stores (RECALL-5), whose path is
     /// kept whole and whose contents are kept without the project's trust map vouching for them.
     #[serde(default)]
     pub kept: bool,
@@ -1936,7 +1936,8 @@ impl StoredRewind {
 
 /// Whether the bytes a kept backup of `path` held may go into a session record: a rules file,
 /// `<state>/AGENTS.md` or a project's `rules.md`, which is read as public configuration, or the
-/// `id` beside it, or a fact whose own `label` says public. Anything else, including a fact with no label, is private.
+/// `id` beside it, or a fact or condition record whose own `label` says public. Anything else,
+/// including one with no label, is private.
 fn may_record_kept(state: Option<&Path>, path: &Path, held: &[u8]) -> bool {
     let is_a_rules_file = state.is_some_and(|state| {
         let mut spellings = vec![state.to_path_buf()];
@@ -1966,7 +1967,8 @@ fn climbs(path: &Path) -> bool {
         .any(|step| matches!(step, std::path::Component::ParentDir))
 }
 
-/// Whether `path` is in the person's fact or rule stores under `state`, or is `<state>/AGENTS.md`:
+/// Whether `path` is in the person's fact, rule or record stores under `state`, or is
+/// `<state>/AGENTS.md`:
 /// the places a backup marked as kept may name. Asked of the state directory as spelled and as it
 /// resolves, and a path that climbs with `..` is in neither.
 fn in_the_stores(state: &Path, path: &Path) -> bool {

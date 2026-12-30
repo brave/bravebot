@@ -205,7 +205,7 @@ fn restore_with(
             continue;
         }
         if backup.kept {
-            // A write into the person's fact or rule stores (RECALL-5): trusted, never a
+            // A write into the person's fact, rule or record stores (RECALL-5): trusted, never a
             // definition's memory, so nothing is distrusted or recorded for it.
             match home
                 .map(|home| put_back_kept(home, &backup, stores_fold(current.case_source(), home)))
@@ -273,7 +273,8 @@ fn restore_with(
 }
 
 /// Whether the store names under `home` are compared without regard to case: where the answer of
-/// `case` for `home`, the directory the names `facts` and `projects` are looked up in, restricts.
+/// `case` for `home`, the directory the names `facts`, `projects` and `ctr` are looked up in,
+/// restricts.
 /// That is not the answer for the working directory, which another volume or directory may hold.
 fn stores_fold(case: &bravebot_core::trust::CaseSource, home: &Path) -> bool {
     case.folding_in(&crate::workspace::key_of(home)).restricts()
@@ -286,14 +287,15 @@ fn climbs(path: &Path) -> bool {
         .any(|step| matches!(step, std::path::Component::ParentDir))
 }
 
-/// Put back a file of the person's fact or rule stores, which the workspace refuses to touch.
+/// Put back a file of the person's fact, rule or record stores, which the workspace refuses to
+/// touch.
 ///
-/// Confined to `<home>/facts` and `<home>/projects`, and to the one file `<home>/AGENTS.md` that
+/// Confined to `<home>/facts`, `<home>/projects` and `<home>/ctr`, and to the one file `<home>/AGENTS.md` that
 /// `propose_rule` appends to, resolved as a write there is, so a path that now leads out of them
 /// through a link is refused. A differently cased store name counts
 /// only where the volume folds case. What is written or removed is the resolved path that was
 /// checked, not the one the backup named. Nothing is distrusted and no memory
-/// record is made: a fact is trusted. A file that was not there is removed, one already gone
+/// record is made: what is kept there is trusted. A file that was not there is removed, one already gone
 /// counts as removed, and a directory since removed is made again.
 fn put_back_kept(home: &Path, backup: &Backup, folds: bool) -> std::io::Result<()> {
     let refused = || {

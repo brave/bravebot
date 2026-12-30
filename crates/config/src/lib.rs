@@ -5982,6 +5982,19 @@ mod tests {
         }
     }
 
+    /// CTR-1: the `ctrMemory` setting reaches the configuration only from the person's own file;
+    /// absent, it is off.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn ctr_memory_reaches_the_configuration_off_unless_the_persons_file_says_on() {
+        let on = Settings::parse(r#"{"ctrMemory": true}"#);
+        let config = resolved(&on, |_| None, complete_env).expect("configured");
+        assert!(config.ctr_memory);
+        let none = Settings::default();
+        let config = resolved(&none, |_| None, complete_env).expect("configured");
+        assert!(!config.ctr_memory);
+    }
+
     /// DELEGATE-36: the `swarm` setting reaches the configuration only from the person's own file;
     /// absent, it is off.
     #[test]
