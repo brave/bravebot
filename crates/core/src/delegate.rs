@@ -312,6 +312,10 @@ fn reachable_by(tool: &str) -> Option<Capability> {
     if NEVER_DELEGATED.contains(&tool) {
         return None;
     }
+    if tool == "need_input" {
+        // Every kind holds file reading, so a definition naming it is within its kind.
+        return Some(Capability::FileRead);
+    }
     gating_capability(tool)
 }
 

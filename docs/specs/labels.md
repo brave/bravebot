@@ -25,6 +25,7 @@ guards:
       - crates/agent/src/swarm_record.rs: 1
       - crates/agent/src/tools.rs: 38
       - crates/agent/src/tools/image_generate.rs: 1
+      - crates/agent/src/tools/need_input.rs: 1
       - crates/agent/src/tools/team_board.rs: 2
       - crates/agent/src/tools/work_items.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
@@ -113,14 +114,14 @@ guards:
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5
       - crates/agent/src/styles.rs: 1
-      - crates/agent/src/tools.rs: 20
+      - crates/agent/src/tools.rs: 21
       - crates/agent/src/tools/tests/activity.rs: 3
       - crates/agent/src/tools/tests/arguments.rs: 3
       - crates/agent/src/tools/tests/editing.rs: 9
       - crates/agent/src/tools/tests/todos.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
       - crates/session/src/audit.rs: 2
-      - crates/agent/src/turn.rs: 17
+      - crates/agent/src/turn.rs: 19
       - crates/agent/src/workspace.rs: 44
       - crates/core/src/board.rs: 8
       - crates/tui/src/app/tests/board.rs: 1

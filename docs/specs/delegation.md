@@ -1325,9 +1325,23 @@ A delegate whose definition declares an `answer` shape is the exception to this 
 no tool list and not the parent's system message, and its own prefix is the same on every call of
 its definition ([DELEGATE-66](#DELEGATE-66)).
 
+A delegate whose definition's `tools:` line names `need_input` is the other exception. Where its
+parent was offered `job_output`, its tool list is the parent's with `need_input` appended
+([DELEGATE-72](#DELEGATE-72)), so its prefix matches the parent's only up to the end of the parent's
+tools: the cache cost is that the system message and messages after the tool list are not shared
+with the parent or with delegates of other definitions. Where the parent was not offered
+`job_output`, nothing is appended. Every inheriting delegate's list has a `need_input` the parent's
+list held taken out first, so a delegate of a definition that does not name it, started by a
+delegate that was offered it, is sent the parent's list without that tool, and its prefix shares
+nothing with the parent's after the tool that was removed. Apart from these two changes, a delegate
+of a definition that does not name it is sent the parent's list unchanged.
+`bravebot_agent::turn::an_inherited_list_gains_need_input_only_for_a_definition_that_names_it` shows
+the list gains it for that definition alone.
+
 The tool list is the parent's, so it holds tools the delegate's kind may not call. What a delegate
-may call is decided at dispatch, not by the list, as the next paragraphs say. Nothing is added to
-or removed from a list to make two lists alike, and a nested delegate or a delegate of another
+may call is decided at dispatch, not by the list, as the next paragraphs say. Apart from
+`need_input` as the paragraph above says, nothing is added to or removed from a list to make two
+lists alike, and a nested delegate or a delegate of another
 definition gets its parent's list as built when it was spawned. The definition's `tools:` line
 ([DELEGATE-19](#DELEGATE-19)) is enforced by refusal and does not narrow the list.
 
@@ -3518,7 +3532,8 @@ and the interface signals when it cannot take another character.
 At the next round boundary the driver takes the waiting lines once, in order, each as a user
 message identifying the person as its source. The driver makes no decision from their words.
 They change no task, kind, tools, MCP servers, budget, checkout, approvals or routing.
-The delegate still has nobody to ask. Its report still passes through [DELEGATE-8](#DELEGATE-8).
+The delegate still has nobody to ask, apart from the planner a delegate offered `need_input` may
+put a question to ([DELEGATE-72](#DELEGATE-72)). Its report still passes through [DELEGATE-8](#DELEGATE-8).
 
 The run closes its inbox before collection, including on failure or cancellation. A later send
 returns the line to its sender. Unread lines come back to the person with that delegate's result,
@@ -3542,7 +3557,9 @@ is typing or while a correction waits, so they need to know which lines went unr
 `job_output` naming a delegate that is still working answers with the driver's counts and no word
 of the delegate's: how many whole minutes it has run, how many rounds of tool calls it has begun,
 how many calls ran a program, how many changed a file, and the built-in tool it is inside, where
-it is inside one. The answer says that the counts do not show whether the delegate is stuck or
+it is inside one. The tool's description says only that the answer holds the driver's counts of how
+far the delegate has got, to keep the tool list under its size bound; the list of counts is the
+answer's. The answer says that the counts do not show whether the delegate is stuck or
 nearly done, that what it found arrives in its report, and how to end it early. A delegate whose
 report has been collected, and a number nothing started, are answered as
 [RUN-14](tools/run.md) says.
@@ -3846,6 +3863,108 @@ start another, throwing away its work.
 `verified-by: bravebot_agent::delegate::unread_planner_advice_is_counted_in_the_trail_and_the_persons_line_still_returns`
 `verified-by: bravebot_agent::turn::advice_from_a_private_planner_makes_the_delegate_private_once_read`
 
+<a id="DELEGATE-72"></a>
+### DELEGATE-72: a delegate that cannot decide may ask the planner that started it one question at a time, at most three in all, and is continued with each answer
+
+A delegate whose definition's `tools:` line names `need_input` is offered a tool of that name
+where the turn that started it may call `job_output`. A delegate that shares its parent's list may
+call `job_output` only where its own kind may, so the delegates of a reader are not offered
+`need_input` though that list holds `job_output`. A run whose `--tools` list leaves out
+`need_input` offers it to no delegate, and `--tools` may name it. It
+takes one `question`, at most 1,000 characters. No other delegate is offered it, and it is never in
+the planner's list: a call to it by a delegate not offered it is refused as a tool that does not
+exist. Calling it parks that delegate inside the call with its conversation intact. The driver
+records that the delegate is waiting from the call itself, and no word of a report is read for it.
+
+The planner is woken and told, in the driver's own fixed words, that delegate N stopped to ask it
+one question and what the question was. A delegate whose context holds anything private or untrusted
+is refused (below), so the question is public, and the sentence quotes it as the delegate's words
+("It asked:"). The planner may first put the question to the person with
+`ask_user`, since only the parent may ask a person. A parent that is itself a delegate cannot call
+`ask_user`, so its sentence tells it to answer from what it has. It answers with `job_output` naming the
+delegate and an `answer`, which is not empty and is at most 4,000 characters. An answer is refused
+when that delegate has no open question and when it has ended.
+
+The answer is the result of the delegate's call, carrying the confidentiality of the planner's
+context at the moment it answers (its own words, so trusted), so a planner holding private content
+does not hand it to the delegate as public. The delegate's context holds that confidentiality from
+then on, as it holds what any private result it read held. The delegate carries on with the same
+conversation. It changes none of the delegate's kind, tools, servers,
+budget or checkout: delegation creates no authority ([DELEGATE-2](#DELEGATE-2)). Rounds and tokens
+keep counting through the wait and after it, against the bounds the delegate began with.
+
+A delegate whose context has met untrusted content, or holds private content, is refused with a
+fixed sentence and no question reaches the planner, as it is for a send to a team
+([DELEGATE-43](#DELEGATE-43)). A delegate asks at
+most three questions, and a fourth is refused with a fixed sentence. A wait nobody answers is
+released by the delegate's stop, by a cancel, by the end of the turn, or by a planner reply that
+leaves a question it was shown unanswered (the turn then goes on), and the call then returns a
+fixed sentence saying the planner did not answer. The delegate still asks no person, and `ask_user`
+stays refused to it while it waits ([DELEGATE-12](#DELEGATE-12)). A question is held on the asking
+delegate's own stop and read by the list of the turn that started it, so a delegate started by a
+delegate asks the delegate that started it.
+
+`need_input` is offered only where the turn that starts the delegate was offered `job_output`, the
+tool that answers it. A delegate started by a reader, or by a planner run without the shell, is not
+offered it, and a call to it is answered as a tool that does not exist. A delegate that inherits its
+parent's list does not keep a `need_input` that was on it unless its own definition names the tool.
+A delegate offered it is told in its system prompt and in the first message that it may call
+`need_input` with one question for the agent that started it, in place of the sentence other
+delegates get saying nobody can answer a question. It is still told that it is not talking to a
+person.
+
+The trail records a `delegate_question` entry when a question is put and a `delegate_answer` entry
+when it is answered or released, each naming the delegate number and the count of questions asked
+("question N of 3"; a release before any question was put names no count), and neither holding any
+word of the question or the answer. A turn that takes no planner reply, such as a board retry,
+declines before each wait a question it has already told, tells the planner of a question after
+each wake and declines it, so its delegate goes on. A turn whose scheduler interrupted a wait sends
+the planner its request, instead of resuming the wait, while a delegate waits on a question the
+planner was told.
+
+**Why.** A delegate missing one fact either guesses or ends and is started again with the
+conversation lost. Parking it for one question keeps what it has read and spent, while the planner,
+which can reach the person, supplies the fact.
+
+**Known costs.** Parking holds the delegate's thread while the planner is slow to answer. The
+delegate is lost if the session ends, which is not a resume: a delegate that exited stays exited
+(issue #3433 is not built).
+
+`verified-by: bravebot_core::cancel::an_unanswered_question_is_released_by_the_stop`
+`verified-by: bravebot_core::cancel::an_unanswered_question_is_released_by_a_cancel`
+`verified-by: bravebot_core::cancel::a_delegate_already_stopped_or_cancelled_opens_no_question`
+`verified-by: bravebot_core::cancel::the_fourth_question_is_refused`
+`verified-by: bravebot_core::cancel::an_answer_with_no_open_question_is_refused`
+`verified-by: bravebot_agent::tools::tests::need_input::a_question_from_a_context_that_met_untrusted_content_is_refused_and_opens_nothing`
+`verified-by: bravebot_agent::tools::tests::need_input::a_delegate_that_does_not_name_need_input_is_not_offered_it`
+`verified-by: bravebot_agent::tools::tests::need_input::a_delegate_waiting_on_an_answer_still_has_ask_user_refused`
+`verified-by: bravebot_agent::tools::tests::need_input::an_answer_from_the_planner_is_the_result_of_the_call_under_its_label`
+`verified-by: bravebot_agent::tools::tests::need_input::a_question_and_its_answer_are_recorded_by_delegate_number_without_words`
+`verified-by: bravebot_agent::tools::tests::need_input::a_question_from_a_context_holding_private_content_is_refused_and_opens_nothing`
+`verified-by: bravebot_agent::tools::tests::need_input::an_answer_from_a_private_planner_context_is_private_to_the_delegate`
+`verified-by: bravebot_agent::turn::an_inherited_list_gains_need_input_only_for_a_definition_that_names_it`
+`verified-by: bravebot_agent::turn::a_reader_sharing_a_list_with_job_output_may_not_answer_its_delegates`
+`verified-by: bravebot_agent::turn::a_delegate_parent_is_told_to_answer_from_what_it_has`
+`verified-by: bravebot_agent::tools::tests::need_input::a_need_input_left_off_the_delegates_list_is_refused_and_opens_nothing`
+`verified-by: bravebot_agent::tools::tests::arguments::an_answer_from_a_private_planner_reaches_the_delegate_labelled_private`
+`verified-by: bravebot_agent::delegate::a_delegate_offered_need_input_is_told_it_may_ask_its_parent`
+`verified-by: bravebot_agent::turn::the_turn_wakes_when_a_delegate_puts_a_question`
+`verified-by: bravebot_agent::turn::joining_every_delegate_releases_one_parked_on_a_question`
+`verified-by: bravebot_agent::turn::a_question_shown_in_a_run_with_no_planner_reply_is_declined_so_the_delegate_goes_on`
+`verified-by: bravebot_agent::turn::a_question_told_before_a_board_wait_is_declined_so_the_lone_delegate_goes_on`
+`verified-by: bravebot_agent::turn::a_told_question_sends_the_request_instead_of_resuming_the_wait`
+`verified-by: bravebot_agent::turn::a_delegate_started_by_a_reader_sharing_a_list_with_job_output_is_not_offered_need_input`
+`verified-by: bravebot_agent::need_input_tool_limit::a_delegate_is_not_offered_need_input_where_the_command_line_left_it_out`
+`verified-by: bravebot_cli::flags::tools_may_name_need_input`
+`verified-by: bravebot_agent::turn::the_planner_is_told_in_the_drivers_words_that_a_delegate_stopped_to_ask`
+`verified-by: bravebot_agent::tools::tests::arguments::a_planner_answer_continues_the_same_delegate_and_widens_nothing`
+`verified-by: bravebot_agent::tools::tests::arguments::an_answer_with_no_open_question_or_for_an_ended_delegate_is_refused`
+`verified-by: bravebot_agent::tools::tests::arguments::an_answer_given_together_with_kill_is_refused_and_does_neither`
+`verified-by: bravebot_agent::tools::tests::arguments::an_answer_given_together_with_send_is_refused_and_does_neither`
+`verified-by: bravebot_agent::tools::tests::need_input::a_blank_long_or_late_question_is_refused_and_opens_nothing`
+`verified-by: bravebot_agent::turn::a_delegate_of_a_delegate_asks_only_its_direct_parent`
+`verified-by: bravebot_agent::turn::a_planner_reply_that_leaves_a_shown_question_unanswered_declines_it_so_the_delegate_goes_on`
+
 ## Known costs
 
 - **A goal is judged from the delegate's transcript and counts, not from the world.** The judge
@@ -3939,10 +4058,13 @@ start another, throwing away its work.
   make this bite harder: three `reader`s with different definitions are three different jobs where
   they used to be three of the same.
 
-- **A delegate's task is a guess about what it will need.** It cannot come back for more and it
-  cannot ask, so a task missing a detail is a delegate that reports having been unable to finish,
-  and the round it spent is spent. The alternative is a channel back to the planner, which is a
-  conversation, and a conversation is the context this exists to avoid.
+- **A delegate's task is a guess about what it will need.** A delegate whose definition names
+  `need_input` can put the planner one question and be continued with the answer
+  ([DELEGATE-72](#DELEGATE-72)). Every other delegate cannot come back for more and cannot ask, so
+  a task missing a detail is a delegate that reports having been unable to finish, and the round
+  it spent is spent. A wider channel back to the planner is a conversation, and a conversation is
+  the context this exists to avoid, which is why a delegate asks one question at a time and at
+  most three in all.
 
 - **Everything a delegate spent on something other than a request reads as the parent's own
   remainder.** [DELEGATE-18](#DELEGATE-18) charges its requests and nothing else, so a join spent

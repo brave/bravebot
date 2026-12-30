@@ -202,6 +202,7 @@ fr:delegate-goal-not-a-condition
 fr:delegate-goal-with-answer
 fr:delegate-model-unconfigured
 fr:delegate-stopped-by-planner-narration
+fr:delegate-stopped-to-ask
 fr:desktop-accounts-gateway-key-file-unusable
 fr:desktop-after-active
 fr:desktop-after-delay-capped
@@ -950,6 +951,7 @@ fr:unfinished-nothing
 fr:unfinished-todos
 fr:unfinished-unbuilt
 fr:unfinished-uncommitted
+fr:verb-need-input
 fr:verb-web-search
 fr:voice-reconnected
 fr:voice-reconnecting

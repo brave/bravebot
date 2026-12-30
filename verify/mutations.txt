@@ -1498,6 +1498,34 @@ mutation: a_planners_line_is_private marks a private planner's advice public
 file: crates/core/src/cancel.rs
 replace: holds == Confidentiality::Private => holds == Confidentiality::Public
 
+mutation: a_question_may_be_put lets a context that met untrusted content ask
+file: crates/core/src/cancel.rs
+replace: let has_met_only_trusted = integrity == Integrity::Trusted; => let has_met_only_trusted = true;
+
+mutation: a_question_may_be_put lets a context holding private content ask
+file: crates/core/src/cancel.rs
+replace: let holds_only_public = confidentiality == Confidentiality::Public; => let holds_only_public = true;
+
+mutation: a_question_may_be_put puts a question one character over the bound
+file: crates/core/src/cancel.rs
+replace: let fits_the_question_bound = characters <= 1_000; => let fits_the_question_bound = characters <= 1_001;
+
+mutation: a_question_may_be_put puts a blank question
+file: crates/core/src/cancel.rs
+replace: has_met_only_trusted && holds_only_public && !blank && fits_the_question_bound => has_met_only_trusted && holds_only_public && fits_the_question_bound
+
+mutation: a_question_is_within_the_limit lets a delegate put one question more than the count
+file: crates/core/src/cancel.rs
+replace: most > asked => most >= asked
+
+mutation: an_answer_is_taken replaces an answer already given
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && open && !answered => !blank && characters <= 4_000 && open
+
+mutation: an_answer_is_taken takes an answer with no question open
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && open && !answered => !blank && characters <= 4_000 && !answered
+
 mutation: label_typed_fields releases typed fields public whatever the sender held
 file: crates/core/src/policy.rs
 replace: let field_label = Label::new(Integrity::Trusted, was.confidentiality); => let field_label = Label::new(Integrity::Trusted, Confidentiality::Public);

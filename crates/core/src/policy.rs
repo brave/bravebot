@@ -4420,6 +4420,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Hold what the planner's answer to this delegate's question held, once the delegate has been
+    /// given its words (DELEGATE-72). The answer carries the planner's context label, so a planner
+    /// holding private content hands the delegate words it then holds as private too.
+    pub fn heard_from_the_planner(&mut self, answer: Label) {
+        self.hold(
+            answer.confidentiality,
+            "the delegate was given the planner's private answer",
+        );
+    }
+
     /// Take in the text of a message another session sent, under the label it was sent with
     /// (MSG-9).
     ///
@@ -6314,6 +6324,33 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 "round {round}: stopped at the output limit of {ceiling} tokens; {open}; \
                  {reasoning}; {then}"
             ),
+        );
+    }
+
+    /// Record that a delegate put its `n`th question to the planner. Numbers only: the trail
+    /// carries no word of the question.
+    pub fn record_delegate_question(&mut self, id: crate::delegate::DelegateId, n: usize) {
+        self.allow(
+            "delegate_question",
+            format!("delegate {id}: asked, question {n} of 3"),
+        );
+    }
+
+    /// Record how a delegate's question ended. A word, the delegate's number and which question it
+    /// was, nothing the planner wrote. `n` is `None` where the call ended before the question was
+    /// put, which has no number: the turn was cancelled, the delegate was asked to stop, or its
+    /// questions were closed.
+    pub fn record_delegate_answer(
+        &mut self,
+        id: crate::delegate::DelegateId,
+        n: Option<usize>,
+        answered: bool,
+    ) {
+        let how = if answered { "answered" } else { "unanswered" };
+        let which = n.map_or_else(String::new, |n| format!(", question {n} of 3"));
+        self.allow(
+            "delegate_answer",
+            format!("planner to delegate {id}: {how}{which}"),
         );
     }
 

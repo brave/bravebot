@@ -2516,6 +2516,7 @@ delegate-answered-stopped = { $rounds ->
     [one] the person stopped a { $kind } delegate after { $rounds } round and it answered with what it had
    *[other] the person stopped a { $kind } delegate after { $rounds } rounds and it answered with what it had
     }
+delegate-stopped-to-ask = delegate { $id } ({ $kind }) stopped to ask the planner a question
 delegate-answered-stopped-by-planner = { $rounds ->
     [one] the planner stopped a { $kind } delegate after { $rounds } round and it answered with what it had
    *[other] the planner stopped a { $kind } delegate after { $rounds } rounds and it answered with what it had
@@ -6524,6 +6525,7 @@ verb-message-session = Message
 verb-team-board = Team
 verb-work-items = Work
 verb-wait-for-message = Wait
+verb-need-input = Ask
 verb-remember = Remember
 verb-propose-rule = Propose
 verb-set-link = Link

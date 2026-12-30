@@ -1866,6 +1866,9 @@ fn table(
                         "type": "string",
                         "description": "Advice for a running delegate."
                     },
+                    "answer": {
+                        "type": "string"
+                    },
                     "wait_seconds": {
                         "type": "integer",
                         "description": format!("From {} to {}, under the prompt cache lifetime; outside is refused. A longer wait makes the next request write the whole conversation to the cache again.",
@@ -2288,6 +2291,11 @@ pub fn delegate_may_call(
     if name == "lsp" && in_checkout {
         return false;
     }
+    // Named by the definition or not offered at all: a delegate that inherits a list, or comes
+    // from a team board, is never given a way to stop and ask. It has no gating capability.
+    if name == "need_input" {
+        return confined_to.is_some_and(|named| named.iter().any(|tool| tool == name));
+    }
     if !gating_capability(name).is_some_and(|needs| capabilities.contains(&needs)) {
         return false;
     }
@@ -2368,6 +2376,9 @@ pub fn for_delegate(
     .into_iter()
     .filter(|tool| offers(tool.function.name.as_str()))
     .collect();
+    if offers("need_input") {
+        offer_need_input(&mut tools);
+    }
     if let Some(delegates) = delegating {
         // The kinds this delegate's own capabilities reach, so a checker is not offered a worker
         // it could only start narrowed to what it holds itself (DELEGATE-32).
@@ -2988,6 +2999,25 @@ pub fn offer_wait_for_message(tools: &mut Vec<Tool>) {
     );
     ask_why(&mut wait);
     tools.push(wait);
+}
+
+/// Add `need_input` to the list of a delegate whose definition names it. Never to the planner.
+pub fn offer_need_input(tools: &mut Vec<Tool>) {
+    tools.retain(|tool| tool.function.name != "need_input");
+    let mut ask = Tool::function(
+        "need_input",
+        "Stop and put one question to the planner that started you; its answer is this call's \
+         result.",
+        json!({
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "the one question"}
+            },
+            "required": ["question"]
+        }),
+    );
+    ask_why(&mut ask);
+    tools.push(ask);
 }
 
 /// Add `work_items` to the list of a delegate of a board whose person opted into an open-work

@@ -9,9 +9,10 @@ governs:
 guards:
   - symbol: Produced::problem
     sites:
-      - crates/agent/src/tools.rs: 280
+      - crates/agent/src/tools.rs: 286
       - crates/agent/src/tools/image_generate.rs: 31
       - crates/agent/src/tools/message.rs: 53
+      - crates/agent/src/tools/need_input.rs: 4
       - crates/agent/src/tools/team_board.rs: 12
       - crates/agent/src/tools/wait_for_message.rs: 2
       - crates/agent/src/tools/work_items.rs: 11

@@ -70,6 +70,23 @@ you have no tools and can only answer. If you have more than one round you are w
 so that you can leave the working tree consistent and report what is left; plan the work to fit, and do not start \
 something you could not finish or undo in the rounds you have.";
 
+/// The sentence of [`DELEGATED`] that says no question can be answered, and what a delegate offered
+/// `need_input` is told in its place (DELEGATE-72). That delegate still cannot reach a person.
+const NOBODY_TO_ASK: &str = "so you are not talking to a person and there is nobody to ask: no \
+question you write will reach anyone, and the agent waiting for you cannot answer one either.";
+const MAY_ASK_THE_PARENT: &str = "so you are not talking to a person and no question you write in \
+your text reaches anyone. Where you cannot decide something yourself, call need_input with one \
+question: the agent that started you reads it and answers it, and you continue with the answer.";
+
+/// [`DELEGATED`], with the sentence about asking as `may_ask` says.
+fn delegated(may_ask: bool) -> String {
+    if may_ask {
+        DELEGATED.replace(NOBODY_TO_ASK, MAY_ASK_THE_PARENT)
+    } else {
+        DELEGATED.to_string()
+    }
+}
+
 /// What a delegate that carries a token budget is told about it, after the paragraph on rounds.
 ///
 /// Names no figure, since a definition's `budget:` and the call's may differ, and the warning
@@ -491,14 +508,43 @@ pub fn prompt_for_beside(
     has_token_budget: bool,
     beside: crate::tools::Beside,
 ) -> String {
+    prompt_for_asking(
+        held,
+        standing_instruction,
+        memory,
+        may_delegate,
+        processors,
+        has_token_budget,
+        beside,
+        false,
+    )
+}
+
+/// As [`prompt_for_beside`], telling a delegate offered `need_input` (`may_ask`) that it may put
+/// the agent that started it a question (DELEGATE-72).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one fact the driver computed about the delegate"
+)]
+pub fn prompt_for_asking(
+    held: &CapabilitySet,
+    standing_instruction: &str,
+    memory: &str,
+    may_delegate: bool,
+    processors: Processors,
+    has_token_budget: bool,
+    beside: crate::tools::Beside,
+    may_ask: bool,
+) -> String {
     let delegating = if may_delegate {
         MAY_DELEGATE
     } else {
         MAY_NOT_DELEGATE
     };
     let budgeted = budget_notice(has_token_budget, may_delegate);
+    let delegated = delegated(may_ask);
     format!(
-        "{DELEGATED}{budgeted}{delegating}{NO_FETCH}{}{}{memory}{}",
+        "{delegated}{budgeted}{delegating}{NO_FETCH}{}{}{memory}{}",
         turn::planning(beside),
         standing(standing_instruction),
         limits(held, processors)
@@ -547,6 +593,10 @@ fn cannot_call(names: &[String]) -> String {
 /// **The planner still writes no word of this.** Every input is the driver's: the held
 /// capabilities, the definition's body and memory, where the delegate sits and the built-in tool
 /// names the driver computed from the delegate's kind.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one fact the driver computed about the delegate"
+)]
 pub fn brief_for(
     held: &CapabilitySet,
     standing_instruction: &str,
@@ -555,6 +605,7 @@ pub fn brief_for(
     processors: Processors,
     has_token_budget: bool,
     cannot_call_names: &[String],
+    may_ask: bool,
 ) -> String {
     let delegating = if may_delegate {
         MAY_DELEGATE
@@ -562,8 +613,9 @@ pub fn brief_for(
         MAY_NOT_DELEGATE
     };
     let budgeted = budget_notice(has_token_budget, may_delegate);
+    let delegated = delegated(may_ask);
     format!(
-        "{DELEGATED}{delegating}{budgeted}{NO_FETCH}{NOT_THE_ADDRESSED_ROLE}{}{memory}{}{}",
+        "{delegated}{delegating}{budgeted}{NO_FETCH}{NOT_THE_ADDRESSED_ROLE}{}{memory}{}{}",
         standing(standing_instruction),
         limits(held, processors),
         cannot_call(cannot_call_names)
@@ -2177,6 +2229,63 @@ mod tests {
         assert!(!worker.contains("You cannot write a file"));
     }
 
+    /// DELEGATE-72: a delegate offered `need_input` is told it may put the agent that started it a
+    /// question with that tool, and still that it is not talking to a person. One not offered it is
+    /// told there is nobody to ask, in both the system prompt and the first message.
+    ///
+    /// Rejects: a briefing that tells a `need_input` delegate nobody can answer it, and one that
+    /// tells any other delegate it may ask.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_delegate_offered_need_input_is_told_it_may_ask_its_parent() {
+        let held = Kind::from_name("reader").expect("a kind").capabilities();
+        let prompt = |may_ask| {
+            prompt_for_asking(
+                &held,
+                "",
+                "",
+                false,
+                Processors::Offered,
+                false,
+                crate::tools::Beside::every(),
+                may_ask,
+            )
+        };
+        let brief = |may_ask| {
+            brief_for(
+                &held,
+                "",
+                "",
+                false,
+                Processors::Offered,
+                false,
+                &[],
+                may_ask,
+            )
+        };
+        for (said_in, asking, not_asking) in [
+            ("system prompt", prompt(true), prompt(false)),
+            ("first message", brief(true), brief(false)),
+        ] {
+            assert!(
+                asking.contains("call need_input with one question"),
+                "the {said_in} of an asking delegate does not name need_input"
+            );
+            assert!(
+                !asking.contains("there is nobody to ask"),
+                "the {said_in} of an asking delegate says nobody can answer it"
+            );
+            assert!(
+                asking.contains("you are not talking to a person"),
+                "the {said_in} of an asking delegate no longer says no person reads it"
+            );
+            assert!(
+                not_asking.contains("there is nobody to ask") && !not_asking.contains("need_input"),
+                "the {said_in} of a delegate not offered need_input changed"
+            );
+        }
+    }
+
     /// The thing no delegate has, and the prompt has to be honest about it: a model told to ask
     /// when it is stuck, with nothing to ask, ends a run on a question nobody reads.
     #[test]
@@ -2392,7 +2501,7 @@ mod tests {
             let held = kind.capabilities();
 
             let prompt = prompt_for(&held, "", "", true, Processors::Offered, false);
-            let brief = brief_for(&held, "", "", true, Processors::Offered, false, &[]);
+            let brief = brief_for(&held, "", "", true, Processors::Offered, false, &[], false);
             for (said_in, text) in [("prompt_for", &prompt), ("brief_for", &brief)] {
                 assert!(text.contains(SAID), "{said_in} of a {name} lacks {SAID:?}");
                 assert!(
@@ -2402,7 +2511,8 @@ mod tests {
             }
 
             let bottom_prompt = prompt_for(&held, "", "", false, Processors::Offered, false);
-            let bottom_brief = brief_for(&held, "", "", false, Processors::Offered, false, &[]);
+            let bottom_brief =
+                brief_for(&held, "", "", false, Processors::Offered, false, &[], false);
             for (said_in, text) in [("prompt_for", &bottom_prompt), ("brief_for", &bottom_brief)] {
                 assert!(
                     !text.contains(SAID) && !text.contains(ONLY_WHERE),

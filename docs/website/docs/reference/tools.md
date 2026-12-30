@@ -34,7 +34,7 @@ full from its next request.
 | [`run`](#run) | the compiled plan, `directory`, `background`, `deadline_seconds`, `stdin_ref`, `read`, `scopes` | stdin | **yes, unless vouched for, remembered, ruled on or proven** |
 | [`read_output`](#read_output) | `ref`, `offset`, `pattern` | none | **yes, unless the planner may already read it** |
 | [`vet_content`](#vet_content) | `ref` | none | **yes, that is what it is for** |
-| [`job_output`](#job_output) | `job`, `kill`, `wait_seconds`, `until_exit`, `read` | `send` | no |
+| [`job_output`](#job_output) | `job`, `kill`, `wait_seconds`, `until_exit`, `read`, `answer` | `send` | no |
 | [`fetch_url`](#fetch_url) | `url` | none | **yes, unless a rule names the host** |
 | [`download_url`](#download_url) | `url`, `path` | none | **yes: the host unless a rule names it, and the destination every time** |
 | [`spawn_processor`](#spawn_processor) | `reads`, `about`, `choose_upto` | `instruction` | no |
@@ -825,6 +825,7 @@ Hands back a slice of what a [background job](run-tool.md#leaving-a-pipeline-run
 | `wait_seconds` | sit and watch for up to this long ([below](#a-look-may-wait)) |
 | `until_exit` | with `wait_seconds`, wait for the job to end and not for its output ([below](#a-look-may-wait)) |
 | `read` | ask for the slice as text in this result, where `read_output` would hand it back without asking you |
+| `answer` | with a delegate's number, answer the one question that delegate stopped to ask |
 
 `read: true` works as it does on [`run`](run-tool.md): where permissions are bypassed with no
 screening, or a check answers and says the output is safe, the slice comes back as text the agent can
@@ -851,7 +852,10 @@ With `kill` it asks that delegate to stop, and it answers with what it has. With
 short text (at most 4,000 characters, ten messages to one delegate, eight unread at once together with
 the person's lines) for the delegate to read before its next request. It carries no file or reference,
 changes nothing of the delegate's tools, servers, budget or bounds, and is refused once the planner has
-met untrusted content or the delegate has ended. A `job` naming a delegate
+met untrusted content or the delegate has ended. With `answer` (not empty, at most 4,000 characters)
+it answers the one question a delegate stopped to ask, and the delegate carries on with the same
+conversation and the same limits; it is refused where that delegate has no open question or has
+ended. A `job` naming a delegate
 whose thread has ended is answered as that: `job_output` neither reads
 nor stops a delegate, and its report reaches the planner on its own when it finishes. The refusal
 tells the planner to end the round with one line saying what is outstanding, and that the turn asks it

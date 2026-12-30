@@ -1940,6 +1940,7 @@ pub(crate) fn verb_for(tool: &str) -> &'static str {
         "team_board" => t!(verb_team_board),
         "work_items" => t!(verb_work_items),
         "wait_for_message" => t!(verb_wait_for_message),
+        "need_input" => t!(verb_need_input),
         "remember" => t!(verb_remember),
         "propose_rule" => t!(verb_propose_rule),
         "set_link" => t!(verb_set_link),

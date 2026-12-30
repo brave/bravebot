@@ -245,6 +245,7 @@ fn a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked
             may_delegate: false,
             in_checkout: false,
             kind: "reader",
+            id: bravebot_core::delegate::DelegateId::nth(1),
         });
         dispatch(
             &mut policy,
@@ -331,6 +332,7 @@ fn called_by_a_delegate(
             may_delegate,
             in_checkout,
             kind: kind_name,
+            id: bravebot_core::delegate::DelegateId::nth(1),
         });
         dispatch(
             &mut policy,
