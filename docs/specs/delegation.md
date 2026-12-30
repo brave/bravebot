@@ -1894,10 +1894,11 @@ no other, and not the turn's: the turn, every other delegate and the box are unt
 
 The delegate reads it at the end of a round, as it reads its limit ([DELEGATE-6](#DELEGATE-6)).
 The calls the planner already asked for in that round run, and the next request carries no tools,
-so the delegate answers with what it has. A question it has put to the person and not had
-answered, or one still queued behind another delegate's ([DELEGATE-16](#DELEGATE-16)), is declined
-and not shown to them. A delegate that has answered by then is not reported as stopped, since the
-press changed nothing about how it ended.
+so the delegate answers with what it has. A worker's delegate has no round: its program is ended
+and none of its answer is returned ([WORKER-11](external-workers.md#WORKER-11)). A question it has
+put to the person and not had answered, or one still queued behind another delegate's
+([DELEGATE-16](#DELEGATE-16)), is declined and not shown to them. A delegate that has answered by
+then is not reported as stopped, since the press changed nothing about how it ended.
 
 Where the delegate acted on it, the driver says so in its own words before the report, as
 [DELEGATE-14](#DELEGATE-14) has it say whose work a report is: that the person stopped delegate
@@ -3619,9 +3620,11 @@ report has been collected, and a number nothing started, are answered as
 
 `job_output` with `kill` true on a running delegate asks that delegate to stop, with the same token
 a person's stop sets ([DELEGATE-25](#DELEGATE-25)): the delegate finishes the round it is in, loses
-its tools and answers with what it has, and the turn and every other delegate go on. The delegate
-is told that the planner that started it stopped it, and the driver says so beside its report as
-[DELEGATE-25](#DELEGATE-25) says for a person. A delegate already asked to stop is left as it was,
+its tools and answers with what it has, and the turn and every other delegate go on. A worker's
+delegate is instead ended at once and returns none of its answer
+([WORKER-11](external-workers.md#WORKER-11)). The delegate is told that the planner that started it
+stopped it, and the driver says so beside its report as [DELEGATE-25](#DELEGATE-25) says for a
+person. A delegate already asked to stop is left as it was,
 so whoever asked first is the one named. The trail records the planner's ask as a `delegate_stop`
 entry naming the delegate and how long it had run, once, and only for the ask that took effect.
 
