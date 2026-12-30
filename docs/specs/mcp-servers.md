@@ -2049,6 +2049,11 @@ wire name of the tool, and a later turn of the session offers it from its first 
 `load_tool`, only where the person's list still holds it and the turn would offer it by name
 ([TOOL-8](tools/tool-surface.md#TOOL-8)).
 
+A delegate that is sent its parent's tool list ([DELEGATE-35](delegation.md#DELEGATE-35)) is given no
+definition that list lacks. Where the setting names a size and the list lacks the definition of a
+tool the delegate is offered, the delegate's offer is deferred however little it weighs,
+`load_tool` loads the tool, and a tool whose definition the list holds counts as loaded.
+
 A call to a tool that is on the list and not loaded is refused with the sentence to load it first,
 and is not put to the person or sent to the server. Loading changes what is offered and nothing
 about who is asked: a loaded tool is put to the person before each call as any other is
@@ -2082,6 +2087,8 @@ text is shown and decides nothing from it.
 `verified-by: bravebot_agent::mcp::a_retained_name_the_server_does_not_list_offers_nothing`
 `verified-by: bravebot_agent::mcp::a_retained_server_tool_named_twice_is_offered_and_handed_back_once`
 `verified-by: bravebot_agent::mcp::tools_under_the_threshold_are_offered_in_full_with_no_loader`
+`verified-by: bravebot_agent::mcp::a_delegate_narrowed_under_the_size_loads_what_its_parents_list_lacks`
+`verified-by: bravebot_agent::mcp::a_delegate_calls_a_tool_its_parent_loaded_without_loading_it`
 `verified-by: bravebot_agent::mcp::a_delegate_holding_no_server_is_sent_the_parents_loader_and_refused_its_call`
 `verified-by: bravebot_agent::mcp::a_delegate_holding_the_server_is_offered_the_loader_and_loads_through_it`
 `verified-by: bravebot_agent::mcp::an_addressed_worker_with_a_tools_line_is_offered_no_loader_unless_it_names_the_server`

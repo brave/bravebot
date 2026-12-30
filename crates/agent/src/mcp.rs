@@ -2954,6 +2954,24 @@ impl Offer {
         self
     }
 
+    /// This offer for a run that is sent `list`, a tool list built before the offer was
+    /// (DELEGATE-35). Where `list` lacks the definition of one of these tools, the offer is deferred,
+    /// so `load_tool` supplies it, and a tool whose definition `list` holds counts as loaded. Only
+    /// the names are read.
+    pub fn sent_with(mut self, list: &[Tool]) -> Self {
+        let held: Vec<String> = self
+            .tools
+            .iter()
+            .filter(|tool| list.iter().any(|sent| sent.function.name == tool.wire))
+            .map(|tool| tool.wire.clone())
+            .collect();
+        if held.len() < self.tools.len() {
+            self.deferred = true;
+        }
+        self.loaded = held;
+        self
+    }
+
     /// Whether the tools are offered by name only until one is loaded.
     pub fn is_deferred(&self) -> bool {
         self.deferred

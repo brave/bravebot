@@ -710,6 +710,11 @@ pub(super) fn settle_servers<S: Sink, C: Confirmer, R: Reporter>(
     // and a definition joins `offered` when the planner loads it (SERVERS-16).
     if let (Some((offer, _)), Some(threshold)) = (&mut mcp, config.defer_mcp_tools_above) {
         *offer = offer.clone().deferring_above(threshold);
+        // A delegate sent its parent's list is given no definition that list lacks, so a narrower
+        // offer under the size is still deferred where the parent's was (DELEGATE-35).
+        if let Some(inherited) = &task.inherited {
+            *offer = offer.clone().sent_with(&inherited.tools);
+        }
     }
     mcp
 }

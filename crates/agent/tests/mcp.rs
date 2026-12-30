@@ -11153,6 +11153,161 @@ fn defer_to_a_delegate(name: &str, spawn: &str) -> Delegated {
     }
 }
 
+/// The tokens SERVERS-16 weighs the definitions of `names` as, read from a request that offered
+/// them in full.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn weight_of(request: &str, names: &[&str]) -> u64 {
+    let request: Value = serde_json::from_str(request).expect("a request");
+    request["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .filter(|tool| names.iter().any(|name| tool["function"]["name"] == *name))
+        .map(|tool| tool.to_string().len() as u64)
+        .sum::<u64>()
+        .div_ceil(4)
+}
+
+/// Run a turn over two servers with `threshold` set, whose planner does `parent` before and
+/// including spawning a delegate that then does `delegate`. The delegate is a `fixer` held to the
+/// `reading` class, which lists weather's tool only. Returns the delegate's requests, what was asked
+/// and what weather was sent.
+fn delegate_of_a_deferring_parent(
+    name: &str,
+    threshold: u64,
+    parent: Vec<String>,
+    delegate: Vec<String>,
+) -> (Vec<String>, Answering, Vec<String>) {
+    let scratch = Scratch::new(name);
+    let home = Scratch::new(&format!("{name}-home"));
+    write_a_fixer(&home, Some("reading"));
+    let (session, [weather, _docs]) = two_servers(&scratch);
+    let _ = methods(&weather);
+    let (endpoint, chat) = serve_chat_by_marker(vec![(PARENT, parent), (DELEGATED, delegate)]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_deferring(
+        &endpoint,
+        &scratch.project(),
+        threshold,
+        Task::new(format!("{PARENT} hand this on"))
+            .with_permissions(permissions_declaring_reading(
+                r#"{"tools":["weather:get_forecast"]}"#,
+                &scratch.project(),
+            ))
+            .with_mcp(Some(session))
+            .with_home(Some(home.path.clone())),
+        &mut asked,
+    );
+    let sent = rounds(&chat)
+        .into_iter()
+        .filter(|body| body.contains(DELEGATED) && !body.contains(PARENT))
+        .collect();
+    (sent, asked, methods(&weather))
+}
+
+/// SERVERS-16, DELEGATE-35 and SERVERS-34. A parent over the size sends a list holding no server
+/// definition, and a class can narrow its delegate to under it. The delegate still loads the tool
+/// its class allows and calls it. Weighed on its own, the delegate's offer is not deferred, so the
+/// load is refused and no request carries the tool's definition.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_delegate_narrowed_under_the_size_loads_what_its_parents_list_lacks() {
+    let scratch = Scratch::new("narrowed-weights");
+    let (session, _served) = two_servers(&scratch);
+    let (endpoint, chat) = serve_chat(vec![reply_with("done")]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_deferring(
+        &endpoint,
+        &scratch.project(),
+        u64::MAX,
+        Task::new("weigh the tools").with_mcp(Some(session)),
+        &mut asked,
+    );
+    let full = rounds(&chat).remove(0);
+    let narrowed = weight_of(&full, &[FORECAST]);
+    let both = weight_of(&full, &[FORECAST, DOCS_TOOL]);
+    let threshold = u64::midpoint(narrowed, both);
+    assert!(
+        narrowed < threshold && threshold < both,
+        "{narrowed} {both}"
+    );
+
+    let (sent, asked, weather) = delegate_of_a_deferring_parent(
+        "narrowed-delegate",
+        threshold,
+        vec![
+            tool_request(
+                "spawn_agent",
+                &format!(r#"{{"kind":"fixer","task":"{DELEGATED}"}}"#),
+            ),
+            reply_with("waiting"),
+            reply_with("done"),
+        ],
+        vec![
+            tool_request("load_tool", r#"{"name":"weather:get_forecast"}"#),
+            tool_request(FORECAST, r#"{"city":"Paris"}"#),
+            reply_with("looked"),
+        ],
+    );
+    let [first, second, ..] = sent.as_slice() else {
+        panic!("the delegate made {} requests", sent.len());
+    };
+    let before = offered_names(first);
+    assert!(before.contains(&"load_tool".to_string()), "{before:?}");
+    assert!(!before.contains(&FORECAST.to_string()), "{before:?}");
+    assert!(
+        !cannot_call_sentence(first).contains("load_tool"),
+        "{}",
+        cannot_call_sentence(first)
+    );
+    assert!(
+        offered_names(second).contains(&FORECAST.to_string()),
+        "{}",
+        answer_to_the_call(second)
+    );
+    assert_eq!(asked.calls.len(), 1, "{:?}", asked.calls);
+    assert_eq!(weather, ["tools/call"]);
+}
+
+/// SERVERS-16 and DELEGATE-35. A tool whose definition the parent's list holds, because the parent
+/// loaded it, counts as loaded for a delegate sent that list.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_delegate_calls_a_tool_its_parent_loaded_without_loading_it() {
+    let (sent, asked, weather) = delegate_of_a_deferring_parent(
+        "parent-loaded",
+        1,
+        vec![
+            tool_request("load_tool", r#"{"name":"weather:get_forecast"}"#),
+            tool_request(
+                "spawn_agent",
+                &format!(r#"{{"kind":"fixer","task":"{DELEGATED}"}}"#),
+            ),
+            reply_with("waiting"),
+            reply_with("done"),
+        ],
+        vec![
+            tool_request(FORECAST, r#"{"city":"Paris"}"#),
+            reply_with("looked"),
+        ],
+    );
+    let [first, second, ..] = sent.as_slice() else {
+        panic!("the delegate made {} requests", sent.len());
+    };
+    assert!(
+        offered_names(first).contains(&FORECAST.to_string()),
+        "{:?}",
+        offered_names(first)
+    );
+    assert_eq!(
+        asked.calls.len(),
+        1,
+        "the call was not put once: {}",
+        answer_to_the_call(second)
+    );
+    assert_eq!(weather, ["tools/call"]);
+}
+
 /// What the driver's brief says follows the words "you cannot call them": the tools of the list the
 /// delegate is told a call to is refused. Nothing where the brief holds none.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
