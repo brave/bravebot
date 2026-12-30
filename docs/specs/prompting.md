@@ -61,6 +61,8 @@ kept_in:
   - Confirmer::confirm_hook: plugin hooks approved
   - Confirmer::can_ask_about_a_hook: nothing
   - Confirmer::can_put_a_server_question: nothing
+  - Confirmer::can_show_a_sign_in: nothing
+  - Confirmer::sign_in: nothing
   - Confirmer::confirm_path: paths reached
   - Confirmer::confirm_host: hosts answered
   - Confirmer::confirm_message: one effect; messages covered for the turn
