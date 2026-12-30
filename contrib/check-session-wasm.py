@@ -152,6 +152,9 @@ def selftest():
     wrapped = '[dependencies]\nbravebot-session-client = { path = "../session-client", features = [\n  "link",\n  "raw",\n] }\n'
     renamed = '[dependencies]\nclient = { package = "bravebot-session-client", path = "../session-client", features = ["raw"] }\n'
     targeted = '[target.\'cfg(unix)\'.dev-dependencies]\nbravebot-session-client = { path = "../session-client", features = ["raw"] }\n'
+    dev = inline.replace("[dependencies]", "[dev-dependencies]")
+    build = inline.replace("[dependencies]", "[build-dependencies]")
+    workspace = inline.replace("[dependencies]", "[workspace.dependencies]")
     forwarding = '[features]\nraw = ["bravebot-session-client/raw"]\n'
     cases += (
         ("the binding turns raw on", raw_users({"crates/session-wasm/Cargo.toml": inline}), []),
@@ -161,6 +164,9 @@ def selftest():
         ("a wrapped list", raw_users({"crates/a/Cargo.toml": wrapped}), ["crates/a/Cargo.toml"]),
         ("a renamed dependency", raw_users({"crates/a/Cargo.toml": renamed}), ["crates/a/Cargo.toml"]),
         ("under a target", raw_users({"crates/a/Cargo.toml": targeted}), ["crates/a/Cargo.toml"]),
+        ("a dev dependency", raw_users({"crates/a/Cargo.toml": dev}), ["crates/a/Cargo.toml"]),
+        ("a build dependency", raw_users({"crates/a/Cargo.toml": build}), ["crates/a/Cargo.toml"]),
+        ("a workspace dependency", raw_users({"Cargo.toml": workspace}), ["Cargo.toml"]),
         ("a forwarding feature", raw_users({"crates/a/Cargo.toml": forwarding}), ["crates/a/Cargo.toml"]),
         ("another crate's raw", raw_users({"crates/a/Cargo.toml": '[dependencies]\nserde = { version = "1", features = ["raw"] }\n'}), []),
     )
