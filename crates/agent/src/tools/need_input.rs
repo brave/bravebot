@@ -15,7 +15,7 @@
 //! [`MOST_QUESTION_CHARACTERS`]: bravebot_core::cancel::MOST_QUESTION_CHARACTERS
 
 use super::{Produced, Tools};
-use bravebot_core::cancel::{Asked, MOST_QUESTION_CHARACTERS};
+use bravebot_core::cancel::{Asked, MOST_QUESTION_CHARACTERS, a_question_may_be_put};
 use bravebot_core::event::Sink;
 use bravebot_core::label::{Confidentiality, Integrity};
 use bravebot_core::policy::Policy;
@@ -27,29 +27,32 @@ pub(super) fn need_input<S: Sink>(
     tools: &mut Tools<'_>,
     arguments: &Value,
 ) -> Produced {
-    if policy.context_integrity() != Integrity::Trusted {
-        return Produced::problem(
-            "You have read content that is not trusted, so you may not put a question to the \
-             planner. Continue with what you have or report what you could not settle.",
-        );
-    }
-    if policy.context_confidentiality() != Confidentiality::Public {
-        return Produced::problem(
-            "You hold private content, so you may not put a question to the planner. Continue \
-             with what you have or report what you could not settle.",
-        );
-    }
+    let integrity = policy.context_integrity();
+    let confidentiality = policy.context_confidentiality();
     let question = arguments
         .get("question")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if question.trim().is_empty() {
-        return Produced::problem("error: 'question' is required and must not be blank");
-    }
-    if question.chars().count() > MOST_QUESTION_CHARACTERS {
-        return Produced::problem(format!(
-            "error: 'question' is over {MOST_QUESTION_CHARACTERS} characters; put it shorter"
-        ));
+    let blank = question.trim().is_empty();
+    let characters = question.chars().count();
+    if !a_question_may_be_put(integrity, confidentiality, blank, characters) {
+        // Which condition refused it, for the delegate's answer. Whether it is put is decided
+        // above and nowhere else.
+        return Produced::problem(if integrity != Integrity::Trusted {
+            "You have read content that is not trusted, so you may not put a question to the \
+             planner. Continue with what you have or report what you could not settle."
+                .to_string()
+        } else if confidentiality != Confidentiality::Public {
+            "You hold private content, so you may not put a question to the planner. Continue \
+             with what you have or report what you could not settle."
+                .to_string()
+        } else if blank {
+            "error: 'question' is required and must not be blank".to_string()
+        } else {
+            format!(
+                "error: 'question' is over {MOST_QUESTION_CHARACTERS} characters; put it shorter"
+            )
+        });
     }
     let (Some(stop), Some(call)) = (tools.stop.clone(), tools.delegate) else {
         return Produced::problem("error: no such tool 'need_input'");

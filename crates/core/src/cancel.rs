@@ -17,7 +17,7 @@
 //! The flag only ever goes from unset to set. Reusing a token for a second turn would risk
 //! cancelling it before it began, so each turn gets a fresh one.
 
-use crate::label::Confidentiality;
+use crate::label::{Confidentiality, Integrity};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
@@ -347,6 +347,62 @@ fn a_planners_line_is_private(holds: Confidentiality) -> bool {
     holds == Confidentiality::Private
 }
 
+/// Whether a delegate's context may put a question to the planner (DELEGATE-72): it has met nothing
+/// untrusted, holds nothing private, and the question is not blank and is at most 1,000 characters
+/// ([`MOST_QUESTION_CHARACTERS`]).
+///
+/// `need_input` in `bravebot-agent` asks this before anything is opened. It reads the context's
+/// label and two facts of the question's shape, and no word of it.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> integrity == Integrity::Trusted,
+        r ==> confidentiality == Confidentiality::Public,
+        r ==> !blank,
+        r ==> characters <= 1000,
+        (integrity == Integrity::Trusted && confidentiality == Confidentiality::Public && !blank
+            && characters <= 1000) ==> r,
+))]
+pub fn a_question_may_be_put(
+    integrity: Integrity,
+    confidentiality: Confidentiality,
+    blank: bool,
+    characters: usize,
+) -> bool {
+    // A line of each condition, so the mutations in verify/mutations.txt can rewrite one.
+    let has_met_only_trusted = integrity == Integrity::Trusted;
+    let holds_only_public = confidentiality == Confidentiality::Public;
+    let fits_the_question_bound = characters <= 1_000;
+    has_met_only_trusted && holds_only_public && !blank && fits_the_question_bound
+}
+
+/// Whether a delegate that has put `asked` questions may put another (DELEGATE-72): exactly while
+/// it has put fewer than `most`.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (asked < most),
+))]
+fn a_question_is_within_the_limit(asked: usize, most: usize) -> bool {
+    // The one comparison of the count, so the mutation in verify/mutations.txt can rewrite it.
+    most > asked
+}
+
+/// Whether the planner's answer is taken (DELEGATE-72): it is not blank, is at most 4,000
+/// characters ([`MOST_ANSWER_CHARACTERS`]), and a question is open that has no answer yet.
+///
+/// [`DelegateStop::answer`] asks this under the slot's lock and takes the answer only on `true`.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> !blank,
+        r ==> characters <= 4000,
+        r ==> open,
+        r ==> !answered,
+        (!blank && characters <= 4000 && open && !answered) ==> r,
+))]
+fn an_answer_is_taken(blank: bool, characters: usize, open: bool, answered: bool) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    !blank && characters <= 4_000 && open && !answered
+}
+
 /// Why the planner's message was not held (DELEGATE-71).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotHeld {
@@ -501,7 +557,7 @@ impl DelegateStop {
             if slot.closed || cancelled() || self.is_requested() {
                 return Asked::Released;
             }
-            if slot.asked >= MOST_QUESTIONS {
+            if !a_question_is_within_the_limit(slot.asked, MOST_QUESTIONS) {
                 return Asked::PastLimit;
             }
             slot.asked += 1;
@@ -578,15 +634,21 @@ impl DelegateStop {
     /// [`MOST_ANSWER_CHARACTERS`], and when no question is open. `label` is the planner's context
     /// label, which the answer carries to the delegate.
     pub fn answer(&self, text: &str, label: crate::label::Label) -> Result<(), AnswerRefused> {
-        if text.trim().is_empty() {
-            return Err(AnswerRefused::Empty);
-        }
-        if text.chars().count() > MOST_ANSWER_CHARACTERS {
-            return Err(AnswerRefused::TooLong);
-        }
+        let blank = text.trim().is_empty();
+        let characters = text.chars().count();
         let mut slot = self.question_slot();
-        if slot.open.is_none() || slot.answer.is_some() {
-            return Err(AnswerRefused::NoOpenQuestion);
+        let open = slot.open.is_some();
+        let answered = slot.answer.is_some();
+        if !an_answer_is_taken(blank, characters, open, answered) {
+            // Which bound refused it, for the planner's answer. Whether it is taken is decided
+            // above and nowhere else.
+            return Err(if blank {
+                AnswerRefused::Empty
+            } else if characters > MOST_ANSWER_CHARACTERS {
+                AnswerRefused::TooLong
+            } else {
+                AnswerRefused::NoOpenQuestion
+            });
         }
         slot.answer = Some((text.to_string(), label));
         self.questions.changed.notify_all();
@@ -1116,6 +1178,44 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![true, false]
         );
+    }
+
+    /// DELEGATE-72: whether a question is put and whether an answer is taken are each decided in
+    /// one place, and each bound refuses at its edge and not before it.
+    ///
+    /// Rejects a decision that drops or shifts one of the conditions of `a_question_may_be_put`,
+    /// `a_question_is_within_the_limit` or `an_answer_is_taken`.
+    #[test]
+    fn each_bound_of_a_question_and_its_answer_refuses_at_its_edge() {
+        let (trusted, public) = (Integrity::Trusted, Confidentiality::Public);
+        assert!(a_question_may_be_put(trusted, public, false, 1_000));
+        assert!(!a_question_may_be_put(trusted, public, false, 1_001));
+        assert!(!a_question_may_be_put(trusted, public, true, 10));
+        assert!(!a_question_may_be_put(
+            Integrity::Untrusted,
+            public,
+            false,
+            10
+        ));
+        assert!(!a_question_may_be_put(
+            trusted,
+            Confidentiality::Private,
+            false,
+            10
+        ));
+        assert!(a_question_is_within_the_limit(
+            MOST_QUESTIONS - 1,
+            MOST_QUESTIONS
+        ));
+        assert!(!a_question_is_within_the_limit(
+            MOST_QUESTIONS,
+            MOST_QUESTIONS
+        ));
+        assert!(an_answer_is_taken(false, 4_000, true, false));
+        assert!(!an_answer_is_taken(false, 4_001, true, false));
+        assert!(!an_answer_is_taken(true, 10, true, false));
+        assert!(!an_answer_is_taken(false, 10, false, false));
+        assert!(!an_answer_is_taken(false, 10, true, true));
     }
 
     /// DELEGATE-71: whether a line is held is decided in one place, and each bound refuses at its
