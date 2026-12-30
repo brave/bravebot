@@ -2309,6 +2309,28 @@ mod tests {
         assert_eq!(skills_of(""), None);
     }
 
+    /// SERVERS-34. `mcpClass:` names one class. An empty line or a list is kept as a name the
+    /// settings cannot declare, which covers no tool, and only an absent line is no limit.
+    #[test]
+    fn a_definition_reads_the_class_it_names() {
+        let class_of = |line: &str| {
+            definition_of(&format!(
+                "---\nname: fixer\ndescription: fixes\nkind: worker\n{line}---\n\nbody\n"
+            ))
+            .mcp_classes()
+            .to_vec()
+        };
+
+        assert_eq!(class_of("mcpClass: reading\n"), ["reading"]);
+        assert_eq!(class_of("mcpClass:\n"), [""]);
+        assert_eq!(
+            class_of("mcpClass: reading, writing\n"),
+            ["reading, writing"]
+        );
+        assert_eq!(class_of("mcpClass:\n  - reading\n"), ["- reading"]);
+        assert!(class_of("").is_empty());
+    }
+
     /// DELEGATE-30. `spawns:` is read as `tools:` is, and an empty line is a list of none, which
     /// is not the same as no line.
     #[test]
