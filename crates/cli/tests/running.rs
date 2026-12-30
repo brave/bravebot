@@ -30662,6 +30662,205 @@ fn a_reply_off_the_output_schema_writes_nothing_to_stdout() {
     assert!(stderr.contains("BB1006"), "{stderr}");
 }
 
+/// A gateway whose turns are answered `first`, and whose repair request is answered `second`. The
+/// two are told apart by what the request says, so the order they arrive in is not assumed.
+fn a_gateway_repairing(first: &'static str, second: &'static str) -> Gateway {
+    a_gateway(r#"["tools", "structured_outputs"]"#, move |body| match body
+        .contains("You rewrite one reply")
+    {
+        true => usage_reply(None, second, 12, 5),
+        false => usage_reply(None, first, 30, 4),
+    })
+}
+
+/// A run at `gateway` holding its reply to the verdict schema, with `extra` before the prompt.
+fn held_to_a_verdict(scratch: &Scratch, extra: &[&str]) -> (Output, String, String) {
+    std::fs::write(scratch.path.join("verdict.json"), A_VERDICT_SCHEMA).expect("write the schema");
+    let mut arguments = vec!["--output-schema", "verdict.json"];
+    arguments.extend_from_slice(extra);
+    arguments.extend(["-p", "judge it"]);
+    let output = bravebot_started_in(&scratch.path, &scratch.path, AT_A_GATEWAY, &arguments);
+    let (stdout, stderr) = said(&output);
+    (output, stdout, stderr)
+}
+
+/// CLI-47: one request with no tools and no conversation rewrites a reply that is off the schema,
+/// the run ends on the rewritten one, and its tokens are counted.
+///
+/// Rejects a repair made as a further planner turn, which would carry the tools and the history,
+/// and one whose usage is dropped.
+#[test]
+fn one_repair_request_makes_a_reply_match_the_output_schema() {
+    let gateway = a_gateway_repairing("I think it passes.", r#"{ "verdict" : "pass" }"#);
+    let scratch =
+        Scratch::new("cli-running-output-repair-once").with_settings(&settings_for(&gateway));
+
+    let (output, stdout, stderr) = held_to_a_verdict(&scratch, &["--output-repair", "1", "--json"]);
+
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let result: serde_json::Value = serde_json::from_str(stdout.trim()).expect(&stdout);
+    assert_eq!(result["structured"], serde_json::json!({"verdict": "pass"}));
+    assert_eq!(result["reply"], r#"{"verdict":"pass"}"#);
+    assert_eq!(result["tokens"]["total"], 51, "{stdout}");
+    assert_eq!(result["tokens"]["output"], 9, "{stdout}");
+
+    let asked = requests(&gateway);
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    let repair: serde_json::Value = serde_json::from_str(&asked[1]).expect("a JSON body");
+    assert!(repair.get("tools").is_none(), "{repair}");
+    let messages = repair["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 2, "{repair}");
+    assert!(asked[1].contains("I think it passes."), "{repair}");
+    assert!(!asked[1].contains("judge it"), "{repair}");
+    assert_eq!(
+        repair["response_format"]["json_schema"]["schema"]["required"],
+        serde_json::json!(["verdict"]),
+        "{repair}"
+    );
+}
+
+/// CLI-47: what the repair request wrote goes to stdout and not into the conversation, so the next
+/// turn's planner is sent the reply it gave and nothing about the repair.
+#[test]
+fn a_repaired_reply_is_not_given_to_the_planner() {
+    let gateway = a_gateway_repairing("I think it passes.", r#"{"verdict": "pass"}"#);
+    let scratch =
+        Scratch::new("cli-running-output-repair-carried").with_settings(&settings_for(&gateway));
+
+    let (output, stdout, stderr) = held_to_a_verdict(&scratch, &["--output-repair", "1"]);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(stdout.trim(), r#"{"verdict":"pass"}"#);
+    let _ = requests(&gateway);
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["-p", "SECOND", "--continue"],
+    );
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let asked = requests(&gateway);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].contains("I think it passes."), "{}", asked[0]);
+    assert!(!asked[0].contains("verdict"), "{}", asked[0]);
+    assert!(!asked[0].contains("You rewrite one reply"), "{}", asked[0]);
+}
+
+/// CLI-47: there is one repair request at most. Where its answer is off the schema too, the run ends
+/// as it would have without one, on the reply the turn gave.
+#[test]
+fn a_repair_that_does_not_match_keeps_the_reply_and_the_schema_status() {
+    let gateway = a_gateway_repairing(r#"{"verdict": "maybe"}"#, "still not sure");
+    let scratch =
+        Scratch::new("cli-running-output-repair-fails").with_settings(&settings_for(&gateway));
+
+    let (output, stdout, stderr) = held_to_a_verdict(&scratch, &["--output-repair", "1", "--json"]);
+
+    assert_eq!(output.status.code(), Some(6), "{stderr}");
+    assert!(stderr.contains("BB1006"), "{stderr}");
+    let result: serde_json::Value = serde_json::from_str(stdout.trim()).expect(&stdout);
+    assert_eq!(result["identifier"], "BB1006");
+    assert_eq!(result["structured"], serde_json::Value::Null);
+    assert_eq!(result["reply"], r#"{"verdict": "maybe"}"#);
+    assert!(
+        result["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("$.verdict")),
+        "{stdout}"
+    );
+    assert_eq!(result["tokens"]["total"], 51, "{stdout}");
+    assert_eq!(requests(&gateway).len(), 2);
+}
+
+/// CLI-47: no repair request without `--output-repair 1`, for a reply that already matches, or
+/// once a limit the person gave is used up.
+#[test]
+fn a_repair_request_is_made_only_when_asked_for_and_needed() {
+    for (name, first, extra, status) in [
+        ("default", "I think it passes.", &[][..], 6),
+        (
+            "zero",
+            "I think it passes.",
+            &["--output-repair", "0"][..],
+            6,
+        ),
+        (
+            "matches",
+            r#"{"verdict": "fail"}"#,
+            &["--output-repair", "1"][..],
+            0,
+        ),
+        ("blank", " \n ", &["--output-repair", "1"][..], 6),
+        (
+            "spent",
+            "I think it passes.",
+            &["--output-repair", "1", "--max-tokens", "1"][..],
+            6,
+        ),
+    ] {
+        let gateway = a_gateway_repairing(first, r#"{"verdict": "pass"}"#);
+        let scratch = Scratch::new(&format!("cli-running-output-repair-{name}"))
+            .with_settings(&settings_for(&gateway));
+        let (output, _, stderr) = held_to_a_verdict(&scratch, extra);
+        assert_eq!(output.status.code(), Some(status), "{name}: {stderr}");
+        assert_eq!(requests(&gateway).len(), 1, "{name}");
+    }
+}
+
+/// CLI-47, PROC-13: the repair is asked of the processor model where one is named, without the
+/// schema field, which was checked only for the run's own model.
+#[test]
+fn a_repair_is_asked_of_the_named_processor_model() {
+    let gateway = a_gateway_repairing("I think it passes.", r#"{"verdict": "pass"}"#);
+    let scratch = Scratch::new("cli-running-output-repair-processor-model")
+        .with_settings(&settings_for(&gateway));
+
+    let (output, _, stderr) = held_to_a_verdict(
+        &scratch,
+        &[
+            "--output-repair",
+            "1",
+            "--processor-model",
+            "openrouter/small-rewriter",
+        ],
+    );
+
+    let asked = requests(&gateway);
+    assert_eq!(output.status.code(), Some(0), "{stderr}\n{asked:?}");
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    let repair: serde_json::Value = serde_json::from_str(&asked[1]).expect("a JSON body");
+    assert_eq!(repair["model"], "small-rewriter", "{repair}");
+    assert!(repair.get("response_format").is_none(), "{repair}");
+}
+
+/// CLI-47: the flag takes 0 or 1 and needs a schema, and anything else is refused before a request
+/// is sent.
+#[test]
+fn an_output_repair_count_other_than_none_or_one_is_refused() {
+    let gateway = a_gateway_repairing("unused", "unused");
+    let scratch =
+        Scratch::new("cli-running-output-repair-refused").with_settings(&settings_for(&gateway));
+    std::fs::write(scratch.path.join("verdict.json"), A_VERDICT_SCHEMA).expect("write the schema");
+
+    for arguments in [
+        &["--output-schema", "verdict.json", "--output-repair", "2"][..],
+        &["--output-schema", "verdict.json", "--output-repair", ""][..],
+        &["--output-repair", "1"][..],
+    ] {
+        let mut all = arguments.to_vec();
+        all.extend(["-p", "judge it"]);
+        let output = bravebot_started_in(&scratch.path, &scratch.path, AT_A_GATEWAY, &all);
+        let (_, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {stderr}");
+        assert!(
+            stderr.contains("--output-repair"),
+            "{arguments:?}: {stderr}"
+        );
+    }
+    assert!(requests(&gateway).is_empty());
+}
+
 /// CLI-28: a run given no schema says `structured` is null, and its reply is not read as JSON.
 #[test]
 fn a_run_given_no_output_schema_has_a_null_structured_field() {

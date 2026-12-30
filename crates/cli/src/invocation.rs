@@ -77,6 +77,8 @@ pub(crate) struct Invocation {
     pub(crate) resume: Option<continued::Resume>,
     /// The file holding the JSON Schema the reply must match (CLI-28).
     pub(crate) output_schema: Option<String>,
+    /// Whether `--output-repair 1` asked for the one repair request (CLI-47).
+    pub(crate) output_repair: bool,
     /// Each `--answer-shape name=path`: a delegate definition's name and the file holding the
     /// answer shape the person declares for it (CLI-45).
     pub(crate) answer_shapes: Vec<(String, String)>,
@@ -190,6 +192,7 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
     let mut stream = false;
     let mut resume = None;
     let mut output_schema = None;
+    let mut output_repair = false;
     let mut answer_shapes = Vec::new();
     let mut goal = None;
     let mut input_lines = false;
@@ -305,6 +308,15 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                     index += 2;
                 }
                 _ => return Err(t!(cli_output_schema_needs_a_path).to_string()),
+            },
+            // None or one, and nothing else: the most repair requests a reply can get is fixed
+            // here, before anything is read (CLI-47).
+            "--output-repair" => match args.get(index + 1).map(|count| count.trim()) {
+                Some(count @ ("0" | "1")) => {
+                    output_repair = count == "1";
+                    index += 2;
+                }
+                _ => return Err(t!(cli_output_repair_needs_a_count).to_string()),
             },
             // Refused unless it is a name, `=` and a path, both non-blank, for the reason a blank
             // `--output-schema` is: a script that computed an empty variable asked for a shape and
@@ -442,6 +454,7 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
         stream,
         resume,
         output_schema,
+        output_repair,
         answer_shapes,
         goal,
         input_lines,

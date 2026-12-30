@@ -113,6 +113,7 @@ Anything that is not a recognised flag or subcommand is treated as the task prom
 | `--effort <level>` | how hard this run asks the model to think; outranks every other way one is named ([below](#--effort-level)) |
 | `--settings <path>` | read one more settings file, above every layer found ([below](#--settings-path)) |
 | `--output-schema <path>` | hold the reply to the JSON Schema in this file, or end on status 6 ([below](#--output-schema-path)) |
+| `--output-repair <0\|1>` | allow one request, with no tools, to rewrite a reply that is off `--output-schema`; default 0 ([below](#--output-schema-path)) |
 | `--goal <condition>` | keep working until a judge says the condition holds, or end on status 7 ([below](#--goal-condition)) |
 | `--max-rounds <n>` | stop the run when the agent asks for a round of tool calls past this many, and end on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
 | `--max-tokens <n>` | stop the run before a request once it has spent this many tokens, and end on status 8; a run expected to pass it answers on its last request without tools and also ends on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
@@ -578,6 +579,15 @@ cannot be read or is not a usable schema, with `--mode manifest`, and when the m
 schema: Bedrock, or a model whose listing states its supported parameters without `structured_outputs`
 or `response_format`. A model whose listing states none is asked, and the check after the turn is
 what holds the reply there.
+
+`--output-repair 1` allows one more request where a turn that otherwise succeeded gave a reply that
+does not conform. It holds the schema and that reply, with no tools and no conversation, and goes to
+the [processor model](#--processor-model-name) where one is named, else the run's model. A conforming
+answer becomes the `reply` and `structured`; the saved session keeps the reply the turn gave. Its
+tokens are counted with the run's. No request is made for an empty reply, a reply the planner could
+not be shown, or a run whose limits are used up, and if the rewrite does not conform either, the run
+ends on status 6 as it would without the flag. The default, `0`, never makes the request. Any other
+count, or the flag without `--output-schema`, is refused with status 2.
 
 ## `--goal <condition>`
 

@@ -56,6 +56,7 @@ fn every_flag_and_command_the_spec_lists_is_refused() {
         "--input-format",
         "--trust-input-lines",
         "--output-schema",
+        "--output-repair",
         "--goal",
         "--max-rounds",
         "--max-tokens",
