@@ -417,6 +417,11 @@ enum Step {
 /// put words in the person's mouth.
 struct State {
     cursor: usize,
+    /// Whether no option is under the cursor yet, so Enter and Space pick none. Set on a form
+    /// whose answer takes effect as it is given, as a worker's permission request does
+    /// (WORKER-11): the worker lists its options, and an Enter the person typed before the form
+    /// was drawn must not pick the first of them.
+    unplaced: bool,
     /// Toggled options, in the order the user picked them, so the planner reads them back in the
     /// order they were chosen rather than in the order the model wrote them.
     chosen: Vec<usize>,
@@ -444,6 +449,7 @@ impl State {
             .map_or(MAX_TYPED, |text| MAX_TYPED.max(text.chars().count()));
         Self {
             cursor: 0,
+            unplaced: false,
             chosen: Vec::new(),
             prefilled: field && prefill.as_ref().is_some_and(|text| !text.is_empty()),
             limit,
@@ -486,12 +492,19 @@ impl<'a> Picker<'a> {
             asking,
             at: 0,
             answers: Vec::new(),
-            here: State::starting(&asking.prompts[0], prefill(asking, 0)),
+            here: Self::starting_at(asking, 0),
             named: None,
             reviewing: false,
             returning: false,
             page: 1,
         }
+    }
+
+    /// Where question `at` starts before the person has touched it.
+    fn starting_at(asking: &Asking, at: usize) -> State {
+        let mut state = State::starting(&asking.prompts[at], prefill(asking, at));
+        state.unplaced = asking.server.as_ref().is_some_and(|form| !form.confirms);
+        state
     }
 
     fn prompt(&self) -> &Prompt {
@@ -572,7 +585,7 @@ impl<'a> Picker<'a> {
     fn reopen(&mut self, at: usize) {
         self.at = at;
         self.reviewing = false;
-        self.here = State::starting(self.prompt(), prefill(self.asking, at));
+        self.here = Self::starting_at(self.asking, at);
         match self.answers.get(at) {
             Some(Answer::Chosen(picked)) => {
                 self.here.cursor = self
@@ -660,6 +673,14 @@ impl<'a> Picker<'a> {
         match &self.here.typed {
             Some(_) => self.press_in_field(key),
             None => match key {
+                // The first of these puts the cursor on the first option.
+                KeyCode::Up | KeyCode::Char('k') | KeyCode::Down | KeyCode::Char('j')
+                    if self.here.unplaced =>
+                {
+                    self.here.unplaced = false;
+                    Step::Waiting
+                }
+                KeyCode::Char(' ') | KeyCode::Enter if self.here.unplaced => Step::Waiting,
                 KeyCode::Up | KeyCode::Char('k') => {
                     self.here.cursor = self.here.cursor.saturating_sub(1);
                     Step::Waiting
@@ -1128,7 +1149,7 @@ impl<'a> Picker<'a> {
                 lines.push(Line::raw(""));
             }
 
-            let here = row.index == self.here.cursor;
+            let here = !self.here.unplaced && row.index == self.here.cursor;
             // A mark has to be visible or pressing space looks like nothing happened. On a
             // one-answer question the cursor arrow gives way to the mark, so the list stays
             // uncluttered until the person actually picks something.
@@ -4439,6 +4460,51 @@ mod tests {
         );
         let plain = rows_after(&a_servers_form(false, None), &[], 60, 24).join("\n");
         assert!(!plain.contains("w00"), "{plain}");
+    }
+
+    /// WORKER-11: on a form whose answer takes effect at once, no option is under the cursor until
+    /// the person moves, so an Enter typed before the form was drawn picks nothing. Rejects: the
+    /// cursor starting on the worker's first option, Space marking an option nobody moved to, and
+    /// a first move that skips past the first option.
+    #[test]
+    fn a_workers_form_picks_nothing_until_the_person_moves_to_an_option() {
+        let mut form = a_servers_list(false);
+        form.prompts.truncate(1);
+        if let Some(server) = form.server.as_mut() {
+            server.confirms = false;
+        }
+        let mut picker = Picker::new(&form);
+        for key in [KeyCode::Enter, KeyCode::Char(' '), KeyCode::Enter] {
+            assert!(
+                matches!(picker.press(key), Step::Waiting),
+                "{key:?} answered"
+            );
+        }
+        assert!(picker.here.chosen.is_empty() && picker.answers.is_empty());
+        let marked = |keys: &[KeyCode]| {
+            rows_after(&form, keys, 60, 24)
+                .iter()
+                .filter(|row| row.contains('\u{203a}'))
+                .count()
+        };
+        assert_eq!(marked(&[]), 0);
+        assert_eq!(marked(&[KeyCode::Down]), 1);
+        for key in [
+            KeyCode::Down,
+            KeyCode::Up,
+            KeyCode::Char('j'),
+            KeyCode::Char('k'),
+        ] {
+            assert_eq!(
+                answers(&form, &[key, KeyCode::Enter]),
+                Some(vec![Answer::Chosen(vec![0])]),
+                "{key:?}"
+            );
+        }
+        assert_eq!(
+            answers(&form, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]),
+            Some(vec![Answer::Chosen(vec![1])])
+        );
     }
 
     /// SERVERS-28: Esc leaves a server's whole form, so the hint on a list question and on a typed
