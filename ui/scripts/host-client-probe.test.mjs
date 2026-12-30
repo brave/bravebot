@@ -87,3 +87,17 @@ test('an app that says the host did not answer fails although it asked twice', o
   assert.equal(result.ok, false)
   assert.match(result.detail, /reported that the host did not answer/)
 })
+
+// The two pipes are read in no fixed order. An app that writes the line only when it is stopped makes
+// it arrive after the second request every time.
+test('a report that is read after the second request still fails the app', options, async () => {
+  const late = asks + `
+process.on('SIGTERM', () => {
+  require('node:fs').writeSync(2, 'bravebot: the host did not answer: timed out\\n')
+  process.exit(0)
+})
+`
+  const result = await probeHostClient(app(late), { seconds: 20 })
+  assert.equal(result.ok, false)
+  assert.match(result.detail, /reported that the host did not answer/)
+})

@@ -89,7 +89,6 @@ export async function probeHostClient(executable, { env = process.env, extra = [
 
   const deadline = Date.now() + seconds * 1000
   const asked = () => requests.filter((request) => request.method === METHOD)
-  let result
   try {
     while (asked().length < REQUESTS && ended === '') {
       if (Date.now() > deadline) {
@@ -108,10 +107,6 @@ export async function probeHostClient(executable, { env = process.env, extra = [
         break
       }
     }
-    const [first, second] = asked()
-    if (ended === '' && second.id <= first.id) ended = `the second request has the id ${second.id}, which is not after ${first.id}`
-    if (ended === '' && /did not answer/.test(stderr)) ended = `the app reported that the host did not answer: ${stderr.trim()}`
-    result = ended === '' ? { ok: true, detail: `the app asked ${asked().length} times and read the answer to the first` } : { ok: false, detail: `${ended}${stderr.trim() ? `; stderr: ${stderr.trim()}` : ''}` }
   } finally {
     child.kill()
     await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))])
@@ -122,5 +117,12 @@ export async function probeHostClient(executable, { env = process.env, extra = [
       // The directory is under the temporary one and is the runner's to clean.
     }
   }
-  return result
+  // Standard error is a pipe of its own, so a line the app wrote before its last request can be read
+  // after it. The app is judged once it has stopped and both pipes have been read.
+  const [first, second] = asked()
+  if (ended === '' && second.id <= first.id) ended = `the second request has the id ${second.id}, which is not after ${first.id}`
+  if (ended === '' && /did not answer/.test(stderr)) ended = `the app reported that the host did not answer: ${stderr.trim()}`
+  return ended === ''
+    ? { ok: true, detail: `the app asked ${asked().length} times and read the answer to the first` }
+    : { ok: false, detail: `${ended}${stderr.trim() ? `; stderr: ${stderr.trim()}` : ''}` }
 }
