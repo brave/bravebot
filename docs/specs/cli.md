@@ -2299,8 +2299,8 @@ without it, and the two commands change the model and the level once the session
 that nothing serves or that the machine-level layer refuses ends the start before the terminal is
 taken, as it does a one-shot run, and names the file that refused
 ([BACKEND-48](backends.md#BACKEND-48)). They are accepted on either side because options are
-usually written before the arguments they qualify, and a launcher that added `--model` in front of
-`-i` was refused. Only the two, each with its value, are read past on the way to `-i`, so a
+usually written before the arguments they qualify, and refusing them there would fail a launcher
+that adds `--model` in front of `-i`. Only the two, each with its value, are read past on the way to `-i`, so a
 one-shot run's `-i` is still never taken as the task it was not.
 
 Any other option of a one-shot run is refused rather than ignored, on either side of the prompt,

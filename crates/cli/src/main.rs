@@ -7266,7 +7266,7 @@ mod tests {
     /// CLI-31. A `--model` or `--effort` that `-i` directly follows has no value and is refused,
     /// as a blank one is. Moving the pair must not hand the flag another word of the line, and must
     /// not leave `--model` to be taken as the prompt of a `-i` that was given none. Without the
-    /// move, `--model -i hello` ran the task `hello` on a model named `-i`.
+    /// move, `--model -i hello` runs the task `hello` on a model named `-i`.
     #[test]
     fn a_flag_given_no_value_before_the_session_flag_is_refused_and_takes_no_other_word() {
         for (typed, refused) in [
