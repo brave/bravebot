@@ -441,7 +441,8 @@ read. Where the session moved it is joined to that directory with any `..` in pl
 same file. A `~` that a shell did not expand is joined the same way: settings loading expands no
 `~`, so `~/x` names a file called `~` in that directory, and it is not printed as typed. An
 `--agents` value naming a file is joined the same way, and one that is the entries themselves is
-printed as typed.
+printed as typed. Where the joined path of that file is not text, the line leaves `--agents` off and
+says so ([CLI-48](cli.md#CLI-48)).
 
 The line is read and run by the person who typed the flags, so it carries the ones that loosen the
 session as well as the ones that narrow it. [HERDR-10](herdr.md#HERDR-10) differs because herdr

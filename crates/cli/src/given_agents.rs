@@ -114,7 +114,8 @@ mod tests {
         words.iter().map(|word| (*word).to_string()).collect()
     }
 
-    /// The flag and its value leave the line wherever they stand, and the last value is used.
+    /// A flag or value left on the line would be dispatched on or read as the task, and the last
+    /// value winning lets a later `--agents` override an earlier one.
     #[test]
     fn the_flag_is_taken_out_and_the_last_value_is_used() {
         let mut line = args(&["-p", "--agents", "first.json", "task", "--agents", "{}"]);

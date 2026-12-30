@@ -558,7 +558,7 @@ fn a_settings_file_typed_is_carried_and_the_sandbox_paths_a_settings_file_holds_
     );
 }
 
-/// CLI-47: the line repeats `--agents`, since a session addressed to one of its definitions is not
+/// CLI-48: the line repeats `--agents`, since a session addressed to one of its definitions is not
 /// found without it.
 #[test]
 fn a_session_started_with_agents_prints_the_flag_on_the_line() {
