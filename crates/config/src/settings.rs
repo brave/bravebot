@@ -247,6 +247,11 @@ const DELEGATE_CHECKS_KEY: &str = "delegateChecks";
 /// Named as a constant for the reason [`RESOURCE_POOLS_KEY`] is.
 const MODEL_NAMES_KEY: &str = "modelNames";
 
+/// The external agent workers a delegate definition may name (WORKER-7). A declaration is a
+/// program to start and what it may reach, so only the person's own file and the one named on
+/// the command line are obeyed.
+const ACP_WORKERS_KEY: &str = "acpWorkers";
+
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
 ///
@@ -440,6 +445,7 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // that delegate's requests go, so a checkout's file would be choosing what a call may route to
     // (AGENT-9).
     (MODEL_NAMES_KEY, Entitled::OwnOrNamed),
+    (ACP_WORKERS_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
     // install scripts from running, and a checkout listing it, or a pattern holding it, runs them
@@ -845,6 +851,7 @@ const READ_KEYS: &[&str] = &[
     QUARANTINE_BLOCK,
     REFERENCES_BLOCK,
     MODEL_NAMES_KEY,
+    ACP_WORKERS_KEY,
     RESOURCE_POOLS_KEY,
     DELEGATE_CHECKS_KEY,
     RETENTION_KEY,
@@ -1188,6 +1195,8 @@ pub struct Settings {
     /// call may name a key of it, so a checkout's file naming one would be a file choosing what a
     /// call may route to (AGENT-9).
     model_names: BTreeMap<String, String>,
+    /// The declared external workers (WORKER-7).
+    acp_workers: BTreeMap<String, crate::acp_workers::Worker>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
@@ -2701,6 +2710,9 @@ impl Settings {
                     .collect()
             })
             .unwrap_or_default();
+        settings.acp_workers = object(root, ACP_WORKERS_KEY)
+            .map(crate::acp_workers::read)
+            .unwrap_or_default();
         settings.model_names = object(root, MODEL_NAMES_KEY)
             .map(|names| {
                 names
@@ -3748,6 +3760,7 @@ impl Settings {
             && self.resource_pools.is_empty()
             && self.delegate_checks.is_empty()
             && self.model_names.is_empty()
+            && self.acp_workers.is_empty()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
             && self.references.is_empty()
@@ -3995,6 +4008,12 @@ impl Settings {
     ///
     /// An entry whose value is not a non-blank string is left out. A checkout's file and the
     /// managed file are never obeyed: see [`Settings::not_obeyed_all`].
+    /// The declared external workers (WORKER-7).
+    pub fn acp_workers(&self) -> &BTreeMap<String, crate::acp_workers::Worker> {
+        &self.acp_workers
+    }
+
+    /// The names the person gave their models.
     pub fn model_names(&self) -> &BTreeMap<String, String> {
         &self.model_names
     }
@@ -4179,6 +4198,7 @@ impl Settings {
                     // In this array rather than a `chain` of its own: one more link overflows
                     // the depth limit of the crates that lay this iterator out.
                     (!self.mcp_classes.is_empty(), MCP_CLASSES_KEY),
+                    (!self.acp_workers.is_empty(), ACP_WORKERS_KEY),
                 ]
                 .into_iter()
                 .filter_map(|(set, key)| set.then_some(key)),
@@ -12878,6 +12898,7 @@ mod tests {
         ("resourcePools", false, false),
         ("delegateChecks", false, false),
         ("modelNames", false, false),
+        ("acpWorkers", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
@@ -15101,6 +15122,58 @@ mod tests {
             .read();
         assert!(checkout.delegate_checks().is_empty());
         assert_eq!(checkout.not_obeyed("delegateChecks").count(), 2);
+    }
+
+    /// WORKER-7: a worker is a program to start, so only the person's own file and the one named on
+    /// the command line may declare one, and an entry with anything wrong in it is left out whole.
+    /// Rejects: a checkout or a managed file declaring a program, a relative program looked up on a
+    /// `PATH`, and a misspelled key read as a worker with no limit on it.
+    #[test]
+    fn only_the_persons_files_declare_a_worker_and_only_a_whole_one() {
+        let declared = r#"{"acpWorkers": {
+            "helper": {"command": ["/opt/helper", "--acp"], "env": ["HELPER_KEY"],
+                       "reads": ["/etc/helper.toml"], "allowedHosts": ["api.example.com"],
+                       "timeoutSeconds": 30},
+            "plain": {"command": ["/opt/plain"]},
+            "relative": {"command": ["helper"]},
+            "none": {"command": []},
+            "misspelled": {"command": ["/opt/x"], "allowedHost": ["a.example"]},
+            "slow": {"command": ["/opt/x"], "timeoutSeconds": 0},
+            "far": {"command": ["/opt/x"], "reads": ["relative"]},
+            "no space": {"command": ["/opt/x"]}
+        }}"#;
+        let settings = Settings::parse(declared);
+        assert_eq!(
+            settings.acp_workers().keys().collect::<Vec<_>>(),
+            ["helper", "plain"]
+        );
+        let helper = &settings.acp_workers()["helper"];
+        assert_eq!(helper.command, ["/opt/helper", "--acp"]);
+        assert_eq!(helper.env, ["HELPER_KEY"]);
+        assert_eq!(helper.allowed_hosts, ["api.example.com"]);
+        assert_eq!(helper.timeout, std::time::Duration::from_secs(30));
+        let plain = &settings.acp_workers()["plain"];
+        assert!(plain.allowed_hosts.is_empty() && plain.env.is_empty());
+        assert_eq!(plain.timeout, crate::acp_workers::DEFAULT_TIMEOUT);
+
+        let home = Layers::new("acp-workers-home").global(declared).read();
+        assert_eq!(home.acp_workers().len(), 2);
+        let named = Layers::new("acp-workers-named").named(declared).read();
+        assert_eq!(named.acp_workers().len(), 2);
+        let checkout = Layers::new("acp-workers-checkout")
+            .project(declared)
+            .local(declared)
+            .read();
+        assert!(checkout.acp_workers().is_empty());
+        assert_eq!(checkout.not_obeyed("acpWorkers").count(), 2);
+        let managed = pinned("acp-workers", declared);
+        assert!(
+            Layers::new("acp-workers-managed-only")
+                .read()
+                .under(&managed)
+                .acp_workers()
+                .is_empty()
+        );
     }
 
     /// ACP-13: only a boolean `true` under `acp` lets an editor use the slash commands. Absent,

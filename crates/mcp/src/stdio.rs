@@ -115,7 +115,7 @@ const MAX_UNWRITTEN_BYTES: usize = 1024 * 1024;
 /// Handing a line over never waits on the pipe, so the deadline of a request and the idle look are
 /// kept whether or not the server reads. A request that is not answered stops the process, which
 /// closes the pipe and ends the write that was waiting.
-struct Writer {
+pub struct Writer {
     lines: mpsc::Sender<String>,
     /// Bytes handed over and not yet written, newlines included.
     unwritten: Arc<AtomicUsize>,
@@ -125,7 +125,7 @@ struct Writer {
 }
 
 impl Writer {
-    fn start(mut stdin: impl Write + Send + 'static) -> Self {
+    pub fn start(mut stdin: impl Write + Send + 'static) -> Self {
         let (lines, queue) = mpsc::channel::<String>();
         let unwritten = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&unwritten);
@@ -150,7 +150,7 @@ impl Writer {
     }
 
     /// Whether a line handed over could not be written to the server.
-    fn has_failed(&self) -> bool {
+    pub fn has_failed(&self) -> bool {
         self.failed.load(Ordering::SeqCst)
     }
 
@@ -163,7 +163,7 @@ impl Writer {
 
     /// Hand `line`, which is `what` to the server, to the thread that writes it. A line that would
     /// take the bytes waiting past [`MAX_UNWRITTEN_BYTES`], its newline included, is refused.
-    fn send(&self, line: String, what: &str) -> McpResult<()> {
+    pub fn send(&self, line: String, what: &str) -> McpResult<()> {
         let size = line.len().saturating_add(1);
         let before = self.unwritten.fetch_add(size, Ordering::SeqCst);
         if before.saturating_add(size) > MAX_UNWRITTEN_BYTES {
@@ -186,7 +186,7 @@ impl Writer {
 /// A picture at [`crate::MAX_PICTURE_BYTES`] is a little over 11 MB of base64, so a reply carrying
 /// one fits with room for the JSON around it. A line past this is a failure and the reader stops
 /// there. MCP-13.
-const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Read `stdout` a line at a time and send each on, until it closes or nobody is listening.
 ///
@@ -197,7 +197,7 @@ const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
     clippy::let_underscore_must_use,
     reason = "a reader whose receiver is gone has nobody to tell, and it stops either way"
 )]
-fn read_lines(
+pub fn read_lines(
     stdout: impl Read + Send + 'static,
     limit: usize,
 ) -> Receiver<std::io::Result<String>> {

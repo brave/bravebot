@@ -28,6 +28,7 @@ pub mod env_var {
     include!("env_var.rs");
 }
 
+pub mod acp_workers;
 pub mod background_idle;
 pub mod brave_key;
 pub mod connectors;
@@ -1568,6 +1569,8 @@ pub struct Config {
     /// file `--settings` names can state. [`Config::model_named`] reads a key here as the model it
     /// maps to, and a `spawn_agent` call may name one (`tools/spawn-agent.md` AGENT-9).
     pub model_names: std::collections::BTreeMap<String, String>,
+    /// The external agent workers the person declared (WORKER-7).
+    pub acp_workers: std::collections::BTreeMap<String, crate::acp_workers::Worker>,
     /// The model the settings in force name for a turn to move to when its own keeps failing, as
     /// the file spelled it.
     ///
@@ -2019,6 +2022,7 @@ impl Config {
         config.resource_pools = settings.resource_pools().clone();
         config.delegate_checks = settings.delegate_checks().clone();
         config.model_names = settings.model_names().clone();
+        config.acp_workers = settings.acp_workers().clone();
         config.fallback_model = settings.fallback_model().map(str::to_string);
         config.summary_model = settings.summary_model().map(str::to_string);
         config.plan_model = settings.plan_model().map(str::to_string);
@@ -2202,6 +2206,7 @@ impl Config {
             resource_pools: std::collections::BTreeMap::new(),
             delegate_checks: std::collections::BTreeMap::new(),
             model_names: std::collections::BTreeMap::new(),
+            acp_workers: std::collections::BTreeMap::new(),
             fallback_model: None,
             summary_model: None,
             plan_model: None,
