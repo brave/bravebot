@@ -68,7 +68,7 @@ A request number that is not a whole number below 2^53, a list of device names o
 
 **Why.** JavaScript has no types to refuse a wrong argument, and a number that was rounded to reach a request could answer the wrong question.
 
-`verified-by: by-construction (crates/session-wasm/smoke/smoke.mjs shows a negative, a fractional, an oversized and a non-finite request number and a list of names that is not JSON each rejecting as UnsupportedError, and that nothing was sent for them)`
+`verified-by: by-construction (crates/session-wasm/smoke/smoke.mjs shows a negative, a fractional, an oversized and a non-finite request number a list of names or of answers that is not a list, and a workspace list that is not a list of id, name and directory each rejecting as UnsupportedError, and that nothing was sent for the refused arguments of a session)`
 
 <a id="WASM-6"></a>
 ### WASM-6: the module is loaded from a compiled module the caller gives, by the generator of the release the lockfile holds

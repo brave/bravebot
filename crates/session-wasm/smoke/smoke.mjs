@@ -90,6 +90,14 @@ function open({ script = {}, hooks = {}, deadline = 30000 } = {}) {
 
 const caught = (promise) => promise.then(() => null, (error) => error)
 
+// A client that is given a workspace list that is not a list of id, name and directory is not made.
+{
+  const host = { write() {}, close() {}, schedule() {}, cancel() {} }
+  for (const workspaces of ['{}', 'not json', '[{"id":"w"}]']) {
+    assert.throws(() => new core.WasmClient(host, workspaces), (error) => error.name === 'UnsupportedError', `workspaces ${workspaces}`)
+  }
+}
+
 if (flag === '--id') {
   const { client, sent } = open()
   const session = await client.createSession('w')
@@ -161,6 +169,10 @@ if (flag === '--id') {
   }
   const names = await caught(session3.answerTrust(true, 'not json'))
   assert.equal(names.name, 'UnsupportedError')
+  for (const answers of ['not json', '{}', '3']) {
+    const notAList = await caught(session3.answer(1, answers))
+    assert.equal(notAList.name, 'UnsupportedError', `answer(1, ${answers})`)
+  }
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(unknown.sent.length, before, 'a refused argument sent nothing')
 }
