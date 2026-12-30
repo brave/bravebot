@@ -50,8 +50,8 @@ const SESSIONS: [&str; 4] = ["list", "stop", "import", "search"];
 const SKILL: [&str; 1] = ["eval"];
 
 /// What follows `schedule`.
-const SCHEDULE: [&str; 9] = [
-    "add", "list", "remove", "run-now", "history", "pause", "resume", "pending", "clear",
+const SCHEDULE: [&str; 10] = [
+    "add", "edit", "list", "remove", "run-now", "history", "pause", "resume", "pending", "clear",
 ];
 
 /// What follows `trigger`.

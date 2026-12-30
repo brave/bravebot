@@ -79,7 +79,7 @@ Usage:
 | `bravebot sessions purge [--dry-run] [-y]` | delete every session recorded for this directory, asking first unless `-y` is given ([Sessions](../using/sessions.md#deleting-a-session)) |
 | `bravebot stats [--days <n>] [--models] [--project [<dir>]]` | total the sessions, turns and tokens, read and written, the recorded sessions spent, for every project or one ([below](#stats)) |
 | `bravebot stats compare <file> --baseline <id>` | set recorded runs of different swarm sizes side by side, by time and tokens to the same confirmed milestone ([below](#stats-compare)) |
-| `bravebot schedule add\|list\|remove\|run-now\|history\|pause\|resume\|pending\|clear` | run a prompt from a cron expression as a one-shot run, started by your crontab, a launchd job or a systemd timer ([below](#schedule)) |
+| `bravebot schedule add\|edit\|list\|remove\|run-now\|history\|pause\|resume\|pending\|clear` | run a prompt from a cron expression as a one-shot run, started by your crontab, a launchd job or a systemd timer ([below](#schedule)) |
 | `bravebot skill eval <name> [--model <model>] [--max-rounds <n>] [--max-tokens <n>] [--trust-workspace]` | run a skill's saved cases with the skill and without it and report both scores ([below](#skill-eval)) |
 | `bravebot mcp <command>` | declare, list, approve and remove MCP servers ([below](#mcp)) |
 | `bravebot permissions check <call>` | say which permission rule decides a tool call, and the file it is in ([below](#permissions-check)) |
@@ -1420,6 +1420,7 @@ that says the run succeeded changes nothing, because the command reads no report
 
 ```sh
 bravebot schedule add --cron "<five fields>" --prompt "<text>" [--dir <path>] [--scheduler crontab|launchd|systemd] [--deliver-to <program>] [--quiet] [--cap <limit> --per day|week|month|year [--zone <name>]] [--accept-edits | --dangerously-skip-permissions]
+bravebot schedule edit <id> [--cron "<five fields>"] [--prompt "<text>"] [--revision <n>]
 bravebot schedule list
 bravebot schedule remove <id>
 bravebot schedule run-now <id>
@@ -1496,6 +1497,13 @@ starts no run, delivers nothing, says that the entry has spent its cap and is re
 A run is stopped before the request that would pass what it was given, so the last request can carry
 it past the cap. A run that is killed before it settles is charged all it was given. A cap is set
 only by `add`: to change one, remove the entry and add it again, which starts a new count.
+
+`edit <id>` replaces the expression, the prompt or both, and keeps the id, history, pending question,
+pause, directory, mode, destination, `--quiet`, cap, zone and scheduler. It is typed at a terminal.
+Each edit adds one to the entry's revision, which starts at 1 and which `list` shows above 1.
+`--revision <n>` refuses the edit unless the entry is still at revision `<n>`. A new expression
+replaces the scheduler's job in place, and if the scheduler does not take it the old job, expression
+and prompt are put back. The expression of a launchd entry cannot be changed while it is running.
 
 `pause <id>` stops an entry from running and keeps its line and its prompt. `resume <id>` lets it
 run again, and `list` shows `paused`, `failing (<n> consecutive failures)` (once the last three or

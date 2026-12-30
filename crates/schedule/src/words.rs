@@ -11,8 +11,8 @@ const READS: [&str; 3] = ["list", "pending", "history"];
 /// Every subcommand `bravebot schedule` takes, in the order a session offers them when Tab
 /// completes the word after `/schedule`. Words of this program's own, so completing one reads
 /// nothing a person did not type.
-pub const SUBCOMMANDS: [&str; 9] = [
-    "list", "add", "remove", "pause", "resume", "pending", "clear", "history", "run-now",
+pub const SUBCOMMANDS: [&str; 10] = [
+    "list", "add", "edit", "remove", "pause", "resume", "pending", "clear", "history", "run-now",
 ];
 
 /// Whether the argument names a subcommand that only reads. No word at all is also one: the
@@ -149,6 +149,7 @@ mod tests {
         }
         for argument in [
             "add --cron '* * * * *' --prompt x",
+            "edit 1 --prompt x",
             "remove 1",
             "pause 1",
             "resume 1",

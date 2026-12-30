@@ -79,8 +79,8 @@ A person reading the question later is told what the run needed.
 
 `schedule pending [<id>]` prints, for each entry that has one, the question its last firing stopped
 at, and says so when none has. `schedule clear <id>` deletes the kept question and leaves the entry.
-It takes no text and no answer: the prompt is fixed when the entry is written, so a person who wants
-the run to continue with an answer removes the entry and adds it again with a prompt that holds it.
+It takes no text and no answer: a person who wants the run to continue with an answer edits the
+entry's prompt to hold it ([SCHEDULE-15](#SCHEDULE-15)).
 A `run-now` of the entry that starts a run deletes a question an earlier firing kept; a firing that
 starts none (a paused entry, one still running, a spent cap or an unusable ledger, [SCHEDULE-13](#SCHEDULE-13))
 leaves it. An id that names no entry is
@@ -243,7 +243,7 @@ the person's authority at the next delivery. This is accepted.
 <a id="SCHEDULE-8"></a>
 ### SCHEDULE-8: `/schedule` in a session runs the subcommands of `bravebot schedule` for a typed line
 
-`/schedule list|add|remove|pause|resume|pending|clear|history|run-now` typed into the terminal's or
+`/schedule list|add|edit|remove|pause|resume|pending|clear|history|run-now` typed into the terminal's or
 the window's box is carried out by `bravebot_schedule::in_session`, the code `bravebot schedule`
 uses, with the same arguments, the same checks and the same refusal sentences. Only a line a person
 typed ([CMD-1](commands.md#CMD-1)) reaches it. A reply that reads `/schedule add ...` is text, no
@@ -310,6 +310,52 @@ never read by the driver.
 `verified-by: bravebot_ui_bridge::schedule_command::an_unclosed_quote_reaches_nothing`
 `verified-by: bravebot_ui_bridge::schedule_command::run_now_answers_at_once_and_reports_its_line_as_an_event`
 `verified-by: by-construction (the desktop renderer is not a crate this workspace compiles, so ui/scripts/schedule-command.test.mjs holds that only the command word, alone or with an argument, is the command, that a result arriving later is drawn as a row with its lines kept, that a refused answer is marked, that the row is plain text that is not sent to the model, and that the composer asks only from text a person typed; make check-ui runs it)`
+
+<a id="SCHEDULE-15"></a>
+### SCHEDULE-15: `edit` replaces an entry's expression or prompt and keeps everything else
+
+`schedule edit <id> [--cron "<five fields>"] [--prompt "<text>"] [--revision <n>]` names at least one
+of `--cron` and `--prompt`, checked as `add` checks them. A repeated or unknown flag, a missing value,
+an id that names no entry and a line with no person behind it (for the command line, no terminal on
+standard input and standard error) are refused with the status for an argument, and nothing is
+written.
+
+The edit writes the entry's file, its prompt where one is named, and its scheduler's job where an
+expression is named. The id, directory, mode, scheduler, destination, quiet setting, cap, zone,
+pause mark, kept question, history and ledger stay as they are.
+
+An entry is at revision 1 until it is edited, and each edit adds one. `list` shows a revision above
+1. With `--revision`, an entry at any other revision is left as it is. Without it, the edit is made
+whatever the revision. `edit` and `remove` take one lock, so two edits are not made from one reading
+and an edit does not write a removed entry back.
+
+The new job is installed over the old one, because each scheduler names a job by the entry's id: the
+crontab line is rewritten, the launchd job unloaded and loaded again, and the systemd units written
+and the timer restarted. Where the scheduler does not take it, the old job, the entry and the prompt
+are put back and the status is a failure. Where the old job cannot be put back either, the sentence
+says so. Unloading a launchd job stops the run it started, so the expression of a launchd entry that
+is running is not changed.
+
+A session's `/schedule edit` changes the expression of any entry and the prompt of an entry that only
+reads. The prompt of an entry that writes is changed on the command line, since what it may do was
+decided where the flags are typed ([SCHEDULE-8](#SCHEDULE-8)).
+
+**Why.** Removing an entry and adding it again gives it a new id and leaves its history, kept
+question and pause behind.
+
+**Known costs.** A session cannot change the prompt of an entry that writes. An edit that is killed
+between writing the entry and installing the job leaves the old job with the new entry, and the same
+edit run again installs it.
+
+`verified-by: bravebot_cli::scheduled_runs::an_edit_replaces_only_what_it_names_under_every_scheduler`
+`verified-by: bravebot_cli::scheduled_runs::a_refused_edit_changes_nothing`
+`verified-by: bravebot_cli::scheduled_runs::an_edit_the_scheduler_refuses_leaves_the_old_registration_and_entry`
+`verified-by: bravebot_cli::scheduled_runs::an_edit_that_cannot_restore_the_job_says_so_and_keeps_the_entry`
+`verified-by: bravebot_cli::scheduled_runs::the_expression_of_a_running_launchd_entry_is_not_replaced`
+`verified-by: bravebot_cli::scheduled_runs::an_edit_from_the_command_line_changes_the_prompt_of_an_entry_that_may_write`
+`verified-by: bravebot_schedule::schedule::a_session_does_not_change_the_prompt_of_an_entry_that_may_write`
+`verified-by: bravebot_schedule::schedule::an_edit_with_no_person_behind_it_is_refused`
+`verified-by: bravebot_schedule::schedule::an_entry_without_a_revision_line_is_at_the_first`
 
 <a id="SCHEDULE-9"></a>
 ### SCHEDULE-9: `--quiet` suppresses delivery only when a trusted run exits 0 with `[SILENT]`
