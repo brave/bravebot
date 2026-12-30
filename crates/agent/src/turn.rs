@@ -18080,6 +18080,10 @@ mod tests {
             assert!(setup::keeps_ctr(true, &planner));
             assert!(!setup::keeps_ctr(false, &planner));
             assert!(!setup::keeps_ctr(true, &delegate));
+            assert!(!setup::keeps_ctr(
+                true,
+                &Task::new("x").addressing(Some("reviewer".into()))
+            ));
         }
 
         #[test]

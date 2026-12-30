@@ -47,7 +47,7 @@ full from its next request.
 | [`request_path`](#request_path) | `path`, `write` | none | **yes, unless you bypass permissions** |
 | [`todo_write`](#todo_write) | none | `todos` | no |
 | [`remember`](#remember) | `key`, `scope`, `supersedes`, `new` | `text` | no |
-| [`remember_ctr`](#remember_ctr) | `scope`, `condition`, `supersedes` | `transition`, `reasoning` | no |
+| [`remember_ctr`](#remember_ctr) | `scope`, `supersedes` | `condition`, `transition`, `reasoning` | no |
 | [`recall`](#recall) | `query`, `key` | none | no |
 | [`propose_rule`](#propose_rule) | `scope` | `text`, `reason` | **yes, that is what it is for** |
 | [`set_link`](#set_link) | `kind`, `url` | none | no |
