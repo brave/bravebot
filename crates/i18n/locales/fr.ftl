@@ -863,10 +863,10 @@ doctor-settings-swarm-message-characters-ignored =
 # Le fichier d'une copie de travail arrive avec le clone et n'est qu'un contenu : il ne peut pas
 # déclarer les réserves qui limitent combien de tâches d'une équipe tournent à la fois d'un tableau
 # à l'autre, ce que seuls les réglages de la personne et le fichier nommé par --settings peuvent faire.
-doctor-settings-organizations-ignored =
-    organizations dans { $path } n'est pas appliqué : une organisation de délégués n'est définie que par ~/.bravebot/settings.json et le fichier nommé par --settings
 doctor-settings-resource-pools-ignored =
     resourcePools dans { $path } n'est pas appliqué : les réserves qui limitent combien de tâches tournent à la fois ne sont déclarées que par ~/.bravebot/settings.json et le fichier nommé par --settings
+doctor-settings-organizations-ignored =
+    organizations dans { $path } n'est pas appliqué : une organisation de délégués n'est définie que par ~/.bravebot/settings.json et le fichier nommé par --settings
 # Dit une fois, quand le tableau d'une équipe refuse un message pour la première fois parce que le
 # quota de la personne est épuisé.
 swarm-allowance-spent =
@@ -4818,11 +4818,11 @@ delegate-worker-describes =
     Envoie la tâche du délégué { $definition } à cet agent externe. L'agent s'exécute dans son propre programme, confiné à ce que vos réglages déclarent pour lui.
 delegate-worker-asks-header =
     { $alias } demande une autorisation
+delegate-answer-names-no-definition =
+    --answer-shape nomme { $definition }, qui n'est pas une définition de cette exécution, donc aucune forme de réponse n'a été fixée pour elle
 organization-agent-unknown = l'organisation { $organization } mentionne { $agent }, qui n'est ni une définition ni un type de délégué de cette exécution
 organization-recorded = cette exécution est limitée à l'organisation { $organization } et enregistrée sous { $record }
 organization-not-recorded = cette exécution est limitée à l'organisation { $organization }, mais aucun enregistrement n'a pu en être écrit
-delegate-answer-names-no-definition =
-    --answer-shape nomme { $definition }, qui n'est pas une définition de cette exécution, donc aucune forme de réponse n'a été fixée pour elle
 delegate-rounds-held =
     { $definition } demande { $asked } cycles, plus que les { $most } permis à un { $kind } : son délégué en reçoit { $most }
 delegate-memory-not-kept =

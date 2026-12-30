@@ -263,7 +263,8 @@ pub fn is_a_record(text: &str) -> bool {
 
 /// The run `id` that the record `text` and the person's `confirmation` make.
 ///
-/// * `workers` is the largest `workers` line: the most delegates the driver saw running at once.
+/// * `workers` is the largest `workers` line: the most delegates the driver saw running at once. A
+///   run held to an organization has at least one, the run itself.
 /// * `setup_ms` is the least `at_ms` of a `delegate` line.
 /// * `confirmed_ms` is the person's time, and the outcome is the person's word.
 /// * There is one `usage` entry for each delegate: the input and output tokens of its `request`

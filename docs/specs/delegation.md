@@ -4364,6 +4364,7 @@ it grants nothing.
 `verified-by: bravebot_agent::turn::an_organization_only_lowers_the_running_bound`
 `verified-by: bravebot_agent::swarm_record::a_run_held_to_one_running_delegate_refuses_a_second_beside_it`
 `verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
+`verified-by: bravebot_agent::swarm_record::a_delegate_of_a_held_run_is_refused_a_delegate_outside_the_organization`
 `verified-by: bravebot_cli::organizations::a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request`
 
 <a id="DELEGATE-77"></a>

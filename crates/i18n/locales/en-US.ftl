@@ -7000,12 +7000,12 @@ delegate-worker-describes = Sends the task of the { $definition } delegate to th
 delegate-worker-asks-header = { $alias } asks for permission
 # --answer-shape on the command line named a definition this run does not have, so the shape applies
 # to nothing. The definition is the name typed after the flag. "--answer-shape" is typed and stays.
+delegate-answer-names-no-definition = --answer-shape names { $definition }, which is not a definition this run has, so no answer shape was set for it
 # A run held to an organization that lists a delegate the run does not have. Both names are settings words.
 organization-agent-unknown = the organization { $organization } lists { $agent }, which is not a delegate definition or kind this run has
 # The record is the id stats compare and stats confirm take.
 organization-recorded = this run is held to the organization { $organization } and recorded as { $record }
 organization-not-recorded = this run is held to the organization { $organization }, but no record of it could be written
-delegate-answer-names-no-definition = --answer-shape names { $definition }, which is not a definition this run has, so no answer shape was set for it
 # A definition wrote a validate line but is no worker working in a checkout, so it loaded with no
 # validation. The definition is its file's path. "validate", "kind: worker" and "isolation: checkout"
 # are typed and stay as they are.

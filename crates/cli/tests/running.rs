@@ -21673,6 +21673,10 @@ fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
             "--output-schema",
         ),
         (
+            &["--bg", "say hello", "--organization", "pair"][..],
+            "--organization",
+        ),
+        (
             &["--bg", "say hello", "--answer-shape", "verdict=shape.json"][..],
             "--answer-shape",
         ),

@@ -343,9 +343,6 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                 }
                 _ => return Err(t!(cli_output_repair_needs_a_count).to_string()),
             },
-            // Refused unless it is a name, `=` and a path, both non-blank, for the reason a blank
-            // `--output-schema` is: a script that computed an empty variable asked for a shape and
-            // would otherwise get a delegate whose whole report reaches the planner, untold.
             "--organization" => match args.get(index + 1) {
                 Some(name) if !name.trim().is_empty() && !name.starts_with('-') => {
                     organization = Some(name.trim().to_string());
@@ -353,6 +350,9 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                 }
                 _ => return Err(t!(cli_organization_needs_a_name).to_string()),
             },
+            // Refused unless it is a name, `=` and a path, both non-blank, for the reason a blank
+            // `--output-schema` is: a script that computed an empty variable asked for a shape and
+            // would otherwise get a delegate whose whole report reaches the planner, untold.
             "--answer-shape" => match args
                 .get(index + 1)
                 .and_then(|value| value.split_once('='))
@@ -600,8 +600,8 @@ pub(crate) fn chosen_organization(
 }
 
 /// The first of the flags a manifest run cannot take that this invocation gave, as the sentence that
-/// refuses it, in the order the checks run: agent, advisor, output schema, answer shapes, goal,
-/// tools, system prompts, resume. `None` for any other mode.
+/// refuses it, in the order the checks run: agent, advisor, output schema, answer shapes,
+/// organization, goal, tools, system prompts, resume. `None` for any other mode.
 pub(crate) fn manifest_conflict(
     mode: Mode,
     given: Given,

@@ -36,6 +36,7 @@ read a line by the keys you need.
 
 | Line | Keys |
 |---|---|
+| `organization` | `organization` (the name). Written once, first, by a run made with `--organization` |
 | `workers` | `workers` (the most delegates running at once so far, nested ones included). Written when that number rises, with the time it rose. The largest is the size of the run |
 | `delegate` | `delegate` (the number, such as `d1`), `definition`, `model`, `effort`. Written once before the delegate's first request |
 | `context` | `delegate`, `round`, `label`, `messages`. Written before each request. The label is the lowest label of everything put in the delegate's context so far |

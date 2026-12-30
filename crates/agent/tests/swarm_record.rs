@@ -1056,6 +1056,80 @@ fn a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded() {
     assert_eq!(delegates, ["reader"], "{lines:?}");
 }
 
+/// DELEGATE-76: a delegate of a held run is held to the organization too. A listed `worker` that
+/// asks for a `reader`, a kind it could otherwise start, is refused.
+///
+/// Rejects: a list that narrows only the run's own planner and leaves a delegate's turn every
+/// definition it discovers.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_of_a_held_run_is_refused_a_delegate_outside_the_organization() {
+    const NESTED: &str = "THE-NESTED-TASK";
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-organization-nested");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let listed = format!(r#"{{"kind":"worker","task":"{SOLO_TASK}"}}"#);
+    let unlisted = format!(r#"{{"kind":"reader","task":"{NESTED}"}}"#);
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            SOLO,
+            vec![
+                tool_request("spawn_agent", &listed),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            SOLO_TASK,
+            vec![
+                tool_request("spawn_agent", &unlisted),
+                reply_with(WORDS),
+                reply_with(WORDS),
+            ],
+        ),
+        (NESTED, vec![reply_with(WORDS)]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.organization = Some(bravebot_config::Organization {
+        name: "workers".to_string(),
+        agents: vec!["worker".to_string()],
+        max_running: None,
+    });
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut task = Task::new(SOLO);
+    task.home = Some(scratch.path.clone());
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &task,
+        &mut Conversation::new(),
+        &mut asked,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+
+    let bodies: Vec<String> = received.try_iter().collect();
+    assert!(
+        bodies.iter().any(|body| !body.contains(SOLO)
+            && body.contains("there is no kind of delegate called 'reader'; the kinds are worker")),
+        "{bodies:?}"
+    );
+    assert!(
+        !bodies
+            .iter()
+            .any(|body| body.contains(NESTED) && !body.contains(SOLO_TASK)),
+        "the unlisted delegate ran: {bodies:?}"
+    );
+}
+
 /// DELEGATE-76: a held run's `maxRunning` refuses a delegate asked for while that many are running.
 ///
 /// Rejects: a turn that bounds its delegates by the turn's own figure and leaves the
