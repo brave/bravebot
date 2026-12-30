@@ -1303,6 +1303,46 @@ mod tests {
         );
     }
 
+    /// DELEGATE-72. A reply that leaves questions unanswered declines only one the planner was
+    /// shown: a question put after the request went out stays open, and is declined once shown.
+    ///
+    /// Rejects declining a question the planner never saw.
+    #[test]
+    fn a_question_not_yet_shown_is_not_declined() {
+        let stop = DelegateStop::new();
+        let planner = stop.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            done_tx
+                .send(stop.ask("which?".to_string(), after_ten_seconds(), |_| ()))
+                .ok()
+        });
+        let began = std::time::Instant::now();
+        while !planner.has_unseen_question() {
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(10),
+                "the delegate never put its question"
+            );
+            std::thread::yield_now();
+        }
+        assert!(
+            !planner.decline_seen_question(),
+            "an unshown question was declined"
+        );
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_millis(100))
+                .is_err(),
+            "the delegate stopped waiting on a question the planner never saw"
+        );
+        assert_eq!(planner.open_question(), Some((1, "which?".to_string())));
+        assert!(
+            planner.decline_seen_question(),
+            "a shown question was not declined"
+        );
+        assert_eq!(released_soon(&done_rx), Asked::Released);
+    }
+
     /// DELEGATE-72. A turn that is cancelled releases a parked question too.
     #[test]
     fn an_unanswered_question_is_released_by_a_cancel() {
