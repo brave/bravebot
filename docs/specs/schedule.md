@@ -245,8 +245,9 @@ the person's authority at the next delivery. This is accepted.
 
 `/schedule list|add|edit|remove|pause|resume|pending|clear|history|run-now` typed into the terminal's or
 the window's box is carried out by `bravebot_schedule::in_session`, the code `bravebot schedule`
-uses, with the same arguments, the same checks and the same refusal sentences. The window enters it
-through `in_window`, which also refuses a new expression ([SCHEDULE-15](#SCHEDULE-15)). Only a line a person
+uses, with the same arguments, the same checks and the same refusal sentences. A session also refuses
+a new prompt for an entry that writes, and the window, which enters through `in_window`, refuses a
+new expression too ([SCHEDULE-15](#SCHEDULE-15)). Only a line a person
 typed ([CMD-1](commands.md#CMD-1)) reaches it. A reply that reads `/schedule add ...` is text, no
 tool the planner is offered adds, removes or runs an entry, and `schedule.command`, the bridge method
 the window sends, is denied to clients of the host.

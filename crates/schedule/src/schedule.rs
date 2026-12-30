@@ -3007,7 +3007,9 @@ mod tests {
             project: None,
         };
         let words = ["--prompt".to_string(), "other".to_string()];
-        let reply = edit("1", &words, &context, Surface::CommandLine);
+        // An id no real store is likely to hold: without the check under test this would otherwise
+        // rewrite the entry of whoever runs the test.
+        let reply = edit("999999999", &words, &context, Surface::CommandLine);
         assert_eq!(reply.outcome, Outcome::Argument);
         assert_eq!(
             reply.err.as_deref(),

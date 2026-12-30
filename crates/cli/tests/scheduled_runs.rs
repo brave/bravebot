@@ -2756,8 +2756,9 @@ fn a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_r
     assert_eq!(prompt_text(&scratch, "2"), "from a session");
 }
 
-/// SCHEDULE-15: the window changes no expression, whose job would name a program that cannot serve
-/// `run-now`. Rejects a window that takes `--cron`, alone or beside a prompt. The test binary runs
+/// SCHEDULE-15: the window changes a prompt but no expression, whose job would name a program that
+/// cannot serve `run-now`. Rejects a window that takes `--cron`, alone or beside a prompt, and one
+/// that refuses every `edit`. The test binary runs
 /// again so that a window that does take it rewrites a scratch entry and not the developer's.
 #[test]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
@@ -2781,6 +2782,20 @@ fn the_window_changes_no_expression() {
             let said = reply.err.unwrap_or_default();
             assert!(said.contains("not changed from the window"), "{said}");
         }
+        let reply = match bravebot_schedule::in_window(
+            &words(&["edit", "1", "--prompt", "from the window"]),
+            bravebot_schedule::TypedLine::of_a_person(),
+            Path::new("."),
+        ) {
+            bravebot_schedule::InSession::Ended(reply) => reply,
+            bravebot_schedule::InSession::Running(_) => panic!("edit started a run"),
+        };
+        assert_eq!(
+            reply.outcome,
+            bravebot_schedule::Outcome::Done,
+            "{:?}",
+            reply.err
+        );
         return;
     }
 
@@ -2802,8 +2817,11 @@ fn the_window_changes_no_expression() {
         out(&child),
         String::from_utf8_lossy(&child.stderr)
     );
-    assert_eq!(entry_text(&scratch, "1"), before);
-    assert_eq!(prompt_text(&scratch, "1"), "list merged pull requests");
+    assert_eq!(
+        kept_lines(&entry_text(&scratch, "1"), &["revision"]),
+        kept_lines(&before, &[])
+    );
+    assert_eq!(prompt_text(&scratch, "1"), "from the window");
 }
 
 fn started(command: &mut Command) -> std::process::Child {

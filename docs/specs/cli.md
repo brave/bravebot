@@ -3261,8 +3261,8 @@ overlaps the previous one, and the ranges an expression is held to.
 
 An entry holds the expression, the prompt, the directory (this one where `--dir` is not given) and
 the mode. The prompt is the person's own text, set at `add` and replaced only by a person's `edit`
-([SCHEDULE-15](schedule.md#SCHEDULE-15)), as the line of a loop is ([LOOP-1](loop.md#LOOP-1)). A run is the one-shot run of CLI-1, started with `--json` in the
-entry's directory, with the prompt as its task. It writes only where the entry holds
+([SCHEDULE-15](schedule.md#SCHEDULE-15)). A run is the one-shot run of CLI-1, started with `--json`
+in the entry's directory, with the prompt as its task. It writes only where the entry holds
 `--accept-edits` or `--dangerously-skip-permissions`, typed on the `add` line, which are the flags
 CLI-1 describes and which `add` reads in no other way; `--auto`, and the flag that also switches off
 the sandbox, are refused. With neither flag the run reads and reports, and `list` says so in words
