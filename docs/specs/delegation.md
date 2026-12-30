@@ -3649,6 +3649,7 @@ delegate or end the whole turn, which ends every other delegate too.
 `verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_stop_ended_a_delegate_or_that_its_thread_was_lost`
 `verified-by: bravebot_core::cancel::a_stop_names_whoever_asked_first`
 `verified-by: bravebot_core::cancel::the_counts_a_delegate_notes_reach_a_clone_and_no_other_delegate`
+`verified-by: bravebot_agent::external_worker::a_running_worker_takes_no_message_and_a_stop_returns_no_answer`
 
 <a id="DELEGATE-68"></a>
 ### DELEGATE-68: a planner that may delegate is told to start in its own context
