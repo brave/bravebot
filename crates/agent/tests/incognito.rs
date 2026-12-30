@@ -549,6 +549,55 @@ fn a_memory_left_untrusted_is_still_recorded() {
     );
 }
 
+/// MEMORY-17. A deletion writes the project's own file, which an incognito session goes on doing,
+/// unlike a withdrawal, whose record is under the person's home (MEMORY-15).
+///
+/// Rejects: `/memory delete` refused because the session is private.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_record_is_deleted_in_an_incognito_session() {
+    use bravebot_agent::memory::records::Person;
+    use bravebot_agent::memory::{Listed, Standing};
+    use bravebot_agent::workspace::Workspace;
+    use bravebot_core::event::RecordingSink;
+    use bravebot_core::permissions::Permissions;
+    use bravebot_core::trust::TrustStore;
+
+    let scratch = Scratch::new("deletes-a-memory-record");
+    assert!(bravebot_core::incognito::engaged());
+    let root = scratch.home.join("work");
+    std::fs::create_dir_all(root.join(".bravebot/memory")).expect("a project");
+    let text = "<!-- record valid_from=2026-01-01 -->\nthe port is 8000\n";
+    std::fs::write(root.join(".bravebot/memory/notes.md"), text).expect("a memory");
+    let workspace = Workspace::new(&root)
+        .expect("workspace")
+        .keeping_memories(Some(scratch.home.clone()));
+    let mut trust = TrustStore::new(workspace.root());
+    trust.trust(".");
+    let listed = Listed {
+        name: "notes".to_string(),
+        path: workspace.root().join(".bravebot/memory/notes.md"),
+        standing: Standing::Kept,
+        recorded: false,
+        records: true,
+    };
+    let person = Person {
+        workspace: &workspace,
+        home: Some(&scratch.home),
+        permissions: Permissions::default(),
+    };
+
+    let chosen = person.choose(&trust, &listed, 1).expect("record 1");
+    person
+        .delete(&trust, &listed, &chosen, &mut RecordingSink::default())
+        .expect("an incognito session refused to delete a record");
+
+    assert_eq!(
+        std::fs::read_to_string(root.join(".bravebot/memory/notes.md")).expect("the memory"),
+        format!("{text}<!-- deleted id=1 -->\n")
+    );
+}
+
 /// MEMORY-5, INCOG-8: a write of model output into a memory, made while incognito is engaged,
 /// records the memory in the state directory before it lands and leaves it untrusted for the
 /// session's own reads. The record is kept there by the write path itself, which is the route a

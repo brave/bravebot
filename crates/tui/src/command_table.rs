@@ -912,7 +912,7 @@ pub fn commands() -> Vec<Command> {
         },
         Command {
             name: MEMORY_COMMAND,
-            argument: "[withdraw | restore <name>]",
+            argument: "[<action> <name>]",
             description: t!(command_memory),
             mid_turn: MidTurn::Waits,
         },

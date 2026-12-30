@@ -38,8 +38,8 @@ pub(crate) use chrome::scroll_hint;
 #[cfg(test)]
 pub(crate) use grants::ask_fetch_reading;
 pub use grants::{
-    FetchAnswer, ask_apply, ask_exposure, ask_fetch, ask_fetch_once, ask_host, ask_manifest,
-    ask_path, ask_remove_checkout,
+    FetchAnswer, ask_apply, ask_delete_record, ask_exposure, ask_fetch, ask_fetch_once, ask_host,
+    ask_manifest, ask_path, ask_remove_checkout,
 };
 #[cfg(test)]
 use grants::{draw_exposure, draw_host, draw_manifest, draw_path};

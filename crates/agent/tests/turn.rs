@@ -117808,6 +117808,81 @@ fn a_delegate_under_a_definition_keeping_a_memory_is_told_where_it_is() {
     );
 }
 
+/// MEMORY-16. A run under a definition that keeps records is told the format, addressed or
+/// delegated, and a run under one that does not is told nothing of it.
+///
+/// Rejects: a definition's `memoryRecords` line read and never passed to either run's prompt, and
+/// the format said to every run keeping a memory.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_under_a_definition_keeping_records_is_told_the_format() {
+    for (line, records) in [("memoryRecords: true\n", true), ("", false)] {
+        let scratch = Scratch::new("memory-told-format");
+        let home = Scratch::new("memory-told-format-home");
+        define(
+            &home,
+            "notes-keeper",
+            &format!("kind: reader\nmemory: project\n{line}"),
+            "READ-NOTES",
+        );
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (endpoint, received) = serve_by_marker(vec![
+            ("ADDRESSED-TASK", vec![reply_with("nothing yet")]),
+            (
+                "DELEGATE-SOMETHING",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"notes-keeper","task":"CHECK-THE-NOTES"}"#,
+                    ),
+                    reply_with("nothing to add while it works"),
+                    reply_with("relayed"),
+                ],
+            ),
+            ("CHECK-THE-NOTES", vec![reply_with("nothing kept")]),
+        ]);
+
+        let addressed_run = said_in(&addressed_once(
+            &endpoint,
+            &received,
+            &workspace,
+            &addressed("ADDRESSED-TASK", &home, "notes-keeper"),
+        ));
+        assert_eq!(
+            addressed_run.contains("It is kept as dated records"),
+            records,
+            "{addressed_run}"
+        );
+
+        turns::run_cancellable(
+            &config_for(&endpoint),
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("DELEGATE-SOMETHING").with_home(Some(home.path.clone())),
+            &mut bravebot_agent::confirm::ApproveWrites,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut RecordingSink::new(),
+            trusting_all_of(&workspace),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .expect("turn runs");
+        let requests: Vec<String> = received.try_iter().collect();
+        let delegated_run = said_in(
+            requests
+                .iter()
+                .find(|body| {
+                    body.contains("CHECK-THE-NOTES") && !body.contains("DELEGATE-SOMETHING")
+                })
+                .expect("the delegate never ran"),
+        );
+        assert_eq!(
+            delegated_run.contains("It is kept as dated records"),
+            records,
+            "{delegated_run}"
+        );
+    }
+}
+
 /// One turn reading the memory of `notes-keeper`, in a session with the state directory `home`.
 fn a_turn_reading_the_memory(
     workspace: &Workspace,

@@ -327,6 +327,35 @@ recorded there is refused.
 [`/memory`](../reference/commands.md#memory) lists each memory with its path and whether it is
 withheld, without reading any of them.
 
+### Records
+
+Add `memoryRecords: true` beside the `memory` line to keep the memory as dated records, so that a
+correction does not erase what was true before it:
+
+```markdown
+memory: project
+memoryRecords: true
+```
+
+The run is told the format and writes records into the same file:
+
+```markdown
+<!-- record valid_from=2026-01-01 -->
+The staging server listens on port 8000.
+<!-- record valid_from=2026-03-01 supersedes=1 -->
+The staging server listens on port 9000.
+```
+
+`valid_from` is the first date a record holds on. `invalid_at=<date>` is the first date it no longer
+does, and `supersedes=<number>` replaces an earlier record from the new one's `valid_from`. Records
+are numbered from 1 in the order they appear. Notes written before the first record have no dates and
+always hold.
+
+[`/memory show` and `/memory delete`](../reference/commands.md#memory) read the records as of a date
+and mark one deleted. bravebot does not filter what the run reads: the run sees the whole file and is
+told to apply the dates itself, and nothing stops it, or a program it runs, from editing an earlier
+record.
+
 ## A checkout of its own
 
 A `checker` or `worker` definition with `isolation: checkout` has each of its delegates work in a

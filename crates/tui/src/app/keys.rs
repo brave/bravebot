@@ -221,6 +221,12 @@ pub enum Action {
     /// Withdraw (`true`) or restore (`false`) the memory of the definition with this name
     /// (MEMORY-15). Needs the workspace and the state directory.
     WithdrawMemory(String, bool),
+    /// Show the records of this definition's memory that hold on the date, today where none is
+    /// given (MEMORY-17). Needs the workspace and the state directory.
+    ShowMemory(String, Option<String>),
+    /// Delete the record of this number from this definition's memory (MEMORY-17). Needs the
+    /// workspace, the trust map and the terminal to ask on, which the loop owns.
+    DeleteMemoryRecord(String, usize),
     /// Remove the checkout with this number. Needs the workspace, the trust map and the terminal
     /// to ask on, which the loop owns.
     RemoveCheckout(String),

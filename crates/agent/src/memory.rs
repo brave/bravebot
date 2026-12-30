@@ -25,6 +25,8 @@
 //! [MEMORY-5]: ../../../docs/specs/definition-memory.md
 //! [INCOG-8]: ../../../docs/specs/incognito.md
 
+pub mod records;
+
 use crate::workspace::Workspace;
 use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
@@ -523,6 +525,9 @@ pub struct Listed {
     pub standing: Standing,
     /// Whether the record of paths a write left untrusted names this one.
     pub recorded: bool,
+    /// Whether the definition keeps it as dated records, which is what `/memory show` and
+    /// `/memory delete` read ([MEMORY-16]).
+    pub records: bool,
 }
 
 /// Where the memory of the definition `name` stands, for a caller that has a workspace and a map
@@ -571,8 +576,10 @@ pub(crate) fn listed<S: Sink>(
     home: Option<&Path>,
     name: &str,
     recorded: &[String],
+    records: bool,
 ) -> Listed {
     Listed {
+        records,
         name: name.to_string(),
         path: workspace.root().join(MEMORY).join(format!("{name}.md")),
         standing: standing(policy, workspace, home, name),
@@ -589,10 +596,22 @@ pub(crate) fn listed<S: Sink>(
 /// The path is made from the working directory and the definition's name, which the driver
 /// already holds, so it is said even when nothing else is: a run told nothing would take a withheld
 /// memory for an empty one and write over it.
-pub(crate) fn told<S: Sink>(policy: &Policy<'_, S>, workspace: &Workspace, name: &str) -> String {
+pub(crate) fn told<S: Sink>(
+    policy: &Policy<'_, S>,
+    workspace: &Workspace,
+    name: &str,
+    records: bool,
+) -> String {
     let path = workspace.root().join(MEMORY).join(format!("{name}.md"));
     let path = path.display();
-    let what = match standing(policy, workspace, workspace.memories(), name) {
+    let standing = standing(policy, workspace, workspace.memories(), name);
+    // The words describing the format are the driver's own, and nothing about them depends on
+    // what the file holds. A memory that is not offered to be read is not described.
+    let format = match standing {
+        Standing::Kept | Standing::Empty if records => RECORDS_TOLD,
+        _ => "",
+    };
+    let what = match standing {
         Standing::Withheld => format!(
             "{path}, which is not trusted, so it is withheld: a read of it is quarantined as a \
              read of any file nobody vouched for is"
@@ -614,8 +633,20 @@ pub(crate) fn told<S: Sink>(policy: &Policy<'_, S>, workspace: &Workspace, name:
              later run under it reads"
         ),
     };
-    format!("\n\nThe definition you run under keeps its memory in {what}.")
+    format!("\n\nThe definition you run under keeps its memory in {what}.{format}")
 }
+
+/// What a run under a definition keeping its memory as records is told of the format
+/// ([MEMORY-16]).
+const RECORDS_TOLD: &str = " It is kept as dated records. Add to it at the end and leave what is \
+     already there as it is. A record starts with a line of its own, \
+     `<!-- record valid_from=YYYY-MM-DD -->`, and its text follows on the next lines. The date is \
+     the first day it holds. The same line can also carry `invalid_at=YYYY-MM-DD`, the first day \
+     it no longer holds, and `supersedes=N`, which replaces the record started by the Nth record \
+     line of the file, counting from 1. A line `<!-- deleted id=N -->` means the person deleted \
+     record N. To answer for a day, use the records that had started by then, had not reached \
+     their `invalid_at`, are not deleted and are not superseded by a record that had started, \
+     together with any text before the first record line, which always holds.";
 
 /// The record for one directory, inside the state directory.
 pub struct Record {
@@ -1135,8 +1166,51 @@ mod tests {
     /// map made by `rules`.
     fn told_in(root: &Path, rules: impl FnOnce(&mut bravebot_core::trust::TrustStore)) -> String {
         asked_in(root, rules, |policy, workspace| {
-            told(policy, workspace, "notes")
+            told(policy, workspace, "notes", false)
         })
+    }
+
+    /// MEMORY-16. A definition keeping records is told the format after the sentence naming its
+    /// memory, where the memory is offered to it, and a definition that does not is told what it
+    /// was before. Neither sentence holds anything the file does.
+    ///
+    /// Rejects: the format told to a definition that did not ask for it, told of a memory that is
+    /// withheld, left out for an empty memory that is about to be written, and a sentence that
+    /// differs with the file's bytes.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn only_an_offered_memory_kept_as_records_is_told_the_format() {
+        let scratch = Scratch::new("bravebot-memory-told-records");
+        let root = &scratch.path;
+        std::fs::create_dir_all(root.join(".bravebot/memory")).expect("a memory directory");
+        let said = |records: bool, trusted: bool| {
+            asked_in(
+                root,
+                |trust| {
+                    if trusted {
+                        trust.trust(".");
+                    }
+                },
+                |policy, workspace| told(policy, workspace, "notes", records),
+            )
+        };
+
+        let memory = root.join(".bravebot/memory/notes.md");
+        for text in [
+            None,
+            Some("<!-- record valid_from=2026-01-01 -->\na secret\n"),
+        ] {
+            if let Some(text) = text {
+                std::fs::write(&memory, text).expect("a memory");
+            }
+            let plain = said(false, true);
+            let records = said(true, true);
+            assert!(!plain.contains("valid_from"), "{plain}");
+            assert_eq!(records, format!("{plain}{RECORDS_TOLD}"));
+            assert!(!records.contains("a secret"), "{records}");
+        }
+        assert_eq!(said(true, false), said(false, false));
+        assert!(!said(true, false).contains("valid_from"));
     }
 
     /// `ask`ed of a policy over `root`, under a map made by `rules`.
@@ -1408,7 +1482,7 @@ mod tests {
         };
         let told = |rules: fn(&mut bravebot_core::trust::TrustStore)| {
             asked_with(&root, Some(&home), rules, |policy, workspace| {
-                told(policy, workspace, "notes")
+                told(policy, workspace, "notes", false)
             })
         };
         assert_eq!(stands(trusted), Standing::Kept);

@@ -54,7 +54,7 @@ const WORKSPACE_AGENTS: &str = ".bravebot/agents";
 
 /// Every key [`read_definition`] reads. Any other key a file declares is carried out on the
 /// definition as unread (DELEGATE-19).
-const READ: [&str; 20] = [
+const READ: [&str; 21] = [
     "name",
     "description",
     "kind",
@@ -73,6 +73,7 @@ const READ: [&str; 20] = [
     "repairs",
     "answer",
     "memory",
+    "memoryRecords",
     "isolation",
     "mode",
 ];
@@ -104,6 +105,7 @@ enum Read {
         definition: Box<Definition>,
         declares_servers: bool,
         no_memory: Option<NoMemory>,
+        no_records: Option<NoRecords>,
         /// An `isolation:` value asking for nothing here, as the file wrote it.
         no_checkout: Option<String>,
         /// An `effort:` value naming no level, as the file wrote it.
@@ -170,6 +172,14 @@ enum NoMemory {
     Value(String),
     /// Its name is not one a file can be named after.
     Name,
+}
+
+/// Why a `memoryRecords:` line asks for nothing, which the definition's author is told.
+enum NoRecords {
+    /// Its value is neither `true` nor `false`, as the file wrote it.
+    Value(String),
+    /// The definition keeps no memory for records to be written in.
+    NoMemory,
 }
 
 /// Read one definition out of the text of a file.
@@ -362,6 +372,22 @@ fn read_definition(text: &str, origin: &str) -> Read {
         }
     }
 
+    // A format for the memory the line above keeps, and nothing without one (MEMORY-16). It
+    // chooses the shape of a file and nothing a run may reach.
+    let mut no_records = None;
+    if let Some(value) = declared
+        .get("memoryRecords")
+        .map(String::as_str)
+        .filter(|r| !r.is_empty())
+    {
+        match value {
+            "true" if definition.keeps_memory() => definition = definition.with_records(),
+            "true" => no_records = Some(NoRecords::NoMemory),
+            "false" => {}
+            other => no_records = Some(NoRecords::Value(other.to_string())),
+        }
+    }
+
     // `worktree` is the value Claude Code reads for the same request, so a definition written for
     // it keeps its work out of the working directory here too. Any other value loads it without a
     // checkout, and is said, because its author believes the work is kept apart.
@@ -447,6 +473,7 @@ fn read_definition(text: &str, origin: &str) -> Read {
         definition: Box::new(definition),
         declares_servers,
         no_memory,
+        no_records,
         no_checkout,
         no_effort,
         unread_writes,
@@ -930,7 +957,14 @@ pub fn memories_with_left<S: Sink>(
         .iter()
         .filter(|definition| definition.keeps_memory())
         .map(|definition| {
-            crate::memory::listed(&policy, workspace, home, definition.name(), &recorded)
+            crate::memory::listed(
+                &policy,
+                workspace,
+                home,
+                definition.name(),
+                &recorded,
+                definition.keeps_records(),
+            )
         })
         .collect();
     (listed, left)
@@ -1164,6 +1198,7 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
             definition,
             declares_servers,
             no_memory,
+            no_records,
             no_checkout,
             no_effort,
             unread_writes,
@@ -1200,6 +1235,18 @@ fn admit(read: Read, origin: &str, definitions: &mut Definitions, notices: &mut 
                 ))),
                 Some(NoMemory::Name) => notices.push(Notice::from_message(t!(
                     delegate_memory_not_a_slug,
+                    definition = origin
+                ))),
+                None => {}
+            }
+            match no_records {
+                Some(NoRecords::Value(value)) => notices.push(Notice::from_message(t!(
+                    delegate_memory_records_not_read,
+                    definition = origin,
+                    value = value
+                ))),
+                Some(NoRecords::NoMemory) => notices.push(Notice::from_message(t!(
+                    delegate_memory_records_without_memory,
                     definition = origin
                 ))),
                 None => {}
@@ -3293,6 +3340,52 @@ mod tests {
                 ),
                 "{value}"
             );
+        }
+    }
+
+    /// MEMORY-16: `memoryRecords: true` beside a memory keeps records, and another value or the
+    /// line without a memory keeps none and says so.
+    ///
+    /// Rejects: the key read for a definition keeping no memory, any value taken as true, and
+    /// either mistake passed over in silence.
+    #[test]
+    fn a_definition_keeps_records_only_beside_a_memory() {
+        let admitted = |lines: &str| {
+            let origin = ".bravebot/agents/keeper.md";
+            let mut definitions = Definitions::default();
+            let mut notices = Vec::new();
+            admit(
+                read_definition(
+                    &format!(
+                        "---\nname: keeper\ndescription: d\nkind: worker\n{lines}---\n\nbody\n"
+                    ),
+                    origin,
+                ),
+                origin,
+                &mut definitions,
+                &mut notices,
+            );
+            (
+                definitions.get("keeper").map(Definition::keeps_records),
+                notices
+                    .into_iter()
+                    .map(|notice| notice.message)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            admitted("memory: project\nmemoryRecords: true\n"),
+            (Some(true), vec![])
+        );
+        assert_eq!(admitted("memory: local\n"), (Some(false), vec![]));
+        for lines in [
+            "memory: project\nmemoryRecords: yes\n",
+            "memoryRecords: true\n",
+        ] {
+            let (records, said) = admitted(lines);
+            assert_eq!(records, Some(false), "{lines}");
+            assert_eq!(said.len(), 1, "{said:?}");
+            assert!(said[0].contains("keeps no dated records"), "{said:?}");
         }
     }
 

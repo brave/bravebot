@@ -1018,6 +1018,14 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
             crate::memory_command::Asked::List => Action::ListMemories,
             crate::memory_command::Asked::Withdraw(name) => Action::WithdrawMemory(name, true),
             crate::memory_command::Asked::Restore(name) => Action::WithdrawMemory(name, false),
+            crate::memory_command::Asked::Show { name, as_of } => Action::ShowMemory(name, as_of),
+            crate::memory_command::Asked::Delete { name, id } => {
+                Action::DeleteMemoryRecord(name, id)
+            }
+            crate::memory_command::Asked::BadDate(date) => {
+                session.note(t!(memory_records_bad_date, date = date));
+                Action::Redraw
+            }
             crate::memory_command::Asked::Unreadable => {
                 session.note(t!(memory_command_takes));
                 Action::Redraw
@@ -3918,6 +3926,10 @@ fn event_loop(
             Action::Procedures(argument) => held.procedures_command(config, &argument),
             Action::WithdrawMemory(name, withdrawing) => {
                 held.withdraw_memory_command(&name, withdrawing);
+            }
+            Action::ShowMemory(name, as_of) => held.show_memory_command(&name, as_of.as_deref()),
+            Action::DeleteMemoryRecord(name, id) => {
+                held.delete_memory_record_command(terminal, &name, id);
             }
             Action::RemoveCheckout(id) => held.remove_checkout_command(terminal, &id),
             Action::ApplyCheckout(id, paths) => held.apply_checkout(terminal, config, &id, &paths),

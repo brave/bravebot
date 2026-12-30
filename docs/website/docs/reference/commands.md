@@ -70,7 +70,7 @@ A line beginning with `/` is acted on by the interface itself, in place of being
 | `/plan` | `[task]` | Enter plan mode, and start on a task if you give one |
 | `/manifest` | `<task>` | Plan one task in full, show you the plan, then run it with nothing re-planned |
 | `/agent` | `<name> <task>` | Run one of your definitions on a task, by its name |
-| `/memory` | `[withdraw \| restore <name>]` | List each definition's memory and its standing, or withdraw or restore one |
+| `/memory` | `[<action> <name>]` | List each definition's memory and its standing, read or delete its records, or withdraw or restore one |
 | `/procedures` | `[show \| approve \| reject \| revoke <name>]` | List your procedure records, or show, approve, reject or revoke one |
 | `/mcp` | `[list \| reconnect [alias] \| disable <alias> \| remove <alias>]` | List the MCP servers, start one that is not running, turn one off for the session, or remove one for good |
 | `/plugin` | `[add <path or git url[#ref]> \| list \| update <name> \| remove <name> \| enable <name> \| disable <name>]` | Install a plugin from a folder on this machine or from a git URL after you confirm it, list the installed ones, fetch an installed one's source again and update it after you confirm what changed, or remove, enable or disable one |
@@ -1237,6 +1237,24 @@ file for each working directory, and holds only the path. A path your trust map 
 withheld whether or not it is withdrawn, and restoring does not trust it. An incognito session
 records nothing and says so. Any other words after `/memory` are answered by saying what the
 command takes.
+
+```
+/memory show <name>
+/memory show <name> --as-of 2026-01-31
+/memory delete <name> <number>
+```
+
+These two work on a memory kept as [records](../customize/agents.md#records). `show` writes the
+records holding today (UTC), or on the date given, each with its number and dates, then the text that
+belongs to no record. What it writes is for you and is not added to the conversation. `delete` shows
+the record of that number and asks. On a yes it adds a line marking the record deleted. **The text
+stays in the file.** To remove it, edit the file. Nothing is written if the record changed while you
+were asked. A deletion is not undone by `/undo` or `/rewind`, and it clears the points `/rewind`
+could return to.
+
+Both read the file only where your trust map trusts it. A memory that is withheld, withdrawn or not
+read is not opened, and the command says which. The terminal client has these commands; the desktop
+app does not.
 
 It also lists the rule files you keep, each with its path and line count, and each fact in scope with
 its key, whether it is for this project or every project, who asked for it, its label, the date it
