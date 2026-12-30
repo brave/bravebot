@@ -97,6 +97,8 @@ pub struct Claim {
     request: String,
     /// Whether dropping this removes the record: it was made by this claim and nothing was sent.
     forget: Cell<bool>,
+    /// Whether this claim made the record, rather than taking over an earlier run's.
+    fresh: bool,
     _held: File,
 }
 
@@ -104,6 +106,12 @@ impl Claim {
     /// The request is about to be sent, so the record stays whatever happens from here.
     pub fn dispatched(&self) {
         self.forget.set(false);
+    }
+
+    /// Nothing was sent after all, so a record this claim made is removed when it is dropped. One
+    /// taken over stays, since the earlier run may have sent the request.
+    pub fn unsent(&self) {
+        self.forget.set(self.fresh);
     }
 
     /// Keep what the run ended with.
@@ -219,6 +227,7 @@ pub fn claim(
                 lock,
                 request: request.0.clone(),
                 forget: Cell::new(!took_over),
+                fresh: !took_over,
                 _held: held,
             },
             took_over,

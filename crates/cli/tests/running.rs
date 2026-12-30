@@ -37315,6 +37315,31 @@ fn a_key_is_refused_on_a_command_that_is_not_a_one_shot_run() {
     }
 }
 
+/// CLI-47: a gateway with no token is refused inside the turn with nothing sent, so the same key
+/// runs the request once the token is set. The regression it rejects is that refusal kept under the
+/// key and answered again after the configuration is fixed.
+#[test]
+fn a_key_is_not_used_by_a_run_the_gateway_has_no_token_for() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let scratch = Scratch::new("cli-running-keyed-no-token").with_settings(&settings_for(&gateway));
+    let without: Vec<(&str, &str)> = AT_A_GATEWAY
+        .iter()
+        .copied()
+        .filter(|(name, _)| *name != "OPENROUTER_API_KEY")
+        .collect();
+    let arguments = ["--idempotency-key", "job-1", "-p", "say hello"];
+
+    let refused = bravebot(&scratch.path, &without, &arguments);
+    let (_, told) = said(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{told}");
+    assert_eq!(asked_of(&gateway), 0, "a run with no token sent a request");
+
+    let fixed = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+    let (answer, told) = said(&fixed);
+    assert_eq!(fixed.status.code(), Some(0), "{told}");
+    assert!(answer.contains("all done"), "{answer}");
+}
+
 /// CLI-47: a run refused before its request is sent leaves the key free, piped input and incognito
 /// are refused without a record, and a run with no key writes none.
 #[test]

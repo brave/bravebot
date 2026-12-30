@@ -1970,7 +1970,8 @@ fn run_and_report(
     );
     let permission_mode = *permission_mode;
     let claim = prepared.claim.as_ref();
-    // From here the request is sent, so the key is used whatever becomes of the run (CLI-47).
+    // From here the request is sent, so the key is used whatever becomes of the run, except where
+    // the turn finds no credential to send it with (CLI-47).
     if let Some(claim) = claim {
         claim.dispatched();
     }
@@ -2641,6 +2642,22 @@ fn report_a_failed_turn(
     // is drawn (LAYER-3). The result object below keeps the text as it is.
     let message = failure_message(error);
     let stopped = fail(ending, progress::printable_lines(&message));
+    // A gateway with no usable credential is refused before anything is sent, so the key is free
+    // for the run that follows the fix (CLI-47).
+    let claim = claim.filter(|claim| {
+        use bravebot_agent::backend::BackendError;
+        let unsent = matches!(
+            error,
+            bravebot_agent::TurnError::Chat(
+                BackendError::NoGatewayToken { .. } | BackendError::NoGatewayKeyFile { .. }
+            )
+        ) && reporter.spent().tokens == 0
+            && reporter.calls().is_empty();
+        if unsent {
+            claim.unsent();
+        }
+        !unsent
+    });
     say_notices(&mut std::io::stderr().lock(), reporter.notices());
     // The trail, where `--trace` asked for one, was written as the gates ran.
     if let Some(attempt) = attempt {

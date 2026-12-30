@@ -3690,8 +3690,9 @@ conflict.
 
 **What leaves the key unused.** A run refused before its request is sent, for an argument, a file
 named to shape the run that cannot be used, or a configuration that cannot be, keeps no record, so
-the corrected command may use the key. A `--file` is read by the turn, so one that cannot be read
-is a result like any other failure.
+the corrected command may use the key. So does a gateway with no token or an unusable `keyFile`,
+which the turn refuses before anything is sent. A `--file` is read by the turn, so one that cannot
+be read is a result like any other failure.
 
 **Refused.** `--idempotency-key` beside `--incognito`, which keeps nothing to answer a retry from
 ([INCOG-1](incognito.md#INCOG-1)); beside piped input or `--input-format lines` (CLI-2, CLI-3), which
