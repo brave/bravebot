@@ -2746,7 +2746,8 @@ and reads none of the words of `call`. The approval is for that one call. The ne
 new `permission` event with an id of its own, nothing is remembered for the series, and nothing is
 recorded in the trust map or the permission rules. It is declined when stdin closes or the turn is
 stopped while it waits, and a decline ends the run on the status for a refusal as it does in any
-run nobody can ask. A write to a protected path or to which the credential scan found a value, a run that redirects into
+run nobody can ask. A write to a protected path or to which the credential scan found a value, a
+removal of a file ([CHECKOUT-14](checkouts.md#CHECKOUT-14)), a run that redirects into
 a protected path, and a run that asks for credential scopes or to run unconfined, are not put: the
 program's yes does not
 stand in for what accepting edits also leaves refused. A run line or a fetch URL that carries a value

@@ -9,7 +9,7 @@ governs:
 guards:
   - symbol: Produced::problem
     sites:
-      - crates/agent/src/tools.rs: 296
+      - crates/agent/src/tools.rs: 297
       - crates/agent/src/tools/ctr.rs: 12
       - crates/agent/src/tools/image_generate.rs: 31
       - crates/agent/src/tools/message.rs: 53

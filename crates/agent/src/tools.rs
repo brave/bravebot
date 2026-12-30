@@ -8371,6 +8371,136 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
     }
 }
 
+/// Delete the working directory's file that a kept checkout deleted, after a person approves it
+/// (CHECKOUT-14). The question shows every line the file holds now as removed. No rule, standing
+/// answer or mode that answers writes unasked answers it (MODE-2).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one removal from its question to the effect that makes it, as the writes here are"
+)]
+fn remove_from_the_workspace<S: Sink, C: Confirmer>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    confirmer: &mut C,
+    landing: Landing,
+    written_since_checkout: bool,
+) -> Produced {
+    let workspace = tools.workspace;
+    let Landing {
+        path,
+        destination,
+        shown_path,
+        proposed_path,
+    } = landing;
+    // Names and metadata only: a link, a directory, an absent file and one too large are left.
+    if let Err(why) = workspace.removable(&proposed_path) {
+        return Produced::problem(format!("{shown_path}: not removed, since {why}"));
+    }
+    let (existing, pre_image, old_was_text, approved_at) = policy.capture_files_shared(|policy| {
+        let key = workspace.trust_key(&proposed_path);
+        let peeks = workspace.peek_labelled_for_write(policy, &proposed_path);
+        (
+            peeks.0,
+            peeks.1,
+            peeks.3,
+            policy.file_authority().stamp_of(&key),
+        )
+    });
+    // A file that is not UTF-8 text peeks as empty, which would draw its removal as that of an
+    // empty file. The sentence saying so takes its place inside the reshape, so nothing here
+    // learns which file this is.
+    let replaced = policy.render_pair_in_place(
+        "apply_checkout",
+        &crate::workspace::peeked_for_review(&existing, true),
+        &old_was_text,
+        |text, was_text| {
+            if was_text {
+                text
+            } else {
+                crate::workspace::contents_not_shown()
+            }
+        },
+    );
+    let reach = workspace.reach_of(&proposed_path);
+    let reviewed = review_a_write(
+        policy,
+        "apply_checkout",
+        Intent::Remove,
+        &replaced,
+        &old_was_text,
+        &Labelled::trusted(String::new()),
+        workspace.age_of(&proposed_path),
+        &landing_of(workspace, &proposed_path),
+    );
+    // For the reviewer's screen only, as the file a write replaces is.
+    let shown = {
+        let proof = policy.authorise_display_release("the file a removal deletes");
+        existing.clone().declassify(&proof)
+    };
+    let request = WriteRequest {
+        written_since_checkout,
+        intent: Intent::Remove,
+        existing: Some(shown),
+        path: proposed_path.clone(),
+        contents: String::new(),
+        diff: reviewed.diff.clone(),
+        untrusted: !pre_image.label().is_trusted(),
+        remark: None,
+        credentials: Vec::new(),
+        protected: write_is_protected(workspace, &proposed_path),
+        may_always: false,
+        record: None,
+        may_edit: false,
+        outgoing: None,
+    };
+    let mode = tools.permission_mode.get();
+    let (answer, who) = confirmer.confirm_write_noting_the_mode(&request);
+    let answered_by = crate::confirm::answered_by(who, || {
+        matches!(
+            mode,
+            crate::PermissionMode::Plan | crate::PermissionMode::Bypass
+        )
+        .then(|| mode.name())
+    });
+    let person_asked = answered_by.is_none();
+    policy.record_answer(answered_by);
+    keep_the_note(policy, "write_file", answer.approved(), answer.note());
+    if !answer.approved() || answer.edited().is_some() {
+        policy.refuse_unapproved_write("apply_checkout");
+        return Produced::problem(format!(
+            "{shown_path}: not removed, since the removal was not approved"
+        ));
+    }
+
+    policy.issue_grant("file_write", "path", proposed_path.clone());
+    match workspace.remove_endorsed_at_revision(
+        policy,
+        &path,
+        crate::workspace::Prepared::new(approved_at, person_asked),
+        &reach,
+    ) {
+        Ok(landed) => {
+            let Reviewed { note, changes, .. } = reviewed;
+            confirmed(
+                format!("removed {shown_path}, which the checkout had deleted"),
+                note,
+            )
+            .with_changes(changes)
+            // Every row is the removed file's, so its label is what the rows are marked by.
+            .marked_untrusted(!pre_image.label().is_trusted())
+            .having_changed_a_file_at(workspace, &landed)
+        }
+        Err(e) => write_refused(
+            policy,
+            tools,
+            "apply_checkout",
+            destination,
+            &e,
+            &shown_path,
+        ),
+    }
+}
+
 /// What a write of a picture or PDF carries.
 struct PictureBody {
     /// The data URI the slot is kept as, released into the workspace at the label it was
@@ -8638,8 +8768,12 @@ struct Offered {
     paths: std::collections::BTreeSet<String>,
     /// The ones only the status listed, which the file read has to be told are candidates.
     listed: std::collections::BTreeSet<String>,
-    /// The paths the status listed as deleted, which are named and not removed (CHECKOUT-14).
-    removed: Vec<String>,
+    /// The paths deleted in the checkout, each of which is in `paths` and is put to the person
+    /// as a removal (CHECKOUT-14).
+    removed: std::collections::BTreeSet<String>,
+    /// The paths the status listed as deleted where the checkout still holds something, which are
+    /// named and left.
+    still_there: Vec<String>,
     /// The driver's sentence about what the status could not say, where it could not say all.
     gap: Option<String>,
 }
@@ -8659,12 +8793,18 @@ fn offered<S: Sink>(
 ) -> Offered {
     let mut paths = kept.candidates.named.clone();
     let mut listed = std::collections::BTreeSet::new();
-    let mut removed = Vec::new();
-    if given.is_some_and(|given| given.iter().all(|path| paths.contains(path))) {
+    let mut removed = std::collections::BTreeSet::new();
+    let mut still_there = Vec::new();
+    if given.is_some_and(|given| {
+        given
+            .iter()
+            .all(|path| paths.contains(path) && !workspace.gone_from_checkout(&kept.id, path))
+    }) {
         return Offered {
             paths,
             listed,
             removed,
+            still_there,
             gap: None,
         };
     }
@@ -8675,11 +8815,19 @@ fn offered<S: Sink>(
                     listed.insert(path);
                 }
             }
-            // A file written and then deleted is not there to come back.
-            for path in &listing.removed {
-                paths.remove(path);
+            for path in listing.removed {
+                // A path a deny rule covers was left out of the checkout (CHECKOUT-4), so its
+                // absence there is not a deletion, whatever the checkout's index says now.
+                if workspace.rule_denies_reading(policy, &path) {
+                    paths.remove(&path);
+                } else if workspace.gone_from_checkout(&kept.id, &path) {
+                    paths.insert(path.clone());
+                    removed.insert(path);
+                } else {
+                    paths.remove(&path);
+                    still_there.push(path);
+                }
             }
-            removed = listing.removed;
             (!listing.complete).then(|| {
                 "The status left something out (a path a rule withholds, a file it did not \
                  compare, a conflict or a directory it did not open, or it was cut), so a file \
@@ -8697,6 +8845,7 @@ fn offered<S: Sink>(
         paths,
         listed,
         removed,
+        still_there,
         gap,
     }
 }
@@ -8708,10 +8857,14 @@ fn only_recorded(
     offered: &Offered,
     mut given: Vec<String>,
 ) -> Result<Vec<String>, String> {
-    if let Some(deleted) = given.iter().find(|path| offered.removed.contains(*path)) {
+    if let Some(deleted) = given
+        .iter()
+        .find(|path| offered.still_there.contains(*path))
+    {
         return Err(format!(
-            "refused: the status of checkout {id} lists {deleted} as deleted there, and a \
-             deletion is not brought back. Nothing was written."
+            "refused: the status of checkout {id} lists {deleted} as deleted there, but \
+             something is still at that path in the checkout, so it is neither brought back \
+             nor removed. Nothing was written."
         ));
     }
     if let Some(unlisted) = given.iter().find(|path| !offered.paths.contains(*path)) {
@@ -8779,9 +8932,10 @@ pub(crate) fn apply_kept_checkout<S: Sink, C: Confirmer>(
     Ok(Brought { text, applied })
 }
 
-/// The driver's sentence naming the paths a checkout's status lists as deleted, which are not
-/// removed from the working directory (CHECKOUT-14). Empty where there are none.
-fn removed_sentence(removed: &[String]) -> String {
+/// The driver's sentence naming the paths a checkout's status lists as deleted while something is
+/// still there, which are not removed from the working directory (CHECKOUT-14). Empty where there
+/// are none.
+fn still_there_sentence(removed: &[String]) -> String {
     const SHOWN: usize = 20;
     if removed.is_empty() {
         return String::new();
@@ -8795,8 +8949,8 @@ fn removed_sentence(removed: &[String]) -> String {
         names.push(format!("{} more", removed.len() - SHOWN));
     }
     format!(
-        " The checkout's status lists {} as deleted there; a deletion is not brought back, and \
-         the file stays in the working directory.",
+        " The checkout's status lists {} as deleted there, but something is still at that path \
+         in the checkout, so the file stays in the working directory.",
         names.join(", ")
     )
 }
@@ -8844,7 +8998,7 @@ fn bring_back_files<S: Sink, C: Confirmer>(
                 .as_deref()
                 .map(|gap| format!(" {gap}"))
                 .unwrap_or_default(),
-            removed_sentence(&offered.removed)
+            still_there_sentence(&offered.still_there)
         ));
     }
 
@@ -8854,7 +9008,11 @@ fn bring_back_files<S: Sink, C: Confirmer>(
     let mut changed = false;
     let mut untrusted = false;
     let mut applied = 0;
-    for relative in &paths {
+    // Removals first, so a directory replaced by a file is emptied before the file is written.
+    let (removals, writes): (Vec<&String>, Vec<&String>) = paths
+        .iter()
+        .partition(|path| offered.removed.contains(*path));
+    for relative in removals.into_iter().chain(writes) {
         let ask = json!({ "path": relative });
         let found = match path_argument(
             policy,
@@ -8881,6 +9039,19 @@ fn bring_back_files<S: Sink, C: Confirmer>(
                 found.destination,
                 &unreachable,
                 &found.shown,
+            )
+        } else if offered.removed.contains(relative) {
+            remove_from_the_workspace(
+                policy,
+                tools,
+                confirmer,
+                Landing {
+                    path: found.path,
+                    destination: found.destination,
+                    shown_path: found.shown,
+                    proposed_path: found.released,
+                },
+                workspace.written_since_checkout(id, relative),
             )
         } else {
             let body = match workspace.read_checkout_file(policy, id, relative, &offered.listed) {
@@ -8958,8 +9129,12 @@ fn bring_back_files<S: Sink, C: Confirmer>(
     if let Some(gap) = &offered.gap {
         said.push(gap.clone());
     }
-    if !offered.removed.is_empty() {
-        said.push(removed_sentence(&offered.removed).trim().to_string());
+    if !offered.still_there.is_empty() {
+        said.push(
+            still_there_sentence(&offered.still_there)
+                .trim()
+                .to_string(),
+        );
     }
     let text = format!("{summary}\n{}", said.join("\n"));
     let produced = confirmed(text, format!("{summary} {}", notes.join("; ")));

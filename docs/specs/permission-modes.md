@@ -93,7 +93,8 @@ decision somebody made; this one is what holds when they have made none.
 <a id="MODE-2"></a>
 ### MODE-2: accepting edits answers the write prompt and no other, except where the write would create a credential or lands on a protected path
 
-A write goes through unasked. A run, a command's output and a file nobody vouched for are still put
+A write goes through unasked. A run, a command's output, a file nobody vouched for and the removal
+of a file a delegate's checkout deleted ([CHECKOUT-14](checkouts.md#CHECKOUT-14)) are still put
 to the person. Under the sandbox mode `read-only` a write is refused before there is a prompt to
 answer ([SANDBOX-22](sandboxing.md#SANDBOX-22)), so this mode lets none through there.
 

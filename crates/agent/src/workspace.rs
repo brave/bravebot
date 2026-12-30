@@ -2292,8 +2292,8 @@ impl Workspace {
     ///
     /// The fourth is whether the first two hold the file as it is: false where the bytes were not
     /// valid UTF-8 or could not be read, so that the texts are empty and say nothing about the
-    /// file. Labelled as the first is and handed only to [`crate::tools::review_a_write`], which
-    /// leaves it inside the reshape.
+    /// file. Labelled as the first is and handed only to [`crate::tools::review_a_write`] and to
+    /// the question before an apply removes a file, which both leave it inside a reshape.
     pub fn peek_labelled_for_write<S: Sink>(
         &self,
         policy: &Policy<'_, S>,
@@ -3372,6 +3372,12 @@ pub fn peeked_for_review(peeked: &Labelled<String>, replaces: bool) -> Labelled<
     } else {
         Labelled::trusted(String::new())
     }
+}
+
+/// The sentence a removal's question shows in place of the contents of a file that is not text.
+/// Here and not in `tools.rs`, where no string is looked up in a catalog.
+pub(crate) fn contents_not_shown() -> String {
+    format!("{}\n", bravebot_i18n::t!(write_remove_not_text))
 }
 
 /// `body` written in the line ending and byte order mark of the file it replaces, where the trust
@@ -5315,6 +5321,129 @@ impl Workspace {
             }
             Ok(answer.listing.unwrap_or_default())
         })
+    }
+
+    /// Whether the session's checkout `id` holds nothing at `relative`, so that a deletion its
+    /// status lists is one (CHECKOUT-14). `false` where a link stands on the way, since what is
+    /// behind it is not the checkout's, and where the file system will not say. A file the status
+    /// lists as deleted can still be there, as after `git rm --cached`, and is then not removed
+    /// from the working directory. Read from names and metadata, never from bytes.
+    pub(crate) fn gone_from_checkout(&self, id: &str, relative: &str) -> bool {
+        let Some(made) = self.session_checkout(id) else {
+            return false;
+        };
+        let mut at = made.path.clone();
+        for part in Path::new(relative).components() {
+            let std::path::Component::Normal(part) = part else {
+                return false;
+            };
+            at.push(part);
+            match std::fs::symlink_metadata(&at) {
+                Ok(meta) if meta.file_type().is_symlink() => return false,
+                Ok(_) => {}
+                Err(error) => {
+                    return matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    );
+                }
+            }
+        }
+        false
+    }
+
+    /// Why the working directory's `relative` is not removed by an apply, or `Ok` where it is a
+    /// plain file reached through real directories (CHECKOUT-14). Read from names and metadata,
+    /// never from bytes.
+    pub(crate) fn removable(&self, relative: &str) -> Result<(), &'static str> {
+        let mut at = self.root.clone();
+        let mut found = None;
+        for part in Path::new(relative).components() {
+            let std::path::Component::Normal(part) = part else {
+                return Err("its path is not a plain relative one");
+            };
+            at.push(part);
+            match std::fs::symlink_metadata(&at) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err("a link stands in its place or on the way to it");
+                }
+                Ok(meta) => found = Some(meta),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Err("there is no file at that path already");
+                }
+                Err(_) => return Err("the file system would not say what is there"),
+            }
+        }
+        match found {
+            Some(meta) if meta.is_file() && meta.len() > CHECKOUT_FILE_CEILING => {
+                Err("it is larger than 16 MiB")
+            }
+            Some(meta) if meta.is_file() => Ok(()),
+            _ => Err("it is not a plain file"),
+        }
+    }
+
+    /// Remove a file whose path a person endorsed, under the gates a write of it takes: the
+    /// endorsement, the deny rules, the stamp the question was drawn on, and a backup first so a
+    /// rewind puts it back. The path is distrusted afterwards, so whatever is made there next is
+    /// not vouched for by what was removed (CHECKOUT-14).
+    pub(crate) fn remove_endorsed_at_revision<S: Sink>(
+        &self,
+        policy: &mut Policy<'_, S>,
+        path: &Labelled<String>,
+        expected: Prepared,
+        asked: &Aimed,
+    ) -> Result<PathBuf, WorkspaceError> {
+        policy.before_capability(Capability::FileWrite)?;
+        let relative = policy.before_endorsed_destination("file_write", "path", path)?;
+        self.refuse_if_redirected(policy, &relative, Some(asked))?;
+        let changed = || WorkspaceError::Redirected {
+            path: relative.clone(),
+        };
+        self.removable(&relative).map_err(|_| changed())?;
+
+        let resolved = self.resolve(&relative)?;
+        let written = policy.file_authority().key(&self.trust_key(&relative));
+        let case = crate::workspace::volume_case(&self.root);
+        let others = self.other_trust_keys(&relative);
+        let recorded = |e: std::io::Error| WorkspaceError::Io {
+            path: relative.clone(),
+            detail: e.to_string(),
+        };
+        crate::memory::record_before_write(self.memories(), &written, &case).map_err(recorded)?;
+        let (effect, captured_trust) = policy.capture_files(|policy, capture| {
+            let key = self.trust_key(&relative);
+            if !expected.holds_at(capture.stamp_of(&key)) {
+                return Err(expected.stale(relative.clone()));
+            }
+            let captured_trust =
+                if policy.read_is_quarantined_under_names(&key, &others.keys, others.complete) {
+                    bravebot_core::label::Integrity::Untrusted
+                } else {
+                    bravebot_core::label::Integrity::Trusted
+                };
+            let names: Vec<&str> = std::iter::once(key.as_str())
+                .chain(others.keys.iter().map(String::as_str))
+                .collect();
+            let effect = capture
+                .begin_all(&names)
+                .ok_or_else(|| WorkspaceError::Contended {
+                    path: relative.clone(),
+                })?;
+            Ok::<_, WorkspaceError>((effect, captured_trust))
+        })?;
+        self.record_backup(&resolved, captured_trust);
+
+        bravebot_sandbox::beneath::remove_file(&resolved).map_err(recorded)?;
+        // Another hard link of the file keeps the bytes, so it keeps the trust they had.
+        let kept: Vec<&str> = others.keys.iter().map(String::as_str).collect();
+        effect.complete_keeping(
+            bravebot_core::label::Integrity::Untrusted,
+            &kept,
+            captured_trust,
+        );
+        crate::memory::after_write(policy, self.memories(), &written, &case);
+        Ok(resolved)
     }
 
     /// The text of a file the driver recorded a write to in the session's checkout `id`, labelled

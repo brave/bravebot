@@ -39,6 +39,10 @@ pub enum Intent {
     Overwrite,
     /// A targeted replacement of matched text.
     Edit,
+    /// The file is deleted, which an apply of a checkout does for a file deleted there
+    /// (CHECKOUT-14). No tool a model calls directly raises it, and the permission modes that
+    /// answer writes unasked do not answer it (MODE-2).
+    Remove,
 }
 
 impl Intent {
@@ -226,6 +230,7 @@ impl WriteRequest {
             Intent::Create => "create",
             Intent::Overwrite => "overwrite",
             Intent::Edit => "edit",
+            Intent::Remove => "remove",
         };
         match self.intent {
             Intent::Create => {

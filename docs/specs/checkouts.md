@@ -924,7 +924,7 @@ driver's record holds a write to that path in the working directory after the ch
 the prompt says so. The driver does not decide whether the person's file changed in between, since
 that is a comparison of bytes.
 
-A path the status lists as removed is named in the result, and is not removed.
+A path the status lists as removed is a removal, described below.
 
 `/checkouts apply` is the same operation, typed by a person, and asks the same questions. The
 number is the person's own typing, so no planner and no turn is involved. The sandbox mode
@@ -970,12 +970,31 @@ only context is that request. The trust map comes back changed where a file land
 against the candidates as `apply_checkout`'s `paths` are: one that is not a candidate refuses the
 whole command before anything is asked, and a path typed twice is asked about once.
 
-A path a status lists as deleted, in the index or in the working tree, is named in the result and
-the file stays in the working directory. Asking for one by `paths` is refused as a deletion. A path the status lists as untracked or changed is brought
-back as a recorded one is.
+A path a status lists as deleted, in the index or in the working tree, where the checkout holds
+nothing at it, is a removal. It is a candidate, may be named in `paths`, and is applied to the
+working directory before any file is written, so a directory can take a file's place. A file the
+checkout was made without, which a deny rule or a sparse layout leaves out, is not a deletion and is
+never removed. Where something is still at the path in the checkout, as `git rm --cached` leaves it,
+the path is named and left, and asking for it by `paths` is refused.
 
-Not built: removing a file, and a file written through a reference. A file over 16 MiB, or that is
-not text, is named and left.
+A removal takes what a write of the path takes: the deny rules, the single question and the stamp
+the question was drawn on, so a file changed while the question is up stays. The question says the
+file is deleted and shows every line it holds now as removed. A file that is not UTF-8 text, or
+that could not be read, has no lines to show, and the question says that what it holds is not
+shown. No rule, standing answer or mode that answers writes unasked answers it: a person is asked
+in every mode but plan and bypass ([MODE-2](permission-modes.md#MODE-2)). Bypass answers it as it
+answers every write, one that empties a file included
+([MODE-4](permission-modes.md#MODE-4)). The file is backed up first, within the bound a write's
+backup has, so a rewind and `/undo` put it back, and its path is distrusted afterwards. A link in
+the file's place or on the way to it, a directory, a file over 16 MiB and a path that already holds
+nothing are named and nothing is asked. In a one-shot run a removal is not put to the program that
+approves writes, since that program is told a path and contents and a removal would read to it as
+an empty file ([CLI-36](cli.md#CLI-36)).
+
+A path the status lists as untracked or changed is brought back as a recorded one is.
+
+Not built: a file written through a reference. A file to be brought back that is over 16 MiB, or
+that is not text, is named and left.
 
 `verified-by: bravebot_agent::turn::the_question_says_the_working_directory_was_written_since_the_checkout`
 `verified-by: bravebot_tui::confirm::write::a_write_since_the_checkout_is_said_in_the_question`
@@ -997,6 +1016,15 @@ not text, is named and left.
 `verified-by: bravebot_agent::turn::a_file_a_program_wrote_in_a_checkout_comes_back_by_its_status`
 `verified-by: bravebot_agent::turn::a_kept_checkouts_redirection_through_a_link_is_named_by_the_typed_spelling`
 `verified-by: bravebot_ui_bridge::checkouts::a_later_turn_is_told_the_working_directory_was_written_since_the_checkout`
+`verified-by: bravebot_agent::turn::a_removal_is_not_asked_about_for_a_link_a_directory_or_an_absent_file`
+`verified-by: bravebot_agent::turn::a_file_left_out_of_a_checkout_is_never_removed`
+`verified-by: bravebot_agent::turn::an_edit_deny_rule_refuses_a_checkouts_removal`
+`verified-by: bravebot_agent::permission_mode::a_removal_is_not_answered_by_a_mode_that_answers_writes`
+`verified-by: bravebot_agent::turn::a_removal_of_a_file_that_is_not_text_says_its_contents_are_not_shown`
+`verified-by: bravebot_tui::confirm::write::a_removal_is_asked_in_the_words_of_a_deletion`
+`verified-by: bravebot_ui_bridge::phone_reads::a_removal_reads_on_the_phone_as_a_removal`
+`verified-by: bravebot_cli::one_shot::a_removal_is_not_put_to_a_program_that_approves_everything`
+`verified-by: bravebot_cli::plain::the_plain_question_for_a_removal_asks_to_delete`
 
 ## How long one lasts
 

@@ -241,6 +241,7 @@ phones!(
     IntentCreate,
     IntentOverwrite,
     IntentEdit,
+    IntentRemove,
     WritePath,
     WriteEffect,
     WriteEffectExisting,
@@ -377,7 +378,7 @@ reverse!(SessionState => screens::SessionState {
     NeedsSetup, Ready, Working, NeedsYourAnswer, Done, Failed, Cancelled, Closed, Stopped
 });
 reverse!(ListStatus => screens::ListStatus { Asking, NotKept, Empty, Listed, Failed, Stale });
-reverse!(Intent => questions::Intent { Create, Overwrite, Edit });
+reverse!(Intent => questions::Intent { Create, Overwrite, Edit, Remove });
 reverse!(NotHereReason => screens::NotHere { Unreadable, TrustUnreadable, NotThisDevice, OnTheComputer });
 reverse!(Went => stopped::Went {
     ProjectDirectory, OpenDirectories, TrustedPaths, DistrustedPaths, UndecidedPaths, Programs,

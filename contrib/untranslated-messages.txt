@@ -100,6 +100,7 @@ fr:btw-nothing-sent-yet
 fr:btw-one-at-a-time
 fr:chatgpt-use-by-asking
 fr:chatgpt-use-by-naming
+fr:checkouts-applied-not-rewound
 fr:cli-acp-refuses-bypass
 fr:cli-acp-sessions-still-working
 fr:cli-acp-takes-nothing-else
@@ -1095,3 +1096,8 @@ fr:watching-back
 fr:watching-outputs-title
 fr:write-outgoing
 fr:write-outgoing-attribution
+fr:write-remove
+fr:write-remove-no
+fr:write-remove-not-text
+fr:write-remove-title
+fr:write-remove-yes

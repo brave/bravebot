@@ -14,7 +14,7 @@
  *    to a rendering decision defaults to the quarantined/untrusted reading.
  */
 
-export type Intent = 'create' | 'overwrite' | 'edit'
+export type Intent = 'create' | 'overwrite' | 'edit' | 'remove'
 export type Phase = 'planning' | 'thinking' | 'compacting' | 'reconnecting'
 /**
  * A failed request waiting to be sent again, in the `phase` event: which attempt follows, and how

@@ -84044,8 +84044,9 @@ fn a_kept_checkouts_redirection_through_a_link_is_named_by_the_typed_spelling() 
 
 /// CHECKOUT-13, CHECKOUT-14. A file a program wrote in a kept checkout, by no tool and no
 /// redirection, comes back through the apply because the checkout's status lists it, and a file the
-/// program deleted is named as deleted and left in the working directory. The apply closes the
-/// checkout's open loop (OPEN-1).
+/// program deleted is put to the person as a removal and removed once approved. The apply closes
+/// the checkout's open loop (OPEN-1). Rejects an apply that leaves a deletion out, one that removes
+/// the file unasked and one that raises the question as a write.
 #[test]
 #[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_file_a_program_wrote_in_a_checkout_comes_back_by_its_status() {
@@ -84135,22 +84136,24 @@ fn a_file_a_program_wrote_in_a_checkout_comes_back_by_its_status() {
         Some("committed\n".to_string()),
         "a file in a directory of new files did not come back"
     );
-    assert_eq!(
-        std::fs::read_to_string(scratch.path.join("gone.txt")).ok(),
-        Some("bye\n".to_string()),
-        "a deletion in the checkout removed the working directory's file"
+    assert!(
+        !scratch.path.join("gone.txt").exists(),
+        "a deletion in the checkout was not carried out"
     );
     assert!(
-        asked.iter().any(|body| body
-            .contains("lists gone.txt as deleted there, and a deletion is not brought back")),
-        "a path listed as deleted was not refused as one"
+        confirmer
+            .asked_to_write
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|path| path == "gone.txt"),
+        "the removal was never put to the person"
     );
     assert!(
-        asked.iter().any(|body| body.contains(
-            "The checkout's status lists `gone.txt` as deleted there; a deletion is not brought \
-             back"
-        )),
-        "the deletion was not named"
+        asked
+            .iter()
+            .any(|body| body.contains("removed gone.txt, which the checkout had deleted")),
+        "the planner was not told the file was removed"
     );
     // OPEN-1: the planner's apply closes the checkout's open loop as the person's does.
     assert!(
@@ -84162,13 +84165,346 @@ fn a_file_a_program_wrote_in_a_checkout_comes_back_by_its_status() {
     );
 }
 
-/// CHECKOUT-13, CHECKOUT-14. `/checkouts apply` offers a file a program wrote in a kept checkout
-/// although the driver recorded no write to it, because the checkout's status lists it. A person
-/// who types the path of a file the status lists as deleted is refused before anything is asked,
-/// and a bare apply names the deletion and leaves the working directory's file. A typed path the
-/// status does not list is refused as before, so reading the status adds no path a person did not
-/// have reason to name.
+/// CHECKOUT-14, PERM-3. A removal is a write of the path, so an `Edit` deny rule in force when the
+/// checkout is applied refuses it with nothing asked, and the file stays. Rejects a removal that
+/// asks or deletes without holding the path against the deny rules a write is held against.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_edit_deny_rule_refuses_a_checkouts_removal() {
+    let scratch = Scratch::new("checkout-removal-denied");
+    let home = Scratch::new("checkout-removal-denied-home");
+    let committed = [("README", "committed\n"), ("kept.txt", "one\n")];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-DENIED-REMOVAL",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"DELETE-ONE","isolation":"checkout"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "DELETE-ONE",
+            vec![
+                tool_request("run", r#"{"command":"rm kept.txt"}"#),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let task = Task::new("PARENT-OF-DENIED-REMOVAL").with_home(Some(home.path.clone()));
+    let outcome = turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes(),
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .expect("turn runs");
+
+    let ruled = Task::new("PARENT-OF-DENIED-REMOVAL")
+        .with_home(Some(home.path.clone()))
+        .with_permissions(rules(&["Edit(kept.txt)"], &[], &[]));
+    let mut confirmer = RecordingConfirmer::approving();
+    let done = turn::apply_checkout_asked_for(
+        &config,
+        &egress,
+        &workspace,
+        &ruled,
+        "c1",
+        &[],
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        outcome.trust.clone(),
+    )
+    .expect("an apply");
+
+    assert!(confirmer.seen.is_empty(), "asked: {:?}", confirmer.seen);
+    assert!(!done.applied, "{}", done.text);
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("kept.txt")).ok(),
+        Some("one\n".to_string()),
+        "{}",
+        done.text
+    );
+}
+
+/// CHECKOUT-14. A file that is not UTF-8 text cannot be shown as lines, so the question before it
+/// is removed says so. Rejects a question that draws such a file as it draws an empty one.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_removal_of_a_file_that_is_not_text_says_its_contents_are_not_shown() {
+    let scratch = Scratch::new("checkout-removal-not-text");
+    let home = Scratch::new("checkout-removal-not-text-home");
+    let committed = [("README", "committed\n"), ("data.bin", "one\n")];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-A-BINARY-REMOVAL",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"DELETE-THE-BINARY","isolation":"checkout"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "DELETE-THE-BINARY",
+            vec![
+                tool_request("run", r#"{"command":"rm data.bin"}"#),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let task = Task::new("PARENT-OF-A-BINARY-REMOVAL").with_home(Some(home.path.clone()));
+    let outcome = turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes(),
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .expect("turn runs");
+
+    let held = [0xff_u8, 0x00, 0xfe, b'\n'];
+    std::fs::write(scratch.path.join("data.bin"), held).unwrap();
+    let mut confirmer = RecordingConfirmer::rejecting();
+    let done = turn::apply_checkout_asked_for(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        "c1",
+        &[],
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        outcome.trust.clone(),
+    )
+    .expect("an apply");
+
+    assert_eq!(confirmer.seen.len(), 1, "{}", done.text);
+    let request = &confirmer.seen[0];
+    assert_eq!(request.intent, bravebot_agent::confirm::Intent::Remove);
+    assert_eq!((request.diff.added(), request.diff.removed()), (0, 1));
+    let rows = format!("{:?}", request.diff.condensed(1));
+    assert!(rows.contains("is not shown here"), "{rows}");
+    assert_eq!(
+        std::fs::read(scratch.path.join("data.bin")).ok(),
+        Some(held.to_vec()),
+        "a refused removal changed the file"
+    );
+}
+
+/// CHECKOUT-14. A removal follows neither a link nor a directory in the working directory, and is
+/// not offered for a file that is already gone. Each is named and nothing is asked. Rejects a
+/// removal that follows the link and deletes what it points at.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_removal_is_not_asked_about_for_a_link_a_directory_or_an_absent_file() {
+    let scratch = Scratch::new("checkout-removal-refused");
+    let home = Scratch::new("checkout-removal-refused-home");
+    let committed = [
+        ("README", "committed\n"),
+        ("linked.txt", "one\n"),
+        ("folder.txt", "two\n"),
+        ("absent.txt", "three\n"),
+    ];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-REFUSED-REMOVALS",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"DELETE-THREE","isolation":"checkout"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "DELETE-THREE",
+            vec![
+                tool_request(
+                    "run",
+                    r#"{"command":"rm linked.txt folder.txt absent.txt"}"#,
+                ),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let task = Task::new("PARENT-OF-REFUSED-REMOVALS").with_home(Some(home.path.clone()));
+    let outcome = turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes(),
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .expect("turn runs");
+
+    let beside = scratch.path.join("beside.txt");
+    std::fs::write(&beside, "keep me\n").unwrap();
+    std::fs::remove_file(scratch.path.join("linked.txt")).unwrap();
+    std::os::unix::fs::symlink(&beside, scratch.path.join("linked.txt")).unwrap();
+    std::fs::remove_file(scratch.path.join("folder.txt")).unwrap();
+    std::fs::create_dir(scratch.path.join("folder.txt")).unwrap();
+    std::fs::remove_file(scratch.path.join("absent.txt")).unwrap();
+
+    let mut confirmer = RecordingConfirmer::approving();
+    let done = turn::apply_checkout_asked_for(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        "c1",
+        &[],
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        outcome.trust.clone(),
+    )
+    .expect("an apply");
+
+    assert!(confirmer.seen.is_empty(), "asked: {:?}", confirmer.seen);
+    assert!(!done.applied, "{}", done.text);
+    assert_eq!(
+        std::fs::read_to_string(&beside).ok(),
+        Some("keep me\n".to_string())
+    );
+    assert!(
+        scratch.path.join("linked.txt").is_symlink(),
+        "the link was removed"
+    );
+    for said in [
+        "linked.txt: not removed, since a link stands in its place",
+        "folder.txt: not removed, since it is not a plain file",
+        "absent.txt: not removed, since there is no file at that path already",
+    ] {
+        assert!(done.text.contains(said), "{said}: {}", done.text);
+    }
+}
+
+/// CHECKOUT-4, CHECKOUT-14. A file the checkout left out under a deny rule is not there, and is
+/// not a deletion: a bare apply neither names nor removes it, under the rule that left it out and
+/// after that rule is gone. Rejects an apply that takes every committed file missing from the
+/// checkout as deleted.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_file_left_out_of_a_checkout_is_never_removed() {
+    let scratch = Scratch::new("checkout-left-out-removal");
+    let home = Scratch::new("checkout-left-out-removal-home");
+    let committed = [(".env", "KEPT\n"), ("README", "committed\n")];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-A-LEFT-OUT-FILE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"WRITE-BESIDE-IT","isolation":"checkout"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "WRITE-BESIDE-IT",
+            vec![
+                tool_request("write_file", r#"{"path":"new.txt","contents":"new"}"#),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let task = Task::new("PARENT-OF-A-LEFT-OUT-FILE").with_home(Some(home.path.clone()));
+    let denying = task
+        .clone()
+        .with_permissions(rules(&["Read(.env)"], &[], &[]));
+    let outcome = turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &denying,
+        &mut RecordingConfirmer::approving(),
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .expect("turn runs");
+
+    for (task, round) in [(&denying, "with the rule"), (&task, "without it")] {
+        let mut confirmer = RecordingConfirmer::approving();
+        let done = turn::apply_checkout_asked_for(
+            &config,
+            &egress,
+            &workspace,
+            task,
+            "c1",
+            &[],
+            &mut confirmer,
+            &mut RecordingSink::new(),
+            outcome.trust.clone(),
+        )
+        .expect("an apply");
+        assert!(
+            confirmer
+                .seen
+                .iter()
+                .all(|request| request.path == "new.txt"),
+            "{round}: {:?}",
+            confirmer.seen
+        );
+        assert!(!done.text.contains(".env"), "{round}: {}", done.text);
+        assert_eq!(
+            std::fs::read_to_string(scratch.path.join(".env")).ok(),
+            Some("KEPT\n".to_string()),
+            "{round}"
+        );
+    }
+}
+
+/// CHECKOUT-13, CHECKOUT-14. `/checkouts apply` offers a file a program wrote in a kept checkout
+/// although the driver recorded no write to it, because the checkout's status lists it. A file the
+/// status lists as deleted is put to the person as a removal, and a refusal keeps it. A typed path
+/// the status does not list is refused, so reading the status adds no path a person did not have
+/// reason to name. An approved removal is undone by restoring the workspace's backup. Rejects a
+/// removal carried out after a no, and one with no backup.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_typed_checkouts_apply_brings_back_a_file_only_the_status_lists() {
     let scratch = Scratch::new("checkout-typed-status-apply");
     let home = Scratch::new("checkout-typed-status-apply-home");
@@ -84227,16 +84563,32 @@ fn a_typed_checkouts_apply_brings_back_a_file_only_the_status_lists() {
         )
     };
 
-    let mut deleted = RecordingConfirmer::approving();
-    let refused = apply(&["copied.txt", "gone.txt"], &mut deleted);
-    assert!(
-        refused.is_err_and(|why| why.contains("lists gone.txt as deleted there")),
-        "a path the status lists as deleted was not refused as one"
+    let gone = scratch.path.join("gone.txt");
+    let mut refusing = RecordingConfirmer::rejecting();
+    let kept = apply(&["gone.txt"], &mut refusing).expect("a listed deletion");
+    assert_eq!(
+        refusing.seen.iter().map(|r| r.intent).collect::<Vec<_>>(),
+        [bravebot_agent::confirm::Intent::Remove],
+        "the deletion was not asked about as a removal"
     );
-    assert!(deleted.seen.is_empty(), "a refused apply asked");
+    let request = &refusing.seen[0];
+    assert_eq!((request.diff.added(), request.diff.removed()), (0, 1));
+    assert_eq!(
+        request.existing.as_deref(),
+        Some(
+            "bye
+"
+        )
+    );
     assert!(
-        !scratch.path.join("copied.txt").exists(),
-        "the listed path beside a deleted one was brought back"
+        !kept.applied && kept.text.contains("removal was not approved"),
+        "{}",
+        kept.text
+    );
+    assert_eq!(
+        std::fs::read_to_string(&gone).ok(),
+        Some("bye\n".to_string()),
+        "a refused removal deleted the file"
     );
 
     let mut unlisted = RecordingConfirmer::approving();
@@ -84265,17 +84617,27 @@ fn a_typed_checkouts_apply_brings_back_a_file_only_the_status_lists() {
         "a file only the status listed did not come back"
     );
 
+    let _ = workspace.take_backups();
     let mut bare = RecordingConfirmer::approving();
-    let everything = apply(&[], &mut bare).expect("a bare apply");
-    assert!(
-        everything.text.contains("`gone.txt`") && everything.text.contains("as deleted there"),
-        "a bare apply did not name the deletion: {}",
-        everything.text
+    let everything = apply(&["gone.txt"], &mut bare).expect("an approved removal");
+    assert!(everything.applied, "{}", everything.text);
+    assert!(!gone.exists(), "an approved removal left the file");
+    let mut current = bravebot_agent::workspace::trust_store(workspace.root());
+    let target = current.clone();
+    let refused = bravebot_agent::rewind::restore(
+        &workspace,
+        workspace.take_backups(),
+        &mut current,
+        &target,
+        &mut None,
+        Some(&home.path),
+        &mut bravebot_agent::confirm::Unattended,
     );
+    assert!(refused.is_empty(), "{refused:?}");
     assert_eq!(
-        std::fs::read_to_string(scratch.path.join("gone.txt")).ok(),
+        std::fs::read_to_string(&gone).ok(),
         Some("bye\n".to_string()),
-        "a deletion in the checkout removed the working directory's file"
+        "a rewind did not restore a removed file"
     );
 }
 

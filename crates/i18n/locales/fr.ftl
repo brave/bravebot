@@ -5991,6 +5991,7 @@ phone-card-lent = Demande qu'on lui prête
 phone-intent-create = Créer un fichier
 phone-intent-overwrite = Remplacer un fichier
 phone-intent-edit = Modifier un fichier
+phone-intent-remove = Supprimer un fichier
 phone-write-path = Chemin
 phone-write-effect = Effet
 phone-write-effect-existing = Modifie un fichier existant

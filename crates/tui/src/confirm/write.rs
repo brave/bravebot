@@ -365,7 +365,12 @@ pub(super) fn draw_saying(
     said: Option<&str>,
 ) -> Drawn {
     let area = centred(frame.area());
-    let inside = panel(frame, area, theme::brand_primary(), t!(write_title));
+    let title = if request.intent == Intent::Remove {
+        t!(write_remove_title)
+    } else {
+        t!(write_title)
+    };
+    let inside = panel(frame, area, theme::brand_primary(), title);
 
     let diff = &request.diff;
 
@@ -587,6 +592,7 @@ fn heading_rows(request: &WriteRequest) -> Vec<Line<'static>> {
         Intent::Create => (t!(write_create), theme::ok()),
         Intent::Overwrite => (t!(write_overwrite), theme::running()),
         Intent::Edit => (t!(write_edit), theme::brand_primary()),
+        Intent::Remove => (t!(write_remove), theme::fail()),
     };
 
     let diff = &request.diff;
@@ -676,10 +682,18 @@ fn standing_rows(request: &WriteRequest) -> Vec<Line<'static>> {
 /// standing answers makes the row wider than the box, so the key that stops the turn gets a row of
 /// its own.
 fn write_keys(request: &WriteRequest, width: usize) -> impl Fn(bool) -> Vec<Line<'static>> {
-    let answers = |answerable: bool, gap: &str| {
+    let removal = request.intent == Intent::Remove;
+    let answers = move |answerable: bool, gap: &str| {
         let mut key_spans = vec![
             Span::styled("  y", approving(theme::ok(), answerable)),
-            Span::raw(format!(" {}{gap}", t!(write_yes))),
+            Span::raw(format!(
+                " {}{gap}",
+                if removal {
+                    t!(write_remove_yes)
+                } else {
+                    t!(write_yes)
+                }
+            )),
         ];
         // Not an approving key, so it is drawn however the yes is: opening the editor writes
         // nothing, and the question comes back for whatever the person saves.
@@ -700,7 +714,14 @@ fn write_keys(request: &WriteRequest, width: usize) -> impl Fn(bool) -> Vec<Line
         }
         key_spans.extend([
             Span::styled("n", refusing()),
-            Span::raw(format!(" {}{gap}", t!(write_no))),
+            Span::raw(format!(
+                " {}{gap}",
+                if removal {
+                    t!(write_remove_no)
+                } else {
+                    t!(write_no)
+                }
+            )),
         ]);
         Line::from(key_spans)
     };
@@ -1268,6 +1289,40 @@ mod tests {
             drawn(true)
         );
         assert!(!drawn(false).contains("in the working directory"));
+    }
+
+    /// CHECKOUT-14. The question for a removal says the file is deleted, shows what it holds as
+    /// removed, and names its answers for a removal. Rejects a removal drawn with the words of a
+    /// write, where "write it" would delete the file.
+    #[test]
+    fn a_removal_is_asked_in_the_words_of_a_deletion() {
+        let drawn = rendered(&WriteRequest {
+            written_since_checkout: false,
+            path: "gone.txt".into(),
+            diff: Diff::compute("held\n", ""),
+            contents: String::new(),
+            existing: Some("held\n".into()),
+            intent: Intent::Remove,
+            untrusted: false,
+            remark: None,
+            protected: false,
+            credentials: Vec::new(),
+            may_always: false,
+            record: None,
+            may_edit: false,
+            outgoing: None,
+        });
+        for said in [
+            "delete this file?",
+            "Delete gone.txt",
+            "-held",
+            "delete it",
+            "keep it",
+        ] {
+            assert!(drawn.contains(said), "{said} is not drawn: {drawn}");
+        }
+        assert!(!drawn.contains("write it"), "{drawn}");
+        assert!(!drawn.contains("approve this write"), "{drawn}");
     }
 
     /// The diff compares lines without their terminators, so an edit that keeps a file's CRLF

@@ -2667,18 +2667,24 @@ function Card({
           className={`confirm ${request.untrusted ? 'untrusted' : ''}`}
           answerable={answerable}
           subject={request.shownPath}
-          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You approved this write' : 'You refused this write', note: entry.note }}
+          decided={decision === null ? null : {
+            tone: decision,
+            text: request.intent === 'remove'
+              ? (decision === 'approve' ? 'You approved this deletion' : 'You kept this file')
+              : (decision === 'approve' ? 'You approved this write' : 'You refused this write'),
+            note: entry.note,
+          }}
           head={<CardHead icon="edit-box" intent={INTENT_WORD[request.intent]} deciding
             subject={<code className="path" data-tooltip={request.shownPath}>{request.shownPath}</code>}
             counts={<span className="counts" aria-label={`${stats.added} added, ${stats.removed} removed`}><span className="stat added">+{stats.added}</span><span className="stat removed">−{stats.removed}</span></span>}
             trust={request.untrusted && <Label mode="loud" color="yellow" className="trust-label"><Icon name="warning-triangle-filled" slot="icon-before" />Untrusted source</Label>} />}
-          noting={{ refusal: 'Don’t write', refuse: (note) => onDecide('confirm', request.request, false, false, note) }}
+          noting={{ refusal: request.intent === 'remove' ? 'Keep the file' : 'Don’t write', refuse: (note) => onDecide('confirm', request.request, false, false, note) }}
           actions={<>
             <NotedReject kind="confirm" request={request.request} onDecide={onDecide}>
-              Don’t write
+              {request.intent === 'remove' ? 'Keep the file' : 'Don’t write'}
             </NotedReject>
             <NotedApprove kind="confirm" request={request.request} onDecide={onDecide}>
-              {request.existing ? 'Apply this change' : 'Create this file'}
+              {request.intent === 'remove' ? 'Delete this file' : request.existing ? 'Apply this change' : 'Create this file'}
             </NotedApprove>
           </>}
         >
@@ -3687,7 +3693,7 @@ function Card({
   }
 }
 
-const INTENT_WORD: Record<import('../../shared/protocol').Intent, string> = { create: 'Create', overwrite: 'Overwrite', edit: 'Edit' }
+const INTENT_WORD: Record<import('../../shared/protocol').Intent, string> = { create: 'Create', overwrite: 'Overwrite', edit: 'Edit', remove: 'Delete' }
 
 /** How much of a tool's target a line shows before it cuts from the middle. */
 const TARGET_WIDTH = 72

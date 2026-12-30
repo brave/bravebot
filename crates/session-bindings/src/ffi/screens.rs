@@ -360,6 +360,7 @@ pub enum Intent {
     Create,
     Overwrite,
     Edit,
+    Remove,
 }
 
 /// One line of a write's diff.
@@ -410,6 +411,7 @@ impl From<cards::WriteCard> for WriteCard {
                 questions::Intent::Create => Intent::Create,
                 questions::Intent::Overwrite => Intent::Overwrite,
                 questions::Intent::Edit => Intent::Edit,
+                questions::Intent::Remove => Intent::Remove,
             },
             path: runs(card.path),
             existing: card.existing,

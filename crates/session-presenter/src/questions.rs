@@ -245,6 +245,7 @@ pub enum Intent {
     Create,
     Overwrite,
     Edit,
+    Remove,
 }
 
 /// An isolated reader's remark on a write, always untrusted.
