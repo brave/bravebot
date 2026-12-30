@@ -1042,7 +1042,7 @@ jobs:
       - name: Build and test the session client
         run: make check-agent-client
 
-      # The Rust session client for WebAssembly, the build the desktop's client moves onto. It
+      # The Rust session client for WebAssembly, the build the desktop's client uses. It
       # needs only the target's standard library, which the Rust step above installed.
       - name: Check the session client for WebAssembly
         run: make check-session-wasm

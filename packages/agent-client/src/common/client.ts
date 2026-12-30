@@ -73,7 +73,7 @@ function trapped(error: unknown): boolean {
   return error instanceof Error && error.name === 'RuntimeError'
 }
 
-/** The failure the Rust client gave, as the error this package has always thrown for it. */
+/** The failure the Rust client gave, as one of this package's own error classes. */
 function convert(error: unknown): Error {
   if (!(error instanceof Error)) return new ProtocolError(describeThrown('the session client failed', error))
   const failure = error as Failure

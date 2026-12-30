@@ -176,7 +176,7 @@ repeated trust answer, and a client talking to one must not claim the stronger p
 `packages/agent-client` is the stdio client. It is an adapter over the Rust session client of
 [session-client.md](session-client.md), built for WebAssembly ([session-wasm.md](session-wasm.md)): the
 rules in the rest of this clause are that client's, and the package holds no second copy of them.
-What the package adds is the connection and the clock, the errors it has always thrown, and
+What the package adds is the connection and the clock, its own error classes, and
 callbacks that cannot break the client. Its wire types are checked against the Rust types
 through a contract file that a Rust test writes and compares. The client requires the advertised
 capability and refuses a runtime that lacks version 1, before it creates a session. It starts the

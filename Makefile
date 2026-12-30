@@ -964,7 +964,7 @@ check-mobile:
 	python3 contrib/check-bindings.py --selftest
 	python3 contrib/check-bindings.py
 
-# The session client as the desktop's client will use it: built for `wasm32-unknown-unknown`, which
+# The session client as the desktop's client uses it: built for `wasm32-unknown-unknown`, which
 # has no operating system, without the `link` feature that brings in the phone's pairing and the
 # `ring` and `rustls` crates under it. The graph check names the one package, since building it
 # together with another that wants `link` turns the feature back on. Nothing here needs more than

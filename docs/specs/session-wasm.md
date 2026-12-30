@@ -11,7 +11,7 @@ governs:
   - session-wasm-bindgen/Cargo.toml
   - session-wasm-bindgen/src/main.rs
   - contrib/check-session-wasm.py
-documented-by: none (internal: nothing a person runs uses it until the desktop loads it)
+documented-by: none (internal: the binding has no behaviour of its own that a person sees; the desktop's host-client window and the host test client are what a person runs)
 ---
 
 ## Scope
