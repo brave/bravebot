@@ -128,6 +128,7 @@ named. What starting one takes is WORKER-9.
 loaded without it would run the task here, which its author did not ask for.
 
 `verified-by: bravebot_agent::agents::an_acp_line_is_obeyed_from_the_persons_own_definition_alone`
+`verified-by: bravebot_core::delegate::a_later_definition_cannot_drop_or_swap_the_worker_of_the_one_it_replaces`
 
 <a id="WORKER-9"></a>
 ### WORKER-9: a worker is started only on the person's answer

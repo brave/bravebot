@@ -3431,6 +3431,26 @@ mod tests {
         assert!(!found.capabilities().contains(&Capability::FileWrite));
     }
 
+    /// A replacement has no say over whether a name's task goes to another program (WORKER-8).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_cannot_drop_or_swap_the_worker_of_the_one_it_replaces() {
+        for other in [None, Some("second")] {
+            let file = |kind| Definition::from_file("helper", "d", kind, None, "p", "a.md");
+            let mut definitions = Definitions::default();
+            definitions.insert(file(Kind::Reader).with_worker("first"));
+            let mut later = file(Kind::Worker).with_checkout();
+            if let Some(alias) = other {
+                later = later.with_worker(alias);
+            }
+            definitions.insert(later);
+
+            let found = definitions.get("helper").expect("selectable");
+            assert_eq!(found.worker(), Some("first"), "{other:?}");
+            assert!(!found.checkout, "{other:?}");
+        }
+    }
+
     /// A replacement has the last word about what a name is *for* and none at all about what it
     /// may do. The source that gets the last word is the project, and the vouch that let its
     /// file be read is a decision about the checkout rather than about this name, so a `reader`
