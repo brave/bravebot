@@ -89,7 +89,7 @@ pub fn open(root: &Path, relative: &Path) -> Result<(std::fs::File, std::fs::Met
 /// It reads the link count and nothing of the file's bytes. A directory's count is not a count of
 /// names, so a caller asks it of a file only. Where the platform's standard library gives no link
 /// count (not Unix) it answers `false`, so a hard link is read there (CHECKOUT-14, CHECKOUT-23,
-/// Known costs "A file with another name is refused on Unix alone").
+/// Known costs "The open race is closed on Unix alone").
 pub fn has_other_names(found: &std::fs::Metadata) -> bool {
     #[cfg(unix)]
     {

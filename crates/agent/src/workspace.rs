@@ -5212,9 +5212,10 @@ impl Workspace {
     /// [`Workspace::checkout_status`] listed. It is read only as a plain file, with no link followed
     /// anywhere between the checkout's root and the file, whether the link was there before the
     /// read began or a program put it there during the read: a program that ran in the checkout
-    /// could have left a link in its place that reaches a file outside it. A file with more than
-    /// one hard link is refused as well ([`CheckoutRead::HardLinked`]), since a hard link is a plain
-    /// file to the walk and reaches a file outside the checkout just the same. The file is opened
+    /// could have left a link in its place that reaches a file outside it. On Unix a file with more
+    /// than one hard link is refused as well ([`CheckoutRead::HardLinked`]), since a hard link is a
+    /// plain file to the walk and reaches a file outside the checkout just the same; elsewhere the
+    /// standard library gives no link count, so such a file is read. The file is opened
     /// beneath the checkout's root one name at a time ([`bravebot_sandbox::beneath`]), its kind and size are
     /// those of the file opened, and the text is read from that file and no more than
     /// [`CHECKOUT_FILE_CEILING`] of it, so the file checked is the file read. Nothing in the answer

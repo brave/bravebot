@@ -1412,12 +1412,12 @@ Built.
   in a checkout, a second path to it and a link on the way to it are therefore not looked up, and a
   rule about another name of a file in a checkout does not reach the file. The checkout is made
   from HEAD's tree and written by the driver as plain files, so a link in it is one a program made
-  there. A file in a checkout with more than one hard link is refused when it is read to be brought
-  back ([CHECKOUT-14](#CHECKOUT-14)), so the lookup of other names matters only for the files a
-  checkout legitimately holds. A checkout is made with every entry asked under every name the
+  there. On Unix a file in a checkout with more than one hard link is refused when it is read to be
+  brought back ([CHECKOUT-14](#CHECKOUT-14)), so the lookup of other names matters only for the
+  files a checkout legitimately holds. A checkout is made with every entry asked under every name the
   path has in the working directory ([CHECKOUT-4](#CHECKOUT-4)).
-- **A file with more than one hard link is neither carried nor brought back.** A link count above
-  one is the only mark a hard link has, and it is the same for a link made to a file outside the
+- **On Unix a file with more than one hard link is neither carried nor brought back.** A link count
+  above one is the only mark a hard link has, and it is the same for a link made to a file outside the
   tree and for one the repository's own tools made, such as a build that hard-links its output or a
   package manager's store. Both reads refuse both: the carry names the path as left and the
   checkout keeps HEAD's file ([CHECKOUT-23](#CHECKOUT-23)), and `apply_checkout` and
