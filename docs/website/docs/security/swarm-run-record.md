@@ -13,9 +13,9 @@ it, or replay the answers to test a change with fixed delegate output.
 
 ## Turning it on
 
-There is nothing to turn on. Every run with `swarm` on that starts delegates writes a record. A run
-with `swarm` off writes none, and neither does an [incognito](../using/incognito.md) session, which
-also does not make the directory.
+There is nothing to turn on. Every run with `swarm` on that starts delegates writes a record, and so
+does every run made with `--organization`. No other run writes one, and neither does an
+[incognito](../using/incognito.md) session, which also does not make the directory.
 
 ## Where it is
 
@@ -46,7 +46,8 @@ read a line by the keys you need.
 jq -c 'select(.kind == "request") | [.delegate, .round, .tokens]' "<state directory>"/swarm-runs/*.jsonl
 ```
 
-The state directory is the one bravebot keeps its other state in, and `BRAVEBOT_HOME` moves it. The planner's own requests are not in the file.
+The state directory is the one bravebot keeps its other state in, and `BRAVEBOT_HOME` moves it. The planner's own requests are in the file only for a run made with
+`--organization`.
 
 A run made with [`--organization`](../reference/cli.md#--organization-name) writes a record even
 when swarm mode is off and it starts no delegate. The record also holds the organization's name and

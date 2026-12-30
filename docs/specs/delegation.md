@@ -3302,7 +3302,8 @@ A run held to an organization writes a record too ([DELEGATE-77](#DELEGATE-77)).
 
 **The record.** A swarm run ([DELEGATE-36](#DELEGATE-36)) writes one file,
 `<state directory>/swarm-runs/<unix seconds>-<16 hex>.jsonl`, as the run proceeds. A run that is
-not a swarm run writes none, and neither does an incognito session ([INCOG-3](incognito.md#INCOG-3)),
+neither a swarm run nor held to an organization writes none, and an incognito session writes none
+([INCOG-3](incognito.md#INCOG-3)),
 which does not make the directory either. The file is private: mode 0600 in a directory of mode 0700
 ([STATE-1](state-directory.md#STATE-1)). Every delegate of the run, at any depth, appends to the
 one file through one shared writer. Each line is one JSON object with `"v":1`. A key or a kind is
@@ -3334,7 +3335,8 @@ next across the whole file. The kinds are:
   `input_tokens` and `output_tokens`, so a line never holds a zero or an estimate in place of a
   count the service did not give. A sum of requests is stated only where every request in it was
   stated, so a retried attempt that stated usage added to a final reply that stated none is
-  unstated. The planner's requests are not in the file. `purpose` is a fixed
+  unstated. The planner's requests are in the file only for a run held to an organization
+  ([DELEGATE-77](#DELEGATE-77)). `purpose` is a fixed
   word: `planner` for a delegate's round reply, and for any other request the delegate's context
   paid for, `compaction`, `processor`, `check`, `server`, `advisor`, `image` or `goal` (the judge of a delegate's goal, DELEGATE-70). A line with no
   `purpose` is a round reply. A line is written when the request was counted, so for a delegate
