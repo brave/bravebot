@@ -6295,7 +6295,9 @@ gigabytes = { $size } GB
 
 command-thread-stopped = the command's thread stopped unexpectedly
 command-reported-a-failure = the command reported a failure
-command-output-incomplete = reading some of its output failed partway through, so what is shown is not all of it
+command-output-incomplete-stdout = reading what it printed to standard output failed partway through, so what is shown is not all of it
+command-output-incomplete-stderr = reading what it printed to standard error failed partway through, so what is shown is not all of it
+command-output-incomplete-both = reading what it printed failed partway through on both standard output and standard error, so what is shown is not all of it
 
 
 ## Shortening a long conversation

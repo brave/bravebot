@@ -374,8 +374,8 @@ fn a_command_whose_output_could_not_be_fully_read_says_so() {
         "what was read before the failure was not drawn"
     );
     assert!(
-        drawn[1].1.contains("partway"),
-        "nothing said the output was incomplete: {drawn:?}"
+        drawn[1].1.contains("standard output") && !drawn[1].1.contains("standard error"),
+        "the screen note did not name the failed stream: {drawn:?}"
     );
     let said = conversation.messages()[0].message.content.text();
     assert!(
@@ -383,8 +383,90 @@ fn a_command_whose_output_could_not_be_fully_read_says_so() {
         "what was read before the failure was not recorded: {said}"
     );
     assert!(
-        said.contains("partway"),
-        "the planner was not told the output was incomplete: {said}"
+        said.contains("standard output") && !said.contains("standard error"),
+        "the planner was not told which stream is incomplete: {said}"
+    );
+}
+
+/// The screen note names standard error, not standard output, when it is stderr's read that
+/// failed. Rejects a note that always names the same stream regardless of which one failed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_command_whose_stderr_could_not_be_fully_read_names_it_on_screen() {
+    use crate::state::Speaker;
+    let mut session = Session::new("none");
+    session.begin_command();
+    let ran = bravebot_agent::shell::Ran {
+        stdout: String::new(),
+        stderr: "before the failure\n".to_string(),
+        code: Some(0),
+        stdout_incomplete: false,
+        stderr_incomplete: true,
+    };
+    let mut conversation = Conversation::new();
+
+    settle_command(
+        &mut session,
+        "a-command-whose-stderr-pipe-failed",
+        Ok(ran),
+        &mut conversation,
+        false,
+    );
+
+    let drawn: Vec<(Speaker, &str)> = session
+        .transcript
+        .iter()
+        .map(|entry| (entry.speaker, entry.text.as_str()))
+        .collect();
+    let note = drawn
+        .iter()
+        .find(|(speaker, _)| *speaker != Speaker::Output)
+        .map(|(_, text)| *text)
+        .expect("a note about the incomplete read");
+    assert!(
+        note.contains("standard error") && !note.contains("standard output"),
+        "the screen note did not name the failed stream: {drawn:?}"
+    );
+}
+
+/// Both streams failing is said as both on screen too, not as whichever the note happens to
+/// check first.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_command_whose_both_streams_could_not_be_fully_read_names_both_on_screen() {
+    use crate::state::Speaker;
+    let mut session = Session::new("none");
+    session.begin_command();
+    let ran = bravebot_agent::shell::Ran {
+        stdout: "before the failure\n".to_string(),
+        stderr: "also before the failure\n".to_string(),
+        code: Some(0),
+        stdout_incomplete: true,
+        stderr_incomplete: true,
+    };
+    let mut conversation = Conversation::new();
+
+    settle_command(
+        &mut session,
+        "a-command-whose-pipes-both-failed",
+        Ok(ran),
+        &mut conversation,
+        false,
+    );
+
+    let drawn: Vec<(Speaker, &str)> = session
+        .transcript
+        .iter()
+        .map(|entry| (entry.speaker, entry.text.as_str()))
+        .collect();
+    let note = drawn
+        .iter()
+        .find(|(speaker, _)| *speaker != Speaker::Output)
+        .map(|(_, text)| *text)
+        .expect("a note about the incomplete read");
+    assert!(
+        note.contains("both standard output and standard error"),
+        "a failure on both streams was not said as both on screen: {drawn:?}"
     );
 }
 

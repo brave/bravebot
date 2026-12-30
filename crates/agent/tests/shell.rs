@@ -428,7 +428,7 @@ fn a_read_failure_is_recorded_as_incomplete_with_what_was_read_and_the_real_exit
     )
     .expect("it is recorded");
 
-    assert!(recorded.incomplete, "the marker did not reach Recorded");
+    assert!(recorded.incomplete(), "the marker did not reach Recorded");
     assert!(recorded.succeeded, "a read failure changed the exit code");
     let said = conversation.messages()[0].message.content.text();
     assert!(
@@ -465,7 +465,7 @@ fn a_read_failure_with_no_output_is_still_recorded_as_incomplete_and_names_stder
     )
     .expect("it is recorded");
 
-    assert!(recorded.incomplete, "the marker did not reach Recorded");
+    assert!(recorded.incomplete(), "the marker did not reach Recorded");
     let said = conversation.messages()[0].message.content.text();
     assert!(said.contains("It printed nothing."), "{said}");
     assert!(
@@ -519,7 +519,7 @@ fn a_read_failure_on_a_private_commands_output_is_shown_as_incomplete() {
 
     let shown = shell::show("a-command-whose-pipe-failed", &ran, &mut sink).expect("it is shown");
 
-    assert!(shown.incomplete, "the marker did not reach Recorded");
+    assert!(shown.incomplete(), "the marker did not reach Recorded");
     assert!(!shown.succeeded);
     assert!(
         shown.text.contains("before the failure"),

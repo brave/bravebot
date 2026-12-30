@@ -4470,8 +4470,11 @@ fn settle_command(
                     true => session.printed_privately(&recorded.text),
                     false => session.printed(&recorded.text),
                 }
-                if recorded.incomplete {
-                    session.note(t!(command_output_incomplete));
+                match (recorded.stdout_incomplete, recorded.stderr_incomplete) {
+                    (false, false) => {}
+                    (true, false) => session.note(t!(command_output_incomplete_stdout)),
+                    (false, true) => session.note(t!(command_output_incomplete_stderr)),
+                    (true, true) => session.note(t!(command_output_incomplete_both)),
                 }
                 if !recorded.succeeded {
                     session.note(t!(command_reported_a_failure));

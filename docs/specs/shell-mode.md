@@ -113,6 +113,8 @@ responsibility, and nothing inspected anything.
 `verified-by: bravebot_agent::shell::a_read_failure_is_recorded_as_incomplete_with_what_was_read_and_the_real_exit_code`
 `verified-by: bravebot_agent::shell::a_read_failure_on_a_private_commands_output_is_shown_as_incomplete`
 `verified-by: bravebot_agent::shell::a_pipes_read_failure_marks_its_stream_incomplete_and_keeps_the_exit_code`
+`verified-by: bravebot_agent::shell::a_read_failure_with_no_output_is_still_recorded_as_incomplete_and_names_stderr`
+`verified-by: bravebot_agent::shell::a_read_failure_on_both_streams_names_both`
 `verified-by: bravebot_tui::shell_mode::output_is_not_drawn_as_quarantined`
 `verified-by: bravebot_tui::shell_mode::output_cannot_draw_its_own_escapes`
 
@@ -187,6 +189,8 @@ after standard output, and the rows put each where it was read.
 `verified-by: bravebot_agent::shell::a_failed_read_is_recorded_as_failed_once_the_drain_ends`
 `verified-by: bravebot_agent::shell::a_pipe_that_ends_normally_is_not_recorded_as_failed`
 `verified-by: bravebot_tui::app::tests::shell_mode::a_command_whose_output_could_not_be_fully_read_says_so`
+`verified-by: bravebot_tui::app::tests::shell_mode::a_command_whose_stderr_could_not_be_fully_read_names_it_on_screen`
+`verified-by: bravebot_tui::app::tests::shell_mode::a_command_whose_both_streams_could_not_be_fully_read_names_both_on_screen`
 `verified-by: bravebot_tui::app::tests::shell_mode::a_frame_drawn_while_a_command_runs_shows_what_it_has_printed`
 `verified-by: bravebot_tui::app::tests::shell_mode::a_stopped_command_keeps_what_it_printed_on_the_screen_and_out_of_the_conversation`
 `verified-by: bravebot_tui::app::tests::shell_mode::a_command_that_ended_is_drawn_as_the_text_the_gate_released`

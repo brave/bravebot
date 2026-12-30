@@ -312,9 +312,20 @@ pub struct Recorded {
     pub text: String,
     /// Whether it succeeded, for saying so when it did not.
     pub succeeded: bool,
-    /// Whether a read on either pipe failed before it reached its own end, so `text` holds less
-    /// than the command actually printed. The exit code `succeeded` is read from is unaffected.
-    pub incomplete: bool,
+    /// Whether it was standard output's read that failed before the pipe reached its own end,
+    /// so `text` holds less than the command actually printed. The exit code `succeeded` is read
+    /// from is unaffected. Named apart from `stderr_incomplete` so a note can say which stream is
+    /// short rather than only that one is.
+    pub stdout_incomplete: bool,
+    /// Whether it was standard error's read that failed, for the same reason.
+    pub stderr_incomplete: bool,
+}
+
+impl Recorded {
+    /// Whether a read on either pipe failed before it reached its own end.
+    pub fn incomplete(&self) -> bool {
+        self.stdout_incomplete || self.stderr_incomplete
+    }
 }
 
 /// Put a command the user ran, and what it printed, into the conversation.
@@ -352,8 +363,8 @@ pub fn record<S: Sink>(
 
     // Said in the driver's own words, from the exit code, which is structure rather than content.
     let outcome = outcome(ran);
-    // Said from `Ran::incomplete`, a bool the driver computed from whether a read failed, and
-    // nothing a byte of either stream decides.
+    // Said from `Ran::stdout_incomplete` and `Ran::stderr_incomplete`, bools the driver computed
+    // from whether each read failed, and nothing a byte of either stream decides.
     let incomplete = incomplete_note(ran);
 
     let said = if released.trim().is_empty() {
@@ -372,7 +383,8 @@ pub fn record<S: Sink>(
     Ok(Recorded {
         text: released,
         succeeded: ran.succeeded(),
-        incomplete: ran.incomplete(),
+        stdout_incomplete: ran.stdout_incomplete,
+        stderr_incomplete: ran.stderr_incomplete,
     })
 }
 
@@ -388,7 +400,8 @@ pub fn show<S: Sink>(line: &str, ran: &Ran, sink: &mut S) -> Result<Recorded, Sh
     Ok(Recorded {
         text: released(line, ran, sink)?,
         succeeded: ran.succeeded(),
-        incomplete: ran.incomplete(),
+        stdout_incomplete: ran.stdout_incomplete,
+        stderr_incomplete: ran.stderr_incomplete,
     })
 }
 
@@ -436,8 +449,9 @@ fn outcome(ran: &Ran) -> String {
     }
 }
 
-/// A sentence saying a stream's read failed partway, from `Ran::incomplete`, empty where it did
-/// not. Named which stream, since what is missing from one is not missing from the other.
+/// A sentence saying a stream's read failed partway, from `Ran::stdout_incomplete` and
+/// `Ran::stderr_incomplete`, empty where neither did. Named which stream, since what is missing
+/// from one is not missing from the other.
 fn incomplete_note(ran: &Ran) -> &'static str {
     match (ran.stdout_incomplete, ran.stderr_incomplete) {
         (false, false) => "",
