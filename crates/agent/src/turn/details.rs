@@ -25,9 +25,11 @@ use crate::workspace::Workspace;
 /// `definitions` is the set a turn starting now would resolve ([`crate::agents::resolved`]), so a
 /// definition in a directory nobody vouched for is not in it and has no details. `session` is the
 /// task a turn of the session would begin from: its servers, advisor and image model decide what
-/// the planner's own table holds. `None` where no definition a person may address goes by `name`.
-/// The delegated run is `None` in the result where the planner may not start the definition, or
-/// where the kernel would refuse to start it now.
+/// the planner's own table holds, and the definition it addresses, where the session works under
+/// one, narrows what a delegate is carved from (ADDRESS-10). `None` where no definition a person
+/// may address goes by `name`, and where the direct run's list could not be worked out. The
+/// delegated run is `None` in the result where the planner may not start the definition, or where
+/// the kernel would refuse to start it now.
 pub fn agent_details(
     config: &Config,
     workspace: &Workspace,
@@ -39,15 +41,13 @@ pub fn agent_details(
     definitions
         .get(name)
         .filter(|definition| definition.startable_by_person())?;
-    let held = held(session);
     let (direct, direct_held) = direct_tools(config, workspace, definitions, session, name)?;
     let delegated = delegated_tools(config, workspace, definitions, session, name);
     let mut unsettled = unsettled_servers(session, &direct_held);
-    let delegated = delegated.map(|(tools, delegate_held)| {
-        unsettled.extend(unsettled_servers(session, &delegate_held));
-        tools
-    });
-    let mut details = definitions.details(name, &held, direct, delegated)?;
+    if let Some((_, delegate_held)) = &delegated {
+        unsettled.extend(unsettled_servers(session, delegate_held));
+    }
+    let mut details = definitions.details(name, direct, &direct_held, delegated)?;
     unsettled.sort();
     unsettled.dedup();
     details.unsettled_servers = unsettled;
@@ -161,6 +161,12 @@ fn delegated_tools(
     .with_delegate_depth(config.max_delegate_depth)
     .with_delegate_rounds(config.max_delegate_rounds);
     policy.install_delegates(definitions.clone());
+    // A session working under a definition sends every turn addressed to it, and that turn's
+    // delegates are carved from the capabilities and the `spawns:` line the definition leaves
+    // (ADDRESS-10, DELEGATE-30). The routing above already carries the name.
+    if session.addressing.is_some() {
+        policy.address(&[]).ok()?;
+    }
     let spec = policy
         .before_delegate(
             &Labelled::trusted(name.to_string()),

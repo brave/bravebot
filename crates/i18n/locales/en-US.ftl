@@ -6546,8 +6546,9 @@ changelog-none = No release notes are carried in this build
 agent-needs-a-task = /agent { $name } takes the task to do, as in /agent { $name } review the diff
 agent-resolved = this session resolved { $names }; address one with /agent <name> <task>
 # What `/agent <name> details` says about one definition: the two runs side by side. It starts no run
-# and sends nothing. The tool names are the program's own; the definition's name and origin are the
-# ones the driver matched.
+# and sends nothing. The tool names are the program's own, and a server's tools are named as a turn
+# offers them (mcp__<server>__<tool>), from a list the session settled; the definition's name and
+# origin are the ones the driver matched.
 agent-details-heading = { $name } ({ $kind }, from { $origin })
 agent-details-direct = addressed by you, it is offered: { $tools }
 agent-details-delegated = started by a planner, it is offered: { $tools }
@@ -6561,8 +6562,7 @@ agent-details-writes-own-checkout-limited = it writes in a checkout of its own, 
 agent-details-difference-direct = { $tool } is offered when you address it and not to a delegate: { $why }
 agent-details-difference-delegated = { $tool } is offered to a delegate and not when you address it
 agent-details-why-session-only = it acts on your session, so no delegate is given it
-agent-details-why-capability = a delegate of its kind does not hold { $capability }
-agent-details-why-beyond-its-kind = its tools line names it, and a delegate of its kind does not get it
+agent-details-why-own-checkout = a delegate given a checkout of its own does not call a language server
 agent-details-why-answer-shape = its definition declares an answer shape, so a delegate of it is asked once and is given no tools
 agent-details-why-other = a delegate's tool list leaves it out
 agent-details-servers-unsettled = the tools of { $servers } are not listed, since nobody has been asked about that server's tools yet

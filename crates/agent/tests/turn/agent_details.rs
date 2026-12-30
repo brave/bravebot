@@ -377,6 +377,38 @@ fn a_definition_for_a_person_has_no_delegated_run_and_one_for_a_planner_has_no_d
     );
 }
 
+/// ADDRESS-15, CHECKOUT-3. A checker holds `run` and no file write, so it writes where its programs
+/// run: the working directory when addressed, and a checkout of its own as a delegate that asks for
+/// one.
+///
+/// Rejects: a writes line read from `FileWrite` alone, which says such a checker writes nowhere.
+#[test]
+fn a_checker_is_previewed_as_writing_where_its_programs_run() {
+    let scratch = Scratch::new("details-checker-writes");
+    let home = Scratch::new("details-checker-writes-home");
+    define(
+        &home,
+        "tester",
+        "kind: checker\nisolation: checkout\n",
+        "DEFINITION-BODY",
+    );
+    define(&home, "prober", "kind: checker\n", "DEFINITION-BODY");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+    let isolated = preview(&workspace, &home, "tester").expect("a person may address it");
+    assert_eq!(isolated.direct.writes, WritesTo::WorkingDirectory);
+    assert_eq!(
+        isolated.delegated.expect("a planner may start it").writes,
+        WritesTo::OwnCheckout
+    );
+
+    let shared = preview(&workspace, &home, "prober").expect("a person may address it");
+    assert_eq!(
+        shared.delegated.expect("a planner may start it").writes,
+        WritesTo::WorkingDirectory
+    );
+}
+
 /// ADDRESS-15. A reader with no answer shape holds no file write, so the preview says both its runs
 /// write nowhere, and a worker beside it, under the same session, does write.
 ///

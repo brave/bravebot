@@ -996,15 +996,19 @@ pub struct RunPreview {
     pub write_limited: bool,
 }
 
+/// Tools a delegate cannot call, beyond [`NEVER_DELEGATED`]: they act on the person's session,
+/// not on the sub-task.
+pub const NOT_FOR_A_DELEGATE: [&str; 3] = ["advisor", "message_session", "propose_plan"];
+
 /// Why a tool is offered to one run of a definition and not to the other (ADDRESS-15).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
-    /// The tool acts on the person's session, so no delegate is given it ([`NEVER_DELEGATED`]).
+    /// The tool acts on the person's session, so no delegate is given it ([`NEVER_DELEGATED`],
+    /// [`NOT_FOR_A_DELEGATE`]).
     SessionOnly,
-    /// The delegate's capabilities do not reach the tool.
-    CapabilityNotHeld(Capability),
-    /// The definition's `tools:` line names the tool, and a delegate of its kind does not get it.
-    BeyondItsKind,
+    /// The delegate works in a checkout of its own, where a language server is not called
+    /// (CHECKOUT-20).
+    OwnCheckout,
     /// The definition declares an `answer:` shape, so its delegate is asked once and is given no
     /// tools at all (DELEGATE-66).
     AnswerShape,
@@ -1038,29 +1042,30 @@ pub struct Details {
 }
 
 impl Definitions {
-    /// What a definition's direct and delegated runs are offered, under the session `held`.
+    /// What a definition's direct and delegated runs are offered, and what each holds.
     ///
-    /// The two name lists are the lists the runs themselves are given, computed by the caller from
-    /// the same functions a run uses, so this holds no copy of what a run is offered. What it adds
-    /// is the reason for each difference, read from [`NEVER_DELEGATED`], the definition's own
-    /// [`Definition::capabilities`], [`Definition::held_out_of`] and
-    /// [`Definition::tools_beyond_its_kind`], and where each run writes.
+    /// The two name lists and the two held sets are the ones the runs themselves are given,
+    /// computed by the caller from the same functions a run uses, so this holds no copy of what a
+    /// run is offered. What it adds is the reason for each difference, read from
+    /// [`NEVER_DELEGATED`], [`NOT_FOR_A_DELEGATE`], the definition's answer shape and its
+    /// checkout, and where each run writes. A run that may write files or run programs writes:
+    /// in a checkout of its own where it is given one, else in the working directory.
     ///
     /// Reads names and sets only. It starts nothing, contacts nothing and grants nothing
     /// (ADDRESS-6, ADDRESS-15). `None` where no definition a person may address goes by `name`.
     pub fn details(
         &self,
         name: &str,
-        session_held: &CapabilitySet,
         direct_tools: Vec<String>,
-        delegated_tools: Option<Vec<String>>,
+        direct_held: &CapabilitySet,
+        delegated: Option<(Vec<String>, CapabilitySet)>,
     ) -> Option<Details> {
         let definition = self
             .get(name)
             .filter(|definition| definition.startable_by_person())?;
-        let held = definition.held_out_of(session_held);
         let writes_of = |capabilities: &CapabilitySet, own_checkout: bool| match (
-            capabilities.contains(&Capability::FileWrite),
+            capabilities.contains(&Capability::FileWrite)
+                || capabilities.contains(&Capability::ShellExec),
             own_checkout,
         ) {
             (false, _) => WritesTo::Nowhere,
@@ -1070,33 +1075,28 @@ impl Definitions {
         let direct = RunPreview {
             tools: direct_tools,
             // The person's own turn takes no checkout and no `writes:` limit (ADDRESS-8).
-            writes: writes_of(&held, false),
+            writes: writes_of(direct_held, false),
             write_limited: false,
         };
         let answers_once = definition.answer().is_some();
-        let delegated = delegated_tools.map(|tools| RunPreview {
+        let in_checkout = definition.asks_for_checkout();
+        let delegated = delegated.map(|(tools, held)| RunPreview {
             tools,
             // A delegate with an answer shape is asked once and cannot write (DELEGATE-66).
             writes: if answers_once {
                 WritesTo::Nowhere
             } else {
-                writes_of(&held, definition.asks_for_checkout())
+                writes_of(&held, in_checkout)
             },
             write_limited: !answers_once && !definition.write_limits().is_empty(),
         });
-        let beyond = definition.tools_beyond_its_kind();
-        let delegate_holds = definition.capabilities();
         let reason = |tool: &str| {
             if answers_once {
                 Why::AnswerShape
-            } else if NEVER_DELEGATED.contains(&tool) {
+            } else if NEVER_DELEGATED.contains(&tool) || NOT_FOR_A_DELEGATE.contains(&tool) {
                 Why::SessionOnly
-            } else if let Some(needs) =
-                gating_capability(tool).filter(|needs| !delegate_holds.contains(needs))
-            {
-                Why::CapabilityNotHeld(needs)
-            } else if beyond.contains(&tool) {
-                Why::BeyondItsKind
+            } else if tool == "lsp" && in_checkout {
+                Why::OwnCheckout
             } else {
                 Why::NotOfferedToADelegate
             }

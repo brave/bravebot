@@ -331,6 +331,131 @@ fn the_details_line_says_why_a_tool_is_not_offered_to_a_delegate() {
     );
 }
 
+/// Rejects: `lsp` for a delegate given a checkout falling through to the generic reason instead of
+/// the checkout, and `propose_plan` in a planning session given anything but the session reason.
+#[test]
+fn the_details_line_gives_the_checkout_and_the_session_as_reasons() {
+    let said = said_for(
+        bravebot_core::delegate::Definition::from_file(
+            "migrator",
+            "Migrates.",
+            bravebot_core::delegate::Kind::Worker,
+            None,
+            "MIGRATE",
+            "~/.bravebot/agents",
+        )
+        .with_checkout(),
+        "migrator",
+    );
+    assert!(
+        said.contains(
+            "lsp is offered when you address it and not to a delegate: \
+             a delegate given a checkout of its own does not call a language server"
+        ),
+        "{said}"
+    );
+
+    let mut planning = Session::new("none");
+    assert_eq!(
+        dispatch_command(&mut planning, commanded("/plan")),
+        Action::Redraw
+    );
+    assert_eq!(
+        shown(&mut planning, "rule-reviewer details"),
+        Some(Action::Redraw)
+    );
+    let said = said_in_the_transcript(&planning).join("\n");
+    assert!(
+        said.contains(
+            "propose_plan is offered when you address it and not to a delegate: \
+             it acts on your session, so no delegate is given it"
+        ),
+        "{said}"
+    );
+}
+
+/// Rejects: a `show` that leaves the session's servers off the task, so a server nobody has been
+/// asked about is not named, and a details line that drops the unsettled-server line.
+#[test]
+fn the_details_line_names_a_session_server_nobody_was_asked_about() {
+    let mut definitions = bravebot_core::delegate::Definitions::default();
+    definitions.insert(bravebot_core::delegate::Definition::from_file(
+        "fixer",
+        "Fixes.",
+        bravebot_core::delegate::Kind::Worker,
+        None,
+        "FIX",
+        "~/.bravebot/agents",
+    ));
+    let mut session = crate::mcp_command::tests::holding(&["weather"]);
+    session.transcript.clear();
+
+    assert_eq!(
+        show(
+            &mut session,
+            &a_config_needing_no_sign_in(),
+            &a_workspace(),
+            &definitions,
+            "fixer details",
+        ),
+        Some(Action::Redraw)
+    );
+
+    let said = said_in_the_transcript(&session).join("\n");
+    assert!(
+        said.contains(
+            "the tools of weather are not listed, since nobody has been asked about that server's tools yet"
+        ),
+        "{said}"
+    );
+}
+
+/// Rejects: a `show` that leaves the session's standing definition off the task, so a delegate the
+/// session's reader would start is said to be offered `write_file`.
+#[test]
+fn the_details_line_carves_the_delegate_from_the_sessions_standing_definition() {
+    let mut definitions = a_resolved_set(None);
+    definitions.insert(bravebot_core::delegate::Definition::from_file(
+        "builder",
+        "Builds.",
+        bravebot_core::delegate::Kind::Worker,
+        None,
+        "BUILD",
+        "~/.bravebot/agents",
+    ));
+    let delegated_of = |session: &mut Session| {
+        assert_eq!(
+            show(
+                session,
+                &a_config_needing_no_sign_in(),
+                &a_workspace(),
+                &definitions,
+                "builder details",
+            ),
+            Some(Action::Redraw)
+        );
+        said_in_the_transcript(session)
+            .join("\n")
+            .lines()
+            .find(|line| line.starts_with("started by a planner, it is offered: "))
+            .map(ToString::to_string)
+            .unwrap_or_default()
+    };
+
+    let control = delegated_of(&mut Session::new("none"));
+    assert!(
+        control.contains("write_file"),
+        "control: a worker's delegate is not offered write_file: {control}"
+    );
+    let mut standing_session = Session::new("none");
+    standing_session.work_under(standing());
+    let under = delegated_of(&mut standing_session);
+    assert!(
+        !under.contains("write_file"),
+        "a delegate carved from a reader's turn is said to be offered write_file: {under}"
+    );
+}
+
 /// Rejects: an answer-shape definition shown as a delegate that holds tools and writes, and one
 /// whose reason is not the answer shape.
 #[test]

@@ -37,6 +37,11 @@ pub(super) fn show(
         session,
     )
     .keeping_links(true)
+    .addressing(
+        session
+            .standing_definition()
+            .map(|standing| standing.name.clone()),
+    )
     .with_permission_mode(session.live_permission_mode())
     .with_quarantine_off(session.quarantine_off());
     match agent_details(config, workspace, definitions, &task, name) {
@@ -128,12 +133,8 @@ fn writes_of(direct: bool, writes: WritesTo, limited: bool) -> String {
 fn why_of(why: Option<&Why>) -> String {
     match why {
         Some(Why::SessionOnly) => t!(agent_details_why_session_only).to_string(),
-        Some(Why::CapabilityNotHeld(capability)) => t!(
-            agent_details_why_capability,
-            capability = capability.to_string()
-        ),
+        Some(Why::OwnCheckout) => t!(agent_details_why_own_checkout).to_string(),
         Some(Why::AnswerShape) => t!(agent_details_why_answer_shape).to_string(),
-        Some(Why::BeyondItsKind) => t!(agent_details_why_beyond_its_kind).to_string(),
         Some(Why::NotOfferedToADelegate) | None => t!(agent_details_why_other).to_string(),
     }
 }

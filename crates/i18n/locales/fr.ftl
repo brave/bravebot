@@ -4510,7 +4510,8 @@ changelog-none = Aucune note de version n'est incluse dans ce programme
 agent-needs-a-task = /agent { $name } prend la tâche à faire, comme /agent { $name } relis le diff
 agent-resolved = cette session a résolu { $names } ; désignez-en une avec /agent <nom> <tâche>
 # Ce que `/agent <nom> details` dit d'une définition : les deux exécutions côte à côte. Rien ne
-# démarre et rien n'est envoyé. Les noms d'outils sont ceux du programme.
+# démarre et rien n'est envoyé. Les noms d'outils sont ceux du programme, et ceux des outils d'un
+# serveur sont écrits comme un tour les propose (mcp__<serveur>__<outil>).
 agent-details-heading = { $name } ({ $kind }, depuis { $origin })
 agent-details-direct = désignée par vous, elle reçoit : { $tools }
 agent-details-delegated = démarrée par un planificateur, elle reçoit : { $tools }
@@ -4524,8 +4525,7 @@ agent-details-writes-own-checkout-limited = elle écrit dans une copie de travai
 agent-details-difference-direct = { $tool } est proposé quand vous la désignez et pas à un délégué : { $why }
 agent-details-difference-delegated = { $tool } est proposé à un délégué et pas quand vous la désignez
 agent-details-why-session-only = il agit sur votre session : aucun délégué ne le reçoit
-agent-details-why-capability = un délégué de son genre ne détient pas { $capability }
-agent-details-why-beyond-its-kind = sa ligne tools le nomme, et un délégué de son genre ne le reçoit pas
+agent-details-why-own-checkout = un délégué qui reçoit sa propre copie de travail n'appelle pas de serveur de langage
 agent-details-why-answer-shape = sa définition déclare une forme de réponse, donc un délégué n'est interrogé qu'une fois et n'a aucun outil
 agent-details-servers-unsettled = les outils de { $servers } ne sont pas listés, car personne n'a encore été interrogé sur les outils de ce serveur
 agent-details-why-other = la liste d'outils d'un délégué l'écarte
