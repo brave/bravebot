@@ -1,10 +1,9 @@
-//! BACKEND-83: the sign-in a person said yes to in a turn shows what the AWS CLI writes as it
-//! arrives, and a stop key ends it.
+//! BACKEND-83: the sign-in a turn runs says why it is run, shows what the AWS CLI writes as it
+//! arrives, and ends on a stop key.
 
 use super::*;
 use crate::app::turns::follow_sign_in;
 use bravebot_agent::backend::{AwsCredentialError, AwsStopped};
-use bravebot_agent::confirm::Decision;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -14,18 +13,19 @@ fn says(session: &Session, said: &str) -> bool {
 }
 
 /// The URL and the code have to be on screen while the CLI is still waiting on them: the stand-in
-/// here finishes only once a drawn frame has seen its line. The answer is a yes, so the turn sends
-/// its request again.
+/// here finishes only once a drawn frame has seen its line. Nothing is asked first, so the reason
+/// and the command are what tell the person why a browser opened.
 #[test]
-fn a_line_of_the_sign_in_is_shown_before_it_ends_and_a_finished_one_approves() {
+fn a_line_of_the_sign_in_is_shown_before_it_ends_under_why_it_runs() {
     let mut session = a_turn_running_on("first");
     let cancel = Cancel::new();
     let (shown, seen) = mpsc::channel::<()>();
     let began = Instant::now();
 
-    let decision = follow_sign_in(
+    let finished = follow_sign_in(
         &mut session,
         &cancel,
+        "aws sso login --profile work",
         move |say, _| {
             say("open https://device.example and enter ABCD-EFGH".to_string());
             seen.recv_timeout(Duration::from_secs(20))
@@ -45,25 +45,28 @@ fn a_line_of_the_sign_in_is_shown_before_it_ends_and_a_finished_one_approves() {
         },
     );
 
-    assert_eq!(decision, Decision::Approve);
+    assert!(finished);
+    assert!(says(&session, t!(sign_in_again_explained)));
+    assert!(says(&session, "  aws sso login --profile work"));
     assert!(says(&session, t!(session_signing_in)));
 }
 
 /// A stop key is the only way out of a sign-in the browser was closed on, since the terminal is raw
 /// and the CLI is in a process group of its own, so no signal reaches it.
 #[test]
-fn a_stop_key_ends_the_sign_in_and_refuses() {
+fn a_stop_key_ends_the_sign_in() {
     let mut session = a_turn_running_on("first");
     let cancel = Cancel::new();
 
-    let decision = follow_sign_in(
+    let finished = follow_sign_in(
         &mut session,
         &cancel,
+        "aws sso login",
         |_, stop| {
             let began = Instant::now();
             while !stop.stopped() {
                 if began.elapsed() > Duration::from_secs(10) {
-                    // A sign-in nobody stopped would end signed in, which the decision below shows.
+                    // A sign-in nobody stopped would end signed in, which the assertion below shows.
                     return Ok(());
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -76,21 +79,22 @@ fn a_stop_key_ends_the_sign_in_and_refuses() {
         },
     );
 
-    assert_eq!(decision, Decision::Reject);
+    assert!(!finished);
 }
 
 /// A sign-in that failed says why, and the request is not sent again.
 #[test]
-fn a_failed_sign_in_says_why_and_refuses() {
+fn a_failed_sign_in_says_why_and_does_not_finish() {
     let mut session = a_turn_running_on("first");
     let failure = AwsCredentialError::Refused {
         detail: "no such profile".to_string(),
     };
     let said = failure.to_string();
 
-    let decision = follow_sign_in(
+    let finished = follow_sign_in(
         &mut session,
         &Cancel::new(),
+        "aws sso login",
         move |_, _| Err(AwsStopped::Failed(failure)),
         |_| {
             std::thread::sleep(Duration::from_millis(5));
@@ -98,6 +102,6 @@ fn a_failed_sign_in_says_why_and_refuses() {
         },
     );
 
-    assert_eq!(decision, Decision::Reject);
+    assert!(!finished);
     assert!(says(&session, &said), "{said} was not said");
 }

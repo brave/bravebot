@@ -1261,7 +1261,7 @@ pub(super) fn answer_in_a_turn(
             replying.plainly(session, answer, crate::remote_confirm::Reply::Path);
         }
         crate::remote_confirm::ToMain::SignIn(request) => {
-            answer_sign_in_in_a_turn(terminal, session, replying, &request);
+            sign_in_in_a_turn(terminal, session, replying, &request);
         }
         crate::remote_confirm::ToMain::Hook(request) => {
             let answer = crate::confirm::ask_hook(terminal, session.wheel_rows(), &request);
@@ -1319,66 +1319,57 @@ fn answer_server_form_in_a_turn(
         .ok();
 }
 
-/// Put the sign-in question to the person, run the sign-in on a yes, and send the worker how it
-/// ended: it sends the held request again on an approval and ends the turn otherwise (BACKEND-83).
+/// Say why the turn is held, run the sign-in, and send the worker whether it finished: it sends the
+/// held request again where it did and ends the turn otherwise (BACKEND-83).
 ///
 /// The sign-in runs while the worker waits, so the answer goes back only once the AWS CLI has
 /// finished or a stop key has ended it.
-fn answer_sign_in_in_a_turn(
+fn sign_in_in_a_turn(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     session: &mut Session,
     replying: &Replying<'_>,
     request: &bravebot_agent::confirm::SignInRequest,
 ) {
-    use bravebot_agent::confirm::Decision;
-
-    let answer = crate::confirm::ask_sign_in(terminal, session.wheel_rows(), request);
-    if crate::confirm::Answered::stops_the_turn(&answer) {
-        stop_what_is_running(session, replying.cancel);
-    }
-    let mut decision = crate::confirm::Answered::decision(answer);
-    if decision == Decision::Approve {
-        mark_title(terminal, crate::title::State::Working);
-        let account = request.account.clone();
-        let cancel = replying.cancel;
-        decision = follow_sign_in(
-            session,
-            cancel,
-            move |say, stop| {
-                bravebot_agent::backend::Backend::sign_in_to_until(&account, say, stop)
-            },
-            |session| {
-                redraw(terminal, session)?;
-                pump_terminal(
-                    terminal,
-                    session,
-                    only_keys(|session, key| {
-                        super::side_requests::one_request_key(session, key, cancel)
-                    }),
-                )
-            },
-        );
-    }
+    let account = request.account.clone();
+    let cancel = replying.cancel;
+    let command = bravebot_agent::confirm::printable(&request.command());
+    let finished = follow_sign_in(
+        session,
+        cancel,
+        &command,
+        move |say, stop| bravebot_agent::backend::Backend::sign_in_to_until(&account, say, stop),
+        |session| {
+            redraw(terminal, session)?;
+            pump_terminal(
+                terminal,
+                session,
+                only_keys(|session, key| {
+                    super::side_requests::one_request_key(session, key, cancel)
+                }),
+            )
+        },
+    );
     #[expect(
         clippy::let_underscore_must_use,
         reason = "a send fails only where the worker has ended, which leaves nobody to answer"
     )]
     let _ = replying
         .answer_tx
-        .send(crate::remote_confirm::Reply::SignIn(decision));
+        .send(crate::remote_confirm::Reply::SignIn(finished));
 }
 
 /// Run `sign_in` on a thread of its own, saying each line it writes as it arrives, and end it when
-/// `cancel` is cancelled, which a stop key does in `frame`. Approves where it ended signed in.
+/// `cancel` is cancelled, which a stop key does in `frame`. True where it ended signed in.
 ///
 /// The lines go to the screen and nowhere else. They are said as a command's answer is during a
 /// turn, so a stopped turn that recorded nothing still gives its prompt back to the box.
 pub(super) fn follow_sign_in<S>(
     session: &mut Session,
     cancel: &Cancel,
+    command: &str,
     sign_in: S,
     mut frame: impl FnMut(&mut Session) -> io::Result<()>,
-) -> bravebot_agent::confirm::Decision
+) -> bool
 where
     S: FnOnce(
             &mut dyn FnMut(String),
@@ -1388,9 +1379,11 @@ where
         + 'static,
 {
     use bravebot_agent::backend::{AwsStop, AwsStopped};
-    use bravebot_agent::confirm::Decision;
-
-    session.answer_while_working(|session| session.note(t!(session_signing_in)));
+    session.answer_while_working(|session| {
+        session.note(t!(sign_in_again_explained));
+        session.note(format!("  {command}"));
+        session.note(t!(session_signing_in));
+    });
 
     let stop = std::sync::Arc::new(AwsStop::new());
     let worker_stop = std::sync::Arc::clone(&stop);
@@ -1428,12 +1421,12 @@ where
     }
 
     match worker.join() {
-        Ok(Ok(())) => Decision::Approve,
+        Ok(Ok(())) => true,
         Ok(Err(AwsStopped::Failed(failure))) => {
             session.answer_while_working(|session| session.note(failure.to_string()));
-            Decision::Reject
+            false
         }
-        Ok(Err(AwsStopped::Cancelled)) | Err(_) => Decision::Reject,
+        Ok(Err(AwsStopped::Cancelled)) | Err(_) => false,
     }
 }
 

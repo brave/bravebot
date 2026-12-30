@@ -2550,32 +2550,31 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
         true
     }
 
-    fn can_ask_to_sign_in(&self) -> bool {
+    fn can_show_a_sign_in(&self) -> bool {
         true
     }
 
     /// The sign-in runs in this process group, so Ctrl-C ends it as it does the one before the
     /// first prompt (BACKEND-83).
-    fn confirm_sign_in(&mut self, request: &bravebot_agent::confirm::SignInRequest) -> Decision {
-        let lines = vec![
-            crate::progress::printable_lines(t!(sign_in_again_explained)),
-            format!("  {}", crate::progress::printable_lines(&request.command())),
-        ];
-        self.about(Held::Question);
-        if self.ask(&lines, t!(sign_in_again_title)) != Decision::Approve {
-            return Decision::Reject;
-        }
+    fn sign_in(&mut self, request: &bravebot_agent::confirm::SignInRequest) -> bool {
+        self.say(&crate::progress::printable_lines(t!(
+            sign_in_again_explained
+        )));
+        self.say(&format!(
+            "  {}",
+            crate::progress::printable_lines(&request.command())
+        ));
         let signed_in = bravebot_agent::backend::Backend::sign_in_to(&request.account, |line| {
             self.say(&crate::progress::printable_lines(&line));
         });
         match signed_in {
-            Ok(()) => Decision::Approve,
+            Ok(()) => true,
             Err(failure) => {
                 self.say(&t!(
                     cli_notice,
                     notice = crate::progress::printable_lines(&failure.to_string())
                 ));
-                Decision::Reject
+                false
             }
         }
     }

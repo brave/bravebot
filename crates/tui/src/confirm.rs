@@ -39,10 +39,10 @@ pub(crate) use chrome::scroll_hint;
 pub(crate) use grants::ask_fetch_reading;
 pub use grants::{
     FetchAnswer, ask_apply, ask_exposure, ask_fetch, ask_fetch_once, ask_host, ask_manifest,
-    ask_path, ask_remove_checkout, ask_sign_in,
+    ask_path, ask_remove_checkout,
 };
 #[cfg(test)]
-use grants::{draw_exposure, draw_host, draw_manifest, draw_path, draw_sign_in};
+use grants::{draw_exposure, draw_host, draw_manifest, draw_path};
 pub use hook::ask_hook;
 pub use mcp::{CallAnswer, ask_mcp_call, ask_move, ask_server, ask_to_start, ask_tool_list};
 #[cfg(test)]
@@ -1126,25 +1126,6 @@ mod tests {
         }
     }
 
-    /// A sign-in question for an account in the AWS profile `profile`.
-    #[expect(clippy::expect_used, reason = "a test helper fails by panicking")]
-    pub(super) fn a_sign_in_request_for(profile: &str) -> bravebot_agent::confirm::SignInRequest {
-        let config = bravebot_config::Config::from_lookup(|key| match key {
-            bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
-            bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
-            bravebot_config::env_var::AWS_PROFILE => Some(profile.to_string()),
-            bravebot_config::env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
-            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
-            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
-            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9".into()),
-            _ => None,
-        })
-        .expect("config");
-        bravebot_agent::confirm::SignInRequest {
-            account: config.bedrock_for("opus-arn").expect("an account").clone(),
-        }
-    }
-
     /// Words that each appear once, so every part of a long field can be looked for on the screen.
     pub(super) fn numbered(prefix: char, count: usize) -> Vec<String> {
         (0..count).map(|at| format!("{prefix}{at:04}")).collect()
@@ -1167,15 +1148,17 @@ mod tests {
 
             // Exhaustive over the replies, so a question added there without a kind here does not
             // build, and a kind does not build without a row in [`oversized`].
-            const _: fn(&crate::remote_confirm::Reply) -> Kind = |reply| match reply {
-                $(crate::remote_confirm::Reply::$kind(_) => Kind::$kind),*
+            const _: fn(&crate::remote_confirm::Reply) -> Option<Kind> = |reply| match reply {
+                $(crate::remote_confirm::Reply::$kind(_) => Some(Kind::$kind),)*
+                // A sign-in draws no question (BACKEND-83).
+                crate::remote_confirm::Reply::SignIn(_) => None,
             };
         };
     }
 
     kinds!(
         Write, Run, ReadOutput, Vet, Fetch, Vouch, Exposure, Server, Manifest, ToolList, McpCall,
-        Apply, Move, SignIn, Path, Host, Hook, Ask,
+        Apply, Move, Path, Host, Hook, Ask,
     );
 
     /// What a question remembers between its draws: the rows of each kind that have been shown.
@@ -1530,20 +1513,6 @@ mod tests {
             // As for the fetch prompt: the destination's host is pinned, and the move prompt's own
             // tests hold it there.
             Kind::Move => None,
-            Kind::SignIn => {
-                let words = numbered('s', 260);
-                let request = a_sign_in_request_for(&words.join(" "));
-                Some(Case {
-                    draw: pinned(move |frame, scroll, memory| {
-                        draw_sign_in(frame, &request, scroll, &mut memory.seen)
-                    }),
-                    answer: Box::new(|key, looked| approves(answer_for(key, looked.pinned()))),
-                    approving: vec!['y'],
-                    refusing: 'n',
-                    grants: Vec::new(),
-                    deciding: words,
-                })
-            }
             Kind::Path => {
                 let words = numbered('p', 260);
                 let request = PathRequest {
@@ -2528,10 +2497,6 @@ mod tests {
             ("move", ask_move(&mut terminal, 3, &a_move(false))),
             ("path", ask_path(&mut terminal, 3, &a_path_request(false))),
             ("host", ask_host(&mut terminal, 3, &host)),
-            (
-                "sign in",
-                ask_sign_in(&mut terminal, 3, &a_sign_in_request_for("work")),
-            ),
             (
                 "remove checkout",
                 ask_remove_checkout(&mut terminal, 3, &a_checkout_forty_files_were_written_in()),

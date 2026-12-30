@@ -14260,44 +14260,39 @@ fn in_lines_with_an_aws_account(
     (transcript, calls)
 }
 
-/// BACKEND-83: a turn whose AWS sign-in has expired asks before `aws sso login` is run, a no runs
-/// none, and a yes runs it and shows what it writes.
+/// BACKEND-83: a turn whose AWS sign-in has expired says why, runs `aws sso login` with what it
+/// writes shown, and sends the request again, with nothing to answer. The input holds no answer for
+/// a question, so one that was put would read the end of the input and run no sign-in.
 #[cfg(unix)]
 #[test]
-fn a_session_in_lines_asks_before_it_signs_in_to_aws_again() {
-    let run = |name: &str, answer: &str| {
-        let scratch = Scratch::new(name).with_settings(r#"{"model": "opus"}"#);
-        // Trusts the directory, says one thing, answers the question and ends the input.
-        in_lines_with_an_aws_account(
-            &scratch,
-            AWS_THAT_EXPIRES_AFTER_ONE_EXPORT,
-            NOTHING_CONFIGURED,
-            &format!("y\nhello\n{answer}\n\u{4}"),
-        )
-    };
-
-    let (transcript, calls) = run("cli-running-aws-sign-in-no", "n");
-    assert!(
-        transcript.contains("sign in to AWS again?")
-            && transcript.contains("aws sso login --profile work"),
-        "the question was not put: {transcript}\n{calls}"
-    );
-    assert!(
-        !calls.contains("sso login"),
-        "a no, or the question itself, ran a sign-in: {calls}\n{transcript}"
+fn a_session_in_lines_says_why_and_signs_in_to_aws_again() {
+    let scratch = Scratch::new("cli-running-aws-sign-in").with_settings(r#"{"model": "opus"}"#);
+    // Trusts the directory, says one thing and ends the input.
+    let (transcript, calls) = in_lines_with_an_aws_account(
+        &scratch,
+        AWS_THAT_EXPIRES_AFTER_ONE_EXPORT,
+        NOTHING_CONFIGURED,
+        "y\nhello\n\u{4}",
     );
 
-    let (transcript, calls) = run("cli-running-aws-sign-in-yes", "y");
+    let why = transcript.find("the AWS credentials were refused");
+    let command = transcript.find("aws sso login --profile work");
+    let code = transcript.find("enter the code PLACEHOLDER");
+    assert!(
+        why.is_some() && why < command && command < code,
+        "the reason and the command were not said before the code: {transcript}\n{calls}"
+    );
     assert_eq!(
         calls.lines().filter(|call| *call == "sso login").count(),
         1,
         "{calls}\n{transcript}"
     );
-    let asked = transcript.find("sign in to AWS again?");
-    let code = transcript.find("enter the code PLACEHOLDER");
+    // An export after the sign-in is the held request being sent again. This stand-in refuses it
+    // too, and the second refusal ends the turn.
+    let after = calls.split_once("sso login\n").map(|(_, after)| after);
     assert!(
-        asked.is_some() && asked < code,
-        "the question did not come before the code: {transcript}"
+        after.is_some_and(|after| after.contains("configure export-credentials")),
+        "the held request was not sent again: {calls}\n{transcript}"
     );
 }
 
@@ -14316,9 +14311,9 @@ case "$1 $2" in
 esac
 "#;
 
-/// BACKEND-83: a yes whose `aws sso login` exits non-zero is followed by what failed, and the turn
+/// BACKEND-83: an `aws sso login` that exits non-zero is followed by what failed, and the turn
 /// ends with the refusal instead of sending the request again. A session that dropped the failure
-/// would leave the person with no reason their yes did nothing.
+/// would leave the person with no reason the sign-in did nothing.
 #[cfg(unix)]
 #[test]
 fn a_session_in_lines_says_a_failed_aws_sign_in_and_ends_the_turn_with_the_refusal() {
@@ -14328,14 +14323,14 @@ fn a_session_in_lines_says_a_failed_aws_sign_in_and_ends_the_turn_with_the_refus
         &scratch,
         AWS_THAT_EXPIRES_AND_CANNOT_SIGN_IN,
         NOTHING_CONFIGURED,
-        "y\nhello\ny\n\u{4}",
+        "y\nhello\n\u{4}",
     );
 
-    let asked = transcript.find("sign in to AWS again?");
+    let why = transcript.find("the AWS credentials were refused");
     let failed = transcript.find("the sign-in did not complete");
     let refused = transcript.find("BB1001: AWS credentials could not be resolved");
     assert!(
-        asked.is_some() && asked < failed && failed < refused,
+        why.is_some() && why < failed && failed < refused,
         "the failure and then the refusal were not said: {transcript}\n{calls}"
     );
     // Nothing follows the sign-in: an export after it would be the request being sent again.
@@ -14351,12 +14346,12 @@ fn a_session_in_lines_says_a_failed_aws_sign_in_and_ends_the_turn_with_the_refus
     );
 }
 
-/// BACKEND-83: a delegate's refused AWS sign-in is not asked about, in a session whose own turn
-/// would be. The delegate's model is on Bedrock and the session's is not, so the delegate's request
+/// BACKEND-83: nothing is shown for a delegate's refused AWS sign-in, in a session whose own turn
+/// would show one. The delegate's model is on Bedrock and the session's is not, so the delegate's request
 /// is the only one AWS refuses. Its request path runs `aws sso login` itself, once.
 #[cfg(unix)]
 #[test]
-fn a_delegates_refused_aws_sign_in_is_not_asked_about() {
+fn a_delegates_refused_aws_sign_in_is_not_shown() {
     let gateway = a_gateway(r#"["tools"]"#, |body| {
         let frame = match body.contains(r#""role":"tool""#) {
             true => serde_json::json!({"model":"reasons-only","choices":[{
@@ -14384,17 +14379,17 @@ fn a_delegates_refused_aws_sign_in_is_not_asked_about() {
             &a_definition("scout", "kind: reader\nmodel: opus\n"),
         );
     // The stand-in's one good export goes to the check made before the delegate starts, so its
-    // request is refused. An `n` answers the question if one is put, so the run ends either way.
+    // request is refused.
     let (transcript, calls) = in_lines_with_an_aws_account(
         &scratch,
         AWS_THAT_EXPIRES_AFTER_ONE_EXPORT,
         AT_A_GATEWAY,
-        "y\nhello\nn\n\u{4}",
+        "y\nhello\n\u{4}",
     );
 
     assert!(
-        !transcript.contains("sign in to AWS again?"),
-        "a delegate's refusal was asked about: {transcript}\n{calls}"
+        !transcript.contains("the AWS credentials were refused"),
+        "a delegate's refusal was shown: {transcript}\n{calls}"
     );
     assert_eq!(
         calls.lines().filter(|call| *call == "sso login").count(),

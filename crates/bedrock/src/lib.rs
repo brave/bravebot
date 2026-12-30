@@ -505,9 +505,9 @@ pub struct BedrockClient<'a> {
     /// assumed ceiling, takes the ask for arguments as they are written, or takes the ask to show
     /// thinking. A model that refuses the ceiling is sent the fallback.
     call: CallState,
-    /// Whether the caller asks its person before a sign-in, set by
-    /// [`BedrockClient::asking_before_signing_in`].
-    asks_before_signing_in: bool,
+    /// Whether the caller shows a sign-in itself, set by
+    /// [`BedrockClient::reporting_refused_sign_in`].
+    reports_refused_sign_in: bool,
     // Tests replace signing and credentials while exercising the real HTTP and retry paths.
     #[cfg(test)]
     test_request: Option<Request>,
@@ -646,7 +646,7 @@ impl<'a> BedrockClient<'a> {
     pub fn new(config: &'a Bedrock, egress: &'a Egress) -> Self {
         Self {
             call: CallState::new(BACKOFF),
-            asks_before_signing_in: false,
+            reports_refused_sign_in: false,
             #[cfg(test)]
             test_request: None,
             wire_model: None,
@@ -673,10 +673,10 @@ impl<'a> BedrockClient<'a> {
     }
 
     /// Report a refused credential export before the first request in place of running
-    /// `aws sso login` with nothing to show its code on, where `asks` says the caller asks its
-    /// person (BACKEND-83).
-    pub fn asking_before_signing_in(mut self, asks: bool) -> Self {
-        self.asks_before_signing_in = asks;
+    /// `aws sso login` with nothing to show its code on, where `reports` says the caller shows the
+    /// sign-in (BACKEND-83).
+    pub fn reporting_refused_sign_in(mut self, reports: bool) -> Self {
+        self.reports_refused_sign_in = reports;
         self
     }
 
@@ -1251,7 +1251,7 @@ impl<'a> BedrockClient<'a> {
         // Only before anything was sent, which is the refusal the caller holds its turn for
         // (BACKEND-83). A refusal met on a later attempt is signed in for here.
         Ok(Some(
-            if self.asks_before_signing_in && self.call.attempts() == 0 {
+            if self.reports_refused_sign_in && self.call.attempts() == 0 {
                 credentials::resolve_without_signing_in(profile)?
             } else {
                 credentials::resolve(profile)?

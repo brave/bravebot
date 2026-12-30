@@ -365,8 +365,8 @@ pub fn resolve(profile: Option<&str>) -> Result<Credentials, CredentialError> {
     })
 }
 
-/// [`resolve`] for a caller that asks its person before anything signs them in (BACKEND-83): a
-/// refused export drops the kept answer and is reported, and no browser opens. A profile the machine
+/// [`resolve`] for a caller that shows the sign-in itself (BACKEND-83): a refused export drops the
+/// kept answer and is reported, and no browser opens here. A profile the machine
 /// does not have is still named as one, since no sign-in mends it.
 pub fn resolve_without_signing_in(profile: Option<&str>) -> Result<Credentials, CredentialError> {
     resolve_with(known_good(), profile, export, |profile| {
@@ -2756,6 +2756,21 @@ mod tests {
         );
         assert!(good.is_ok());
         assert!(known.holds(Some("personal"), now()));
+    }
+
+    /// BACKEND-83: a profile the machine does not have is reported as unknown. Reported as a
+    /// refused sign-in, it would hold the turn for a sign-in that cannot mend a mistyped name.
+    #[test]
+    fn an_unknown_profile_is_not_reported_as_a_refused_sign_in() {
+        let known = || Some(vec!["work".to_string()]);
+        assert!(matches!(
+            unsigned(Some("wrok"), known()),
+            CredentialError::NoSuchProfile { profile, .. } if profile == "wrok"
+        ));
+        assert!(matches!(
+            unsigned(Some("work"), known()),
+            CredentialError::Refused { .. }
+        ));
     }
 
     /// Forgetting one profile must not forget another: a session is signed in to one and not the

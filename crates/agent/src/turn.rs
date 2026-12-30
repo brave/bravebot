@@ -5482,10 +5482,10 @@ where
             let mut client = crate::backend::Backend::select(config, egress, model)
                 .with_cancel(request_cut.clone())
                 .in_session(task.account_session())
-                // The turn's own request holds on a refused sign-in and asks, so the request
-                // path does not open a browser with nothing to show the code on (BACKEND-83).
-                .asking_before_signing_in(
-                    task.delegate.is_none() && confirmer.can_ask_to_sign_in(),
+                // The turn's own request is held on a refused sign-in, so the request path
+                // does not open a browser with nothing to show the code on (BACKEND-83).
+                .reporting_refused_sign_in(
+                    task.delegate.is_none() && confirmer.can_show_a_sign_in(),
                 );
             if let Some(subscription) = state.subscription.as_mut() {
                 client = client.with_subscription(subscription);
@@ -5607,7 +5607,7 @@ where
             may_fall_back,
             state.may_compact,
             state.may_call_tools,
-            // A delegate's refused sign-in is its own failure: nobody is asked about it
+            // A delegate's refused sign-in is its own failure: none is shown for it
             // (BACKEND-83).
             task.delegate.is_none().then_some(&mut *confirmer),
             cancel,

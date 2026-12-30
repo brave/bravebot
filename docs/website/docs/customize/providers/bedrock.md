@@ -192,12 +192,11 @@ already reading, because collected up and printed at the end they would arrive o
 stopped working.
 
 A session can expire in the middle of a turn. Where the credentials for the turn's next request are
-refused before anything is sent, the terminal interface and `bravebot --plain` hold the turn and ask
-whether to run `aws sso login` again, naming the command. A yes runs it, shows the URL and code as
-they are written, and sends the same request again. A no, or a sign-in that fails, ends the turn
-saying how to sign in. In the terminal interface, Ctrl-C ends a sign-in that is waiting. No
-permission mode answers this question, and it opens no browser before you answer. The sign-in before a
-turn starts, described above, runs without asking.
+refused before anything is sent, the terminal interface and `bravebot --plain` hold the turn, say why
+and name the command, run `aws sso login` again, showing the URL and code as they are written, and send
+the same request again. Nothing is asked first, as with the sign-in before a turn starts. A sign-in
+that fails ends the turn saying how to sign in. In the terminal interface, Ctrl-C ends a sign-in that
+is waiting.
 
 A turn is not held by the desktop app, a one-shot run or an ACP editor, or for a delegate's request.
 There `aws sso login` runs without showing what it prints, and a turn it cannot mend ends with the

@@ -259,8 +259,6 @@ is the first-use question of a server a plugin carries: a yes is recorded agains
 else wrote, so only a person's `y` approves either, and where nobody can be asked no plugin hook fires
 and no plugin server starts ([HOOK-11](hooks.md#HOOK-11),
 [SERVERS-27](mcp-servers.md#SERVERS-27)).
-The question before a turn runs `aws sso login` again is not answered either: a yes opens a browser for the
-person to approve a sign-in in, so only their answer runs it ([BACKEND-83](backends.md#BACKEND-83)).
 
 **A web search is answered as a fetch is.** A search the planner proposed is approved without
 being put to anybody, and in auto it is not put to the classifier, so the question goes to the person

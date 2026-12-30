@@ -1926,15 +1926,15 @@ pub struct PathRequest {
 }
 
 /// The AWS account whose credentials were refused before a request was sent, for
-/// [`Confirmer::confirm_sign_in`] (BACKEND-83). It is the person's own configuration and holds
-/// nothing a model or a service wrote.
+/// [`Confirmer::sign_in`] (BACKEND-83). It is the person's own configuration and holds nothing a
+/// model or a service wrote.
 #[derive(Debug, Clone)]
 pub struct SignInRequest {
     pub account: bravebot_config::bedrock::Bedrock,
 }
 
 impl SignInRequest {
-    /// The command a yes runs, as a person would type it.
+    /// The command the sign-in runs, as a person would type it.
     pub fn command(&self) -> String {
         match &self.account.profile {
             Some(profile) => format!("aws sso login --profile {profile}"),
@@ -2841,17 +2841,17 @@ pub trait Confirmer {
         false
     }
 
-    /// Whether [`Confirmer::confirm_sign_in`] is put to a person here (BACKEND-83). Where it is
-    /// not, the request path runs `aws sso login` itself without asking.
-    fn can_ask_to_sign_in(&self) -> bool {
+    /// Whether [`Confirmer::sign_in`] puts the sign-in in front of a person here (BACKEND-83).
+    /// Where it does not, the request path runs `aws sso login` itself and shows nothing of it.
+    fn can_show_a_sign_in(&self) -> bool {
         false
     }
 
-    /// Ask whether to sign in to AWS again and, on a yes, run the sign-in with what it prints in
-    /// front of the person (BACKEND-83). Approval means the sign-in finished and the request is
-    /// to be sent again.
-    fn confirm_sign_in(&mut self, _request: &SignInRequest) -> Decision {
-        Decision::Reject
+    /// Sign in to AWS again, saying why and showing what the command prints (BACKEND-83). True
+    /// means the sign-in finished and the request is to be sent again. Nothing is asked first:
+    /// the sign-in runs, and a stop key ends it.
+    fn sign_in(&mut self, _request: &SignInRequest) -> bool {
+        false
     }
 
     /// Whether a request for input an MCP server made while a call waits is put to a person through
@@ -3061,11 +3061,12 @@ pub struct AnswersHooks {
     pub answer: Decision,
     /// The questions put, in order.
     pub asked: Vec<HookRequest>,
-    /// What the sign-in question is answered, or `None` where it cannot be put.
-    pub sign_in: Option<Decision>,
-    /// How many times the sign-in question was put.
+    /// Whether a sign-in finishes, or `None` where none can be shown.
+    pub signing_in: Option<bool>,
+    /// How many sign-ins were run.
     pub sign_ins: u32,
-    /// Run each time a question is put, before it is answered: what happens while a person reads it.
+    /// Run each time a question is put, before it is answered, and during a sign-in: what happens
+    /// while a person is at it.
     during: Option<Box<dyn FnMut() + Send>>,
 }
 
@@ -3083,7 +3084,7 @@ impl AnswersHooks {
         Self {
             answer,
             asked: Vec::new(),
-            sign_in: None,
+            signing_in: None,
             sign_ins: 0,
             during: None,
         }
@@ -3098,13 +3099,16 @@ impl AnswersHooks {
 }
 
 impl Confirmer for AnswersHooks {
-    fn can_ask_to_sign_in(&self) -> bool {
-        self.sign_in.is_some()
+    fn can_show_a_sign_in(&self) -> bool {
+        self.signing_in.is_some()
     }
 
-    fn confirm_sign_in(&mut self, _request: &SignInRequest) -> Decision {
+    fn sign_in(&mut self, _request: &SignInRequest) -> bool {
         self.sign_ins += 1;
-        self.sign_in.unwrap_or(Decision::Reject)
+        if let Some(action) = self.during.as_mut() {
+            action();
+        }
+        self.signing_in.unwrap_or(false)
     }
 
     fn can_ask_about_a_hook(&self) -> bool {
@@ -4080,12 +4084,12 @@ impl<C: Confirmer + ?Sized> Confirmer for Timed<'_, C> {
         self.inner.can_ask_about_a_hook()
     }
 
-    fn can_ask_to_sign_in(&self) -> bool {
-        self.inner.can_ask_to_sign_in()
+    fn can_show_a_sign_in(&self) -> bool {
+        self.inner.can_show_a_sign_in()
     }
 
-    fn confirm_sign_in(&mut self, request: &SignInRequest) -> Decision {
-        self.timing(|confirmer| confirmer.confirm_sign_in(request))
+    fn sign_in(&mut self, request: &SignInRequest) -> bool {
+        self.timing(|confirmer| confirmer.sign_in(request))
     }
 
     fn can_put_a_server_question(&self) -> Result<(), bravebot_core::policy::NobodyToAsk> {

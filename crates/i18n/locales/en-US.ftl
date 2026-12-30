@@ -5201,12 +5201,9 @@ session-using-model-from = using { $model } from { $service }
 # Said before the screen is handed to the AWS CLI, so a terminal filling with its output, and a
 # browser opening, are accounted for rather than looking like something having gone wrong.
 session-signing-in = signing in to AWS; follow the instructions below, and this returns when it is done
-# Asked during a turn whose request was not sent because AWS refused the credentials. $command is the
-# command a yes runs, and is not translated.
-sign-in-again-title = sign in to AWS again?
-sign-in-again-yes = Yes, sign in
-sign-in-again-no = No
-sign-in-again-explained = The AWS credentials were refused, so the request was not sent. A yes runs this command and then sends it:
+# Said during a turn whose request was not sent because AWS refused the credentials, above the
+# command the sign-in runs.
+sign-in-again-explained = the AWS credentials were refused, so the request was not sent; signing in runs this command and then sends it:
 session-context-budget = compacting above { $budget } tokens, as this model advertises
 session-models-unavailable = could not list models: { $problem }
 # Said when the picker opens with a ChatGPT sign-in stored and its listing could not be had. The first

@@ -4651,7 +4651,7 @@ fn refusal(message: &crate::remote_confirm::ToMain) -> Option<crate::remote_conf
         ToMain::Apply(_) => Reply::Apply(bravebot_agent::confirm::ApplyDecision::unasked()),
         ToMain::Move(_) => Reply::Move(Decision::Reject),
         ToMain::Path(_) => Reply::Path(Decision::Reject),
-        ToMain::SignIn(_) => Reply::SignIn(Decision::Reject),
+        ToMain::SignIn(_) => Reply::SignIn(false),
         ToMain::Host(_) => Reply::Host(Decision::Reject),
         ToMain::Hook(_) => Reply::Hook(Decision::Reject),
         ToMain::Ask(_) => Reply::Ask(Vec::new()),
