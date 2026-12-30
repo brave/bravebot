@@ -1136,6 +1136,7 @@ asked once.
 `verified-by: bravebot_cli::running::doctor_reads_a_shared_skill_directory_a_kept_yes_allows`
 `verified-by: bravebot_ui_bridge::scope_tests::an_allowed_shared_skill_directory_widens_the_next_turns_scope`
 `verified-by: bravebot_cli::doctor::a_declined_shared_skill_directory_says_where_the_answer_is`
+`verified-by: bravebot_cli::running::an_incognito_doctor_names_the_file_holding_a_declined_shared_skill_directory`
 
 ## Known costs
 

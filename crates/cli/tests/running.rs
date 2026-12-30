@@ -17504,6 +17504,52 @@ fn doctor_reads_a_named_shared_skill_directory_and_names_an_unread_key_in_it() {
     );
 }
 
+/// Keep `read` as the answer about `~/.claude/skills` for a run whose home is `home`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn keep_shared_skills_answer(home: &std::path::Path, read: bool) {
+    let state = home.join(".bravebot");
+    std::fs::create_dir_all(&state).expect("create the state directory");
+    // The record holds full paths, and the temporary directory may be reached through a link.
+    let record: String = [
+        home.to_path_buf(),
+        home.canonicalize().expect("the scratch directory"),
+    ]
+    .iter()
+    .map(|home| {
+        let directory = home.join(".claude/skills").display().to_string();
+        format!("{{\"directory\":{directory:?},\"read\":{read}}}\n")
+    })
+    .collect();
+    std::fs::write(state.join("shared-skills.jsonl"), record).expect("write the kept answer");
+}
+
+/// INSTR-18: `doctor` names the file that holds a no for a declined directory, under `--incognito`
+/// as well, where the no is still read. Rejects naming the file only where an answer may be added.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn an_incognito_doctor_names_the_file_holding_a_declined_shared_skill_directory() {
+    let scratch = Scratch::new("cli-running-skill-shared-declined-incognito").with_file(
+        ".claude/skills/imported/SKILL.md",
+        "---\nname: imported\ndescription: kept for another agent\nallowed-tools: \
+         Read\n---\n\nbody\n",
+    );
+    keep_shared_skills_answer(&scratch.path, false);
+    let cwd = scratch.path.join("project");
+    std::fs::create_dir_all(&cwd).expect("create the project");
+
+    let output = bravebot_started_in(&scratch.path, &cwd, CONFIGURED, &["--incognito", "doctor"]);
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains("shared-skills.jsonl"),
+        "doctor did not name the file holding the no: {stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("skills/imported/SKILL.md"),
+        "doctor read a declined directory: {stdout}"
+    );
+}
+
 /// INSTR-18: a yes kept in the record is applied by a run of the command line whose settings name
 /// no shared directory. `doctor` then reads the directory, where without the record it says it is
 /// there and not read.
@@ -17515,20 +17561,7 @@ fn doctor_reads_a_shared_skill_directory_a_kept_yes_allows() {
         "---\nname: imported\ndescription: kept for another agent\nallowed-tools: \
          Read\n---\n\nbody\n",
     );
-    let state = scratch.path.join(".bravebot");
-    std::fs::create_dir_all(&state).expect("create the state directory");
-    // The record holds full paths, and the temporary directory may be reached through a link.
-    let record: String = [
-        scratch.path.clone(),
-        scratch.path.canonicalize().expect("the scratch directory"),
-    ]
-    .iter()
-    .map(|home| {
-        let directory = home.join(".claude/skills").display().to_string();
-        format!("{{\"directory\":{directory:?},\"read\":true}}\n")
-    })
-    .collect();
-    std::fs::write(state.join("shared-skills.jsonl"), record).expect("write the kept answer");
+    keep_shared_skills_answer(&scratch.path, true);
     let cwd = scratch.path.join("project");
     std::fs::create_dir_all(&cwd).expect("create the project");
 

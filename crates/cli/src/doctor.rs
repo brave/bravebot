@@ -200,8 +200,10 @@ fn definition_keys_unread(
 /// that nothing is read from, so the person can see it was found and left alone (INSTR-17). One
 /// they declined at the question says which file holds that answer (INSTR-18).
 fn shared_skill_directories_left_alone(workspace: &Workspace) -> Vec<String> {
-    let record =
-        bravebot_agent::opening::shared_skills_record(bravebot_agent::home::directory().as_deref());
+    // Not `shared_skills_record`, which names no file under `--incognito`, where a kept no is
+    // still read.
+    let record = bravebot_agent::home::directory()
+        .map(|state| state.join(bravebot_agent::shared_skills::FILE));
     bravebot_agent::skills::shared_directories_not_read(workspace)
         .into_iter()
         .map(|directory| {
