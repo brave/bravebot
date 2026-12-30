@@ -7614,6 +7614,21 @@ mod tests {
         assert_eq!(inside.run_network_ignored().count(), 0);
     }
 
+    #[test]
+    fn a_capability_class_is_read_from_both_the_home_file_and_a_named_one() {
+        let both = Layers::new("mcp-classes-home-and-named")
+            .global(r#"{"mcpClasses": {"reading": {"tools": ["docs"]}}}"#)
+            .named(r#"{"mcpClasses": {"sending": {"tools": ["mail"]}}}"#)
+            .read();
+        let mut names: Vec<&str> = both
+            .mcp_classes()
+            .iter()
+            .map(|class| class.name.as_str())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["reading", "sending"]);
+    }
+
     const NAMED_GRANTS_ALL: &str = r#"{
         "permissions": {"allow": ["Bash(bash scripts/check.sh)"]},
         "sandbox": {"mode": "off"},

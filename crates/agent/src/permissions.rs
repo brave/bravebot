@@ -1298,6 +1298,37 @@ mod tests {
         }
     }
 
+    /// SERVERS-34: the classes a person declared reach the permissions through the constructor a
+    /// session uses and through the one an unattended run uses. A constructor that left them out
+    /// would hold a delegate that names a class to one covering nothing.
+    #[test]
+    fn the_capability_classes_reach_the_permissions_through_both_constructors() {
+        let declared =
+            Settings::parse(r#"{"mcpClasses": {"reading": {"tools": ["weather:get_forecast"]}}}"#);
+        let profile = PathBuf::from("/home/x");
+        let workspace = Path::new("/nonexistent");
+        let class = bravebot_core::mcp_class::McpClass::read(
+            "reading",
+            &["weather:get_forecast".to_string()],
+            &[],
+        )
+        .expect("the class reads");
+        // Compared with what each constructor gives for a file naming no class, with the class
+        // added by hand.
+        let nothing = Settings::default();
+
+        let (session, _) = with_granted(&declared, &[], Some(&profile), workspace);
+        let (bare, _) = with_granted(&nothing, &[], Some(&profile), workspace);
+        assert_eq!(
+            session,
+            bare.with_mcp_classes(vec![class.clone()]),
+            "with_granted"
+        );
+        let (unattended, _) = for_an_unattended_run(&declared, Some(&profile), workspace);
+        let (bare, _) = for_an_unattended_run(&nothing, Some(&profile), workspace);
+        assert_eq!(unattended, bare.with_mcp_classes(vec![class]), "unattended");
+    }
+
     /// PERM-2, PERM-15: a granted rule cannot outrank a narrowing one. Granting is the person
     /// answering a prompt in advance, and a `deny` rule is the refusal that comes before there is a
     /// prompt to answer, so the list a granted entry joins is still consulted last.

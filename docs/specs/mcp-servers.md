@@ -4006,7 +4006,7 @@ names. A project or local settings file that names the key is ignored and report
 - A name the settings do not declare, or a class that cannot be read, covers no tool, and the trail
   says so.
 - Only the alias and the tool name are read. Arguments decide nothing.
-- A run with no class behaves as before.
+- No call of a run held to no class is refused or asked about by one.
 
 **Why.** A definition could choose which servers its delegate holds but not which of their tools. A
 class only removes calls or adds questions, so a definition from a checkout may name one.
@@ -4020,6 +4020,8 @@ class only removes calls or adds questions, so a definition from a checkout may 
 `verified-by: bravebot_agent::mcp::a_class_asks_about_a_call_an_answer_stands_for`
 `verified-by: bravebot_agent::mcp::a_class_does_not_let_a_worker_reach_a_server_asked_every_call`
 `verified-by: bravebot_agent::mcp::a_worker_naming_no_class_is_unchanged_by_the_ones_declared`
+`verified-by: bravebot_config::settings::a_capability_class_is_read_from_both_the_home_file_and_a_named_one`
+`verified-by: bravebot_agent::permissions::the_capability_classes_reach_the_permissions_through_both_constructors`
 `verified-by: bravebot_agent::mcp::a_class_not_written_as_two_lists_of_strings_covers_no_tool`
 `verified-by: bravebot_agent::agents::a_definition_reads_the_class_it_names`
 `verified-by: bravebot_core::mcp_class::a_class_covers_the_whole_names_it_lists`

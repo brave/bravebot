@@ -8581,7 +8581,7 @@ fn a_class_does_not_let_a_worker_reach_a_server_asked_every_call() {
 }
 
 /// SERVERS-34. A class in the settings limits the definitions that name it and no other. A worker
-/// whose definition names none has its call put to the person and sent, as before.
+/// whose definition names none has its call put to the person and sent.
 #[test]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
 fn a_worker_naming_no_class_is_unchanged_by_the_ones_declared() {
