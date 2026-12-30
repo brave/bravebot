@@ -116,13 +116,20 @@ about every time ([RUN-6](tools/run.md#RUN-6)).
 `verified-by: bravebot_agent::turn::reading_a_quarantined_file_by_reference_names_a_processor_whatever_the_context_holds`
 
 <a id="PROC-5"></a>
-### PROC-5: the output is never shown to the planner
+### PROC-5: the output is never shown to the planner without the release another quarantined result takes
 
-It is presented like any other untrusted content: a reference, and nothing else. A session started
-with quarantine off is not offered `spawn_processor` ([QUARANTINE-3](quarantine-off.md#QUARANTINE-3)).
+It is presented like any other untrusted content: a reference, and nothing else. The one way its text
+reaches the planner is the release `vet_content` makes of a slot, where a person approves it, a
+bypassing mode or a check answers it, or a call asked for that release with `read: true`
+([VET-6](tools/vet-content.md#VET-6)). A released answer is still held to the file the call was about
+([PROC-6](#PROC-6)), and its remark is still kept beside the document and reaches no model. A session
+started with quarantine off is not offered `spawn_processor`
+([QUARANTINE-3](quarantine-off.md#QUARANTINE-3)).
 
 `verified-by: bravebot_agent::turn::the_planner_is_told_the_shape_of_what_a_processor_produced`
 `verified-by: bravebot_agent::turn::what_a_processor_says_reaches_the_person_and_no_model`
+`verified-by: bravebot_agent::turn::an_unscreened_unattended_processor_that_asks_to_read_is_handed_the_answer_and_not_the_remark`
+`verified-by: bravebot_agent::turn::a_released_answer_is_written_only_over_the_file_it_is_about_and_keeps_its_remark`
 
 <a id="PROC-6"></a>
 ### PROC-6: an answer is for one document, and belongs only where the planner said
@@ -163,6 +170,7 @@ not the bytes of the file it reads.
 
 `verified-by: bravebot_agent::turn::an_answer_about_nothing_in_particular_can_be_written_nowhere`
 `verified-by: bravebot_agent::turn::an_answer_cannot_be_written_to_a_file_it_is_not_about`
+`verified-by: bravebot_agent::turn::a_released_answer_is_written_only_over_the_file_it_is_about_and_keeps_its_remark`
 `verified-by: bravebot_agent::manifest::a_planned_answer_about_nothing_in_particular_is_written_nowhere`
 `verified-by: bravebot_agent::manifest::a_planned_answer_cannot_be_written_to_a_file_it_is_not_about`
 `verified-by: bravebot_agent::manifest::a_second_transform_does_not_find_a_document_for_an_answer`

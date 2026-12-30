@@ -71,7 +71,7 @@ to ask about a file it may not read. Under bypass the file is opened with the re
 
 ### Asking for the result in the same call
 
-A `fetch_url` call, a `search` or `list_files` call, and a call to a tool of an
+A `fetch_url` call, a `search`, `list_files` or `spawn_processor` call, and a call to a tool of an
 [MCP server](../customize/mcp-servers.md), can carry `read: true`. It asks for the result in the
 result of the call, without a `vet_content` call after it.
 The argument is offered only to a session that is offered `vet_content`, so a delegate or a definition
@@ -101,6 +101,11 @@ or `false`, and a call that
 gives anything else is refused before it is made. Asking this way saves the model round a
 `vet_content` call would have cost. [`run`](../reference/run-tool.md#reading-the-output-in-the-same-result)
 has the same argument for a program's output.
+
+On `spawn_processor` the result is the processor's answer. Releasing it changes nothing else about
+the call: the answer may still be written only to the file the call was about, and the processor's
+remark about it still goes to your screen and to no model. A call with `choose_upto` gives a number,
+which is never released.
 
 ## A picture or a PDF
 

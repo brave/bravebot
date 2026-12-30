@@ -5641,6 +5641,17 @@ fn a_processor_call_naming_its_references_wrongly_is_told_what_is_wrong() {
             "error: 'reads' takes an array rather than a string holding one, e.g. \
                      \"reads\": [\"ref:0\"]",
         ),
+        // A boolean or null `read` is the declared argument, not `reads` under another name.
+        (
+            json!({"instruction": "redo it", "read": true}),
+            "error: 'reads' is required and must be an array of reference names, e.g. \
+                     \"reads\": [\"ref:0\"]",
+        ),
+        (
+            json!({"instruction": "redo it", "read": null}),
+            "error: 'reads' is required and must be an array of reference names, e.g. \
+                     \"reads\": [\"ref:0\"]",
+        ),
         (
             json!({"instruction": "redo it"}),
             "error: 'reads' is required and must be an array of reference names, e.g. \

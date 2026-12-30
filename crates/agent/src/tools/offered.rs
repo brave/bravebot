@@ -334,7 +334,7 @@ fn spawn_processor_description(beside: &dyn Fn(&str) -> bool) -> String {
          returned reference with write_file as contents_ref. Nobody reads it first, so ask for the \
          whole document and nothing else."
     } else {
-        "You are not shown its output."
+        "You are not shown its output unless it is released to you."
     };
 
     // What it says about a summary, a translation or other text made from content the planner was
@@ -837,7 +837,10 @@ fn state_what_is_beside_names(tools: &mut [Tool], names: &[String]) {
                 tool.function.description =
                     tool.function.description.replacen(RULE_OR_REMEMBER, "", 1);
             }
-            "spawn_processor" => tool.function.description = spawn_processor_description(&beside),
+            "spawn_processor" => {
+                tool.function.description = spawn_processor_description(&beside);
+                remove_read_without_vet_content(tool, &beside);
+            }
             "read_output" => tool.function.description = read_output_description(&beside),
             "fetch_url" => state_fetch_url_beside(tool, &beside),
             "web_search" => {
@@ -936,6 +939,12 @@ const READ_A_WALK: &str = "Release a quarantined result here as vet_content woul
 /// one reference or as one per entry depending on who answers vet_content (LIST-2).
 const READ_A_LISTING: &str = "Release a quarantined listing here as vet_content would; kept \
                               back or too long, it is still references. Defaults to false.";
+
+/// What `read` says on `spawn_processor`: [`READ_A_WALK`] for a processor's answer. A call with
+/// `choose_upto` gives a number and no answer, so there is nothing of it to release (PROC-16).
+const READ_AN_ANSWER: &str = "Release the answer here as vet_content would; kept back or too \
+                              long, it is still a reference. Ignored with choose_upto. Defaults \
+                              to false.";
 
 /// `read` asks for the release `vet_content` makes, so a list without it has nothing for the
 /// argument to ask.
@@ -1658,6 +1667,10 @@ fn table(
                                         summary, translation or explanation, name the form and \
                                         length. Give the symptom, not an unverified remedy. It \
                                         knows only this and the references."
+                    },
+                    "read": {
+                        "type": "boolean",
+                        "description": READ_AN_ANSWER
                     }
                 },
                 "required": ["reads", "instruction"]

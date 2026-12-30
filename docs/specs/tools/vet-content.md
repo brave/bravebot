@@ -373,14 +373,14 @@ never in a result, which a planner could aim at.
 `verified-by: bravebot_browser::tools::no_description_says_a_person_answers_vet_content`
 
 <a id="VET-6"></a>
-### VET-6: a fetch, a web search, a search, a listing or a server's tool may ask for its result to be released in the same result, and gets it where the mode or a check answers
+### VET-6: a fetch, a web search, a search, a listing, a server's tool or a processor call may ask for its result to be released in the same result, and gets it where the mode or a check answers
 
-`read: true` on a `fetch_url`, `web_search`, `search` or `list_files` call, or on a call to a server's
-tool, asks for what the call returned in the result that returned it. For `search` and `list_files` that is a
+`read: true` on a `fetch_url`, `web_search`, `search`, `list_files` or `spawn_processor` call, or on a
+call to a server's tool, asks for what the call returned in the result that returned it. For `search` and `list_files` that is a
 result quarantined because the walk reached a path nobody vouched for
 ([SEARCH-2](search.md#SEARCH-2), [LIST-2](list-files.md#LIST-2)); a result the planner may already
 read is shown as it would be without the argument. It is offered only on a list that holds `vet_content`, so a delegate
-and a definition that leaves the tool out are not offered it. A `read` given to `fetch_url`, `search` or `list_files` there
+and a definition that leaves the tool out are not offered it. A `read` given to `fetch_url`, `search`, `list_files` or `spawn_processor` there
 is still checked to be a boolean and releases nothing, and one given to a server's tool is sent as
 written, since this process did not offer it. A `web_search` call is released as a `fetch_url` call is,
 on the same path, and a `read` on it that is not a boolean is refused before a question is put or a
@@ -388,7 +388,7 @@ request is sent ([WEBSEARCH-9](web-search.md#WEBSEARCH-9)). A server's tool is o
 lists no argument named `read` itself ([MCP-16](../mcp.md#MCP-16)).
 
 The content is quarantined as [FETCH-1](fetch-url.md#FETCH-1), [SEARCH-2](search.md#SEARCH-2),
-[LIST-2](list-files.md#LIST-2) or [MCP-1](../mcp.md#MCP-1) has it and then released by this tool's
+[LIST-2](list-files.md#LIST-2), [MCP-1](../mcp.md#MCP-1) or [SPAWN-3](spawn-processor.md#SPAWN-3) has it and then released by this tool's
 own path: the same check, where one is made, the same release of the
 slot and the same promotion, so the label is the one a `vet_content` call on that slot gives it. The
 slot keeps its name and the result gives it beside the text. A listing that asks to read, where the
@@ -423,7 +423,7 @@ which stays in every later request, as [RUN-21](run.md#RUN-21) says of `read_out
 states no size, the result says the cap and gives no figure. For a `fetch_url` call, and only on a
 list that holds `run`, the result also names `run` with `curl` piped to a filter such as `grep` or
 `head`, and `read: true`, as the way to see part of the page. A `web_search`, a `search`, a
-`list_files` or a server's tool gets no such route, since `curl` is advice about a page. These
+`list_files`, a `spawn_processor` or a server's tool gets no such route, since `curl` is advice about a page. These
 sentences are decided from the size the slot states, the cap, the tool's name and the tools on the
 list, and never from a byte of the content. The `read` property of `fetch_url` and of `web_search`
 says in its description that a result longer than one result may hold, 16 KiB by default, still comes

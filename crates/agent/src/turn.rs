@@ -6380,6 +6380,26 @@ where
                     }
                 }
 
+                // Recorded here, where the slot is minted and before anything releases it,
+                // so a processor's answer released in this result is held to the same file
+                // as one that stays a reference.
+                if let Presentation::Quarantined(reference) = &presented {
+                    // An answer is for one file, however many the processor was given, so a
+                    // write of it goes there and nowhere else: a planner that assumed a second
+                    // answer was about a second file wrote a game's HTML into a Python script.
+                    if let Some(spec) = &output.answers_for {
+                        policy.answers_for(&reference.slot, spec, conversation.quarantine());
+                    }
+                    // What the processor said about that document, kept beside it rather
+                    // than only reported. The remark enters the transcript here, where the
+                    // processor returns, and the question about writing the document comes
+                    // rounds later: a person was reading the diff with the claim about it
+                    // some way up the screen.
+                    if let Some(said) = &output.said {
+                        policy.came_with_a_remark(&reference.slot, said, conversation.quarantine());
+                    }
+                }
+
                 // A run that asked to read what it printed, where the answer read_output
                 // would get is already given. Released by read_output's own path and then
                 // presented as its result would be, so the label, the trail and what the
@@ -6397,8 +6417,8 @@ where
                 // printed nothing (RUN-24) and the trail says why no check was made.
                 let output_cap = task.output_cap.unwrap_or(tools::OUTPUT_CAP);
                 // Who answers a read of this result: read_output's answer for a run and a look at
-                // a job, and vet_content's for `fetch_url` and a server's tool, each asked of the
-                // list that holds the release the read makes a round early.
+                // a job, and vet_content's for every other call that takes `read`, each asked of
+                // the list that holds the release the read makes a round early.
                 let a_run = output.tool == "run" || output.tool == "job_output";
                 let read_gate = if a_run {
                     read_output_is()
@@ -6808,25 +6828,6 @@ where
                                 attached.push((picture, output.picture_key.clone()));
                             }
                         }
-                        // An answer is for one file, however many the processor was given.
-                        // Recorded here, where the slot is minted, so a write of it goes there
-                        // and nowhere else: a planner that assumed a second answer was about a
-                        // second file wrote a game's HTML into a Python script.
-                        if let Some(spec) = &output.answers_for {
-                            policy.answers_for(&reference.slot, spec, conversation.quarantine());
-                        }
-                        // And what the processor said about that document, kept beside it
-                        // rather than only reported. The remark enters the transcript here,
-                        // where the processor returns, and the question about writing the
-                        // document comes rounds later: a person was reading the diff with
-                        // the claim about it some way up the screen.
-                        if let Some(said) = &output.said {
-                            policy.came_with_a_remark(
-                                &reference.slot,
-                                said,
-                                conversation.quarantine(),
-                            );
-                        }
                         // The bytes exist here, unlike a deferred read, so the person watching
                         // is shown what the planner is not. It is their workspace; they are the
                         // only party who can tell whether this is the right file at all.
@@ -6918,9 +6919,10 @@ where
                             )
                         };
                         let advice = advice_beside(state.beside);
-                        // `read: true` asked of `fetch_url` or a server's tool that still came
-                        // back as a reference: said once, so it does not read as an unexplained
-                        // quarantine. Nothing for a run, whose sentence is `run_advice`'s.
+                        // `read: true` asked of `fetch_url`, a server's tool or a processor
+                        // that still came back as a reference: said once, so it does not read as
+                        // an unexplained quarantine. Nothing for a run, whose sentence is
+                        // `run_advice`'s.
                         let not_returned = if a_run {
                             String::new()
                         } else {

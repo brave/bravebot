@@ -52,7 +52,7 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`write_file`](write-file.md) | `path`, `path_ref`, `contents_ref` | `contents` | confirmation |
 | [`edit_file`](edit-file.md) | `path`, `path_ref`, `replace_all`, `cell`, `cell_action`, `cell_type` | `old_text`, `new_text`, `edits` | confirmation |
 | [`apply_checkout`](../checkouts.md#CHECKOUT-14) | `checkout`, `paths` | none | the files brought back, one confirmation each |
-| [`spawn_processor`](spawn-processor.md) | `reads`, `about`, `choose_upto` | `instruction` | a reference |
+| [`spawn_processor`](spawn-processor.md) | `reads`, `about`, `choose_upto`, `read` | `instruction` | a reference |
 | [`spawn_agent`](spawn-agent.md) | `kind`, `mcp_servers` | `task`, `each` | one report per delegate |
 | [`run`](run.md) | every stage's program and arguments, `directory`, `background`, `deadline_seconds`, `stdin_ref` | standard input | a reference |
 | [`read_output`](read-output.md) | the reference naming the result, `offset`, `pattern` | none | the bytes, if a person allows it |
@@ -145,8 +145,9 @@ front of the program, and, in the mode where
 [CMDLINE-17](command-line.md#CMDLINE-17) accepts it, that `NAME=$VAR` and
 `NAME="$(cmd)"` are accepted there too. An argument given as `null` reads as absent. A server's
 tool is not checked, and neither is a name a tool reads to give its own answer: `path_ref` for
-`watch_file`, `download_url`, and `image_generate`, `read` for `fetch_url` where `vet_content` is not offered, `read`
-for `spawn_processor` ([SPAWN-5](spawn-processor.md#SPAWN-5)), and `stop` for `schedule_next` in
+`watch_file`, `download_url`, and `image_generate`, `read` for `fetch_url` and `spawn_processor` where
+`vet_content` is not offered, `read` for `spawn_processor` as its misnamed `reads`
+([SPAWN-5](spawn-processor.md#SPAWN-5)), and `stop` for `schedule_next` in
 a turn arranging a look ([SCHED-4](schedule-next.md#SCHED-4)).
 
 A call to a built-in the turn holds back and has not loaded ([TOOL-8](#TOOL-8)) is refused as an
@@ -403,8 +404,9 @@ after the step that loads it. Where `request_path` is neither offered nor held b
 a failed step names no `request_path`, and where `apply_checkout` is neither, the note of a kept
 checkout says only where the files stay until the person brings them back another way.
 
-`search` and `list_files` lose their `read` argument where the list lacks `vet_content`, since
-`read` asks for the release `vet_content` makes ([VET-6](vet-content.md#VET-6)).
+`search`, `list_files` and `spawn_processor` lose their `read` argument where the list lacks
+`vet_content`, since `read` asks for the release `vet_content` makes
+([VET-6](vet-content.md#VET-6)).
 
 `job_output` names `read_output` in its `read` argument only where the list holds it, as `run`
 does ([RUN-22](run.md#RUN-22)).

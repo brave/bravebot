@@ -3663,10 +3663,10 @@ pub(crate) fn read_ahead<S: Sink>(
 /// answer it in a way a spec pins, so a call naming one reaches the tool rather than this check.
 ///
 /// `watch_file` and `download_url` read `path_ref` to refuse a real reference with their own
-/// sentence and let a blank one by. `fetch_url` reads `read` in a turn whose schema lost it for
-/// want of `vet_content`, and keeps the page as a reference. `spawn_processor` reads `read` to say
-/// the argument is `reads` (SPAWN-5). `schedule_next` takes `stop` from a turn arranging a look,
-/// whose schema does not offer it, and does not read it there (SCHED-4).
+/// sentence and let a blank one by. `fetch_url` and `spawn_processor` read `read` in a turn whose
+/// schema lost it for want of `vet_content`, and keep the result as a reference; `spawn_processor`
+/// also reads it to say the argument is `reads` (SPAWN-5). `schedule_next` takes `stop` from a
+/// turn arranging a look, whose schema does not offer it, and does not read it there (SCHED-4).
 const READ_THOUGH_UNDECLARED: &[(&str, &str)] = &[
     ("watch_file", "path_ref"),
     ("download_url", "path_ref"),
@@ -16296,7 +16296,12 @@ fn bounded(text: &str, cap: usize) -> Option<String> {
 /// sentence. Told only that `reads` is required, a planner that had sent `read` holding a string
 /// sent the same call again word for word.
 fn unreadable_reads(arguments: &Value) -> &'static str {
-    match (arguments.get("reads"), arguments.get("read")) {
+    // A boolean `read` is the declared argument (SPAWN-7) and a null one reads as absent, so
+    // neither is a misnamed `reads`.
+    let misnamed = arguments
+        .get("read")
+        .filter(|sent| !sent.is_boolean() && !sent.is_null());
+    match (arguments.get("reads"), misnamed) {
         (None, Some(sent)) if sent.is_string() => {
             "error: the argument is 'reads', not 'read', and it takes an array rather than a \
              string holding one, e.g. \"reads\": [\"ref:0\"]"
@@ -16431,7 +16436,9 @@ fn request_denied(
 ///
 /// The tool that makes an untrusted workspace workable. Everything the planner cannot read, a
 /// processor can, and everything a processor produces the planner still cannot read: what comes
-/// back is a reference, exactly as a read of an untrusted file is.
+/// back is a reference, exactly as a read of an untrusted file is. A call that asked to `read` is
+/// marked so here, and the turn releases the reference's content as `vet_content` would, or does
+/// not (VET-6).
 ///
 /// Nothing here decides anything from content. The references are names the driver handed out,
 /// the instruction is the planner's, and the label on the result is computed by the kernel from
@@ -16457,6 +16464,12 @@ fn spawn_processor<S: Sink>(
                 + write_it_yourself(tools.beside),
         );
     }
+    // The planner's own boolean, checked before a reference is opened and after `reads`, so a
+    // call that sent its references under this name is told about `reads`.
+    let read_asked = match read_asked_of(arguments) {
+        Ok(read_asked) => read_asked,
+        Err(refusal) => return *refusal,
+    };
 
     let mut reads = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -16659,6 +16672,7 @@ fn spawn_processor<S: Sink>(
                 .waiting(waited)
                 .of_content();
             produced.answers_for = Some(spec.clone());
+            produced.read_asked = read_asked;
             produced.said = done.note;
             produced.substituted = done.substituted;
             produced
