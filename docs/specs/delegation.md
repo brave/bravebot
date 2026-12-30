@@ -3691,7 +3691,8 @@ parent with nothing left does, and nothing starts. The figure must be public and
 after the integrity gate has passed, as a private `budget` is refused.
 
 The driver says in the call's result what it did: the cap, the share, and the entries of `each`,
-counted from one, whose bound the share lowered. Where the run holds no budget of its own and the
+counted from one, whose bound the share lowered, or, for a call with no `each`, that it lowered
+the delegate's. Where the run holds no budget of its own and the
 call names no `total_budget`, the result says what the delegates may spend between them, the sum of
 the figures the kernel left them with, or that one has none and the sum is not bounded. The sum is
 read from the delegates' budgets after the gate, and nothing a delegate wrote.
@@ -3706,6 +3707,7 @@ has asked for sixteen million without being told.
 `verified-by: bravebot_core::policy::a_private_total_budget_cannot_direct_a_delegate`
 `verified-by: bravebot_core::policy::a_fallen_run_is_refused_before_a_calls_total_budget_is_read`
 `verified-by: bravebot_agent::turn::a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_lowered_bound_of_a_call_without_each_names_no_entry`
 `verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
 

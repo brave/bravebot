@@ -17018,14 +17018,20 @@ fn spawn_agent<S: Sink, R: Reporter>(
         .iter()
         .map(|entry| entry.budget.clone().or_else(|| budget.clone()))
         .collect();
+    // What each entry of `each` names for itself. A call with no `each` hands the gate no entries,
+    // so a refusal of it names none (AGENT-5).
+    let entries: &[Entry] = match arguments.get("each") {
+        Some(_) => &tasks,
+        None => &[],
+    };
     let kinds: Vec<Option<Labelled<String>>> =
-        tasks.iter().map(|entry| entry.kind.clone()).collect();
-    let own_models: Vec<Option<Labelled<String>>> = tasks
+        entries.iter().map(|entry| entry.kind.clone()).collect();
+    let own_models: Vec<Option<Labelled<String>>> = entries
         .iter()
         .map(|entry| entry.model.clone().flatten())
         .collect();
     let own_budgets: Vec<Option<Labelled<u64>>> =
-        tasks.iter().map(|entry| entry.budget.clone()).collect();
+        entries.iter().map(|entry| entry.budget.clone()).collect();
     let temperatures = match temperature_asked(arguments, tasks.len()) {
         Ok(temperatures) => temperatures,
         Err(refusal) => return Produced::problem(refusal),
@@ -17094,7 +17100,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
         // Gated once per delegate rather than once per call. A fan-out is several runs, and a
         // gate that saw one of them would be approving the others on the strength of a sibling.
         let spec = match policy.before_delegate_or_wait(
-            kinds[n].as_ref().unwrap_or(&kind),
+            entry.kind.as_ref().unwrap_or(&kind),
             task,
             keeping.as_ref(),
             bravebot_core::policy::DelegateChoices {
@@ -17375,6 +17381,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
     let body = match budget_sentence(
         budget_figure(arguments, "total_budget").ok().flatten(),
         tasks.len(),
+        arguments.get("each").is_some(),
         &lowered,
         &budgets,
         tools.budget_left.is_some(),
@@ -17548,13 +17555,15 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
 /// nothing to add (DELEGATE-69).
 ///
 /// With a `total_budget` it names the cap, the share each delegate got and the 1-based entries of
-/// `each` whose bound the share lowered. With none, and a run that holds no budget of its own to
+/// `each` whose bound the share lowered, or, where the call has no `each`, that it lowered the
+/// delegate's. With none, and a run that holds no budget of its own to
 /// bound them, it gives the sum of the figures the delegates were left carrying, or says that
 /// some carries none so the sum is not bounded. Built from the figures the kernel left each
 /// delegate with, and from nothing a delegate or a definition file wrote.
 fn budget_sentence(
     total: Option<u64>,
     asked: usize,
+    has_each: bool,
     lowered: &[usize],
     budgets: &[Option<u64>],
     parent_has_budget: bool,
@@ -17564,6 +17573,7 @@ fn budget_sentence(
             let share = bravebot_core::policy::share_of_total(total, asked);
             let which = match lowered {
                 [] => "It lowered no delegate's bound.".to_string(),
+                _ if !has_each => "It lowered the delegate's bound.".to_string(),
                 [one] => format!("It lowered the bound of entry {one} of 'each'."),
                 several => format!(
                     "It lowered the bounds of entries {} of 'each'.",
