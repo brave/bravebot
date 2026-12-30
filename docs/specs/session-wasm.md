@@ -29,14 +29,14 @@ Not here: the TypeScript adapter that gives these objects the interface of [sess
 
 Each call passes straight to the client's own call, and what the client answers crosses as JSON text: a result as the JSON of the client's value, a view as the JSON of the view the client holds, whole, and a payload in it as the JSON the bridge sent. A change to the view reaches a listener with no argument, and the listener reads the view when it asks. What the client refuses, retries, orders and keeps is the client's, and the binding branches on none of a row's content.
 
-**Why.** A rule written here would be a second copy of one the phone has already, which is what moving the desktop onto this client is meant to end ([SHARE-001](../best-practices/shared-implementation.md#SHARE-001)). A binding that read a row would make a decision by content ([LAYER-2](layering.md#LAYER-2)).
+**Why.** A rule written here would be a second copy of one the phone has already, and two copies of a rule can disagree ([SHARE-001](../best-practices/shared-implementation.md#SHARE-001)). A binding that read a row would make a decision by content ([LAYER-2](layering.md#LAYER-2)).
 
 `verified-by: by-construction (crates/session-wasm/smoke/smoke.mjs, which make check-session-wasm runs against the built module, describes a host, starts a session, sends, reads the view on demand and shows a listener is told with no argument; and crates/session-wasm/src/session.rs has no match on a row)`
 
 <a id="WASM-2"></a>
 ### WASM-2: a function JavaScript hands over is kept by number, and the crate has no `unsafe` code
 
-The client wants a transport and a timer that are `Send + Sync`, and a JavaScript function is neither. Each function is kept in a table of the thread under a number, and the client holds the number. A function is let go of when its listener is unsubscribed and when `release` is called for the client, which the caller does once the connection has ended and never from inside a callback of the client. A call of a function that throws gives the client an error to handle, and a hook that throws is not a failure of the client.
+The client wants a transport and a timer that are `Send + Sync`, and a JavaScript function is neither. Each function is kept in a table of the thread under a number, and the client holds the number. A function is let go of when its listener is unsubscribed and when `release` is called for the client, which the caller does once the connection has ended and never from inside a callback of the client. A `write` that throws gives the client an error to handle. A `close`, a `cancel`, a listener or a hook that throws is not a failure of the client, and the client has no way to be told of it. A `schedule` that throws starts no timer, so the request it was for fails as one past its deadline does, a turn later.
 
 **Why.** `unsafe impl Send` and `Sync` for a JavaScript handle would put an `unsafe` site in a crate whose root forbids it ([LAYER-4](layering.md#LAYER-4)), and would claim a thread safety that the single JavaScript thread only happens to have.
 
