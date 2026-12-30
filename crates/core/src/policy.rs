@@ -6337,8 +6337,9 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     }
 
     /// Record how a delegate's question ended. A word, the delegate's number and which question it
-    /// was, nothing the planner wrote. `n` is `None` where the call was released before the
-    /// question was put, which has no number.
+    /// was, nothing the planner wrote. `n` is `None` where the call ended before the question was
+    /// put, which has no number: the turn was cancelled, the delegate was asked to stop, or its
+    /// questions were closed.
     pub fn record_delegate_answer(
         &mut self,
         id: crate::delegate::DelegateId,
