@@ -645,8 +645,9 @@ const RECORDS_TOLD: &str = " It is kept as dated records. Add to it at the end a
      it no longer holds, and `supersedes=N`, which replaces the record started by the Nth record \
      line of the file, counting from 1. A line `<!-- deleted id=N -->` means the person deleted \
      record N. To answer for a day, use the records that had started by then, had not reached \
-     their `invalid_at`, are not deleted and are not superseded by a record that had started, \
-     together with any text before the first record line, which always holds.";
+     their `invalid_at`, are not deleted and are not superseded by a record that is not deleted \
+     and had started, together with any text before the first record line, after a deletion \
+     line, or from a line like either that is not written this way, which always holds.";
 
 /// The record for one directory, inside the state directory.
 pub struct Record {
@@ -1175,8 +1176,10 @@ mod tests {
     /// was before. Neither sentence holds anything the file does.
     ///
     /// Rejects: the format told to a definition that did not ask for it, told of a memory that is
-    /// withheld, left out for an empty memory that is about to be written, and a sentence that
-    /// differs with the file's bytes.
+    /// withheld, left out for an empty memory that is about to be written, a sentence that
+    /// differs with the file's bytes, and a selection rule other than the one
+    /// [`records::Parsed::holding_on`] applies, under which a deleted correction would still hide
+    /// the record it replaced or the text after a deletion line would not count.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn only_an_offered_memory_kept_as_records_is_told_the_format() {
@@ -1208,6 +1211,11 @@ mod tests {
             assert!(!plain.contains("valid_from"), "{plain}");
             assert_eq!(records, format!("{plain}{RECORDS_TOLD}"));
             assert!(!records.contains("a secret"), "{records}");
+            assert!(
+                records.contains("not superseded by a record that is not deleted and had started"),
+                "{records}"
+            );
+            assert!(records.contains("after a deletion line"), "{records}");
         }
         assert_eq!(said(true, false), said(false, false));
         assert!(!said(true, false).contains("valid_from"));

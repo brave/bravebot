@@ -348,8 +348,9 @@ The staging server listens on port 9000.
 
 `valid_from` is the first date a record holds on. `invalid_at=<date>` is the first date it no longer
 does, and `supersedes=<number>` replaces an earlier record from the new one's `valid_from`. Records
-are numbered from 1 in the order they appear. Notes written before the first record have no dates and
-always hold.
+are numbered from 1 in the order they appear. A deleted record replaces nothing, so the record it
+replaced holds again. Notes written before the first record or after a deletion line have no dates
+and always hold.
 
 [`/memory show` and `/memory delete`](../reference/commands.md#memory) read the records as of a date
 and mark one deleted. bravebot does not filter what the run reads: the run sees the whole file and is
