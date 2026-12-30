@@ -1,9 +1,9 @@
 //! A stored recipe's `parallel` block ([RECIPE-10](../../../../docs/specs/recipes.md#RECIPE-10)).
 //!
 //! The model requests are the slow part, so they alone run at the same time. The run's own thread
-//! reads, gates and stores; each transform in flight gets a thread, a branch of the policy and the
-//! slots to read, and nothing it can change. What the policy branches record is replayed into the
-//! trail in branch order once they are all back.
+//! reads and stores; each transform in flight gets a thread, a branch of the policy and the slots
+//! to read, and nothing it can change. The gates of its request run on that branch, and what the
+//! branches record is replayed into the trail in branch order once they are all back.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;

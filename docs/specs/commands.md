@@ -315,7 +315,8 @@ cannot carry what it stands for: it is put back before the argument is taken, a 
 ([pasting.md](pasting.md#PASTE-6)) and a dropped file to its name
 ([dropping.md](dropping.md#DROP-4)). Where the argument is sent, which is `/btw`, `/manifest` and
 `/loop`, a marker the request can carry stays in it as it was typed and what it stands for goes with
-it, which is this rule rather than an exception to it.
+it, which is this rule rather than an exception to it. `/workflow` sends nothing and keeps the
+marker as well, so that it can refuse the line ([RECIPE-14](recipes.md#RECIPE-14)).
 
 A file dropped on a `/btw` typed while a turn runs is refused and not carried, because reading it
 records a rule in the map the turn is answering into (CMD-8). That refusal is pinned by the test

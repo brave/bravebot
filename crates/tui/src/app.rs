@@ -549,6 +549,9 @@ enum Carries {
     /// `/loop`, `/agent` and `/plan`. A tick is an ordinary turn, so its first one carries the pictures and
     /// the files the person named exactly as the prompt they typed them into would have, and an
     /// addressed run is a turn of the session's own.
+    ///
+    /// `/workflow` as well, which sends nothing: it refuses a line holding a picture or a file
+    /// (RECIPE-14), so both have to reach it.
     Everything,
     /// Bytes and nothing else, because what answers the line is one request and no turn.
     ///
@@ -565,7 +568,7 @@ enum Carries {
 
 /// What the line is, read off the line: both callers have one and neither knows any more than that.
 fn carries(line: &str) -> Carries {
-    if [LOOP_COMMAND, AGENT_COMMAND, PLAN_COMMAND]
+    if [LOOP_COMMAND, AGENT_COMMAND, PLAN_COMMAND, WORKFLOW_COMMAND]
         .iter()
         .any(|command| argument_to(line, command).is_some())
     {

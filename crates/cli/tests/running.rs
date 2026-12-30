@@ -21590,6 +21590,8 @@ fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
             "--trust-workspace",
         ),
         (&["--bg", "say hello", "--trace"][..], "--trace"),
+        (&["--bg", "say hello", "--recipe", "tidy"][..], "--recipe"),
+        (&["--bg", "--recipe", "tidy"][..], "--recipe"),
         (&["--bg", "say hello", "--json"][..], "--json"),
         (&["--bg", "say hello", "--json-stream"][..], "--json-stream"),
         (
@@ -24575,8 +24577,12 @@ fn answered_a_recipe_plan(mode: &str) -> (String, bool) {
 fn piped_text_cannot_answer_a_recipes_plan() {
     let (said, wrote) = answered_a_recipe_plan("piped");
     assert!(!wrote, "piped text approved the plan: {said}");
+    // A run still waiting at the deadline was not refused, so it fails here rather than passing as
+    // a status that is not zero.
     assert!(
-        said.lines().next().is_some_and(|status| status != "0"),
+        said.lines()
+            .next()
+            .is_some_and(|status| status != "0" && status != "still running"),
         "{said}"
     );
 

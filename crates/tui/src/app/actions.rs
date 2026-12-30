@@ -863,28 +863,20 @@ impl Held<'_> {
         }
     }
 
-    /// Run a recipe, as `/workflow run <name> [name=value]` asks (RECIPE-14). The words are split
-    /// on spaces, so a value holding one is left out and typed when the run asks for it.
+    /// Run a recipe, as `/workflow run <name> [name=value]` asks (RECIPE-14).
     pub(super) fn workflow(
         &mut self,
         terminal: &mut Tty,
         config: &Config,
         rest: &str,
     ) -> io::Result<()> {
-        let mut words = rest.split_whitespace().map(str::to_string);
-        let (Some("run"), Some(name)) = (words.next().as_deref(), words.next()) else {
-            self.session.note(t!(workflow_usage));
-            return Ok(());
-        };
-        let words: Vec<String> = words.collect();
-        match bravebot_agent::recipe::Request::parse(&name, &words) {
+        match workflow_request(rest) {
             Ok(request) => {
-                let request = request.asking_for_missing();
                 let task = request.line();
                 self.plan_run(terminal, config, &task, &[], &[], Some(request))
             }
             Err(refused) => {
-                self.session.note(refused.to_string());
+                self.session.note(refused);
                 Ok(())
             }
         }
@@ -1348,6 +1340,20 @@ impl Held<'_> {
         self.stored.append_audit(self.session.turns, &events);
         Ok(())
     }
+}
+
+/// The recipe run the words after `/workflow` ask for, or what to tell the person about them
+/// (RECIPE-14). The words are split on spaces, so a value holding one is left out and typed when
+/// the run asks for it.
+fn workflow_request(rest: &str) -> Result<bravebot_agent::recipe::Request, String> {
+    let mut words = rest.split_whitespace().map(str::to_string);
+    let (Some("run"), Some(name)) = (words.next().as_deref(), words.next()) else {
+        return Err(t!(workflow_usage).to_string());
+    };
+    let words: Vec<String> = words.collect();
+    bravebot_agent::recipe::Request::parse(&name, &words)
+        .map(bravebot_agent::recipe::Request::asking_for_missing)
+        .map_err(|refused| refused.to_string())
 }
 
 #[cfg(test)]
@@ -2540,6 +2546,34 @@ mod tests {
             id: String::new(),
             take_consolidation: held.session.take_consolidation(),
             skipped_carry_over: held.session.take_skipped_carry_over(),
+        }
+    }
+
+    /// RECIPE-14. `run <name>` with the values the line gave builds a run that asks for the rest.
+    /// The regression it rejects is `asking_for_missing` dropped, so that a session refuses a
+    /// missing input instead of asking for it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_workflow_line_builds_a_run_that_asks_for_what_it_left_out() {
+        use bravebot_agent::recipe::Request;
+
+        let built = workflow_request("run tidy  target=notes.md").expect("a run");
+        let expected = Request::parse("tidy", &["target=notes.md".to_string()]).expect("parses");
+        assert_eq!(built, expected.asking_for_missing());
+    }
+
+    /// RECIPE-14. Words that are not `run <name> [name=value]` say what to type and start no run.
+    #[test]
+    fn a_workflow_line_that_is_not_a_run_is_refused() {
+        for rest in ["", "run", "list", "tidy", "start tidy"] {
+            assert_eq!(
+                workflow_request(rest),
+                Err(t!(workflow_usage).to_string()),
+                "{rest:?}"
+            );
+        }
+        for rest in ["run ../tidy", "run tidy notes.md"] {
+            assert!(workflow_request(rest).is_err(), "{rest:?}");
         }
     }
 }

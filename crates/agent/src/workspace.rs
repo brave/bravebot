@@ -12636,6 +12636,32 @@ mod tests {
         assert_eq!(workspace.holds_file(&denying, "done"), Ok(true));
     }
 
+    /// RECIPE-13. A link that lands on a name that is not text is refused where a `deny` rule about
+    /// reading is written, since no rule can be written about that name, and the name a lossy
+    /// conversion would give it is answered for as itself (PATH-003). Rejects the refusal dropped,
+    /// which leaves no name to check the rules against. The landing is declared, so this runs on a
+    /// host whose volume refuses the bytes.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_repeat_condition_answers_for_no_landing_that_is_not_text() {
+        use bravebot_core::permissions::{Anchors, Permissions};
+
+        let (_home, project) = home_and_project("repeat-not-text");
+        std::fs::write(project.join("alias"), "x").expect("the declared link");
+        std::fs::write(project.join("caf\u{fffd}"), "x").expect("the lookalike");
+        let workspace = Workspace::new(&project).expect("workspace");
+        let (denying, rejected) =
+            Permissions::parse(&["Read(secret)".to_string()], &[], &[], &Anchors::none());
+        assert!(rejected.is_empty(), "the rule did not parse");
+        let _declared = landing_is_not_text_for("alias");
+
+        assert!(workspace.holds_file(&denying, "alias").is_err());
+        assert_eq!(workspace.holds_file(&denying, "caf\u{fffd}"), Ok(true));
+        // With no rule about reading there is nothing the name could be covered by.
+        assert_eq!(workspace.holds_file(&Permissions::new(), "alias"), Ok(true));
+    }
+
     #[test]
     fn a_workspace_holding_home_can_still_write_its_other_files() {
         let (home, _) = home_and_project("holding-home-others");

@@ -6837,6 +6837,97 @@ fn a_parallel_block_starts_no_more_branches_than_at_once() {
     assert!(!bodies[0].1, "two requests were in flight under atOnce 1");
 }
 
+/// RECIPE-11. Under `all` no branch starts after one has failed. With `atOnce` 1 the second branch
+/// is waiting when the first fails, and the regression it rejects is its processor asked anyway.
+#[test]
+fn no_branch_starts_after_one_has_failed_in_a_block_that_joins_all() {
+    let scratch = Recipes::new("join-all-stops");
+    scratch.keep("both", &two_branches("all", 1));
+    scratch.put("second.md", "two\n");
+    let (config, received) = processors_by_instruction(&[("Rewrite second.", "TWO\n")], 1, 1, None);
+
+    let why = refused(scratch.run(&config, "both", &[], &mut RecordsEveryQuestion::default()));
+
+    assert!(why.contains("step 1"), "{why}");
+    let bodies: Vec<(String, bool)> = received.try_iter().collect();
+    assert!(bodies.is_empty(), "a processor was asked: {bodies:?}");
+    assert_eq!(scratch.file("second.md").as_deref(), Some("two\n"));
+}
+
+/// RECIPE-9, MODE-3. Plan mode refuses a recipe that writes before anybody is asked about its plan.
+/// The regression it rejects is a stored plan run without the refusal a planned one gets.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn plan_mode_refuses_a_recipe_that_writes_before_its_plan_is_put() {
+    use bravebot_agent::PermissionMode;
+
+    let scratch = Recipes::new("plan-mode");
+    scratch.keep("tidy", &tidy());
+    scratch.note("speling\n");
+    let (config, received) = processors(&["spelling\n"]);
+    let request = bravebot_agent::recipe::Request::parse("tidy", &["note=note.md".to_string()])
+        .expect("a request");
+    let mut asked = RecordsEveryQuestion::default();
+
+    let why = refused(manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &Workspace::new(scratch.work()).expect("workspace"),
+        &Task::from_recipe(request)
+            .with_home(Some(scratch.home()))
+            .with_permission_mode(PermissionMode::Plan),
+        &mut bravebot_agent::Confining::new(&mut asked, PermissionMode::Plan, false),
+        &mut bravebot_agent::IgnoreReports,
+        &mut RecordingSink::new(),
+        TrustStore::new(scratch.work()),
+        &bravebot_core::cancel::Cancel::new(),
+    ));
+
+    assert!(why.contains("plan mode"), "{why}");
+    assert!(
+        asked.plans.is_empty(),
+        "the plan was put: {:?}",
+        asked.plans
+    );
+    assert!(asked.writes.is_empty());
+    assert!(received.try_iter().next().is_none(), "a model was asked");
+    assert_eq!(scratch.read_note(), "speling\n");
+}
+
+/// RECIPE-4. A recipe file past 256 KiB, and a directory where the file would be, are refused with
+/// nothing run. The regressions it rejects are a file of any size read whole and a pipe or device
+/// opened as a recipe.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_recipe_that_is_too_large_or_not_a_file_is_refused() {
+    let scratch = Recipes::new("bounds");
+    let recipes = scratch.home().join("recipes");
+    let mut large = tidy().to_string();
+    large.push_str(&" ".repeat(256 * 1024 + 1 - large.len()));
+    std::fs::write(recipes.join("large.json"), &large).expect("write");
+    std::fs::create_dir(recipes.join("folder.json")).expect("folder");
+    // A read of a directory fails by itself. A read of this device succeeds and returns nothing, so
+    // only the check of the file's kind gives the same refusal.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/dev/null", recipes.join("device.json")).expect("link");
+    scratch.note("speling\n");
+    let (config, received) = processors(&["spelling\n"]);
+
+    for (name, said) in [
+        ("large", "too large to be a recipe"),
+        ("folder", "could not be read"),
+        #[cfg(unix)]
+        ("device", "could not be read"),
+    ] {
+        let mut asked = RecordsEveryQuestion::default();
+        let why = refused(scratch.run(&config, name, &["note=note.md"], &mut asked));
+        assert!(why.contains(said), "{name}: {why}");
+        assert!(asked.plans.is_empty(), "{name}: the plan was put");
+    }
+    assert!(received.try_iter().next().is_none(), "a model was asked");
+    assert_eq!(scratch.read_note(), "speling\n");
+}
+
 /// RECIPE-11. Under `all` a failed branch fails the run and no action follows the block. The
 /// regression it rejects is the surviving branch's result written after a sibling failed.
 #[test]

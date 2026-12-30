@@ -64,6 +64,7 @@ levels is refused. A recipe holds at most 50 steps, counted through its blocks, 
 
 `verified-by: bravebot_agent::recipe::an_unknown_key_at_any_level_is_refused`
 `verified-by: bravebot_agent::recipe::a_recipe_holds_at_most_fifty_steps`
+`verified-by: bravebot_agent::manifest::a_recipe_that_is_too_large_or_not_a_file_is_refused`
 
 <a id="RECIPE-5"></a>
 ### RECIPE-5: the inputs given are the inputs declared
@@ -113,6 +114,7 @@ No model is asked for a plan. The steps meet the checks a planner's plan does, a
 stops the run with no second attempt, and the person approves the plan on every run. The approval
 shows the recipe's name and input values as the task, and no planning model is reported.
 
+`verified-by: bravebot_agent::manifest::plan_mode_refuses_a_recipe_that_writes_before_its_plan_is_put`
 `verified-by: bravebot_agent::manifest::a_recipe_is_approved_and_run_with_no_planning_call`
 `verified-by: bravebot_agent::manifest::a_refused_plan_runs_no_step`
 `verified-by: bravebot_agent::manifest::a_recipe_that_fails_a_plan_check_runs_nothing`
@@ -132,15 +134,19 @@ person. The plan they approve names each step's block and branch.
 ### RECIPE-11: how the branches run
 
 Up to `atOnce` branches run together. Their `TRANSFORM` requests are made at the same time, and
-every read, gate and slot write is made by the run's own thread. Under `all` no branch starts after
-one has failed, those already started finish, and the run fails with no later step run. Under
-`allSettled` every branch runs, and each slot a failed branch was to fill holds a fixed sentence of
-the driver's saying so. A later `TRANSFORM` or `ANSWER` may read that sentence. A step that writes
-or sends it is refused.
+every file read and slot write is made by the run's own thread. The gates of a `TRANSFORM` request,
+the one before the processor and those on what it is sent and what it returns, run on the thread
+that makes the request, on a branch of the run's policy. What that branch records is joined to the
+run's record on the run's own thread, in the order the branches are listed. Under `all` no branch
+starts after one has failed, those already started finish, and the run fails with no later step run.
+Under `allSettled` every branch runs, and each slot a failed branch was to fill holds a fixed
+sentence of the driver's saying so. A later `TRANSFORM` or `ANSWER` may read that sentence. A step
+that writes or sends it is refused.
 
 `verified-by: bravebot_agent::manifest::the_branches_of_a_parallel_block_ask_at_the_same_time`
 `verified-by: bravebot_agent::manifest::a_parallel_block_starts_no_more_branches_than_at_once`
 `verified-by: bravebot_agent::manifest::a_failed_branch_stops_a_parallel_block_that_joins_all`
+`verified-by: bravebot_agent::manifest::no_branch_starts_after_one_has_failed_in_a_block_that_joins_all`
 `verified-by: bravebot_agent::manifest::a_failed_branch_leaves_its_siblings_running_under_all_settled`
 
 <a id="RECIPE-12"></a>
@@ -168,6 +174,7 @@ link takes out of the workspace, fails the run.
 `verified-by: bravebot_agent::manifest::a_repeat_stops_once_its_file_exists`
 `verified-by: bravebot_agent::manifest::a_repeat_whose_file_never_appears_fails_after_max_passes`
 `verified-by: bravebot_agent::workspace::a_repeat_condition_answers_for_no_denied_or_outside_path`
+`verified-by: bravebot_agent::workspace::a_repeat_condition_answers_for_no_landing_that_is_not_text`
 
 <a id="RECIPE-14"></a>
 ### RECIPE-14: `/workflow run` asks for the inputs its line leaves out
@@ -180,3 +187,8 @@ picture or file on it, and in the bots layout. `--recipe` asks for nothing and r
 input.
 
 `verified-by: bravebot_agent::manifest::a_recipe_run_from_a_session_asks_for_the_inputs_it_was_not_given`
+`verified-by: bravebot_tui::app::actions::a_workflow_line_builds_a_run_that_asks_for_what_it_left_out`
+`verified-by: bravebot_tui::app::actions::a_workflow_line_that_is_not_a_run_is_refused`
+`verified-by: bravebot_tui::app::tests::pasting::a_workflow_line_is_carried_out_and_not_sent`
+`verified-by: bravebot_tui::app::tests::pasting::a_picture_pasted_onto_a_workflow_line_is_refused`
+`verified-by: bravebot_tui::app::tests::dropping::a_file_dropped_onto_a_workflow_line_is_refused`
