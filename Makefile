@@ -86,7 +86,7 @@ help:
 	@echo "  make check-agent-client    Build and test the TypeScript session client against a real bravebot-rpc"
 	@echo "  make check-session-wasm    Check the session client for WebAssembly: it builds without its link feature, its tests pass, its graph reaches no link crate, and its module loads and plays a scripted host in Node"
 	@echo "  make session-wasm          Build the WebAssembly session client and its loader into dist/session-wasm (SESSION_WASM_OUT=...)"
-	@echo "  make check-sdk             Build and test the TypeScript SDK against a real bravebot"
+	@echo "  make check-sdk             Test the TypeScript and Python SDKs against a real bravebot"
 	@echo "  make check-mobile          Check the crates the phone apps link for the Android and iOS targets, and UniFFI's generator"
 	@echo "  make check-android         Build the Android app (Kotlin, lint, JVM tests, both build types), check that the :ui and :app sources use none of the listed APIs that keep content, and check the release APK holds no recorded session; needs the Android SDK, JDK 21 and NDK 27.1, and no device"
 	@echo "  make check-android-deps    Check the libraries the Android app ships against advisories and the licence list"
@@ -923,17 +923,20 @@ check-agent-client:
 	pnpm --dir packages/agent-client install --frozen-lockfile --ignore-scripts
 	pnpm --dir packages/agent-client run check
 
-# The TypeScript SDK under packages/sdk: its types, its build, and its tests, which run the real
+# The SDKs under packages/sdk (TypeScript: its types, its build, and its tests) and
+# packages/sdk-python (its tests, with the standard library alone). Both sets of tests run the real
 # bravebot binary against a model service of their own. The binary is built here because the tests
 # never build it themselves, and the path Cargo wrote it to is passed on as BRAVEBOT_BIN, so a target
-# directory configured elsewhere cannot make the tests run a different or older binary. The package
-# has its own lockfile and is not a pnpm workspace.
+# directory configured elsewhere cannot make the tests run a different or older binary. The
+# TypeScript package has its own lockfile and is not a pnpm workspace.
 .PHONY: check-sdk
 check-sdk:
 	ls packages/sdk/tests/*.test.ts >/dev/null
+	ls packages/sdk-python/tests/test_*.py >/dev/null
 	BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1 cargo build -p bravebot-cli --bin bravebot
 	pnpm --dir packages/sdk install --frozen-lockfile --ignore-scripts
-	bin="$$(node packages/sdk/scripts/built-binary.mjs)" && BRAVEBOT_BIN="$$bin" pnpm --dir packages/sdk run check
+	bin="$$(node packages/sdk/scripts/built-binary.mjs)" && BRAVEBOT_BIN="$$bin" pnpm --dir packages/sdk run check \
+		&& BRAVEBOT_BIN="$$bin" python3 -B -m unittest discover -t packages/sdk-python -s packages/sdk-python/tests
 
 # The crates the phone apps link, checked for the phone targets: the Android device and emulator
 # ABIs and the iPhone and its simulator, failing on a warning, so a crate the phone links stays clean
