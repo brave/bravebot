@@ -27,7 +27,7 @@ It does not cover what a skill file looks like or what any source is trusted for
 ## The sources
 
 <a id="INSTR-1"></a>
-### INSTR-1: fifteen sources kept as files, two more only when named, and no others
+### INSTR-1: fifteen sources kept as files, two more only when named or allowed, and no others
 
 The table lists the files read without being asked. Two more, `~/.agents/skills/<name>/SKILL.md` and
 `~/.claude/skills/<name>/SKILL.md`, apply to every project and are read only for a directory
@@ -1068,10 +1068,17 @@ description in front of the model and lets it load the skill, says where the ans
 none is, and has no default. Nothing inside the directory is read before the yes, and in the desktop
 window a turn is refused until each question is answered.
 
+**One press answers one question.** A held key repeats as separate presses, and the second
+directory's question takes the first one's place. The terminal client takes a `y` here only once a
+second has passed since the question was put and since the last `y`, and says so where it does not.
+The desktop window takes neither answer on a card for half a second after drawing it, so the second
+click of a double-click answers nothing.
+
 Nobody else is asked: a resumed session, a session whose permission mode answers the workspace
 questions (`--dangerously-skip-permissions`, which answers nothing about these two directories), a
 safe session ([CLI-22](cli.md#CLI-22)), the terminal client's line mode, a one-shot run, a client
-that puts no questions, and `doctor`. Each reads a directory a kept yes allows, except a safe
+that puts no questions, a client that attached a session view, which has no way to answer this one,
+and `doctor`. Each reads a directory a kept yes allows, except a safe
 session, which reads none. A directory nobody has answered for is not read.
 
 A session whose own folder holds one of the two, as one in the home directory does, also finds it
@@ -1091,7 +1098,9 @@ tools refuse the file, and no program a session starts may write the state direc
 
 **What is traced.** Each time skills are discovered, the trail says for each of the two directories
 that exists whether it was read, and why: named or not named in the setting, allowed or declined at
-the question, or unanswered. The line holds the directory's fixed name and a fixed reason.
+the question, unanswered, or passed over in whole or in part because it is reached through the
+working directory ([SKILL-3](skills.md#SKILL-3)). The line holds the directory's fixed name and a
+fixed reason.
 
 **Why.** A person who keeps skills for another agent does not learn of a setting they have never
 heard of. A yes to a question that names the directory is as much the person choosing it as naming it
@@ -1102,6 +1111,8 @@ asked once.
 `verified-by: bravebot_agent::skills::an_allowed_shared_skill_directory_is_read_now_and_later_and_a_declined_one_is_not`
 `verified-by: bravebot_agent::skills::a_shared_skill_directory_is_asked_about_only_where_there_is_something_to_answer`
 `verified-by: bravebot_agent::skills::a_shared_skill_directory_the_settings_decide_is_traced_as_theirs`
+`verified-by: bravebot_agent::skills::a_shared_skill_directory_passed_over_is_not_traced_as_read`
+`verified-by: bravebot_agent::skills::a_shared_directory_linked_to_the_other_is_read_at_home_where_either_name_is_allowed`
 `verified-by: bravebot_agent::safe::a_safe_session_asks_nothing_about_a_shared_skill_directory`
 `verified-by: bravebot_agent::incognito::a_yes_about_a_shared_skill_directory_is_not_written_down`
 `verified-by: bravebot_agent::skills::ending_a_session_drops_the_unwritten_shared_skill_answer_and_keeps_the_written_one`
@@ -1116,8 +1127,13 @@ asked once.
 `verified-by: bravebot_tui::trust_prompt::the_shared_skills_question_says_which_directory_and_whether_the_answer_is_kept`
 `verified-by: bravebot_ui_bridge::project_questions_tests::each_shared_skill_directory_is_asked_about_after_the_other_questions`
 `verified-by: bravebot_ui_bridge::project_questions_tests::a_shared_skill_answer_that_cannot_be_kept_holds_for_the_session`
-`verified-by: bravebot_ui_bridge::project_questions_tests::a_fork_takes_over_the_shared_skill_question_and_the_answers`
+`verified-by: bravebot_ui_bridge::project_questions_tests::a_fork_takes_over_the_shared_skill_question_and_no_unwritten_answer`
 `verified-by: bravebot_ui_bridge::project_questions_tests::a_session_that_cannot_be_asked_reads_no_shared_skill_directory`
+`verified-by: bravebot_ui_bridge::project_questions_tests::a_session_with_a_view_is_put_no_shared_skill_question`
+`verified-by: bravebot_ui_bridge::view::a_question_the_session_opens_with_is_not_pending_in_the_view`
+`verified-by: bravebot_tui::trust_prompt::one_held_y_answers_one_shared_skills_question`
+`verified-by: bravebot_tui::app::tests::shared_skills::clear_puts_the_shared_skills_question_to_the_new_session`
+`verified-by: bravebot_cli::running::doctor_reads_a_shared_skill_directory_a_kept_yes_allows`
 `verified-by: bravebot_ui_bridge::scope_tests::an_allowed_shared_skill_directory_widens_the_next_turns_scope`
 `verified-by: bravebot_cli::doctor::a_declined_shared_skill_directory_says_where_the_answer_is`
 

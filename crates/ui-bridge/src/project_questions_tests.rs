@@ -1120,6 +1120,61 @@ fn turns_read(bridge: &Bridge, session: &str) -> Vec<&'static str> {
     bravebot_agent::skills::shared_directories_allowed(&workspace)
 }
 
+/// A session view has no way to answer the question, so a client that attached one is put none and
+/// takes turns, with the directories left unread.
+#[cfg_attr(
+    windows,
+    ignore = "no home directory can be isolated by HOME on Windows"
+)]
+#[test]
+fn a_session_with_a_view_is_put_no_shared_skill_question() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    shared_skill_directories();
+    let project = test_profile::project("shared-viewed");
+    std::fs::create_dir_all(&project).unwrap();
+    let (mut bridge, events) = hearing();
+    let session = call(
+        &mut bridge,
+        "session.new",
+        json!({"directory": project.to_str().unwrap()}),
+    )
+    .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    call(
+        &mut bridge,
+        "session.view.start",
+        json!({"version": 1, "session": session}),
+    )
+    .unwrap();
+    let settled = call(
+        &mut bridge,
+        "trust.reply",
+        json!({"session": session, "trusted": true}),
+    )
+    .unwrap();
+    assert_eq!(settled["sharedSkillsQuestion"], Value::Null, "{settled}");
+    assert!(sent(&events, "shared-skills.request").is_empty());
+    assert!(bridge.open[&session].ready_for_work().is_ok());
+
+    // The order a kept yes to trusting the directory gives: the question is queued, and the view
+    // attaches after it.
+    let project = test_profile::project("shared-viewed-after");
+    std::fs::create_dir_all(&project).unwrap();
+    let (session, settled) = opened_and_trusted(&mut bridge, &project);
+    assert_ne!(settled["sharedSkillsQuestion"], Value::Null, "{settled}");
+    call(
+        &mut bridge,
+        "session.view.start",
+        json!({"version": 1, "session": session}),
+    )
+    .unwrap();
+    assert!(bridge.open[&session].ready_for_work().is_ok());
+}
+
 /// INSTR-18: each shared skill directory is a question of its own, put after the rules and the
 /// folders, and turns are refused until the last is answered. Only the yes is read, and the next
 /// session is asked nothing. Rejects one answer covering both directories, the question being put
@@ -1127,6 +1182,10 @@ fn turns_read(bridge: &Bridge, session: &str) -> Vec<&'static str> {
 #[expect(
     clippy::expect_used,
     reason = "a test fails by panicking and ignores cleanup"
+)]
+#[cfg_attr(
+    windows,
+    ignore = "no home directory can be isolated by HOME on Windows"
 )]
 #[test]
 fn each_shared_skill_directory_is_asked_about_after_the_other_questions() {
@@ -1311,14 +1370,14 @@ fn a_turn_reads_a_shared_directory_whose_yes_was_not_kept() {
 }
 
 /// INSTR-18: a fork takes over a shared skill question its parent had not answered, under an id of
-/// its own, and then holds what the parent had answered. Rejects a fork that drops the question and
-/// one that forgets an answer that was never written.
+/// its own, and holds no answer of the parent's that was never written. Rejects a fork that drops
+/// the question and one that reads a directory on an answer given for the parent alone.
 #[expect(
     clippy::expect_used,
     reason = "a test fails by panicking and ignores cleanup"
 )]
 #[test]
-fn a_fork_takes_over_the_shared_skill_question_and_the_answers() {
+fn a_fork_takes_over_the_shared_skill_question_and_no_unwritten_answer() {
     if !test_profile::in_isolated_profile() {
         return;
     }
@@ -1345,8 +1404,10 @@ fn a_fork_takes_over_the_shared_skill_question_and_the_answers() {
     assert_eq!(question["directory"], json!(CLAUDE_SKILLS), "{forked}");
     assert_ne!(question["request"], parents["request"]);
     assert!(bridge.open[&child].ready_for_work().is_err());
+    assert!(turns_read(&bridge, &child).is_empty());
     answer_shared(&mut bridge, &child, &question, false);
-    assert_eq!(turns_read(&bridge, &child), [AGENTS_SKILLS]);
+    assert!(turns_read(&bridge, &child).is_empty());
+    assert_eq!(turns_read(&bridge, &parent), [AGENTS_SKILLS]);
 }
 
 /// INSTR-18: a client that puts no questions, and a mode that answers for the workspace, are asked

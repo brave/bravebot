@@ -760,11 +760,13 @@ impl Bridge {
             "plugins.remove" => crate::plugins::remove(request, &self.accounts()),
             "plugins.add" => {
                 let sessions = self.accounts();
-                self.plugin_jobs.add(request, &self.emitter, sessions)
+                self.plugin_jobs
+                    .add(request, &self.emitter, sessions, self.settings.as_deref())
             }
             "plugins.update" => {
                 let sessions = self.accounts();
-                self.plugin_jobs.update(request, &self.emitter, sessions)
+                self.plugin_jobs
+                    .update(request, &self.emitter, sessions, self.settings.as_deref())
             }
             "plugins.reply" => self.plugin_jobs.reply(request),
             "plugins.cancel" => self.plugin_jobs.cancel(request),
@@ -1268,9 +1270,14 @@ impl Bridge {
             Named::Asking(names) => (names, false),
         };
         let workspace = workspace_of(open, &settings, |state| state.lock().ok());
+        // A session view carries no way to answer this question, so none is put to a client that
+        // attached one: the directories stay unread, and no turn waits on it.
+        let viewed = self.emitter.has_view(handle);
         // Found here, before any answer, from which directories exist and nothing they hold.
         let skills: std::collections::VecDeque<&'static str> = workspace
             .as_ref()
+            .ok()
+            .filter(|_| !viewed)
             .map(|workspace| {
                 bravebot_agent::opening::shared_skills_to_ask(whence, workspace)
                     .into_iter()
@@ -1682,7 +1689,13 @@ impl Bridge {
         if state.handle.is_some() || state.turns != 0 {
             return Err(Failure::bad_request("the view requires a fresh session"));
         }
+        drop(state);
         self.emitter.start_view(&handle, open.answered_trust)?;
+        // A kept yes to the trust question puts the others before a view can attach, and a view
+        // cannot answer the shared skill ones.
+        if let Some(open) = self.open.get_mut(&handle) {
+            open.questions.drop_shared_skills();
+        }
         Ok(json!({"version": 1}))
     }
 
@@ -1865,7 +1878,6 @@ impl Bridge {
         // on the same session and is refused turns until it is.
         let questions = open.questions.clone();
         let refused_folders = open.refused_folders.clone();
-        let shared_skills_answers = open.shared_skills_answers.clone();
 
         // Everything needed is copied out under the lock and the lock is dropped before any of
         // it is used. A fork does no I/O and no thinking, but holding a session's state across
@@ -2047,7 +2059,6 @@ impl Bridge {
         if let Some(open) = self.open.get_mut(&child) {
             open.questions = questions.renumbered(&mut self.project_questions);
             open.refused_folders = refused_folders;
-            open.shared_skills_answers = shared_skills_answers;
         }
         self.put_question(&child);
         // A parent still waiting on the trust question hands down the questions after it too, which

@@ -44,6 +44,54 @@ fn a_record(workspace: &Workspace) -> bravebot_session::sessions::Handle {
     )
 }
 
+/// `/clear` begins a new session, so it puts the question the way a start does. The two keys are
+/// read by `/clear` itself: a no to trusting the directory, then a no to the skills. Rejects a
+/// clear that begins the session without asking.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn clear_puts_the_shared_skills_question_to_the_new_session() {
+    use ratatui::crossterm::event::Event as TermEvent;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut workspace, record) = asking_about_one("bravebot-app-shared-clear");
+    let root = workspace.root().to_path_buf();
+    let (_, mut session, mut stored, mut conversation, mut answers) = a_session_to_branch(&root);
+    let mut scratch = None;
+    let settings = bravebot_config::Settings::default();
+    let run_settings = RunSettings::from_settings(&settings);
+    let mut terminal = ratatui::Terminal::with_options(
+        ratatui::backend::CrosstermBackend::new(std::io::stdout()),
+        ratatui::TerminalOptions {
+            viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 20, 5)),
+        },
+    )
+    .expect("a terminal");
+    let no = TermEvent::Key(key(KeyCode::Char('n')));
+    let _held = crate::input::script::hold([no.clone(), no]);
+
+    let ended = Held {
+        session: &mut session,
+        conversation: &mut conversation,
+        stored: &mut stored,
+        answers: &mut answers,
+        workspace: &mut workspace,
+        scratch: &mut scratch,
+        settings: &settings,
+        run_settings: &run_settings,
+    }
+    .clear(&mut terminal, None);
+
+    assert!(ended.is_none(), "the clear ended the session: {ended:?}");
+    assert_eq!(crate::input::script::unread(), 0, "a question was not put");
+    let kept = std::fs::read_to_string(&record).expect("no answer was kept");
+    assert!(
+        kept.contains(".agents/skills") && kept.contains("\"read\":false"),
+        "{kept}"
+    );
+}
+
 /// Leaving at the question ends the session before it begins, and writes and reads nothing. Rejects
 /// a leave taken as a no, which would be kept, or as a yes.
 #[test]

@@ -395,6 +395,23 @@ mod tests {
         }
     }
 
+    /// The questions put before the first turn are answered on their own methods, so none of them
+    /// is an approval a turn waits on.
+    #[test]
+    fn a_question_the_session_opens_with_is_not_pending_in_the_view() {
+        for name in [
+            "trust.request",
+            "rules.request",
+            "folder.request",
+            "shared-skills.request",
+        ] {
+            let mut view = View::new(true);
+            let asked = Event::new(name, "s1", json!({"request": 7}));
+            assert!(view.event(&asked).is_none(), "{name} changed the view");
+            assert!(view.snapshot().pending.is_none(), "{name}");
+        }
+    }
+
     /// The view names the client of the last action that took effect. A change that finishes an
     /// action keeps its name, a refusal made for want of an answerer clears it, and an answer to a
     /// question that is not waiting changes nothing.

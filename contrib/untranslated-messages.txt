@@ -922,6 +922,7 @@ fr:shared-skills-question-not-kept
 fr:shared-skills-question-regardless
 fr:shared-skills-question-title
 fr:shared-skills-question-too-small
+fr:shared-skills-question-too-soon
 fr:shared-skills-question-unseen
 fr:shared-skills-question-yes
 fr:shared-skills-reached-through-the-workspace

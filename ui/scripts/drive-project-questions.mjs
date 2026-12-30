@@ -130,6 +130,8 @@ await world('short', { allow: ['Bash(cargo test)', 'Edit(src/**)'], directories:
   assert.match(await waiting(page).innerText(), /skills/)
   await shoot('skills')
   // No key answers it: the card opens on its text, not on a button that Enter would press.
+  // The wait after each press is for an answer that must not happen: a key that answered would take
+  // the card down some frames later, and nothing signals that it will not.
   for (const key of ['Enter', 'Space', 'Escape', 'Escape', 'Control+Enter', 'Meta+Enter']) {
     await page.keyboard.press(key)
     await page.waitForTimeout(300)

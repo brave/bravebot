@@ -3,6 +3,7 @@ import { Modal } from './Modal'
 import { Answers, Approve } from './Approval'
 import { Button, Icon } from '../nala'
 import { t } from '../i18n'
+import { separateAnswer } from '../project-questions'
 import type { FolderQuestion, RulesQuestion, SharedSkillsQuestion } from '../../shared/protocol'
 
 /**
@@ -150,13 +151,17 @@ export function SharedSkillsPrompt({ question, onAnswer }: {
   onAnswer: (read: boolean) => void
 }): React.JSX.Element {
   const rows = useRef<HTMLDivElement>(null)
+  // The next directory's card puts its buttons where the last one's were, so the second click of a
+  // double-click would answer it.
+  const shownAt = useRef(performance.now())
+  const answer = (read: boolean): void => { if (separateAnswer(shownAt.current, performance.now())) onAnswer(read) }
   return (
     <Modal title={t.uiProjectSkillsTitle()} size="sm" className="project-question" subtitleId="project-skills-about" actions={
       <Answers rows={rows} className="trust-answers">
-        <Button kind="plain-faint" onClick={() => onAnswer(false)} data-test="skills-decline">
+        <Button kind="plain-faint" onClick={() => answer(false)} data-test="skills-decline">
           {t.uiProjectSkillsDecline()}
         </Button>
-        <Approve size="medium" onClick={() => onAnswer(true)} data-test="skills-read">
+        <Approve size="medium" onClick={() => answer(true)} data-test="skills-read">
           {t.uiProjectSkillsRead()}
         </Approve>
       </Answers>

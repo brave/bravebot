@@ -17504,6 +17504,47 @@ fn doctor_reads_a_named_shared_skill_directory_and_names_an_unread_key_in_it() {
     );
 }
 
+/// INSTR-18: a yes kept in the record is applied by a run of the command line whose settings name
+/// no shared directory. `doctor` then reads the directory, where without the record it says it is
+/// there and not read.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn doctor_reads_a_shared_skill_directory_a_kept_yes_allows() {
+    let scratch = Scratch::new("cli-running-skill-shared-kept").with_file(
+        ".claude/skills/imported/SKILL.md",
+        "---\nname: imported\ndescription: kept for another agent\nallowed-tools: \
+         Read\n---\n\nbody\n",
+    );
+    let state = scratch.path.join(".bravebot");
+    std::fs::create_dir_all(&state).expect("create the state directory");
+    // The record holds full paths, and the temporary directory may be reached through a link.
+    let record: String = [
+        scratch.path.clone(),
+        scratch.path.canonicalize().expect("the scratch directory"),
+    ]
+    .iter()
+    .map(|home| {
+        let directory = home.join(".claude/skills").display().to_string();
+        format!("{{\"directory\":{directory:?},\"read\":true}}\n")
+    })
+    .collect();
+    std::fs::write(state.join("shared-skills.jsonl"), record).expect("write the kept answer");
+    let cwd = scratch.path.join("project");
+    std::fs::create_dir_all(&cwd).expect("create the project");
+
+    let output = bravebot_started_in(&scratch.path, &cwd, CONFIGURED, &["doctor"]);
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains("~/.claude/skills/imported/SKILL.md") && stdout.contains("allowed-tools"),
+        "doctor did not read the directory the kept yes allows: {stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("exists and is not read"),
+        "doctor said an allowed directory was left alone: {stdout}"
+    );
+}
+
 /// SKILL-16 with SKILL-4 and TRUST-23. `doctor` reads a project's skills the way a turn there
 /// would, so it names one's unread key only where the directory has been vouched for. A skill with
 /// no description is one reason a turn drops a file and an unvouched directory is another, and a

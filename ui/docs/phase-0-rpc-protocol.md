@@ -1861,7 +1861,9 @@ agent's skills (INSTR-18), one question at a time:
    `{ request, directory, keeping, shownKeeping, remaining }`. `directory` is one of those two
    strings; `keeping` (with `shownKeeping`) is the file the answer is written to, `null` where it
    holds for this session alone; `remaining` is how many of these questions come after this one. A
-   yes reads the directory's skills from the next turn on; a no leaves them unread.
+   yes reads the directory's skills from the next turn on; a no leaves them unread. A session with a
+   view attached (`session.view.start`) is not asked, and a question already out when the view
+   attaches is withdrawn: the directories stay unread and turns are taken.
 
 The responses of `session.new`, `session.open`, `session.fork` and `trust.reply` carry
 `rulesQuestion`, `folderQuestion` and `sharedSkillsQuestion`, each the question as its event

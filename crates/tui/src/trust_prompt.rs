@@ -38,7 +38,9 @@ use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use std::cell::Cell;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::input;
 use crate::theme;
@@ -624,11 +626,70 @@ pub fn ask_shared_skills<B: Backend>(
     keeping: Option<&Path>,
     carried: &mut String,
 ) -> Option<bool> {
+    ask_shared_skills_from(
+        terminal,
+        directory,
+        keeping,
+        carried,
+        || {
+            let taken = input::read()?;
+            Ok((taken, input::the_last_event_arrived_alone()))
+        },
+        Instant::now,
+    )
+}
+
+/// How long the skills question must have gone without a `y`, counted from its being put, before
+/// one is taken. A held key sends each repeat on its own, which nothing else here tells from a press,
+/// and one `y` would otherwise answer this question and the one after it.
+const SETTLE: Duration = Duration::from_secs(1);
+
+/// [`ask_shared_skills`] with the reader and the clock handed in.
+fn ask_shared_skills_from<B: Backend>(
+    terminal: &mut Terminal<B>,
+    directory: &str,
+    keeping: Option<&Path>,
+    carried: &mut String,
+    mut read: impl FnMut() -> std::io::Result<(event::Event, bool)>,
+    mut now: impl FnMut() -> Instant,
+) -> Option<bool> {
     // Kept across draws, as the working directory question keeps the flag for its record.
     let mut shown = [false; 2];
-    said(ask_one(terminal, carried, |frame, offered, scroll| {
-        draw_shared_skills(frame, directory, keeping, offered, scroll, &mut shown)
-    }))
+    let mut quiet_since = now();
+    let too_soon = Cell::new(false);
+    said(ask_one_from(
+        terminal,
+        carried,
+        || {
+            let (mut taken, arrived_alone) = read()?;
+            too_soon.set(false);
+            if let event::Event::Key(key) = &mut taken
+                && key.kind == event::KeyEventKind::Press
+                && matches!(key.code, KeyCode::Char('y' | 'Y'))
+                && arrived_alone
+            {
+                let at = now();
+                if at.duration_since(quiet_since) < SETTLE {
+                    // Handed on as a repeat, which answers nothing.
+                    key.kind = event::KeyEventKind::Repeat;
+                    too_soon.set(true);
+                }
+                quiet_since = at;
+            }
+            Ok((taken, arrived_alone))
+        },
+        |frame, offered, scroll| {
+            let drawn = draw_shared_skills(frame, directory, keeping, offered, scroll, &mut shown);
+            if too_soon.get() && drawn.answerable {
+                frame.render_widget(Clear, drawn.hint);
+                frame.render_widget(
+                    Paragraph::new(withheld(t!(shared_skills_question_too_soon))),
+                    drawn.hint,
+                );
+            }
+            drawn
+        },
+    ))
 }
 
 /// What an answer at a yes or no question says, `None` being the request to leave.
@@ -2769,6 +2830,51 @@ mod tests {
             row.contains(t!(trust_question_keys_together).trim()),
             "nothing said the keys were refused: {row:?}"
         );
+    }
+
+    /// One held `y` answers the question it was pressed at and no later one: its repeats arrive on
+    /// their own, as presses. Each repeat starts the quiet over, so a long hold answers nothing
+    /// either, and a `y` pressed after the quiet is taken.
+    #[test]
+    fn one_held_y_answers_one_shared_skills_question() {
+        let start = Instant::now();
+        let clock = std::cell::Cell::new(start);
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let mut script = [
+            (2_000, 'y'),
+            // The repeats of that press, the first after the usual delay.
+            (2_500, 'y'),
+            (2_580, 'y'),
+            (3_400, 'y'),
+            (4_300, 'y'),
+            (4_400, 'n'),
+            // A third question, answered by a press of its own.
+            (6_000, 'y'),
+        ]
+        .into_iter();
+        let mut ask = || {
+            ask_shared_skills_from(
+                &mut terminal,
+                "~/.agents/skills",
+                None,
+                &mut String::new(),
+                || match script.next() {
+                    Some((millis, key)) => {
+                        clock.set(start + Duration::from_millis(millis));
+                        Ok((typed(key), true))
+                    }
+                    None => Err(std::io::Error::other("script ended")),
+                },
+                || clock.get(),
+            )
+        };
+        assert_eq!(ask(), Some(true), "the press itself was not taken");
+        assert_eq!(
+            ask(),
+            Some(false),
+            "a repeat of it answered the next question"
+        );
+        assert_eq!(ask(), Some(true), "a later press was not taken");
     }
 
     /// A key that arrived with others cannot arm or take the offer to leave either: two interrupts

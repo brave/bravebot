@@ -81,6 +81,16 @@ impl Questions {
         }
     }
 
+    /// Drop the shared skill questions, for a client that has no way to answer one. The others
+    /// are left as they are.
+    pub(crate) fn drop_shared_skills(&mut self) {
+        match self {
+            Self::Rules { skills, .. } | Self::Folder { skills, .. } => skills.clear(),
+            Self::SharedSkills { .. } => *self = Self::Settled,
+            Self::Settled | Self::Unsettled(_) => {}
+        }
+    }
+
     /// The same questions under fresh request ids, for a fork that takes over what its parent had
     /// not answered: an answer meant for the parent's question is not one for the child's.
     pub(crate) fn renumbered(&self, next: &mut u64) -> Self {

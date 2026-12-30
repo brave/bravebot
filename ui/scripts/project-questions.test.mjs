@@ -152,6 +152,12 @@ test('the shared skills question names the directory, where the answer is kept, 
   assert.ok(!unkept.includes('data-test="skills-remaining"'), unkept)
 })
 
+test('a double-click on one skills card does not answer the card that replaces it', () => {
+  assert.equal(questions.separateAnswer(1000, 1080), false, 'the second click of a double-click')
+  assert.equal(questions.separateAnswer(1000, 1499), false)
+  assert.equal(questions.separateAnswer(1000, 1500), true, 'a later click is an answer')
+})
+
 test('the yes to reading skills waits for what it reads and where the answer is kept, and the no never does', () => {
   const markup = render(SharedSkillsPrompt, { question: sharedSkillsQuestion(), onAnswer: () => {} })
   assert.match(markup, /<p[^>]*data-deciding="all"[^>]*data-test="skills-about"/, 'what a yes reads is a row the yes waits on')

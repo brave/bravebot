@@ -1213,6 +1213,10 @@ pub fn discover<S: Sink>(
 /// The listing walks every skill's directory and asks the rules and the trust map about each file in
 /// it, and only `load_skill` reads the result. A caller that draws names and descriptions leaves it
 /// out.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each source of skills is listed and traced here in the order they shadow one another"
+)]
 fn discover_listing<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &Workspace,
@@ -1283,16 +1287,17 @@ fn discover_listing<S: Sink>(
             let Some(root) = shared_skills::directory_of(profile, label) else {
                 continue;
             };
+            let decision = workspace.shared_skills().decision(profile, label);
             // Traced only for a directory that is there: a line about one that is not would be in
             // every session of a person who has no other agent (INSTR-18).
-            let decision = workspace.shared_skills().decision(profile, label);
-            if root.is_dir() {
-                policy.record_shared_skills(label, decision.said());
-            }
+            let present = root.is_dir();
             if !decision.reads() {
+                if present {
+                    policy.record_shared_skills(label, decision.said());
+                }
                 continue;
             }
-            let count = discover_home(
+            let (count, read) = discover_home(
                 policy,
                 workspace,
                 &root,
@@ -1301,11 +1306,23 @@ fn discover_listing<S: Sink>(
                 &mut catalogue,
                 &mut notices,
             );
+            // After the read, so the line does not say a directory was read whose skills were
+            // all passed over.
+            if present {
+                policy.record_shared_skills(
+                    label,
+                    match (count, read) {
+                        (0, _) => decision.said(),
+                        (_, 0) => "not read: reached through the working directory",
+                        _ => "read in part: some skills are reached through the working directory",
+                    },
+                );
+            }
             passed.push((label, root, count));
         }
     }
     if let Some(root) = &home_skills {
-        let count = discover_home(
+        let (count, _) = discover_home(
             policy,
             workspace,
             root,
@@ -1469,7 +1486,7 @@ pub fn read_beside<S: Sink>(
 /// Not a file the way to which goes through the workspace, as every one does where the working
 /// directory is or holds the home directory. A turn can write there, so the trust map labels that
 /// file, and labelling it from provenance as well would be laundering it (SKILL-3). How many were
-/// passed over is returned for the caller to count.
+/// passed over is returned for the caller to count, and then how many were not.
 fn discover_home<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &Workspace,
@@ -1478,10 +1495,11 @@ fn discover_home<S: Sink>(
     list_files: bool,
     catalogue: &mut Catalogue,
     notices: &mut Vec<Notice>,
-) -> usize {
+) -> (usize, usize) {
     let mut passed_over = 0;
+    let mut tried = 0;
     if policy.before_capability(Capability::FileRead).is_err() {
-        return passed_over;
+        return (passed_over, tried);
     }
 
     for name in skill_directories(root) {
@@ -1490,6 +1508,7 @@ fn discover_home<S: Sink>(
             passed_over += 1;
             continue;
         }
+        tried += 1;
         let origin = format!("{label}/{name}/{SKILL_FILE}");
 
         let Ok(text) = std::fs::read_to_string(&file) else {
@@ -1544,7 +1563,7 @@ fn discover_home<S: Sink>(
             ))),
         }
     }
-    passed_over
+    (passed_over, tried)
 }
 
 /// The most links followed on the way to one home skill before it is taken to go through the
@@ -1720,11 +1739,16 @@ fn is_an_unread_shared_directory(workspace: &Workspace, skills_root: &str) -> bo
     if same_directory(&root, &profile.join(WORKSPACE_SKILLS)) {
         return false;
     }
-    shared_skills::ROOTS.iter().any(|label| {
-        !workspace.shared_skills().decision(profile, label).reads()
-            && shared_skills::directory_of(profile, label)
+    // The two can be one directory through a link, and then either name's yes reads it.
+    let mut names = shared_skills::ROOTS
+        .iter()
+        .filter(|label| {
+            shared_skills::directory_of(profile, label)
                 .is_some_and(|shared| same_directory(&root, &shared))
-    })
+        })
+        .peekable();
+    names.peek().is_some()
+        && !names.any(|label| workspace.shared_skills().decision(profile, label).reads())
 }
 
 /// Skills from one of a project's skill directories, labelled by the trust map, or how many skill

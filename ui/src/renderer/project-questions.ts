@@ -101,6 +101,14 @@ export function afterFolder(replied: FolderReplied, refused: RefusedFolder[]): P
   return change
 }
 
+/** How long a card asking about shared skills takes no answer after it is drawn. */
+const DOUBLE_CLICK_MS = 500
+
+/** Whether an answer on a card drawn at `shownAt` is to it, not the second click of a double-click. */
+export function separateAnswer(shownAt: number, now: number): boolean {
+  return now - shownAt >= DOUBLE_CLICK_MS
+}
+
 /** Whether a reply was refused because the question it answered is no longer out. */
 export function isStale(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'no_such_request'

@@ -2873,6 +2873,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// LAYER-3: the profile names the AWS CLI lists come from a configuration file, and `doctor`
+    /// draws them as pictures in the line that names the alternatives.
+    ///
+    /// Rejects joining the names as the CLI printed them.
     #[test]
     fn the_aws_profiles_the_cli_lists_are_drawn_as_pictures() {
         use bravebot_agent::backend::CredentialError;

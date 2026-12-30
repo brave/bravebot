@@ -2249,6 +2249,101 @@ fn a_shared_skill_directory_the_settings_decide_is_traced_as_theirs() {
     );
 }
 
+/// Where one shared directory is a link to the other and only one is allowed, a session in the home
+/// directory reads it among the project's skills under either name (INSTR-18). Rejects a root
+/// skipped because the name that was not allowed matches it too.
+#[cfg(unix)]
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_shared_directory_linked_to_the_other_is_read_at_home_where_either_name_is_allowed() {
+    for (real, link) in [(".claude", ".agents"), (".agents", ".claude")] {
+        for named in [".agents", ".claude"] {
+            let scratch = Scratch::new(&format!("shared-linked{real}{named}"));
+            let profile = scratch.home();
+            write_skill(&profile.join(real), "borrowed", "borrowed", "d", "b");
+            std::fs::create_dir_all(profile.join(link)).expect("directory");
+            std::os::unix::fs::symlink(
+                profile.join(real).join("skills"),
+                profile.join(link).join("skills"),
+            )
+            .expect("link");
+            let workspace = Workspace::new(&profile)
+                .expect("workspace")
+                .with_home(Some(profile.clone()))
+                .with_shared_skill_directories(&[format!("~/{named}/skills")]);
+            let mut sink = RecordingSink::new();
+            let catalogue = {
+                let mut policy = policy(&mut sink, &["."]);
+                skills::discover(&mut policy, &workspace, None).0
+            };
+            let at_home: Vec<&str> = catalogue
+                .iter()
+                .filter(|skill| skill.name == "borrowed")
+                .map(|skill| skill.origin.as_str())
+                .collect();
+            // The project's copy shadows the shared one, so the origin says which was offered.
+            assert!(
+                matches!(at_home[..], [origin] if !origin.starts_with('~')),
+                "{real} {named}: {at_home:?}"
+            );
+        }
+    }
+}
+
+/// The trail says a directory was read only for skills that were read as the person's own
+/// (INSTR-18). Rejects "read" for a directory whose skills were all passed over.
+#[cfg(unix)]
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_shared_skill_directory_passed_over_is_not_traced_as_read() {
+    let scratch = Scratch::new("shared-traced-passed");
+    let profile = scratch.home();
+    let project = scratch.workspace();
+    write_skill(&project.join("kept"), "linked", "linked", "d", "b");
+    std::fs::create_dir_all(profile.join(".agents")).expect("directory");
+    std::os::unix::fs::symlink(project.join("kept/skills"), profile.join(".agents/skills"))
+        .expect("link");
+    write_skill(&profile.join(".claude"), "own", "own", "d", "b");
+    std::os::unix::fs::symlink(
+        project.join("kept/skills/linked"),
+        profile.join(".claude/skills/linked"),
+    )
+    .expect("link");
+    let workspace = Workspace::new(&project)
+        .expect("workspace")
+        .with_home(Some(profile.clone()))
+        .with_shared_skill_directories(&[
+            "~/.agents/skills".to_string(),
+            "~/.claude/skills".to_string(),
+        ]);
+    let mut sink = RecordingSink::new();
+    {
+        let mut policy = policy(&mut sink, &["."]);
+        skills::discover(&mut policy, &workspace, None);
+    }
+    let traced: Vec<&str> = sink
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed { gate, detail } if *gate == "shared_skills" => Some(detail.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        traced,
+        [
+            "~/.agents/skills not read: reached through the working directory",
+            "~/.claude/skills read in part: some skills are reached through the working directory",
+        ]
+    );
+}
+
 /// INSTR-17: a skill of the person's own in `~/.bravebot/skills` shadows one of the same name in a
 /// shared directory, and the project's shadows both.
 #[test]
