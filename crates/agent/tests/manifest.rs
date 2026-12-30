@@ -7278,12 +7278,12 @@ fn what_the_branches_of_a_parallel_block_record_is_in_the_trail_in_branch_order(
 /// RECIPE-11. A stop while the branches' requests are in flight ends the run as stopped. The
 /// regression it rejects is the requests the stop cut short read as failed branches, and the run
 /// reported as one that failed.
-#[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(
     clippy::let_underscore_must_use,
     reason = "a stub server: the test's own assertions see what did not arrive"
 )]
+#[test]
 fn a_stop_while_parallel_branches_are_asking_ends_the_run_as_cancelled() {
     let scratch = Recipes::new("parallel-stop");
     scratch.keep("both", &two_branches("all", 2));
