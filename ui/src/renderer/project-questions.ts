@@ -1,10 +1,11 @@
 /**
- * The questions a chat asks once its trust question is answered, about what the checkout's
- * settings files ask for (PERM-15, TRUST-9, §9.1 of the protocol): one about the `allow` rules
- * they propose, then one about each directory they name.
+ * The questions a chat asks once its trust question is answered (§9.1 of the protocol): one about
+ * the `allow` rules the checkout's settings files propose (PERM-15), then one about each directory
+ * they name (TRUST-9), then one about each of another agent's skill directories in the person's
+ * home (INSTR-18).
  *
  * Nothing here decides anything. The bridge puts each question, says which comes next in the
- * answer to the last, and grants or opens only what a yes to the question it put covers. The
+ * answer to the last, and grants, opens or reads only what a yes to the question it put covers. The
  * window answers with the request id and a yes or a no, never with a rule or a path of its own,
  * and draws whichever question the bridge last said is out.
  */
@@ -16,6 +17,8 @@ import type {
   RulesQuestion,
   RulesReplied,
   SettingsRules,
+  SharedSkillsQuestion,
+  SharedSkillsReplied,
 } from '../shared/protocol'
 import { t } from './i18n'
 
@@ -23,6 +26,7 @@ import { t } from './i18n'
 export interface Asking {
   rulesQuestion: RulesQuestion | null
   folderQuestion: FolderQuestion | null
+  sharedSkillsQuestion: SharedSkillsQuestion | null
   foldersRefused: RefusedFolder[]
 }
 
@@ -38,6 +42,7 @@ export function reported(answer: ProjectQuestionsReport | null | undefined): Rep
   const out: Reported = {
     rulesQuestion: answer?.rulesQuestion ?? null,
     folderQuestion: answer?.folderQuestion ?? null,
+    sharedSkillsQuestion: answer?.sharedSkillsQuestion ?? null,
     foldersRefused: Array.isArray(answer?.foldersRefused) ? answer.foldersRefused : [],
   }
   if (Array.isArray(answer?.folders)) out.folders = answer.folders.filter((each): each is string => typeof each === 'string')
@@ -45,13 +50,14 @@ export function reported(answer: ProjectQuestionsReport | null | undefined): Rep
   return out
 }
 
-/** Which question stops the composer, in the order they are asked: trust, then rules, then folders. */
-export type Waiting = 'trust' | 'rules' | 'folder'
+/** Which question stops the composer, in the order they are asked: trust, rules, folders, then skills. */
+export type Waiting = 'trust' | 'rules' | 'folder' | 'skills'
 
 export function waitingOn(live: { askingTrust: string | null } & Partial<Asking>): Waiting | null {
   if (live.askingTrust) return 'trust'
   if (live.rulesQuestion) return 'rules'
   if (live.folderQuestion) return 'folder'
+  if (live.sharedSkillsQuestion) return 'skills'
   return null
 }
 
@@ -60,20 +66,29 @@ export function waitingWords(waiting: Waiting | null): string | null {
   if (waiting === 'trust') return t.uiProjectQuestionsWaitingTrust()
   if (waiting === 'rules') return t.uiProjectQuestionsWaitingRules()
   if (waiting === 'folder') return t.uiProjectQuestionsWaitingFolder()
+  if (waiting === 'skills') return t.uiProjectQuestionsWaitingSkills()
   return null
 }
 
-/** What a `rules.reply` answer changes: the rules question is gone, and the first folder question may be out. */
+/** What a `rules.reply` answer changes: the rules question is gone, and the next question may be out. */
 export function afterRules(replied: RulesReplied): Partial<Reported> {
-  return { rulesQuestion: null, folderQuestion: replied.folderQuestion ?? null, rules: replied.settingsRules ?? null }
+  return {
+    rulesQuestion: null,
+    folderQuestion: replied.folderQuestion ?? null,
+    sharedSkillsQuestion: replied.sharedSkillsQuestion ?? null,
+    rules: replied.settingsRules ?? null,
+  }
 }
 
 /**
- * What a `folder.reply` answer changes: the next folder question, the folders open now, and a
+ * What a `folder.reply` answer changes: the next question, the folders open now, and a
  * yes that could not open the folder joining the ones not opened, as the bridge adds it there.
  */
 export function afterFolder(replied: FolderReplied, refused: RefusedFolder[]): Partial<Reported> {
-  const change: Partial<Reported> = { folderQuestion: replied.folderQuestion ?? null }
+  const change: Partial<Reported> = {
+    folderQuestion: replied.folderQuestion ?? null,
+    sharedSkillsQuestion: replied.sharedSkillsQuestion ?? null,
+  }
   if (Array.isArray(replied.folders)) change.folders = replied.folders
   if (replied.problem) {
     change.foldersRefused = [...refused, {
@@ -106,7 +121,7 @@ export interface Answering {
  * question is put away, so a person is not left pressing an answer the bridge will not take, and
  * a turn sent meanwhile is refused by the bridge naming the method that answers what is out.
  */
-async function reread(answering: Answering, handle: string, stale: { rules?: number; folder?: number }): Promise<void> {
+async function reread(answering: Answering, handle: string, stale: { rules?: number; folder?: number; skills?: number }): Promise<void> {
   answering.setProblem(t.uiProjectQuestionsStale())
   try {
     const listed = await answering.call<ProjectQuestionsReport>('permissions.list', { session: handle })
@@ -116,13 +131,14 @@ async function reread(answering: Answering, handle: string, stale: { rules?: num
     const change: Partial<Reported> = {}
     if (stale.rules !== undefined && now?.rulesQuestion?.request === stale.rules) change.rulesQuestion = null
     if (stale.folder !== undefined && now?.folderQuestion?.request === stale.folder) change.folderQuestion = null
+    if (stale.skills !== undefined && now?.sharedSkillsQuestion?.request === stale.skills) change.sharedSkillsQuestion = null
     answering.update(handle, change)
   }
 }
 
 /**
  * Answer the rules question out in `handle`: a yes grants every rule it listed, a no none. Returns
- * once the window holds what the answer led to, which is the first folder question where there is one.
+ * once the window holds what the answer led to, which is the next question where there is one.
  */
 export async function replyRules(answering: Answering, handle: string, granted: boolean): Promise<void> {
   const asked = answering.read(handle)?.rulesQuestion
@@ -170,6 +186,26 @@ export async function replyFolder(answering: Answering, handle: string, open: bo
       // The folders are current from the reply. Only the folded note's list of directories not
       // open lags, until the rules are next read.
     }
+  }
+}
+
+/**
+ * Answer the shared skills question out in `handle`: a yes reads that directory's skills from the
+ * next turn on, a no leaves them unread. Either answer is kept, so a failure to write it is said
+ * after a no as after a yes.
+ */
+export async function replySharedSkills(answering: Answering, handle: string, read: boolean): Promise<void> {
+  const asked = answering.read(handle)?.sharedSkillsQuestion
+  if (!asked) return
+  try {
+    const replied = await answering.call<SharedSkillsReplied>('shared-skills.reply', { session: handle, request: asked.request, read })
+    answering.update(handle, { sharedSkillsQuestion: replied.sharedSkillsQuestion ?? null })
+    if (replied.kept === false && asked.shownKeeping) {
+      answering.setProblem(t.uiProjectSkillsNotKept({ directory: asked.directory, path: asked.shownKeeping }))
+    }
+  } catch (error) {
+    if (isStale(error)) await reread(answering, handle, { skills: asked.request })
+    else answering.setProblem(String(error instanceof Error ? error.message : error))
   }
 }
 

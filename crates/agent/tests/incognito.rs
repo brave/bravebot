@@ -249,6 +249,52 @@ fn a_yes_to_the_proposed_rules_holds_for_the_session_alone() {
     );
 }
 
+/// INCOG-5, INSTR-18: a yes about a shared skill directory reads it for this session alone. Rejects
+/// writing the answer down, and dropping it because nothing was written.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_yes_about_a_shared_skill_directory_is_not_written_down() {
+    use bravebot_agent::opening::{Whence, answer_shared_skills, shared_skills_to_ask};
+    let scratch = Scratch::new("shared-skills-not-kept");
+    let profile = scratch.home.join("profile");
+    std::fs::create_dir_all(profile.join(".claude/skills")).expect("a shared directory");
+    let state = profile.join(".bravebot");
+    let open = || {
+        bravebot_agent::workspace::Workspace::new(&scratch.home)
+            .expect("workspace")
+            .with_home(Some(profile.clone()))
+            .with_shared_skills(None, Some(&state))
+    };
+
+    let mut workspace = open();
+    assert_eq!(
+        bravebot_agent::opening::shared_skills_record(Some(&state)),
+        None,
+        "the question would have said the answer is kept"
+    );
+    assert_eq!(
+        answer_shared_skills(&mut workspace, "~/.claude/skills", true, Some(&state)),
+        None
+    );
+    assert_eq!(
+        bravebot_agent::skills::shared_directories_allowed(&workspace),
+        ["~/.claude/skills"],
+        "the yes did not hold for this session"
+    );
+    assert!(
+        !state.join("shared-skills.jsonl").exists(),
+        "an incognito session kept an answer"
+    );
+    assert_eq!(
+        shared_skills_to_ask(Whence::Asked, &open()),
+        ["~/.claude/skills"],
+        "the next session was not asked again"
+    );
+}
+
 /// INCOG-5, PERM-15: reading is unchanged here too. A rule an earlier ordinary session granted in
 /// this workspace still stops the asking, so a private session is not one that has to answer every
 /// question its user already answered.

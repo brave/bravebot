@@ -523,9 +523,10 @@ impl Workspace {
     /// condition record stores of
     /// [`Workspace::stores_in`], `procedures`, which holds the person's procedure records and their
     /// decisions on them, the one file `~/.bravebot/AGENTS.md` that holds the person's rules for
-    /// every project, `sessions`, which holds every session's record (RECALL-8, PROCMEM-2), and
-    /// `recipes`, which holds the plans a person wrote to be run as they are (RECIPE-2). A rewind
-    /// writes back into `stores_in` alone, since nothing in bravebot writes a procedure record.
+    /// every project, `sessions`, which holds every session's record (RECALL-8, PROCMEM-2),
+    /// `recipes`, which holds the plans a person wrote to be run as they are (RECIPE-2), and the
+    /// answers about the other agents' skill directories (INSTR-18). A rewind writes back into
+    /// `stores_in` alone, since nothing in bravebot writes a procedure record.
     pub(crate) fn refused_in(state: &Path) -> Vec<PathBuf> {
         let mut refused = Self::stores_in(state);
         refused.extend(
@@ -534,6 +535,7 @@ impl Workspace {
                 crate::preamble::AGENTS_FILE,
                 "sessions",
                 crate::recipe::DIRECTORY,
+                crate::shared_skills::FILE,
             ]
             .into_iter()
             .map(|name| destination(&state.join(name)).unwrap_or_else(|| state.join(name))),

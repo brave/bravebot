@@ -613,6 +613,81 @@ fn draw_named(
     drawn
 }
 
+/// Ask whether to read the skills in `directory`, another agent's in the person's home, returning
+/// the answer (INSTR-18).
+///
+/// `keeping` is the file either answer is written to, or `None` where nothing is written: the
+/// question says which. `None` returned is the request to leave.
+pub fn ask_shared_skills<B: Backend>(
+    terminal: &mut Terminal<B>,
+    directory: &str,
+    keeping: Option<&Path>,
+    carried: &mut String,
+) -> Option<bool> {
+    said(ask_one(terminal, carried, |frame, offered, scroll| {
+        draw_shared_skills(frame, directory, keeping, offered, scroll)
+    }))
+}
+
+/// What an answer at a yes or no question says, `None` being the request to leave.
+fn said(answer: Answer) -> Option<bool> {
+    match answer {
+        Answer::Trust => Some(true),
+        Answer::Decline => Some(false),
+        Answer::Leave => None,
+    }
+}
+
+/// The directory is one of two names the program holds itself, so the question line is fixed text,
+/// and nothing the directory holds is drawn: none of it has been read.
+fn draw_shared_skills(
+    frame: &mut ratatui::Frame,
+    directory: &str,
+    keeping: Option<&Path>,
+    offered_to_leave: bool,
+    scroll: u16,
+) -> Drawn {
+    let question = vec![asking(t!(shared_skills_question), directory), Line::raw("")];
+    let record = match keeping {
+        Some(path) => t!(
+            shared_skills_question_kept,
+            path = bravebot_agent::confirm::shown_path(path)
+        ),
+        None => t!(shared_skills_question_not_kept).to_string(),
+    };
+    let lines = vec![
+        Line::from(Span::raw(t!(shared_skills_question_explained))),
+        Line::raw(""),
+        Line::from(Span::raw(record)),
+        Line::raw(""),
+        Line::from(Span::styled(
+            t!(shared_skills_question_regardless),
+            Style::default().fg(theme::muted()),
+        )),
+    ];
+    let answers = |answerable| {
+        keys(
+            t!(shared_skills_question_yes),
+            t!(shared_skills_question_no),
+            offered_to_leave,
+            answerable,
+        )
+    };
+    let laid = Laid::new(frame.area(), &question, &lines, &answers(true), scroll);
+    let drawn = laid.drawn(true);
+    let hint = laid.rows_hint();
+    panel(
+        frame,
+        t!(shared_skills_question_title),
+        &laid,
+        question,
+        lines,
+        hint,
+        answers(drawn.answerable),
+    );
+    drawn
+}
+
 /// Draw the question about the `allow` rules a checkout proposed, marking in `seen` each rule that
 /// this draw put on the screen with its file.
 ///
@@ -1116,6 +1191,35 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect()
+    }
+
+    /// INSTR-18: the question names the directory, what reading it does, where the answer goes and
+    /// what either key does. Rejects a prompt that says an answer is kept where nothing is written,
+    /// and one that leaves out which directory is asked about.
+    #[test]
+    fn the_shared_skills_question_says_which_directory_and_whether_the_answer_is_kept() {
+        let drawn = |keeping: Option<&Path>| {
+            rendered(|frame| {
+                draw_shared_skills(frame, "~/.claude/skills", keeping, false, 0);
+            })
+        };
+        let kept = drawn(Some(Path::new("/state/shared-skills.jsonl")));
+        for part in [
+            "read these skills?",
+            "Read skills from ~/.claude/skills",
+            "/state/shared-skills.jsonl",
+            "read them",
+            "leave them unread",
+            "sharedSkillDirectories",
+        ] {
+            assert!(kept.contains(part), "{part:?} is missing from {kept}");
+        }
+        let not_kept = drawn(None);
+        assert!(
+            not_kept.contains("Nothing is written in this session"),
+            "{not_kept}"
+        );
+        assert!(!not_kept.contains("shared-skills.jsonl"), "{not_kept}");
     }
 
     /// Every cell the border encloses carries the theme's own colours, for one question.

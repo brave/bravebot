@@ -300,7 +300,10 @@ impl View {
             // The questions a session opens with are put before any turn and answered on their
             // own methods, so they are no approval a turn waits on.
             name if name.ends_with(".request")
-                && !matches!(name, "trust.request" | "rules.request" | "folder.request") =>
+                && !matches!(
+                    name,
+                    "trust.request" | "rules.request" | "folder.request" | "shared-skills.request"
+                ) =>
             {
                 // The request id and event name are written by BridgeConfirmer, never by content.
                 let request = event.data["request"].as_u64()?;

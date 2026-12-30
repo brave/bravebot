@@ -3,7 +3,7 @@ import { Modal } from './Modal'
 import { Answers, Approve } from './Approval'
 import { Button, Icon } from '../nala'
 import { t } from '../i18n'
-import type { FolderQuestion, RulesQuestion } from '../../shared/protocol'
+import type { FolderQuestion, RulesQuestion, SharedSkillsQuestion } from '../../shared/protocol'
 
 /**
  * The rules in the order the bridge listed them, each run from one file under that file's name,
@@ -132,6 +132,52 @@ export function FolderPrompt({ question, onAnswer }: {
         </ul>
         {question.remaining > 0 && (
           <p className="aside" data-test="folder-remaining">{t.uiProjectFolderRemaining({ count: question.remaining })}</p>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+/**
+ * Whether to read the skills another agent keeps in one directory of the person's home
+ * (INSTR-18). One question per directory, asked after the folder questions.
+ *
+ * As the other questions are: no default and no dismiss, and the yes waits until what it reads
+ * and where the answer is kept have been on screen.
+ */
+export function SharedSkillsPrompt({ question, onAnswer }: {
+  question: SharedSkillsQuestion
+  onAnswer: (read: boolean) => void
+}): React.JSX.Element {
+  const rows = useRef<HTMLDivElement>(null)
+  return (
+    <Modal title={t.uiProjectSkillsTitle()} size="sm" className="project-question" subtitleId="project-skills-about" actions={
+      <Answers rows={rows} className="trust-answers">
+        <Button kind="plain-faint" onClick={() => onAnswer(false)} data-test="skills-decline">
+          {t.uiProjectSkillsDecline()}
+        </Button>
+        <Approve size="medium" onClick={() => onAnswer(true)} data-test="skills-read">
+          {t.uiProjectSkillsRead()}
+        </Approve>
+      </Answers>
+    }>
+      <div ref={rows} className="trust-rows">
+        {/* Focusable so the dialog opens here, as the folder card opens on its path. Without it
+            the first button takes focus and Enter would answer. */}
+        <p className="project-question-about" id="project-skills-about" tabIndex={0} data-deciding="all" data-test="skills-about">
+          {t.uiProjectSkillsAbout({ directory: question.directory })}
+        </p>
+        <ul className="trust-options">
+          <li data-deciding="all">
+            <Icon name="pin" />
+            <p data-test="skills-keeping">
+              {question.shownKeeping ? t.uiProjectSkillsKept({ path: question.shownKeeping }) : t.uiProjectSkillsThisChat()}
+            </p>
+          </li>
+        </ul>
+        <p className="aside">{t.uiProjectSkillsRegardless()}</p>
+        {question.remaining > 0 && (
+          <p className="aside" data-test="skills-remaining">{t.uiProjectSkillsRemaining({ count: question.remaining })}</p>
         )}
       </div>
     </Modal>

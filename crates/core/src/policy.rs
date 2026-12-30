@@ -13267,6 +13267,14 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record whether the other agent's skill directory `directory` was read, and why (INSTR-18).
+    ///
+    /// Both are fixed strings: the directory is one of two the program names itself, and the reason
+    /// is from a fixed set. Nothing the directory holds is in the line.
+    pub fn record_shared_skills(&mut self, directory: &'static str, decision: &'static str) {
+        self.allow("shared_skills", format!("{directory} {decision}"));
+    }
+
     /// Record the words a person typed beside their answer to a write, a run or a call, and keep
     /// them for the result of that call ([PROMPT-12]).
     ///

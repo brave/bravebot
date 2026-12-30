@@ -163,6 +163,10 @@ struct Open {
     /// The names in `additionalDirectories` that cannot be opened at all, which are reported
     /// rather than asked about.
     refused_folders: Vec<crate::project_questions::Refused>,
+    /// What the person answered about each shared skill directory in this session (INSTR-18). A
+    /// workspace is built per turn and reads the kept answers again, so an answer that was not
+    /// written, in an incognito session or by a failed write, holds only through this.
+    shared_skills_answers: Vec<(&'static str, bool)>,
     /// The folders open beside the project, as the state held them when they last changed, for a
     /// `session.folders.list` asked while a turn holds the state.
     folders: Vec<PathBuf>,
@@ -228,6 +232,7 @@ impl Open {
             sends: crate::sends::Sends::default(),
             questions: Questions::Settled,
             refused_folders: Vec::new(),
+            shared_skills_answers: Vec::new(),
             variant: None,
         }
     }
@@ -726,6 +731,7 @@ impl Bridge {
             "trust.reply" => self.reply_trust(request),
             "rules.reply" => self.reply_rules(request),
             "folder.reply" => self.reply_folder(request),
+            "shared-skills.reply" => self.reply_shared_skills(request),
             "permissions.list" => self.permissions(request, false),
             "permissions.revoke" => self.permissions(request, true),
             "permissions.check" => self.permissions_check(request),
@@ -1261,8 +1267,17 @@ impl Bridge {
             Named::Opening(names) => (names, true),
             Named::Asking(names) => (names, false),
         };
-        let (mut folders, refused) = match workspace_of(open, &settings, |state| state.lock().ok())
-        {
+        let workspace = workspace_of(open, &settings, |state| state.lock().ok());
+        // Found here, before any answer, from which directories exist and nothing they hold.
+        let skills: std::collections::VecDeque<&'static str> = workspace
+            .as_ref()
+            .map(|workspace| {
+                bravebot_agent::opening::shared_skills_to_ask(whence, workspace)
+                    .into_iter()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (mut folders, refused) = match workspace {
             Ok(workspace) if !names.is_empty() => {
                 crate::project_questions::named_folders(&workspace, &names)
             }
@@ -1282,9 +1297,10 @@ impl Bridge {
                 question,
                 settings,
                 folders,
+                skills,
             }
         } else {
-            Questions::next_folder(folders, settings, &mut self.project_questions)
+            Questions::next_folder(folders, skills, settings, &mut self.project_questions)
         };
         self.put_question(handle);
     }
@@ -1303,6 +1319,11 @@ impl Bridge {
         if !folder.is_null() {
             self.emitter
                 .send(Event::new("folder.request", handle, folder));
+        }
+        let skills = open.questions.shared_skills_json();
+        if !skills.is_null() {
+            self.emitter
+                .send(Event::new("shared-skills.request", handle, skills));
         }
     }
 
@@ -1415,6 +1436,7 @@ impl Bridge {
         json!({
             "rulesQuestion": open.questions.rules_json(&open.project),
             "folderQuestion": open.questions.folder_json(),
+            "sharedSkillsQuestion": open.questions.shared_skills_json(),
             "foldersRefused": crate::project_questions::refused_json(&open.refused_folders),
             "settingsRules": rules,
             // The folders open beside the project now, which a mode that opens every named
@@ -1843,6 +1865,7 @@ impl Bridge {
         // on the same session and is refused turns until it is.
         let questions = open.questions.clone();
         let refused_folders = open.refused_folders.clone();
+        let shared_skills_answers = open.shared_skills_answers.clone();
 
         // Everything needed is copied out under the lock and the lock is dropped before any of
         // it is used. A fork does no I/O and no thinking, but holding a session's state across
@@ -2024,6 +2047,7 @@ impl Bridge {
         if let Some(open) = self.open.get_mut(&child) {
             open.questions = questions.renumbered(&mut self.project_questions);
             open.refused_folders = refused_folders;
+            open.shared_skills_answers = shared_skills_answers;
         }
         self.put_question(&child);
         // A parent still waiting on the trust question hands down the questions after it too, which
@@ -3154,8 +3178,10 @@ impl Bridge {
         let (model, config) = chosen_for_session(requested_model, open, self.settings.as_deref())?;
         let project = open.project.clone();
         let settings = crate::settings::layers(Some(&project), self.settings.as_deref());
-        let workspace = turn_workspace(project.clone(), &settings, open.reads_stay_in_workspace)
-            .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+        let mut workspace =
+            turn_workspace(project.clone(), &settings, open.reads_stay_in_workspace)
+                .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+        hold_shared_skills_answers(&mut workspace, &open.shared_skills_answers);
         let state = Arc::clone(&open.state);
         let (conversation, account, trust, turns) = {
             let mut state = state.lock().map_err(|_| {
@@ -4439,6 +4465,7 @@ impl Bridge {
             question,
             settings,
             folders,
+            skills,
             ..
         } = std::mem::take(&mut open.questions)
         else {
@@ -4475,14 +4502,65 @@ impl Bridge {
         drop(state);
         // The directories the files named are asked about next, whatever the answer was: a no to
         // the rules is not a no to a directory.
-        open.questions = Questions::next_folder(folders, settings, &mut self.project_questions);
+        open.questions =
+            Questions::next_folder(folders, skills, settings, &mut self.project_questions);
         let folder = open.questions.folder_json();
+        let shared_skills = open.questions.shared_skills_json();
         self.put_question(&handle);
         Ok(json!({
             "granted": granted,
             "kept": kept,
             "settingsRules": rules,
             "folderQuestion": folder,
+            "sharedSkillsQuestion": shared_skills,
+        }))
+    }
+
+    /// Record what the person answered to the question about one shared skill directory
+    /// (INSTR-18). A yes reads its skills from the next turn on, and either answer is kept where
+    /// the session may write it. Then the next directory is asked about. A reply to a question
+    /// that is not out is refused.
+    fn reply_shared_skills(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        let id = request.number("request")?;
+        let read = request
+            .params
+            .get("read")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| Failure::bad_request("`read` must be a boolean"))?;
+        let open = self
+            .open
+            .get_mut(&handle)
+            .ok_or_else(Failure::no_such_session)?;
+        if !matches!(open.questions, Questions::SharedSkills { request, .. } if request == id) {
+            return Err(Failure::new(
+                ErrorCode::NoSuchRequest,
+                format!("request {id} is not waiting for an answer"),
+            ));
+        }
+        // Built before the question is taken, so a failure here leaves it to be answered again.
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        let mut workspace = workspace_of(open, &settings, |state| state.lock().ok())?;
+        let Questions::SharedSkills {
+            directory, rest, ..
+        } = std::mem::take(&mut open.questions)
+        else {
+            unreachable!("matched above");
+        };
+        let kept = bravebot_agent::opening::answer_shared_skills(
+            &mut workspace,
+            directory,
+            read,
+            bravebot_agent::home::directory().as_deref(),
+        );
+        open.shared_skills_answers.push((directory, read));
+        open.questions = Questions::next_shared_skills(rest, &mut self.project_questions);
+        let next = open.questions.shared_skills_json();
+        self.put_question(&handle);
+        Ok(json!({
+            "read": read,
+            "kept": kept,
+            "sharedSkillsQuestion": next,
         }))
     }
 
@@ -4512,6 +4590,7 @@ impl Bridge {
             folder,
             rest,
             settings,
+            skills,
             ..
         } = std::mem::take(&mut open.questions)
         else {
@@ -4531,8 +4610,10 @@ impl Bridge {
             open.folders.clone_from(&state.directory_paths());
         }
         let folders = folders::folders_json(&open.folders);
-        open.questions = Questions::next_folder(rest, settings, &mut self.project_questions);
+        open.questions =
+            Questions::next_folder(rest, skills, settings, &mut self.project_questions);
         let next = open.questions.folder_json();
+        let shared_skills = open.questions.shared_skills_json();
         self.put_question(&handle);
         Ok(json!({
             "opened": opened,
@@ -4541,6 +4622,7 @@ impl Bridge {
             "problem": problem,
             "folders": folders,
             "folderQuestion": next,
+            "sharedSkillsQuestion": shared_skills,
         }))
     }
 
@@ -5981,7 +6063,10 @@ pub fn turn_workspace(
         .with_search_caps(caps.files, caps.time)
         .with_reads_kept_inside(reads_stay_in_workspace)
         .with_references(settings.references(), settings.references_unread())
-        .with_shared_skill_directories(settings.shared_skill_directories())
+        .with_shared_skills(
+            settings.shared_skill_setting(),
+            bravebot_agent::home::directory().as_deref(),
+        )
         .with_named_settings_file(settings.named_settings_file()))
 }
 
@@ -6159,7 +6244,16 @@ fn workspace_of(
         .unwrap_or((Vec::new(), None));
     workspace.open_scratch(scratch);
     open_session_directories(&mut workspace, &directories);
+    hold_shared_skills_answers(&mut workspace, &open.shared_skills_answers);
     Ok(workspace)
+}
+
+/// Put what was answered in this session about the shared skill directories into `workspace`,
+/// writing nothing (INSTR-18).
+fn hold_shared_skills_answers(workspace: &mut Workspace, answers: &[(&'static str, bool)]) {
+    for (directory, read) in answers {
+        bravebot_agent::opening::answer_shared_skills(workspace, directory, *read, None);
+    }
 }
 
 /// Reopen the directories a session added, in `workspace` and in the set the sandbox may write,

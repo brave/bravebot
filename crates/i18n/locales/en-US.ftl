@@ -3127,6 +3127,24 @@ quit = quit
 trust-quit-again = again
 
 
+## Reading another agent's skills from your home directory, asked once for each directory
+
+shared-skills-question-title = read these skills?
+shared-skills-question = Read skills from
+shared-skills-question-explained =
+    Another agent keeps skills here. Reading them puts each skill's name and description in front
+    of the model and lets it load the skill.
+shared-skills-question-kept = Your answer is kept in { $path }, and you are not asked again.
+shared-skills-question-not-kept = Nothing is written in this session, so the answer holds for this session alone.
+shared-skills-question-regardless =
+    sharedSkillDirectories in ~/.bravebot/settings.json answers this in advance.
+shared-skills-question-yes = read them
+shared-skills-question-no = leave them unread
+# The answer to the question above could not be written.
+shared-skills-answer-not-kept =
+    The answer about { $directory } could not be written to { $path }, so it holds for this session
+    and a later one asks again.
+
 ## Opening a directory a settings file named, asked once for each when a session starts
 
 named-directory-title = open this directory?
@@ -7057,9 +7075,11 @@ shared-skills-reached-through-the-workspace =
         [one] 1 skill in { $directory } was not loaded: the way to its file goes through a directory this session can write to
        *[other] { $count } skills in { $directory } were not loaded: the way to their files goes through a directory this session can write to
     }
-# Shown by doctor for a directory of another agent's skills that exists and that the person did not
-# name in sharedSkillDirectories, so nothing in it is read.
+# Shown by doctor for a directory of another agent's skills that exists, that the person did not
+# name in sharedSkillDirectories and has not allowed at the question, so nothing in it is read.
 doctor-skills-shared-not-read = { $directory } exists and is not read: name it in sharedSkillDirectories in ~/.bravebot/settings.json to load the skills in it
+# The same, where the person said no at the question.
+doctor-skills-shared-declined = { $directory } exists and is not read, as you answered: delete its line from { $path } to be asked again
 # The person's own ~/.bravebot/AGENTS.md when it was not read, because the way to the file goes
 # through the working directory or a directory opened beside it, where a turn can write.
 home-agents-file-reached-through-the-workspace = ~/.bravebot/AGENTS.md was not read: the way to it goes through a directory this session can write to
@@ -8018,9 +8038,22 @@ ui-project-folder-remaining = { $count ->
 ui-project-folder-open = Open folder
 ui-project-folder-decline = Don't open
 ui-project-folder-not-opened = { $path } was not opened: { $problem }
+ui-project-skills-title = Read these skills?
+ui-project-skills-about = Another agent keeps skills in { $directory }. Reading them puts each skill's name and description in front of the model and lets it load the skill.
+ui-project-skills-kept = Your answer is kept in { $path }, and you are not asked again.
+ui-project-skills-this-chat = Your answer lasts for this chat only and is not written down.
+ui-project-skills-regardless = sharedSkillDirectories in ~/.bravebot/settings.json answers this in advance.
+ui-project-skills-remaining = { $count ->
+    [one] { $count } more skills folder to ask about after this one.
+   *[other] { $count } more skills folders to ask about after this one.
+    }
+ui-project-skills-read = Read them
+ui-project-skills-decline = Leave them unread
+ui-project-skills-not-kept = The answer about { $directory } could not be written to { $path }, so it holds for this chat only and a later one asks again.
 ui-project-questions-waiting-trust = Answer the trust question before sending.
 ui-project-questions-waiting-rules = Answer the question about this project's rules before sending.
 ui-project-questions-waiting-folder = Answer the question about a folder this project names before sending.
+ui-project-questions-waiting-skills = Answer the question about another agent's skills before sending.
 ui-project-questions-stale = That question had been answered already, so the answer was not used. What is waiting now is shown.
 # The folded note above a chat about what its settings files wrote, for the parts the questions
 # above changed.

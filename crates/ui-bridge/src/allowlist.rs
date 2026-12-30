@@ -468,6 +468,7 @@ pub const DENIED: &[&str] = &[
     // answer.
     "rules.reply",
     "folder.reply",
+    "shared-skills.reply",
 ];
 
 /// What a device's grant has to cover for it to ask `method`. A method the host does not offer is

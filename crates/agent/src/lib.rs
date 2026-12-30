@@ -113,6 +113,7 @@ pub mod server_events;
 pub mod servers;
 pub mod settled;
 pub mod shared;
+pub mod shared_skills;
 pub mod shell;
 pub mod sign_in;
 pub mod skill_eval;

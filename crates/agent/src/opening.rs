@@ -10,8 +10,8 @@
 //! the answer once it comes ([`RuleQuestion::answer`]).
 
 use crate::granted::{Proposed, Store};
-use crate::{PermissionMode, Workspace, WorkspaceError};
-use std::path::Path;
+use crate::{PermissionMode, Workspace, WorkspaceError, shared_skills};
+use std::path::{Path, PathBuf};
 
 /// Where a session's opening trust map came from, which is what it says about the questions after.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,6 +205,62 @@ pub enum Named {
     Opening(Vec<String>),
     /// Put to the person, one question per directory.
     Asking(Vec<String>),
+}
+
+/// The other agents' skill directories to put to the person, each as its name in
+/// `sharedSkillDirectories`, for a session that opened this way (INSTR-18).
+///
+/// Only a session whose person answers for where it is ([`Whence::Asked`]) asks. A resumed one asks
+/// nothing, and neither does one whose mode answers: bypassing answers for what the workspace
+/// proposes, and these directories are in the person's home, so it answers nothing for them. A
+/// directory is put where it exists, the settings do not hold the key and no answer is kept.
+///
+/// Decided from those three alone. Nothing inside a directory is read before the answer.
+pub fn shared_skills_to_ask(whence: Whence, workspace: &Workspace) -> Vec<&'static str> {
+    // Safe mode reads no skill, so there is nothing for an answer to permit (CLI-22).
+    if bravebot_core::safe::engaged() {
+        return Vec::new();
+    }
+    let (Whence::Asked, Some(profile)) = (whence, workspace.profile_directory()) else {
+        return Vec::new();
+    };
+    shared_skills::ROOTS
+        .into_iter()
+        .filter(|root| {
+            workspace.shared_skills().decision(profile, root) == shared_skills::Decision::Unanswered
+                && shared_skills::directory_of(profile, root)
+                    .is_some_and(|directory| directory.is_dir())
+        })
+        .collect()
+}
+
+/// Where an answer about a shared skill directory would be written, for the question to say, or
+/// `None` where nothing would be: no state directory, or a session that may not add to it
+/// (INCOG-5).
+pub fn shared_skills_record(state: Option<&Path>) -> Option<PathBuf> {
+    state
+        .filter(|_| crate::granted::may_be_added_to())
+        .map(|state| state.join(shared_skills::FILE))
+}
+
+/// Apply the person's `yes` or no about the directory `root` names, and keep it in `state`.
+///
+/// The answer holds for the life of `workspace` whether or not it is written. Returns whether it was
+/// written: `Some(false)` where writing failed, and `None` where nothing was to be written, which is
+/// a session with no state directory or one that may not add to it (INCOG-5), or a name that is not
+/// one of the directories asked about.
+pub fn answer_shared_skills(
+    workspace: &mut Workspace,
+    root: &str,
+    yes: bool,
+    state: Option<&Path>,
+) -> Option<bool> {
+    let directory = shared_skills::directory_of(workspace.profile_directory()?, root)?;
+    let kept = state
+        .filter(|_| crate::granted::may_be_added_to())
+        .map(|state| shared_skills::keep(state, &directory, yes));
+    workspace.hold_shared_skills_answer(directory, yes);
+    kept
 }
 
 /// What becomes of the directories a settings file named, for a session that opened this way.

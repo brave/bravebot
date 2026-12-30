@@ -1,10 +1,12 @@
 // The questions a chat asks once its trust question is answered, about what the checkout's
 // settings file asks for: whether to grant the allow rules it proposes (PERM-15), then whether to
-// open each directory it names (TRUST-9).
+// open each directory it names (TRUST-9), then whether to read the skills another agent keeps in
+// the home directory (INSTR-18).
 //
 // Two runs, each in a world of its own. In the first the project proposes a short list of rules,
 // which fits and so counts as read at once, and names two directories: the rules are granted, the
-// first directory opened and the second not, and the note and the Folders section say so. In the
+// first directory opened and the second not, the home directory's skills read, and the note and
+// the Folders section say so. In the
 // second the project proposes a long list: Grant stays shut until the list has been scrolled
 // through, the rules are declined, the one directory is not opened, and the note says what is not
 // in force.
@@ -15,7 +17,7 @@
 // drive:project-questions` does first. Screenshots go to QUESTIONS_OUTPUT, or /tmp/bravebot-ui,
 // named QUESTIONS_PREFIX + `project-questions-` + state.
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchWorld, makeWorld, openProject, startModelService } from './drive-world.mjs'
 import { COMPOSER_NAME, SHOTS_DIR, readTrust } from './drive-support.mjs'
@@ -33,13 +35,15 @@ const shut = (page, test, want) => page.waitForFunction(([name, value]) => {
 
 /**
  * Open a project whose settings file proposes `allow` and names `directories`, answer its trust
- * question, and hand the window to `body`.
+ * question, and hand the window to `body`. With `homeSkill`, the home directory also holds one
+ * skill another agent keeps in `~/.agents/skills`.
  */
-async function world(name, { allow, directories }, body) {
+async function world(name, { allow, directories, homeSkill = false }, body) {
   const { root, project, profile, env } = makeWorld(`bravebot-questions-${name}-`, {
     service,
-    dirs: ['project/.bravebot', ...directories.map((directory) => directory.replace(/^\.\.\//, ''))],
+    dirs: ['project/.bravebot', ...directories.map((directory) => directory.replace(/^\.\.\//, '')), ...(homeSkill ? ['home/.agents/skills/tidy'] : [])],
   })
+  if (homeSkill) writeFileSync(join(root, 'home/.agents/skills/tidy/SKILL.md'), '---\nname: tidy\ndescription: Tidy a file.\n---\nTidy it.\n')
   writeFileSync(join(project, 'README.md'), '# Project\n')
   writeFileSync(join(project, '.bravebot/settings.json'), JSON.stringify({ permissions: { allow, additionalDirectories: directories } }))
   for (const directory of directories) writeFileSync(join(project, directory, 'notes.md'), '# Notes\n')
@@ -67,6 +71,7 @@ async function world(name, { allow, directories }, body) {
 
 const rulesQuestion = (page) => page.getByRole('dialog', { name: 'Project rules', exact: true })
 const folderQuestion = (page) => page.getByRole('dialog', { name: 'Open a folder', exact: true })
+const skillsQuestion = (page) => page.getByRole('dialog', { name: 'Read these skills?', exact: true })
 const waiting = (page) => page.locator('[data-test="question-waiting"]')
 
 /**
@@ -90,7 +95,7 @@ async function unfoldNote(page) {
 }
 
 // ---- a short list, granted; one folder opened and one not ---------------------------------------
-await world('short', { allow: ['Bash(cargo test)', 'Edit(src/**)'], directories: ['../shared', '../other'] }, async ({ page, root, shoot }) => {
+await world('short', { allow: ['Bash(cargo test)', 'Edit(src/**)'], directories: ['../shared', '../other'], homeSkill: true }, async ({ page, root, shoot, theme }) => {
   const rules = rulesQuestion(page)
   await rules.waitFor()
   assert.equal(await rules.locator('[data-test="rules-row"]').count(), 2)
@@ -115,7 +120,28 @@ await world('short', { allow: ['Bash(cargo test)', 'Edit(src/**)'], directories:
   await shut(page, 'folder-decline', false)
   await folder.locator('[data-test="folder-decline"]').click()
   await folder.waitFor({ state: 'hidden' })
+
+  const skills = skillsQuestion(page)
+  await skills.waitFor()
+  assert.match(await skills.locator('[data-test="skills-about"]').innerText(), /~\/\.agents\/skills/)
+  assert.match(await skills.locator('[data-test="skills-keeping"]').innerText(), /kept in/)
+  assert.equal(await skills.locator('[data-test="skills-remaining"]').count(), 0, 'one directory is there to ask about')
+  await shut(page, 'skills-read', false)
+  assert.match(await waiting(page).innerText(), /skills/)
+  await shoot('skills')
+  // No key answers it: the card opens on its text, not on a button that Enter would press.
+  for (const key of ['Enter', 'Space', 'Escape', 'Escape', 'Control+Enter', 'Meta+Enter']) {
+    await page.keyboard.press(key)
+    await page.waitForTimeout(300)
+    assert.equal(await skills.isVisible(), true, `${key} left the skills question up`)
+  }
+  await theme('dark')
+  await shoot('skills-dark')
+  await theme('light')
+  await skills.locator('[data-test="skills-read"]').click()
+  await skills.waitFor({ state: 'hidden' })
   await waiting(page).waitFor({ state: 'detached' })
+  assert.match(readFileSync(join(root, 'home/.bravebot/shared-skills.jsonl'), 'utf8'), /skills/, 'the answer is kept')
 
   const note = await unfoldNote(page)
   const granted = note.locator('[data-test="rules-note-granted"]')

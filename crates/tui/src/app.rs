@@ -3084,6 +3084,49 @@ fn open_requested_directories(
     Ok(())
 }
 
+/// Ask about each of the other agents' skill directories that exists and has no answer, before the
+/// session lists its skills (INSTR-18).
+///
+/// `Err` is the person leaving at the question.
+fn ask_about_shared_skills(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    session: &mut Session,
+    workspace: &mut Workspace,
+    whence: Whence,
+    stored: &bravebot_session::sessions::Handle,
+) -> Result<(), Ended> {
+    let state = bravebot_agent::home::directory();
+    let mut carried = String::new();
+    for directory in bravebot_agent::opening::shared_skills_to_ask(whence, workspace) {
+        let record = bravebot_agent::opening::shared_skills_record(state.as_deref());
+        let Some(yes) = crate::trust_prompt::ask_shared_skills(
+            terminal,
+            directory,
+            record.as_deref(),
+            &mut carried,
+        ) else {
+            return Err(left_behind(stored));
+        };
+        let kept = bravebot_agent::opening::answer_shared_skills(
+            workspace,
+            directory,
+            yes,
+            state.as_deref(),
+        );
+        if let (Some(false), Some(record)) = (kept, record) {
+            session.note(t!(
+                shared_skills_answer_not_kept,
+                directory = directory,
+                path = bravebot_agent::confirm::shown_path(&record)
+            ));
+        }
+    }
+    if !carried.is_empty() {
+        session.paste_text(&carried);
+    }
+    Ok(())
+}
+
 /// Everything `event_loop` settles before its first pass: the session, a resumed record, the
 /// trust question, the scratch directory, the rules, the named directories and an addressed
 /// definition, in that order.
@@ -3314,6 +3357,7 @@ fn begin_session(
         &settings,
         &stored,
     )?;
+    ask_about_shared_skills(terminal, &mut session, &mut workspace, whence, &stored)?;
     let answers = Answers::opening(
         trust,
         programs,

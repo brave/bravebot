@@ -1341,12 +1341,14 @@ pub struct Settings {
     /// The word as the file spelled it. Whether it names a style is settled where the styles are
     /// looked up (INSTR-12), which is the crate that holds them.
     style: Option<String>,
-    /// The directories the `sharedSkillDirectories` key named, as the file spelled them.
+    /// The directories the `sharedSkillDirectories` key named, as the file spelled them, and `None`
+    /// where no file holds the key: a key holding nothing is the person saying to read none, and an
+    /// absent one leaves them to be asked (INSTR-18).
     ///
     /// Which of them is one this program reads is settled where the skills are found (INSTR-17).
     /// Read from the layers [`HOME_ONLY`] entitles, since naming a directory puts every skill in it
     /// in front of the planner.
-    shared_skills: Vec<String>,
+    shared_skills: Option<Vec<String>>,
     /// The path `webSearch.keyFile` named, if it named an absolute one.
     ///
     /// Read from the layers [`HOME_ONLY`] entitles. The file is not opened here. A `Debug` of the
@@ -2789,7 +2791,9 @@ impl Settings {
         settings.bedrock_tier_refused = crate::provider::Provider::refused_service_tier(root);
         settings.chatgpt_models = crate::provider::account_models(root);
         settings.style = word(root, "style");
-        settings.shared_skills = strings(root, SHARED_SKILLS_KEY);
+        settings.shared_skills = root
+            .contains_key(SHARED_SKILLS_KEY)
+            .then(|| strings(root, SHARED_SKILLS_KEY));
         settings.web_search_key_file = object(root, WEB_SEARCH_BLOCK)
             .and_then(|block| word(block, WEB_SEARCH_KEY_NAME))
             .filter(|path| std::path::Path::new(path).is_absolute())
@@ -3731,7 +3735,7 @@ impl Settings {
             // `doctor` names for the reason it names the two above.
             && self.not_obeyed.values().all(Vec::is_empty)
             && self.style.is_none()
-            && self.shared_skills.is_empty()
+            && self.shared_skills.is_none()
             && self.web_search_key_file.is_none()
             && self.web_search_env.is_empty()
             && self.private_values.is_empty()
@@ -3856,7 +3860,13 @@ impl Settings {
     /// The directories the settings in force named as ones to read skills from, as the file spelled
     /// them (INSTR-17).
     pub fn shared_skill_directories(&self) -> &[String] {
-        &self.shared_skills
+        self.shared_skill_setting().unwrap_or_default()
+    }
+
+    /// [`Settings::shared_skill_directories`], or `None` where no file entitled to hold the key
+    /// does (INSTR-18).
+    pub fn shared_skill_setting(&self) -> Option<&[String]> {
+        self.shared_skills.as_deref()
     }
 
     /// The absolute path of the file `webSearch.keyFile` named as holding the web search key.
@@ -15226,6 +15236,22 @@ mod tests {
         assert!(managed.is_empty(), "the key must pin nothing");
         let quiet = pinned("slash-commands-off", r#"{"acp": {"slashCommands": false}}"#);
         assert!(!quiet.names_slash_commands());
+    }
+
+    /// INSTR-18: a key that is absent is told from one naming nothing, since the first leaves the
+    /// question to be put and the second answers it. A project's layer holding it answers nothing.
+    #[test]
+    fn an_empty_list_of_shared_skill_directories_is_not_an_absent_one() {
+        let empty = Layers::new("shared-skills-empty")
+            .global(r#"{"sharedSkillDirectories": []}"#)
+            .read();
+        assert_eq!(empty.shared_skill_setting(), Some(&[] as &[String]));
+
+        let absent = Layers::new("shared-skills-absent")
+            .project(r#"{"sharedSkillDirectories": []}"#)
+            .local(r#"{"sharedSkillDirectories": []}"#)
+            .read();
+        assert_eq!(absent.shared_skill_setting(), None);
     }
 
     /// INSTR-17: naming a directory to read skills from is the person's, so a checkout's layers

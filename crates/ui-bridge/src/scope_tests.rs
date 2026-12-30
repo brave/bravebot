@@ -520,6 +520,10 @@ fn a_session_held_to_its_project_is_inside_the_scope_of_one_free_of_it() {
 /// References and skill directories the settings name are places the next turn may read.
 #[test]
 fn references_and_skill_directories_in_the_settings_widen_the_next_turns_scope() {
+    // A profile of its own, since the scope also reads the answers kept about shared directories.
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let mut bridge = Bridge::new(Box::new(|_| {}));
     let handle = open_session(&mut bridge, Path::new("/work/app"));
     let (_kept, named) = settings_from(
@@ -541,6 +545,50 @@ fn references_and_skill_directories_in_the_settings_widen_the_next_turns_scope()
         "{after:?}"
     );
     assert_eq!(after.covers(&before), Coverage::Covered);
+}
+
+/// INSTR-18: a shared skill directory the person allowed is a place the next turn may read, so a
+/// ceiling taken before the yes does not cover it. Rejects a scope that lists only the directories
+/// the settings name.
+#[test]
+fn an_allowed_shared_skill_directory_widens_the_next_turns_scope() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    std::fs::create_dir_all(
+        bravebot_agent::home::profile()
+            .unwrap()
+            .join(".claude/skills"),
+    )
+    .unwrap();
+    let project = test_profile::project("scope-shared-skills");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut bridge = Bridge::new(Box::new(|_| {}));
+    let handle = open_session(&mut bridge, &project);
+    let scope = |bridge: &Bridge| {
+        scope_of(
+            &bridge.open[&handle],
+            &no_settings(),
+            &no_managed(),
+            &no_home(),
+        )
+        .unwrap()
+    };
+
+    let before = scope(&bridge);
+    bridge
+        .open
+        .get_mut(&handle)
+        .unwrap()
+        .shared_skills_answers
+        .push(("~/.claude/skills", true));
+    let after = scope(&bridge);
+
+    assert_eq!(
+        before.covers(&after),
+        Coverage::Widened(vec![Field::SkillDirectories]),
+        "{after:?}"
+    );
 }
 
 /// A command vouched for in a second directory is a second grant, and the key says so.

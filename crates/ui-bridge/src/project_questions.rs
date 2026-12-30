@@ -1,6 +1,7 @@
-//! The questions a session puts once its trust question is answered, about what the checkout's
-//! settings files ask for: the `allow` rules a checkout proposed (PERM-15), then each directory
-//! named in `additionalDirectories` (TRUST-9).
+//! The questions a session puts once its trust question is answered: about what the checkout's
+//! settings files ask for, the `allow` rules a checkout proposed (PERM-15) and then each directory
+//! named in `additionalDirectories` (TRUST-9), and after them about each of the other agents' skill
+//! directories in the person's home that has no answer (INSTR-18).
 //!
 //! What is asked and what a yes records is decided in [`bravebot_agent::opening`], so this front
 //! asks what the terminal asks. Here is only what the bridge holds between putting a question and
@@ -31,6 +32,7 @@ pub(crate) enum Questions {
         question: RuleQuestion,
         settings: Box<Settings>,
         folders: VecDeque<Named>,
+        skills: VecDeque<&'static str>,
     },
     /// The question about one named directory is out under `request`, and `rest` come after it.
     Folder {
@@ -38,6 +40,14 @@ pub(crate) enum Questions {
         folder: Named,
         rest: VecDeque<Named>,
         settings: Box<Settings>,
+        skills: VecDeque<&'static str>,
+    },
+    /// The question about one shared skill directory is out under `request`, and `rest` come after
+    /// it. Both are names the program holds itself.
+    SharedSkills {
+        request: u64,
+        directory: &'static str,
+        rest: VecDeque<&'static str>,
     },
 }
 
@@ -66,6 +76,7 @@ impl Questions {
         match self {
             Self::Rules { .. } => Some("rules.reply"),
             Self::Folder { .. } => Some("folder.reply"),
+            Self::SharedSkills { .. } => Some("shared-skills.reply"),
             Self::Settled | Self::Unsettled(_) => None,
         }
     }
@@ -74,15 +85,20 @@ impl Questions {
     /// not answered: an answer meant for the parent's question is not one for the child's.
     pub(crate) fn renumbered(&self, next: &mut u64) -> Self {
         let mut copy = self.clone();
-        if let Self::Rules { request, .. } | Self::Folder { request, .. } = &mut copy {
+        if let Self::Rules { request, .. }
+        | Self::Folder { request, .. }
+        | Self::SharedSkills { request, .. } = &mut copy
+        {
             *request = take(next);
         }
         copy
     }
 
-    /// The question about the next of `folders`, or settled where none is left.
+    /// The question about the next of `folders`, then about the next of `skills`, or settled where
+    /// none is left.
     pub(crate) fn next_folder(
         mut folders: VecDeque<Named>,
+        skills: VecDeque<&'static str>,
         settings: Box<Settings>,
         next: &mut u64,
     ) -> Self {
@@ -92,8 +108,47 @@ impl Questions {
                 folder,
                 rest: folders,
                 settings,
+                skills,
+            },
+            None => Self::next_shared_skills(skills, next),
+        }
+    }
+
+    /// The question about the next of `skills`, or settled where none is left.
+    pub(crate) fn next_shared_skills(mut skills: VecDeque<&'static str>, next: &mut u64) -> Self {
+        match skills.pop_front() {
+            Some(directory) => Self::SharedSkills {
+                request: take(next),
+                directory,
+                rest: skills,
             },
             None => Self::Settled,
+        }
+    }
+
+    /// The shared skills question as a window reads it, or null where none is out. `keeping` is
+    /// the record either answer is written to, null where it holds for the session alone.
+    pub(crate) fn shared_skills_json(&self) -> Value {
+        match self {
+            Self::SharedSkills {
+                request,
+                directory,
+                rest,
+            } => {
+                let keeping = bravebot_agent::opening::shared_skills_record(
+                    bravebot_agent::home::directory().as_deref(),
+                );
+                json!({
+                    "request": request,
+                    "directory": directory,
+                    "keeping": keeping.as_ref().map(|path| path.display().to_string()),
+                    "shownKeeping": keeping
+                        .as_ref()
+                        .map(|path| bravebot_agent::confirm::shown_path(path)),
+                    "remaining": rest.len(),
+                })
+            }
+            _ => Value::Null,
         }
     }
 

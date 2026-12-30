@@ -138,7 +138,9 @@ already kept settles what a start compacts against here as anywhere, and one thi
 reports is not written. So is the record of
 directories a confined stage may write, which [sandboxing.md](sandboxing.md#SANDBOX-30) governs: a
 directory already in it is left out of the search for programs as it is anywhere, and a directory this
-session opens or grants is not appended.
+session opens or grants is not appended. So is the record of answers about another agent's skill
+directories, which [instructions.md](instructions.md#INSTR-18) governs: a kept answer settles it here
+as anywhere, and an answer given here holds for this session alone and the question says so.
 
 **The one read refused is the standing answer about whether a check answers in somebody's place.**
 The word a person's own directory holds about that is not read in this mode, so a session here asks

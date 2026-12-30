@@ -1166,8 +1166,8 @@ remembered as declined.
 kept answer about the session's directory as §9 has it, read when the list is asked for. Each
 `paths` entry is `{ path, shownPath, integrity }`: a client draws `shownPath` and revokes with `path`,
 and tells the project root by an empty `path`. Both also carry `rulesQuestion`, `folderQuestion`,
-`foldersRefused` and `folders` as §9.1 has them, so a client whose reply was refused with
-`no_such_request` can read which question, if any, is out now.
+`sharedSkillsQuestion`, `foldersRefused` and `folders` as §9.1 has them, so a client whose reply was
+refused with `no_such_request` can read which question, if any, is out now.
 Each `commands` entry is `{ program, startedAs, args, directory, shownDirectory, display }`.
 `directory` is the tree the command was vouched in, as held, and is null where the tree has no
 text spelling. `shownDirectory` is the same tree spelled for the screen as `/status` spells it,
@@ -1303,8 +1303,8 @@ before the first `turn.send`. See §9. Returns `{ "trusted": true, "kept": true 
 
 The question is answered once. A repeat, and a reply to a session that was never asked, is refused
 with `no_such_request`, and the trust already given stands. The response also carries
-`settingsRules`, and `rulesQuestion`, `folderQuestion` and `foldersRefused`, the questions the
-answer made due (§9.1).
+`settingsRules`, and `rulesQuestion`, `folderQuestion`, `sharedSkillsQuestion` and
+`foldersRefused`, the questions the answer made due (§9.1).
 
 #### `rules.reply`
 
@@ -1316,10 +1316,11 @@ answer made due (§9.1).
 Answers the question `rules.request` put (§9.1). `granted` is a boolean, else `bad_request`. A
 `request` that is not the question out in that session, including one already answered, is
 refused with `no_such_request` and changes nothing. Returns
-`{ granted, kept, settingsRules, folderQuestion }`: `kept` is `true` where the yes was written to
-the grant record, and `false` for a no or a yes held for this session alone. `folderQuestion` is
-the first folder question, the one `folder.request` now puts, or `null` where no directory is to
-be asked about.
+`{ granted, kept, settingsRules, folderQuestion, sharedSkillsQuestion }`: `kept` is `true` where the
+yes was written to the grant record, and `false` for a no or a yes held for this session alone.
+`folderQuestion` is the first folder question, the one `folder.request` now puts, or `null` where no
+directory is to be asked about. `sharedSkillsQuestion` is then the first shared skills question, or
+`null`.
 
 A yes is kept for later sessions in the directory wherever the question carried `keeping`, and
 there is no separate field or call to ask for it. A no is never kept. `kept` is `true` when the
@@ -1337,11 +1338,28 @@ a question that carried no `keeping`.
 Answers the question `folder.request` put (§9.1). `open` is a boolean, else `bad_request`. A
 `request` that is not the folder question out in that session, including one already answered, is
 refused with `no_such_request` and changes nothing. Returns
-`{ opened, folder, shownFolder, problem, folders, folderQuestion }`: `opened` is whether the
-directory is now open, `folder` is the directory asked about, `problem` is `null` or the sentence
-saying why a yes could not open it (it is then also added to `foldersRefused`), `folders` is every
-folder the session holds open beside its project, and `folderQuestion` is the next folder question,
-which `folder.request` now puts, or `null` where this was the last.
+`{ opened, folder, shownFolder, problem, folders, folderQuestion, sharedSkillsQuestion }`: `opened`
+is whether the directory is now open, `folder` is the directory asked about, `problem` is `null` or
+the sentence saying why a yes could not open it (it is then also added to `foldersRefused`),
+`folders` is every folder the session holds open beside its project, and `folderQuestion` is the
+next folder question, which `folder.request` now puts, or `null` where this was the last, when
+`sharedSkillsQuestion` is the first shared skills question, or `null`.
+
+#### `shared-skills.reply`
+
+```json
+{ "id": 11, "method": "shared-skills.reply",
+  "params": { "session": "s1", "request": 5, "read": true } }
+```
+
+Answers the question `shared-skills.request` put (§9.1). `read` is a boolean, else `bad_request`. A
+`request` that is not the shared skills question out in that session, including one already
+answered, is refused with `no_such_request` and changes nothing. Returns
+`{ read, kept, sharedSkillsQuestion }`: a yes reads that directory's skills from the next turn on.
+Both answers are kept. `kept` is `true` where the answer was written, `false` where writing it
+failed (it then holds for this session only, a later one asks again, and the client says so), and
+`null` where nothing was to be written, as in an incognito session. `sharedSkillsQuestion` is the
+next one, which `shared-skills.request` now puts, or `null` where this was the last.
 
 #### `doctor`
 
@@ -1472,6 +1490,7 @@ Approval, progress and lifecycle events carry `session`, except for `agent.ready
 | `trust.request` | `{ directory, shownDirectory, keeping, shownKeeping, confinedLines }` | initial project trust; `keeping` as §9 |
 | `rules.request` | `{ request, rules, grantedBefore, keeping, shownKeeping }` | grant the checkout's proposed `allow` rules, §9.1 |
 | `folder.request` | `{ request, directory, shownDirectory, named, shownNamed, remaining }` | open a directory the checkout's settings name, §9.1 |
+| `shared-skills.request` | `{ request, directory, keeping, shownKeeping, remaining }` | read another agent's skills in the home directory, §9.1 |
 | `turn.done` | see §8.2 | `Ok(Outcome)` |
 | `turn.error` | see §8.3 | `Err(TurnError)` |
 
@@ -1815,7 +1834,8 @@ responses of `session.new`, `session.open` and `session.fork` carry `shownDirect
 ### 9.1 The questions after trust
 
 Once the trust question is answered (or settled by a kept yes as the session opens), the session
-asks what the terminal asks about the checkout's settings files (PERM-15), one question at a time:
+asks what the terminal asks about the checkout's settings files (PERM-15) and then about another
+agent's skills (INSTR-18), one question at a time:
 
 1. **Rules.** Where a checkout's settings file proposes `allow` rules the grant record does not
    already hold, one `rules.request` lists them: `rules` holds `{ rule, shownRule, file,
@@ -1835,12 +1855,19 @@ asks what the terminal asks about the checkout's settings files (PERM-15), one q
    the project, or is a location that holds credentials) is not asked about: it is listed in
    `foldersRefused` as `{ directory, shownDirectory, problem, shownProblem }`, `directory` being
    the name as written.
+3. **Shared skills.** Then each of `~/.agents/skills` and `~/.claude/skills` that exists, where
+   `sharedSkillDirectories` is not set and no answer is kept, is asked about on its own (a resumed,
+   bypassing or safe-mode session asks nothing), with one `shared-skills.request`:
+   `{ request, directory, keeping, shownKeeping, remaining }`. `directory` is one of those two
+   strings; `keeping` (with `shownKeeping`) is the file the answer is written to, `null` where it
+   holds for this session alone; `remaining` is how many of these questions come after this one. A
+   yes reads the directory's skills from the next turn on; a no leaves them unread.
 
 The responses of `session.new`, `session.open`, `session.fork` and `trust.reply` carry
-`rulesQuestion` and `folderQuestion`, each the question as its event carries it or `null`, so a
-client may put it from either, `foldersRefused`, and `folders`, the folders open beside the project
-as `session.folders.list` lists them, which a bypassing session has already opened its named
-directories into. At most one of the two is out at a time. Until
+`rulesQuestion`, `folderQuestion` and `sharedSkillsQuestion`, each the question as its event
+carries it or `null`, so a client may put it from any, `foldersRefused`, and `folders`, the folders
+open beside the project as `session.folders.list` lists them, which a bypassing session has already
+opened its named directories into. At most one of the three is out at a time. Until
 every question is answered, `turn.send`, a run and `watches.add` are refused with `bad_request`
 naming the method that answers the one out. There is no default and no dismissal.
 

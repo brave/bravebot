@@ -30,7 +30,7 @@ import { Context } from './components/Context'
 import { Gutter, useColumns } from './components/Gutter'
 import { FOLD_MS, shown } from './columns'
 import { TrustPrompt } from './components/TrustPrompt'
-import { FolderPrompt, RulesPrompt } from './components/ProjectQuestions'
+import { FolderPrompt, RulesPrompt, SharedSkillsPrompt } from './components/ProjectQuestions'
 import { Unconfigured } from './components/Unconfigured'
 import { PickAccountModel } from './components/PickAccountModel'
 import { Declined, parseStartOn, shouldAsk, withAsk, type Asks } from './account-model-ask'
@@ -217,7 +217,7 @@ export function App(): React.JSX.Element {
   // goal's next step, which never goes before a prompt the person queued.
   const dequeuing = useRef(new Set<string>())
   const goals = useGoal({ openedLives, updateSession, dequeuing, live, livesRevision })
-  const { answerTrust, answerRules, answerFolder, send, submit, queueDraft, cancel, answer, answerQuestions, interjectDraft, plan } = useTurn({
+  const { answerTrust, answerRules, answerFolder, answerSharedSkills, send, submit, queueDraft, cancel, answer, answerQuestions, interjectDraft, plan } = useTurn({
     liveRef, handleRef, openedLives, updateSession, setLive, setProblem, setUnconfigured, refreshLives, live, livesRevision, backendReady, draft, setDraft,
     dequeuing, goal: goals.command,
   })
@@ -633,7 +633,7 @@ export function App(): React.JSX.Element {
       }))
     }).catch(() => {})
     return () => { stale = true }
-  }, [live?.handle, live?.running, live?.modelPicked, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, accountsRevision, settings])
+  }, [live?.handle, live?.running, live?.modelPicked, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, live?.sharedSkillsQuestion, accountsRevision, settings])
   // The pick is the conversation's own, as a pick in the model picker is (BACKEND-33).
   const pickAccountModel = useCallback((model: string) => {
     const ask = accountModelAsk
@@ -1699,6 +1699,9 @@ export function App(): React.JSX.Element {
       )}
       {live && !live.askingTrust && !live.rulesQuestion && live.folderQuestion && (
         <FolderPrompt key={`folder-${live.handle}-${live.folderQuestion.request}`} question={live.folderQuestion} onAnswer={(open) => void answerFolder(open)} />
+      )}
+      {live && !live.askingTrust && !live.rulesQuestion && !live.folderQuestion && live.sharedSkillsQuestion && (
+        <SharedSkillsPrompt key={`skills-${live.handle}-${live.sharedSkillsQuestion.request}`} question={live.sharedSkillsQuestion} onAnswer={(read) => void answerSharedSkills(read)} />
       )}
       <TooltipLayer />
     </div>

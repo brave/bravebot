@@ -1,5 +1,6 @@
 // The questions a chat asks once its trust question is answered: whether to grant the allow rules
-// a checkout's settings propose (PERM-15), and whether to open each directory they name (TRUST-9).
+// a checkout's settings propose (PERM-15), whether to open each directory they name (TRUST-9), and
+// whether to read each of another agent's skill directories in the person's home (INSTR-18).
 //
 // The bridge decides; the window draws the question it says is out, answers it by request id with
 // a yes or a no, and draws what the answer says comes next. These tests hold the window to that:
@@ -35,7 +36,7 @@ const load = (path) => evaluate(buildSync(options(path)).outputFiles[0].text)
 
 // The dialog frame wants a document, and Leo's elements draw nothing in a server render: both are
 // swapped for plain markup, as the trust question's tests do.
-const { RulesPrompt, FolderPrompt } = evaluate((await build({ ...options('src/renderer/components/ProjectQuestions.tsx'), plugins: [withoutModal, plainLeo] })).outputFiles[0].text)
+const { RulesPrompt, FolderPrompt, SharedSkillsPrompt } = evaluate((await build({ ...options('src/renderer/components/ProjectQuestions.tsx'), plugins: [withoutModal, plainLeo] })).outputFiles[0].text)
 const { RulesBanner, SessionNotices } = load('src/renderer/components/Transcript.tsx')
 const questions = load('src/renderer/project-questions.ts')
 const { Ledger } = load('src/renderer/shown.ts')
@@ -60,6 +61,14 @@ const folderQuestion = (overrides = {}) => ({
   shownDirectory: '/home/someone/shared',
   named: ['../shared'],
   shownNamed: ['../shared'],
+  remaining: 1,
+  ...overrides,
+})
+const sharedSkillsQuestion = (overrides = {}) => ({
+  request: 10,
+  directory: '~/.agents/skills',
+  keeping: '/home/someone/.bravebot/shared-skills.jsonl',
+  shownKeeping: '~/.bravebot/shared-skills.jsonl',
   remaining: 1,
   ...overrides,
 })
@@ -126,6 +135,32 @@ test('the folder question names the directory, how the settings named it, and ho
   assert.ok(markup.includes('Open folder') && markup.includes('Don&#x27;t open'), markup)
   const last = render(FolderPrompt, { question: folderQuestion({ remaining: 0 }), onAnswer: () => {} })
   assert.ok(!last.includes('data-test="folder-remaining"'), last)
+})
+
+// ---------------------------------------------------------------- the shared skills question
+
+test('the shared skills question names the directory, where the answer is kept, and how many follow', () => {
+  const markup = render(SharedSkillsPrompt, { question: sharedSkillsQuestion(), onAnswer: () => {} })
+  assert.ok(markup.includes('Another agent keeps skills in ~/.agents/skills.'), markup)
+  assert.ok(markup.includes('Your answer is kept in ~/.bravebot/shared-skills.jsonl, and you are not asked again.'), markup)
+  assert.ok(markup.includes('sharedSkillDirectories in ~/.bravebot/settings.json answers this in advance.'), markup)
+  assert.ok(markup.includes('1 more skills folder to ask about'), markup)
+  assert.ok(markup.indexOf('Leave them unread') >= 0 && markup.indexOf('Read them') > markup.indexOf('Leave them unread'), 'the yes is last')
+  const unkept = render(SharedSkillsPrompt, { question: sharedSkillsQuestion({ keeping: null, shownKeeping: null, remaining: 0 }), onAnswer: () => {} })
+  assert.ok(unkept.includes('for this chat only and is not written down'), unkept)
+  assert.ok(!unkept.includes('you are not asked again'), unkept)
+  assert.ok(!unkept.includes('data-test="skills-remaining"'), unkept)
+})
+
+test('the yes to reading skills waits for what it reads and where the answer is kept, and the no never does', () => {
+  const markup = render(SharedSkillsPrompt, { question: sharedSkillsQuestion(), onAnswer: () => {} })
+  assert.match(markup, /<p[^>]*data-deciding="all"[^>]*data-test="skills-about"/, 'what a yes reads is a row the yes waits on')
+  assert.match(markup, /<p[^>]*tabindex="0"[^>]*data-test="skills-about"/, 'the card opens on its text, so Enter answers nothing')
+  assert.match(markup, /<li data-deciding="all">(?:(?!<\/li>).)*data-test="skills-keeping"/, 'so is where the answer is kept')
+  const read = markup.match(/<[^>]*data-test="skills-read"[^>]*>/)?.[0] ?? ''
+  assert.ok(/\bdisabled\b/.test(read) && /aria-disabled="true"/.test(read), read || markup)
+  const decline = markup.match(/<[^>]*data-test="skills-decline"[^>]*>/)?.[0] ?? ''
+  assert.ok(decline && !/disabled/.test(decline), `leaving them unread is always open: ${decline}`)
 })
 
 // ---------------------------------------------------------------- answering and chaining
@@ -204,6 +239,89 @@ test('a yes with nothing to keep, and a no, say nothing about the grant record',
     await questions.replyRules(answering, 's1', granted)
     assert.deepEqual(problems, [], `granted ${granted}: ${problems[0]}`)
   }
+})
+
+test('skills are asked about after the folders, one directory at a time, and the composer waits for each', async () => {
+  const opened = settledBy({ autoVetting: false, permissionMode: 'default', sandboxMode: 'confined', sharedSkillsQuestion: sharedSkillsQuestion() })
+  assert.equal(opened.sharedSkillsQuestion?.request, 10, 'a session that opens with only this question out holds it')
+
+  const live = { running: false, askingTrust: null, ...questions.reported({ rulesQuestion: rulesQuestion() }) }
+  const { answering, calls, problems, now } = harness(live, [
+    { method: 'rules.reply', result: { granted: false, kept: null, settingsRules: rules(), folderQuestion: folderQuestion({ remaining: 0 }), sharedSkillsQuestion: null } },
+    { method: 'folder.reply', result: { open: false, folder: '/home/someone/shared', shownFolder: '/home/someone/shared', problem: null, folders: [], folderQuestion: null, sharedSkillsQuestion: sharedSkillsQuestion() } },
+    { method: 'permissions.list', result: { settingsRules: rules(), rulesQuestion: null, folderQuestion: null, sharedSkillsQuestion: sharedSkillsQuestion(), foldersRefused: [], folders: [] } },
+    { method: 'shared-skills.reply', result: { read: true, kept: true, sharedSkillsQuestion: sharedSkillsQuestion({ request: 11, directory: '~/.claude/skills', remaining: 0 }) } },
+    { method: 'shared-skills.reply', result: { read: false, kept: true, sharedSkillsQuestion: null } },
+  ])
+  await questions.replyRules(answering, 's1', false)
+  await questions.replyFolder(answering, 's1', false)
+  assert.equal(now().sharedSkillsQuestion.request, 10, 'the first skills question is drawn next')
+  assert.equal(questions.waitingOn(now()), 'skills')
+  assert.ok(questions.waitingWords(questions.waitingOn(now())).includes('skills'), 'the composer says what it waits on')
+  assert.equal(canSend(now(), true, 'hi'), false)
+
+  await questions.replySharedSkills(answering, 's1', true)
+  assert.deepEqual(calls[3], { method: 'shared-skills.reply', params: { session: 's1', request: 10, read: true } }, 'a yes names the request and no directory')
+  assert.equal(now().sharedSkillsQuestion.request, 11)
+  assert.equal(canSend(now(), true, 'hi'), false)
+
+  await questions.replySharedSkills(answering, 's1', false)
+  assert.deepEqual(calls[4], { method: 'shared-skills.reply', params: { session: 's1', request: 11, read: false } })
+  assert.equal(now().sharedSkillsQuestion, null)
+  assert.equal(canSend(now(), true, 'hi'), true)
+  assert.deepEqual(problems, [], 'answers that were kept say nothing')
+})
+
+test('the last folder answer puts the skills question even where the list cannot be read again', async () => {
+  const live = { running: false, askingTrust: null, ...questions.reported({ folderQuestion: folderQuestion({ remaining: 0 }) }) }
+  const { answering, now } = harness(live, [
+    { method: 'folder.reply', result: { opened: false, folder: '/home/someone/shared', shownFolder: '/home/someone/shared', problem: null, folders: [], folderQuestion: null, sharedSkillsQuestion: sharedSkillsQuestion() } },
+    { method: 'permissions.list', error: new Error('bridge gone') },
+  ])
+  await questions.replyFolder(answering, 's1', false)
+  assert.equal(now().sharedSkillsQuestion?.request, 10)
+})
+
+test('the rules answer can put the skills question where no folder is named', () => {
+  assert.equal(questions.afterRules({ granted: true, kept: true, settingsRules: rules(), folderQuestion: null, sharedSkillsQuestion: sharedSkillsQuestion() }).sharedSkillsQuestion?.request, 10)
+})
+
+test('an answer about skills that could not be written is said, after a no as after a yes', async () => {
+  for (const read of [true, false]) {
+    const { answering, problems, now } = harness({ askingTrust: null, ...questions.reported({ sharedSkillsQuestion: sharedSkillsQuestion() }) }, [
+      { method: 'shared-skills.reply', result: { read, kept: false, sharedSkillsQuestion: null } },
+    ])
+    await questions.replySharedSkills(answering, 's1', read)
+    assert.equal(now().sharedSkillsQuestion, null)
+    assert.ok(problems[0]?.includes('~/.agents/skills') && problems[0].includes('~/.bravebot/shared-skills.jsonl') && problems[0].includes('asks again'), `read ${read}: ${problems[0]}`)
+  }
+  // Where nothing was to be written, the card already said so.
+  const { answering, problems } = harness({ askingTrust: null, ...questions.reported({ sharedSkillsQuestion: sharedSkillsQuestion({ keeping: null, shownKeeping: null }) }) }, [
+    { method: 'shared-skills.reply', result: { read: true, kept: null, sharedSkillsQuestion: null } },
+  ])
+  await questions.replySharedSkills(answering, 's1', true)
+  assert.deepEqual(problems, [])
+})
+
+test('a stale answer about skills draws what the bridge has out, or puts the card away if that cannot be read', async () => {
+  const held = () => ({ askingTrust: null, ...questions.reported({ sharedSkillsQuestion: sharedSkillsQuestion() }) })
+  const reread = harness(held(), [
+    { method: 'shared-skills.reply', error: stale },
+    { method: 'permissions.list', result: { settingsRules: rules(), rulesQuestion: null, folderQuestion: null, sharedSkillsQuestion: sharedSkillsQuestion({ request: 14 }), foldersRefused: [] } },
+  ])
+  await questions.replySharedSkills(reread.answering, 's1', true)
+  assert.deepEqual(reread.calls.map((each) => each.method), ['shared-skills.reply', 'permissions.list'])
+  assert.equal(reread.now().sharedSkillsQuestion.request, 14)
+  assert.ok(reread.problems[0]?.includes('answered already'), reread.problems[0])
+
+  const gone = harness(held(), [
+    { method: 'shared-skills.reply', error: stale },
+    { method: 'permissions.list', error: new Error('bridge gone') },
+  ])
+  await questions.replySharedSkills(gone.answering, 's1', true)
+  assert.equal(gone.now().sharedSkillsQuestion, null)
+  await questions.replySharedSkills(gone.answering, 's1', true)
+  assert.equal(gone.calls.length, 2, 'with nothing out, nothing more is sent')
 })
 
 test('a yes that could not open its folder says why, and the note lists it', async () => {
