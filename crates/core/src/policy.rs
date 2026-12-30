@@ -546,6 +546,15 @@ pub uninterp spec fn spec_rules_for_edit<'sink, S: Sink>(policy: Policy<'sink, S
     -> crate::permissions::Decision;
 }
 
+// The capability classes a run is held to (SERVERS-34). `Policy` is opaque to Verus, so this is
+// uninterpreted: `Policy::mcp_classes_held` is assumed to return it. What a class covers and asks
+// about, and what the gates do with that, is proved.
+#[cfg(verus_keep_ghost)]
+verus! {
+pub uninterp spec fn spec_mcp_classes<'sink, S: Sink>(policy: Policy<'sink, S>)
+    -> Seq<crate::mcp_class::McpClass>;
+}
+
 // The capabilities a run holds. `Policy` is opaque to Verus, so this is uninterpreted:
 // `Policy::capabilities_held` is assumed to return it, and `CapabilitySet`'s own functions are
 // proved.
@@ -1368,6 +1377,7 @@ fn fetch_reason(
 pub(crate) enum McpReason {
     AskedEveryCall,
     Private,
+    Classed,
     Ruled(crate::permissions::Ruling),
     PlanApproved,
     StoppedAsking,
@@ -1382,9 +1392,9 @@ impl McpReason {
     ))]
     fn asks(self) -> bool {
         match self {
-            // The declaration asks about every call, the arguments are private, or nothing
-            // answers for the tool.
-            Self::AskedEveryCall | Self::Private | Self::Unanswered => true,
+            // The declaration asks about every call, the arguments are private, a capability
+            // class asks about the tool, or nothing answers for it.
+            Self::AskedEveryCall | Self::Private | Self::Classed | Self::Unanswered => true,
             Self::Ruled(ruling) => {
                 let call_allowed = ruling == crate::permissions::Ruling::Allow;
                 !call_allowed
@@ -1398,15 +1408,18 @@ impl McpReason {
 /// they are asked.
 ///
 /// A declaration that every call is asked about is read first, and private arguments next, before
-/// any rule or standing answer (SERVERS-21, SERVERS-7, PERM-9). A rule then decides, and only where
-/// none matched does a standing answer: an approved plan or having said to stop asking.
+/// any rule or standing answer (SERVERS-21, SERVERS-7, PERM-9). A capability class that asks about
+/// the tool comes next, so neither a rule nor a standing answer answers it (SERVERS-34). A rule
+/// then decides, and only where none matched does a standing answer: an approved plan or having
+/// said to stop asking.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
-        crate::spec::mcp_reason_is_sound(standing, public_arguments, rule, r),
+        crate::spec::mcp_reason_is_sound(standing, public_arguments, class_asks, rule, r),
 ))]
 fn mcp_reason(
     standing: McpStanding,
     public_arguments: bool,
+    class_asks: bool,
     rule: crate::permissions::Decision,
 ) -> McpReason {
     if standing == McpStanding::AskedEveryCall {
@@ -1416,6 +1429,9 @@ fn mcp_reason(
     let private_arguments = !public_arguments;
     if private_arguments {
         return McpReason::Private;
+    }
+    if class_asks {
+        return McpReason::Classed;
     }
     if let crate::permissions::Decision::Ruled(ruling) = rule {
         return McpReason::Ruled(ruling);
@@ -2015,6 +2031,9 @@ pub struct Policy<'sink, S: Sink> {
     /// The limits on the files this run may write, where its definition or one above it wrote a
     /// `writes:` line (DELEGATE-28). A path has to be inside every one; none is no limit.
     write_limits: Vec<crate::permissions::Permissions>,
+    /// The capability classes this run is held to, where its definition or one above it named one
+    /// (SERVERS-34). A call to a server's tool has to be inside every one; none is no limit.
+    mcp_classes: Vec<crate::mcp_class::McpClass>,
     /// How many delegates this run has started, which is what numbers the next. A refused or
     /// withdrawn one is not counted.
     spawned: u32,
@@ -2195,6 +2214,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             vouch_answerable: true,
             spawns: None,
             write_limits: Vec::new(),
+            mcp_classes: Vec::new(),
             spawned: 0,
             tree: crate::delegate::Tree::default(),
             vouch_asked: std::collections::BTreeSet::new(),
@@ -2931,15 +2951,79 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     ///
     /// Matched on the alias and the tool and never on the arguments, which are what the planner
     /// wrote (SERVERS-7). In the same position as [`Policy::before_fetch_rules`], for its reason.
+    /// A call outside a capability class this run is held to is refused here too (SERVERS-34),
+    /// after the deny rules.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             r is Err <==> spec_rules_for_mcp(*old(self), alias@, tool@)
-                == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny),
+                == crate::permissions::Decision::Ruled(crate::permissions::Ruling::Deny)
+                || !crate::mcp_class::every_class_covers(spec_mcp_classes(*old(self)), alias@, tool@),
     ))]
     pub fn before_mcp_call_rules(&mut self, alias: &str, tool: &str) -> Gated<()> {
         let decision = self.rules_for_mcp(alias, tool);
+        // Asked before either refusal is recorded, so the answer is the classes as they were.
+        let outside = crate::mcp_class::first_not_covering(self.mcp_classes_held(), alias, tool);
         let call = server_call(alias, tool);
-        self.refuse_if_denied("mcp_call", decision, &call)
+        self.refuse_if_denied("mcp_call", decision, &call)?;
+        match outside {
+            Some(class) => Err(self.refuse_outside_a_class(class, alias, tool)),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether a call to `tool` of the server `alias` is inside every capability class this run is
+    /// held to (SERVERS-34). Yes where it is held to none. The driver asks so a tool outside one is
+    /// not offered; [`Policy::before_mcp_call_rules`] refuses the call whatever was offered.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r == crate::mcp_class::every_class_covers(spec_mcp_classes(*self), alias@, tool@),
+    ))]
+    pub fn mcp_class_covers(&self, alias: &str, tool: &str) -> bool {
+        crate::mcp_class::first_not_covering(self.mcp_classes_held(), alias, tool).is_none()
+    }
+
+    /// The capability classes this run is held to.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r@ == spec_mcp_classes(*self),
+    ))]
+    fn mcp_classes_held(&self) -> &[crate::mcp_class::McpClass] {
+        &self.mcp_classes
+    }
+
+    /// The refusal for a call outside the class at `class`, naming it.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    fn refuse_outside_a_class(&mut self, class: usize, alias: &str, tool: &str) -> Denial {
+        let reason = format!(
+            "the capability class {} this run is held to does not cover {}",
+            self.mcp_classes[class].name(),
+            server_call(alias, tool)
+        );
+        self.deny("mcp_call", Principle::Capability, reason)
+    }
+
+    /// Which answer decides whether a call to `tool` of `alias` is put to the person.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            crate::spec::mcp_reason_is_sound(
+                standing,
+                public_arguments,
+                crate::mcp_class::some_class_asks(spec_mcp_classes(*self), alias@, tool@),
+                spec_rules_for_mcp(*self, alias@, tool@),
+                r,
+            ),
+    ))]
+    fn mcp_call_reason(
+        &self,
+        alias: &str,
+        tool: &str,
+        public_arguments: bool,
+        standing: McpStanding,
+    ) -> McpReason {
+        let class_asks = crate::mcp_class::any_asks(self.mcp_classes_held(), alias, tool);
+        let rule = self.rules_for_mcp(alias, tool);
+        mcp_reason(standing, public_arguments, class_asks, rule)
     }
 
     #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
@@ -2989,13 +3073,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         arguments: Label,
         standing: McpStanding,
     ) -> bool {
-        let reason = mcp_reason(
-            standing,
-            arguments.is_public(),
-            self.permissions.for_mcp(alias, tool),
-        );
+        let reason = self.mcp_call_reason(alias, tool, arguments.is_public(), standing);
         let needed = reason.asks();
         match reason {
+            McpReason::Classed => self.allow(
+                "approval",
+                format!(
+                    "a capability class this run is held to asks about {alias}:{tool}, so it \
+                     asks whatever a rule or an earlier answer says"
+                ),
+            ),
             McpReason::AskedEveryCall => self.allow(
                 "approval",
                 format!(
@@ -3721,6 +3808,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             vouch_answerable: self.vouch_answerable,
             spawns: self.spawns.clone(),
             write_limits: self.write_limits.clone(),
+            mcp_classes: self.mcp_classes.clone(),
             spawned: self.spawned,
             tree: self.tree.clone(),
             vouch_asked: self.vouch_asked.clone(),
@@ -4186,6 +4274,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.started_without = spec.without().to_vec();
         self.spawns = spec.spawns().map(<[String]>::to_vec);
         self.write_limits = spec.write_limits().to_vec();
+        self.mcp_classes = spec.mcp_classes().to_vec();
         self.tree = spec.tree().clone();
         self.hold(
             spec.holds(),
@@ -8988,9 +9077,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             );
         }
 
+        let who = format!("{id}: {}", selected.name());
+        let classes = self.classes_with(&selected, &who, "delegate");
+
         let spec = crate::delegate::DelegateSpec::new(id, &selected, task, held, rounds, place)
             .holding(self.context.confidentiality())
             .limited_to(limits)
+            .classed(classes)
             .started_without(without)
             .budgeted_to(asked)
             .capped_by_call(share)
@@ -9176,6 +9269,45 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// The capability classes this run is held to once it takes up `selected`: every one it is
+    /// already held to, then each the definition names (SERVERS-34).
+    ///
+    /// One the person's settings do not declare covers no tool, so a misspelt name, or a
+    /// definition from a checkout that names a class only its author has, takes the servers'
+    /// tools away rather than leaving them. Names from a definition and the person's settings
+    /// alone are read.
+    fn classes_with(
+        &mut self,
+        selected: &crate::delegate::Definition,
+        who: &str,
+        event: &'static str,
+    ) -> Vec<crate::mcp_class::McpClass> {
+        let mut classes = self.mcp_classes.clone();
+        for name in selected.mcp_classes() {
+            let class = match self.permissions.mcp_class(name).cloned() {
+                Some(class) => class,
+                None => {
+                    self.allow(
+                        event,
+                        format!(
+                            "{who} names the capability class {name}, which the settings do not \
+                             declare, so it may call no tool of an MCP server"
+                        ),
+                    );
+                    crate::mcp_class::McpClass::nothing(name)
+                }
+            };
+            classes.push(class);
+        }
+        for class in &classes[self.mcp_classes.len()..] {
+            self.allow(
+                event,
+                format!("{who} is held to the capability class {}", class.name()),
+            );
+        }
+        classes
+    }
+
     /// Select the definition a person's line addressed, and narrow this turn to it.
     ///
     /// `None` where the line addressed none. The name is the [`crate::delegate::ADDRESSED`]
@@ -9224,6 +9356,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 ),
             ));
         };
+
+        // A class only takes a call away or has it asked about, so a turn addressed to a
+        // definition is held to it as its delegates are (ADDRESS-7, SERVERS-34).
+        self.mcp_classes = self.classes_with(&selected, &name, "address");
 
         // The addressed definition's own list, so the turn it now runs starts the delegates the
         // file names and the ones those start are held to it (DELEGATE-30).
@@ -33664,6 +33800,103 @@ five
                 .expect_err("a deny rule was lifted by the key");
             assert!(format!("{err}").contains("deny rule"), "{err}");
             assert!(before_write(&mut scribe, "docs/public.md").is_ok());
+        }
+
+        /// SERVERS-34. A class covers only the tools it lists, asks about the ones it marks though
+        /// a standing answer covers them, is passed to every delegate below, and one the settings
+        /// do not declare covers nothing. Each delegate here is one the kernel built. It rejects a
+        /// class that is read and not installed, dropped by a grandchild, or ignored where unknown,
+        /// and an ask that a standing answer still silences.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_definition_naming_a_class_holds_its_delegates_to_it() {
+            use crate::mcp_class::McpClass;
+            let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+            let declared = McpClass::read(
+                "reading",
+                &list(&["weather:get_forecast", "weather:get_alerts"]),
+                &list(&["weather:get_alerts"]),
+            )
+            .expect("the class reads");
+            let mut definitions = crate::delegate::Definitions::default();
+            for (name, class) in [("classed", "reading"), ("misspelt", "raeding")] {
+                definitions.insert(
+                    crate::delegate::Definition::from_file(
+                        name,
+                        "looks",
+                        Kind::Worker,
+                        None,
+                        "",
+                        "",
+                    )
+                    .with_mcp_class(class),
+                );
+            }
+            definitions.insert(crate::delegate::Definition::from_file(
+                "plain",
+                "looks",
+                Kind::Worker,
+                None,
+                "",
+                "",
+            ));
+            let mut sink = RecordingSink::new();
+            let mut turn = open_policy(&mut sink).with_permissions(
+                crate::permissions::Permissions::new().with_mcp_classes(vec![declared]),
+            );
+            turn.install_delegates(definitions.clone());
+            assert!(turn.before_mcp_call_rules("weather", "delete").is_ok());
+
+            let spec = turn
+                .before_delegate(&argument("classed"), &argument("look"), None)
+                .expect("delegated");
+            let mut child_sink = RecordingSink::new();
+            let mut child = open_policy(&mut child_sink)
+                .with_permissions(turn.permissions().clone())
+                .within(&spec);
+            child.install_delegates(definitions.clone());
+            let public = Label::trusted_public();
+            assert!(child.before_mcp_call_rules("weather", "delete").is_err());
+            assert!(
+                child
+                    .before_mcp_call_rules("weather", "get_forecast")
+                    .is_ok()
+            );
+            assert!(!child.mcp_call_needs_approval(
+                "weather",
+                "get_forecast",
+                public,
+                McpStanding::StoppedAsking
+            ));
+            assert!(child.mcp_call_needs_approval(
+                "weather",
+                "get_alerts",
+                public,
+                McpStanding::StoppedAsking
+            ));
+
+            let grandchild = child
+                .before_delegate(&argument("plain"), &argument("look"), None)
+                .expect("delegated");
+            let mut below_sink = RecordingSink::new();
+            let mut below = open_policy(&mut below_sink).within(&grandchild);
+            assert!(below.before_mcp_call_rules("weather", "delete").is_err());
+            assert!(
+                below
+                    .before_mcp_call_rules("weather", "get_forecast")
+                    .is_ok()
+            );
+
+            let spec = turn
+                .before_delegate(&argument("misspelt"), &argument("look"), None)
+                .expect("delegated");
+            let mut unknown_sink = RecordingSink::new();
+            let mut unknown = open_policy(&mut unknown_sink).within(&spec);
+            assert!(
+                unknown
+                    .before_mcp_call_rules("weather", "get_forecast")
+                    .is_err()
+            );
         }
 
         /// DELEGATE-28. A pattern nobody can read covers no file, and a line left with none leaves

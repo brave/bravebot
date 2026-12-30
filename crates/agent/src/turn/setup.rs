@@ -701,7 +701,10 @@ pub(super) fn settle_servers<S: Sink, C: Confirmer, R: Reporter>(
     // that is the release the argument asks for. Set before the size is weighed, so the weight is
     // that of the definitions the planner is sent.
     if let Some((offer, _)) = &mut mcp {
-        *offer = offer.clone().reading(offers_vet_content);
+        *offer = offer
+            .clone()
+            .inside_classes(policy)
+            .reading(offers_vet_content);
     }
     // Past the size the settings name, the tools are offered by name under one `load_tool`
     // and a definition joins `offered` when the planner loads it (SERVERS-16).

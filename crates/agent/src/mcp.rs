@@ -1348,6 +1348,7 @@ impl Session {
         Offer {
             session: self.clone(),
             tools,
+            outside_a_class: Vec::new(),
             round: Round::default(),
             deferred: false,
             loaded: Vec::new(),
@@ -2805,6 +2806,9 @@ impl Round {
 pub struct Offer {
     session: Session,
     tools: Vec<Offered>,
+    /// The tools a capability class took out of this offer, each as its wire name, its alias and
+    /// its word, so a call to one is refused naming the class (SERVERS-34).
+    outside_a_class: Vec<(String, String, String)>,
     /// What the round now running holds for the tools of servers.
     round: Round,
     /// Whether the tools are offered by name only until one is loaded (SERVERS-16).
@@ -3025,6 +3029,33 @@ impl Offer {
         self
     }
 
+    /// This offer less every tool a capability class the run is held to does not cover
+    /// (SERVERS-34). The kernel refuses such a call whatever was offered.
+    pub fn inside_classes<S: Sink>(mut self, policy: &Policy<'_, S>) -> Self {
+        let outside = &mut self.outside_a_class;
+        self.tools.retain(|tool| {
+            let covered = policy.mcp_class_covers(&tool.alias, &tool.drawn.name);
+            if !covered {
+                outside.push((
+                    tool.wire.clone(),
+                    tool.alias.clone(),
+                    tool.drawn.name.clone(),
+                ));
+            }
+            covered
+        });
+        self
+    }
+
+    /// The alias and word of the tool under this wire name, where a capability class took it out
+    /// of this offer (SERVERS-34).
+    pub fn outside_a_class(&self, wire: &str) -> Option<(&str, &str)> {
+        self.outside_a_class
+            .iter()
+            .find(|(name, ..)| name == wire)
+            .map(|(_, alias, tool)| (alias.as_str(), tool.as_str()))
+    }
+
     /// Whether the declaration of the server `alias` says every call to it is asked about
     /// (SERVERS-21).
     pub fn asks_every_call(&self, alias: &str) -> bool {
@@ -3152,6 +3183,7 @@ pub(crate) fn offer_for_test(entries: &[(&str, &str, &str)]) -> Offer {
                 },
             })
             .collect(),
+        outside_a_class: Vec::new(),
         round: Round::default(),
         deferred: false,
         loaded: Vec::new(),

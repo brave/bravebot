@@ -51,6 +51,7 @@ pub mod incognito;
 pub mod invisible;
 pub mod label;
 pub mod manifest;
+pub mod mcp_class;
 pub mod message;
 pub mod paging;
 pub mod permissions;

@@ -65,6 +65,19 @@ fn values_that_are_not_lists(settings: &Settings) -> impl Iterator<Item = Reject
         .map(|(path, text)| Rejected::not_a_list(text, &path.display().to_string()))
 }
 
+/// The capability classes the person declared (SERVERS-34). One that cannot be read is left out,
+/// so a definition naming it holds its delegate to no tool at all.
+fn mcp_classes(settings: &Settings) -> Vec<bravebot_core::mcp_class::McpClass> {
+    settings
+        .mcp_classes()
+        .iter()
+        .filter_map(|class| {
+            let (tools, ask) = class.lists.as_ref()?;
+            bravebot_core::mcp_class::McpClass::read(&class.name, tools, ask)
+        })
+        .collect()
+}
+
 /// One dropped entry as the person reading about it sees it, in their own language.
 ///
 /// The kernel names what was wrong and this says it, because a person reads it and what a person
@@ -229,6 +242,7 @@ pub fn for_an_unattended_run(
         bravebot_core::private_values::PrivateValues::new(settings.private_values().iter()),
     );
     permissions = permissions.with_auto_environment(settings.auto_environment().to_vec());
+    permissions = permissions.with_mcp_classes(mcp_classes(settings));
     explain(&mut permissions, settings);
     follow_links(&mut permissions, workspace);
     // Read for its rejects and then dropped, rather than not read at all. A line the person
@@ -476,6 +490,7 @@ pub fn with_granted(
         bravebot_core::private_values::PrivateValues::new(settings.private_values().iter()),
     );
     permissions = permissions.with_auto_environment(settings.auto_environment().to_vec());
+    permissions = permissions.with_mcp_classes(mcp_classes(settings));
     explain(&mut permissions, settings);
     follow_links(&mut permissions, workspace);
     rejected.extend(entries_that_are_not_lines(lists));

@@ -20,6 +20,7 @@ governs:
   - crates/agent/src/images.rs
   - crates/core/src/capability.rs
   - crates/core/src/permissions.rs
+  - crates/core/src/mcp_class.rs
   - crates/core/src/policy.rs
   - crates/agent/src/tools.rs
   - crates/agent/src/tools/offered.rs
@@ -3975,3 +3976,43 @@ the person wrote.
 `verified-by: bravebot_tui::confirm::a_shaped_start_question_draws_every_listed_word_before_it_takes_a_yes`
 `verified-by: bravebot_tui::confirm::mcp::the_start_question_draws_a_shapes_words_behind_the_marker_and_none_in_its_own`
 `verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_reads_results_by_a_shape_keeps_it_and_approves_it`
+
+<a id="SERVERS-34"></a>
+### SERVERS-34: a capability class the person declared only narrows what a delegate may call
+
+The person may declare classes under `mcpClasses` in their own settings or in the file `--settings`
+names. A project or local settings file that names the key is ignored and reported. A class holds a
+`tools` list, what may be called, and an `ask` list, what is asked about every time. Entries are
+`alias`, `alias:*` or `alias:tool`, matched whole. A delegate definition names one class with
+`mcpClass:`, and a turn addressed to that definition is held to it too.
+
+- A call to a tool the class does not cover is refused, naming the class, and nothing is asked or sent.
+- A call an `ask` entry covers is put to the person whatever an `allow` rule, a plan or an answer to
+  stop asking says. A permission mode answers it as it answers a call an `ask` rule names.
+- A class never allows a call. A `deny` rule, [SERVERS-21](#SERVERS-21) and the question about
+  private arguments apply unchanged.
+- Every delegate started below holds the classes above it, and a definition that replaces another
+  keeps the classes of the one it replaces.
+- A prompt a person runs in a turn addressed to the definition is matched by its name as a tool is,
+  and refused where `tools` does not cover it. An `ask` entry asks nothing about it, since the line
+  is the person's own ([MCP-11](mcp.md#MCP-11)).
+- A name the settings do not declare, or a class that cannot be read, covers no tool, and the trail
+  says so.
+- Only the alias and the tool name are read. Arguments decide nothing.
+- A run with no class behaves as before.
+
+**Why.** A definition could choose which servers its delegate holds but not which of their tools. A
+class only removes calls or adds questions, so a definition from a checkout may name one.
+
+`verified-by: bravebot_core::policy::a_definition_naming_a_class_holds_its_delegates_to_it`
+`verified-by: bravebot_core::delegate::a_later_definition_cannot_take_a_capability_class_away`
+`verified-by: bravebot_agent::mcp::a_worker_held_to_a_class_is_refused_a_tool_outside_it`
+`verified-by: bravebot_agent::mcp::an_addressed_turn_held_to_a_class_is_not_offered_what_is_outside_it`
+`verified-by: bravebot_agent::mcp::an_addressed_turn_held_to_a_class_is_refused_a_prompt_outside_it`
+`verified-by: bravebot_agent::mcp::a_class_decides_by_the_tool_and_never_by_the_arguments`
+`verified-by: bravebot_agent::mcp::a_class_asks_about_a_call_an_answer_stands_for`
+`verified-by: bravebot_agent::mcp::a_class_does_not_let_a_worker_reach_a_server_asked_every_call`
+`verified-by: bravebot_agent::mcp::a_worker_naming_no_class_is_unchanged_by_the_ones_declared`
+`verified-by: bravebot_core::mcp_class::a_class_covers_the_whole_names_it_lists`
+`verified-by: bravebot_core::mcp_class::an_entry_that_names_no_tool_leaves_no_class`
+`verified-by: bravebot_core::mcp_class::a_class_listing_nothing_covers_nothing`

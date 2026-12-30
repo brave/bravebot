@@ -716,7 +716,11 @@ replace: let call_allowed = ruling == crate::permissions::Ruling::Allow; => let 
 
 mutation: McpReason::asks lets a call with private arguments through
 file: crates/core/src/policy.rs
-replace: // answers for the tool. => Self::Private => false,
+replace: // class asks about the tool, or nothing answers for it. => Self::Private => false,
+
+mutation: McpReason::asks lets a call a capability class asks about through
+file: crates/core/src/policy.rs
+replace: // class asks about the tool, or nothing answers for it. => Self::Classed => false,
 
 mutation: search_reason lets a rule answer for a search made after private content was shown
 file: crates/core/src/policy.rs
@@ -768,7 +772,7 @@ replace: self.refuse_if_denied("search", decision, "a web search") => Ok(())
 
 mutation: before_mcp_call_rules lets a denied call through
 file: crates/core/src/policy.rs
-replace: self.refuse_if_denied("mcp_call", decision, &call) => Ok(())
+replace: self.refuse_if_denied("mcp_call", decision, &call)?; => let _ = (&call, decision);
 
 mutation: may_read_an_event lets a denied read through
 file: crates/core/src/policy.rs
@@ -1685,3 +1689,47 @@ replace: (by_a_person && for_a_person) || (!by_a_person && for_a_planner) => (by
 mutation: a_definition_may_be_started lets a person address a definition kept for a planner
 file: crates/core/src/policy.rs
 replace: (by_a_person && for_a_person) || (!by_a_person && for_a_planner) => by_a_person || (!by_a_person && for_a_planner)
+
+mutation: mcp_reason lets a rule answer for a call a capability class asks about
+file: crates/core/src/policy.rs
+replace: if class_asks { => if false {
+
+mutation: before_mcp_call_rules lets a call outside a capability class through
+file: crates/core/src/policy.rs
+replace: let outside = crate::mcp_class::first_not_covering(self.mcp_classes_held(), alias, tool); => let outside: Option<usize> = None;
+
+mutation: mcp_class_covers answers that a class covers whatever it is asked about
+file: crates/core/src/policy.rs
+replace: crate::mcp_class::first_not_covering(self.mcp_classes_held(), alias, tool).is_none() => true
+
+mutation: mcp_call_reason does not ask the classes held
+file: crates/core/src/policy.rs
+replace: let class_asks = crate::mcp_class::any_asks(self.mcp_classes_held(), alias, tool); => let class_asks = false;
+
+mutation: a class entry names a tool of another server
+file: crates/core/src/mcp_class.rs
+replace: if !same_text(&self.alias, alias) { => if false {
+
+mutation: a class entry naming one tool names every tool of its server
+file: crates/core/src/mcp_class.rs
+replace: match &self.tool { => match &None::<String> {
+
+mutation: a class list names whatever it is asked about
+file: crates/core/src/mcp_class.rs
+replace: if entries[at].covers(alias, tool) { => if true {
+
+mutation: first_not_covering passes over a class that does not list the tool
+file: crates/core/src/mcp_class.rs
+replace: if !classes[at].covers(alias, tool) { => if false {
+
+mutation: any_asks passes over a class that asks
+file: crates/core/src/mcp_class.rs
+replace: if classes[at].asks(alias, tool) { => if false {
+
+mutation: McpClass::covers reads the ask list as the list of tools
+file: crates/core/src/mcp_class.rs
+replace: listed(self.tools.as_slice(), alias, tool) => listed(self.ask.as_slice(), alias, tool)
+
+mutation: McpClass::asks reads the list of tools as the ask list
+file: crates/core/src/mcp_class.rs
+replace: listed(self.ask.as_slice(), alias, tool) => listed(self.tools.as_slice(), alias, tool)

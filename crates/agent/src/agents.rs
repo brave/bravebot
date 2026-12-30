@@ -54,7 +54,7 @@ const WORKSPACE_AGENTS: &str = ".bravebot/agents";
 
 /// Every key [`read_definition`] reads. Any other key a file declares is carried out on the
 /// definition as unread (DELEGATE-19).
-const READ: [&str; 17] = [
+const READ: [&str; 18] = [
     "name",
     "description",
     "kind",
@@ -64,6 +64,7 @@ const READ: [&str; 17] = [
     "effort",
     "writes",
     "mcpServers",
+    "mcpClass",
     "spawns",
     "rounds",
     "budget",
@@ -242,6 +243,13 @@ fn read_definition(text: &str, origin: &str) -> Read {
         let names = names_in(servers);
         declares_servers = names.iter().any(|name| name.contains(':'));
         definition = definition.with_servers(if declares_servers { Vec::new() } else { names });
+    }
+
+    // The capability class its delegate is held to (SERVERS-34). An empty line names none the
+    // settings could declare, so it covers no tool, as an empty `tools:` line leaves no tool. A
+    // line that is not one name, such as a list, names no declared class either.
+    if let Some(class) = declared.get("mcpClass") {
+        definition = definition.with_mcp_class(class.trim());
     }
 
     // The delegates it may start, read as `tools:` is (DELEGATE-30). An empty line names none, and
@@ -1277,6 +1285,11 @@ fn narrowed(origin: &str, narrowing: &Narrowing) -> String {
                 patterns.join(", ")
             ),
         });
+    }
+    for class in &narrowing.mcp_classes_held_to {
+        said.push(format!(
+            "its delegate is held to the capability class {class}"
+        ));
     }
     format!(
         "{origin} does not widen {}: {}",
@@ -2420,6 +2433,7 @@ mod tests {
                     no_longer_for_a_person: false,
                     no_longer_for_a_planner: false,
                     writes_confined_to: Vec::new(),
+                    mcp_classes_held_to: Vec::new(),
                     replaced: "home.md".to_string(),
                 },
             )
@@ -3151,6 +3165,7 @@ mod tests {
                     no_longer_for_a_person: false,
                     no_longer_for_a_planner: false,
                     writes_confined_to: Vec::new(),
+                    mcp_classes_held_to: Vec::new(),
                     replaced: "home.md".to_string(),
                 },
             )
@@ -3185,6 +3200,7 @@ mod tests {
                     no_longer_for_a_person: no_person,
                     no_longer_for_a_planner: no_planner,
                     writes_confined_to: Vec::new(),
+                    mcp_classes_held_to: Vec::new(),
                     replaced: "home.md".to_string(),
                 },
             )

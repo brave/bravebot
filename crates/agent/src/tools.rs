@@ -3958,9 +3958,17 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
     // team's), so an `mcp__` name is let through here too: team_may_call decides whether this
     // delegate reaches that server, and a real tool outside its reach still gets DELEGATE-35's
     // refusal rather than falling to "no such tool".
+    // A server's tool a capability class took out of this run's offer is still named in the list
+    // a delegate shares with its parent, so a call to it reaches the kernel's refusal, which
+    // names the class (SERVERS-34). The name is compared with the wire names the filter removed.
+    let outside_a_class: Option<(String, String)> = tools
+        .mcp
+        .and_then(|offer| offer.outside_a_class(&name))
+        .map(|(alias, tool)| (alias.to_string(), tool.to_string()));
     let refused_to_delegate = match tools.delegate {
         Some(delegate)
             if server_tool.is_none()
+                && outside_a_class.is_none()
                 && !loads_a_tool
                 && (name.starts_with("mcp__") || is_a_dispatched_tool_name(&name))
                 // Not offered unless the definition names it, and then it is not refused here: a
@@ -3984,6 +3992,16 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         _ => None,
     };
     let mut produced = match name.as_str() {
+        _ if outside_a_class.is_some() => {
+            let (alias, tool) = outside_a_class.unwrap_or_default();
+            match policy.before_mcp_call_rules(&alias, &tool) {
+                Err(denial) => Produced::problem(format!(
+                    "refused: {denial}. Do not retry {alias}:{tool} and do not look for another \
+                     route to what it does: say in your reply what you needed from it."
+                )),
+                Ok(()) => Produced::problem(format!("error: no such tool '{alias}:{tool}'")),
+            }
+        }
         // A delegate is offered the parent's whole list, so a name its kind may not call is
         // refused here, before anything runs and before anyone is asked. Decided from the held
         // capabilities, the tools line, the delegate's place and the tool's name alone.
