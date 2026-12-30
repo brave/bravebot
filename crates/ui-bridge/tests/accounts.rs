@@ -555,16 +555,27 @@ fn a_cancelled_xai_sign_in_stores_nothing() {
     let other = main.call("accounts.cancelSignIn", json!({"attempt": "not-the-one"}));
     assert_eq!(other["ok"], json!({}));
     assert!(main.no_event_within("accounts.signIn.ended", Duration::from_millis(300)));
+    // The cancel has to find a flow that is polling, or the count below stays the same for a flow
+    // that never asked.
+    let token_requests = || host.asked().iter().filter(|path| *path == "/token").count();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while token_requests() == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the token endpoint was never asked"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let cancelled = main.call("accounts.cancelSignIn", json!({"attempt": attempt}));
     assert_eq!(cancelled["ok"], json!({}));
     let ended = main.event("accounts.signIn.ended");
     assert_eq!(ended["outcome"], "cancelled", "{ended}");
-    let polls = host.asked().iter().filter(|path| *path == "/token").count();
-    std::thread::sleep(Duration::from_secs(2));
-    assert_eq!(
-        host.asked().iter().filter(|path| *path == "/token").count(),
-        polls
-    );
+    let polls = token_requests();
+    // Nothing signals that no further request is coming. A flow left polling after `ended` asks
+    // every four seconds (the stand-in's interval of one and three more), so the watch is longer
+    // than that.
+    std::thread::sleep(Duration::from_secs(6));
+    assert_eq!(token_requests(), polls);
     assert!(!scratch.xai_account().exists());
 }
 
