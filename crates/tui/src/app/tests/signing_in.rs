@@ -2,7 +2,7 @@
 //! arrives, and ends on a stop key.
 
 use super::*;
-use crate::app::turns::follow_sign_in;
+use crate::app::turns::{follow_sign_in, sign_in_beside_a_turn};
 use bravebot_agent::backend::{AwsCredentialError, AwsStopped};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -80,6 +80,69 @@ fn a_stop_key_ends_the_sign_in() {
     );
 
     assert!(!finished);
+}
+
+/// A sign-in holds a turn, so what is typed during it does what it does during the turn: a command
+/// is carried out, and Ctrl-Enter queues the line and stops the turn.
+#[test]
+fn a_command_and_a_send_now_typed_during_the_sign_in_are_carried_out() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    the_profiles_state_directory();
+    let mut session = a_turn_running_on("first");
+    let cancel = Cancel::new();
+    let mut terminal = Terminal::with_options(
+        CrosstermBackend::new(io::stdout()),
+        ratatui::TerminalOptions {
+            viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 60, 12)),
+        },
+    )
+    .expect("a terminal");
+    let mut typed: Vec<_> = "/status"
+        .chars()
+        .map(|c| TermEvent::Key(key(KeyCode::Char(c))))
+        .collect();
+    typed.push(TermEvent::Key(key(KeyCode::Enter)));
+    typed.extend(
+        "second"
+            .chars()
+            .map(|c| TermEvent::Key(key(KeyCode::Char(c)))),
+    );
+    typed.push(TermEvent::Key(KeyEvent::new(
+        KeyCode::Enter,
+        KeyModifiers::CONTROL,
+    )));
+    // The read after the last key fails, which ends a sign-in that no key has stopped.
+    let _held = crate::input::script::hold(typed);
+    let reports_before = session.transcript.len();
+
+    let finished = nothing_beside(|beside| {
+        sign_in_beside_a_turn(
+            &mut terminal,
+            &mut session,
+            &cancel,
+            beside,
+            "aws sso login",
+            |_, stop| {
+                let began = Instant::now();
+                while !stop.stopped() && began.elapsed() < Duration::from_secs(10) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(AwsStopped::Cancelled)
+            },
+        )
+    });
+
+    assert!(!finished);
+    assert!(cancel.is_cancelled(), "Ctrl-Enter did not stop the turn");
+    assert!(
+        session.transcript[reports_before..]
+            .iter()
+            .any(|entry| entry.text.starts_with("Session id")),
+        "/status reported nothing: {:?}",
+        said_in_the_transcript(&session)
+    );
 }
 
 /// A sign-in that failed says why, and the request is not sent again.

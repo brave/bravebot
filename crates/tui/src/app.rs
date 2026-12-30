@@ -318,6 +318,45 @@ fn turn_key(
     carry_out_while_working(session, action, cancel, beside)
 }
 
+/// Take one key or click while a turn runs. The turn's own loop and the sign-in that holds a turn
+/// (BACKEND-83) both come here, so what is typed during either does the same.
+fn hear_during_a_turn(
+    session: &mut Session,
+    heard: Heard,
+    cancel: &Cancel,
+    beside: &mut Beside<'_>,
+) -> Action {
+    // What a click left for the loop to carry out, which is the one thing here that holds the
+    // configuration a picker needs (MOUSE-29).
+    let key = match heard {
+        Heard::Key(key) => key,
+        Heard::Click(action) => {
+            return carry_out_while_working(session, action, cancel, beside);
+        }
+    };
+    // Presses only, for the reason the outer loop ignores releases: a release taken for a press
+    // would type every character twice, and cancel the turn on the way up from the Escape that
+    // already cancelled it.
+    if key.kind == KeyEventKind::Release {
+        return Action::None;
+    }
+    // Both keys stop the turn and neither leaves. Ctrl-C is the way out of the program, but there
+    // is a turn to stop first, and a person watching an answer go wrong is asking for the answer
+    // to stop rather than for the session to end. The next press, at the box, is the one that
+    // leaves.
+    //
+    // The status line says the turn is stopping from this press until it ends. The prompt coming
+    // back to the box is the answer, but it comes only once the worker and every delegate have
+    // returned, which can be seconds, and a screen that stands still that long reads as a press
+    // nobody heard.
+    if stops_the_turn(session, key) {
+        stop_what_is_running(session, cancel);
+        Action::None
+    } else {
+        turn_key(session, key, cancel, beside)
+    }
+}
+
 /// Carry out what a key or a click answered with while a turn runs.
 ///
 /// Both come here so a command a click stands for finishes as the same command typed does: a click

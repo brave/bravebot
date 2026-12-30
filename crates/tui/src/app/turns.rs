@@ -832,35 +832,7 @@ pub(super) fn run_turn_animated(
         // person could see. A keystroke wakes this the instant it arrives; the worker's messages
         // are picked up on the way round and drawn at the frame rate, which is all they need.
         pump_terminal(terminal, session, |session, heard| {
-            // What a click left for the loop to carry out, which is the one thing here that holds
-            // the configuration a picker needs (MOUSE-29).
-            let key = match heard {
-                Heard::Key(key) => key,
-                Heard::Click(action) => {
-                    return carry_out_while_working(session, action, &cancel, &mut beside);
-                }
-            };
-            // Presses only, for the reason the outer loop ignores releases: a release taken
-            // for a press would type every character twice, and cancel the turn on the way up
-            // from the Escape that already cancelled it.
-            if key.kind == KeyEventKind::Release {
-                return Action::None;
-            }
-            // Both keys stop the turn and neither leaves. Ctrl-C is the way out of the
-            // program, but there is a turn to stop first, and a person watching an answer
-            // go wrong is asking for the answer to stop rather than for the session to
-            // end. The next press, at the box, is the one that leaves.
-            //
-            // The status line says the turn is stopping from this press until it ends.
-            // The prompt coming back to the box is the answer, but it comes only once the
-            // worker and every delegate have returned, which can be seconds, and a screen
-            // that stands still that long reads as a press nobody heard.
-            if stops_the_turn(session, key) {
-                stop_what_is_running(session, &cancel);
-                Action::None
-            } else {
-                turn_key(session, key, &cancel, &mut beside)
-            }
+            hear_during_a_turn(session, heard, &cancel, &mut beside)
         })?;
         carry_out_held_pick(session, beside.config);
 
@@ -889,7 +861,7 @@ pub(super) fn run_turn_animated(
             // is drawn, so a person using voice only is told one is waiting on the screen. The
             // sentence is the program's and holds nothing of the question.
             super::voice::tell_voice_a_question_waits(session, &message);
-            answer_in_a_turn(terminal, session, &replying, message);
+            answer_in_a_turn(terminal, session, &replying, &mut beside, message);
         };
         let carrying_on =
             drain_worker_until_stopped(&from_worker, Duration::ZERO, &replying, &mut handle);
@@ -1167,6 +1139,7 @@ pub(super) fn answer_in_a_turn(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     session: &mut Session,
     replying: &Replying<'_>,
+    beside: &mut Beside<'_>,
     message: crate::remote_confirm::ToMain,
 ) {
     // Which prompt widget is open is the driver's own state, so a message that blocks the
@@ -1261,7 +1234,7 @@ pub(super) fn answer_in_a_turn(
             replying.plainly(session, answer, crate::remote_confirm::Reply::Path);
         }
         crate::remote_confirm::ToMain::SignIn(request) => {
-            sign_in_in_a_turn(terminal, session, replying, &request);
+            sign_in_in_a_turn(terminal, session, replying, beside, &request);
         }
         crate::remote_confirm::ToMain::Hook(request) => {
             let answer = crate::confirm::ask_hook(terminal, session.wheel_rows(), &request);
@@ -1328,26 +1301,18 @@ fn sign_in_in_a_turn(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     session: &mut Session,
     replying: &Replying<'_>,
+    beside: &mut Beside<'_>,
     request: &bravebot_agent::confirm::SignInRequest,
 ) {
     let account = request.account.clone();
-    let cancel = replying.cancel;
     let command = bravebot_agent::confirm::printable(&request.command());
-    let finished = follow_sign_in(
+    let finished = sign_in_beside_a_turn(
+        terminal,
         session,
-        cancel,
+        replying.cancel,
+        beside,
         &command,
         move |say, stop| bravebot_agent::backend::Backend::sign_in_to_until(&account, say, stop),
-        |session| {
-            redraw(terminal, session)?;
-            pump_terminal(
-                terminal,
-                session,
-                only_keys(|session, key| {
-                    super::side_requests::one_request_key(session, key, cancel)
-                }),
-            )
-        },
     );
     #[expect(
         clippy::let_underscore_must_use,
@@ -1356,6 +1321,36 @@ fn sign_in_in_a_turn(
     let _ = replying
         .answer_tx
         .send(crate::remote_confirm::Reply::SignIn(finished));
+}
+
+/// [`follow_sign_in`] during a turn: each frame draws the screen and takes keys and clicks as the
+/// turn's own loop does.
+pub(super) fn sign_in_beside_a_turn<S>(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    session: &mut Session,
+    cancel: &Cancel,
+    beside: &mut Beside<'_>,
+    command: &str,
+    sign_in: S,
+) -> bool
+where
+    S: FnOnce(
+            &mut dyn FnMut(String),
+            &bravebot_agent::backend::AwsStop,
+        ) -> Result<(), bravebot_agent::backend::AwsStopped>
+        + Send
+        + 'static,
+{
+    follow_sign_in(session, cancel, command, sign_in, |session| {
+        settle_picking_during_a_turn(session);
+        settle_aside_beside_a_turn(session, cancel);
+        redraw(terminal, session)?;
+        pump_terminal(terminal, session, |session, heard| {
+            hear_during_a_turn(session, heard, cancel, beside)
+        })?;
+        carry_out_held_pick(session, beside.config);
+        Ok(())
+    })
 }
 
 /// Run `sign_in` on a thread of its own, saying each line it writes as it arrives, and end it when
