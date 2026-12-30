@@ -7536,9 +7536,10 @@ fn quarantined_body<S: Sink>(
     workspace: &Workspace,
     slots: &mut SlotStore,
     named: &Labelled<String>,
-    path: &str,
-    destination: Destination,
+    landing: &Landing,
+    beside: Beside,
 ) -> Result<Quarantined, String> {
+    let (path, destination) = (landing.proposed_path.as_str(), landing.destination);
     let slot = accept_named_reference(
         policy,
         slots,
@@ -7568,6 +7569,16 @@ fn quarantined_body<S: Sink>(
     let picture = slots.picture_of(&slot).map(str::to_string);
     if let Some(media) = &picture {
         a_picture_may_be_written_here(&slot, media, destination, path)?;
+    }
+
+    // A fetched body is decoded text, so under a name that says picture or PDF it would be a
+    // corrupt file reported as created (WRITE-9). The extension is read of a path the planner
+    // named and of no other, as above, and the server's bytes and media type decide nothing.
+    if slots.is_fetched(&slot)
+        && destination == Destination::Named
+        && let Some(media) = bravebot_filetype::by_name::media_for(path)
+    {
+        return Err(fetched_body_refusal(&slot, media, path, beside));
     }
 
     // Asked before the bytes are taken, and answered from where the slot came from rather than
@@ -7642,6 +7653,23 @@ fn a_picture_may_be_written_here(
          does not. Nothing was written.",
         extensions.join(" or ")
     ))
+}
+
+/// The refusal of a write of a fetched body to a path whose extension is a picture's or a PDF's,
+/// naming the tool that saves the file only as the turn's list allows (TOOL-6, TOOL-8).
+fn fetched_body_refusal(slot: &SlotId, media: &str, path: &str, beside: Beside) -> String {
+    let save = if beside.holds(Named::DownloadUrl) {
+        " Save the URL with download_url."
+    } else if beside.loadable(Named::DownloadUrl) {
+        " Save the URL with the tool load_tool lists for downloading a URL to a file."
+    } else {
+        ""
+    };
+    format!(
+        "refused: {slot} holds what fetch_url returned, a body decoded as text and not the bytes \
+         the server sent, so it cannot be written to {path} as a {media} file. Nothing was \
+         written.{save}"
+    )
 }
 
 /// The refusal for a write by a run that holds no `file_write` capability, such as a reader or a
@@ -7745,8 +7773,8 @@ fn write_file<S: Sink, C: Confirmer>(
                 tools.workspace,
                 tools.slots,
                 &reference,
-                &landing.proposed_path,
-                landing.destination,
+                &landing,
+                tools.beside,
             ) {
                 Ok(Quarantined {
                     body,

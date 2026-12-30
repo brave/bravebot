@@ -309,6 +309,10 @@ enum Entry {
         /// [`SlotStore::take_for_effect`] refuses it and only [`SlotStore::take_for_reading`]
         /// returns it.
         carried: bool,
+        /// Set when the text is the body `fetch_url` returned, decoded as text, so it is not the
+        /// bytes the server sent (FETCH-5). Set by the driver from which tool filled the slot, and
+        /// never from what the slot holds or anything the server said about it.
+        fetched: bool,
     },
     Unread(Deferred),
 }
@@ -620,6 +624,20 @@ impl SlotStore {
     /// Metadata, and the driver's own: a yes or a no, and no part of the text.
     pub fn is_carried(&self, id: &SlotId) -> bool {
         matches!(self.slots.get(id), Some(Entry::Read { carried: true, .. }))
+    }
+
+    /// Record that a slot holds a body `fetch_url` returned.
+    pub(crate) fn mark_fetched(&mut self, id: &SlotId) {
+        if let Some(Entry::Read { fetched, .. }) = self.slots.get_mut(id) {
+            *fetched = true;
+        }
+    }
+
+    /// Whether this slot holds a body `fetch_url` returned, decoded as text.
+    ///
+    /// Metadata, and the driver's own: a yes or a no, and no part of the text.
+    pub fn is_fetched(&self, id: &SlotId) -> bool {
+        matches!(self.slots.get(id), Some(Entry::Read { fetched: true, .. }))
     }
 
     /// Record where a slot's bytes came from, in the driver's own words.
@@ -954,6 +972,7 @@ impl SlotStore {
                 remark: None,
                 decoded,
                 carried: false,
+                fetched: false,
             },
         );
         Ok(measured)
@@ -1063,6 +1082,7 @@ impl SlotWriter<'_> {
                 remark: None,
                 decoded: false,
                 carried: false,
+                fetched: false,
             },
         );
         Ok(())
@@ -1101,6 +1121,7 @@ impl SlotWriter<'_> {
                 remark: None,
                 decoded: false,
                 carried: false,
+                fetched: false,
             },
         );
         Ok(measured)

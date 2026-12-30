@@ -124462,6 +124462,136 @@ fn assert_origin_asked_twice_for(heads: &mpsc::Receiver<String>, path: &str) {
     );
 }
 
+/// WRITE-9. A fetched body is decoded text, so writing it to a path named as a picture or a PDF
+/// leaves a corrupt file. It is refused before anybody is asked, from the driver's record that
+/// `fetch_url` filled the slot and the extension of the path the planner named. A page served as
+/// `text/plain` is refused under those names too, since neither its bytes nor the media type the
+/// server named takes part, and the same body is written under any other name.
+#[expect(
+    clippy::expect_used,
+    reason = "a test stops where its fixture or its turn fails"
+)]
+#[test]
+fn a_fetched_body_is_not_written_under_a_picture_or_pdf_name() {
+    for (content_type, body, path, media) in [
+        (
+            "image/jpeg",
+            b"\xff\xd8\xff\xe0 not text".as_slice(),
+            "photo.jpg",
+            Some("image/jpeg"),
+        ),
+        (
+            "text/plain",
+            b"a page of words".as_slice(),
+            "SHOT.PNG",
+            Some("image/png"),
+        ),
+        (
+            "application/pdf",
+            b"%PDF-1.4 all ascii".as_slice(),
+            "paper.pdf",
+            Some("application/pdf"),
+        ),
+        (
+            "image/jpeg",
+            b"\xff\xd8\xff\xe0 not text".as_slice(),
+            "photo.jpg.txt",
+            None,
+        ),
+    ] {
+        let scratch = Scratch::new("fetch-named-picture");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (site, _count) = serve_raw(raw_reply(content_type, body));
+        let (endpoint, received) = serve_sequence(vec![
+            tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/file"}}"#)),
+            tool_request_2(
+                "write_file",
+                &format!(r#"{{"path":"{path}","contents_ref":"ref:1"}}"#),
+            ),
+            reply_with("done"),
+        ]);
+        let mut confirmer = ApprovesFetchesAndWrites::default();
+
+        turns::run_with_trust(
+            &config_for(&endpoint),
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("save the file"),
+            &mut confirmer,
+            &mut RecordingSink::new(),
+            trusting_the_workspace(),
+        )
+        .expect("turn runs");
+
+        let _first = received.recv().expect("first request");
+        let _second = received.recv().expect("second request");
+        let told = received.recv().expect("third request");
+        let Some(media) = media else {
+            assert_eq!(confirmer.writes.len(), 1, "{path}: {told}");
+            assert!(scratch.path.join(path).exists(), "{path}: {told}");
+            continue;
+        };
+        assert!(
+            confirmer.writes.is_empty(),
+            "{path}: the write was put to the person"
+        );
+        assert!(!scratch.path.join(path).exists(), "{path} was written");
+        assert!(
+            told.contains(&format!(
+                "cannot be written to {path} as a {media} file. Nothing was written."
+            )),
+            "{path}: the planner was not told why: {told}"
+        );
+    }
+}
+
+/// WRITE-9. The name `path_ref` stands for came out of a listing nobody vouched for, so its
+/// extension may not be read, and a fetched body is written to it as it is to any other name,
+/// after the person approves. The wrong implementation this rejects refuses by reading that name.
+#[expect(
+    clippy::expect_used,
+    reason = "a test stops where its fixture or its turn fails"
+)]
+#[test]
+fn a_fetched_body_is_written_to_a_name_the_planner_was_never_shown() {
+    let scratch = Scratch::new("fetch-path-ref");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    std::fs::write(scratch.path.join("old.jpg"), b"old").unwrap();
+    let (site, _count) = serve_raw(raw_reply("text/plain", b"a page of words"));
+    let (endpoint, received) = serve_sequence(vec![
+        tool_request_2("fetch_url", &format!(r#"{{"url":"{site}/file"}}"#)),
+        tool_request_2("list_files", r#"{"directory":"."}"#),
+        tool_request_2(
+            "write_file",
+            r#"{"path_ref":"ref:3","contents_ref":"ref:1"}"#,
+        ),
+        reply_with("done"),
+    ]);
+    let mut confirmer = ApprovesFetchesAndWrites::default();
+
+    turns::run_with_trust(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("save the file"),
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new("/work"),
+    )
+    .expect("turn runs");
+
+    let told = (0..4)
+        .map(|_| received.recv().expect("a request"))
+        .next_back()
+        .expect("the planner was told how it went");
+    assert_eq!(confirmer.writes.len(), 1, "{told}");
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("old.jpg")).unwrap(),
+        "a page of words",
+        "{told}"
+    );
+}
+
 /// A 200 carrying `body`, of the type the server claims.
 fn raw_reply(content_type: &str, body: &[u8]) -> Vec<u8> {
     let mut reply = format!(

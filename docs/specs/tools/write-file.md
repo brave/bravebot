@@ -369,6 +369,20 @@ produce the bytes. The destination stays a path the planner named and a person a
 nothing the picture holds chooses where it lands. The extension is compared with a closed table, so
 a PNG is not saved under a name such as `run.sh`.
 
+**A fetched body under a picture's or a PDF's name.** A `contents_ref` that names a slot `fetch_url`
+filled, with a `path` the planner names whose extension is one of those above, compared without
+regard to case, is refused before anybody is asked, and nothing is written. The planner is told that
+the slot holds decoded text and not the bytes the server sent, and is sent to `download_url`, or to
+the tool `load_tool` lists for downloading a URL to a file, only as
+[TOOL-6](tool-surface.md#TOOL-6) allows. Which slots `fetch_url` filled is the driver's record of the
+tool that filled them: no byte of the body and no media type the server named takes part. A fetched
+body is written to any other name. A `path_ref` is not refused, since its extension may not be read.
+A processor's answer made from a fetched body is another slot and is not refused.
+
+The refusal is there because decoded text under such a name is a file no program opens, and the
+planner would be told it was created. An ASCII-only PDF comes through the decoding unchanged and is
+refused too, since telling it apart would mean reading the body; `download_url` saves it.
+
 `verified-by: bravebot_agent::turn::a_picture_slot_is_written_as_the_file_it_encodes_after_the_person_approves`
 `verified-by: bravebot_agent::turn::a_picture_from_a_vouched_for_file_is_written_at_the_label_its_file_had`
 `verified-by: bravebot_agent::turn::a_picture_write_the_person_refuses_writes_nothing`
@@ -376,6 +390,9 @@ a PNG is not saved under a name such as `run.sh`.
 `verified-by: bravebot_agent::turn::a_picture_is_written_only_to_a_path_with_the_extension_its_type_has`
 `verified-by: bravebot_agent::turn::a_picture_is_not_written_to_a_name_the_planner_was_never_shown`
 `verified-by: bravebot_agent::mcp::a_picture_a_server_returns_can_be_written_to_a_file_the_person_approves`
+`verified-by: bravebot_agent::turn::a_fetched_body_is_not_written_under_a_picture_or_pdf_name`
+`verified-by: bravebot_agent::turn::a_fetched_body_is_written_to_a_name_the_planner_was_never_shown`
+`verified-by: bravebot_agent::tools::tests::editing::the_refusal_of_a_fetched_body_names_download_url_only_as_the_list_allows`
 
 <a id="WRITE-10"></a>
 ### WRITE-10: an approved write lands whole, or a failed body leaves the destination as it was

@@ -10164,6 +10164,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record that a slot holds the body `fetch_url` returned, decoded as text (FETCH-5).
+    ///
+    /// The text is not the bytes the server sent, so a write of it to a path named as a picture or
+    /// a PDF is refused (WRITE-9). Recorded from which tool filled the slot, never from what it
+    /// holds, and the label is untouched.
+    pub fn came_from_fetch(&mut self, slot: &SlotId, slots: &mut crate::slot::SlotStore) {
+        slots.mark_fetched(slot);
+        self.allow(
+            "slot",
+            format!("{slot} holds a fetched body decoded as text"),
+        );
+    }
+
     /// Fix what one check may do, before it exists.
     ///
     /// Narrower than [`Policy::before_processor`] in the one way that matters: the spec it
