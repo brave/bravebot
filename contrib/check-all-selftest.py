@@ -47,7 +47,11 @@ class CheckTargets(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.log = self.root / "calls"
-        self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
+        # Where the build of the WebAssembly client writes is the machine's own when these are set,
+        # and the tests expect the paths of the temporary tree.
+        self.env = dict({name: value for name, value in os.environ.items()
+                         if name not in ("CARGO_TARGET_DIR", "SESSION_WASM_OUT")},
+                        PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                         CALL_LOG=str(self.log), CWD_LOG=str(self.root / "cwds"), FAIL_COMMAND="", TEST_PLATFORM="Darwin")
         for name in ("pnpm", "node", "xvfb-run", "python3", "cargo", "rustup"):
             tool = self.bin / name
