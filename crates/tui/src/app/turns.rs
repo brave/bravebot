@@ -226,7 +226,7 @@ pub(super) fn manifest_animated(
                 {
                     mark_title(terminal, crate::title::State::Waiting);
                     let answers = crate::ask::put(session, &asking, |outstanding| {
-                        crate::ask::ask_within(terminal, outstanding, None)
+                        crate::ask::ask_as(terminal, outstanding, t!(recipe_ask_title))
                     });
                     mark_title(terminal, crate::title::State::Working);
                     #[expect(

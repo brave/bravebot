@@ -6432,8 +6432,10 @@ manifest-failed = the run stopped: { $problem }
 manifest-run-result = the run's result
 manifest-recorded = recorded as { $id }; read it again with bravebot --resume { $id }
 
-# Why a recipe did not run. A recipe is a plan the person wrote, kept in their state directory, and
-# run with --recipe { $name }. Nothing has run when one of these is printed.
+# What a session says about running a recipe, a plan the person wrote and kept in their state
+# directory: the question for an input the line left out, the line that says the run began, and
+# what /workflow says of itself.
+recipe-ask-title = your recipe is asking
 recipe-ask-header = recipe input
 recipe-ask-input = { $recipe } needs a value for { $input }
 recipe-began = running the recipe { $name }; the session waits here until the run ends
@@ -6441,6 +6443,9 @@ command-workflow = Run one of your recipes: a plan you wrote and kept
 workflow-usage = /workflow run takes a recipe's name and its inputs, as in /workflow run tidy note=notes.md
 workflow-takes-no-pictures = /workflow takes no pictures or files: a recipe asks no planner, so nothing would read them
 bots-layout-refuses-workflow = /workflow is not available in the bots layout.
+
+# Why a recipe did not run. A recipe is run with --recipe { $name } or with /workflow run. Nothing
+# has run when one of these is printed.
 recipe-bad-name = "{ $name }" is not a recipe name. A name is lowercase letters, digits and hyphens, and does not start with a hyphen.
 recipe-not-an-input-word = a recipe takes its inputs as name=value, and "{ $word }" is not one
 recipe-input-given-twice = the input { $input } was given twice
