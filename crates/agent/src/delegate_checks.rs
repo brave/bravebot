@@ -1,4 +1,4 @@
-//! The record of what the check of a delegate said (DELEGATE-74).
+//! The record of what the check of a delegate said (DELEGATE-75).
 //!
 //! It holds the driver's own values: the definition's name, the model the delegate ran on and
 //! whether the check exited zero. No byte a check or a delegate wrote is in it, and nothing reads
@@ -83,7 +83,7 @@ mod tests {
         directory
     }
 
-    /// DELEGATE-74: two working directories have two files, including two whose readable names
+    /// DELEGATE-75: two working directories have two files, including two whose readable names
     /// are the same.
     ///
     /// Rejects: a file named by `home::key_for`, under which `/a/b` and `/a-b` are one.
@@ -100,7 +100,7 @@ mod tests {
         assert!(written.contains("small"), "{written}");
     }
 
-    /// DELEGATE-74: a root whose name is not UTF-8 has its own file, apart from the one for its
+    /// DELEGATE-75: a root whose name is not UTF-8 has its own file, apart from the one for its
     /// lossy rendering.
     ///
     /// Rejects: a key built from `to_string_lossy`, under which the two share a file.
@@ -115,7 +115,7 @@ mod tests {
         assert_ne!(path(home, raw), path(home, lookalike));
     }
 
-    /// DELEGATE-74: outcomes recorded at once by many delegates are all kept whole.
+    /// DELEGATE-75: outcomes recorded at once by many delegates are all kept whole.
     ///
     /// Rejects: a rewrite of the whole file, and a line written in more than one append.
     #[test]
@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(mode(&path(&home, root)), 0o600);
     }
 
-    /// DELEGATE-73: the check runs the words the person wrote, so no character of one is read as
+    /// DELEGATE-74: the check runs the words the person wrote, so no character of one is read as
     /// shell syntax, a pattern or a variable.
     ///
     /// Rejects: words joined with spaces, and a quote inside a word left to end its quoting.

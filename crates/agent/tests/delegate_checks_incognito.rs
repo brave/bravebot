@@ -1,4 +1,4 @@
-//! DELEGATE-74, INCOG-3: an incognito session runs a delegate's check and writes no record of it.
+//! DELEGATE-75, INCOG-3: an incognito session runs a delegate's check and writes no record of it.
 //!
 //! A binary of its own because engaging incognito lasts for the life of the process.
 #![cfg(unix)]

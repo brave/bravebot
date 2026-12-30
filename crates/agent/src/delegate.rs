@@ -687,7 +687,7 @@ pub struct Delegated {
     /// (DELEGATE-75). `Some` for every such delegate that came back with a report, so a run that
     /// never reached the command is recorded as not validated and not as having no validation.
     pub validation: Option<Validated>,
-    /// How the check of the delegate went (DELEGATE-74). `None` for one that had no check.
+    /// How the check of the delegate went (DELEGATE-75). `None` for one that had no check.
     pub checked: Option<Checked>,
 }
 
@@ -1302,7 +1302,7 @@ pub fn run(
         .as_ref()
         .map(|(_, resolved)| resolved.clone())
         .or_else(|| model.map(str::to_string));
-    // The person's check for this definition (DELEGATE-73).
+    // The person's check for this definition (DELEGATE-74).
     let definition = seeded.spec.definition();
     let entry = config.delegate_checks.get(definition);
     if matches!(entry, Some(None)) {
@@ -1512,7 +1512,7 @@ pub fn run(
 
     // How the check ended is the one thing about it that is read. The delegate's loop counted it as
     // it does any command, and here it goes into a fixed sentence, the trail and the record.
-    // Nothing chooses what runs by it (DELEGATE-74).
+    // Nothing chooses what runs by it (DELEGATE-75).
     let checked = check.map(|_| {
         let moved = worked.moved_to.is_some();
         let model = worked
