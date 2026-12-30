@@ -1436,7 +1436,7 @@ pub(crate) struct Batch {
     /// How many of the call's delegates have to end before the planner is woken, between 1 and
     /// `size`: a figure above `size` is all of them.
     pub(crate) wake_after: usize,
-    /// The call's entries that wait for another, where it has any (DELEGATE-73). `size` counts
+    /// The call's entries that wait for another, where it has any (DELEGATE-74). `size` counts
     /// them from the start.
     pub(crate) chain: Option<crate::chain::Shared>,
 }
@@ -2069,7 +2069,7 @@ fn a_call_has_enough_ended(delegates: &[Working<'_>]) -> bool {
         let batch = &working.batch;
         let chain = batch.chain.as_ref().map(|chain| chain.borrow());
         // `held` counts the finished delegates another entry still waits for: collecting one
-        // starts that entry, so it is not yet an end the planner is asked about (DELEGATE-73).
+        // starts that entry, so it is not yet an end the planner is asked about (DELEGATE-74).
         let (left, finished, held) = delegates
             .iter()
             .filter(|other| other.batch.lead == batch.lead)
@@ -2096,7 +2096,7 @@ fn a_call_has_enough_ended(delegates: &[Working<'_>]) -> bool {
 }
 
 /// Whether a delegate another entry waits for has finished, so that collecting it may start that
-/// entry without asking the planner (DELEGATE-73). Which delegate is waited for is the call's own
+/// entry without asking the planner (DELEGATE-74). Which delegate is waited for is the call's own
 /// `after`, and whether its thread has finished is the driver's.
 fn an_entry_can_start(delegates: &[Working<'_>]) -> bool {
     delegates.iter().any(|working| {
@@ -2123,7 +2123,7 @@ fn chain_marks(chains: &[Batch]) -> Vec<(usize, usize)> {
 }
 
 /// Whether the `collected` delegates taken back since `marks` were read are something to ask the
-/// planner about (DELEGATE-73). An end that only released a waiting entry is not. An end that
+/// planner about (DELEGATE-74). An end that only released a waiting entry is not. An end that
 /// left an entry with nothing to wait for is where its call's `wake_after` is reached.
 fn an_end_is_news(
     chains: &[Batch],
@@ -2182,7 +2182,7 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     // driver's own tickets.
     pool_waits: bool,
     pool_woke: &dyn Fn() -> bool,
-    // Whether an entry whose dependency finished is waiting for a free place (DELEGATE-73).
+    // Whether an entry whose dependency finished is waiting for a free place (DELEGATE-74).
     entry_wants_a_place: bool,
 ) -> bool {
     if delegates.is_empty() && !pool_waits {
@@ -3661,7 +3661,7 @@ struct State<'s> {
     /// (DELEGATE-63).
     team_pools: crate::pools::TeamPools,
     /// The batch of each `spawn_agent` call of this turn that has entries waiting for another
-    /// (DELEGATE-73). Never saved.
+    /// (DELEGATE-74). Never saved.
     chains: Vec<Batch>,
     /// The tasks that wait for a slot of a pool, each with the pool and how many of its slots are in
     /// use, until the planner is told.
@@ -4621,7 +4621,7 @@ where
         said.push_str(crate::delegate::checkout_notice(checkout).trim_end());
     }
     // What a delegate was handed by reference is said with its task, as its checkout is, so a
-    // compaction that sends the task again sends it too (DELEGATE-74). Each description is the
+    // compaction that sends the task again sends it too (DELEGATE-75). Each description is the
     // kernel's: fixed words, a name minted here, the counts and the label.
     for (place, handed) in (1..).zip(&task.handed) {
         let slot = conversation.next_reference();
@@ -4755,7 +4755,7 @@ where
     }
     // The reports of the tasks this task depends on, or of the delegate this one waited for,
     // each in a message of its own and each through the gate with the label its delegate's
-    // context gave it (DELEGATE-40, DELEGATE-73). A report that read nothing untrusted is shown
+    // context gave it (DELEGATE-40, DELEGATE-74). A report that read nothing untrusted is shown
     // with where it is from and its label named; any other is quarantined and the delegate is
     // given a reference. Nothing here reads a report.
     for (from, tool, report) in &task.dependency_reports {
@@ -5240,7 +5240,7 @@ where
             );
         }
         // A turn that ends this way reaches no further start, so an entry whose dependency has
-        // finished is dropped here and said to be (DELEGATE-73).
+        // finished is dropped here and said to be (DELEGATE-74).
         if let Err(error) = &result {
             let why = match error {
                 TurnError::Cancelled { .. } => "the turn was stopped.",
@@ -5598,7 +5598,7 @@ where
         // Said once, here, where the conversation holds no tool call that has not been answered.
         round_steps::tell_of_refused_tasks(state, conversation);
         // An entry whose dependency the collection above recorded as finished starts here, before
-        // any request, so the planner is not asked between the two (DELEGATE-73).
+        // any request, so the planner is not asked between the two (DELEGATE-74).
         let entry_refused = round_steps::start_waiting_entries(
             scope,
             inputs,

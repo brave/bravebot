@@ -414,7 +414,7 @@ pub struct Output {
     /// How many of `delegate` have to end before the planner is asked again: the call's own
     /// `wake_after`, or 1 where it named none (DELEGATE-17).
     pub wake_after: usize,
-    /// The entries of this call that wait for another, where it has any (DELEGATE-73).
+    /// The entries of this call that wait for another, where it has any (DELEGATE-74).
     pub(crate) chain: Option<crate::chain::Call>,
     /// The skill the planner loaded and how its file asks the rounds after it to run.
     ///
@@ -2332,7 +2332,7 @@ struct Produced {
     delegate: Vec<(crate::report::DelegateId, crate::delegate::Seeded)>,
     /// How many of `delegate` have to end before the planner is asked again (DELEGATE-17).
     wake_after: usize,
-    /// The entries of the call that wait for another (DELEGATE-73).
+    /// The entries of the call that wait for another (DELEGATE-74).
     chain: Option<crate::chain::Call>,
     /// The skill the planner loaded and how its file asks the rounds after it to run.
     ///
@@ -16987,7 +16987,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
 }
 
 /// A call's delegates: every entry that starts as the call is made, or with `late` the one waiting
-/// entry it names (DELEGATE-73).
+/// entry it names (DELEGATE-74).
 fn spawn_entries<S: Sink, R: Reporter>(
     policy: &mut Policy<'_, S>,
     tools: &mut Tools<'_>,
@@ -17068,12 +17068,12 @@ fn spawn_entries<S: Sink, R: Reporter>(
         .budget_left
         .map(|left| left / late.map_or(tasks.len(), |late| late.unstarted).max(1) as u64);
     // An entry naming `after` is gated and started when the one it names finishes, not here
-    // (DELEGATE-73).
+    // (DELEGATE-74).
     let starts_now = |at: usize| match late {
         Some(late) => at == late.at,
         None => tasks.get(at).is_some_and(|entry| entry.after.is_none()),
     };
-    // Accepted, read and handed before any delegate starts, so a bad id starts none (DELEGATE-74).
+    // Accepted, read and handed before any delegate starts, so a bad id starts none (DELEGATE-75).
     let (handed, read_to_hand) = match hand_over(policy, tools, arguments) {
         Ok(handed) => handed,
         Err(refusal) => return Produced::problem(refusal),
@@ -17423,7 +17423,7 @@ fn spawn_entries<S: Sink, R: Reporter>(
     let kind_name = delegates_named(&kind_names);
     let asked_again = when_asked_again(started.len(), produced.wake_after, !tools.delegated);
     // Set where this call starts entries later, which the planner is told in place of the counts
-    // above (DELEGATE-73).
+    // above (DELEGATE-74).
     let asked_again = if waiting.is_empty() {
         asked_again
     } else {
@@ -17434,7 +17434,7 @@ fn spawn_entries<S: Sink, R: Reporter>(
     let body = if let Some(late) = late {
         // The call's own answer covered the entries that started with it. This is the answer for
         // one the driver starts later, which the turn gives the planner as a notice
-        // (DELEGATE-73).
+        // (DELEGATE-74).
         format!(
             "Entry {} of 'each' of your spawn_agent call has started: the {kind_name} delegate \
              {named}. Its report will reach you when it is ready.",
@@ -17664,7 +17664,7 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
 }
 
 /// Start the one waiting entry `ready` names, of a `spawn_agent` call made earlier in this turn,
-/// and give it the report of the delegate it waited for (DELEGATE-73).
+/// and give it the report of the delegate it waited for (DELEGATE-74).
 ///
 /// The call's own arguments are read again, so the gate the entry passes now is the one it would
 /// have passed then, and its kind, model, budget and checkout come from the call. The report is
@@ -18116,7 +18116,7 @@ const MAX_FANOUT: usize = 8;
 /// applies, `Some(None)` for `inherit`, which keeps the definition's value, and `Some(Some(_))`
 /// for a word. `kind` and `budget` are `None` where the entry says nothing.
 struct Entry {
-    /// The position, counting from 0, of the earlier entry this one waits for (DELEGATE-73).
+    /// The position, counting from 0, of the earlier entry this one waits for (DELEGATE-74).
     after: Option<usize>,
     task: Labelled<String>,
     kind: Option<Labelled<String>>,
@@ -18237,7 +18237,7 @@ fn entry_in(task: &str, at: usize, entry: &Value) -> Result<Entry, String> {
         Some(value) => Some(value),
     };
     // A position in the planner's own list, and only an earlier one, so no cycle can be written
-    // (DELEGATE-73).
+    // (DELEGATE-74).
     made.after = match field("after") {
         None => None,
         Some(named) => Some(
@@ -18547,7 +18547,7 @@ fn when_asked_again(started: usize, wake_after: usize, typed_lines_wake: bool) -
     }
 }
 
-/// The ids a call hands its delegates, each as the planner wrote it (DELEGATE-74).
+/// The ids a call hands its delegates, each as the planner wrote it (DELEGATE-75).
 fn references_asked(arguments: &Value) -> Result<Vec<Labelled<String>>, String> {
     let refusal = || "error: 'references' must be a list of reference ids, as in [\"ref:0\"]";
     match arguments.get("references") {
@@ -18597,7 +18597,7 @@ fn hand_over<S: Sink>(
 }
 
 /// The person's line for a `spawn_agent` call, naming the files read to hand them over. A read is
-/// theirs to know of whether or not a delegate then started (DELEGATE-74).
+/// theirs to know of whether or not a delegate then started (DELEGATE-75).
 fn note_after_reading(note: String, read: &[String]) -> String {
     if read.is_empty() {
         return note;

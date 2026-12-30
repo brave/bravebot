@@ -2736,7 +2736,7 @@ fn each_entry_with_unknown_key_is_refused_naming_it_and_starts_none() {
     );
 }
 
-/// DELEGATE-73, AGENT-5. `after` names an earlier entry of the same list by its place, so a name
+/// DELEGATE-74, AGENT-5. `after` names an earlier entry of the same list by its place, so a name
 /// that is the entry itself, a later one, 0, outside the list or no whole number refuses the
 /// whole call naming the entry, and nothing starts. No cycle can then be written.
 ///
@@ -2769,7 +2769,7 @@ fn an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none() {
     );
 }
 
-/// DELEGATE-73, AGENT-11. A waiting entry is not started by the call, holds no checkout yet, and
+/// DELEGATE-74, AGENT-11. A waiting entry is not started by the call, holds no checkout yet, and
 /// its share of `total_budget` was set aside when the call was made.
 ///
 /// Rejects: starting it at once, making its checkout with the others, so it would not hold what

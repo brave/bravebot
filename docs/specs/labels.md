@@ -823,7 +823,7 @@ refuse a context that has met something untrusted, because the copy is only writ
 receiver's quarantine under the slot's own label, so a caller that passed it another delegate's
 store or used a copy as a destination, a `path_ref` or a release would change what it decides.
 `Policy::accept_references_for_delegate` asks `accept_reference` of each id a `spawn_agent` call
-lists in `references` ([DELEGATE-74](delegation.md#DELEGATE-74)), so the same two refusals hold for
+lists in `references` ([DELEGATE-75](delegation.md#DELEGATE-75)), so the same two refusals hold for
 the slots a delegate is handed.
 
 `verified-by: bravebot_agent::tools::tests::activity::a_call_line_names_its_reference_inside_the_kernel`

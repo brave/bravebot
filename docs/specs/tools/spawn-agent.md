@@ -178,7 +178,7 @@ An entry is a string, which is added to the shared `task` as above, or an object
 `task`, `kind`, `model`, `effort`, `budget` and `after`. An object's `task` is added to the shared `task` as a
 string entry is. `after` is the position, counting from 1, of an earlier entry of the same list,
 and makes the entry wait for that entry's delegate to finish
-([DELEGATE-73](../delegation.md#DELEGATE-73)). A string entry waits for nothing.
+([DELEGATE-74](../delegation.md#DELEGATE-74)). A string entry waits for nothing.
 A key an object leaves out takes the call's value: the call's `kind`, and the
 call's `model`, `effort` and `budget` where the call names any. An entry's `model` and `effort`
 replace, for that delegate, the call's string or the call's list element at the entry's position
@@ -576,7 +576,7 @@ The rounds and tokens it costs come inside the delegate's own bounds
 quarantined content another planner holds, which makes it routing. It applies to the call, so every
 delegate the call starts is handed all of them, and an entry of `each` cannot name its own. A value
 that is not a list of strings is refused, as are the lists
-[DELEGATE-74](../delegation.md#DELEGATE-74) says the kernel does not accept, and nothing starts.
+[DELEGATE-75](../delegation.md#DELEGATE-75) says the kernel does not accept, and nothing starts.
 
 The ids are accepted, and any unread file among them is read, before the delegate gate is asked. A
 call the gate then refuses has still read the file, and the person is told so.
