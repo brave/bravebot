@@ -430,6 +430,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bravebot-peer"
+version = "0.26.0"
+dependencies = [
+ "bravebot-core",
+ "bravebot-mcp",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bravebot-qr"
 version = "0.26.0"
 
