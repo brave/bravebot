@@ -14,7 +14,8 @@ use bravebot_core::delegate::Definitions;
 /// READ-6 and RUN-18, the example of SPAWN-6, ASK-12's plain-words sentences, the cache cost of a
 /// longer `job_output` wait, the `NAME=value` sentence of SANDBOX-26, the sentence on stopping a
 /// delegate of DELEGATE-25, the sentence on a delegate's counts and `kill` in `job_output` of
-/// DELEGATE-67, the `send` argument of `job_output` (DELEGATE-71), the `column` argument of
+/// DELEGATE-67, the `send` argument of `job_output` (DELEGATE-71), its `answer` argument
+/// (DELEGATE-72), the `column` argument of
 /// `read_file` (READ-2), the decoded-as-text sentence of
 /// `fetch_url` and the `contents_ref` sentence of `write_file` (FETCH-5, TOOL-6, WRITE-9), the budget
 /// sentence of `spawn_agent` (AGENT-7), the `model` and `effort`
@@ -22,7 +23,7 @@ use bravebot_core::delegate::Definitions;
 /// (AGENT-11), its `goal` field (AGENT-12), and, on the platform
 /// whose own sentences of RUN-12 run longest, the client-key passphrase named alongside the other
 /// withheld credentials. #4712's target is under 22,000 bytes, which this list does not yet meet.
-const MOST_BYTES: usize = 35_500;
+const MOST_BYTES: usize = 35_550;
 
 fn one_shot_list() -> Vec<bravebot_aichat::protocol::Tool> {
     let mut offered = tools::for_planner(
