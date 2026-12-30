@@ -37332,12 +37332,148 @@ fn a_key_is_not_used_by_a_run_the_gateway_has_no_token_for() {
     let refused = bravebot(&scratch.path, &without, &arguments);
     let (_, told) = said(&refused);
     assert_eq!(refused.status.code(), Some(1), "{told}");
+    let planned = bravebot(
+        &scratch.path,
+        &without,
+        &[
+            "--idempotency-key",
+            "job-2",
+            "--mode",
+            "manifest",
+            "-p",
+            "say hello",
+        ],
+    );
+    let (_, told) = said(&planned);
+    assert_eq!(planned.status.code(), Some(1), "{told}");
     assert_eq!(asked_of(&gateway), 0, "a run with no token sent a request");
+    assert_eq!(records_in(&scratch), [".guard"]);
 
     let fixed = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
     let (answer, told) = said(&fixed);
     assert_eq!(fixed.status.code(), Some(0), "{told}");
     assert!(answer.contains("all done"), "{answer}");
+}
+
+/// What the ledger of keys holds under `scratch`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn records_in(scratch: &Scratch) -> Vec<String> {
+    let mut names: Vec<String> =
+        std::fs::read_dir(scratch.path.join(".bravebot").join("idempotency"))
+            .expect("the run made the directory")
+            .map(|entry| entry.expect("an entry").file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+    names.sort();
+    names
+}
+
+/// CLI-47: a Vertex AI gateway with no Google token and no CLI to ask leaves the key free.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_key_is_not_used_by_a_run_with_no_google_token() {
+    let scratch = Scratch::new("cli-running-keyed-no-google-token").with_settings(
+        r#"{"provider": {"google-vertex": {"options": {"project": "example-project-1", "location": "global"}}},
+            "model": "google-vertex/google/gemini-2.5-flash"}"#,
+    );
+    let bin = scratch.path.join("empty-bin");
+    std::fs::create_dir_all(&bin).expect("create the bin directory");
+    let mut environment = NOTHING_CONFIGURED.to_vec();
+    environment.push(("PATH", bin.to_str().expect("a UTF-8 path")));
+
+    let refused = bravebot_beside_the_stand_in(
+        &scratch,
+        &environment,
+        &["--idempotency-key", "job-1", "-p", "say hello"],
+    );
+    let (stdout, stderr) = said(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stderr.contains("gcloud"), "{stdout}{stderr}");
+    assert_eq!(records_in(&scratch), [".guard"]);
+}
+
+/// CLI-47: a Bedrock account whose AWS session has lapsed leaves the key free.
+#[cfg(unix)]
+#[test]
+fn a_key_is_not_used_by_a_run_with_no_aws_credentials() {
+    let scratch = Scratch::new("cli-running-keyed-no-aws");
+    let path = aws_stand_in(&scratch);
+    let mut environment = BEDROCK_WITHOUT_A_TIER.to_vec();
+    environment.extend([
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"),
+        ("PATH", path.as_str()),
+        ("AWS_PROFILE", "lapsed"),
+    ]);
+
+    let refused = bravebot_beside_the_stand_in(
+        &scratch,
+        &environment,
+        &[
+            "--idempotency-key",
+            "job-1",
+            "-p",
+            "say hi",
+            "--model",
+            "opus",
+        ],
+    );
+    let (stdout, stderr) = said(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stderr.contains(AWS_SIGN_IN_REFUSED), "{stdout}{stderr}");
+    assert_eq!(records_in(&scratch), [".guard"]);
+}
+
+/// CLI-47: a key file that goes missing after the turn has sent a request leaves the failure
+/// recorded, so the key does not send that request again.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_key_stays_used_where_the_key_file_goes_missing_during_the_turn() {
+    let scratch = Scratch::new("cli-running-keyed-key-file-removed");
+    let key_file = scratch.path.join("gateway-key");
+    std::fs::write(&key_file, "a-token\n").expect("the key file");
+    let removed = key_file.clone();
+    let gateway = a_gateway(r#"["tools"]"#, move |_| {
+        std::fs::remove_file(&removed).expect("the key file is removed");
+        let frame = serde_json::json!({"model":"reasons-only","choices":[{
+            "index":0,"delta":{"role":"assistant","tool_calls":[{
+                "index":0,"id":"call-1","type":"function","function":{
+                    "name":"run",
+                    "arguments":"{\"command\":\"echo hello\",\"why\":\"say hello\"}"}}]},
+            "finish_reason":"tool_calls"}]});
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    });
+    let settings = serde_json::json!({
+        "provider": {"openrouter": {"options": {
+            "baseURL": format!("http://127.0.0.1:{}/api/v1", gateway.port),
+            "keyFile": key_file.to_str().expect("a UTF-8 path"),
+        }}},
+        "model": "openrouter/reasons-only",
+    });
+    let scratch = scratch.with_settings(&settings.to_string());
+    let environment: Vec<(&str, &str)> = AT_A_GATEWAY
+        .iter()
+        .copied()
+        .filter(|(name, _)| *name != "OPENROUTER_API_KEY")
+        .collect();
+    let arguments = ["--idempotency-key", "job-1", "-p", "say hello"];
+
+    let failed = bravebot(&scratch.path, &environment, &arguments);
+    let (_, told) = said(&failed);
+    assert_eq!(failed.status.code(), Some(1), "{told}");
+    assert!(told.contains("options.keyFile"), "{told}");
+    assert_eq!(asked_of(&gateway), 1, "{told}");
+
+    std::fs::write(&key_file, "a-token\n").expect("the key file again");
+    let again = bravebot(&scratch.path, &environment, &arguments);
+    let (_, told) = said(&again);
+    assert_eq!(again.status.code(), Some(1), "{told}");
+    assert_eq!(asked_of(&gateway), 0, "the replay sent a request: {told}");
 }
 
 /// CLI-47: a run refused before its request is sent leaves the key free, piped input and incognito

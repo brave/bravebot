@@ -2642,15 +2642,12 @@ fn report_a_failed_turn(
     // is drawn (LAYER-3). The result object below keeps the text as it is.
     let message = failure_message(error);
     let stopped = fail(ending, progress::printable_lines(&message));
-    // A gateway with no usable credential is refused before anything is sent, so the key is free
-    // for the run that follows the fix (CLI-47).
+    // A turn that finds no credential sends nothing, so the key is free for the run that follows
+    // the fix (CLI-47). Not so where the turn has already spent tokens or made a call.
     let claim = claim.filter(|claim| {
-        use bravebot_agent::backend::BackendError;
         let unsent = matches!(
             error,
-            bravebot_agent::TurnError::Chat(
-                BackendError::NoGatewayToken { .. } | BackendError::NoGatewayKeyFile { .. }
-            )
+            bravebot_agent::TurnError::Chat(failure) if failure.found_no_credential()
         ) && reporter.spent().tokens == 0
             && reporter.calls().is_empty();
         if unsent {

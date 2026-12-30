@@ -459,6 +459,24 @@ mod tests {
         assert!(took_over);
     }
 
+    /// A takeover's earlier run may have sent the request, so a run that then sends nothing does
+    /// not free the key.
+    #[test]
+    fn a_taken_over_record_outlives_a_run_that_sends_nothing() {
+        let state = tempfile::tempdir().expect("a state directory");
+        let (claimed, _) = owned(state.path(), "k", &request("go"));
+        claimed.dispatched();
+        drop(claimed);
+
+        let (again, took_over) = owned(state.path(), "k", &request("go"));
+        assert!(took_over);
+        again.dispatched();
+        again.unsent();
+        drop(again);
+        let (_, took_over) = owned(state.path(), "k", &request("go"));
+        assert!(took_over);
+    }
+
     #[test]
     fn a_claim_dropped_before_anything_is_sent_leaves_the_key_unused() {
         let state = tempfile::tempdir().expect("a state directory");

@@ -3690,9 +3690,11 @@ conflict.
 
 **What leaves the key unused.** A run refused before its request is sent, for an argument, a file
 named to shape the run that cannot be used, or a configuration that cannot be, keeps no record, so
-the corrected command may use the key. So does a gateway with no token or an unusable `keyFile`,
-which the turn refuses before anything is sent. A `--file` is read by the turn, so one that cannot
-be read is a result like any other failure.
+the corrected command may use the key. So does a turn that finds no credential to send, and so
+sends nothing: a gateway with no token or an unusable `keyFile`, a Vertex AI gateway with no Google
+token, Bedrock with no AWS credentials, or an account not signed in. A turn that had already spent
+tokens or made a call keeps its result, and so does one whose token renewal failed. A `--file` is
+read by the turn, so one that cannot be read is a result like any other failure.
 
 **Refused.** `--idempotency-key` beside `--incognito`, which keeps nothing to answer a retry from
 ([INCOG-1](incognito.md#INCOG-1)); beside piped input or `--input-format lines` (CLI-2, CLI-3), which
@@ -3717,6 +3719,12 @@ again can repeat what it did to the workspace.
 `verified-by: bravebot_cli::running::a_keyed_run_that_was_killed_is_taken_over`
 `verified-by: bravebot_cli::running::a_keyed_run_that_failed_is_answered_with_the_same_failure`
 `verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_that_sends_nothing`
+`verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_the_gateway_has_no_token_for`
+`verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_with_no_google_token`
+`verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_with_no_aws_credentials`
+`verified-by: bravebot_cli::running::a_key_stays_used_where_the_key_file_goes_missing_during_the_turn`
+`verified-by: bravebot_agent::backend::only_a_missing_credential_says_none_was_found`
+`verified-by: bravebot_session::idempotency::a_taken_over_record_outlives_a_run_that_sends_nothing`
 `verified-by: bravebot_cli::running::a_key_is_refused_on_a_command_that_is_not_a_one_shot_run`
 `verified-by: bravebot_cli::running::a_keyed_run_is_answered_again_with_the_delegates_it_started`
 `verified-by: bravebot_cli::running::an_old_record_still_answers_where_the_retention_period_cannot_be_determined`
