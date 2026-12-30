@@ -15738,6 +15738,14 @@ mod tests {
         (asked, marked)
     }
 
+    /// A foreground `run` that returns once the background job that made the FIFO `ended` and holds
+    /// it open for writing has exited, so the turn finds the job ended between rounds. `cat` reads
+    /// the FIFO to its end, which comes when the job's process closes it by exiting; the wait for
+    /// the FIFO to exist gives up after ten seconds. It prints a line, so its own result does not
+    /// say it printed nothing.
+    #[cfg(unix)]
+    const UNTIL_THE_JOB_ENDS: &str = r#"{"command":"sh -c 'n=0; until [ -p ended ]; do n=$((n+1)); [ $n -lt 1000 ] || exit 1; sleep 0.01; done; cat ended; echo waited'"}"#;
+
     /// The refusal `read_output` gives `reference` where it holds part of a program's output.
     #[cfg(unix)]
     fn refused_as_part(reference: &str) -> String {
@@ -15819,11 +15827,11 @@ mod tests {
                     "",
                     &[(
                         "run",
-                        r#"{"command":"sh -c 'echo first; sleep 0.3; echo second'","background":true}"#,
+                        r#"{"command":"sh -c 'mkfifo ended; exec 3>ended; echo first; sleep 0.3; echo second'","background":true}"#,
                     )],
                     None,
                 ),
-                said("", &[("run", r#"{"command":"sleep 2"}"#)], None),
+                said("", &[("run", UNTIL_THE_JOB_ENDS)], None),
                 said("", &[("read_output", r#"{"ref":"ref:4"}"#)], None),
                 said("done", &[], None),
             ],
@@ -15874,15 +15882,11 @@ mod tests {
                     "",
                     &[(
                         "run",
-                        r#"{"command":"sh -c 'echo first'","background":true}"#,
+                        r#"{"command":"sh -c 'mkfifo ended; exec 3>ended; echo first'","background":true}"#,
                     )],
                     None,
                 ),
-                said(
-                    "",
-                    &[("run", r#"{"command":"sh -c 'sleep 2; echo waited'"}"#)],
-                    None,
-                ),
+                said("", &[("run", UNTIL_THE_JOB_ENDS)], None),
                 said("done", &[], None),
             ],
         );
