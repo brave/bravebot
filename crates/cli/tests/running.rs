@@ -990,6 +990,7 @@ fn a_proxy_in_the_persons_settings_file_carries_a_request_the_binary_makes() {
 
 /// The same name in a file that arrives with a clone is not used: the request is not sent through
 /// it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[test]
 fn a_proxy_in_a_checkouts_settings_file_carries_nothing() {
     let (proxy, lines) = a_proxy();
@@ -1010,8 +1011,17 @@ fn a_proxy_in_a_checkouts_settings_file_carries_nothing() {
         &["-p", "say something"],
     );
 
-    assert!(
-        lines.recv_timeout(Duration::from_secs(2)).is_err(),
+    // The run has ended, so any connection it made is queued at the proxy ahead of this one, and the
+    // first line the proxy reads is this one only where the run made none.
+    let mut marker = std::net::TcpStream::connect(proxy.trim_start_matches("http://"))
+        .expect("the proxy accepts");
+    marker.write_all(b"MARKER\r\n").expect("the marker");
+    let first = lines
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the proxy reads the marker");
+    assert_eq!(
+        first,
+        "MARKER\r\n",
         "a checkout's proxy carried a request: {:?}",
         said(&output)
     );

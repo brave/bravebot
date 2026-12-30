@@ -10566,15 +10566,58 @@ done
         )
     }
 
+    /// Run a fake server once, with no input, so that it reads the end of its input and exits.
+    ///
+    /// A machine can take seconds to start a script it has not run before, which is longer than
+    /// the startup bounds under test. This start has no bound, so the delay is over before the
+    /// timed one.
+    #[cfg(unix)]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn run_once(program: &Path) {
+        // Another test's child can hold the file open for writing between its fork and its exec,
+        // and starting it then fails with "text file busy" until that child has exec'd.
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            match std::process::Command::new(program)
+                .stdin(std::process::Stdio::null())
+                .spawn()
+            {
+                Ok(mut child) => {
+                    let status = loop {
+                        if let Some(status) = child.try_wait().expect("wait for the fake server") {
+                            break status;
+                        }
+                        assert!(
+                            std::time::Instant::now() < until,
+                            "the fake server did not exit at the end of its input"
+                        );
+                        std::thread::sleep(Duration::from_millis(10));
+                    };
+                    assert!(status.success(), "the fake server ran to {status}");
+                    return;
+                }
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                        && std::time::Instant::now() < until =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("the fake server did not start: {error}"),
+            }
+        }
+    }
+
     /// Start the server `script` is from `root` under this machine's confinement, given
-    /// `timeouts`, or `None` where there is none to start it under.
+    /// `timeouts`, or `None` where there is none to start it under. Returns what was reached and
+    /// how long the start took, which leaves out the run before it.
     #[cfg(unix)]
     fn started_slow(
         root: &Path,
         script: &str,
         timeouts: Timeouts,
         notes: &mut Vec<String>,
-    ) -> Option<Vec<crate::mcp::Reached>> {
+    ) -> Option<(Vec<crate::mcp::Reached>, Duration)> {
         if Prelude::current().is_none() || !bravebot_sandbox::confinement_works_here() {
             eprintln!("SKIPPED (no confinement here)");
             return None;
@@ -10585,6 +10628,7 @@ done
         std::fs::create_dir_all(&work).expect("work");
         let program = installed(&root.join("bin"), "weather-mcp");
         std::fs::write(&program, script).expect("write the server");
+        run_once(&program);
         let plan = Plan::Stdio {
             program,
             arguments: Vec::new(),
@@ -10610,13 +10654,15 @@ done
             directory: Some(state),
             writable: true,
         };
-        Some(start(
+        let started = std::time::Instant::now();
+        let reached = start(
             vec![("weather".to_string(), plan)],
             &home,
             Stream::Null,
             notes,
             &mut Vec::new(),
-        ))
+        );
+        Some((reached, started.elapsed()))
     }
 
     /// A server that does not answer within the startup bound its declaration gives is left out
@@ -10628,16 +10674,15 @@ done
         let mut notes = Vec::new();
         let timeouts = Timeouts::new(Some(1), None).expect("timeouts");
 
-        let started = std::time::Instant::now();
-        let Some(reached) = started_slow(&root, &slow_server(30, 0), timeouts, &mut notes) else {
+        let Some((reached, took)) = started_slow(&root, &slow_server(30, 0), timeouts, &mut notes)
+        else {
             return;
         };
 
         assert!(reached.is_empty(), "a server that never answered was kept");
         assert!(
-            started.elapsed() < Duration::from_secs(15),
-            "the handshake was waited on past its bound: {:?}",
-            started.elapsed()
+            took < Duration::from_secs(15),
+            "the handshake was waited on past its bound: {took:?}"
         );
         let about_handshake: Vec<&String> = notes
             .iter()
@@ -10661,7 +10706,8 @@ done
         let mut notes = Vec::new();
         let timeouts = Timeouts::new(Some(30), None).expect("timeouts");
 
-        let Some(reached) = started_slow(&root, &slow_server(2, 0), timeouts, &mut notes) else {
+        let Some((reached, _)) = started_slow(&root, &slow_server(2, 0), timeouts, &mut notes)
+        else {
             return;
         };
 
@@ -10719,8 +10765,7 @@ done
         let mut notes = Vec::new();
         let timeouts = Timeouts::new(Some(10), None).expect("timeouts");
 
-        let started = std::time::Instant::now();
-        let Some(reached) =
+        let Some((reached, took)) =
             started_slow(&root, &listing_server("0", "30", "0"), timeouts, &mut notes)
         else {
             return;
@@ -10728,9 +10773,8 @@ done
 
         assert!(reached.is_empty(), "a server that never listed was kept");
         assert!(
-            started.elapsed() < Duration::from_secs(25),
-            "tools/list was waited on past the startup bound: {:?}",
-            started.elapsed()
+            took < Duration::from_secs(25),
+            "tools/list was waited on past the startup bound: {took:?}"
         );
         let about_handshake: Vec<&String> = notes
             .iter()
@@ -10762,8 +10806,7 @@ done
         let mut notes = Vec::new();
         let timeouts = Timeouts::new(Some(10), None).expect("timeouts");
 
-        let started = std::time::Instant::now();
-        let Some(reached) =
+        let Some((reached, took)) =
             started_slow(&root, &listing_server("0", "0", "30"), timeouts, &mut notes)
         else {
             return;
@@ -10771,9 +10814,8 @@ done
 
         assert!(reached.is_empty(), "a server that never listed was kept");
         assert!(
-            started.elapsed() < Duration::from_secs(25),
-            "prompts/list was waited on past the startup bound: {:?}",
-            started.elapsed()
+            took < Duration::from_secs(25),
+            "prompts/list was waited on past the startup bound: {took:?}"
         );
         let about_handshake: Vec<&String> = notes
             .iter()
@@ -10863,12 +10905,11 @@ done
         let mut notes = Vec::new();
         let timeouts = Timeouts::new(Some(5), None).expect("timeouts");
 
-        let started = std::time::Instant::now();
-        let Some(reached) = started_slow(&root, &endless_listing_server(), timeouts, &mut notes)
+        let Some((reached, took)) =
+            started_slow(&root, &endless_listing_server(), timeouts, &mut notes)
         else {
             return;
         };
-        let took = started.elapsed();
 
         assert!(reached.is_empty(), "a handshake that never ended was kept");
         assert!(
@@ -10895,7 +10936,8 @@ done
         let root = scratch("cli-servers-call-bound");
         let mut notes = Vec::new();
         let timeouts = Timeouts::new(Some(30), Some(1)).expect("timeouts");
-        let Some(reached) = started_slow(&root, &slow_server(0, 3), timeouts, &mut notes) else {
+        let Some((reached, _)) = started_slow(&root, &slow_server(0, 3), timeouts, &mut notes)
+        else {
             return;
         };
         assert_eq!(reached.len(), 1, "{notes:?}");
