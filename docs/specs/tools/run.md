@@ -1172,6 +1172,8 @@ where it also cannot tell success from failure.
 `verified-by: bravebot_agent::exec::a_drain_still_reading_is_not_reported_failed`
 `verified-by: bravebot_agent::exec::captures_are_told_together`
 `verified-by: bravebot_agent::exec::a_failed_stderr_read_does_not_fail_stdout`
+`verified-by: bravebot_agent::turn::a_foreground_run_whose_stderr_pipe_read_failed_is_not_read_as_the_whole`
+`verified-by: bravebot_agent::turn::a_job_whose_stderr_pipe_read_failed_is_not_read_as_the_whole_from_its_look`
 `verified-by: bravebot_agent::exec::a_substitution_whose_output_could_not_be_read_to_the_end_fails_and_the_line_does_not_run`
 `verified-by: bravebot_agent::report::a_run_read_to_its_end_carries_no_incomplete_notice`
 `verified-by: bravebot_agent::report::a_failed_capture_is_described_as_incomplete_and_keeps_how_the_run_ended`

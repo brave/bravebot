@@ -15832,6 +15832,69 @@ mod tests {
         assert!(asked[3].contains(&refused_as_part("ref:3")), "{}", asked[3]);
     }
 
+    /// RUN-13 for a foreground run whose read of a standard error failed. The line has two stages,
+    /// so the first pipe the driver reads is the first stage's standard error. Without the standard
+    /// error capture folded into the run's, the reference reads as the whole.
+    #[cfg(unix)]
+    #[test]
+    fn a_foreground_run_whose_stderr_pipe_read_failed_is_not_read_as_the_whole() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-foreground-stderr",
+            vec![
+                said(
+                    "",
+                    &[("run", r#"{"command":"sh -c 'echo first >&2' | cat"}"#)],
+                    None,
+                ),
+                said("", &[("read_output", r#"{"ref":"ref:1"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the run's slot was not marked incomplete");
+        assert_eq!(asked.len(), 3, "the turn did not make three requests");
+        assert!(asked[2].contains(&refused_as_part("ref:1")), "{}", asked[2]);
+    }
+
+    /// RUN-13 for a job whose read of a standard error failed, on a line of two stages as above.
+    /// Without the standard error captures folded into the job's, the look's reference reads as the
+    /// whole.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_stderr_pipe_read_failed_is_not_read_as_the_whole_from_its_look() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-job-stderr",
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'echo first >&2; n=0; until [ -e looked ]; do n=$((n+1)); [ $n -lt 1000 ] || exit 7; sleep 0.01; done' | cat","background":true}"#,
+                    )],
+                    None,
+                ),
+                said(
+                    "",
+                    &[(
+                        "job_output",
+                        r#"{"job":"job:1","wait_seconds":20,"until_exit":true}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("read_output", r#"{"ref":"ref:3"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the look's slot was not marked incomplete");
+        assert_eq!(asked.len(), 4, "the turn did not make four requests");
+        assert!(
+            !asked[2].contains("step 1 exited 7"),
+            "the ten-second wait for `looked` ran out, so the job did not wait for the look"
+        );
+        assert!(asked[3].contains(&refused_as_part("ref:3")), "{}", asked[3]);
+    }
+
     /// OUTPUT-1 for a job whose end the turn finds between rounds: the slot of its account is
     /// marked incomplete and `read_output` refuses it.
     #[cfg(unix)]
