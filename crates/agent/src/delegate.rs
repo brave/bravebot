@@ -1025,6 +1025,17 @@ pub struct Reviewed {
     pub ended: Ended,
 }
 
+impl Reviewed {
+    /// What its budget counted: the report's figure, or what its backend had reported by the
+    /// time the run failed.
+    pub fn budgeted_tokens(&self) -> u64 {
+        match &self.ended.delegated {
+            Ok(delegated) => delegated.budgeted_tokens,
+            Err(_) => self.spent.budgeted_tokens,
+        }
+    }
+}
+
 /// What one delegate left behind.
 pub struct Ended {
     /// Its report and what it cost, or why it stopped.

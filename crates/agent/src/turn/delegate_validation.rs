@@ -439,10 +439,7 @@ pub(super) fn take_back_review<S: Sink>(
         worked.adopt_run(&reviewed.ended.worked);
     }
     let ran = Some((reviewed.ended.took, reviewed.ended.rounds));
-    let tokens = match &reviewed.ended.delegated {
-        Ok(delegated) => delegated.budgeted_tokens,
-        Err(_) => reviewed.spent.budgeted_tokens,
-    };
+    let tokens = reviewed.budgeted_tokens();
     let finish = delegate_end::finish_of(&reviewed.ended.delegated, ran);
     policy.record_delegate_end_within(
         reviewed.id,

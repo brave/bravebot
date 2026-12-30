@@ -3136,7 +3136,13 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     let mail = std::sync::Arc::clone(conversation.mail());
     for (at, task_id, mut seeded) in started {
         if let Some((id, first)) = seeded.first_mut() {
-            let (rounds, tokens) = conversation.board().tasks()[at].remaining();
+            let (rounds, mut tokens) = conversation.board().tasks()[at].remaining();
+            // The checker of its work spends from the same remainder, so each is held to half of
+            // it (DELEGATE-77).
+            if let (Some(left), Some(reviewer)) = (tokens, first.reviewer.as_mut()) {
+                reviewer.seeded.spec.restrict_attempt(None, Some(left / 2));
+                tokens = Some(left - left / 2);
+            }
             first.spec.restrict_attempt(rounds, tokens);
             conversation.board_mut().started(at, *id);
             reporter.save_board(conversation.stored_board());

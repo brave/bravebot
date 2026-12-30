@@ -69350,13 +69350,34 @@ fn run_a_validated_builder(
 
 /// Runs a turn whose planner calls `spawn_agent` with `arguments`, for a `builder` whose
 /// definition holds `fields`, telling `reporter` what happens.
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn run_a_builder<R: bravebot_agent::report::Reporter + Send>(
     name: &str,
     fields: &str,
     arguments: &str,
     builder: Vec<String>,
     answer: bravebot_agent::RunDecision,
+    reporter: R,
+    running: Option<u32>,
+) -> ValidatedRun<R> {
+    run_a_builder_asking(
+        name,
+        fields,
+        arguments,
+        builder,
+        AskedAboutRuns::answering(answer),
+        reporter,
+        running,
+    )
+}
+
+/// [`run_a_builder`] with the test's own confirmer.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_a_builder_asking<R: bravebot_agent::report::Reporter + Send>(
+    name: &str,
+    fields: &str,
+    arguments: &str,
+    builder: Vec<String>,
+    mut confirmer: AskedAboutRuns,
     mut reporter: R,
     running: Option<u32>,
 ) -> ValidatedRun<R> {
@@ -69378,7 +69399,6 @@ fn run_a_builder<R: bravebot_agent::report::Reporter + Send>(
         ("MAKE-THE-MARKER-FILE", builder),
     ]);
     let mut sink = RecordingSink::new();
-    let mut confirmer = AskedAboutRuns::answering(answer);
     let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
     trust.trust(".");
     let mut config = config_for(&endpoint);
@@ -69694,6 +69714,100 @@ fn a_checker_takes_half_of_the_builders_token_budget() {
     assert!(ended_on("d2:", "token budget of 500"), "{ends:?}");
 }
 
+/// DELEGATE-77. A board task's budget covers its builder and the checker: both spends are charged to
+/// it, and on a later attempt each is held to half of what is left.
+///
+/// Rejects: a checker's tokens charged to nothing, and a retry that caps only the builder.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_board_task_and_its_checker_share_one_token_budget() {
+    let project = Scratch::new("validated-board");
+    let home = Scratch::new("validated-board-home");
+    define(
+        &home,
+        "builder",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\nrepairs: 0\nbudget: 1000\n",
+        "BUILD-TO-THE-LINE",
+    );
+    repository::commit_files(&project.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&project.path).expect("workspace");
+    let board = r#"{"tasks":[{"id":"first","title":"build","instruction":"MAKE-THE-MARKER-FILE","kind":"builder"}]}"#;
+    let mut conversation = bravebot_agent::Conversation::new();
+    let mut choice = None;
+    for attempt in 0..2 {
+        let (planner, builder) = if attempt == 0 {
+            (
+                vec![
+                    tool_request("team_board", board),
+                    reply_with("waiting"),
+                    reply_with("the turn is over"),
+                ],
+                vec![reply_with_usage("nothing written", 400, 0)],
+            )
+        } else {
+            (
+                vec![reply_with("waiting"), reply_with("the turn is over")],
+                vec![
+                    tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+                    reply_with_usage("done", 200, 0),
+                    reply_with_usage("reviewed", 320, 0),
+                ],
+            )
+        };
+        let (endpoint, _received) = serve_by_marker(vec![
+            ("HAVE-IT-BUILT", planner),
+            ("MAKE-THE-MARKER-FILE", builder),
+        ]);
+        let mut config = config_for(&endpoint);
+        config.swarm = true;
+        let mut task = Task::new("HAVE-IT-BUILT")
+            .with_home(Some(home.path.clone()))
+            .offering_every_tool_in_full();
+        if let Some(choice) = choice.take() {
+            task = task.retry_board_task(choice);
+        }
+        let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
+        let mut sink = RecordingSink::new();
+        let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+        trust.trust(".");
+        turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &task,
+            &mut conversation,
+            &mut confirmer,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut sink,
+            trust,
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("turn runs");
+
+        let left = conversation.stored_board()[0].remaining_tokens;
+        if attempt == 0 {
+            assert_eq!(left, Some(600));
+            choice = conversation.board().snapshot().retries().next();
+            assert!(choice.is_some(), "{:?}", conversation.stored_board());
+        } else {
+            let held = sink
+                .events()
+                .iter()
+                .filter(|event| {
+                    matches!(event, Event::GatePassed { gate: "delegate", detail }
+                        if detail.contains("token budget of 300"))
+                })
+                .count();
+            assert_eq!(held, 1, "{:?}", sink.events());
+            assert_eq!(left, Some(80));
+        }
+    }
+}
+
 /// Stops the first delegate it is told of at the moment it is told of a second, which is when a
 /// checker is about to run.
 #[derive(Default)]
@@ -69714,6 +69828,52 @@ impl bravebot_agent::report::Reporter for StopsAsTheReviewStarts {
             }
         }
     }
+}
+
+/// The stop of the first delegate it is told of, for a test to request later.
+#[cfg(unix)]
+#[derive(Default)]
+struct KeepsTheStop(std::sync::Arc<std::sync::Mutex<Option<bravebot_core::cancel::DelegateStop>>>);
+
+#[cfg(unix)]
+impl bravebot_agent::report::Reporter for KeepsTheStop {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
+        self.0.lock().unwrap().get_or_insert(delegation.stop);
+    }
+}
+
+/// DELEGATE-77. A stop that arrives while the validation line is being approved leaves the line to
+/// run and pass, and no checker starts.
+///
+/// Rejects: a checker started for a delegate the person had stopped.
+#[cfg(unix)]
+#[test]
+fn a_builder_stopped_before_its_checker_starts_has_none() {
+    let reporter = KeepsTheStop::default();
+    let stop = reporter.0.clone();
+    let run = run_a_builder_asking(
+        "validated-stopped-early",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE"}"#,
+        vec![
+            tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+            reply_with("done"),
+        ],
+        AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).doing_while_asked(
+            move || {
+                if let Some(stop) = stop.lock().unwrap().as_ref() {
+                    stop.request();
+                }
+            },
+        ),
+        reporter,
+        None,
+    );
+
+    assert_eq!(run.lines.len(), 1);
+    assert!(run.recorded("d2: not started"), "{:?}", run.trail.events());
 }
 
 /// DELEGATE-77 and DELEGATE-25. Stopping the delegate whose work is under review stops the

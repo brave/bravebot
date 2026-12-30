@@ -4072,12 +4072,16 @@ records it as not started. It works in the delegate's checkout under the same fi
 delegate, is answered no question, and follows the driver's fixed review brief. Stopping the delegate
 stops it. Its report is held as a reference whatever its label, and nothing reads it: it starts no
 repair and no delegate, and changes neither the board nor where the work lands. Where no checker can
-be approved, the delegate still runs, on its whole budget, and the planner is told. Where the thread
+be approved, the delegate still runs, on its whole budget, and the planner is told. A board
+task's remaining tokens cover the pair: both spends are charged to the task, and on a later attempt
+each is held to half of what remains. Where the thread
 the two share stops without handing anything back, the trail records that no review came back.
 
 `verified-by: bravebot_agent::turn::a_repair_that_passes_the_validation_finishes_the_work`
 `verified-by: bravebot_agent::turn::a_failing_validation_is_repaired_the_bounded_times_and_left_incomplete`
 `verified-by: bravebot_agent::turn::a_checker_takes_half_of_the_builders_token_budget`
+`verified-by: bravebot_agent::turn::a_board_task_and_its_checker_share_one_token_budget`
+`verified-by: bravebot_agent::turn::a_builder_stopped_before_its_checker_starts_has_none`
 `verified-by: bravebot_agent::turn::stopping_the_builder_stops_its_checker`
 `verified-by: bravebot_agent::turn::a_builder_whose_checker_is_refused_keeps_its_budget_and_says_so`
 `verified-by: bravebot_agent::turn::a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were`

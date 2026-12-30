@@ -2292,6 +2292,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
         .position(|working| wait || working.handle.is_finished())
     {
         let working = delegates.remove(at);
+        let lent = working.reviewer.and_then(|(_, budget)| budget);
         let delegate_end::Joined {
             id,
             limit,
@@ -2314,12 +2315,20 @@ fn collect_delegates<S: Sink, R: Reporter>(
         if let Some((took, _)) = ran {
             conversation.board_mut().ran_for(id, took);
         }
+        // A task's budget covers the delegate and the checker of its work, so the share lent and
+        // what the checker spent both count against it (DELEGATE-77).
+        let checked = match &review {
+            Some(crate::delegate::Review::Ran(reviewed)) => reviewed.budgeted_tokens(),
+            _ => 0,
+        };
         conversation.board_mut().charge(
             id,
             limit.rounds,
             ran.map(|(_, rounds)| rounds),
-            limit.budget,
-            tokens,
+            limit
+                .budget
+                .map(|budget| budget.saturating_add(lent.unwrap_or(0))),
+            tokens.saturating_add(checked),
         );
         let (mut note, mut body, failed, reported, from) = match delegated {
             Ok(delegated) => {
