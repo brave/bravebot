@@ -42,7 +42,7 @@ pub use grants::{
     ask_manifest, ask_path, ask_remove_checkout,
 };
 #[cfg(test)]
-use grants::{draw_exposure, draw_host, draw_manifest, draw_path};
+use grants::{draw_delete_record, draw_exposure, draw_host, draw_manifest, draw_path};
 pub use hook::ask_hook;
 pub use mcp::{CallAnswer, ask_mcp_call, ask_move, ask_server, ask_to_start, ask_tool_list};
 #[cfg(test)]
@@ -1783,6 +1783,64 @@ mod tests {
                     scroll_through(&label, &case, size, Looked::page);
                 }
             }
+        }
+    }
+
+    /// A record of a memory holding `body`, and the question of whether to delete it.
+    fn deleting(body: String, deciding: Vec<String>) -> Case {
+        let record = bravebot_agent::memory::records::Record {
+            id: 2,
+            valid_from: "2026-01-01".to_string(),
+            invalid_at: None,
+            supersedes: None,
+            deleted: false,
+            body,
+        };
+        Case {
+            draw: pinned(move |frame, scroll, memory| {
+                draw_delete_record(frame, "keeper", &record, scroll, &mut memory.seen)
+            }),
+            answer: Box::new(|key, looked| approves(answer_for(key, looked.pinned()))),
+            approving: vec!['y'],
+            refusing: 'n',
+            grants: Vec::new(),
+            deciding,
+        }
+    }
+
+    /// PROMPT-4, MEMORY-17: a record taller than the box takes no yes until every row of its
+    /// text has been drawn, a row or a page at a time, at both sizes.
+    #[test]
+    fn a_record_deletion_takes_no_yes_before_every_row_of_the_record_is_drawn() {
+        let lines = numbered('d', 80);
+        let case = deleting(lines.join("\n"), lines);
+        for size in [(80, 24), (60, 15)] {
+            scroll_through("record deletion", &case, size, |_| 1);
+            scroll_through("record deletion", &case, size, Looked::page);
+        }
+    }
+
+    /// MEMORY-17: a record with no text says so and can be deleted.
+    ///
+    /// Rejects: a question with an empty body, which no key can approve.
+    #[test]
+    fn a_record_with_no_text_says_so_and_takes_a_yes() {
+        let case = deleting(String::new(), Vec::new());
+        for (width, height) in [(80, 24), (60, 15)] {
+            let mut memory = Memory::default();
+            let mut drawn = Looked::default();
+            let rows = rows_of(width, height, |frame| {
+                drawn = (case.draw)(frame, 0, &mut memory);
+            });
+            assert!(
+                box_text(&rows).contains(&squeezed(t!(delete_record_empty))),
+                "{rows:#?}"
+            );
+            assert_eq!(
+                (case.answer)(press(KeyCode::Char('y')), &drawn),
+                Some(true),
+                "{rows:#?}"
+            );
         }
     }
 

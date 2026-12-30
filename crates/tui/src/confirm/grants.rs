@@ -512,6 +512,11 @@ pub(super) fn draw_delete_record(
             width,
         ));
     }
+    // A record line with nothing under it has no rows, and a body with none takes no yes. The row
+    // also says what is being deleted.
+    if text.is_empty() {
+        text.extend(indented(t!(delete_record_empty), muted, width));
+    }
     let deciding = text.len();
 
     let mut below = vec![Line::raw("")];

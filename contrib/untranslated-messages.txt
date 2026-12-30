@@ -219,6 +219,7 @@ fr:delegate-validation-run-ended
 fr:delegate-validation-why
 fr:delegate-validation-with-answer
 fr:delegation-entries-not-started
+fr:delete-record-empty
 fr:delete-record-explained
 fr:delete-record-no
 fr:delete-record-title

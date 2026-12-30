@@ -6275,6 +6275,8 @@ memory-delete-done = record { $id } of the memory of { $name } is marked deleted
 memory-delete-changed = the memory of { $name } is not what you were shown, so nothing was deleted
 delete-record-title = delete this record?
 delete-record-which = record { $id } of the memory of { $name }, from { $from }
+# Stands where the record's text would, for a record with nothing written in it.
+delete-record-empty = (this record has no text)
 delete-record-explained =
     A line marking it deleted is added to the file, so /memory show leaves it out and a run is told
     it is deleted. Its text stays in the file.
