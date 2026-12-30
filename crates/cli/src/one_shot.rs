@@ -380,7 +380,10 @@ impl<R: Read, W: Write> Confirmer for OneShot<R, W> {
     /// runs in this process group, so Ctrl-C ends it with the run.
     fn sign_in(&mut self, request: &SignInRequest) -> bool {
         crate::plain::sign_in_saying(request, |line| {
-            // A line that could not be written has nowhere else to go.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a line that could not be written has nowhere else to go"
+            )]
             let _ = writeln!(self.output, "{line}");
         })
     }
