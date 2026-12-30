@@ -7,9 +7,10 @@
 //! the plan.
 //!
 //! Nothing here reads anything a run observed. The file is one the person wrote, which
-//! [`read`] holds it to before its text is looked at, and the input values come from the command
-//! line. The one thing asked about the workspace is whether a `file` input names a regular file,
-//! which opens no file.
+//! [`read`] holds it to before its text is looked at, and the input values come from the person:
+//! typed on the command line, on a `/workflow run` line, or at the question a session puts for an
+//! input its line left out. The one thing asked about the workspace is whether a `file` input names
+//! a regular file, which opens no file.
 
 use crate::Workspace;
 use bravebot_core::ask::{Asking, Question, Series};
@@ -782,6 +783,31 @@ mod tests {
             ),
             RecipeError::BadInputName("a b".to_string())
         );
+    }
+
+    /// RECIPE-14. An interface draws a recipe's own questions while the run waits, and no other. The
+    /// regressions it rejects are a model's question taken for a recipe's, so that it is drawn under
+    /// the recipe's title, and a series with no question taken for one.
+    #[test]
+    fn only_the_questions_for_a_recipes_inputs_ask_for_inputs() {
+        let own = input_questions(
+            "tidy",
+            &[Missing {
+                input: "note".to_string(),
+                description: None,
+            }],
+        );
+        let ordinary = bravebot_core::ask::asking(&Series::new(vec![Question::new(
+            "recipe input",
+            "tidy needs a value for note",
+            Vec::new(),
+            false,
+        )]));
+        let empty = bravebot_core::ask::asking(&Series::new(Vec::new()));
+
+        assert!(asks_for_inputs(&own));
+        assert!(!asks_for_inputs(&ordinary));
+        assert!(!asks_for_inputs(&empty));
     }
 
     /// RECIPE-8. A `file` input names a regular file inside the workspace. The regressions it

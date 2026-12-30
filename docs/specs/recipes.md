@@ -111,13 +111,16 @@ once links are followed. The check opens no file and vouches for nothing.
 ### RECIPE-9: the file's steps are the plan
 
 No model is asked for a plan. The steps meet the checks a planner's plan does, a plan that fails one
-stops the run with no second attempt, and the person approves the plan on every run. The approval
-shows the recipe's name and input values as the task, and no planning model is reported.
+stops the run with no second attempt, and the person approves the plan on every run. The one
+exception is bypass mode (`--dangerously-skip-permissions`), which approves it unasked, as it does a
+planner's ([MANIFEST-10](manifest.md#MANIFEST-10)). The approval shows the recipe's name and input
+values as the task, and no planning model is reported.
 
 `verified-by: bravebot_agent::manifest::plan_mode_refuses_a_recipe_that_writes_before_its_plan_is_put`
 `verified-by: bravebot_agent::manifest::a_recipe_is_approved_and_run_with_no_planning_call`
 `verified-by: bravebot_agent::manifest::a_refused_plan_runs_no_step`
 `verified-by: bravebot_agent::manifest::a_recipe_that_fails_a_plan_check_runs_nothing`
+`verified-by: bravebot_agent::manifest::a_recipe_that_breaks_a_connector_surface_is_refused_before_anybody_is_asked`
 
 <a id="RECIPE-10"></a>
 ### RECIPE-10: what a parallel block may hold
@@ -148,6 +151,8 @@ that writes or sends it is refused.
 `verified-by: bravebot_agent::manifest::a_failed_branch_stops_a_parallel_block_that_joins_all`
 `verified-by: bravebot_agent::manifest::no_branch_starts_after_one_has_failed_in_a_block_that_joins_all`
 `verified-by: bravebot_agent::manifest::a_failed_branch_leaves_its_siblings_running_under_all_settled`
+`verified-by: bravebot_agent::manifest::what_the_branches_of_a_parallel_block_record_is_in_the_trail_in_branch_order`
+`verified-by: bravebot_agent::manifest::a_stop_while_parallel_branches_are_asking_ends_the_run_as_cancelled`
 
 <a id="RECIPE-12"></a>
 ### RECIPE-12: what a repeat block holds
@@ -158,6 +163,7 @@ that writes or sends it is refused.
 about as any planned write is. With no `until` the steps run `max` times.
 
 `verified-by: bravebot_agent::manifest::a_repeat_with_no_condition_runs_max_passes`
+`verified-by: bravebot_agent::manifest::a_repeat_reads_again_before_an_action_that_takes_the_read`
 `verified-by: bravebot_agent::manifest::a_repeat_that_breaks_its_rules_is_refused_before_approval`
 
 <a id="RECIPE-13"></a>
@@ -173,6 +179,8 @@ link takes out of the workspace, fails the run.
 
 `verified-by: bravebot_agent::manifest::a_repeat_stops_once_its_file_exists`
 `verified-by: bravebot_agent::manifest::a_repeat_whose_file_never_appears_fails_after_max_passes`
+`verified-by: bravebot_agent::manifest::a_repeat_waiting_for_a_denied_file_fails`
+`verified-by: bravebot_agent::manifest::a_repeat_waits_for_the_file_an_input_names`
 `verified-by: bravebot_agent::workspace::a_repeat_condition_answers_for_no_denied_or_outside_path`
 `verified-by: bravebot_agent::workspace::a_repeat_condition_answers_for_no_landing_that_is_not_text`
 

@@ -31,7 +31,8 @@ Run it from the project the files are in:
 bravebot --recipe tidy note=notes/today.md
 ```
 
-You are shown every step, with your values filled in, and nothing runs until you approve it.
+You are shown every step, with your values filled in, and nothing runs until you approve it. The one
+exception is `--dangerously-skip-permissions`, which approves the plan without showing it to you.
 
 - Each input is given as `name=value`. All declared inputs are required and no others are accepted.
 - A `file` input is a relative path to a file inside the project. A `string` input is any text.

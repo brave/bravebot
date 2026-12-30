@@ -2760,7 +2760,8 @@ impl bravebot_agent::confirm::Confirmer for RecordsEveryQuestion {
         bravebot_agent::confirm::Decision::Reject
     }
 
-    /// Nobody is there to answer the planner, which is moot in this mode anyway.
+    /// No planner asks anything in this mode. A recipe run asks for its inputs, so what was asked
+    /// is kept and `types` is typed back, one answer to a question.
     fn ask_user(&mut self, asking: &bravebot_core::ask::Asking) -> Vec<bravebot_core::ask::Answer> {
         self.asked
             .extend(asking.prompts.iter().map(|prompt| prompt.question.clone()));
@@ -7028,6 +7029,11 @@ fn a_parallel_block_that_breaks_its_rules_is_refused_before_approval() {
         "nobody",
         &json!({"steps": [{"parallel": {"join": "all", "atOnce": 0, "branches": [branch(0)]}}]}),
     );
+    // Beside a step, so the refusal is the block's and not an empty plan's.
+    scratch.keep(
+        "empty",
+        &json!({"steps": [read, {"parallel": {"join": "all", "branches": []}}]}),
+    );
     let (config, _received) = processors(&[]);
     let mut asked = RecordsEveryQuestion::default();
 
@@ -7036,6 +7042,7 @@ fn a_parallel_block_that_breaks_its_rules_is_refused_before_approval() {
         ("across", "a branch reads only"),
         ("wide", "1 to 8 branches"),
         ("nobody", "1 to 8 at once"),
+        ("empty", "a block holds no steps"),
     ] {
         let why = refused(scratch.run(&config, name, &[], &mut asked));
         assert!(why.contains(said), "{name}: {why}");
@@ -7057,9 +7064,10 @@ fn poll(max: usize, until: Option<&str>) -> serde_json::Value {
     json!({"steps": [{"repeat": repeat}]})
 }
 
-/// RECIPE-13. The passes stop when the file exists, and each pass reads the workspace again. The
-/// regressions they reject are a loop that runs `max` passes whatever the file says, and a later
-/// pass given the first pass's bytes.
+/// RECIPE-12, RECIPE-13. The passes stop when the file exists, each pass reads the workspace again,
+/// and the plan put to the person says what stops them. The regressions it rejects are a loop that
+/// runs `max` passes whatever the file says, a later pass given the first pass's bytes, and a loop
+/// approved as steps that run once.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_repeat_stops_once_its_file_exists() {
@@ -7072,10 +7080,19 @@ fn a_repeat_stops_once_its_file_exists() {
         1,
         Some((2, scratch.work().join("done"))),
     );
+    let mut asked = RecordsEveryQuestion::default();
 
-    scratch
-        .run(&config, "poll", &[], &mut RecordsEveryQuestion::default())
-        .expect("runs");
+    scratch.run(&config, "poll", &[], &mut asked).expect("runs");
+
+    for step in &asked.plans[0] {
+        assert!(
+            step.contains(
+                "steps 1 to 3 run again until the file done exists, at most 5 time(s), then the \
+                 run fails"
+            ),
+            "{step}"
+        );
+    }
 
     let bodies: Vec<String> = received.try_iter().map(|(body, _)| body).collect();
     assert_eq!(bodies.len(), 2);
@@ -7110,13 +7127,244 @@ fn a_repeat_with_no_condition_runs_max_passes() {
     scratch.keep("poll", &poll(3, None));
     scratch.note("zeroth\n");
     let (config, received) = processors(&["first\n", "second\n", "third\n", "unused"]);
+    let mut asked = RecordsEveryQuestion::default();
 
-    scratch
-        .run(&config, "poll", &[], &mut RecordsEveryQuestion::default())
-        .expect("runs");
+    scratch.run(&config, "poll", &[], &mut asked).expect("runs");
+
+    for step in &asked.plans[0] {
+        assert!(step.contains("steps 1 to 3 run 3 time(s)"), "{step}");
+    }
 
     assert_eq!(received.try_iter().count(), 3);
     assert_eq!(scratch.read_note(), "third\n");
+}
+
+/// RECIPE-12. A later pass reads the file again before an action takes its slot, with no processor
+/// between to read it. The regression it rejects is the first pass's read taken as done for every
+/// pass, which leaves the second write with a slot nothing was read into.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_repeat_reads_again_before_an_action_that_takes_the_read() {
+    let scratch = Recipes::new("repeat-copy");
+    scratch.keep(
+        "copy",
+        &json!({"steps": [{"repeat": {"max": 2, "steps": [
+            {"capability": "FILE_READ", "args": {"path": "note.md", "out_slot": "note"}},
+            {"capability": "FILE_WRITE", "args": {"path": "copy.md", "from_slot": "note"}},
+        ]}}]}),
+    );
+    scratch.note("zeroth\n");
+    let (config, _received) = processors(&[]);
+
+    scratch
+        .run(&config, "copy", &[], &mut RecordsEveryQuestion::default())
+        .expect("runs");
+
+    assert_eq!(scratch.file("copy.md").as_deref(), Some("zeroth\n"));
+}
+
+/// RECIPE-13. A file a `deny` rule keeps from being read is not waited for, although it is there.
+/// The regression it rejects is the run's rules left out of the question, so that a loop answers for
+/// a file the person said nothing may read.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_repeat_waiting_for_a_denied_file_fails() {
+    let scratch = Recipes::new("repeat-denied");
+    scratch.keep("poll", &poll(2, Some("done")));
+    scratch.note("zeroth\n");
+    scratch.put("done", "");
+    let (config, _received) = processors(&["first\n", "unused"]);
+    let (rules, rejected) = bravebot_core::permissions::Permissions::parse(
+        &["Read(./done)".to_string()],
+        &[],
+        &[],
+        &bravebot_core::permissions::Anchors::none(),
+    );
+    assert!(rejected.is_empty(), "the rule did not parse");
+    let request = bravebot_agent::recipe::Request::parse("poll", &[]).expect("a request");
+
+    let why = refused(manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &Workspace::new(scratch.work()).expect("workspace"),
+        &Task::from_recipe(request)
+            .with_home(Some(scratch.home()))
+            .with_permissions(rules),
+        &mut RecordsEveryQuestion::default(),
+        &mut bravebot_agent::IgnoreReports,
+        &mut RecordingSink::new(),
+        TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    ));
+
+    assert!(why.contains("a deny rule covers reading done"), "{why}");
+}
+
+/// RECIPE-6, RECIPE-13. An input reaches the path a `repeat` waits for. The regression it rejects
+/// is the placeholder left in `until`, so that the loop waits for a file named `{{marker}}`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_repeat_waits_for_the_file_an_input_names() {
+    let scratch = Recipes::new("repeat-input");
+    let mut recipe = poll(5, Some("{{marker}}"));
+    recipe["inputs"] = json!({"marker": {"type": "string"}});
+    scratch.keep("poll", &recipe);
+    scratch.note("zeroth\n");
+    let (config, received) = processors_by_instruction(
+        &[("Next.", "polled\n")],
+        5,
+        1,
+        Some((2, scratch.work().join("ready"))),
+    );
+
+    scratch
+        .run(
+            &config,
+            "poll",
+            &["marker=ready"],
+            &mut RecordsEveryQuestion::default(),
+        )
+        .expect("runs");
+
+    assert_eq!(received.try_iter().count(), 2);
+}
+
+/// RECIPE-11. What the gates decided for each branch's request is in the trail, in branch order.
+/// The regression it rejects is a branch's record dropped, which leaves a run whose trail shows no
+/// slot leaving for a processor.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn what_the_branches_of_a_parallel_block_record_is_in_the_trail_in_branch_order() {
+    let scratch = Recipes::new("parallel-trail");
+    scratch.keep("both", &two_branches("all", 2));
+    scratch.put("first.md", "one\n");
+    scratch.put("second.md", "two\n");
+    let (config, _received) = processors_by_instruction(
+        &[("Rewrite first.", "ONE\n"), ("Rewrite second.", "TWO\n")],
+        2,
+        2,
+        None,
+    );
+    let request = bravebot_agent::recipe::Request::parse("both", &[]).expect("a request");
+    let mut sink = RecordingSink::new();
+
+    manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &Workspace::new(scratch.work()).expect("workspace"),
+        &Task::from_recipe(request).with_home(Some(scratch.home())),
+        &mut RecordsEveryQuestion::default(),
+        &mut bravebot_agent::IgnoreReports,
+        &mut sink,
+        TrustStore::new("/work"),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("runs");
+
+    let carried: Vec<&str> = sink
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed {
+                gate: "processor",
+                detail,
+            } => detail.strip_suffix(": input carried into the isolated model"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(carried, ["step_1", "step_3"]);
+}
+
+/// RECIPE-11. A stop while the branches' requests are in flight ends the run as stopped. The
+/// regression it rejects is the requests the stop cut short read as failed branches, and the run
+/// reported as one that failed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a stub server: the test's own assertions see what did not arrive"
+)]
+fn a_stop_while_parallel_branches_are_asking_ends_the_run_as_cancelled() {
+    let scratch = Recipes::new("parallel-stop");
+    scratch.keep("both", &two_branches("all", 2));
+    scratch.put("first.md", "one\n");
+    scratch.put("second.md", "two\n");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let config = config_for(&format!(
+        "http://127.0.0.1:{}",
+        listener.local_addr().expect("addr").port()
+    ));
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let (ended, run_ended) = mpsc::channel::<()>();
+    let server = thread::spawn({
+        let cancel = cancel.clone();
+        move || {
+            // Both requests are held open and never answered.
+            let held: Vec<_> = (0..2)
+                .filter_map(|_| {
+                    let (stream, _) = listener.accept().ok()?;
+                    let mut reader = BufReader::new(stream.try_clone().ok()?);
+                    let mut line = String::new();
+                    reader.read_line(&mut line).ok()?;
+                    Some(stream)
+                })
+                .collect();
+            cancel.cancel();
+            let _ = run_ended.recv_timeout(std::time::Duration::from_secs(20));
+            held.len()
+        }
+    });
+    let request = bravebot_agent::recipe::Request::parse("both", &[]).expect("a request");
+
+    let outcome = manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &Workspace::new(scratch.work()).expect("workspace"),
+        &Task::from_recipe(request).with_home(Some(scratch.home())),
+        &mut RecordsEveryQuestion::default(),
+        &mut bravebot_agent::IgnoreReports,
+        &mut RecordingSink::new(),
+        TrustStore::new("/work"),
+        &cancel,
+    );
+    let _ = ended.send(());
+
+    assert_eq!(
+        server.join().expect("server"),
+        2,
+        "both requests were in flight"
+    );
+    let Err(failure) = outcome else {
+        panic!("the run was not stopped");
+    };
+    assert!(
+        matches!(failure, bravebot_agent::TurnError::Cancelled { .. }),
+        "{failure}"
+    );
+}
+
+/// RECIPE-9. A stored plan's connector step is held to its definition before the plan is put to
+/// anybody. The regression it rejects is the check a planner's proposal gets left out for a recipe,
+/// so that a person is asked to approve a step that cannot run.
+#[cfg(unix)]
+#[test]
+fn a_recipe_that_breaks_a_connector_surface_is_refused_before_anybody_is_asked() {
+    let scratch = Recipes::new("recipe-surface");
+    let authority = FakeAuthority::new(&scratch.scratch, &[]);
+    scratch.keep(
+        "issue",
+        &json!({"steps": [{"capability": "CONNECTOR_FETCH",
+            "args": {"connector": "github", "resource": "find_issue", "place": "x/../../user",
+                     "select": "state:open", "out_slot": "issue"}}]}),
+    );
+    let (config, _received) = processors(&[]);
+    let mut asked = RecordsEveryQuestion::default();
+
+    let why = refused(scratch.run(&config, "issue", &[], &mut asked));
+
+    assert!(why.contains("owner/name"), "{why}");
+    assert!(asked.plans.is_empty(), "the plan was put to a person");
+    assert_eq!(authority.requests(), 0);
 }
 
 /// RECIPE-12, RECIPE-13. The regressions it rejects are an unbounded loop, a stop read from a
@@ -7141,6 +7389,10 @@ fn a_repeat_that_breaks_its_rules_is_refused_before_approval() {
             "steps": [read]}}]}),
     );
     scratch.keep("watch", &json!({"steps": [{"watch": {"steps": [read]}}]}));
+    scratch.keep(
+        "empty",
+        &json!({"steps": [read, {"repeat": {"max": 2, "steps": []}}]}),
+    );
     scratch.note("teh note\n");
     let (config, _received) = processors(&[]);
     let mut asked = RecordsEveryQuestion::default();
@@ -7152,6 +7404,7 @@ fn a_repeat_that_breaks_its_rules_is_refused_before_approval() {
         ("answers", "a repeat holds only"),
         ("reads-output", "containsText"),
         ("watch", "watch"),
+        ("empty", "a block holds no steps"),
     ] {
         let why = refused(scratch.run(&config, name, &[], &mut asked));
         assert!(why.contains(said), "{name}: {why}");
