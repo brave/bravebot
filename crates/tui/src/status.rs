@@ -202,6 +202,9 @@ pub struct Facts<'a> {
     /// Whether the model in force is recorded as refusing the cache breakpoints, so that its
     /// requests carry none and a prefix is paid for in full on each of them (BACKEND-27).
     pub breakpoints_given_up: bool,
+    /// The service tier the Bedrock account serving the model in force asks for, and whether this
+    /// process has recorded the model as refusing it (BACKEND-82). `None` draws no row.
+    pub service_tier: Option<(bravebot_config::bedrock::ServiceTier, bool)>,
     pub trust: &'a TrustStore,
     pub programs: &'a TrustedPrograms,
     /// Whether the turn in flight holds the two above, which it answers into as it runs. Then
@@ -1148,6 +1151,19 @@ fn usage_lines(facts: &Facts<'_>) -> Vec<Line> {
         );
     }
 
+    // The tier a Bedrock entry asks for, and that the service refused it where this process learned
+    // so, since the requests then carry none (BACKEND-82).
+    if let Some((tier, refused)) = facts.service_tier {
+        lines.push(if refused {
+            Line::new(
+                t!(status_service_tier),
+                t!(status_service_tier_refused, tier = tier.name()),
+            )
+        } else {
+            Line::new(t!(status_service_tier), tier.name())
+        });
+    }
+
     lines
 }
 
@@ -1671,6 +1687,7 @@ mod tests {
             effort_for_this_session: false,
             model_reads_effort: true,
             breakpoints_given_up: false,
+            service_tier: None,
             account_effort: None,
             // Nothing observed, which is what a session looks like before its first turn. Tests
             // about the tier and the served model set these themselves.
@@ -1892,6 +1909,7 @@ mod tests {
                 detail: "exit 3".to_string(),
                 confinement: None,
                 hardened_python: false,
+                carried_directory: None,
             },
         });
 
@@ -1955,6 +1973,8 @@ mod tests {
         let id = bravebot_agent::report::DelegateId::nth(1);
         session.delegate_started(bravebot_agent::report::Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id,
             kind: "reader".to_string(),
             task: "find the parser".to_string(),
@@ -4825,6 +4845,40 @@ mod tests {
         let shown = rendered(&report(&kept));
         assert!(
             !shown.contains(&t!(status_cache_given_up).to_string()),
+            "{shown}"
+        );
+    }
+
+    /// BACKEND-82: the report draws a Service tier row only where the entry states a tier, names the
+    /// tier asked for, and says the service refused it where this process learned so. The
+    /// regressions rejected: a row drawn for an entry that states none, a tier word not shown, and
+    /// a refusal not shown.
+    #[test]
+    fn the_panel_draws_the_service_tier_only_where_the_entry_states_one() {
+        use bravebot_config::bedrock::ServiceTier;
+        let config = config_for("http://127.0.0.1:1", None);
+        let trust = trusting();
+        let row = t!(status_service_tier).to_string();
+
+        let none = facts(&config, &trust);
+        let shown = rendered(&report(&none));
+        assert!(!shown.contains(&row), "{shown}");
+
+        let mut asked = facts(&config, &trust);
+        asked.service_tier = Some((ServiceTier::Flex, false));
+        let shown = rendered(&report(&asked));
+        assert!(shown.contains(&row), "{shown}");
+        assert!(shown.contains("flex"), "{shown}");
+        assert!(
+            !shown.contains(&t!(status_service_tier_refused, tier = "flex").to_string()),
+            "{shown}"
+        );
+
+        let mut refused = facts(&config, &trust);
+        refused.service_tier = Some((ServiceTier::Priority, true));
+        let shown = rendered(&report(&refused));
+        assert!(
+            shown.contains(&t!(status_service_tier_refused, tier = "priority").to_string()),
             "{shown}"
         );
     }

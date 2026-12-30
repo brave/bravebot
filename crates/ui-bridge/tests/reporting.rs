@@ -90,6 +90,36 @@ fn an_empty_narration_is_not_a_message() {
     assert_eq!(said, vec!["I'll read the file to see its purpose."]);
 }
 
+/// WATCH-6, VIEW-35: what a delegate says between its calls is not sent, so a front-end cannot
+/// show it as the planner's words, and the turn's own narration before and after it still is.
+#[test]
+fn what_a_delegate_says_between_its_calls_is_not_a_message() {
+    use bravebot_core::delegate::DelegateId;
+
+    let (mut reporter, events) = harness();
+
+    reporter.narration("the turn, before".into());
+    reporter.reporting_for(Some(DelegateId::nth(1)));
+    reporter.narration("a delegate's words".into());
+    reporter.reporting_for(None);
+    reporter.narration("the turn, after".into());
+
+    let events = events
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let said: Vec<&str> = events
+        .iter()
+        .filter(|e| e.name == "narration")
+        .filter_map(|e| e.data["text"].as_str())
+        .collect();
+
+    assert_eq!(
+        said,
+        vec!["the turn, before", "the turn, after"],
+        "a delegate's words were sent as the turn's, or the turn's own were lost"
+    );
+}
+
 /// What the turn said about itself is kept for the event that ends the turn, which is the only
 /// event with the turn number the window files a notice under (HOOK-7).
 ///
@@ -382,6 +412,81 @@ fn the_call_being_written_is_reported_and_a_delegates_is_not() {
     );
 }
 
+/// ACP-23: a call a delegate makes crosses with the delegate's number, the capability kind it
+/// holds and the spawning call dispatch gave, which the driver recorded when the delegate started,
+/// on its start and on its finish alike. The turn's own call carries no `delegate`. Rejects: no
+/// field on a delegate's call, the field on the turn's call, the kind taken from the definition's
+/// name, a parent taken from the call, and a finish that is sent without the delegate.
+#[test]
+fn a_delegates_call_crosses_with_its_kind_and_spawning_call_and_the_turns_does_not() {
+    use bravebot_agent::report::{Activity, CallId};
+    use bravebot_core::delegate::{DelegateId, Kind};
+
+    let (mut reporter, events) = harness();
+    let spawn = CallId::next();
+    let mut started = delegation(1, "my-definition", "look");
+    started.holds = Kind::Checker;
+    started.spawned_by = Some(spawn);
+    reporter.delegate_started(started);
+
+    let turns_call = CallId::next();
+    let delegates_call = CallId::next();
+    let other_call = CallId::next();
+    reporter.tool_started(Activity::running("Read", "a").for_call(turns_call));
+    reporter.tool_finished(
+        Activity::running("Read", "a")
+            .for_call(turns_call)
+            .done("ok"),
+    );
+    reporter.reporting_for(Some(DelegateId::nth(1)));
+    reporter.tool_started(Activity::running("Read", "b").for_call(delegates_call));
+    reporter.tool_finished(
+        Activity::running("Read", "b")
+            .for_call(delegates_call)
+            .done("ok"),
+    );
+    reporter.reporting_for(Some(DelegateId::nth(9)));
+    reporter.tool_started(Activity::running("Read", "c").for_call(other_call));
+    reporter.tool_finished(
+        Activity::running("Read", "c")
+            .for_call(other_call)
+            .done("ok"),
+    );
+    reporter.reporting_for(None);
+
+    let events = events
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let sent: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|e| e.name == "tool.started")
+        .map(|e| &e.data["delegate"])
+        .collect();
+    let delegate = serde_json::json!({ "id": "d1", "kind": "checker", "parentCall": spawn.get() });
+    assert_eq!(
+        sent,
+        vec![
+            &serde_json::Value::Null,
+            &delegate,
+            &serde_json::Value::Null,
+        ]
+    );
+    let finished: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|e| e.name == "tool.finished")
+        .map(|e| &e.data["delegate"])
+        .collect();
+    assert_eq!(
+        finished,
+        vec![
+            &serde_json::Value::Null,
+            &delegate,
+            &serde_json::Value::Null
+        ],
+        "a finish names the delegate its start named"
+    );
+}
+
 /// VIEW-34: the model's thinking crosses as the words that arrived, in order and untouched. A frame
 /// with none is not an event, and a delegate's is not the turn's.
 #[test]
@@ -433,6 +538,8 @@ fn delegation(n: u32, kind: &str, task: &str) -> bravebot_agent::report::Delegat
     bravebot_agent::report::Delegation {
         id: bravebot_core::delegate::DelegateId::nth(n),
         kind: kind.to_string(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         task: task.to_string(),
         stop: bravebot_core::cancel::DelegateStop::new(),
     }

@@ -7,9 +7,9 @@ import * as node from '@brave/agent-client/node'
 // would let a caller open a session in any directory or answer a question the client never offered,
 // so the lists below name every export and a new one has to be added on purpose.
 const COMMON = [
-  'CapabilityError', 'ConnectionLostError', 'ProtocolError', 'ROW_KINDS', 'RpcAgentClient', 'RpcError', 'StaleActionError',
+  'CapabilityError', 'ConnectionLostError', 'JoinRefusedError', 'ProtocolError', 'ROW_KINDS', 'RpcAgentClient', 'RpcError', 'StaleActionError',
   'SESSION_VIEW_RESYNC', 'SESSION_VIEW_START', 'SESSION_VIEW_VERSION', 'STATUSES', 'SUPPORTED_APPROVALS', 'UnknownSendError', 'UnsupportedError',
-  'decodeIncoming', 'decodeSnapshot', 'decodeUpdate', 'readActionTargets', 'readSessionViewCapability',
+  'useSessionCore',
 ]
 
 test('the package entry points export only the intended names', () => {
@@ -27,7 +27,7 @@ test('no instance reaches raw dispatch or the connection', () => {
 })
 
 test('internal modules cannot be imported through the package name', async () => {
-  for (const path of ['client', 'connection', 'framing', 'view']) {
+  for (const path of ['client', 'connection', 'glue', 'view']) {
     await assert.rejects(import(`@brave/agent-client/dist/src/common/${path}.js`), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
   }
 })

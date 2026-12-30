@@ -320,9 +320,10 @@ fn a_dependent_task_starts_after_its_dependency_with_its_report_under_the_label_
 #[test]
 fn a_task_whose_dependency_failed_is_never_started() {
     let mut conversation = Conversation::new();
-    let bodies = run_turn(
+    let (bodies, trail) = run_recorded(
         "team-board-failed",
         true,
+        None,
         Integrity::Trusted,
         PLANNER,
         &mut conversation,
@@ -345,6 +346,10 @@ fn a_task_whose_dependency_failed_is_never_started() {
         delegates(&bodies).iter().all(|body| !body.contains(SECOND)),
         "a task started after its dependency failed"
     );
+    assert_eq!(
+        dependency_records(&trail),
+        [("second", "first", Status::Failed, 1)]
+    );
     let statuses: Vec<_> = conversation
         .snapshot()
         .board
@@ -358,6 +363,58 @@ fn a_task_whose_dependency_failed_is_never_started() {
             ("second".to_string(), "waiting".to_string())
         ]
     );
+}
+
+/// The dependency records a turn's trail holds (DELEGATE-73), as dependent, dependency, status and
+/// attempt.
+fn dependency_records(trail: &[bravebot_core::event::Event]) -> Vec<(&str, &str, Status, u32)> {
+    trail
+        .iter()
+        .filter_map(|event| match event {
+            bravebot_core::event::Event::DependencyProgress(progress) => Some((
+                progress.dependent.as_str(),
+                progress.dependency.as_str(),
+                progress.status,
+                progress.attempt,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// DELEGATE-73. A task that finished is recorded once against the task that depends on it, in the
+/// board's ids and nothing the planner or a delegate wrote beside them.
+///
+/// Rejects: a driver that settles a dependency and records nothing, and a record that carries the
+/// finished task's report or instruction.
+#[test]
+fn a_finished_dependency_is_recorded_in_the_boards_own_words() {
+    let mut conversation = Conversation::new();
+    let (_, trail) = run_recorded(
+        "team-board-progress",
+        true,
+        None,
+        Integrity::Trusted,
+        PLANNER,
+        &mut conversation,
+        vec![
+            the_planner(tool_request("team_board", &two_tasks())),
+            (FIRST, vec![reply_with(FIRST_WORDS)]),
+            (SECOND, vec![reply_with("the second task is done")]),
+        ],
+    );
+    assert_eq!(
+        dependency_records(&trail),
+        [("second", "first", Status::Finished, 1)]
+    );
+    let written = format!(
+        "{:?}",
+        trail
+            .iter()
+            .filter(|event| matches!(event, bravebot_core::event::Event::DependencyProgress(_)))
+            .collect::<Vec<_>>()
+    );
+    assert!(!written.contains(FIRST_WORDS) && !written.contains(FIRST));
 }
 
 /// A failed write attempt spent one of two rounds. Even the same write needs a new
@@ -2402,6 +2459,12 @@ fn a_task_refused_for_good_does_not_hold_back_the_independent_tasks_listed_after
         ["second"],
         "the independent task listed after the refused one was not started, or one that was not \
          to start was: {trail:?}"
+    );
+    // The refused start settles the dependency of the task that was waiting on it, with no
+    // attempt made (DELEGATE-73).
+    assert_eq!(
+        dependency_records(&trail),
+        [("third", "first", Status::Failed, 0)]
     );
     let told: Vec<&String> = bodies
         .iter()

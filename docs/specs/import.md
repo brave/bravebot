@@ -802,23 +802,29 @@ list every model twice in the model picker.
 
 `bravebot sessions import claude-code` reads the transcripts Claude Code keeps under its directory
 ([IMPORT-2](#IMPORT-2) names which: `$CLAUDE_CONFIG_DIR`, or `~/.claude`) for one workspace.
-[SESSION-32](#SESSION-32) governs what it takes and what the copy holds. Here is the boundary
+`bravebot sessions import opencode` reads, for one workspace, the database opencode keeps its
+sessions in: `opencode.db` under its data directory (`$XDG_DATA_HOME/opencode`, or
+`~/.local/share/opencode`), or the file `OPENCODE_DB` names, a relative one under that directory.
+[SESSION-32](#SESSION-32) governs what each takes and what the copy holds. Here is the boundary
 with the rest of the import:
 
 - It runs when a person types it, and at no start, no resume and no turn. Nothing offers it.
-- It reads that one program's transcript files for that workspace and nothing else in the
-  directory: not the settings, not `.credentials.json`.
+- It reads that one program's transcript files or session database and nothing else in the
+  directory: not the settings, not `.credentials.json`, not `auth.json`.
+- The database is opened read-only, though SQLite may make its own `-wal` and `-shm` files beside
+  it, and setup never opens it.
 - It is a one-time copy. After it, the other program's files are not read again, so a session
   edited or deleted there is not followed.
 - It changes no configuration, permission, trust or route.
-
-`bravebot sessions import opencode` is refused with a line saying its sessions are not readable.
 
 **Why.** A person leaving a tool keeps the history they wanted to refer to, and a copy that
 followed the other tool would be a fallback to another program's data under another name.
 
 `verified-by: bravebot_cli::running::a_claude_code_session_is_copied_once_and_only_when_asked`
 `verified-by: bravebot_session::import::a_second_copy_changes_nothing`
+`verified-by: bravebot_cli::running::an_opencode_session_is_listed_and_copied_from_its_database`
+`verified-by: bravebot_config::import::the_session_database_is_where_opencode_says_it_is`
+`verified-by: bravebot_session::import::opencode::reading_leaves_a_write_ahead_log_where_it_is`
 
 <a id="IMPORT-12"></a>
 ### IMPORT-12: a running LM Studio or llama-server is asked as Ollama is, at its own path
@@ -965,5 +971,3 @@ the owner's decision.
   conversation is budgeted against the window assumed for any gateway.
 - **llama-server's tool support is not checked.** Its listing reports no capabilities, so a server
   started without a chat template that supports tools is offered and fails the first tool call.
-- **opencode sessions are not importable.** They are rows in a database file, and reading one
-  needs a dependency nobody has agreed to.

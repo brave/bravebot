@@ -861,9 +861,29 @@ member holds the number against reuse. A stage that ended by itself therefore le
 as it was. A turn that ends with several jobs running reports each of them first, as it would have
 without a stop, and then stops them together: every job is asked before any is waited for, and the
 jobs share the two seconds. On Windows a stage in a container is killed with every process it
-started, and a stage that is not confined is killed on its own. A run stopped at its deadline, or by
+started. A stage that is not confined, which is every stage under sandbox mode `off`, is started
+in a job that holds it and what it starts and nothing else, and the job is ended with the stage: a
+stop at the deadline or by the person, and the stage being collected after it exited by itself,
+each end every program the stage started. The job has no limit and no profile, so the stage has the
+access it had without it. This is the one exception to [SANDBOX-22](../sandboxing.md#SANDBOX-22)'s
+"`off` starts the stage with no profile", and it is for the lifecycle of the stage only: the
+start creates the stage suspended, puts it in the job and then lets it run, so it starts no program
+before it is in the job, and a stage that cannot be put in the job is ended before the start
+returns and is reported as not started. A line handed to the background keeps the job with the
+stage, so the job ends when the background job is stopped or the stage exits. A run stopped at its deadline, or by
 the person ([RUN-27](#RUN-27)), is reported with a sentence saying that a stop can leave lock files
 or partly written output behind, and that programs the line started may need checking.
+
+`verified-by: bravebot_agent::exec_windows::a_cancelled_stage_ends_the_programs_it_started`
+`verified-by: bravebot_agent::exec_windows::a_stage_stopped_at_the_limit_ends_the_programs_it_started`
+`verified-by: bravebot_agent::exec_windows::a_stage_that_exits_ends_the_programs_it_left_running`
+`verified-by: bravebot_agent::exec_windows::a_stage_in_the_job_still_reads_and_writes_outside_the_session`
+
+**Known cost: a Windows stage that exits ends what it started.** On Linux and macOS a program a
+stage left running after the stage exited by itself is left as it was, because the stage's number
+may have been given to another process. A job names its members and not a number, so on Windows
+the end of the stage ends them, and a program meant to outlive the line that started it is ended
+with the line. A program that leaves the job, as a process started by a service does, is not ended.
 
 **Known cost: a stage is not in the session's process group.** A signal sent to the session's
 group, such as the `SIGINT` the terminal sends for Ctrl-C at a one-shot run, the `SIGHUP` of a
@@ -1110,6 +1130,18 @@ chosen from the plan's marks and the stage's exit code, so it is said for any no
 stage and never from what the stage printed. A job reported at the end of a turn, at a later look, or
 by `job_output` is told the same way as a run in the foreground.
 
+**A failed read of an output pipe is said.** Where a read of a stream's pipe failed, so that what was
+read is only part of what the program printed, the sentence says that the output is incomplete,
+which stream (standard output or standard error) and how many bytes of it were read, and it still
+says how the run ended in the same words as above. The exit codes and signals are read apart from the
+pipes and are the same whether a read failed or not, and the run is judged by them either way. The
+sentence is never "It exited 0." standing alone as though the output were whole. It holds no byte the
+program printed and no text of the error: the failure is a fact the driver observed on the pipe. A
+run whose pipes were read to their end carries no notice that its output is incomplete. The line
+the person watching reads says the output is incomplete too ([OUTPUT-1](read-output.md#OUTPUT-1)
+says what that does to reading it). A substitution whose standard output could not be read to its
+end fails, so the line does not run on a value the program did not finish printing.
+
 **Why.** A program's own bytes do not say whether it did what it was asked. A test run prints much
 the same lines whether it passed or failed, a command that fails silently prints nothing at all,
 and a caller left to infer the verdict from the output either re-runs everything or believes
@@ -1134,6 +1166,18 @@ where it also cannot tell success from failure.
 `verified-by: bravebot_agent::exec::a_chain_of_ors_marks_every_failed_part_before_the_one_that_ended_well`
 `verified-by: bravebot_agent::exec::a_closed_stage_inside_a_handled_pipeline_keeps_its_closed_mark`
 `verified-by: bravebot_agent::tools::tests::failed_run_lines::a_closed_step_in_a_handled_pipeline_is_not_named_beside_the_failed_one`
+`verified-by: bravebot_agent::exec::a_failed_read_is_recorded_beside_the_end_of_the_stream`
+`verified-by: bravebot_agent::exec::a_stream_read_to_its_end_is_complete`
+`verified-by: bravebot_agent::exec::an_interrupted_read_is_asked_again`
+`verified-by: bravebot_agent::exec::a_drain_still_reading_is_not_reported_failed`
+`verified-by: bravebot_agent::exec::captures_are_told_together`
+`verified-by: bravebot_agent::exec::a_failed_stderr_read_does_not_fail_stdout`
+`verified-by: bravebot_agent::turn::a_foreground_run_whose_stderr_pipe_read_failed_is_not_read_as_the_whole`
+`verified-by: bravebot_agent::turn::a_job_whose_stderr_pipe_read_failed_is_not_read_as_the_whole_from_its_look`
+`verified-by: bravebot_agent::exec::a_substitution_whose_output_could_not_be_read_to_the_end_fails_and_the_line_does_not_run`
+`verified-by: bravebot_agent::report::a_run_read_to_its_end_carries_no_incomplete_notice`
+`verified-by: bravebot_agent::report::a_failed_capture_is_described_as_incomplete_and_keeps_how_the_run_ended`
+`verified-by: bravebot_agent::report::the_summary_of_a_failed_capture_says_so`
 `verified-by: bravebot_agent::tools::tests::arguments::a_background_line_joined_with_or_is_refused_so_no_job_has_a_handled_step`
 `verified-by: bravebot_agent::turn::a_failure_the_line_went_on_after_with_or_is_told_as_handled_and_another_is_not`
 `verified-by: bravebot_agent::tools::tests::failed_run_lines::a_step_the_line_went_on_after_with_or_is_told_as_handled_without_confinement`
@@ -1379,7 +1423,7 @@ that started a server could never talk to it.
 asked for, before the turn answers ([DELEGATE-17](../delegation.md#DELEGATE-17)). `job_output`
 reads no output of one and stops none of its jobs. A name that is the number of a delegate this run
 started that is still working is answered with the driver's counts of how far it has got, and
-`kill` on it asks it to stop ([DELEGATE-67](../delegation.md#DELEGATE-67)). A name that is no job
+`kill` on it asks it to stop ([DELEGATE-67](../delegation.md#DELEGATE-67)), and send holds advice for it ([DELEGATE-71](../delegation.md#DELEGATE-71)). A name that is no job
 but is the number of a delegate this run
 started whose thread has ended is answered as a delegate and not a job: the planner is told it named a delegate, and that a message saying the
 delegate has finished or did not finish reaches it on its own. It is also told that with only
@@ -2677,14 +2721,25 @@ the reference would have put in front of the planner as `0 bytes`
 ([LABEL-4](../labels.md#LABEL-4)). "It printed nothing" is that same number in other words, and a
 program choosing to print nothing chose what the planner is told no more than it did before.
 
+A slot that is empty because a read of the pipe failed is not one a program printed nothing into.
+Where the driver recorded that a read failed ([RUN-13](#RUN-13)), the result says how the run ended
+and that the output is incomplete, and does not say it printed nothing: a look at a job that ended
+that way says none of its output was read. This is decided from the driver's record of the failed
+read and from no byte.
+
 The same holds where the planner asked to read what it printed. `read: true` on a run whose slot
-holds no bytes gets this result and not a release of nothing ([RUN-22](#RUN-22)), and `read_output`
-on such a slot answers that it printed nothing, with no check and no question to anybody
-([OUTPUT-1](read-output.md#OUTPUT-1)).
+holds no bytes gets this result and not a release of nothing ([RUN-22](#RUN-22)). `read_output` on
+a slot that holds no bytes answers that it printed nothing, with no check and no question to
+anybody, unless the driver recorded that a read failed: then it is refused as output read only in
+part, also with no check and no question ([OUTPUT-1](read-output.md#OUTPUT-1)).
 
 `verified-by: bravebot_agent::turn::a_run_that_printed_nothing_says_so_and_hands_back_no_reference`
 `verified-by: bravebot_agent::turn::a_run_that_asks_to_read_what_printed_nothing_makes_no_check_and_says_it_printed_nothing`
 `verified-by: bravebot_agent::turn::read_output_over_a_slot_that_holds_no_bytes_checks_nothing_and_asks_nobody`
+`verified-by: bravebot_agent::tools::tests::incomplete_release::read_output_of_an_empty_incomplete_slot_is_refused_and_not_said_to_have_printed_nothing`
+`verified-by: bravebot_agent::tools::tests::incomplete_release::read_output_of_an_empty_whole_slot_still_says_it_printed_nothing`
+`verified-by: bravebot_agent::turn::a_run_whose_first_read_failed_is_not_said_to_have_printed_nothing`
+`verified-by: bravebot_agent::turn::a_job_whose_first_read_failed_is_not_said_to_have_printed_nothing_at_its_end`
 `verified-by: bravebot_agent::turn::a_look_at_a_job_that_printed_nothing_new_says_so_and_hands_back_no_reference`
 `verified-by: bravebot_agent::turn::an_empty_look_after_earlier_looks_lists_them_and_hands_back_no_reference`
 

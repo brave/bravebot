@@ -16,16 +16,18 @@
 //! and a listener may read the view, without either finding the state held.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::Waker;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::error::{ClientError, JoinRefusal, Outcome};
 use crate::framing::LineFramer;
+#[cfg(feature = "link")]
 use crate::pairing::{self, PairingRecord, PairingRequest, Storage};
 use crate::reply::{self, Answer, Reply};
 use crate::view::{self, EndReason, ViewState};
@@ -47,6 +49,7 @@ const TOO_LONG: &str = "frame_limit";
 const TOO_MANY_WAITING: &str = "request_limit";
 /// Those codes. The host may answer `bad_request` too, so an error with one of them may have
 /// come from either.
+#[cfg(feature = "link")]
 pub(crate) const REFUSED_BEFORE_WRITING: [&str; 3] = [UNWRITABLE, TOO_LONG, TOO_MANY_WAITING];
 const MAX_EARLY_PER_SESSION: usize = 256;
 const MAX_EARLY_SESSIONS: usize = 64;
@@ -639,14 +642,53 @@ impl State {
 
     fn new_message_id(&mut self) -> String {
         self.sends += 1;
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis());
-        // Needs only to differ from the session's other sends: the time, a count, and 64 bits
-        // from the standard library's randomly keyed hasher.
-        let random = RandomState::new().hash_one((self.sends, millis));
+        let millis = now_millis();
+        // Needs only to differ from the session's other sends: the time, a count, and 64 random bits.
+        let random = random_bits(self.sends, millis);
         format!("{millis:x}-{:x}-{random:016x}", self.sends)
     }
+}
+
+/// The time in milliseconds since the Unix epoch, 0 where the clock is before it.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn now_millis() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis())
+}
+
+/// The same, from JavaScript's clock: the target has no operating system to ask.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn now_millis() -> u128 {
+    // A clock before the epoch reads negative, and a float is not a count of milliseconds.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the time is a non-negative whole number of milliseconds well inside 128 bits"
+    )]
+    let millis = js_sys::Date::now().max(0.0) as u128;
+    millis
+}
+
+/// 64 random bits for a message id. The standard library's keys are fixed in every process on
+/// the browser-style WebAssembly target, so the bits come from JavaScript's random source there.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn random_bits(_sends: u64, _millis: u128) -> u64 {
+    let mut bytes = [0u8; 8];
+    // No random source is a client that cannot send safely: ids that repeat could make a second
+    // send read as the first.
+    #[expect(
+        clippy::expect_used,
+        reason = "a client with no random source must stop, not send an id that may repeat"
+    )]
+    getrandom::fill(&mut bytes).expect("the platform has a random source");
+    u64::from_le_bytes(bytes)
+}
+
+/// 64 random bits for a message id, from the standard library's randomly keyed hasher.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn random_bits(sends: u64, millis: u128) -> u64 {
+    RandomState::new().hash_one((sends, millis))
 }
 
 impl SessionState {
@@ -1343,11 +1385,13 @@ fn join_refusal(error: ClientError) -> ClientError {
 }
 
 /// A pairing asked for: the code the phone shows, and the record once the host has paired it.
+#[cfg(feature = "link")]
 pub struct Pairing {
     code: String,
     reply: Reply<Result_<PairingRecord>>,
 }
 
+#[cfg(feature = "link")]
 impl Pairing {
     /// The six digits the phone shows for the person to type on the host.
     pub fn code(&self) -> &str {
@@ -1476,11 +1520,13 @@ impl Client {
         lock(&self.shared.state).ready
     }
 
+    #[cfg(feature = "link")]
     /// Whether `session` is one of this client's, and not of another connection's client.
     pub(crate) fn owns(&self, session: &Session) -> bool {
         Arc::ptr_eq(&self.shared, &session.shared)
     }
 
+    #[cfg(feature = "link")]
     /// Whether this client holds session `id`, or has a join or a new session of it under way.
     pub(crate) fn holds(&self, id: &str) -> bool {
         lock(&self.shared.state).sessions.contains_key(id)
@@ -1769,6 +1815,7 @@ impl Client {
     /// phone's key, and show the code the person types on the host. The record is kept through
     /// `storage` once the host answers that the phone is paired, which is after the person typed the
     /// code; the request has no deadline, since the host ends the pairing window itself.
+    #[cfg(feature = "link")]
     pub fn begin_pairing(
         &self,
         request: &PairingRequest<'_>,
@@ -1842,10 +1889,13 @@ impl Client {
         })
     }
 
-    /// Send any method. For tests: it is not confined to configured workspaces and answers nothing
-    /// on a caller's behalf.
-    #[cfg(test)]
-    pub(crate) async fn raw(&self, method: &str, params: Value) -> Result_<Value> {
+    /// Send any method. For tests and diagnosis, and so hidden from the documentation: it is not
+    /// confined to configured workspaces and answers nothing on a caller's behalf. The host
+    /// refuses a method it does not offer, so it does no more than the calls above
+    /// ([CLIENT-23](../../../docs/specs/session-client.md#CLIENT-23)).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "raw"))]
+    pub async fn raw(&self, method: &str, params: Value) -> Result_<Value> {
         self.shared
             .request(method, params, RequestOptions::default())
             .await
@@ -2274,4 +2324,23 @@ fn reply_close(session: &Session) -> Reply<Result_<CloseOutcome>> {
         state.issue("session.close", params, completion, CONTROL, effects);
     });
     reply
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{now_millis, random_bits};
+
+    /// A message id only has to differ from the client's other ids, and the random bits are what
+    /// keep two clients that start in the same millisecond with the same count apart.
+    ///
+    /// Rejects random bits that repeat for the same inputs on the machine's own build. The
+    /// WebAssembly build takes its bits from another source, and the Node smoke test of
+    /// `crates/session-wasm` is what rejects that source repeating from one process to the next.
+    #[test]
+    fn random_bits_for_the_same_count_and_time_differ_between_calls() {
+        let millis = now_millis();
+        let first = random_bits(1, millis);
+        let second = random_bits(1, millis);
+        assert_ne!(first, second);
+    }
 }

@@ -186,7 +186,23 @@ pub(super) fn offered_tools<S: Sink>(
         return Ok((addressed, offered));
     };
     if let Some(inherited) = &task.inherited {
-        return Ok((None, inherited.tools.clone()));
+        let mut offered = inherited.tools.clone();
+        // The inherited list is the parent's own, so it may hold `need_input` where the parent was
+        // offered it. It is taken out, and given back only to a definition that names it and whose
+        // parent can answer with `job_output` (DELEGATE-72).
+        let names_need_input = spec
+            .tools()
+            .is_some_and(|named| named.iter().any(|tool| tool == "need_input"));
+        offered.retain(|tool| tool.function.name != "need_input");
+        // A command line's `--tools` that leaves `need_input` out takes it away here as it does on
+        // every other list (DELEGATE-35), so the delegate is not offered a tool dispatch refuses.
+        if names_need_input
+            && inherited.parent_may_answer
+            && bravebot_core::tool_set::allows("need_input")
+        {
+            tools::offer_need_input(&mut offered);
+        }
+        return Ok((None, offered));
     }
     let mut offered = tools::for_delegate(
         spec.capabilities(),
@@ -486,6 +502,7 @@ pub(super) fn system_prompt(
     vetting_offered: bool,
     processors: crate::delegate::Processors,
     beside: crate::tools::Beside,
+    may_ask: bool,
     memory: impl Fn(bool, &str) -> String,
 ) -> Prompt {
     let mode = started_in.instruction().unwrap_or_default();
@@ -497,7 +514,7 @@ pub(super) fn system_prompt(
         Some(spec) => {
             system.push(
                 Provenance::Driver,
-                crate::delegate::prompt_for_beside(
+                crate::delegate::prompt_for_asking(
                     spec.capabilities(),
                     spec.prompt(),
                     &memory(spec.keeps_memory(), spec.definition()),
@@ -505,6 +522,7 @@ pub(super) fn system_prompt(
                     processors,
                     spec.budget().is_some(),
                     beside,
+                    may_ask,
                 ),
             );
             // A checkout's commit and path are said with the task, in the first user message, and
@@ -683,12 +701,20 @@ pub(super) fn settle_servers<S: Sink, C: Confirmer, R: Reporter>(
     // that is the release the argument asks for. Set before the size is weighed, so the weight is
     // that of the definitions the planner is sent.
     if let Some((offer, _)) = &mut mcp {
-        *offer = offer.clone().reading(offers_vet_content);
+        *offer = offer
+            .clone()
+            .inside_classes(policy)
+            .reading(offers_vet_content);
     }
     // Past the size the settings name, the tools are offered by name under one `load_tool`
     // and a definition joins `offered` when the planner loads it (SERVERS-16).
     if let (Some((offer, _)), Some(threshold)) = (&mut mcp, config.defer_mcp_tools_above) {
         *offer = offer.clone().deferring_above(threshold);
+        // A delegate sent its parent's list is given no definition that list lacks, so a narrower
+        // offer under the size is still deferred where the parent's was (DELEGATE-35).
+        if let Some(inherited) = &task.inherited {
+            *offer = offer.clone().sent_with(&inherited.tools);
+        }
     }
     mcp
 }

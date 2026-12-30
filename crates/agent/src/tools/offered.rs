@@ -334,7 +334,7 @@ fn spawn_processor_description(beside: &dyn Fn(&str) -> bool) -> String {
          returned reference with write_file as contents_ref. Nobody reads it first, so ask for the \
          whole document and nothing else."
     } else {
-        "You are not shown its output."
+        "You are not shown its output unless it is released to you."
     };
 
     // What it says about a summary, a translation or other text made from content the planner was
@@ -531,7 +531,7 @@ fn job_output_description(beside: &dyn Fn(&str) -> bool) -> String {
     let delegate = if beside("spawn_agent") {
         " Naming a delegate that is still working returns the driver's counts of how far it has \
          got (minutes running, rounds, commands, writes and the tool it is in), and with kill \
-         stops that delegate, which then answers with what it has."
+         stops that delegate, which then answers with what it has; with send, hands it advice."
     } else {
         ""
     };
@@ -837,7 +837,10 @@ fn state_what_is_beside_names(tools: &mut [Tool], names: &[String]) {
                 tool.function.description =
                     tool.function.description.replacen(RULE_OR_REMEMBER, "", 1);
             }
-            "spawn_processor" => tool.function.description = spawn_processor_description(&beside),
+            "spawn_processor" => {
+                tool.function.description = spawn_processor_description(&beside);
+                remove_read_without_vet_content(tool, &beside);
+            }
             "read_output" => tool.function.description = read_output_description(&beside),
             "fetch_url" => state_fetch_url_beside(tool, &beside),
             "web_search" => {
@@ -936,6 +939,12 @@ const READ_A_WALK: &str = "Release a quarantined result here as vet_content woul
 /// one reference or as one per entry depending on who answers vet_content (LIST-2).
 const READ_A_LISTING: &str = "Release a quarantined listing here as vet_content would; kept \
                               back or too long, it is still references. Defaults to false.";
+
+/// What `read` says on `spawn_processor`: [`READ_A_WALK`] for a processor's answer. A call with
+/// `choose_upto` gives a number and no answer, so there is nothing of it to release (PROC-16).
+const READ_AN_ANSWER: &str = "Release the answer here as vet_content would; kept back or too \
+                              long, it is still a reference. Ignored with choose_upto. Defaults \
+                              to false.";
 
 /// `read` asks for the release `vet_content` makes, so a list without it has nothing for the
 /// argument to ask.
@@ -1658,6 +1667,10 @@ fn table(
                                         summary, translation or explanation, name the form and \
                                         length. Give the symptom, not an unverified remedy. It \
                                         knows only this and the references."
+                    },
+                    "read": {
+                        "type": "boolean",
+                        "description": READ_AN_ANSWER
                     }
                 },
                 "required": ["reads", "instruction"]
@@ -1824,7 +1837,8 @@ fn table(
                     },
                     "directory": {
                         "type": "string",
-                        "description": "Kept for later calls. Naming one asks the user."
+                        "description": "Kept for later calls, in the same reply too. Naming one \
+                                        asks the user."
                     },
                     "deadline_seconds": {
                         "type": "integer",
@@ -1860,6 +1874,13 @@ fn table(
                     "kill": {
                         "type": "boolean",
                         "description": "Stop the job, or the delegate, after reading."
+                    },
+                    "send": {
+                        "type": "string",
+                        "description": "Advice for a running delegate."
+                    },
+                    "answer": {
+                        "type": "string"
                     },
                     "wait_seconds": {
                         "type": "integer",
@@ -1989,6 +2010,17 @@ fn table(
                         "description": "Most tokens for the call, e.g. 2m, split equally \
                                         among delegates; each delegate's own budget still \
                                         applies."
+                    },
+                    "goal": {
+                        "type": "string",
+                        "description": "Judged against each time the delegate would answer; \
+                                        while not met the delegate is sent back with the \
+                                        reason, at most 5 times. \
+                                        The judge sees only the delegate's own transcript: the \
+                                        commands it ran, the writes it made and its text, so a \
+                                        condition it cannot show, such as \"the code is clean\", \
+                                        will not be met. The judge's tokens count against the \
+                                        budget."
                     },
                     "model": {
                         "anyOf": [
@@ -2272,6 +2304,11 @@ pub fn delegate_may_call(
     if name == "lsp" && in_checkout {
         return false;
     }
+    // Named by the definition or not offered at all: a delegate that inherits a list, or comes
+    // from a team board, is never given a way to stop and ask. It has no gating capability.
+    if name == "need_input" {
+        return confined_to.is_some_and(|named| named.iter().any(|tool| tool == name));
+    }
     if !gating_capability(name).is_some_and(|needs| capabilities.contains(&needs)) {
         return false;
     }
@@ -2352,6 +2389,9 @@ pub fn for_delegate(
     .into_iter()
     .filter(|tool| offers(tool.function.name.as_str()))
     .collect();
+    if offers("need_input") {
+        offer_need_input(&mut tools);
+    }
     if let Some(delegates) = delegating {
         // The kinds this delegate's own capabilities reach, so a checker is not offered a worker
         // it could only start narrowed to what it holds itself (DELEGATE-32).
@@ -2972,6 +3012,25 @@ pub fn offer_wait_for_message(tools: &mut Vec<Tool>) {
     );
     ask_why(&mut wait);
     tools.push(wait);
+}
+
+/// Add `need_input` to the list of a delegate whose definition names it. Never to the planner.
+pub fn offer_need_input(tools: &mut Vec<Tool>) {
+    tools.retain(|tool| tool.function.name != "need_input");
+    let mut ask = Tool::function(
+        "need_input",
+        "Stop and put one question to the planner that started you; its answer is this call's \
+         result.",
+        json!({
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "the one question"}
+            },
+            "required": ["question"]
+        }),
+    );
+    ask_why(&mut ask);
+    tools.push(ask);
 }
 
 /// Add `work_items` to the list of a delegate of a board whose person opted into an open-work

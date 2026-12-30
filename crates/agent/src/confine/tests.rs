@@ -6576,6 +6576,11 @@ fn a_session_with_no_home_lends_no_agent_socket() {
 }
 
 fn remembered(binary: &str, operation: Option<&str>, reached: Reached, write: bool) -> Grant {
+    // A directory is pinned to the one at its name now, as `/reach` pins it.
+    let identity = match &reached {
+        Reached::Directory(path) => crate::reach::directory_identity(path),
+        Reached::Scope(_) => None,
+    };
     Grant {
         binary: PathBuf::from(binary),
         operation: operation.map(str::to_string),
@@ -6584,6 +6589,7 @@ fn remembered(binary: &str, operation: Option<&str>, reached: Reached, write: bo
         allowed: "2026-10-07".to_string(),
         lifetime: crate::reach::Lifetime::Always,
         workspace: None,
+        identity,
     }
 }
 
@@ -7142,6 +7148,179 @@ fn a_remembered_reach_is_withheld_where_the_step_or_the_machine_has_changed() {
             described.sentences().is_empty(),
             "{:?}",
             described.sentences()
+        );
+    }
+}
+
+/// SANDBOX-23, SANDBOX-18, SANDBOX-30: a directory a person remembered for a command is judged
+/// again each time a stage starts, and its row is given only for the directory that was allowed.
+/// A name relinked to each persistence location (`rules::persistence_locations`) and to `~/.ssh`
+/// and `~/.aws` gets no row from any of the routes that give one (the stage's policy, the plan's
+/// list of what was remembered, and the files the plan could have written), and neither does a
+/// name replaced by another directory. A write grant of a persistence location named directly, or
+/// of a directory inside one, gets no row, and the same names for a read do. The control is a
+/// directory untouched, whose row is opened as what the name is. The regressions it rejects: a
+/// use-time judgement that tests credential locations alone, which lets a relinked name plant a
+/// file that runs at the next login; a grant that records the name and not the directory; and a
+/// row opened by following the name.
+#[test]
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::let_underscore_must_use, reason = "cleanup is best-effort")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+fn a_remembered_directory_is_given_no_row_once_its_name_leads_to_a_persistence_location() {
+    use std::os::unix::fs::symlink;
+    let top = crate::testutil::scratch_dir("confine-remembered-relinked");
+    let _ = std::fs::remove_dir_all(&top);
+    let places = bravebot_sandbox::rules::persistence_locations(&top.join("home"));
+    // Every credential row is made a directory, `.bash_history` and `.claude.json` among them, so
+    // that a name relinked to it is a directory the grant could open and only the gate refuses it.
+    for refused in places
+        .iter()
+        .cloned()
+        .chain(bravebot_sandbox::base::credential_locations(
+            Prelude::Linux,
+            &top.join("home"),
+            None,
+        ))
+    {
+        std::fs::create_dir_all(refused.join("inner")).expect("a refused directory");
+    }
+    for name in ["home/lib/kept", "home/lib/swapped"] {
+        std::fs::create_dir_all(top.join(name)).expect("directory");
+    }
+    let top = std::fs::canonicalize(&top).expect("canonical");
+    let home = top.join("home");
+    let lib = home.join("lib");
+    let stage = step("/usr/bin/make", &[]);
+    let confined = |grants: Vec<Grant>| {
+        Confinement::new(
+            Prelude::Linux,
+            PathBuf::from("/tmp"),
+            Some(&home),
+            vec![PathBuf::from("/work/project")],
+            Some(Path::new("/var/scratch")),
+        )
+        .with_grants(grants)
+    };
+    let at = |path: &Path| path.to_str().expect("utf-8").to_string();
+    let refused: Vec<PathBuf> = bravebot_sandbox::rules::persistence_locations(&home)
+        .into_iter()
+        .chain(bravebot_sandbox::base::credential_locations(
+            Prelude::Linux,
+            &home,
+            None,
+        ))
+        .collect();
+
+    // Allowed while each name is an ordinary directory, as `/reach <name> write -- make` allows it.
+    let mut grants = Vec::new();
+    let mut names = Vec::new();
+    for (number, _) in refused.iter().enumerate() {
+        let name = lib.join(format!("out-{number}"));
+        std::fs::create_dir_all(&name).expect("an ordinary directory");
+        grants.push(remembered(
+            "/usr/bin/make",
+            None,
+            Reached::Directory(name.clone()),
+            true,
+        ));
+        names.push(name);
+    }
+    let kept = lib.join("kept");
+    let swapped = lib.join("swapped");
+    for name in [&kept, &swapped] {
+        grants.push(remembered(
+            "/usr/bin/make",
+            None,
+            Reached::Directory(name.clone()),
+            true,
+        ));
+    }
+    let before = confined(grants.clone());
+    let policy = before.policy(&stage, Path::new("/work"), &[]);
+    for name in names.iter().chain([&kept, &swapped]) {
+        assert!(
+            reads(&policy, &at(name)) && writes(&policy, &at(name)),
+            "{name:?}: the fixture grants nothing"
+        );
+        assert!(
+            policy.not_through_a_link.contains(name),
+            "{name:?}: its row is opened by following the name"
+        );
+    }
+
+    // Each name is made to lead to a refused location, and one is replaced by another directory.
+    for (name, to) in names.iter().zip(&refused) {
+        std::fs::remove_dir(name).expect("moved aside");
+        symlink(to, name).expect("link");
+    }
+    // Moved aside and kept, not removed: a filesystem may give a directory made right after one
+    // was removed the inode that one had, which is the same directory to a device and inode.
+    std::fs::rename(&swapped, lib.join("swapped-aside")).expect("moved aside");
+    std::fs::create_dir(&swapped).expect("another directory");
+
+    let after = confined(grants);
+    let policy = after.policy(&stage, Path::new("/work"), &[]);
+    for name in names.iter().chain([&swapped]) {
+        assert!(
+            !reads(&policy, &at(name)) && !writes(&policy, &at(name)),
+            "{name:?}: a name that leads elsewhere still has a row"
+        );
+    }
+    for to in &refused {
+        assert!(
+            !policy
+                .writable
+                .iter()
+                .any(|row| row.path.starts_with(to) || canonical(&row.path).starts_with(to)),
+            "{to:?}: a row reaches it"
+        );
+        assert!(
+            !after.writable_by_the_plan(&to.join("x.desktop")),
+            "{to:?}: the plan counts a file in it as one it could write"
+        );
+    }
+    assert!(
+        reads(&policy, &at(&kept)) && writes(&policy, &at(&kept)),
+        "the untouched directory lost its row"
+    );
+    let described = after.describe(&[&stage]);
+    assert!(
+        described.sentences().iter().all(|sentence| {
+            names
+                .iter()
+                .chain([&swapped])
+                .all(|name| !sentence.contains(&at(name)))
+        }),
+        "the plan names a row it does not give: {:?}",
+        described.sentences()
+    );
+
+    // A refused location named directly, or a directory inside one, is refused for a write and is
+    // allowed for a read.
+    for to in places.iter().chain([&places[0].join("inner")]) {
+        let write = confined(vec![remembered(
+            "/usr/bin/make",
+            None,
+            Reached::Directory(to.clone()),
+            true,
+        )])
+        .policy(&stage, Path::new("/work"), &[]);
+        assert!(
+            !reads(&write, &at(to)) && !writes(&write, &at(to)),
+            "{to:?}: a write grant of a persistence location has a row"
+        );
+        let read = confined(vec![remembered(
+            "/usr/bin/make",
+            None,
+            Reached::Directory(to.clone()),
+            false,
+        )])
+        .policy(&stage, Path::new("/work"), &[]);
+        assert!(
+            reads(&read, &at(to)) && !writes(&read, &at(to)),
+            "{to:?}: a read grant of a persistence location lost its row"
         );
     }
 }

@@ -1690,7 +1690,8 @@ impl Driven for AichatClient<'_> {
                 Concession::Effort => request.effort.is_some(),
                 Concession::Ceiling
                 | Concession::ArgumentsAsWritten
-                | Concession::ThinkingShown => false,
+                | Concession::ThinkingShown
+                | Concession::ServiceTier => false,
             }
     }
 
@@ -1884,6 +1885,11 @@ pub struct Refusals {
     /// Claude Haiku 4.5, refuses the ask. The one field an earlier process may have found out: the
     /// agent keeps it for later sessions ([BACKEND-63](../../../docs/specs/backends.md#BACKEND-63)).
     pub thinking_shown: bool,
+    /// It will not take a request that names a service tier.
+    ///
+    /// Learned by the Bedrock client alone, the one service here whose entry can ask for one
+    /// ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)). Kept for this process only.
+    pub service_tier: bool,
 }
 
 /// What each service-and-model pair has refused.

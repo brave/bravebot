@@ -557,6 +557,8 @@ async function aSendRecord(answer: { send?: (messageId: string) => unknown; look
 test('a send whose answer may be lost names the message id it went out under, and a refusal does not', async () => {
   const lost = await aSendRecord({ send: () => null })
   const sending = lost.session.send('hello')
+  // The Rust client starts the call on the next turn of the event loop, so the send is out first.
+  await new Promise((resolve) => setImmediate(resolve))
   lost.client.transportClosed('eof')
   const error = await sending.then(() => assert.fail('the send succeeded'), (error: unknown) => error)
   assert.ok(error instanceof UnknownSendError, `a lost send failed with ${String(error)}`)

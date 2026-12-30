@@ -765,6 +765,11 @@ given a different meaning, so a caller reading the fields it knows keeps working
 (CLI-28) is such a field: the reply as a JSON value when the run was given `--output-schema`, and
 `null` otherwise.
 
+`dependency_progress` is another: an array of the dependency records of
+[DELEGATE-73](delegation.md#DELEGATE-73), in the order the driver wrote them, each holding
+`dependent`, `dependency`, `status`, `attempt` and `source`. A run with no such record gives an
+empty array.
+
 `delegates` is another: the number of delegates the run started, its delegates' own delegates
 included, as the driver counted them when it started each one. One `spawn_agent` call can start
 several with `each`, so the number of `spawn_agent` entries in the calls is not this count. A run
@@ -805,6 +810,7 @@ what may change, every field is either frozen by accident or broken without warn
 `verified-by: bravebot_cli::json::content_cannot_break_out_of_the_object_it_is_written_in`
 `verified-by: bravebot_cli::json::a_run_says_how_many_delegates_it_started_apart_from_its_calls`
 `verified-by: bravebot_cli::json::silent_is_written_as_a_boolean_field`
+`verified-by: bravebot_cli::json::a_settled_dependency_is_streamed_and_listed_in_the_result_object`
 `verified-by: bravebot_cli::running::a_manifest_answer_from_an_unvouched_file_is_never_marked_silent`
 `verified-by: bravebot_cli::progress::every_delegate_the_driver_starts_is_counted_however_many_calls_started_them`
 `verified-by: bravebot_cli::running::a_result_object_counts_every_delegate_one_call_started`
@@ -896,6 +902,10 @@ stdin must be a terminal, and `--plain` is refused where it is not, naming `-p` 
 that reads a pipe. The reply goes to stdout and everything else to stderr, which is CLI-5's
 division, so a session in lines is as pipeable as a one-shot run.
 
+Where a background session is running in the working directory, the line attaches to it in place of
+starting one ([BG-20](background-sessions.md#BG-20)). Everything below about a session in lines is
+about one this flag starts.
+
 Every question is put the same way: what it is about, a line at a time, then the question, then how
 to answer it. Only the affirmative approves. Any other line refuses, and so does the end of the
 input. One answer per question and no second key, so the answers that record something, stop asking
@@ -911,8 +921,8 @@ read here as it is there, and the session says it is trusting the directory for 
 and how to be asked again.
 
 It composes with `--incognito`, `--dangerously-skip-permissions` and the `--settings` file of
-CLI-13, which belong to every way of starting, with the `--agent` of CLI-17, and with nothing else:
-it starts a session rather than describing one.
+CLI-13, which belong to every way of starting, with the `--agent` of CLI-17, with `--fresh` written
+after it, and with nothing else: it starts a session rather than describing one.
 
 **Why.** A viewport repainted in place is not a document a screen reader can follow, and what
 leaves the top of it is in this program's own scroller rather than in the terminal's scrollback,
@@ -1876,6 +1886,9 @@ line, to stdout as each of these happens, in the order they happen:
   for each entry of `calls`;
 - a gate refuses something: `event` is `refusal`, with `gate`, `principle` and `reason` as CLI-12
   gives them for each entry of `refusals`;
+- a task another depends on ends: `event` is `dependency_progress`, with `dependent`,
+  `dependency`, `status`, `attempt` and `source` as CLI-12 gives them for each entry of
+  `dependency_progress`;
 - the run's cumulative token usage changes, which is when a model request finishes: `event` is
   `usage`, with `tokens` holding the counts CLI-12 gives under that name. A report that leaves the
   counts as they were is not an event. The event of a finished model request also holds `request`,
@@ -1929,6 +1942,7 @@ would otherwise receive several lines it never expected.
 `verified-by: bravebot_cli::json::an_event_carries_the_fields_the_result_object_carries_for_the_same_thing`
 `verified-by: bravebot_cli::json::a_refusal_is_streamed_when_the_gate_takes_it`
 `verified-by: bravebot_cli::json::a_run_without_a_stream_writes_no_events`
+`verified-by: bravebot_cli::json::a_settled_dependency_is_streamed_and_listed_in_the_result_object`
 
 <a id="CLI-25"></a>
 ### CLI-25: a one-shot run is written down, and `--resume` and `--continue` carry one on with a task
@@ -2138,7 +2152,7 @@ a regular-expression `pattern` would need one the dependency policy bans.
 `verified-by: bravebot_cli::running::an_output_schema_that_cannot_be_honoured_is_refused_before_the_run`
 
 <a id="CLI-29"></a>
-### CLI-29: `update` says the command that updates this copy, and runs nothing
+### CLI-29: `update` says the command that updates this copy, and runs one only for `--apply` on a copy a package database proves
 
 `bravebot update` prints the command for the way this copy was installed: the npm package's line
 for one the npm launcher started, the install script's own line for the binary that script
@@ -2148,12 +2162,39 @@ Homebrew or WinGet unpacked, and `sudo apt update && sudo apt upgrade bravebot` 
 `sudo dnf upgrade bravebot` for the binary at `/usr/bin/bravebot` that apt or dnf owns
 ([UPDATE-2](updates.md#UPDATE-2)). A copy none of those put here, a build from source above all, is told
 there is no update command for it and that a build is updated by building again; that is a success
-rather than a failure, since nothing about the machine is wrong. It takes no argument, and a word
-after it is refused with the status for an argument (CLI-6).
+rather than a failure, since nothing about the machine is wrong. The one argument it takes is
+`--apply`, and any other word is refused with the status for an argument (CLI-6).
 
-Nothing is fetched, so the command is the same whether or not a newer version has been published,
-and the output never names a version. The command is a literal per installation and no part of it
-comes from a file, an environment variable or a response.
+With no argument nothing is run or fetched, so the command is the same whether or not a newer
+version has been published, and the output never names a version. The command is a literal per
+installation and no part of it comes from a file, an environment variable or a response.
+
+`bravebot update --apply` runs the update only for a copy proven to be the one apt or dnf
+installed. The recognition above takes no part in it: `BRAVEBOT_INSTALLED_VIA`, the install
+records and words in a path neither select nor permit anything. The proof is all of these:
+
+- it is Linux, and the running executable is `/usr/bin/bravebot`;
+- exactly one of the two databases says the package `bravebot` owns that path: `/usr/bin/dpkg-query
+  --search` answering with that one line, so a diverted file is refused, or `/usr/bin/rpm --query
+  --file`;
+- the file is the one the package recorded. For apt, the package's `md5sums` lists
+  `usr/bin/bravebot`, since `dpkg --verify` passes a file it holds no digest for, and
+  `/usr/bin/dpkg --verify bravebot` succeeds printing nothing. For dnf, `/usr/bin/rpm --verify
+  bravebot` succeeds printing nothing.
+
+Those commands are started with no variable of the person's, since `DPKG_ADMINDIR` or `HOME` would
+choose which database or configuration answers. What they print is compared with constants and is
+not shown or kept.
+
+A copy not proven is refused with the status for a failure, and nothing is run. A proven copy, on
+a terminal for both stdin and stderr, is shown the path and the commands and asked; only `y` or
+`yes` runs them, any other line or the end of input is a refusal with that status, and with no
+terminal it is refused with the status for an argument. The commands are `/usr/bin/sudo
+/usr/bin/apt-get update` then `/usr/bin/sudo /usr/bin/apt-get install --only-upgrade bravebot`,
+or `/usr/bin/sudo /usr/bin/dnf upgrade bravebot`, with no part composed, and the first that fails
+ends the run. They are given `TERM`, `LANG`, `LC_ALL` and the proxy variables, and a `PATH`
+without the directories a stage may write. The answer is to this run and is not remembered, and
+bravebot restarts nothing.
 
 **Why.** How to update is a question with an answer the program already holds and the person does
 not: which of the seven installers put this binary here is not something somebody can read off their
@@ -2162,17 +2203,44 @@ manager's copy, so sent to a script install it leaves the running binary untouch
 elsewhere; the script's line writes over the path the script recorded, so sent to a build from
 source it would replace a binary this program did not install.
 
-It prints rather than runs for the same reason the startup notice prints: replacing the running
-binary is an effect nobody approved by typing one word, and the line goes to a shell the person
-reads first. A copy nothing here installed gets no command rather than a guess, which is the rule
-the startup notice already follows by saying nothing to such a copy
+With no argument it prints rather than runs for the same reason the startup notice prints:
+replacing the running binary is an effect nobody approved by typing one word, and the line goes to
+a shell the person reads first. A copy nothing here installed gets no command rather than a guess,
+which is the rule the startup notice already follows by saying nothing to such a copy
 ([LAYER-1](layering.md#LAYER-1) puts the facts both read in the configuration surface).
+
+Recognition can name the wrong line, which a person reading it can reject and a program running it
+cannot. So `--apply` asks the package manager, whose database only root writes, and every doubt is
+a refusal. The other five installations have no record that ties the running file to what would
+update it, so they are printed their line and no more.
+
+Accepted costs of `--apply`:
+
+- An npm, script, PowerShell, Homebrew or WinGet copy is refused.
+- The dpkg digest is MD5 and is evidence that the file was not replaced by accident, not against
+  somebody who can write it, who is already root.
+- A package dpkg holds no digest for, or an rpm whose binary `prelink` or an administrator
+  changed, is refused.
+- `dnf upgrade` asks its own question and may also upgrade what the new package requires.
+- The package manager, and not bravebot, chooses the repository it upgrades from.
 
 `verified-by: bravebot_cli::running::update_says_the_command_for_the_way_this_copy_was_installed`
 `verified-by: bravebot_cli::running::update_says_there_is_no_command_for_a_build_from_source`
 `verified-by: bravebot_cli::running::update_takes_no_argument`
+`verified-by: bravebot_cli::running::update_apply_refuses_a_copy_no_package_database_proves`
 `verified-by: bravebot_cli::update::a_copy_apt_or_dnf_installed_is_told_that_managers_upgrade_line`
 `verified-by: bravebot_cli::update::a_copy_nothing_recognised_is_told_there_is_no_command`
+`verified-by: bravebot_cli::update::the_packaged_copy_its_database_owns_and_finds_unchanged_is_proven`
+`verified-by: bravebot_cli::update::a_copy_elsewhere_is_not_proven_by_the_package_beside_it`
+`verified-by: bravebot_cli::update::provenance_that_is_absent_mismatched_or_ambiguous_is_refused`
+`verified-by: bravebot_cli::update::a_yes_runs_the_commands_the_question_showed`
+`verified-by: bravebot_cli::update::anything_but_a_yes_runs_nothing`
+`verified-by: bravebot_cli::update::an_unproven_copy_or_no_terminal_runs_nothing`
+`verified-by: bravebot_cli::update::a_command_that_failed_answers_nothing_though_it_printed_nothing`
+`verified-by: bravebot_cli::update::the_package_tools_are_started_by_their_own_paths`
+`verified-by: bravebot_cli::update::a_package_tool_is_given_no_directory_a_stage_may_write_and_only_the_kept_variables`
+`verified-by: bravebot_cli::update::a_command_that_fails_stops_the_update`
+`verified-by: bravebot_cli::update::a_package_database_is_asked_without_the_persons_environment`
 `verified-by: bravebot_config::install::each_installation_is_updated_the_way_it_was_installed`
 
 <a id="CLI-30"></a>
@@ -2261,14 +2329,21 @@ The prompt is the one argument after the flag. It arrives whole, as a paste does
 a terminal draws as nothing are removed from it and counted as they are from a paste
 ([pasting.md](pasting.md)), and a carriage return, alone or before a line break, becomes one line
 break. Otherwise its line breaks and indentation are kept, and only the space around it is trimmed,
-as from a typed line. `-i` composes with every flag taken out of the line before anything dispatches
-on it, as a bare `bravebot` does, `--dangerously-skip-permissions` and `--agent` among them. It
-comes first among the rest, and is refused with the status for an argument (CLI-6), before the
-terminal is taken, when no prompt follows it, when the prompt is blank or opens with `-` and holds no
-whitespace, when anything but `--model` and `--effort` follows the prompt, when either has no value,
-when it follows a one-shot run's own options, and when it follows another way of starting a session:
-`--resume`, `--continue`, `--fork`, `--from-pr` or `--bg`. It is refused the same way where stdin or stdout is not a terminal, and the refusal names
-`-p`.
+as from a typed line.
+
+`--model <name>` and `--effort <level>` go before `-i`, after the prompt, or both, in either order.
+Where one is given more than once the last is used, so one after the prompt replaces one before
+`-i`. `-i` composes with every flag taken out of the line before anything dispatches on it, as a
+bare `bravebot` does, `--dangerously-skip-permissions` and `--agent` among them. Those and
+`--model` and `--effort` are all that may come before it.
+
+The line is refused with the status for an argument (CLI-6), before the terminal is taken, when no
+prompt follows `-i`, when the prompt is blank or opens with `-` and holds no whitespace, when
+anything but `--model` and `--effort` follows the prompt, when either has no value, when a one-shot
+run's own option or a task comes before `-i`, and when it follows another way of starting a
+session: `--resume`, `--continue`, `--fork`, `--from-pr` or `--bg`. Where a one-shot run's option
+came before `-i`, the refusal names the first such option and says it belongs with `-p`. It is
+refused the same way where stdin or stdout is not a terminal, and the refusal names `-p`.
 
 **Why.** A script that hands somebody a task to watch otherwise has the one-shot run, which nobody
 can interrupt or follow up, and a bare session, which waits for the task to be typed. Sending the
@@ -2283,26 +2358,28 @@ characters nothing draws, and sent unchanged it would reach the planner as words
 A flag of its own rather than the positional prompt, because scripts call `bravebot "<task>"` as the
 one-shot it is, and opening the interface there would leave them waiting at a screen nobody reads.
 
-`--model <name>` and `--effort <level>` may follow the prompt, in either order. They are read as a
-one-shot run reads them (CLI-9, CLI-16), so a blank name or a word that is no level is refused with
-the status for an argument. The session opens on them over every file and every pick recorded by
-`/model` and `/effort` ([BACKEND-11](backends.md#BACKEND-11), [BACKEND-43](backends.md#BACKEND-43)),
-and they record nothing: the line describes this start, so the next session opens on the pick it
-would have had without it, and the two commands change the model and the level once the session is
-open. A model that nothing serves or that the machine-level layer refuses ends the start before the
-terminal is taken, as it does a one-shot run, and names the file that refused
-([BACKEND-48](backends.md#BACKEND-48)). They follow the prompt rather than precede it because a
-one-shot run takes its first word that is no option as the task, and `-i` behind a task's options is
-refused for that reason.
+`--model` and `--effort` are read as a one-shot run reads them (CLI-9, CLI-16), so a blank name or
+a word that is no level is refused with the status for an argument. The session opens on them over
+every file and every pick recorded by `/model` and `/effort`
+([BACKEND-11](backends.md#BACKEND-11), [BACKEND-43](backends.md#BACKEND-43)), and they record
+nothing: the line describes this start, so the next session opens on the pick it would have had
+without it, and the two commands change the model and the level once the session is open. A model
+that nothing serves or that the machine-level layer refuses ends the start before the terminal is
+taken, as it does a one-shot run, and names the file that refused
+([BACKEND-48](backends.md#BACKEND-48)). They are accepted on either side because options are
+usually written before the arguments they qualify, and refusing them there would fail a launcher
+that adds `--model` in front of `-i`. Only the two, each with its value, are read past on the way to `-i`, so a
+one-shot run's `-i` is still never taken as the task it was not.
 
-Anything else after the prompt is refused rather than ignored, for the reason CLI-13 refuses a
-settings path that is not a file. `--file` and the other options for a task describe a one-shot run,
-and a session that dropped them would run without what the line asked for. The prompt is one
-argument because a prompt a script assembled holds line breaks and indentation that are part of it,
-and joining words would flatten them. After another way of starting, `-i` would be dropped by one
-that reads no further than its value, read as the start of a one-shot run's arguments by another, or
-sent as the first word of a background session's prompt, and none of those is the session the line
-asked for.
+Any other option of a one-shot run is refused rather than ignored, on either side of the prompt,
+for the reason CLI-13 refuses a settings path that is not a file. `--file` and the rest describe a
+one-shot run, and a session that dropped them would run without what the line asked for. A refusal
+names the option, so that somebody whose line holds several knows which one to move. The prompt is
+one argument because a prompt a script assembled holds line breaks and indentation that are part of
+it, and joining words would flatten them. After another way of starting, `-i` would be dropped by
+one that reads no further than its value, read as the start of a one-shot run's arguments by
+another, or sent as the first word of a background session's prompt, and none of those is the
+session the line asked for.
 
 Refused without a terminal rather than run as a one-shot, because the line asked for somebody to
 watch the task and be able to stop it. A one-shot in its place, with `--dangerously-skip-permissions`,
@@ -2318,11 +2395,15 @@ record nothing. Only `-i` takes them from the line.
 `verified-by: bravebot_cli::main::anything_else_after_the_prompt_is_refused_by_name`
 `verified-by: bravebot_cli::main::a_model_and_a_level_after_the_prompt_reach_the_session`
 `verified-by: bravebot_cli::main::a_blank_model_or_an_unknown_level_after_the_prompt_is_refused`
+`verified-by: bravebot_cli::main::a_model_and_a_level_before_the_flag_are_read_as_ones_after_the_prompt`
+`verified-by: bravebot_cli::main::a_line_that_is_not_i_behind_a_model_and_a_level_is_left_as_typed`
+`verified-by: bravebot_cli::main::a_flag_given_no_value_before_the_session_flag_is_refused_and_takes_no_other_word`
 `verified-by: bravebot_tui::persist::a_model_and_a_level_the_command_line_named_are_recorded_nowhere`
 `verified-by: bravebot_cli::running::a_model_given_to_a_session_on_a_prompt_that_nothing_serves_ends_the_start`
 `verified-by: bravebot_cli::main::a_session_flag_behind_a_tasks_options_is_refused_rather_than_run_as_the_task`
 `verified-by: bravebot_cli::main::a_session_flag_beside_another_way_of_starting_is_refused`
 `verified-by: bravebot_cli::running::a_session_on_a_prompt_is_refused_where_there_is_no_terminal_and_sends_nothing`
+`verified-by: bravebot_cli::running::a_model_and_a_level_before_the_session_flag_compose_with_the_other_flags`
 `verified-by: bravebot_tui::app::tests::remainder::a_prompt_from_the_command_line_loses_what_a_paste_loses_and_is_sent_once`
 `verified-by: bravebot_tui::app::tests::remainder::a_brief_over_a_typed_line_keeps_the_line_and_the_new_session_sends_the_brief`
 
@@ -3260,9 +3341,9 @@ an entry, resume it, show the question a firing stopped at and delete that quest
 overlaps the previous one, and the ranges an expression is held to.
 
 An entry holds the expression, the prompt, the directory (this one where `--dir` is not given) and
-the mode. The prompt is the person's own text, fixed when the entry is written, as the line of a
-loop is ([LOOP-1](loop.md#LOOP-1)). A run is the one-shot run of CLI-1, started with `--json` in the
-entry's directory, with the prompt as its task. It writes only where the entry holds
+the mode. The prompt is the person's own text, set at `add` and replaced only by a person's `edit`
+([SCHEDULE-15](schedule.md#SCHEDULE-15)). A run is the one-shot run of CLI-1, started with `--json`
+in the entry's directory, with the prompt as its task. It writes only where the entry holds
 `--accept-edits` or `--dangerously-skip-permissions`, typed on the `add` line, which are the flags
 CLI-1 describes and which `add` reads in no other way; `--auto`, and the flag that also switches off
 the sandbox, are refused. With neither flag the run reads and reports, and `list` says so in words
@@ -3270,7 +3351,8 @@ for each entry. No other command accepts either flag.
 
 `add` is refused with the status for an argument unless standard input and standard error are a
 terminal, so a program a turn runs cannot add an entry. A session's `/schedule` runs the same
-subcommands for a typed line and stores read mode only ([SCHEDULE-8](schedule.md#SCHEDULE-8)). An expression is five fields of digits and
+subcommands for a typed line, and its `add` stores read mode only ([SCHEDULE-8](schedule.md#SCHEDULE-8)).
+`edit` replaces an entry's expression or prompt ([SCHEDULE-15](schedule.md#SCHEDULE-15)). An expression is five fields of digits and
 `*`, `/`, `,` and `-` only, so it is never an instruction to the shell, and a prompt is refused when
 it is empty, over 64 KiB or begins with `-`. The crontab is read and replaced through the `crontab`
 program, `launchctl` and `systemctl` are run for the other two, each found as

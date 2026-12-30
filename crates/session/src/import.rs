@@ -14,8 +14,15 @@ use serde_json::Value;
 use std::io::BufRead;
 use std::path::Path;
 
+mod opencode;
+
+pub use opencode::{Unreadable, opencode};
+
 /// The word naming Claude Code as a source, and the front end a copied record says wrote it.
 pub const CLAUDE_CODE: &str = "claude-code";
+
+/// The same word for opencode.
+pub const OPENCODE: &str = "opencode";
 
 /// The longest source id a record name can hold: the prefix, then this many characters, fit the
 /// 64 a session name may have.
@@ -31,6 +38,8 @@ enum Spoken {
 /// One session found in the other program's files, ready to be copied.
 #[derive(Debug)]
 pub struct Found {
+    /// Which program kept it: [`CLAUDE_CODE`] or [`OPENCODE`].
+    tool: &'static str,
     /// The name the other program gave it.
     pub source_id: String,
     /// The name the copy has: derived from the source's, so a second copy finds the first.
@@ -95,12 +104,16 @@ pub fn claude_code(claude_dir: &Path, project: &Path) -> Vec<Found> {
         })
         .collect();
 
+    newest_first(&mut found);
+    found
+}
+
+fn newest_first(found: &mut [Found]) {
     found.sort_by(|a, b| {
         b.updated
             .cmp(&a.updated)
             .then_with(|| a.source_id.cmp(&b.source_id))
     });
-    found
 }
 
 /// Why a typed name picked no single session.
@@ -181,7 +194,7 @@ fn record_of(project: &Path, found: &Found) -> Record {
         directories: Vec::new(),
         directory_identities: Vec::new(),
         build: None,
-        front: Some(CLAUDE_CODE.to_string()),
+        front: Some(found.tool.to_string()),
         conversation: Snapshot {
             messages: Vec::new(),
             // Words the other program's model wrote, from a context this program never saw.
@@ -242,9 +255,34 @@ fn record_of(project: &Path, found: &Found) -> Record {
     }
 }
 
-/// The record name for a copy of the session called `source_id`.
-fn name_of(source_id: &str) -> String {
-    format!("{CLAUDE_CODE}-{source_id}")
+/// The record name for a copy of the session `tool` called `source_id`.
+fn name_of(tool: &str, source_id: &str) -> String {
+    format!("{tool}-{source_id}")
+}
+
+/// The session `spoken` makes, or none where the person said nothing in it, since the title is the
+/// first thing they asked.
+fn assemble(
+    tool: &'static str,
+    source_id: &str,
+    started: u64,
+    updated: u64,
+    spoken: Vec<Spoken>,
+) -> Option<Found> {
+    let title = spoken.iter().find_map(|said| match said {
+        Spoken::Person(text) => Some(sessions::title_from(text)),
+        Spoken::Agent(_) => None,
+    })?;
+    Some(Found {
+        tool,
+        source_id: source_id.to_string(),
+        id: name_of(tool, source_id),
+        title,
+        started,
+        updated,
+        imported: false,
+        spoken,
+    })
 }
 
 /// Whether a file's stem is a session name once prefixed: plain characters, and short enough.
@@ -310,19 +348,7 @@ fn parse(reader: impl BufRead, project: &Path, stem: &str) -> Option<Found> {
     if !ran_in_project {
         return None;
     }
-    let title = spoken.iter().find_map(|said| match said {
-        Spoken::Person(text) => Some(sessions::title_from(text)),
-        Spoken::Agent(_) => None,
-    })?;
-    Some(Found {
-        source_id: stem.to_string(),
-        id: name_of(stem),
-        title,
-        started,
-        updated,
-        imported: false,
-        spoken,
-    })
+    assemble(CLAUDE_CODE, stem, started, updated, spoken)
 }
 
 /// Whether a session's recorded directory is the workspace asked about.
@@ -704,8 +730,9 @@ mod tests {
     #[test]
     fn a_typed_name_picks_one_session_or_says_why_not() {
         let at = |source_id: &str| Found {
+            tool: CLAUDE_CODE,
             source_id: source_id.to_string(),
-            id: name_of(source_id),
+            id: name_of(CLAUDE_CODE, source_id),
             title: String::new(),
             started: 0,
             updated: 0,

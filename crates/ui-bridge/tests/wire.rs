@@ -2782,6 +2782,7 @@ fn the_mcp_questions_carry_what_a_card_draws() {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         },
     );
@@ -2792,6 +2793,7 @@ fn the_mcp_questions_carry_what_a_card_draws() {
     );
     assert_eq!(call["mayStand"], false);
     assert_eq!(call["askedForPrivateArguments"], false);
+    assert_eq!(call["askedByAClass"], false);
     assert_eq!(call["also"], json!([]));
     assert_eq!(
         call["description"],
@@ -2809,6 +2811,7 @@ fn the_mcp_questions_carry_what_a_card_draws() {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         },
     );
@@ -2827,6 +2830,7 @@ fn the_mcp_questions_carry_what_a_card_draws() {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: true,
+            asked_by_a_class: false,
             also: vec![
                 vec![("city".into(), "\"Lyon\"".into())],
                 vec![("city".into(), "\"Nice\"".into())],
@@ -3134,6 +3138,7 @@ fn a_calls_arguments_cross_the_wire_in_the_order_the_request_holds_them() {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: vec![held()],
         },
     );

@@ -1110,7 +1110,7 @@ fn a_status_report_reads_the_state_directory_of_its_profile_only() {
             routes: Vec::new(),
         }]),
     };
-    let granted = std::path::PathBuf::from("/data/reach-grant");
+    let granted = workspace.root().to_path_buf();
     let grant = Grant {
         binary: std::path::PathBuf::from("/usr/bin/make"),
         operation: Some("check".to_string()),
@@ -1119,6 +1119,7 @@ fn a_status_report_reads_the_state_directory_of_its_profile_only() {
         allowed: "2026-01-02".to_string(),
         lifetime: Lifetime::Always,
         workspace: bravebot_agent::reach::Workspace::of(workspace.root()),
+        identity: bravebot_agent::reach::directory_identity(&granted),
     };
     // Every record a person's own directory holds about this checkout, planted in `home`.
     let plant = |home: &std::path::Path, id: &str| {

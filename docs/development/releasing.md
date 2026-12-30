@@ -152,11 +152,18 @@ once per architecture from what the cross-build left in `dist/`, and writes a di
 
 | Reads | Writes |
 | --- | --- |
-| `dist/bravebot-rpc-darwin-arm64`, `dist/bravebot-ui-files-darwin-arm64`, `dist/bravebot-acp-darwin-arm64` | `dist/bravebot-app-darwin-arm64.dmg` |
-| `dist/bravebot-rpc-darwin-amd64`, `dist/bravebot-ui-files-darwin-amd64`, `dist/bravebot-acp-darwin-amd64` | `dist/bravebot-app-darwin-amd64.dmg` |
+| `dist/bravebot-rpc-darwin-arm64`, `dist/bravebot-ui-files-darwin-arm64`, `dist/bravebot-acp-darwin-arm64`, `dist/session-wasm-darwin-arm64/` | `dist/bravebot-app-darwin-arm64.dmg` |
+| `dist/bravebot-rpc-darwin-amd64`, `dist/bravebot-ui-files-darwin-amd64`, `dist/bravebot-acp-darwin-amd64`, `dist/session-wasm-darwin-amd64/` | `dist/bravebot-app-darwin-amd64.dmg` |
 
 Those three executables are the agent the app talks to, its secure file helper, and the ACP server
-an editor starts. A Mac
+an editor starts. `dist/session-wasm-<os>-<arch>/` is the WebAssembly session client the app's main
+process loads: the module and its loader that `contrib/Dockerfile.cross` builds in each image with
+`ui/scripts/build-session-wasm.sh`, and `make darwin-arm64` and the other cross-builds copy out
+beside the executables. It is the same bytes in every image, so the packaging target refuses to build
+if the copies for the architectures it packages differ, and it copies one to `dist/session-wasm/`,
+where the main process's build reads it. It is built for `wasm32-unknown-unknown`, which has no
+platform's toolchain, and a build with no `dist/session-wasm-<os>-<arch>/` stops with the name of
+the `make` target that makes it. A Mac
 cross-build writes them beside the CLI and `make strip` strips them with it, so the agent inside
 the app is the build the CLI asset on the same release page is. They go into the images and are not
 assets of their own, so `make checksums` leaves them out. Each image holds
@@ -277,8 +284,8 @@ what the cross-build left in `dist/`, and writes two packages for each:
 
 | Reads | Writes |
 | --- | --- |
-| `dist/bravebot-rpc-linux-arm64`, `dist/bravebot-ui-files-linux-arm64`, `dist/bravebot-acp-linux-arm64` | `dist/bravebot-app-linux-arm64.deb`, `dist/bravebot-app-linux-arm64.rpm` |
-| `dist/bravebot-rpc-linux-amd64`, `dist/bravebot-ui-files-linux-amd64`, `dist/bravebot-acp-linux-amd64` | `dist/bravebot-app-linux-amd64.deb`, `dist/bravebot-app-linux-amd64.rpm` |
+| `dist/bravebot-rpc-linux-arm64`, `dist/bravebot-ui-files-linux-arm64`, `dist/bravebot-acp-linux-arm64`, `dist/session-wasm-linux-arm64/` | `dist/bravebot-app-linux-arm64.deb`, `dist/bravebot-app-linux-arm64.rpm` |
+| `dist/bravebot-rpc-linux-amd64`, `dist/bravebot-ui-files-linux-amd64`, `dist/bravebot-acp-linux-amd64`, `dist/session-wasm-linux-amd64/` | `dist/bravebot-app-linux-amd64.deb`, `dist/bravebot-app-linux-amd64.rpm` |
 
 Both architectures are packaged on one host. `@electron/packager` downloads the Electron runtime
 for the architecture it is asked for, and `dpkg-deb` and `rpmbuild` archive a finished tree rather

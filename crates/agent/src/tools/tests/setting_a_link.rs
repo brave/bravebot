@@ -191,6 +191,30 @@ fn an_address_on_another_tracker_is_recorded() {
     assert_eq!(link.expect("a link").url, other);
 }
 
+/// A review comment's address typed by the person is recorded as the address of its pull request,
+/// since the panel draws and opens only the item's own address.
+///
+/// The regression it rejects: recording the address with its anchor, which the panel then draws as
+/// written. The typed-line check still reads the address as written, so the planner cannot record
+/// the item's address from a line that does not hold it.
+#[test]
+fn a_github_address_with_an_anchor_is_recorded_as_the_item_address() {
+    let pull = "https://github.com/brave/bravebot/pull/4309";
+    let comment = format!("{pull}#discussion_r1234");
+    let line = format!("answer {comment}");
+    let (said, failed, link) = call(&[&line], false, false, asking("pull_request", &comment));
+    assert!(!failed, "{said}");
+    assert!(!said.contains("discussion_r1234"), "{said}");
+    assert_eq!(
+        link.as_ref().map(|link| (link.kind, link.url.as_str())),
+        Some((LinkKind::PullRequest, pull)),
+        "{said}"
+    );
+
+    let (said, failed, link) = call(&[&line], false, false, asking("pull_request", pull));
+    assert!(failed && link.is_none(), "{said}");
+}
+
 /// A line with several addresses records only the one the planner names, and the planner
 /// cannot name one that is in no line.
 ///

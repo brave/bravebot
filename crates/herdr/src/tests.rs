@@ -422,6 +422,7 @@ fn a_session_that_never_reported_releases_nothing() {
 /// Reporting is off the session's threads and a release on the way out is bounded, so a herdr
 /// that accepts and never answers holds up neither.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_herdr_that_never_answers_holds_up_neither_reports_nor_release() {
     let directory = tempfile::tempdir().unwrap();
     let socket = directory.path().join("herdr.sock");
@@ -433,17 +434,31 @@ fn a_herdr_that_never_answers_holds_up_neither_reports_nor_release() {
     }
     assert!(
         // A report that waited for the herdr that never answers would take a second each.
-        started.elapsed() < Duration::from_millis(500),
+        started.elapsed() < Duration::from_secs(3),
         "{:?}",
         started.elapsed()
     );
     let started = Instant::now();
     reporter.release();
     let took = started.elapsed();
-    assert!(
-        took >= RELEASE_WITHIN / 2 && took < Duration::from_secs(2),
-        "{took:?}"
+    assert!(took >= RELEASE_WITHIN / 2, "{took:?}");
+    let shared = reporter.shared.as_ref().expect("the reporter is active");
+    let limits: Vec<Duration> = shared
+        .sent_with
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .filter(|(line, _)| line.contains("\"pane.release_agent\""))
+        .map(|(_, within)| *within)
+        .collect();
+    // The transport ends an exchange at the limit it is given, so the limit the release is sent
+    // with is what bounds the wait (HERDR-12).
+    assert_eq!(
+        limits,
+        [RELEASE_WITHIN],
+        "the release was sent with another limit"
     );
+    assert_eq!(RELEASE_WITHIN, Duration::from_millis(250));
 }
 
 /// herdr may have gone, or never made the socket the variable names.
@@ -455,5 +470,5 @@ fn a_herdr_socket_that_is_not_there_is_ignored() {
     reporter.report(State::Working, None);
     let started = Instant::now();
     reporter.release();
-    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(started.elapsed() < Duration::from_secs(10));
 }

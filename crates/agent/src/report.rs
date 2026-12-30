@@ -793,6 +793,12 @@ pub enum Outcome {
         /// marks and the exit codes, never from what the stage printed. Left out of
         /// [`Outcome::summary`], which is the person's few words.
         hardened_python: bool,
+        /// The directory the line ran in, as the planner typed it, where the call named none and
+        /// the line ran in the one an earlier call named (CMDLINE-12). Set from the driver's record
+        /// of which call named the directory, never from what a stage printed. Left out of
+        /// [`Outcome::summary`], which is the person's few words and is shown the directory
+        /// anyway.
+        carried_directory: Option<String>,
     },
     /// It outstayed the limit and was stopped, with what it had run for by then.
     Stopped(std::time::Duration),
@@ -836,6 +842,43 @@ pub enum Outcome {
         /// of the job rather than as an account of some seconds of it.
         waited: Option<std::time::Duration>,
     },
+    /// How it ended is `ended`, and the driver could not read everything it printed (RUN-13).
+    ///
+    /// Separate from the outcome it wraps because the exit codes and the capture are two facts: a
+    /// pipe that fails to read says nothing of how the stage ended, and the stage's exit says
+    /// nothing of whether its output arrived whole. Built by [`Outcome::with_capture`] and only
+    /// from the status of each stream, which says how many bytes were read before a read failed and
+    /// never what was read or what the failure said.
+    Incomplete {
+        ended: Box<Outcome>,
+        stdout: crate::exec::Capture,
+        stderr: crate::exec::Capture,
+    },
+}
+
+/// The words for a capture that failed, naming each stream that did and how many bytes of it were
+/// read. Built from the two statuses, so nothing a stream said can be in it.
+fn incomplete_notice(stdout: crate::exec::Capture, stderr: crate::exec::Capture) -> String {
+    use crate::exec::Capture;
+    let named = |name: &str, capture: Capture| match capture {
+        Capture::Failed { read } => Some(format!(
+            "reading {name} failed after {}",
+            crate::tools::tally(read, "byte", "bytes")
+        )),
+        Capture::Complete => None,
+    };
+    let failed = [
+        named("standard output", stdout),
+        named("standard error", stderr),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" and ");
+    format!(
+        "The output is incomplete: {failed}, so what is here is only the part that was read and \
+         not the whole of what the program printed."
+    )
 }
 
 /// What the planner is told a stop can leave behind, wherever a run is reported as stopped.
@@ -854,6 +897,15 @@ const WHAT_A_STOP_LEAVES: &str = "A stop can leave lock files or partly written 
 const HARDENED_PYTHON_FAILED: &str = "Bravebot started python with -P, so the script directory is \
      not on the module path; if the failure is an import error, set PYTHONPATH to that directory \
      or run with `env PYTHONPATH=.`.";
+
+/// What the planner is told where a failed line ran in a directory an earlier call named and this
+/// call did not (CMDLINE-12). `told` is the directory as the planner typed it.
+pub(crate) fn ran_in_carried_directory(told: &str) -> String {
+    format!(
+        "It ran in '{told}', carried from the last run that named a directory; pass `directory` \
+         to change it."
+    )
+}
 
 /// A whole number of seconds with its unit, pluralised.
 ///
@@ -877,6 +929,58 @@ fn stopped_steps(steps: &[usize]) -> String {
 }
 
 impl Outcome {
+    /// This outcome, told with the directory its line ran in where that directory was carried from
+    /// an earlier call. Only a failure says it: a line that exited 0 did what the planner asked
+    /// wherever it ran. `told` is the directory as the planner typed it, `None` at the workspace
+    /// root, where there is nothing to say.
+    pub fn run_in_carried(self, told: Option<&str>) -> Self {
+        match self {
+            Self::Failed {
+                detail,
+                confinement,
+                hardened_python,
+                ..
+            } => Self::Failed {
+                detail,
+                confinement,
+                hardened_python,
+                carried_directory: told.map(str::to_string),
+            },
+            other => other,
+        }
+    }
+
+    /// This outcome with the statuses of the two streams it was read from.
+    ///
+    /// The outcome itself where both were read to the end, so a run read to its end carries no
+    /// notice.
+    #[must_use]
+    pub fn with_capture(self, stdout: crate::exec::Capture, stderr: crate::exec::Capture) -> Self {
+        match stdout.failed() || stderr.failed() {
+            true => Self::Incomplete {
+                ended: Box::new(self),
+                stdout,
+                stderr,
+            },
+            false => self,
+        }
+    }
+
+    /// Whether the output that goes with this outcome is only the part the driver could read.
+    pub fn is_incomplete(&self) -> bool {
+        matches!(self, Self::Incomplete { .. })
+    }
+
+    /// What the job had run for when the person stopped it, where they did, whether or not its
+    /// output was read to the end.
+    pub fn stopped_by_the_user(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::StoppedByTheUser(after) => Some(*after),
+            Self::Incomplete { ended, .. } => ended.stopped_by_the_user(),
+            _ => None,
+        }
+    }
+
     /// How the caller is told it ended.
     ///
     /// A whole sentence rather than the few words a row has room for, and said beside output the
@@ -885,6 +989,15 @@ impl Outcome {
     /// nothing at all.
     pub fn describe(&self) -> String {
         match self {
+            Self::Incomplete {
+                ended,
+                stdout,
+                stderr,
+            } => format!(
+                "{} {}",
+                incomplete_notice(*stdout, *stderr),
+                ended.describe()
+            ),
             Self::Succeeded => "It exited 0.".to_string(),
             Self::Closed { steps } => format!(
                 "It exited 0. {} because the next step closed its input.",
@@ -897,8 +1010,13 @@ impl Outcome {
                 detail,
                 confinement,
                 hardened_python,
+                carried_directory,
             } => {
                 let mut said = format!("It failed: {detail}.");
+                if let Some(directory) = carried_directory {
+                    said.push(' ');
+                    said.push_str(&ran_in_carried_directory(directory));
+                }
                 if *hardened_python {
                     said.push(' ');
                     said.push_str(HARDENED_PYTHON_FAILED);
@@ -967,6 +1085,9 @@ impl Outcome {
     /// The driver's few words about how it ended, for the line the person watching reads.
     pub fn summary(&self) -> String {
         match self {
+            Self::Incomplete { ended, .. } => {
+                bravebot_i18n::t!(run_output_incomplete, ended = ended.summary()).to_string()
+            }
             // Named first among the branches that produce this, because it explains the missing
             // codes that would otherwise be reported as steps killed for no stated reason.
             Self::Stopped(after) => format!(
@@ -1226,6 +1347,13 @@ pub struct Delegation {
     /// Which definition it is: the name the planner selected, which is its kind's own name
     /// where nothing was defined.
     pub kind: String,
+    /// The kind of delegate it is, out of the enumerated set the definition's kind selects from.
+    /// Kept beside `kind` because a definition's name is not one of the three names of the set.
+    pub holds: bravebot_core::delegate::Kind,
+    /// The `spawn_agent` call, by the id dispatch gave it, that started this delegate. `None` for
+    /// a delegate no call started, such as one a board's task started. Driver-minted, never read
+    /// from a call's text.
+    pub spawned_by: Option<CallId>,
     /// What it was asked to do.
     pub task: String,
     /// The token that asks this delegate to stop, and no other and not the turn (DELEGATE-25).
@@ -1892,6 +2020,7 @@ pub(crate) fn verb_for(tool: &str) -> &'static str {
         "team_board" => t!(verb_team_board),
         "work_items" => t!(verb_work_items),
         "wait_for_message" => t!(verb_wait_for_message),
+        "need_input" => t!(verb_need_input),
         "remember" => t!(verb_remember),
         "propose_rule" => t!(verb_propose_rule),
         "set_link" => t!(verb_set_link),
@@ -2015,6 +2144,30 @@ mod tests {
             2,
             "both of the durations should read as one second: {said}"
         );
+    }
+
+    /// RUN-27. A person's stop is found in an outcome that also says the output was not read to
+    /// the end, so the stop is recorded whichever way the pipes were read.
+    #[test]
+    fn a_stop_by_the_person_is_found_through_an_incomplete_outcome() {
+        let after = std::time::Duration::from_secs(7);
+        let failed = crate::exec::Capture::Failed { read: 3 };
+        let complete = crate::exec::Capture::Complete;
+
+        let wrapped = Outcome::StoppedByTheUser(after).with_capture(failed, complete);
+        assert!(wrapped.is_incomplete(), "{wrapped:?}");
+        assert_eq!(wrapped.stopped_by_the_user(), Some(after));
+        assert_eq!(
+            Outcome::StoppedByTheUser(after).stopped_by_the_user(),
+            Some(after)
+        );
+        assert_eq!(
+            Outcome::Stopped(after)
+                .with_capture(failed, complete)
+                .stopped_by_the_user(),
+            None
+        );
+        assert_eq!(Outcome::Succeeded.stopped_by_the_user(), None);
     }
 
     /// A planner told only that a run was stopped treats the repository as it was before the run,
@@ -2403,5 +2556,82 @@ mod tests {
                 "{name} has no verb of its own"
             );
         }
+    }
+
+    fn failed_after(read: usize) -> crate::exec::Capture {
+        crate::exec::Capture::Failed { read }
+    }
+
+    /// A run whose streams were both read to the end carries no notice that its output is
+    /// incomplete, and is described in the words of the outcome alone (RUN-13). Wrapping every
+    /// outcome rejects here.
+    #[test]
+    fn a_run_read_to_its_end_carries_no_incomplete_notice() {
+        use crate::exec::Capture::Complete;
+        for outcome in [
+            Outcome::Succeeded,
+            Outcome::Failed {
+                detail: "step 1 exited with status 3".to_string(),
+                confinement: None,
+                hardened_python: false,
+                carried_directory: None,
+            },
+        ] {
+            let said = (outcome.describe(), outcome.summary());
+            let wrapped = outcome.with_capture(Complete, Complete);
+            assert!(!wrapped.is_incomplete());
+            assert_eq!((wrapped.describe(), wrapped.summary()), said);
+        }
+    }
+
+    /// A failed capture is said to be incomplete, with the stream and how much was read, and the
+    /// way the program ended is still said after it. Dropping the notice leaves "It exited 0."
+    /// standing alone as if the output were whole; dropping the exit sentence loses the code.
+    #[test]
+    fn a_failed_capture_is_described_as_incomplete_and_keeps_how_the_run_ended() {
+        let failed = Outcome::Failed {
+            detail: "step 1 exited with status 3".to_string(),
+            confinement: None,
+            hardened_python: false,
+            carried_directory: None,
+        };
+        let said = failed
+            .clone()
+            .with_capture(failed_after(7), crate::exec::Capture::Complete)
+            .describe();
+        assert!(said.contains("incomplete"), "{said}");
+        assert!(said.contains("standard output"), "{said}");
+        assert!(said.contains("7 bytes"), "{said}");
+        assert!(!said.contains("standard error"), "{said}");
+        assert!(
+            said.contains("It failed: step 1 exited with status 3."),
+            "the exit is lost: {said}"
+        );
+
+        let clean = Outcome::Succeeded
+            .with_capture(crate::exec::Capture::Complete, failed_after(1))
+            .describe();
+        assert!(
+            clean.contains("incomplete") && clean.contains("standard error"),
+            "{clean}"
+        );
+        assert!(clean.contains("1 byte"), "{clean}");
+        assert!(clean.contains("It exited 0."), "{clean}");
+        assert!(
+            !clean.starts_with("It exited 0."),
+            "the clean sentence stands first, as if the output were whole: {clean}"
+        );
+    }
+
+    /// The line a person reads says the output is incomplete too, and says nothing of it for a run
+    /// that was read to its end.
+    #[test]
+    fn the_summary_of_a_failed_capture_says_so() {
+        let said = Outcome::Succeeded
+            .with_capture(failed_after(0), failed_after(2))
+            .summary();
+        assert!(said.contains("incomplete"), "{said}");
+        let plain = Outcome::Succeeded.summary();
+        assert!(!plain.contains("incomplete"), "{plain}");
     }
 }

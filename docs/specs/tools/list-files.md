@@ -412,7 +412,12 @@ following a link. This holds for the main walk and for the walk that checks whet
 directory holds a file the pattern selects. A directory replaced by a link after the walk listed
 it as a directory is not entered and is counted as a directory that could not be read
 ([LIST-4](#LIST-4)), and no name beneath the link is listed. Elsewhere each directory is read by
-path, and such a link is followed ([TRUST-10](../trust-map.md#TRUST-10), Known costs).
+path, and such a link is followed ([TRUST-10](../trust-map.md#TRUST-10), Known costs). A listing
+read that way says so as a fact apart from the unreadable-directory flag: its body says that a
+directory replaced by a link while it ran may have been followed and that the listing is unchecked,
+and the sentence travels beside the references when the listing is quarantined and is written on
+the line of a `list_files` step in a manifest. The fact is the platform's and holds no name, so it
+is released as the link count is. A listing on a system that anchors the walk says nothing of it.
 
 **Why.** A project's `.bravebot/skills` holds links to skills kept elsewhere, and a listing of it
 read `(no files)`. The planner took that for an empty directory and looked elsewhere for files that
@@ -428,6 +433,14 @@ count: [repo-map.md](repo-map.md).
 `verified-by: bravebot_agent::turn::a_quarantined_listing_tells_the_model_how_many_links_it_did_not_enter`
 `verified-by: bravebot_agent::turn::sentences::links_not_entered_are_counted_beside_the_reference_and_no_note_means_none`
 `verified-by: bravebot_agent::tools::tests::glob_arguments::list_files_names_every_directory_its_walk_skips`
+`verified-by: bravebot_agent::workspace::a_listing_does_not_follow_its_root_swapped_for_a_link_after_the_resolve`
+`verified-by: bravebot_agent::workspace::the_check_beneath_a_fenced_directory_does_not_follow_a_directory_swapped_for_a_link`
+`verified-by: bravebot_agent::workspace::a_listing_says_when_its_walk_is_not_anchored_and_only_then`
+`verified-by: bravebot_agent::tools::tests::editing::a_listing_read_by_path_says_so_in_its_body_and_is_not_a_cap`
+`verified-by: bravebot_agent::tools::tests::editing::a_quarantined_listing_carries_the_read_by_path_fact_beside_its_references`
+`verified-by: bravebot_agent::turn::a_quarantined_listing_read_by_path_says_so_beside_its_references`
+`verified-by: bravebot_agent::turn::sentences::a_listing_read_by_path_is_told_beside_the_reference`
+`verified-by: bravebot_agent::manifest::a_listing_step_read_by_path_says_the_list_is_unchecked`
 
 <a id="LIST-7"></a>
 ### LIST-7: a listing whose pattern selected no file says so, and names syntax the matcher lacks

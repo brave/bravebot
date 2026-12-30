@@ -1146,9 +1146,10 @@ pub fn mcp_tools_request(id: u64, request: &ToolListRequest) -> Value {
 /// and its value as JSON, as the planner wrote it. `mayStand` says whether answer 2 can be
 /// recorded; where it cannot, a front end does not offer it. `askedForPrivateArguments` says the
 /// call is asked because its arguments are private, which is why a front end that does not offer
-/// answer 2 says no stored answer covers the call. `also` is the arguments of each later call of
-/// the same round to the same tool that the answer covers, in the same shape as `arguments`, and
-/// is empty where the call is asked on its own.
+/// answer 2 says no stored answer covers the call. `askedByAClass` says a capability class asks
+/// about the tool (SERVERS-34), which such a front end says for the same reason. `also` is the
+/// arguments of each later call of the same round to the same tool that the answer covers, in the
+/// same shape as `arguments`, and is empty where the call is asked on its own.
 pub fn mcp_call_request(id: u64, request: &McpCallRequest) -> Value {
     let listed = |arguments: &[(String, String)]| -> Vec<Value> {
         arguments
@@ -1167,6 +1168,7 @@ pub fn mcp_call_request(id: u64, request: &McpCallRequest) -> Value {
         "description": request.description,
         "mayStand": request.may_stand,
         "askedForPrivateArguments": request.asked_for_private_arguments,
+        "askedByAClass": request.asked_by_a_class,
         "also": also,
     })
 }

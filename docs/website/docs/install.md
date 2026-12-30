@@ -105,7 +105,8 @@ the key and shows its fingerprint. Accept only the one above. The repository fil
 
 A package installed this way is updated with `sudo apt update && sudo apt upgrade bravebot` or
 `sudo dnf upgrade bravebot`. The startup notice gives the same line for a copy one of them
-installed.
+installed. `bravebot update --apply` runs it once you confirm
+([the reference](reference/cli.md#update) says when it can).
 
 On Windows there is a PowerShell script, for a machine with no Node on it. It needs no
 Administrator:

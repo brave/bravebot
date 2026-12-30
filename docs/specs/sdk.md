@@ -1,8 +1,21 @@
 ---
 id: SDK
-title: TypeScript SDK
+title: TypeScript and Python SDKs
 status: normative
 governs:
+  - packages/sdk-python/bravebot_sdk/__init__.py
+  - packages/sdk-python/bravebot_sdk/args.py
+  - packages/sdk-python/bravebot_sdk/errors.py
+  - packages/sdk-python/bravebot_sdk/lines.py
+  - packages/sdk-python/bravebot_sdk/process.py
+  - packages/sdk-python/bravebot_sdk/run.py
+  - packages/sdk-python/bravebot_sdk/session.py
+  - packages/sdk-python/bravebot_sdk/shapes.py
+  - packages/sdk-python/tests/test_args.py
+  - packages/sdk-python/tests/test_public_surface.py
+  - packages/sdk-python/tests/test_real_binary.py
+  - packages/sdk-python/tests/test_run.py
+  - packages/sdk-python/tests/test_session.py
   - packages/sdk/src/args.ts
   - packages/sdk/src/errors.ts
   - packages/sdk/src/index.ts
@@ -25,18 +38,21 @@ documented-by:
 
 ## Scope
 
-A TypeScript library, `packages/sdk`, that a Node program uses to run the `bravebot` command line
-and read what it writes. It starts the command as a subprocess, sends it lines, and returns typed
-events and result objects. It is not a crate, links no Rust code, and does not use the session view
+Two libraries that a program uses to run the `bravebot` command line and read what it writes: the
+TypeScript library `packages/sdk` for a Node program, and the Python library
+`packages/sdk-python` for a Python one. Each starts the command as a subprocess, sends it lines,
+and returns typed events and result objects. Neither is a crate, each links no Rust code, and neither uses the session view
 of [session-view.md](session-view.md), which `packages/agent-client` speaks. The command line it
 wraps is described in [cli.md](cli.md): the event stream is `--json-stream` and the line input is
 `--input-format lines`.
 
-The library is TypeScript only. The repository already builds, lints and tests Node packages with
-pnpm in CI, and `packages/agent-client` is the precedent for a client library kept beside the
-crates. A Python package would add a toolchain, a lockfile policy and a CI job, and is left to a
-follow-up. The package is named `@brave/bravebot-sdk` and lives in `packages/sdk`, beside
-`packages/agent-client`.
+The TypeScript package is named `@brave/bravebot-sdk` and lives in `packages/sdk`, beside
+`packages/agent-client`. The Python package is imported as `bravebot_sdk`, needs Python 3.9 or
+later and the standard library alone, and has no packaging manifest, so it has no dependency, no
+lockfile and nothing that publishes it. Its tests run in the same job as the TypeScript ones.
+
+In the clauses below, "the library" is each of the two. They write the TypeScript names, and
+[SDK-12](#SDK-12) gives the Python ones and where the two differ.
 
 The library is a client of the command line. Everything it can do is something a person can do by
 typing the same flags and lines, so the command line, and not the library, decides each permission,
@@ -259,3 +275,33 @@ is the person's declaration. The planner has no way to set one: the shape reache
 through the command line, before the first request, and no tool argument names it.
 
 `verified-by: by-construction (packages/sdk/tests/args.test.ts holds the flags answerShapes becomes and faults each refused value before any process is started; make check-sdk runs it)`
+
+<a id="SDK-12"></a>
+### SDK-12: the Python library holds the same clauses, with these names and differences
+
+SDK-1 to SDK-11 hold for `bravebot_sdk` with these names. `run` and `stream` are the one-shot
+calls, and `start_session` gives a session with `send`, `prompt`, `steer`, `stop`, `answer`,
+`next_turn`, `close` and `kill`. A session is also a context manager: leaving a `with` block closes
+it, and leaving it on an exception kills the process. An option is a keyword argument in snake case
+(`trust_input_lines`, `answer_shapes`, `on_question`), and `abort` is a `threading.Event`. The
+errors are `ArgumentError`, `ProtocolError`, `InputRefusedError` and `ProcessError`. An event and a
+result are the dictionaries the command line wrote.
+
+The library is synchronous. Output is read by threads as it arrives and held in memory until a call
+takes it. It is handled, and every callback is called, inside `run`, the
+iterator of `stream`, `prompt`, `next_turn` and `close`, on the thread that called it, so a session
+whose caller is in none of them answers no question and calls nothing. One call at a time reads a
+session: `next_turn` or `prompt` called while another is reading raises, and `close` then closes
+stdin and returns nothing. `abort` does not wait for a reading call: the process is stopped when the
+event is set, and a line sent after that raises. A callback declared `async`, or an object whose
+`__call__` is, is refused before anything is started, because nothing would await it.
+
+Turns end in the order their lines were sent, and `prompt()` returns the turn of its own line,
+keeping the turns of earlier lines for `next_turn()`. It therefore sends no probe line. With
+`trust_input_lines`, a steer the running turn did not take makes a turn the library cannot tell
+from a prompt's, and `prompt()` returns it when it ends first.
+
+**Why.** A Python program that runs one command and reads its answer needs no event loop, and a
+library that reads on the caller's thread runs no callback while the caller's own code is running.
+
+`verified-by: by-construction (packages/sdk-python/tests/test_args.py holds the exact option list and command lines and faults each refused value; test_public_surface.py holds the exported names and the methods of a session; test_run.py and test_session.py hold the envelope, the failures, the questions, the order of turns, a second reading call, an abort and an end that no call was reading and a handler that fails; test_real_binary.py holds a refusal, the words of an unvouched prompt, a question answered by position, a refused line and a stop against a real bravebot; make check-sdk runs them)`

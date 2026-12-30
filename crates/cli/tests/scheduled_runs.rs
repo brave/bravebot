@@ -97,6 +97,11 @@ impl Scratch {
     /// Runs the bravebot binary with `arguments` and the environment of `prepared`, under
     /// `script` so it has a terminal.
     fn at_a_terminal(&self, prepared: &Command, arguments: &[&str]) -> Output {
+        self.under_script(prepared, arguments).output().unwrap()
+    }
+
+    /// The command [`Self::at_a_terminal`] runs.
+    fn under_script(&self, prepared: &Command, arguments: &[&str]) -> Command {
         let quoted: Vec<String> = std::iter::once(env!("CARGO_BIN_EXE_bravebot").to_string())
             .chain(arguments.iter().map(|a| a.to_string()))
             .map(|word| format!("'{}'", word.replace('\'', "'\\''")))
@@ -113,7 +118,7 @@ impl Scratch {
             .envs(prepared.get_envs().filter_map(|(k, v)| Some((k, v?))))
             .current_dir(self.path.join("work"))
             .stdin(Stdio::null());
-        command.output().unwrap()
+        command
     }
 }
 
@@ -2377,4 +2382,515 @@ fn a_firing_whose_ledger_cannot_be_read_fails_to_start_and_runs_nothing() {
         "nonsense\n",
         "the ledger was rewritten"
     );
+}
+
+fn entry_text(scratch: &Scratch, id: &str) -> String {
+    std::fs::read_to_string(scratch.state().join(format!("{id}.entry"))).unwrap()
+}
+
+fn prompt_text(scratch: &Scratch, id: &str) -> String {
+    std::fs::read_to_string(scratch.state().join(format!("{id}.prompt"))).unwrap()
+}
+
+/// The entry's file without the lines an edit of `changed` rewrites.
+fn kept_lines(text: &str, changed: &[&str]) -> Vec<String> {
+    text.lines()
+        .filter(|line| {
+            !changed
+                .iter()
+                .any(|key| line.starts_with(&format!("{key}=")))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// The times the scheduler now holds for entry 1.
+fn registered(scratch: &Scratch, scheduler: &str) -> String {
+    let file = |path: &str| std::fs::read_to_string(scratch.path.join("home").join(path)).unwrap();
+    match scheduler {
+        "crontab" => scratch.table(),
+        "launchd" => file("Library/LaunchAgents/com.brave.bravebot.schedule.1.plist"),
+        _ => file(".config/systemd/user/bravebot-schedule-1.timer"),
+    }
+}
+
+/// SCHEDULE-15: an edit of the expression, the prompt or both keeps the id, every other line of
+/// the entry and the files beside it, and leaves one registration that names the new times.
+#[test]
+fn an_edit_replaces_only_what_it_names_under_every_scheduler() {
+    for (scheduler, old, new) in [
+        ("crontab", "0 9 * * 1-5 ", "30 17 * * * "),
+        ("launchd", "<integer>9</integer>", "<integer>17</integer>"),
+        ("systemd", "09:00:00", "17:30:00"),
+    ] {
+        let scratch = Scratch::new(&format!("schedule-edit-{scheduler}"));
+        let output = added(
+            &scratch,
+            &[
+                "--scheduler",
+                scheduler,
+                "--quiet",
+                "--cap",
+                "5000",
+                "--per",
+                "day",
+                "--zone",
+                "UTC",
+                "--deliver-to",
+                "/bin/cat",
+                "--accept-edits",
+            ],
+        );
+        assert!(
+            out(&output).contains("Added schedule 1."),
+            "{}",
+            out(&output)
+        );
+        let state = [
+            ("1.history", "100 0 - delivered 7\n"),
+            ("1.paused", ""),
+            ("1.pending", "Which branch?\n"),
+            ("1.spent", "spent=12\n"),
+        ];
+        for (file, text) in state {
+            std::fs::write(scratch.state().join(file), text).unwrap();
+        }
+        let before = entry_text(&scratch, "1");
+        assert!(registered(&scratch, scheduler).contains(old), "{scheduler}");
+
+        // The prompt alone leaves the scheduler's job as it was.
+        let job = registered(&scratch, scheduler);
+        let log = scratch.tool_log();
+        let output =
+            scratch.run_at_a_terminal(&["schedule", "edit", "1", "--prompt", "count the issues"]);
+        assert!(output.status.success(), "{scheduler}: {}", out(&output));
+        assert!(out(&output).contains("Edited schedule 1, now at revision 2."));
+        assert_eq!(prompt_text(&scratch, "1"), "count the issues");
+        assert_eq!(registered(&scratch, scheduler), job, "{scheduler}");
+        assert_eq!(scratch.tool_log(), log, "{scheduler}");
+        assert_eq!(
+            kept_lines(&entry_text(&scratch, "1"), &["revision"]),
+            kept_lines(&before, &[])
+        );
+
+        // The expression alone leaves the prompt.
+        let output = scratch.run_at_a_terminal(&["schedule", "edit", "1", "--cron", "30 17 * * *"]);
+        assert!(output.status.success(), "{scheduler}: {}", out(&output));
+        assert_eq!(prompt_text(&scratch, "1"), "count the issues");
+        let job = registered(&scratch, scheduler);
+        assert!(
+            job.contains(new) && !job.contains(old),
+            "{scheduler}: {job}"
+        );
+        assert_eq!(
+            kept_lines(&entry_text(&scratch, "1"), &["cron", "revision"]),
+            kept_lines(&before, &["cron"])
+        );
+        assert!(entry_text(&scratch, "1").contains("cron=30 17 * * *\n"));
+
+        // Both at once, against the revision that was just shown.
+        let output = scratch.run_at_a_terminal(&[
+            "schedule",
+            "edit",
+            "1",
+            "--revision",
+            "3",
+            "--prompt",
+            "count the pull requests",
+            "--cron",
+            "0 9 * * 1-5",
+        ]);
+        assert!(output.status.success(), "{scheduler}: {}", out(&output));
+        assert_eq!(prompt_text(&scratch, "1"), "count the pull requests");
+        assert!(registered(&scratch, scheduler).contains(old), "{scheduler}");
+
+        for (file, text) in state {
+            assert_eq!(
+                std::fs::read_to_string(scratch.state().join(file)).unwrap(),
+                text,
+                "{scheduler}: {file}"
+            );
+        }
+        assert_eq!(
+            scratch.table().lines().count(),
+            usize::from(scheduler == "crontab")
+        );
+        assert!(!scratch.state().join("2.entry").exists());
+        let listed = out(&scratch.run(&["schedule", "list"]));
+        assert!(listed.starts_with("1  0 9 * * 1-5  "), "{listed}");
+        assert!(listed.contains("  revision 4  "), "{listed}");
+    }
+}
+
+/// SCHEDULE-15: a refused edit writes neither the entry, its prompt nor the scheduler's job.
+#[test]
+fn a_refused_edit_changes_nothing() {
+    let scratch = Scratch::new("schedule-edit-refused");
+    added(&scratch, &[]);
+    let held = || {
+        (
+            entry_text(&scratch, "1"),
+            prompt_text(&scratch, "1"),
+            scratch.table(),
+        )
+    };
+    let before = held();
+    for line in [
+        &["1"][..],
+        &["1", "--revision", "1"],
+        &["1", "--prompt"],
+        &["1", "--prompt", "a", "--prompt", "b"],
+        &["1", "--cron", "* * * * *", "--cron", "* * * * *"],
+        &["1", "--prompt", "a", "--dir", "/"],
+        &["1", "--prompt", "a", "--accept-edits"],
+        &["1", "--prompt", "a", "--revision", "0"],
+        &["1", "--prompt", "a", "--revision", "one"],
+        &["1", "--prompt", "a", "--revision", "2"],
+        &["1", "--prompt", "   "],
+        &["1", "--prompt", "a", "--cron", "61 * * * *"],
+        &["2", "--prompt", "a"],
+        &["../1", "--prompt", "a"],
+    ] {
+        let mut arguments = vec!["schedule", "edit"];
+        arguments.extend_from_slice(line);
+        let output = scratch.run_at_a_terminal(&arguments);
+        assert_eq!(output.status.code(), Some(2), "{line:?}: {}", out(&output));
+        assert_eq!(held(), before, "{line:?}");
+    }
+    // A run's tool has no terminal.
+    let output = scratch.run(&["schedule", "edit", "1", "--prompt", "a"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(held(), before);
+}
+
+/// SCHEDULE-15: a scheduler that takes no new job is given the old one again, and the entry and
+/// its prompt are put back.
+#[test]
+fn an_edit_the_scheduler_refuses_leaves_the_old_registration_and_entry() {
+    use std::os::unix::fs::PermissionsExt;
+    for (scheduler, program, refuses) in [
+        // Each refuses the new job once and takes what follows.
+        (
+            "crontab",
+            "crontab",
+            "case \"$1\" in\n -l) /bin/cat \"$CRONTAB_FILE\" ;;\n -) [ -f \"$CRONTAB_FILE.refused\" ] || { : > \"$CRONTAB_FILE.refused\"; exit 1; }; /bin/cat > \"$CRONTAB_FILE\" ;;\nesac",
+        ),
+        (
+            "launchd",
+            "launchctl",
+            "echo \"launchctl $*\" >> \"$TOOL_LOG\"\n[ \"$1\" = load ] && [ ! -f \"$TOOL_LOG.refused\" ] && { : > \"$TOOL_LOG.refused\"; exit 1; }\nexit 0",
+        ),
+        (
+            "systemd",
+            "systemctl",
+            "echo \"systemctl $*\" >> \"$TOOL_LOG\"\n[ \"$2\" = restart ] && [ ! -f \"$TOOL_LOG.refused\" ] && { : > \"$TOOL_LOG.refused\"; exit 1; }\nexit 0",
+        ),
+    ] {
+        let scratch = Scratch::new(&format!("schedule-edit-rollback-{scheduler}"));
+        assert!(
+            added(&scratch, &["--scheduler", scheduler])
+                .status
+                .success()
+        );
+        let stand_in = scratch.path.join("bin").join(program);
+        std::fs::write(&stand_in, format!("#!/bin/sh\n{refuses}\n")).unwrap();
+        std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let held = || {
+            (
+                entry_text(&scratch, "1"),
+                prompt_text(&scratch, "1"),
+                registered(&scratch, scheduler),
+            )
+        };
+        let before = held();
+
+        let output = scratch.run_at_a_terminal(&[
+            "schedule",
+            "edit",
+            "1",
+            "--cron",
+            "30 17 * * *",
+            "--prompt",
+            "count the issues",
+        ]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{scheduler}: {}",
+            out(&output)
+        );
+        assert!(out(&output).contains("is as it was"), "{}", out(&output));
+        assert_eq!(held(), before, "{scheduler}");
+        let log = scratch.tool_log();
+        if scheduler == "launchd" {
+            assert_eq!(log.matches("launchctl load -w").count(), 3, "{log}");
+        }
+        if scheduler == "systemd" {
+            assert_eq!(log.matches("systemctl --user restart").count(), 2, "{log}");
+        }
+    }
+}
+
+/// SCHEDULE-15: where the scheduler takes neither the new job nor the old one, the sentence says so
+/// and the entry is still put back.
+#[test]
+fn an_edit_that_cannot_restore_the_job_says_so_and_keeps_the_entry() {
+    let scratch = Scratch::new("schedule-edit-unrestored");
+    assert!(
+        added(&scratch, &["--scheduler", "systemd"])
+            .status
+            .success()
+    );
+    let before = entry_text(&scratch, "1");
+    let arguments = ["schedule", "edit", "1", "--cron", "30 17 * * *"];
+    let mut command = scratch.command(&arguments);
+    command.env("TOOL_STATUS", "1");
+    let output = scratch.at_a_terminal(&command, &arguments);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert!(
+        out(&output).contains("nor the old one back"),
+        "{}",
+        out(&output)
+    );
+    assert_eq!(entry_text(&scratch, "1"), before);
+}
+
+/// SCHEDULE-15: unloading a launchd job stops the run it started, so the expression of an entry
+/// that is running is left as it is. The prompt, which the next firing reads, is not held back.
+#[test]
+fn the_expression_of_a_running_launchd_entry_is_not_replaced() {
+    let scratch = Scratch::new("schedule-edit-running");
+    assert!(
+        added(&scratch, &["--scheduler", "launchd"])
+            .status
+            .success()
+    );
+    let lock = std::fs::File::create(scratch.state().join("1.lock")).unwrap();
+    lock.lock().unwrap();
+    let log = scratch.tool_log();
+
+    let output = scratch.run_at_a_terminal(&["schedule", "edit", "1", "--cron", "30 17 * * *"]);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    assert!(out(&output).contains("is running"), "{}", out(&output));
+    assert_eq!(scratch.tool_log(), log);
+    assert!(entry_text(&scratch, "1").contains("cron=0 9 * * 1-5\n"));
+
+    let output = scratch.run_at_a_terminal(&["schedule", "edit", "1", "--prompt", "next"]);
+    assert!(output.status.success(), "{}", out(&output));
+}
+
+/// SCHEDULE-15: `edit` is what changes the prompt of an entry that may write, and it is typed on
+/// the command line. The session's refusal of the same line is held in the crate.
+#[test]
+fn an_edit_from_the_command_line_changes_the_prompt_of_an_entry_that_may_write() {
+    let scratch = Scratch::new("schedule-edit-writes");
+    added(&scratch, &["--accept-edits"]);
+    added(&scratch, &["--dangerously-skip-permissions"]);
+    for id in ["1", "2"] {
+        let before = entry_text(&scratch, id);
+        let output =
+            scratch.run_at_a_terminal(&["schedule", "edit", id, "--prompt", "from a terminal"]);
+        assert!(output.status.success(), "{}", out(&output));
+        assert_eq!(prompt_text(&scratch, id), "from a terminal");
+        assert_eq!(
+            kept_lines(&entry_text(&scratch, id), &["revision"]),
+            kept_lines(&before, &[])
+        );
+    }
+}
+
+/// SCHEDULE-15: a `/schedule edit` line reaches the session's rule: the expression of any entry
+/// changes, and the prompt only of one that reads. Rejects a session routed to the command line's
+/// `edit`. The test binary runs again so that `in_session` finds the scratch home and stand-ins.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_reads() {
+    const TEST: &str =
+        "a_session_edits_the_expression_of_any_entry_and_the_prompt_only_of_one_that_reads";
+    const CHILD: &str = "BRAVEBOT_TEST_SCHEDULE_SESSION_EDIT";
+
+    if std::env::var_os(CHILD).is_some() {
+        for (id, flag, value, done) in [
+            ("1", "--prompt", "from a session", false),
+            ("1", "--cron", "30 17 * * *", true),
+            ("2", "--prompt", "from a session", true),
+        ] {
+            let reply = match bravebot_schedule::in_session(
+                &words(&["edit", id, flag, value]),
+                bravebot_schedule::TypedLine::of_a_person(),
+                Path::new("."),
+            ) {
+                bravebot_schedule::InSession::Ended(reply) => reply,
+                bravebot_schedule::InSession::Running(_) => panic!("edit started a run"),
+            };
+            assert_eq!(
+                reply.outcome == bravebot_schedule::Outcome::Done,
+                done,
+                "{id} {flag}: {:?}",
+                reply.err
+            );
+        }
+        return;
+    }
+
+    let scratch = Scratch::new("schedule-edit-session");
+    added(&scratch, &["--accept-edits"]);
+    added(&scratch, &[]);
+    let prepared = scratch.command(&[]);
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
+        .env_clear()
+        .envs(prepared.get_envs().filter_map(|(k, v)| Some((k, v?))))
+        .env(CHILD, "1")
+        .current_dir(scratch.path.join("work"))
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}{}",
+        out(&child),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert_eq!(prompt_text(&scratch, "1"), "list merged pull requests");
+    assert!(entry_text(&scratch, "1").contains("cron=30 17 * * *\n"));
+    assert_eq!(prompt_text(&scratch, "2"), "from a session");
+}
+
+/// SCHEDULE-15: the window changes a prompt but no expression, whose job would name a program that
+/// cannot serve `run-now`. Rejects a window that takes `--cron`, alone or beside a prompt, and one
+/// that refuses every `edit`. The test binary runs
+/// again so that a window that does take it rewrites a scratch entry and not the developer's.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn the_window_changes_no_expression() {
+    const TEST: &str = "the_window_changes_no_expression";
+    const CHILD: &str = "BRAVEBOT_TEST_SCHEDULE_WINDOW_EDIT";
+
+    if std::env::var_os(CHILD).is_some() {
+        for extra in [&[][..], &["--prompt", "x"][..]] {
+            let mut line = words(&["edit", "1", "--cron", "30 17 * * *"]);
+            line.extend(words(extra));
+            let reply = match bravebot_schedule::in_window(
+                &line,
+                bravebot_schedule::TypedLine::of_a_person(),
+                Path::new("."),
+            ) {
+                bravebot_schedule::InSession::Ended(reply) => reply,
+                bravebot_schedule::InSession::Running(_) => panic!("edit started a run"),
+            };
+            assert_eq!(reply.outcome, bravebot_schedule::Outcome::Argument);
+            let said = reply.err.unwrap_or_default();
+            assert!(said.contains("not changed from the window"), "{said}");
+        }
+        let reply = match bravebot_schedule::in_window(
+            &words(&["edit", "1", "--prompt", "from the window"]),
+            bravebot_schedule::TypedLine::of_a_person(),
+            Path::new("."),
+        ) {
+            bravebot_schedule::InSession::Ended(reply) => reply,
+            bravebot_schedule::InSession::Running(_) => panic!("edit started a run"),
+        };
+        assert_eq!(
+            reply.outcome,
+            bravebot_schedule::Outcome::Done,
+            "{:?}",
+            reply.err
+        );
+        return;
+    }
+
+    let scratch = Scratch::new("schedule-edit-window");
+    added(&scratch, &[]);
+    let before = entry_text(&scratch, "1");
+    let prepared = scratch.command(&[]);
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
+        .env_clear()
+        .envs(prepared.get_envs().filter_map(|(k, v)| Some((k, v?))))
+        .env(CHILD, "1")
+        .current_dir(scratch.path.join("work"))
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}{}",
+        out(&child),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert_eq!(
+        kept_lines(&entry_text(&scratch, "1"), &["revision"]),
+        kept_lines(&before, &[])
+    );
+    assert_eq!(prompt_text(&scratch, "1"), "from the window");
+}
+
+fn started(command: &mut Command) -> std::process::Child {
+    command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// What `child` printed, or a failure where it has not ended within a deadline.
+#[expect(
+    clippy::let_underscore_must_use,
+    clippy::panic,
+    reason = "a test fails by panicking, and the child may have ended already"
+)]
+fn finished(mut child: std::process::Child, what: &str) -> Output {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{what} did not end");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.wait_with_output().unwrap()
+}
+
+/// SCHEDULE-15: `edit` and `remove` wait for the lock a change holds, and `edit` then reads what
+/// that change left. Rejects an edit made from an earlier reading and a remove that does not wait.
+#[test]
+fn an_edit_and_a_remove_wait_for_a_change_under_way() {
+    let scratch = Scratch::new("schedule-edit-lock");
+    added(&scratch, &[]);
+    let before = entry_text(&scratch, "1");
+    let lock = std::fs::File::create(scratch.state().join("changes.lock")).unwrap();
+    // Long enough that a command which does not wait has finished.
+    let pause = std::time::Duration::from_secs(3);
+    let edit = [
+        "schedule",
+        "edit",
+        "1",
+        "--revision",
+        "2",
+        "--prompt",
+        "new",
+    ];
+
+    lock.lock().unwrap();
+    let running = started(&mut scratch.under_script(&scratch.command(&edit), &edit));
+    std::thread::sleep(pause);
+    let wrote = std::fs::write(
+        scratch.state().join("1.entry"),
+        format!("{before}revision=2\n"),
+    );
+    lock.unlock().unwrap();
+    wrote.unwrap();
+    let output = finished(running, "edit");
+    assert!(output.status.success(), "{}", out(&output));
+    assert!(entry_text(&scratch, "1").ends_with("revision=3\n"));
+
+    lock.lock().unwrap();
+    let running = started(&mut scratch.command(&["schedule", "remove", "1"]));
+    std::thread::sleep(pause);
+    let waited = scratch.state().join("1.entry").exists();
+    lock.unlock().unwrap();
+    let output = finished(running, "remove");
+    assert!(waited, "remove did not wait");
+    assert!(output.status.success(), "{}", out(&output));
+    assert!(!scratch.state().join("1.entry").exists());
 }

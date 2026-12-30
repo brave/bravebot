@@ -101,6 +101,7 @@ fn work_labelled(
             may_delegate: false,
             in_checkout: false,
             kind: "reader",
+            id: bravebot_core::delegate::DelegateId::nth(1),
         });
         tools.team = mail.map(|mail| Team::new(Arc::clone(mail), own, DelegateId::nth(number)));
         dispatch(
@@ -435,6 +436,7 @@ fn a_message_cannot_create_claim_or_complete_an_item() {
             may_delegate: false,
             in_checkout: false,
             kind: "reader",
+            id: bravebot_core::delegate::DelegateId::nth(1),
         });
         tools.team = Some(Team::new(Arc::clone(&mail), "peer-1", DelegateId::nth(1)));
         dispatch(

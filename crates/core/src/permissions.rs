@@ -937,6 +937,9 @@ pub struct Permissions {
     /// the person wrote listed some. Prose for a model to read: nothing in this struct, and no
     /// gate, reads an entry, and an entry allows, denies and asks nothing.
     auto_environment: Vec<String>,
+    /// The capability classes the person declared (SERVERS-34). Read only where a delegate
+    /// definition names one, and only to take a server's tools away or to ask about them.
+    mcp_classes: Vec<crate::mcp_class::McpClass>,
 }
 
 impl Permissions {
@@ -951,6 +954,19 @@ impl Permissions {
     pub fn with_auto_environment(mut self, entries: Vec<String>) -> Self {
         self.auto_environment = entries;
         self
+    }
+
+    /// These permissions carrying the capability classes the person declared (SERVERS-34). They
+    /// change no rule.
+    #[must_use]
+    pub fn with_mcp_classes(mut self, classes: Vec<crate::mcp_class::McpClass>) -> Self {
+        self.mcp_classes = classes;
+        self
+    }
+
+    /// The class declared as `name`, where one is.
+    pub(crate) fn mcp_class(&self, name: &str) -> Option<&crate::mcp_class::McpClass> {
+        self.mcp_classes.iter().find(|class| class.name() == name)
     }
 
     /// The person's description of their environment, one entry each.
@@ -1010,6 +1026,7 @@ impl Permissions {
             case: anchors.case.clone(),
             private_values: crate::private_values::PrivateValues::default(),
             auto_environment: Vec::new(),
+            mcp_classes: Vec::new(),
         };
         (permissions, rejected)
     }
@@ -1639,18 +1656,31 @@ fn is_host_name(name: &str) -> bool {
 /// called, `weather:get_*` included, since the names are matched whole: kept, a deny rule like that
 /// would read as protection that is not there, so it is refused where it is read.
 fn tool_pattern(specifier: &str) -> Option<Pattern> {
-    let word = |text: &str| {
-        !text.is_empty()
-            && text
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-    };
-    let alias = |text: &str| word(text) && text.starts_with(|c: char| c.is_ascii_alphanumeric());
+    server_and_tool(specifier).map(|(server, tool)| match tool {
+        None => Pattern::Server(server.to_string()),
+        Some(tool) => Pattern::Tool(server.to_string(), tool.to_string()),
+    })
+}
+
+/// Whether `text` is spelled as a server's tool word is, letters, digits, `-` and `_`.
+pub(crate) fn is_a_tool_word(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// The server and the tool an `Mcp` specifier or a class entry names, with no tool for every tool
+/// of the server, and `None` where it names neither.
+pub(crate) fn server_and_tool(specifier: &str) -> Option<(&str, Option<&str>)> {
+    let alias =
+        |text: &str| is_a_tool_word(text) && text.starts_with(|c: char| c.is_ascii_alphanumeric());
     match specifier.split_once(':') {
-        None => alias(specifier).then(|| Pattern::Server(specifier.to_string())),
-        Some((server, "*")) => alias(server).then(|| Pattern::Server(server.to_string())),
-        Some((server, tool)) => (alias(server) && word(tool))
-            .then(|| Pattern::Tool(server.to_string(), tool.to_string())),
+        None => alias(specifier).then_some((specifier, None)),
+        Some((server, "*")) => alias(server).then_some((server, None)),
+        Some((server, tool)) => {
+            (alias(server) && is_a_tool_word(tool)).then_some((server, Some(tool)))
+        }
     }
 }
 

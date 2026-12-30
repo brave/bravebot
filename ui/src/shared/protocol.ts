@@ -1345,9 +1345,10 @@ export interface McpToolsRequest {
  * JSON, as the model wrote it. Three answers: no, yes, and yes without asking again about this
  * tool in this project, which is `remember` on the reply and offered only where `mayStand`.
  * `askedForPrivateArguments` says the call is asked because its arguments are private, which is
- * why `mayStand` is false for it: no stored answer covers such a call. `also` is the arguments of
- * each later call of the same round to the same tool that the answer covers, empty where the call
- * is asked on its own.
+ * why `mayStand` is false for it: no stored answer covers such a call. `askedByAClass` says a
+ * capability class asks about the tool, which is the other such case (SERVERS-34). `also` is the
+ * arguments of each later call of the same round to the same tool that the answer covers, empty
+ * where the call is asked on its own.
  */
 export interface McpCallRequest {
   request: number
@@ -1358,6 +1359,7 @@ export interface McpCallRequest {
   description: string | null
   mayStand: boolean
   askedForPrivateArguments: boolean
+  askedByAClass: boolean
   also: { name: string; value: string }[][]
 }
 

@@ -64,6 +64,7 @@ pub mod loops;
 pub mod manifest_run;
 pub mod markdown;
 pub mod mcp_command;
+pub mod memory_command;
 pub mod memory_view;
 pub mod model_prompt;
 mod notify;

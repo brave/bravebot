@@ -219,6 +219,44 @@ fn a_save_from_the_view_leaves_the_session_record_as_it_was() {
     );
 }
 
+/// BOT-13, MEMORY-15. A memory the person withdrew is shown as withdrawn and inside the margin,
+/// though the map trusts it, and goes back to kept and outside the margin once restored.
+#[test]
+fn a_withdrawn_memory_is_shown_as_withdrawn_inside_the_margin() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("work");
+    std::fs::create_dir_all(folder.join(".bravebot/memory")).unwrap();
+    std::fs::write(folder.join(".bravebot/memory/keeper.md"), "kept notes").unwrap();
+    let home = scratch.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    let workspace = bravebot_agent::Workspace::new(&folder).unwrap();
+    let trusting = trust_everything(workspace.root());
+    let row = row(Some("keeper"), folder.to_str().unwrap(), Vec::new());
+    let margin_of = |shown: &Shown| {
+        memory_view::lines(shown, 40).iter().any(|line| {
+            line.spans
+                .iter()
+                .any(|span| span.content.contains(QUARANTINE_BAR))
+        })
+    };
+
+    memory::withdraw(&workspace, &home, "keeper").unwrap();
+    let withdrawn = memory_view::load(&row, &folder, &trusting, Some(&home)).unwrap();
+    assert_eq!(withdrawn.standing, Standing::Withdrawn);
+    assert!(
+        margin_of(&withdrawn),
+        "a withdrawn memory was drawn outside the margin"
+    );
+
+    memory::restore(&workspace, &home, "keeper").unwrap();
+    let restored = memory_view::load(&row, &folder, &trusting, Some(&home)).unwrap();
+    assert_eq!(restored.standing, Standing::Kept);
+    assert!(
+        !margin_of(&restored),
+        "a restored memory was drawn inside the margin"
+    );
+}
+
 /// BOT-13. A save while a turn of the bot runs is refused and writes nothing.
 #[test]
 fn a_save_while_a_turn_runs_is_refused() {

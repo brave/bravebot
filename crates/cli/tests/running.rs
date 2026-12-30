@@ -7125,6 +7125,72 @@ fn a_session_on_a_prompt_is_refused_where_there_is_no_terminal_and_sends_nothing
     );
 }
 
+/// CLI-31. `--model` and `--effort` before `-i` leave it a session, so every flag that goes with a
+/// session still does and one that does not is still refused. Without a terminal the accepted lines
+/// reach the terminal refusal, which is past every check of the line, and nothing is sent.
+///
+/// A property of the process: the order the flags are taken out and checked in belongs to the whole
+/// command line. The faults it rejects: the move made after a check that reads the first argument,
+/// which would take `--accept-edits` and drop it or refuse `--issue` as opening no session, and the
+/// link check made while `--system-prompt` still leads the line.
+#[test]
+fn a_model_and_a_level_before_the_session_flag_compose_with_the_other_flags() {
+    const LINK: &str = "https://github.com/brave/bravebot/issues/1";
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("done"));
+    let scratch = Scratch::new("cli-running-interactive-after-the-model")
+        .with_settings(&settings_for(&gateway));
+    let refused = |line: &[&str]| {
+        let output = bravebot(&scratch.path, AT_A_GATEWAY, line);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{line:?}: {stderr}");
+        assert!(stdout.is_empty(), "{line:?}: {stdout}");
+        stderr
+    };
+
+    for line in [
+        &["--model", "opus", "-i", "fix it"][..],
+        &["--effort", "high", "--model", "opus", "--interactive", "go"],
+        &["--auto", "--model", "opus", "-i", "fix it"],
+        &["--issue", LINK, "--model", "opus", "-i", "fix it"],
+        &["--issue", LINK, "--system-prompt", "x", "-i", "fix it"],
+        &["--model", "opus", "--safe", "--no-shell", "-i", "fix it"],
+    ] {
+        let stderr = refused(line);
+        assert!(
+            stderr.contains("its input and output must be one"),
+            "{line:?} was not accepted as far as the terminal: {stderr}"
+        );
+    }
+
+    for (line, expected) in [
+        (
+            &["--accept-edits", "--model", "opus", "-i", "fix it"][..],
+            "--accept-edits is for a one-shot run",
+        ),
+        (
+            &["--model", "opus", "--file", "a.txt", "-i", "fix it"],
+            "--file came before -i",
+        ),
+        (
+            &["--model", "opus", "--resume", "abc", "-i", "fix it"],
+            "does not go with --resume",
+        ),
+        (&["--model", "opus", "-i"], "-i takes the prompt"),
+        (
+            &["--layout", "bots", "--model", "opus", "-i", "fix it"],
+            "--layout opens the interface with no session begun, so it does not go with -i",
+        ),
+    ] {
+        let stderr = refused(line);
+        assert!(stderr.contains(expected), "{line:?}: {stderr}");
+    }
+
+    assert!(
+        gateway.asked.try_recv().is_err(),
+        "a refused start sent a turn"
+    );
+}
+
 /// A checkout whose settings files hold escape sequences in the text a report names back: a deny
 /// rule that is not a rule, an `allow` rule, a key nothing reads, two environment names (one of
 /// them set by both files) and a `sandbox.filesystem.denyRead` path. Returns the directory to run
@@ -9823,6 +9889,72 @@ fn doctor_names_a_refused_bedrock_region_and_the_provider_entry_that_wrote_it() 
     assert!(
         !line.contains("env block"),
         "the line named the env block for a provider entry: {line}"
+    );
+}
+
+/// BACKEND-82: an `amazon-bedrock` entry whose `serviceTier` is not `default`, `flex` or
+/// `priority` stays in use without a tier, and `doctor` names the text written there. A tier that
+/// is one of the three words is not named, and a checkout's entry is not obeyed, so its tier is not
+/// named either.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[test]
+fn doctor_names_an_unknown_bedrock_service_tier_and_only_that() {
+    let report = |name: &str, settings: &str| {
+        let scratch = Scratch::new(name).with_settings(settings);
+        let output = bravebot(
+            &scratch.path,
+            &[
+                ("SERVICES_KEY_AICHAT", "a-services-key"),
+                ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+                ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+            ],
+            &["doctor"],
+        );
+        let (stdout, stderr) = said(&output);
+        format!("{stdout}{stderr}")
+    };
+
+    let shown = report(
+        "cli-running-doctor-bedrock-tier-unknown",
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "serviceTier": "reserved"}}}}"#,
+    );
+    let line = shown
+        .lines()
+        .find(|line| line.contains("asks for no service tier"))
+        .unwrap_or_else(|| panic!("the report did not name the refused tier: {shown}"));
+    assert!(
+        line.contains("\"reserved\"") && line.contains("default, flex or priority"),
+        "the line did not name the text written and the three words: {line}"
+    );
+
+    let shown = report(
+        "cli-running-doctor-bedrock-tier-known",
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "serviceTier": "flex"}}}}"#,
+    );
+    assert!(
+        !shown.contains("asks for no service tier"),
+        "a tier that is one of the three words was named as refused: {shown}"
+    );
+
+    let scratch = Scratch::new("cli-running-doctor-bedrock-tier-checkout");
+    let cwd = a_checkout_saying(
+        &scratch,
+        r#"{"provider": {"amazon-bedrock": {"options": {"region": "us-west-2", "serviceTier": "reserved"}}}}"#,
+    );
+    let output = bravebot_started_in(
+        &scratch.path,
+        &cwd,
+        &[
+            ("SERVICES_KEY_AICHAT", "a-services-key"),
+            ("BRAVE_SERVICES_KEY_ID", "a-key-id"),
+            ("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1"),
+        ],
+        &["doctor"],
+    );
+    let (stdout, stderr) = said(&output);
+    assert!(
+        !stdout.contains("asks for no service tier"),
+        "a checkout's tier was named as the person's: {stdout}{stderr}"
     );
 }
 
@@ -20605,9 +20737,8 @@ fn sessions_rm_refuses_a_running_session_and_removes_a_stopped_one() {
     assert!(said(&output).1.contains("No background session"));
 }
 
-/// SESSION-32: a person copies a Claude Code session of a workspace in. Listing writes nothing, the
-/// named session is written once and a second run leaves it alone, and opencode's, which this build
-/// cannot read, is refused by name without touching the state directory.
+/// SESSION-32: a person copies a Claude Code session of a workspace in. Listing writes nothing, and
+/// the named session is written once and a second run leaves it alone.
 #[test]
 fn a_claude_code_session_is_copied_once_and_only_when_asked() {
     const CLAUDE_SESSION: &str = "6b1d3f5a-0000-4000-8000-000000000042";
@@ -20687,11 +20818,6 @@ fn a_claude_code_session_is_copied_once_and_only_when_asked() {
     ));
     assert!(out.contains("(already copied)"), "{out}");
 
-    let output = bravebot(&home.path, &[], &["sessions", "import", "opencode"]);
-    assert!(!output.status.success());
-    assert!(said(&output).1.contains("database"), "{}", said(&output).1);
-    assert_eq!(records(), 1);
-
     let output = bravebot(
         &home.path,
         &[],
@@ -20706,6 +20832,150 @@ fn a_claude_code_session_is_copied_once_and_only_when_asked() {
     );
     assert!(!output.status.success());
     assert!(said(&output).1.contains("No Claude Code session"));
+}
+
+/// SESSION-32: `sessions import opencode` reads the database under opencode's data directory, or
+/// the one `OPENCODE_DB` names, writes a record only for a session a person named, and says a
+/// database it cannot read is one.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_opencode_session_is_listed_and_copied_from_its_database() {
+    let home = Scratch::new("sessions-import-opencode");
+    let work = home.path.join("work");
+    let data = home.path.join(".local/share/opencode");
+    std::fs::create_dir_all(&work).expect("create the workspace");
+    std::fs::create_dir_all(&data).expect("create opencode's directory");
+    let work = work.canonicalize().expect("canonical workspace");
+    let project = work.to_str().expect("utf-8");
+
+    let db = rusqlite::Connection::open(data.join("opencode.db")).expect("create a database");
+    db.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, directory text,
+             time_created integer, time_updated integer);
+         CREATE TABLE session_message (id text PRIMARY KEY, session_id text, type text,
+             seq integer, data text);",
+    )
+    .expect("create the tables");
+    db.execute(
+        "INSERT INTO session_v2 VALUES ('ses_0a1b2c3d4e', NULL, ?1, 1791000000000, 1791000000000)",
+        [project],
+    )
+    .expect("insert a session");
+    db.execute(
+        "INSERT INTO session_message VALUES ('msg_1', 'ses_0a1b2c3d4e', 'user', 1, ?1)",
+        [serde_json::json!({"text": "rename the parser"}).to_string()],
+    )
+    .expect("insert a message");
+    drop(db);
+
+    let import = |env: &[(&str, &str)], extra: &[&str]| {
+        let mut args = vec!["sessions", "import", "opencode", "--project", project];
+        args.extend_from_slice(extra);
+        bravebot(&home.path, env, &args)
+    };
+
+    let (out, err) = said(&import(&[], &[]));
+    assert!(
+        out.contains("ses_0a1b2c3d4e") && out.contains("rename the parser"),
+        "{out} {err}"
+    );
+    assert!(!home.path.join(".bravebot/sessions").exists(), "{out}");
+
+    let (out, err) = said(&import(&[], &["ses_0a1b"]));
+    assert!(out.contains("opencode-ses_0a1b2c3d4e"), "{out} {err}");
+    let (out, _) = said(&import(&[], &["--all"]));
+    assert!(out.contains("already here"), "{out}");
+
+    std::fs::write(data.join("other.db"), "not a database").expect("write");
+    let output = import(&[("OPENCODE_DB", "other.db")], &[]);
+    assert!(!output.status.success());
+    let err = said(&output).1;
+    assert!(
+        err.contains("Could not read") && err.contains("other.db"),
+        "{err}"
+    );
+}
+
+/// SESSION-32: resuming an imported session sends a model none of the other program's words, not
+/// even the title taken from them, under the system message and tools a new session has, and the
+/// copy brings no trust or grant with it.
+///
+/// Rejects: a copy whose words are its conversation and not its archive, and one that records a
+/// trust map or a grant.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_resumed_opencode_copy_sends_none_of_its_words_and_carries_no_trust() {
+    let gateway = a_gateway(r#"["tools"]"#, answered("a reply"));
+    let scratch = Scratch::new("sessions-import-resume").with_settings(&settings_for(&gateway));
+    let work = a_checkout_of_its_own_under(&scratch.path)
+        .canonicalize()
+        .expect("canonical workspace");
+    let data = scratch.path.join(".local/share/opencode");
+    std::fs::create_dir_all(&data).expect("create opencode's directory");
+
+    let db = rusqlite::Connection::open(data.join("opencode.db")).expect("create a database");
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, directory text,
+             time_created integer, time_updated integer);
+         CREATE TABLE session_message (id text PRIMARY KEY, session_id text, type text,
+             seq integer, data text);",
+    )
+    .expect("create the tables");
+    db.execute(
+        "INSERT INTO session_v2 VALUES ('ses_resume', NULL, ?1, 1791000000000, 1791000000000)",
+        [work.to_str().expect("utf-8")],
+    )
+    .expect("insert a session");
+    for (seq, kind, said) in [
+        (1, "user", serde_json::json!({"text": "IMPORTED-QUESTION"})),
+        (
+            2,
+            "assistant",
+            serde_json::json!({"content": [
+                {"type": "tool", "state": {"output": "IMPORTED-RESULT"}},
+                {"type": "text", "text": "IMPORTED-ANSWER"},
+            ]}),
+        ),
+    ] {
+        db.execute(
+            "INSERT INTO session_message VALUES (?1, 'ses_resume', ?2, ?3, ?4)",
+            (format!("msg_{seq}"), kind, seq, said.to_string()),
+        )
+        .expect("insert a message");
+    }
+    drop(db);
+
+    let (out, err) = said(&bravebot(
+        &scratch.path,
+        &[],
+        &["sessions", "import", "opencode", "--all"],
+    ));
+    let id = "opencode-ses_resume";
+    assert!(out.contains(id), "{out} {err}");
+    let project = std::fs::read_dir(scratch.path.join(".bravebot/sessions"))
+        .expect("the sessions")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.is_dir())
+        .expect("the workspace's records");
+    let record: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(project.join(format!("{id}.json"))).expect("the record"),
+    )
+    .expect("a record is JSON");
+    for field in ["trust", "programs", "directories"] {
+        let held = &record[field];
+        assert!(
+            held.is_null() || held.as_array().is_some_and(Vec::is_empty),
+            "{field}: {held}"
+        );
+    }
+
+    let fresh = the_first_request_of_a_process(&gateway, &scratch, &["--incognito", "-p", "NEXT"]);
+    let resumed =
+        the_first_request_of_a_process(&gateway, &scratch, &["--resume", id, "-p", "NEXT"]);
+    assert!(!resumed.contains("IMPORTED"), "{resumed}");
+    assert_eq!(the_standing_prefix(&resumed), the_standing_prefix(&fresh));
 }
 
 /// LAYER-3: `sessions import claude-code` draws the directory it found no sessions for and the
@@ -21707,6 +21977,257 @@ fn bravebot_logs_prints_what_a_running_session_kept_without_attaching() {
     drop(seen);
     drop(terminal);
     drop(probe);
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
+}
+
+/// What a `--plain` line comes to when it is typed in `cwd` with nothing at the terminal but the
+/// end of its input: the status, and everything the terminal showed.
+#[cfg(unix)]
+fn a_plain_line_in(home: &ShortHome, cwd: &Path, arguments: &[&str]) -> (Option<i32>, String) {
+    let output = in_a_terminal_run(&home.0, Some(cwd), AT_A_GATEWAY, arguments);
+    let (transcript, _) = said(&output);
+    (output.status.code(), transcript)
+}
+
+/// Whether `transcript` is a session in lines of its own, which puts the startup question, and not
+/// one that joined a running session.
+#[cfg(unix)]
+fn started_its_own(transcript: &str) -> bool {
+    transcript.contains("trust this directory?") && !transcript.contains("Attached to")
+}
+
+/// BG-20: `--plain` in the directory of a running session attaches to it, and `--fresh` or an
+/// incognito session starts its own there. The regressions it rejects are a new session started
+/// over the running one, a flag that is accepted and still attaches, and an incognito session that
+/// reads the roster.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_plain_session_joins_the_one_running_in_its_directory_unless_fresh_or_incognito() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, socket) = a_started_host(&home, &gateway, "{}");
+    let work = home.0.join("work");
+
+    for arguments in [
+        &["--plain", "--fresh"][..],
+        &["--safe", "--plain", "--fresh"][..],
+        &["--incognito", "--plain"][..],
+    ] {
+        let (status, transcript) = a_plain_line_in(&home, &work, arguments);
+        assert_eq!(status, Some(0), "{arguments:?}: {transcript}");
+        assert!(started_its_own(&transcript), "{arguments:?}: {transcript}");
+        assert!(
+            !transcript.contains("already running"),
+            "{arguments:?}: {transcript}"
+        );
+    }
+
+    // Each line is typed once what it answers has been drawn, so the reply asserted on is one the
+    // session wrote after this terminal joined it.
+    let mut terminal = in_a_terminal_command(&home.0, Some(&work), AT_A_GATEWAY, &["--plain"]);
+    let mut joined = terminal
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("script runs the built binary in a terminal");
+    let mut keys = joined.stdin.take().expect("the terminal's input");
+    let mut screen = joined.stdout.take().expect("the terminal's output");
+    let (drew, drawn) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut chunk = [0u8; 1024];
+        while let Ok(read @ 1..) = screen.read(&mut chunk) {
+            drew.send(chunk[..read].to_vec()).ok();
+        }
+    });
+    let mut bytes = Vec::new();
+    for (typed, then) in [
+        ("", "trust this directory?"),
+        ("y\n", "all done"),
+        ("/detach\n", "Detached from"),
+    ] {
+        keys.write_all(typed.as_bytes()).expect("type a line");
+        while !String::from_utf8_lossy(&bytes).contains(then) {
+            let Ok(chunk) = drawn.recv_timeout(Duration::from_secs(60)) else {
+                joined.kill().ok();
+                panic!("never drew {then:?}: {}", String::from_utf8_lossy(&bytes));
+            };
+            bytes.extend(chunk);
+        }
+    }
+    // The input stays open until the terminal's output ends, so a client that went on to read
+    // another line is reported here and does not hang the test.
+    loop {
+        match drawn.recv_timeout(Duration::from_secs(60)) {
+            Ok(chunk) => bytes.extend(chunk),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                joined.kill().ok();
+                panic!(
+                    "never ended after /detach: {}",
+                    String::from_utf8_lossy(&bytes)
+                );
+            }
+        }
+    }
+    let status = joined.wait().expect("the join ends");
+    drop(keys);
+    reader.join().expect("the reader ends");
+    let transcript = String::from_utf8_lossy(&bytes);
+    assert_eq!(status.code(), Some(0), "{transcript}");
+    for said in [
+        "Session 3f2a9c1e is already running in this directory",
+        "bravebot --plain --fresh",
+        "Attached to",
+    ] {
+        assert!(transcript.contains(said), "{said:?}: {transcript}");
+    }
+
+    let mut held = std::os::unix::net::UnixStream::connect(&socket).expect("attach");
+    writeln!(held, "{}\nattach", a_token(&socket)).expect("attach");
+    let mut answer = String::new();
+    BufReader::new(&mut held)
+        .read_line(&mut answer)
+        .expect("an answer");
+    assert_eq!(answer.trim(), "ok");
+    let (status, transcript) = a_plain_line_in(&home, &work, &["--plain"]);
+    assert_ne!(status, Some(0), "{transcript}");
+    assert!(
+        transcript.contains("A terminal is attached to fix the build already."),
+        "{transcript}"
+    );
+    assert!(
+        !transcript.contains("trust this directory?"),
+        "{transcript}"
+    );
+    drop(held);
+
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
+}
+
+/// BG-20: a session running in another directory, or in the parent of this one, is not joined, and
+/// neither is one that has stopped. The regressions it rejects are a match on any running session,
+/// a match on a directory above, and a stopped session started again.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plain_session_starts_its_own_where_nothing_runs_in_its_directory() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, _socket) = a_started_host(&home, &gateway, "{}");
+    let work = home.0.join("work");
+    let below = work.join("below");
+    let elsewhere = home.0.join("elsewhere");
+    for directory in [&below, &elsewhere] {
+        std::fs::create_dir_all(directory).expect("a directory to start in");
+    }
+
+    for cwd in [&elsewhere, &below] {
+        let (status, transcript) = a_plain_line_in(&home, cwd, &["--plain"]);
+        assert_eq!(status, Some(0), "{cwd:?}: {transcript}");
+        assert!(started_its_own(&transcript), "{cwd:?}: {transcript}");
+    }
+
+    let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
+    host.wait().ok();
+    let (status, transcript) = a_plain_line_in(&home, &work, &["--plain"]);
+    assert_eq!(status, Some(0), "{transcript}");
+    assert!(started_its_own(&transcript), "{transcript}");
+
+    // A roster that cannot be listed starts a session too.
+    let jobs = home.0.join(".bravebot").join("jobs");
+    std::fs::remove_dir_all(&jobs).expect("the roster is removed");
+    std::fs::write(&jobs, "not a directory").expect("a file in its place");
+    let (status, transcript) = a_plain_line_in(&home, &work, &["--plain"]);
+    assert_eq!(status, Some(0), "{transcript}");
+    assert!(started_its_own(&transcript), "{transcript}");
+}
+
+/// BG-20: where a running session would not work under a flag the line carried, the line says so,
+/// names the flag and starts its own, and where two are running neither is joined and both ids are
+/// named. The regressions it rejects are a flag dropped on the way into a session, a line refused
+/// for a flag a new session applies, and one of two sessions chosen for the person.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plain_session_joins_neither_of_two_and_none_with_a_flag_it_would_drop() {
+    const OTHER: &str = "11112222-2222-4222-8222-222222222222";
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, _socket) = a_started_host(&home, &gateway, "{}");
+    let work = home.0.join("work");
+    let settings = home.0.join("extra.json");
+    std::fs::write(&settings, "{}").expect("a settings file");
+    let settings = settings.to_str().expect("a path of text").to_string();
+
+    for (arguments, flag) in [
+        (&["--safe", "--plain"][..], "--safe"),
+        (
+            &["--settings", settings.as_str(), "--plain"][..],
+            "--settings",
+        ),
+        (
+            &["--dangerously-skip-permissions", "--plain"][..],
+            "--dangerously-skip-permissions",
+        ),
+        (&["--agent", "helper", "--plain"][..], "--agent"),
+        (
+            &["--append-system-prompt", "briefly", "--plain"][..],
+            "--append-system-prompt",
+        ),
+    ] {
+        let (_, transcript) = a_plain_line_in(&home, &work, arguments);
+        let said = format!(
+            "Session 3f2a9c1e is running in this directory, and joining it would not apply \
+             {flag}, so this starts a new session."
+        );
+        assert!(transcript.contains(&said), "{flag}: {transcript}");
+        assert!(!transcript.contains("Attached to"), "{flag}: {transcript}");
+        // No agent of that name exists, so that line's new session ends at the name.
+        if flag != "--agent" {
+            assert!(transcript.contains(" in lines, "), "{flag}: {transcript}");
+        }
+    }
+
+    let (mut second, _other) = a_started_host_for(&home, &gateway, "{}", &[], OTHER);
+    let (status, transcript) = a_plain_line_in(&home, &work, &["--plain"]);
+    assert_eq!(status, Some(2), "{transcript}");
+    assert!(
+        transcript
+            .contains("More than one session is running in this directory: 11112222, 3f2a9c1e."),
+        "{transcript}"
+    );
+    assert!(!transcript.contains("Attached to"), "{transcript}");
+
+    for id in ["3f2a9c1e", "11112222"] {
+        let _ = bravebot(&home.0, &[], &["sessions", "stop", id]);
+    }
+    host.wait().ok();
+    second.wait().ok();
+}
+
+/// BG-20, CLI-14: a `--plain` line with a pipe on standard input is refused as a session in lines
+/// is, although a session is running where it was typed. The regression it rejects is a pipe's
+/// lines sent to the session as the person's.
+#[cfg(unix)]
+#[test]
+fn a_piped_plain_session_is_refused_and_joins_nothing() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let home = ShortHome::new();
+    let (mut host, _socket) = a_started_host(&home, &gateway, "{}");
+
+    let output = bravebot_started_in(&home.0, &home.0.join("work"), AT_A_GATEWAY, &["--plain"]);
+
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("-p"), "{stderr}");
+    assert!(!stderr.contains("already running"), "{stderr}");
+
     let _ = bravebot(&home.0, &[], &["sessions", "stop", "3f2a9c1e"]);
     host.wait().ok();
 }
@@ -26868,6 +27389,22 @@ fn update_says_the_command_for_the_way_this_copy_was_installed() {
     );
 }
 
+/// CLI-29. `--apply` on a copy no package database proves runs nothing and says so, whatever the
+/// environment claims and whatever is typed. The binary under test is a build from source, so it
+/// is such a copy on every machine.
+#[test]
+fn update_apply_refuses_a_copy_no_package_database_proves() {
+    let scratch = Scratch::new("cli-running-update-apply");
+    for env in [&[][..], &[("BRAVEBOT_INSTALLED_VIA", "npm")][..]] {
+        let output = bravebot(&scratch.path, env, &["update", "--apply"]);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(1), "{env:?}: {stderr}");
+        assert_eq!(stdout, "", "{env:?} printed on stdout");
+        assert!(stderr.contains("BB1001"), "{env:?}: {stderr}");
+        assert!(stderr.contains("nothing was run"), "{env:?}: {stderr}");
+    }
+}
+
 /// CLI-29. A build from source is the common case for anybody working on this, and there is no
 /// command for it. The regression this rejects is naming one anyway, which would have somebody
 /// curl a release over a binary this program did not install, and failing the run over a machine
@@ -26901,7 +27438,11 @@ fn update_says_there_is_no_command_for_a_build_from_source() {
 #[test]
 fn update_takes_no_argument() {
     let scratch = Scratch::new("cli-running-update-refused");
-    for arguments in [&["update", "now"][..], &["update", "--json"][..]] {
+    for arguments in [
+        &["update", "now"][..],
+        &["update", "--json"][..],
+        &["update", "--apply", "now"][..],
+    ] {
         let output = bravebot(&scratch.path, &[], arguments);
         let (stdout, stderr) = said(&output);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}: {stderr}");

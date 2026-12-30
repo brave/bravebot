@@ -255,6 +255,14 @@ enum Entry {
         /// The string is the driver's own rendering of an argv a person endorsed, never anything a
         /// program printed, so it is safe to put back on a screen beside the output.
         from_command: Option<String>,
+        /// Set where the driver could not read everything the program printed, so the bytes are
+        /// only the part that arrived (RUN-13, OUTPUT-1).
+        ///
+        /// A fact about the pipe that the driver recorded when a read failed, never derived from
+        /// the bytes. Only meaningful beside `from_command`, and no label changes with it: the
+        /// bytes stay quarantined exactly as they were. Neither `read_output` nor `vet_content`
+        /// releases them as the program's whole output while it is set.
+        incomplete: bool,
         /// The media type, where this slot holds a picture rather than text.
         ///
         /// `Some` means the content is a `data:` URI and belongs in a request as a part rather
@@ -301,6 +309,10 @@ enum Entry {
         /// [`SlotStore::take_for_effect`] refuses it and only [`SlotStore::take_for_reading`]
         /// returns it.
         carried: bool,
+        /// Set when the text is the body `fetch_url` returned, decoded as text, so it is not the
+        /// bytes the server sent (FETCH-5). Set by the driver from which tool filled the slot, and
+        /// never from what the slot holds or anything the server said about it.
+        fetched: bool,
     },
     Unread(Deferred),
 }
@@ -316,6 +328,7 @@ impl fmt::Debug for Entry {
                 home,
                 picture,
                 decoded,
+                incomplete,
                 ..
             } => f
                 .debug_struct("Read")
@@ -323,6 +336,7 @@ impl fmt::Debug for Entry {
                 .field("home", home)
                 .field("picture", picture)
                 .field("decoded", decoded)
+                .field("incomplete", incomplete)
                 .finish_non_exhaustive(),
             Self::Unread(deferred) => f.debug_tuple("Unread").field(deferred).finish(),
         }
@@ -612,6 +626,20 @@ impl SlotStore {
         matches!(self.slots.get(id), Some(Entry::Read { carried: true, .. }))
     }
 
+    /// Record that a slot holds a body `fetch_url` returned.
+    pub(crate) fn mark_fetched(&mut self, id: &SlotId) {
+        if let Some(Entry::Read { fetched, .. }) = self.slots.get_mut(id) {
+            *fetched = true;
+        }
+    }
+
+    /// Whether this slot holds a body `fetch_url` returned, decoded as text.
+    ///
+    /// Metadata, and the driver's own: a yes or a no, and no part of the text.
+    pub fn is_fetched(&self, id: &SlotId) -> bool {
+        matches!(self.slots.get(id), Some(Entry::Read { fetched: true, .. }))
+    }
+
     /// Record where a slot's bytes came from, in the driver's own words.
     pub(crate) fn set_origin(&mut self, id: &SlotId, origin: &str) {
         if let Some(Entry::Read { origin: slot, .. }) = self.slots.get_mut(id) {
@@ -639,6 +667,30 @@ impl SlotStore {
     /// Whether this slot holds what a program printed.
     pub fn is_from_command(&self, id: &SlotId) -> bool {
         self.command_of(id).is_some()
+    }
+
+    /// Record that the driver could not read everything the program behind this slot printed.
+    pub(crate) fn mark_incomplete(&mut self, id: &SlotId) {
+        if let Some(Entry::Read {
+            incomplete,
+            from_command: Some(_),
+            ..
+        }) = self.slots.get_mut(id)
+        {
+            *incomplete = true;
+        }
+    }
+
+    /// Whether this slot holds only part of what a program printed, because a read of the pipe
+    /// failed. `false` for every slot that is not command output.
+    pub fn is_incomplete(&self, id: &SlotId) -> bool {
+        matches!(
+            self.slots.get(id),
+            Some(Entry::Read {
+                incomplete: true,
+                ..
+            })
+        )
     }
 
     /// The command that printed this, where one did.
@@ -915,10 +967,12 @@ impl SlotStore {
                 path: Some(deferred.path),
                 home: Home::Anywhere,
                 from_command: None,
+                incomplete: false,
                 picture: None,
                 remark: None,
                 decoded,
                 carried: false,
+                fetched: false,
             },
         );
         Ok(measured)
@@ -1022,11 +1076,13 @@ impl SlotWriter<'_> {
                 verbatim: None,
                 home: Home::Anywhere,
                 from_command: None,
+                incomplete: false,
                 picture: None,
                 origin: None,
                 remark: None,
                 decoded: false,
                 carried: false,
+                fetched: false,
             },
         );
         Ok(())
@@ -1059,11 +1115,13 @@ impl SlotWriter<'_> {
                 verbatim: None,
                 home: Home::Anywhere,
                 from_command: None,
+                incomplete: false,
                 picture: None,
                 origin: None,
                 remark: None,
                 decoded: false,
                 carried: false,
+                fetched: false,
             },
         );
         Ok(measured)

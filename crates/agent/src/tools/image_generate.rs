@@ -1389,6 +1389,7 @@ mod tests {
             board: None,
             running_delegates: Vec::new(),
             team: None,
+            stop: None,
             remembering: None,
             budget_left: None,
             deadline: None,

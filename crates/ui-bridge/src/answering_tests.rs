@@ -1330,6 +1330,7 @@ fn a_noted_call_answer_reaches_the_agent_with_its_note() {
         may_stand: true,
         asked_for_private_arguments: false,
         asked_every_call: false,
+        asked_by_a_class: false,
     };
     for sent in [
         CallDecision::reject().with_note("ask about Paris"),

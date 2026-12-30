@@ -37,6 +37,7 @@ use crate::workspace::Workspace;
 
 mod cutting;
 mod delegate_end;
+mod delegate_goal;
 mod hooked;
 mod prompts;
 mod result;
@@ -706,6 +707,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             board: None,
             running_delegates: Vec::new(),
             team: None,
+            stop: None,
         },
         confirmer,
         id,
@@ -1346,6 +1348,8 @@ struct Working<'scope> {
     #[cfg(test)]
     join_started: Option<std::sync::mpsc::Sender<()>>,
     id: DelegateId,
+    /// The name of its kind or definition, which the notice that it stopped to ask is said with.
+    kind: String,
     /// What it started from, so only what a person answered inside it is taken back.
     seeded: Vouched,
     /// The checkout it works in, where it was given one (CHECKOUT-15).
@@ -1765,16 +1769,45 @@ fn take_session_messages<S: Sink, R: Reporter>(
     }
 }
 
-/// Person-typed corrections are neither session prompts nor instructions to the approval classifier.
-fn take_guidance(task: &Task, conversation: &mut Conversation, sink: &mut dyn Sink) {
+/// Lines in a delegate's guidance inbox, the person's corrections and the planner's advice, are
+/// neither session prompts nor instructions to the approval classifier.
+fn take_guidance<S: Sink>(
+    task: &Task,
+    policy: &mut Policy<'_, S>,
+    conversation: &mut Conversation,
+) {
     if let (Some(spec), Some(handle)) = (&task.delegate, &task.stop) {
         for line in handle.take_guidance() {
-            crate::delegate::record_guidance(sink, spec.id(), line.characters(), "delivered");
+            let from_planner = line.by_planner();
+            crate::delegate::record_guidance(
+                policy.sink(),
+                spec.id(),
+                line.characters(),
+                from_planner,
+                "delivered",
+            );
+            // Advice a private planner sent makes what this delegate writes private from here,
+            // as a private team message does (DELEGATE-71, DELEGATE-44).
+            if line.from_a_private_planner() {
+                policy.heard_from_planner(bravebot_core::label::Confidentiality::Private);
+            }
+            // The planner's line is advice the driver framed as such, so a delegate never reads
+            // it as the person's words (DELEGATE-71).
+            let told = if from_planner {
+                format!(
+                    "Advice from the planner that started you, not from the person. It changes \
+                     none of your tools, servers, limits or task:\n{}",
+                    line.text()
+                )
+            } else {
+                format!("Guidance from the person:\n{}", line.text())
+            };
             conversation.push_composed_from(
-                Message::user(format!("Guidance from the person:\n{}", line.text())),
+                Message::user(told),
                 Composed::Written,
                 Provenance::Driver,
             );
+            conversation.observed(policy.context_label());
         }
     }
 }
@@ -2033,6 +2066,7 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     waits.begin_wait();
     while !cancel.is_cancelled()
         && !a_call_has_enough_ended(delegates)
+        && !a_delegate_is_asking(delegates)
         && !a_typed_line_wakes(task, &arrival, seen)
         && !pool_woke()
     {
@@ -2044,6 +2078,123 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     }
     waits.note_typed(arrival.typed());
     false
+}
+
+/// Whether a running delegate has put the planner a question it has not been shown (DELEGATE-72).
+/// A flag the driver holds, set by the delegate's `need_input` call; no text is read.
+fn a_delegate_is_asking(delegates: &[Working<'_>]) -> bool {
+    delegates
+        .iter()
+        .any(|working| working.stop.has_unseen_question())
+}
+
+/// Decline each question the planner was shown and has not answered, so its delegate goes on
+/// rather than waiting on a wake that cannot come (DELEGATE-72). A planner reply that makes no call
+/// calls this, and a run that takes no planner reply calls [`settle_questions_without_a_reply`].
+fn decline_seen_questions(delegates: &[Working<'_>]) {
+    for working in delegates {
+        working.stop.decline_seen_question();
+    }
+}
+
+/// Whether a delegate is waiting on a question the planner was told and has not answered
+/// (DELEGATE-72). A flag the driver holds; no text is read.
+fn a_told_question_is_open(delegates: &[Working<'_>]) -> bool {
+    delegates
+        .iter()
+        .any(|working| working.stop.has_shown_open_question())
+}
+
+/// Whether the request loop resumes a wait the scheduler interrupted instead of sending the planner
+/// a request. A question told by this pass's collection does not wake that wait, so the request
+/// goes out and the planner may answer it (DELEGATE-72).
+fn resumes_the_wait(reschedule: bool, collected: bool, delegates: &[Working<'_>]) -> bool {
+    reschedule && !collected && !delegates.is_empty() && !a_told_question_is_open(delegates)
+}
+
+/// The wait of a run that takes no planner reply, such as a board retry or release. A question told
+/// by this pass's collection is declined before the wait, since it does not wake it, and a question
+/// put during the wait is told and declined after it, so the delegate goes on (DELEGATE-72).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the wait's own arguments, with the conversation the questions are told in and the turn's tool list"
+)]
+fn wait_in_a_run_with_no_reply<C: Confirmer, R: Reporter>(
+    delegates: &[Working<'_>],
+    task: &Task,
+    cancel: &Cancel,
+    confirmer: &C,
+    reporter: &mut R,
+    waits: &mut crate::timing::DelegateWait,
+    conversation: &mut Conversation,
+    scheduled_target: Option<usize>,
+    pool_waits: bool,
+    pool_woke: &dyn Fn() -> bool,
+    beside: tools::Beside,
+) {
+    decline_seen_questions(delegates);
+    wait_for_a_wake(
+        delegates,
+        task,
+        cancel,
+        confirmer,
+        reporter,
+        waits,
+        scheduled_target.map(|n| (conversation.board(), n)),
+        pool_waits,
+        pool_woke,
+    );
+    settle_questions_without_a_reply(delegates, conversation, reporter, beside);
+}
+
+/// In a run that takes no planner reply, such as a board retry or release, a question is told and
+/// then declined at once, so the delegate goes on after the wake its question caused. Declining
+/// first would leave the question unseen and declined by nothing (DELEGATE-72).
+fn settle_questions_without_a_reply<R: Reporter>(
+    delegates: &[Working<'_>],
+    conversation: &mut Conversation,
+    reporter: &mut R,
+    beside: tools::Beside,
+) {
+    tell_of_questions(delegates, conversation, reporter, beside);
+    decline_seen_questions(delegates);
+}
+
+/// Tell the planner, in the driver's own words, of each delegate that stopped to ask it a question,
+/// and say so to the person. A question is told once, and it ends no delegate (DELEGATE-72).
+/// `beside` is what this turn's own kind may call, so a turn that is itself a delegate, which
+/// cannot call `ask_user`, is told to answer from what it has.
+fn tell_of_questions<R: Reporter>(
+    delegates: &[Working<'_>],
+    conversation: &mut Conversation,
+    reporter: &mut R,
+    beside: tools::Beside,
+) {
+    let may_ask_the_person = beside.holds(tools::Named::AskUser);
+    for working in delegates {
+        if let Some((n, question)) = working.stop.open_question() {
+            let text = delegate_end::asked_account(
+                &working.kind,
+                working.id,
+                n,
+                &question,
+                may_ask_the_person,
+            );
+            conversation.push_composed_from(
+                Message::user(text),
+                Composed::Notice,
+                Provenance::Driver,
+            );
+            reporter.notice(
+                t!(
+                    delegate_stopped_to_ask,
+                    id = working.id.to_string(),
+                    kind = working.kind.as_str()
+                )
+                .to_string(),
+            );
+        }
+    }
 }
 
 /// What the planner is told of a delegate's report, and what the person is shown of it.
@@ -2123,6 +2274,14 @@ fn collect_delegates<S: Sink, R: Reporter>(
     // this turn's list holds it too (TOOL-6).
     beside: tools::Beside,
 ) -> Result<usize, TurnError> {
+    tell_of_questions(delegates, conversation, reporter, beside);
+    // Joining every delegate means the turn answers no more, so a delegate parked on a question
+    // is released rather than waited for (DELEGATE-72).
+    if wait {
+        for working in delegates.iter() {
+            working.stop.close_questions();
+        }
+    }
     let mut collected = 0;
     while let Some(at) = delegates
         .iter()
@@ -2175,16 +2334,24 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 // The driver's own record of the end, set from the delegate's end event and never
                 // from what the report says (DELEGATE-37). A delegate a person stopped did not
                 // finish whatever it handed back, and nor did one that used its whole round or token
-                // bound, which is `stopped` too (DELEGATE-38): a task that depends on it does not
-                // start on work that may be half done.
+                // bound, which is `stopped` too (DELEGATE-38), nor one whose goal the judge did not
+                // accept (DELEGATE-70): a task that depends on it does not start on work that may
+                // be half done.
                 conversation.mail().ended(id);
-                match stop.was_honoured() || delegate_end::used_its_bound(ran, limit, tokens) {
-                    true => conversation.board_mut().stopped(id),
+                match stop.was_honoured()
+                    || delegate_end::used_its_bound(ran, limit, tokens)
+                    || delegate_end::goal_not_met(delegated.had_goal, delegated.goal.as_ref())
+                {
+                    true => {
+                        let settled = conversation.board_mut().stopped(id);
+                        policy.record_dependency_progress(settled);
+                    }
                     false => {
                         conversation.mail().finished();
-                        conversation
+                        let settled = conversation
                             .board_mut()
                             .finished(id, delegated.report.clone());
+                        policy.record_dependency_progress(settled);
                     }
                 }
                 if policy.swarm() && !conversation.board().is_empty() {
@@ -2211,6 +2378,18 @@ fn collect_delegates<S: Sink, R: Reporter>(
                         };
                         (note, format!("{bound}{told}"))
                     }
+                };
+                // How its goal ended, where it had one the driver judged, beside the report like the
+                // bound sentence so it arrives whether the report is shown or held (DELEGATE-70).
+                let (note, bound) = match delegated.goal.as_ref() {
+                    Some(result) => {
+                        let (said, told) = delegate_end::goal_sentences(result);
+                        (
+                            delegate_end::joined_by_semicolon(note, &said),
+                            format!("{bound}{told}"),
+                        )
+                    }
+                    None => (note, bound),
                 };
                 // After what limited or stopped it and before the report, so the planner reads it
                 // whether it is given the words or a reference to them (GROUND-2).
@@ -2279,10 +2458,11 @@ fn collect_delegates<S: Sink, R: Reporter>(
             }
             Err(_) => {
                 conversation.mail().ended(id);
-                match stop.was_honoured() {
+                let settled = match stop.was_honoured() {
                     true => conversation.board_mut().stopped(id),
                     false => conversation.board_mut().failed(id),
-                }
+                };
+                policy.record_dependency_progress(settled);
                 if policy.swarm() && !conversation.board().is_empty() {
                     reporter.save_board(conversation.stored_board());
                     reporter.board_changed(conversation.board().snapshot());
@@ -2428,11 +2608,13 @@ fn collect_jobs<S: Sink, R: Reporter>(
         if ended.changed_a_file {
             worked.count_job_write(round);
         }
+        // Here with the count and before anything below can fail, for the same reason (TRACE-14).
+        crate::tools::record_changed_paths(policy, ended.changed_paths.clone());
     }
     // Every finish is told before any is presented. A presentation that fails ends the turn, and a
     // job it never reached is marked reported already, so it would read as stopped with the turn.
     for ended in &finished {
-        if let crate::report::Outcome::StoppedByTheUser(after) = ended.outcome {
+        if let Some(after) = ended.outcome.stopped_by_the_user() {
             policy.record_job_stop(&ended.name, after);
         }
         reporter.job(crate::report::JobEvent::Ended {
@@ -2493,6 +2675,11 @@ fn collect_jobs<S: Sink, R: Reporter>(
         // Counts and names the driver minted; `record_look` drops it if the job is no longer held.
         if let Some(Presentation::Quarantined(reference)) = &presented {
             policy.came_from_command(&reference.slot, &ended.line, conversation.quarantine());
+            // From the driver's record that a read of a pipe failed, which no byte of the slot
+            // decides (OUTPUT-1).
+            if ended.outcome.is_incomplete() {
+                policy.came_from_an_incomplete_command(&reference.slot, conversation.quarantine());
+            }
             jobs.record_look(&ended.name, reference.slot.to_string());
         }
         let mut released_from = None;
@@ -2557,7 +2744,14 @@ fn collect_jobs<S: Sink, R: Reporter>(
         let body = match &presented {
             None => {
                 let earlier = ended.look.note_for_nothing_new(&ended.name);
-                format!("{told} It printed nothing {}.{earlier}", tools::Look::SINCE)
+                // Nothing came from the pipe, which is not the same as nothing having been
+                // printed where a read of it failed (RUN-24). `told` already says the output is
+                // incomplete.
+                let nothing = match ended.outcome.is_incomplete() {
+                    true => "None of it was read",
+                    false => "It printed nothing",
+                };
+                format!("{told} {nothing} {}.{earlier}", tools::Look::SINCE)
             }
             Some(Presentation::Visible(text)) => {
                 // A cap bounds what the conversation holds and not what the program printed, so
@@ -2586,6 +2780,12 @@ fn collect_jobs<S: Sink, R: Reporter>(
                             &ended.line,
                             conversation.quarantine(),
                         );
+                        if ended.outcome.is_incomplete() {
+                            policy.came_from_an_incomplete_command(
+                                &reference.slot,
+                                conversation.quarantine(),
+                            );
+                        }
                         format!(
                             "\n\nThe whole of this output, middle included, is a reference:\n{}",
                             reference.describe()
@@ -3146,6 +3346,9 @@ struct State<'s> {
     /// The answer the planner gave while its list still had tasks open, which the reply is shown
     /// after instead of the planner writing it again (TURN-12). Carried, released for display only.
     held_answer: Option<Labelled<String>>,
+    /// The goal of this delegate and what became of it, where it was given one. A turn that is not
+    /// a delegate, or a delegate with no goal, has none and is never judged.
+    goal: Option<delegate_goal::DelegateGoal>,
     worked: Worked,
     may_call_tools: bool,
     /// Whether a delegate has been warned that it is near its token budget (DELEGATE-29).
@@ -3199,6 +3402,10 @@ struct State<'s> {
     notices: Vec<crate::skills::Notice>,
     subscription: Option<crate::shared::Spending<'s>>,
     offered: Vec<bravebot_aichat::protocol::Tool>,
+    /// Whether this turn's own kind may call `job_output`. False for a delegate that shares its
+    /// parent's list where its kind lacks the tool, though the list holds it, so the delegates it
+    /// starts are not offered `need_input` (DELEGATE-72).
+    kind_may_answer: bool,
     /// The built-ins held back until the planner loads one by name (TOOL-8).
     deferred: tools::Deferred,
     /// Which of the tools that results name the turn's list holds, and which it holds back for
@@ -3962,6 +4169,9 @@ where
         offers_vet_content,
         processors,
         tools::Beside::on(&offered),
+        offered
+            .iter()
+            .any(|tool| tool.function.name == "need_input"),
         memory,
     );
     let system_text = system.text();
@@ -4139,6 +4349,9 @@ where
                 processors,
                 spec.budget().is_some(),
                 &cannot_call,
+                offered
+                    .iter()
+                    .any(|tool| tool.function.name == "need_input"),
             )),
             Composed::Written,
             Provenance::Driver,
@@ -4637,6 +4850,7 @@ where
         // Which reminders the driver has already put to the planner this turn.
         reminded: round_steps::Reminded::default(),
         held_answer: None,
+        goal: delegate_goal::DelegateGoal::of(task),
         // The round a file on disk first became different from how this turn found it, where one
         // did, and whether a program has been run since the turn began.
         //
@@ -4722,6 +4936,7 @@ where
         switched_by,
         notices,
         subscription,
+        kind_may_answer: kind_may_answer(&reach, &offered),
         offered,
         deferred,
         beside,
@@ -4837,13 +5052,17 @@ where
         None => display,
     };
 
-    // The answer joins the conversation the way an answer given between calls does.
-    let answer = record_answer(
-        policy,
-        conversation,
-        &completion.content,
-        state.answering(&[]),
-    )?;
+    // The answer joins the conversation the way an answer given between calls does. A delegate
+    // whose goal was judged put it there for the judge to read, and it goes in once.
+    let answer = match state.goal.as_mut().and_then(|held| held.recorded.take()) {
+        Some(answer) => answer,
+        None => record_answer(
+            policy,
+            conversation,
+            &completion.content,
+            state.answering(&[]),
+        )?,
+    };
     // Decided through `Policy::read_trusted_content` while the policy is still open, only when
     // requested for a `--quiet` scheduled run so ordinary turns emit no extra audit event
     // (SCHEDULE-9).
@@ -4906,6 +5125,8 @@ where
             spent: state.account.tokens,
             rounds: state.steps,
         }),
+        had_goal: state.goal.is_some(),
+        goal: state.goal.and_then(|held| held.result),
     })
 }
 
@@ -4954,6 +5175,16 @@ fn held_tools<'a>(
     offered: &'a [bravebot_aichat::protocol::Tool],
 ) -> &'a [bravebot_aichat::protocol::Tool] {
     reach.as_deref().unwrap_or(offered)
+}
+
+/// Whether this run may answer a question from a delegate it starts, which takes `job_output`
+/// on the list its own kind may call. A reader that shares its parent's list holds `job_output`
+/// there and is refused it at dispatch, so it may not (DELEGATE-72).
+fn kind_may_answer(
+    reach: &Option<Vec<bravebot_aichat::protocol::Tool>>,
+    offered: &[bravebot_aichat::protocol::Tool],
+) -> bool {
+    Inherited::may_answer(held_tools(reach, offered))
 }
 
 /// Who holds a picture this run has just been handed, for the rows its person is shown about it.
@@ -5102,7 +5333,7 @@ where
         round_steps::tell_of_refused_tasks(state, conversation);
         // A target edit alone gives the scheduler work, not the planner. Resume the
         // interrupted wait unless a delegate also finished while we were scheduling.
-        if reschedule && !collected && !delegates.is_empty() {
+        if resumes_the_wait(reschedule, collected, delegates) {
             reschedule = wait_for_a_wake(
                 delegates,
                 task,
@@ -5127,16 +5358,20 @@ where
             // Collect and schedule until the board settles. A planner reply cannot replace the
             // board or initiate additional work during this operator action.
             if !delegates.is_empty() || state.team_pools.has_tickets() {
-                wait_for_a_wake(
+                // No planner reply comes in this run, so a question a delegate put is told and
+                // declined, and the delegate goes on (DELEGATE-72).
+                wait_in_a_run_with_no_reply(
                     delegates,
                     task,
                     cancel,
                     confirmer,
                     reporter,
                     waits,
-                    state.scheduled_target.map(|n| (conversation.board(), n)),
+                    conversation,
+                    state.scheduled_target,
                     state.team_pools.has_tickets(),
                     &|| state.team_pools.granted_since_start_pass(),
+                    state.beside,
                 );
                 continue;
             }
@@ -5392,8 +5627,40 @@ where
                 continue;
             }
             round_steps::AfterReply::Continue => continue,
-            round_steps::AfterReply::Answer => break completion,
-            round_steps::AfterReply::RunTheCalls => {}
+            round_steps::AfterReply::Answer => {
+                match delegate_goal::after_an_answer(
+                    inputs,
+                    state,
+                    policy,
+                    conversation,
+                    &completion,
+                )? {
+                    delegate_goal::Step::Finish => break completion,
+                    delegate_goal::Step::SendBack => {
+                        // A round sent back for the goal is a round of the delegate's own bound
+                        // (DELEGATE-6), counted as any round is.
+                        state.steps += 1;
+                        if let Some(stop) = &task.stop {
+                            stop.note_rounds(state.steps);
+                        }
+                        round_steps::limit_the_tools(
+                            &mut state.may_call_tools,
+                            task,
+                            state.steps,
+                            state.account.budgeted_tokens,
+                            reporter,
+                            conversation,
+                        );
+                        continue;
+                    }
+                }
+            }
+            round_steps::AfterReply::RunTheCalls => {
+                // The calls this round made, for the idle rule of a delegate's goal (GOAL-20).
+                if let Some(held) = state.goal.as_mut() {
+                    held.calls += completion.calls.len();
+                }
+            }
         }
 
         state.steps += 1;
@@ -5547,6 +5814,7 @@ where
                         may_delegate,
                         in_checkout: workspace.checkout().is_some(),
                         kind: spec.kind().as_str(),
+                        id: spec.id(),
                     }),
                     hooks,
                     plugin_hooks,
@@ -5935,6 +6203,9 @@ where
                 // Beside the references for the same reason, so a listing that ran out of time
                 // does not reach the planner looking like the whole tree.
                 let timed_out = sentences::listing_timed_out_note(output.timed_out, " ");
+                // And a listing read by path where the system cannot anchor a walk, which may have
+                // followed a link swapped in while it ran (LIST-6).
+                let unanchored = sentences::listing_unanchored_note(output.unanchored, " ");
                 // A count and no names, in the sentence every quarantined walk result shares.
                 let linked = sentences::links_note(&output.tool, output.links);
                 // The pattern's own sentence, which the tool wrote from the pattern the planner
@@ -5955,7 +6226,7 @@ where
                 let listed = |described: &str| {
                     format!(
                         "{TOOL_RESULT_PREFIX}{} could not be shown to you. Its {} entries are \
-             quarantined, one reference each.{capped}{timed_out}{linked}{unmatched}{read_instead}\n\n{described}",
+             quarantined, one reference each.{capped}{timed_out}{unanchored}{linked}{unmatched}{read_instead}\n\n{described}",
                         output.tool,
                         references.len(),
                     )
@@ -6114,6 +6385,13 @@ where
                 }
                 .map_err(|d| TurnError::Precommit(d.to_string()))?;
 
+                // Recorded where the slot is minted, from the name of the tool that filled it.
+                if let Presentation::Quarantined(reference) = &presented
+                    && output.tool == "fetch_url"
+                {
+                    policy.came_from_fetch(&reference.slot, conversation.quarantine());
+                }
+
                 // Only a slot a program printed may be offered to the user for reading, so
                 // the provenance is recorded here, where the slot is minted, together with
                 // the command as the person approved it.
@@ -6125,6 +6403,12 @@ where
                         &command.line,
                         conversation.quarantine(),
                     );
+                    if command.outcome.is_incomplete() {
+                        policy.came_from_an_incomplete_command(
+                            &reference.slot,
+                            conversation.quarantine(),
+                        );
+                    }
                     // A look at a job that handed something over: remember the name the slot got,
                     // so the next result for the job can list it. A name the driver minted; the
                     // look is counted in lines by `Jobs`, and one that held no byte has no
@@ -6134,6 +6418,26 @@ where
                         && reference.bytes != Some(0)
                     {
                         state.jobs.record_look(job, reference.slot.to_string());
+                    }
+                }
+
+                // Recorded here, where the slot is minted and before anything releases it,
+                // so a processor's answer released in this result is held to the same file
+                // as one that stays a reference.
+                if let Presentation::Quarantined(reference) = &presented {
+                    // An answer is for one file, however many the processor was given, so a
+                    // write of it goes there and nowhere else: a planner that assumed a second
+                    // answer was about a second file wrote a game's HTML into a Python script.
+                    if let Some(spec) = &output.answers_for {
+                        policy.answers_for(&reference.slot, spec, conversation.quarantine());
+                    }
+                    // What the processor said about that document, kept beside it rather
+                    // than only reported. The remark enters the transcript here, where the
+                    // processor returns, and the question about writing the document comes
+                    // rounds later: a person was reading the diff with the claim about it
+                    // some way up the screen.
+                    if let Some(said) = &output.said {
+                        policy.came_with_a_remark(&reference.slot, said, conversation.quarantine());
                     }
                 }
 
@@ -6154,8 +6458,8 @@ where
                 // printed nothing (RUN-24) and the trail says why no check was made.
                 let output_cap = task.output_cap.unwrap_or(tools::OUTPUT_CAP);
                 // Who answers a read of this result: read_output's answer for a run and a look at
-                // a job, and vet_content's for `fetch_url` and a server's tool, each asked of the
-                // list that holds the release the read makes a round early.
+                // a job, and vet_content's for every other call that takes `read`, each asked of
+                // the list that holds the release the read makes a round early.
                 let a_run = output.tool == "run" || output.tool == "job_output";
                 let read_gate = if a_run {
                     read_output_is()
@@ -6317,6 +6621,12 @@ where
                                 &command.line,
                                 conversation.quarantine(),
                             );
+                            if command.outcome.is_incomplete() {
+                                policy.came_from_an_incomplete_command(
+                                    &reference.slot,
+                                    conversation.quarantine(),
+                                );
+                            }
                         }
                         Some(reference)
                     }
@@ -6357,7 +6667,14 @@ where
                 // Nothing to keep from anybody, so no reference to it and no advice about
                 // one. From the size the slot states, which the reference would have put
                 // in front of the planner as "0 bytes" anyway, so no byte is read to decide.
-                let printed_nothing = output.printed_by.is_some()
+                //
+                // Not for a run whose capture failed (RUN-13, RUN-24): a slot of 0 bytes there
+                // says what was read before a read failed, which is not that the program printed
+                // nothing. Decided from the outcome's capture status, which no byte decides.
+                let printed_nothing = output
+                    .printed_by
+                    .as_ref()
+                    .is_some_and(|command| !command.outcome.is_incomplete())
                     && matches!(
                         &presented,
                         Presentation::Quarantined(reference) if reference.bytes == Some(0)
@@ -6565,25 +6882,6 @@ where
                                 attached.push((picture, output.picture_key.clone()));
                             }
                         }
-                        // An answer is for one file, however many the processor was given.
-                        // Recorded here, where the slot is minted, so a write of it goes there
-                        // and nowhere else: a planner that assumed a second answer was about a
-                        // second file wrote a game's HTML into a Python script.
-                        if let Some(spec) = &output.answers_for {
-                            policy.answers_for(&reference.slot, spec, conversation.quarantine());
-                        }
-                        // And what the processor said about that document, kept beside it
-                        // rather than only reported. The remark enters the transcript here,
-                        // where the processor returns, and the question about writing the
-                        // document comes rounds later: a person was reading the diff with
-                        // the claim about it some way up the screen.
-                        if let Some(said) = &output.said {
-                            policy.came_with_a_remark(
-                                &reference.slot,
-                                said,
-                                conversation.quarantine(),
-                            );
-                        }
                         // The bytes exist here, unlike a deferred read, so the person watching
                         // is shown what the planner is not. It is their workspace; they are the
                         // only party who can tell whether this is the right file at all.
@@ -6643,6 +6941,8 @@ where
                         // A listing that ran out of time did not stop at a cap, and has its own
                         // sentence, said beside the cap's where both cut it.
                         let timed_out = sentences::listing_timed_out_note(output.timed_out, "\n\n");
+                        let unanchored =
+                            sentences::listing_unanchored_note(output.unanchored, "\n\n");
                         let linked = sentences::links_note(&output.tool, output.links);
                         // The lines a search cut, as a count. Said beside the reference because a
                         // sentence in the body reaches nobody who may not read it (SEARCH-16).
@@ -6675,9 +6975,10 @@ where
                             )
                         };
                         let advice = advice_beside(state.beside);
-                        // `read: true` asked of `fetch_url` or a server's tool that still came
-                        // back as a reference: said once, so it does not read as an unexplained
-                        // quarantine. Nothing for a run, whose sentence is `run_advice`'s.
+                        // `read: true` asked of `fetch_url`, a server's tool or a processor
+                        // that still came back as a reference: said once, so it does not read as
+                        // an unexplained quarantine. Nothing for a run, whose sentence is
+                        // `run_advice`'s.
                         let not_returned = if a_run {
                             String::new()
                         } else {
@@ -6738,7 +7039,7 @@ where
                         );
                         let composed = |described: &str, advice: &str| {
                             format!(
-                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{linked}{shortened}{unmatched}{left_out}{fetched_as_text}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
+                                "{TOOL_RESULT_PREFIX}{} could not be shown to you.\n\n{ended}{described}{looked}{capped}{timed_out}{unanchored}{linked}{shortened}{unmatched}{left_out}{fetched_as_text}{respelled}{advice}{not_returned}{read_instead}{read_by_name}{history}",
                                 output.tool,
                             )
                         };
@@ -6898,6 +7199,443 @@ mod tests {
                 None,
             )
             .expect("a trusted run may delegate")
+    }
+
+    /// A vouched copy for a `Working` that is only listed and never collected.
+    fn a_seed() -> Vouched {
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "ask the planner");
+        let policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::default(),
+            &mut sink,
+        )
+        .unwrap();
+        policy.vouched()
+    }
+
+    /// A listed delegate whose thread waits for `go`, then stops in `stop.ask(question)` as a
+    /// delegate in `need_input` does, and finishes once the question is answered or closed. It
+    /// reports `parked` when the question is open. A wait of ten seconds is the most it holds a
+    /// failing test for.
+    fn a_delegate_that_asks<'scope>(
+        scope: &'scope std::thread::Scope<'scope, '_>,
+        id: u32,
+        kind: &str,
+        stop: bravebot_core::cancel::DelegateStop,
+        question: &'static str,
+    ) -> (Working<'scope>, mpsc::Sender<()>, mpsc::Receiver<()>) {
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let (parked_tx, parked_rx) = mpsc::channel::<()>();
+        let seeded = a_seed();
+        let seeded_for_worker = seeded.clone();
+        let asking = stop.clone();
+        let handle = scope.spawn(move || {
+            let began = Instant::now();
+            go_rx.recv_timeout(Duration::from_secs(10)).ok();
+            asking.ask(
+                question.to_string(),
+                || began.elapsed() > Duration::from_secs(10),
+                |_| {
+                    parked_tx.send(()).ok();
+                },
+            );
+            (
+                crate::delegate::Ended {
+                    delegated: Err(TurnError::Cancelled { attempts: None }),
+                    vouched: seeded_for_worker,
+                    notices: Vec::new(),
+                    rounds: 0,
+                    took: Duration::ZERO,
+                    worked: Default::default(),
+                    ran_on: None,
+                },
+                crate::outcome::Spent::default(),
+                Vec::new(),
+                Vec::new(),
+            )
+        });
+        let working = Working {
+            join_started: None,
+            kind: kind.to_string(),
+            id: DelegateId::nth(id),
+            seeded,
+            checkout: None,
+            rounds: 60,
+            budget: None,
+            stop,
+            batch: super::Batch::alone(DelegateId::nth(id)),
+            handle,
+        };
+        (working, go_tx, parked_rx)
+    }
+
+    /// DELEGATE-72: a delegate parked in `need_input` is told to the planner once, in the driver's
+    /// own sentence built from the kind, the number and the question count, and it is not one of
+    /// the delegates that have ended.
+    ///
+    /// Rejects: telling the planner from report text (the sentence differs from
+    /// `asked_account`), telling the same question on every look, and counting the asker as
+    /// ended, which would collect it and drop its question.
+    #[test]
+    fn the_planner_is_told_in_the_drivers_words_that_a_delegate_stopped_to_ask() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (working, go, parked) =
+                a_delegate_that_asks(scope, 3, "reader", stop.clone(), "which file is meant?");
+            let delegates = vec![working];
+            assert!(!a_delegate_is_asking(&delegates), "nothing asked yet");
+            go.send(()).unwrap();
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(a_delegate_is_asking(&delegates));
+
+            let mut conversation = Conversation::new();
+            let mut reporter = crate::report::RecordingReporter::default();
+            tell_of_questions(
+                &delegates,
+                &mut conversation,
+                &mut reporter,
+                tools::Beside::every(),
+            );
+            let expected = delegate_end::asked_account(
+                "reader",
+                DelegateId::nth(3),
+                1,
+                "which file is meant?",
+                true,
+            );
+            assert_eq!(conversation.messages().len(), 1);
+            let stored = &conversation.messages()[0];
+            assert_eq!(stored.message.content.text(), expected);
+            assert!(matches!(stored.source, Some(Provenance::Driver)));
+            assert!(
+                expected.contains("reader") && expected.contains(&DelegateId::nth(3).to_string())
+            );
+            assert_eq!(reporter.notices.len(), 1, "the person is told as well");
+
+            tell_of_questions(
+                &delegates,
+                &mut conversation,
+                &mut reporter,
+                tools::Beside::every(),
+            );
+            assert_eq!(conversation.messages().len(), 1, "a question is told once");
+            assert_eq!(reporter.notices.len(), 1);
+            assert!(!a_delegate_is_asking(&delegates), "shown, so no wake");
+            assert_eq!(delegates.len(), 1, "the asker is still listed");
+            assert!(
+                !a_call_has_enough_ended(&delegates),
+                "a delegate parked on a question has not ended"
+            );
+            stop.answer(
+                "the first one",
+                bravebot_core::label::Label::trusted_public(),
+            )
+            .unwrap();
+        });
+    }
+
+    /// DELEGATE-72: in a run that takes no planner reply (a board retry or release), the wake a
+    /// question causes is followed by the board branch's own step, which tells the question and
+    /// declines it, so the delegate goes on. The test follows the branch's order: the wake, then
+    /// that step, with nothing told before it.
+    ///
+    /// Rejects: a board run that declines before the question is told (nothing is declined, and
+    /// the next wait has no wake source), and one that tells it and then parks it forever.
+    #[test]
+    fn a_question_shown_in_a_run_with_no_planner_reply_is_declined_so_the_delegate_goes_on() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (working, go, parked) =
+                a_delegate_that_asks(scope, 4, "worker", stop.clone(), "which file?");
+            let delegates = vec![working];
+            go.send(()).unwrap();
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+
+            let mut reporter = crate::report::RecordingReporter::default();
+            let mut waits = crate::timing::DelegateWait::default();
+            let rescheduled = wait_for_a_wake(
+                &delegates,
+                &Task::new("board"),
+                &Cancel::new(),
+                &crate::confirm::ApproveWrites,
+                &mut reporter,
+                &mut waits,
+                None,
+                false,
+                &|| false,
+            );
+            assert!(!rescheduled, "a question is not a board change");
+
+            let mut conversation = Conversation::new();
+            settle_questions_without_a_reply(
+                &delegates,
+                &mut conversation,
+                &mut reporter,
+                tools::Beside::every(),
+            );
+            assert_eq!(
+                conversation.messages().len(),
+                1,
+                "the question was not told"
+            );
+            // Well under the asker's ten second release, so only the decline ends it in time.
+            let began = Instant::now();
+            while !delegates[0].handle.is_finished() {
+                assert!(began.elapsed() < Duration::from_secs(3), "still parked");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(stop.open_question(), None);
+        });
+    }
+
+    /// DELEGATE-72: in a run that takes no planner reply, a question the pass's collection told
+    /// before the wait does not wake it, so the wait declines it first and the lone delegate goes
+    /// on.
+    ///
+    /// Rejects: a board wait that declines only after waking, which leaves the lone asker parked
+    /// until its own ten second release and fails the bound below.
+    #[test]
+    fn a_question_told_before_a_board_wait_is_declined_so_the_lone_delegate_goes_on() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (working, go, parked) =
+                a_delegate_that_asks(scope, 6, "worker", stop.clone(), "which file?");
+            let delegates = vec![working];
+            go.send(()).unwrap();
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+
+            let mut conversation = Conversation::new();
+            let mut reporter = crate::report::RecordingReporter::default();
+            // As the collection at the top of the pass does.
+            tell_of_questions(
+                &delegates,
+                &mut conversation,
+                &mut reporter,
+                tools::Beside::every(),
+            );
+            assert!(!a_delegate_is_asking(&delegates), "told, so no wake");
+
+            let mut waits = crate::timing::DelegateWait::default();
+            let began = Instant::now();
+            wait_in_a_run_with_no_reply(
+                &delegates,
+                &Task::new("board"),
+                &Cancel::new(),
+                &crate::confirm::ApproveWrites,
+                &mut reporter,
+                &mut waits,
+                &mut conversation,
+                None,
+                false,
+                &|| false,
+                tools::Beside::every(),
+            );
+            assert!(
+                began.elapsed() < Duration::from_secs(3),
+                "the wait held a delegate parked on a question it was told"
+            );
+            assert!(
+                delegates[0].handle.is_finished(),
+                "the wait ended with the asker still parked"
+            );
+            assert_eq!(conversation.messages().len(), 1, "told once");
+        });
+    }
+
+    /// DELEGATE-72: the request loop does not resume an interrupted wait while a delegate waits on
+    /// a question the planner was told, since that wait does not wake on it; the request goes out
+    /// so the planner may answer. Before it is told, and once it is answered, the wait resumes.
+    ///
+    /// Rejects: resuming the wait whenever nothing was collected, which parks the asker until
+    /// cancel.
+    #[test]
+    fn a_told_question_sends_the_request_instead_of_resuming_the_wait() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (working, go, parked) =
+                a_delegate_that_asks(scope, 7, "worker", stop.clone(), "which one?");
+            let delegates = vec![working];
+            assert!(resumes_the_wait(true, false, &delegates));
+            assert!(!resumes_the_wait(false, false, &delegates));
+            assert!(!resumes_the_wait(true, true, &delegates));
+            go.send(()).unwrap();
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(
+                resumes_the_wait(true, false, &delegates),
+                "an unseen question wakes the wait itself"
+            );
+            tell_of_questions(
+                &delegates,
+                &mut Conversation::new(),
+                &mut crate::report::RecordingReporter::default(),
+                tools::Beside::every(),
+            );
+            assert!(
+                !resumes_the_wait(true, false, &delegates),
+                "the wait was resumed with a told question open"
+            );
+            stop.answer("the first", bravebot_core::label::Label::trusted_public())
+                .unwrap();
+            assert!(
+                resumes_the_wait(true, false, &delegates),
+                "an answered question still held the wait back"
+            );
+        });
+    }
+
+    /// DELEGATE-72: the turn's wait for a wake returns when a delegate puts a question, though no
+    /// delegate has ended and nothing was typed.
+    ///
+    /// Rejects: a wait that leaves out `a_delegate_is_asking`, which would hold the turn until the
+    /// asker's ten second release and fail the bound below.
+    #[test]
+    fn the_turn_wakes_when_a_delegate_puts_a_question() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (working, go, parked) =
+                a_delegate_that_asks(scope, 5, "reader", stop.clone(), "which one?");
+            let delegates = vec![working];
+            let mut reporter = crate::report::RecordingReporter::default();
+            let mut waits = crate::timing::DelegateWait::default();
+            go.send(()).unwrap();
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+            let began = Instant::now();
+            wait_for_a_wake(
+                &delegates,
+                &Task::new("wake"),
+                &Cancel::new(),
+                &crate::confirm::ApproveWrites,
+                &mut reporter,
+                &mut waits,
+                None,
+                false,
+                &|| false,
+            );
+            assert!(
+                began.elapsed() < Duration::from_secs(5),
+                "the wait did not wake on the question"
+            );
+            assert!(!delegates[0].handle.is_finished(), "the asker ended");
+            stop.close_questions();
+        });
+    }
+
+    /// DELEGATE-72: joining every delegate (`wait` set) releases one parked on a question, so the
+    /// join ends and the delegate is collected; the planner is told the question first.
+    ///
+    /// Rejects: a join that leaves out `close_questions`, which would wait on the asker until its
+    /// ten second release and fail the bound below.
+    #[test]
+    fn joining_every_delegate_releases_one_parked_on_a_question() {
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "join");
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::default(),
+            &mut sink,
+        )
+        .unwrap();
+        let mut conversation = Conversation::new();
+        let mut reporter = crate::report::RecordingReporter::default();
+        let began = Instant::now();
+        let collected = std::thread::scope(|scope| {
+            let (working, go, parked) =
+                a_delegate_that_asks(scope, 6, "reader", stop.clone(), "which one?");
+            let mut delegates = vec![working];
+            go.send(()).unwrap();
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+            let collected = collect_delegates(
+                &mut delegates,
+                &mut policy,
+                &mut conversation,
+                &mut reporter,
+                &mut crate::outcome::Spent::default(),
+                true,
+                &mut crate::timing::DelegateWait::default(),
+                &mut Elapsed::default(),
+                &mut Vec::new(),
+                &mut Worked::default(),
+                0,
+                tools::Beside::every(),
+            )
+            .unwrap();
+            assert!(delegates.is_empty(), "the asker was left");
+            collected
+        });
+        assert_eq!(collected, 1);
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "the join waited on the parked delegate"
+        );
+        assert!(
+            conversation.messages().iter().any(|stored| stored
+                .message
+                .content
+                .text()
+                .contains("which one?")),
+            "the question was not told before the join"
+        );
+    }
+
+    /// DELEGATE-72: each delegate's own stop holds its own question, and a list of `Working` reads
+    /// only the stops of the delegates in it. A grandchild's question is on the grandchild's stop,
+    /// seen by the list that holds the grandchild and not by a list that holds only the child.
+    /// This builds its own stops, so it does not show how the driver wires a tree of delegates.
+    ///
+    /// Rejects: a `DelegateStop` whose clones or neighbours share one slot, so that one delegate's
+    /// question shows on another's stop.
+    #[test]
+    fn a_delegate_of_a_delegate_asks_only_its_direct_parent() {
+        let child_stop = bravebot_core::cancel::DelegateStop::new();
+        let grandchild_stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (grandchild, grandchild_go, grandchild_parked) = a_delegate_that_asks(
+                scope,
+                2,
+                "reader",
+                grandchild_stop.clone(),
+                "grandchild question",
+            );
+            let (child, child_go, child_parked) =
+                a_delegate_that_asks(scope, 1, "worker", child_stop.clone(), "child question");
+            let childs_own_list = vec![grandchild];
+            let roots_list = vec![child];
+
+            grandchild_go.send(()).unwrap();
+            grandchild_parked
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            assert!(a_delegate_is_asking(&childs_own_list));
+            assert!(
+                !a_delegate_is_asking(&roots_list),
+                "the root must not see its grandchild's question"
+            );
+            assert!(child_stop.open_question().is_none());
+
+            child_go.send(()).unwrap();
+            child_parked.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(a_delegate_is_asking(&roots_list));
+            assert_eq!(
+                child_stop.open_question(),
+                Some((1, "child question".to_string()))
+            );
+            assert_eq!(
+                grandchild_stop.open_question(),
+                Some((1, "grandchild question".to_string()))
+            );
+            child_stop
+                .answer("ok", bravebot_core::label::Label::trusted_public())
+                .unwrap();
+            grandchild_stop
+                .answer("ok", bravebot_core::label::Label::trusted_public())
+                .unwrap();
+        });
     }
 
     /// INSTR-16: the person is told of a rule once, and a delegate does not use the telling up. A
@@ -7549,6 +8287,7 @@ mod tests {
             });
             let mut delegates = vec![Working {
                 join_started: Some(joining_tx),
+                kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded,
                 checkout: None,
@@ -7633,6 +8372,7 @@ mod tests {
             let mut delegates = vec![
                 Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -7644,6 +8384,7 @@ mod tests {
                 },
                 Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(2),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -7737,6 +8478,24 @@ mod tests {
         session_writes: usize,
         own_scratch: bool,
     ) -> (String, String, Option<crate::report::Reported>) {
+        let (told, note, drawn, _) =
+            collected_with_goal_and_trail(came, work, session_writes, own_scratch, None);
+        (told, note, drawn)
+    }
+
+    /// [`collected_in_full`] for a delegate whose goal ended as `goal`, which also returns the
+    /// `delegate` gate details the trail recorded, in order.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one fixture that spawns the delegate, joins it and reads back what it was told"
+    )]
+    fn collected_with_goal_and_trail(
+        came: Came,
+        work: crate::outcome::Work,
+        session_writes: usize,
+        own_scratch: bool,
+        goal: Option<crate::goal::DelegateGoalResult>,
+    ) -> (String, String, Option<crate::report::Reported>, Vec<String>) {
         type Joined = (
             crate::delegate::Ended,
             crate::outcome::Spent,
@@ -7773,6 +8532,8 @@ mod tests {
                         cache_misses: Default::default(),
                         budgeted_tokens: 0,
                         requests: 0,
+                        had_goal: goal.is_some(),
+                        goal,
                     }),
                 };
                 (
@@ -7797,6 +8558,7 @@ mod tests {
             });
             let mut delegates = vec![Working {
                 join_started: None,
+                kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
                 checkout: None,
@@ -7835,7 +8597,85 @@ mod tests {
             "one delegate was collected and the reporter was told of it other than once"
         );
         let drawn = reporter.delegates_reported[0].1.clone();
-        (told, note, drawn)
+        drop(policy);
+        (told, note, drawn, delegate_gate_details(&sink))
+    }
+
+    /// What the trail recorded at the `delegate` gate, in order.
+    fn delegate_gate_details(sink: &bravebot_core::event::RecordingSink) -> Vec<String> {
+        sink.events()
+            .iter()
+            .filter_map(|event| match event {
+                bravebot_core::event::Event::GatePassed {
+                    gate: "delegate",
+                    detail,
+                } => Some(detail.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// DELEGATE-70. A delegate whose goal was met after two send-backs is joined with the goal told
+    /// three ways: a sentence to the planner, a clause in the person's note, and an entry in the
+    /// trail beside the end of the delegate.
+    ///
+    /// Rejects: a join that drops the goal sentence from the planner's message, one that leaves the
+    /// clause out of the person's note, and one that never records the goal in the trail (or
+    /// records it with the wrong count).
+    #[test]
+    fn a_goal_result_reaches_the_planner_the_person_and_the_trail() {
+        let (told, note, _, trail) = collected_with_goal_and_trail(
+            Came::Clean,
+            BUILT,
+            0,
+            false,
+            Some(crate::goal::DelegateGoalResult {
+                outcome: crate::goal::GoalOutcome::Met,
+                rounds: 2,
+            }),
+        );
+        assert!(
+            told.contains(" Its goal was met, after 2 rounds sent back."),
+            "the planner was not told how the goal ended: {told}"
+        );
+        assert!(
+            note.contains("its goal was met after being sent back 2 times"),
+            "the person's note leaves the goal out: {note}"
+        );
+        assert!(
+            trail
+                .contains(&"d1: its goal was met after its work was sent back 2 times".to_string()),
+            "the trail never recorded the goal: {trail:?}"
+        );
+    }
+
+    /// DELEGATE-70 with the report held as a reference. A report the planner may not read is still
+    /// joined with the goal sentence beside the reference, so the planner learns how the goal ended
+    /// without the words.
+    ///
+    /// Rejects: a join that drops the goal sentence when the report is held, and one that puts the
+    /// report's words in the message to say it.
+    #[test]
+    fn a_goal_result_is_told_beside_a_report_held_as_a_reference() {
+        let (told, _, _, _) = collected_with_goal_and_trail(
+            Came::Untrusted,
+            BUILT,
+            0,
+            false,
+            Some(crate::goal::DelegateGoalResult {
+                outcome: crate::goal::GoalOutcome::Met,
+                rounds: 2,
+            }),
+        );
+        assert!(told.contains("ref:"), "no reference to the report: {told}");
+        assert!(
+            !told.contains("THE-REPORT-WORDS"),
+            "the words of a held report reached the planner: {told}"
+        );
+        assert!(
+            told.contains(" Its goal was met, after 2 rounds sent back."),
+            "the goal sentence was dropped beside a held report: {told}"
+        );
     }
 
     /// WATCH-13 and DELEGATE-8 at the call `collect_delegates` makes, with the delegate's report
@@ -8286,6 +9126,8 @@ mod tests {
                             cache_misses: Default::default(),
                             budgeted_tokens: 0,
                             requests: 0,
+                            had_goal: false,
+                            goal: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -8301,6 +9143,7 @@ mod tests {
             });
             let mut delegates = vec![Working {
                 join_started: None,
+                kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
                 checkout: None,
@@ -8404,6 +9247,8 @@ mod tests {
                                     cache_misses: Default::default(),
                                     budgeted_tokens: 0,
                                     requests: 0,
+                                    had_goal: false,
+                                    goal: None,
                                 }),
                             },
                             vouched: handed,
@@ -8425,6 +9270,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(300));
                 let mut delegates = vec![Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -8461,28 +9307,25 @@ mod tests {
         }
     }
 
-    /// DELEGATE-38. A delegate that came back with a report after using the whole of its round bound
-    /// or its token budget leaves its task `stopped`, so a task that depends on it does not start;
-    /// one that stopped short of both leaves its task `finished`. Decided from the rounds and tokens
-    /// the driver counted against the bounds its spec fixed, and never from the report.
-    ///
-    /// Rejects: a board that records every delegate that returned a report as `finished`, and a
-    /// comparison of the rounds or the tokens that is off by one.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one board, one delegate and its collection are built once for five cases"
-    )]
-    #[test]
+    /// The status of the first task of a two-task board, and the task that is ready to start, after
+    /// its delegate came back with a report having made `rounds_made` rounds of a bound of `bound`,
+    /// spent `tokens` against `budget`, and ended its goal as `goal` says.
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-    fn a_delegate_that_used_its_whole_bound_leaves_its_task_stopped_and_its_dependent_waiting() {
-        use bravebot_core::board::Status;
+    fn board_after_collecting(
+        rounds_made: usize,
+        bound: usize,
+        budget: Option<u64>,
+        tokens: u64,
+        had_goal: bool,
+        goal: Option<crate::goal::DelegateGoalResult>,
+    ) -> (bravebot_core::board::Status, Option<usize>) {
         type Joined = (
             crate::delegate::Ended,
             crate::outcome::Spent,
             Vec<crate::timing::Interval>,
             Vec<bravebot_core::file_authority::Wait>,
         );
-        let status_after = |rounds_made: usize, bound: usize, budget: Option<u64>, tokens: u64| {
+        {
             let mut sink = bravebot_core::event::RecordingSink::new();
             let mut routing = Routing::new();
             routing.insert_trusted("task", "collect a delegate of a board");
@@ -8527,6 +9370,8 @@ mod tests {
                                 cache_misses: Default::default(),
                                 budgeted_tokens: tokens,
                                 requests: 0,
+                                had_goal,
+                                goal,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -8542,6 +9387,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -8567,10 +9413,60 @@ mod tests {
                 )
                 .expect("collected");
             });
+            assert_the_dependent_was_recorded(&sink, &conversation);
             (
                 conversation.board().tasks()[0].status(),
                 conversation.board().next_ready(),
             )
+        }
+    }
+
+    /// Each way a delegate comes back settles its dependent once (DELEGATE-73).
+    fn assert_the_dependent_was_recorded(
+        sink: &bravebot_core::event::RecordingSink,
+        conversation: &Conversation,
+    ) {
+        let status = conversation.board().tasks()[0].status();
+        assert_eq!(
+            dependency_records(sink),
+            [("b".to_string(), "a".to_string(), status, 1)]
+        );
+    }
+
+    /// The dependency records a trail holds, as dependent, dependency, status and attempt.
+    fn dependency_records(
+        sink: &bravebot_core::event::RecordingSink,
+    ) -> Vec<(String, String, bravebot_core::board::Status, u32)> {
+        sink.events()
+            .iter()
+            .filter_map(|event| match event {
+                bravebot_core::event::Event::DependencyProgress(progress) => Some((
+                    progress.dependent.clone(),
+                    progress.dependency.clone(),
+                    progress.status,
+                    progress.attempt,
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn goal_ended(outcome: crate::goal::GoalOutcome) -> Option<crate::goal::DelegateGoalResult> {
+        Some(crate::goal::DelegateGoalResult { outcome, rounds: 1 })
+    }
+
+    /// DELEGATE-38. A delegate that came back with a report after using the whole of its round bound
+    /// or its token budget leaves its task `stopped`, so a task that depends on it does not start;
+    /// one that stopped short of both leaves its task `finished`. Decided from the rounds and tokens
+    /// the driver counted against the bounds its spec fixed, and never from the report.
+    ///
+    /// Rejects: a board that records every delegate that returned a report as `finished`, and a
+    /// comparison of the rounds or the tokens that is off by one.
+    #[test]
+    fn a_delegate_that_used_its_whole_bound_leaves_its_task_stopped_and_its_dependent_waiting() {
+        use bravebot_core::board::Status;
+        let status_after = |rounds_made: usize, bound: usize, budget: Option<u64>, tokens: u64| {
+            board_after_collecting(rounds_made, bound, budget, tokens, false, None)
         };
         assert_eq!(
             status_after(3, 5, None, 0),
@@ -8596,6 +9492,54 @@ mod tests {
             status_after(1, 5, Some(1000), 999).0,
             Status::Finished,
             "one token short of the budget is not at it"
+        );
+    }
+
+    /// DELEGATE-38, DELEGATE-70. A delegate whose goal the judge did not accept leaves its task
+    /// `stopped` and its dependent waiting, whichever way the goal ended short of met; one whose goal
+    /// was met leaves it `finished`, and so does one that had no goal. A delegate that had a goal and
+    /// has no outcome for it, because it was stopped before it was judged or was replayed, did not
+    /// have its goal accepted either, and leaves it `stopped`. Decided from the outcome the driver
+    /// reached and whether there was a goal, and never from the report.
+    ///
+    /// Rejects: a board that records a delegate whose goal was not met as `finished`, so a task that
+    /// depends on it starts on work the judge did not accept, one that reads no outcome as no goal,
+    /// and one that stops a goal that was met or a delegate that had none.
+    #[test]
+    fn a_delegate_whose_goal_was_not_met_leaves_its_task_stopped_and_one_that_met_it_finished() {
+        use crate::goal::GoalOutcome;
+        use bravebot_core::board::Status;
+        for outcome in [
+            GoalOutcome::GaveUp {
+                reason: "no file".to_string(),
+            },
+            GoalOutcome::JudgeUnavailable,
+            GoalOutcome::NoToolsLeft,
+            GoalOutcome::BudgetSpent,
+            GoalOutcome::Never,
+        ] {
+            assert_eq!(
+                board_after_collecting(1, 5, None, 0, true, goal_ended(outcome.clone())),
+                (Status::Stopped, None),
+                "{outcome:?} was recorded finished and released its dependent"
+            );
+        }
+        assert_eq!(
+            board_after_collecting(1, 5, None, 0, true, goal_ended(GoalOutcome::Met)),
+            (Status::Finished, Some(1)),
+            "a goal that was met did not finish its task"
+        );
+        // A goal that was never judged, because its delegate was stopped while it answered or the
+        // run was a replay, has no outcome and is still not a goal the judge accepted.
+        assert_eq!(
+            board_after_collecting(1, 5, None, 0, true, None),
+            (Status::Stopped, None),
+            "a delegate with a goal nobody judged was recorded finished and released its dependent"
+        );
+        assert_eq!(
+            board_after_collecting(1, 5, None, 0, false, None),
+            (Status::Finished, Some(1)),
+            "a delegate with no goal did not finish its task"
         );
     }
 
@@ -8677,6 +9621,8 @@ mod tests {
                                 cache_misses: Default::default(),
                                 budgeted_tokens: 0,
                                 requests: 0,
+                                had_goal: false,
+                                goal: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -8692,6 +9638,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -8810,6 +9757,8 @@ mod tests {
                             cache_misses: Default::default(),
                             budgeted_tokens: 0,
                             requests: 0,
+                            had_goal: false,
+                            goal: None,
                         }),
                         false => Err(TurnError::Cancelled { attempts: None }),
                     };
@@ -8831,6 +9780,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -8856,6 +9806,16 @@ mod tests {
                 )
                 .expect("collected");
             });
+            // A stopped or failed delegate settles its dependent too (DELEGATE-73).
+            assert_eq!(
+                dependency_records(&sink),
+                [(
+                    "b".to_string(),
+                    "a".to_string(),
+                    conversation.board().tasks()[0].status(),
+                    1
+                )]
+            );
             (
                 conversation.board().tasks()[0].status(),
                 conversation.board().next_ready(),
@@ -8943,6 +9903,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -9075,6 +10036,8 @@ mod tests {
                             cache_misses: Default::default(),
                             budgeted_tokens: 1100,
                             requests: 1,
+                            had_goal: false,
+                            goal: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -9090,6 +10053,7 @@ mod tests {
             });
             let mut delegates = vec![Working {
                 join_started: None,
+                kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
                 checkout: None,
@@ -9179,6 +10143,8 @@ mod tests {
                                     cache_misses: Default::default(),
                                     budgeted_tokens: 0,
                                     requests: 0,
+                                    had_goal: false,
+                                    goal: None,
                                 }),
                                 vouched: handed,
                                 notices: Vec::new(),
@@ -9194,6 +10160,7 @@ mod tests {
                     });
                     Working {
                         join_started: None,
+                        kind: String::new(),
                         id: DelegateId::nth(1 + at as u32),
                         seeded: seeded.clone(),
                         checkout: None,
@@ -9302,6 +10269,8 @@ mod tests {
                                         cache_misses: Default::default(),
                                         budgeted_tokens: 0,
                                         requests: 0,
+                                        had_goal: false,
+                                        goal: None,
                                     }),
                                     vouched: handed,
                                     notices: Vec::new(),
@@ -9317,6 +10286,7 @@ mod tests {
                         });
                         Working {
                             join_started: None,
+                            kind: String::new(),
                             id: DelegateId::nth(1 + at as u32),
                             seeded: seeded.clone(),
                             checkout: None,
@@ -9470,6 +10440,8 @@ mod tests {
                                 cache_misses: Default::default(),
                                 budgeted_tokens: 0,
                                 requests: 0,
+                                had_goal: false,
+                                goal: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -9485,6 +10457,7 @@ mod tests {
                 });
                 Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(n),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -9642,6 +10615,8 @@ mod tests {
                                 cache_misses: Default::default(),
                                 budgeted_tokens: 500,
                                 requests: 1,
+                                had_goal: false,
+                                goal: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -9657,6 +10632,7 @@ mod tests {
                 });
                 let mut delegates = vec![Working {
                     join_started: None,
+                    kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
                     checkout: None,
@@ -9798,6 +10774,8 @@ mod tests {
                             cache_misses: Default::default(),
                             budgeted_tokens,
                             requests,
+                            had_goal: false,
+                            goal: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -9818,6 +10796,7 @@ mod tests {
             }
             let mut delegates = vec![Working {
                 join_started: None,
+                kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
                 checkout: None,
@@ -9968,6 +10947,84 @@ mod tests {
             matches!(stopped.as_slice(), [detail] if detail.starts_with("job:2 stopped by the user")),
             "the person's stop was not recorded before the failure: {stopped:?}"
         );
+    }
+
+    /// RUN-27. A job the person stopped is recorded in the trail as stopped by them when the read
+    /// of its output also failed, so its outcome is the stop wrapped as incomplete. Matching only
+    /// the bare stop leaves that stop out of the trail.
+    #[test]
+    fn a_stop_of_a_job_whose_output_read_failed_is_recorded_in_the_trail() {
+        use crate::report::{JobEvent, Outcome};
+        use bravebot_core::event::Event;
+        use bravebot_core::label::Label;
+
+        let mut jobs = crate::tools::Jobs::new();
+        // The program prints once and then waits, so the drain's second read, the one made to fail,
+        // comes before the stop, and nothing more is written to the pipe the failure closed. The
+        // stop waits for that read to have failed, with a deadline.
+        crate::exec::fail_the_next_drain();
+        let (name, stop) =
+            jobs.start_for_a_test("sh -c 'echo first; sleep 30'", Label::untrusted_public());
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !jobs
+            .capture_for_a_test(&name)
+            .is_some_and(|(stdout, _)| stdout.failed())
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the armed read of {name} had not failed within 30 seconds"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        stop.request();
+
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "collect a stopped job");
+        let mut conversation = Conversation::new();
+        let mut reporter = crate::report::RecordingReporter::default();
+        {
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::default(),
+                &mut sink,
+            )
+            .unwrap();
+            collect_jobs(
+                &mut jobs,
+                tools::OUTPUT_CAP,
+                true,
+                ReadOutputIs::Asked,
+                tools::Beside::every(),
+                &mut policy,
+                &mut conversation,
+                &mut reporter,
+                &mut Worked::default(),
+                0,
+                &mut |_, _, _, _| None,
+            )
+            .unwrap();
+        }
+
+        assert!(
+            matches!(
+                reporter.jobs.as_slice(),
+                [JobEvent::Ended { name, outcome: Outcome::Incomplete { ended, .. } }]
+                    if name == "job:1" && matches!(**ended, Outcome::StoppedByTheUser(_))
+            ),
+            "{:?}",
+            reporter.jobs
+        );
+        let stopped = sink
+            .events()
+            .iter()
+            .filter(|event| {
+                matches!(event, Event::GatePassed { gate: "job_stop", detail }
+                    if detail.starts_with("job:1 stopped by the user"))
+            })
+            .count();
+        assert_eq!(stopped, 1, "{:?}", sink.events());
     }
 
     /// RUN-15. A delegate never borrows the session's jobs, even from a task that was handed
@@ -10269,15 +11326,37 @@ mod tests {
             let mut conversation = Conversation::new();
             let mut trail = bravebot_core::event::RecordingSink::new();
             let original = target.delegate.clone();
-            take_guidance(&sibling, &mut conversation, &mut trail);
+            {
+                let mut policy = begun(&mut trail);
+                take_guidance(&sibling, &mut policy, &mut conversation);
+            }
+            let guidance_events = |trail: &bravebot_core::event::RecordingSink| {
+                trail
+                    .events()
+                    .iter()
+                    .filter(|event| {
+                        matches!(
+                            event,
+                            bravebot_core::event::Event::GatePassed {
+                                gate: "delegate_guidance",
+                                ..
+                            }
+                        )
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
             assert!(conversation.messages().is_empty());
-            assert!(trail.events().is_empty());
-            take_guidance(&target, &mut conversation, &mut trail);
-            take_guidance(&target, &mut conversation, &mut trail);
+            assert!(guidance_events(&trail).is_empty());
+            {
+                let mut policy = begun(&mut trail);
+                take_guidance(&target, &mut policy, &mut conversation);
+                take_guidance(&target, &mut policy, &mut conversation);
+            }
             assert_eq!(target.delegate, original);
             assert_eq!(
-                trail.events(),
-                &[bravebot_core::event::Event::GatePassed {
+                guidance_events(&trail),
+                [bravebot_core::event::Event::GatePassed {
                     gate: "delegate_guidance",
                     detail: "person to delegate d1, 11 character(s), labelled (T,pub): delivered"
                         .into(),
@@ -10292,6 +11371,58 @@ mod tests {
                 Message::user("").role
             );
             assert!(!token.is_requested());
+        }
+
+        /// DELEGATE-71, DELEGATE-44. Advice a planner sent while it held private content makes what
+        /// the delegate writes private once the delegate reads it, and advice from a planner that
+        /// held nothing private, and a line the person typed, leave a public delegate public.
+        ///
+        /// Rejects a delegate that stays public after reading private-derived advice, and one made
+        /// private by advice that was not.
+        #[test]
+        fn advice_from_a_private_planner_makes_the_delegate_private_once_read() {
+            use bravebot_core::label::Confidentiality::{Private, Public};
+            for (held, becomes) in [
+                (Some(Private), Private),
+                (Some(Public), Public),
+                (None, Public),
+            ] {
+                let token = bravebot_core::cancel::DelegateStop::new();
+                match held {
+                    Some(held) => token.send_by_planner("use the staging key", held).unwrap(),
+                    None => {
+                        let mut line = bravebot_core::cancel::GuidanceLine::default();
+                        line.type_char('x');
+                        token.guide(line).unwrap();
+                    }
+                }
+                let target = Task::delegated(a_delegate_spec("reader", CapabilitySet::default()))
+                    .stoppable_by(token.clone());
+                let mut conversation = Conversation::new();
+                let mut trail = bravebot_core::event::RecordingSink::new();
+                let mut policy = begun(&mut trail);
+                assert_eq!(policy.context_confidentiality(), Public);
+                take_guidance(&target, &mut policy, &mut conversation);
+                assert_eq!(policy.context_confidentiality(), becomes, "{held:?}");
+                assert_eq!(conversation.holds(), becomes, "{held:?}");
+                let (from, length) = match held {
+                    Some(_) => ("planner", "use the staging key".len()),
+                    None => ("person", 1),
+                };
+                let delivered = format!(
+                    "{from} to delegate d1, {length} character(s), labelled (T,pub): delivered"
+                );
+                assert!(
+                    trail.events().iter().any(|event| matches!(
+                        event,
+                        bravebot_core::event::Event::GatePassed {
+                            gate: "delegate_guidance",
+                            detail,
+                        } if *detail == delivered
+                    )),
+                    "no `{delivered}` entry for {held:?}"
+                );
+            }
         }
 
         /// A message taken out of the inbox is in no inbox any longer, so a turn that failed on the
@@ -13377,6 +14508,985 @@ mod tests {
         }
     }
 
+    /// DELEGATE-70: a delegate with a goal is judged from its own transcript before it finishes.
+    /// The judge's reply is scripted straight after the delegate's answer, since the scripted
+    /// backend serves replies in the order requests are made. Every reply is 110 tokens.
+    mod delegate_goal {
+        use super::ceiling::said;
+        use super::fallback::configured;
+        use super::*;
+        use crate::backend::scripted;
+        use crate::goal::{DelegateGoalResult, GoalOutcome};
+
+        struct Ran {
+            outcome: Outcome,
+            sent: usize,
+            /// The body of each request, in order.
+            asked: Vec<String>,
+        }
+
+        type Replies = Vec<Result<bravebot_aichat::Completion, crate::backend::BackendError>>;
+
+        /// Run a reader with `goal` and, where given, a token `budget`, against `replies` of text.
+        fn run(name: &str, goal: Option<&str>, budget: Option<u64>, replies: &[&str]) -> Ran {
+            run_scripted(
+                name,
+                "reader",
+                goal,
+                budget,
+                None,
+                replies
+                    .iter()
+                    .map(|text| said(text, &[], None))
+                    .collect::<Vec<_>>(),
+            )
+        }
+
+        /// Run a delegate of `kind` with `goal`, a token `budget` and a round bound where given,
+        /// against `replies`, which may ask for tool calls.
+        fn run_scripted(
+            name: &str,
+            kind: &str,
+            goal: Option<&str>,
+            budget: Option<u64>,
+            rounds: Option<usize>,
+            replies: Replies,
+        ) -> Ran {
+            run_maybe_stopped(name, kind, goal, budget, rounds, false, replies)
+        }
+
+        /// [`run_scripted`], with the stop request already made on the task where `stopped`.
+        fn run_maybe_stopped(
+            name: &str,
+            kind: &str,
+            goal: Option<&str>,
+            budget: Option<u64>,
+            rounds: Option<usize>,
+            stopped: bool,
+            replies: Replies,
+        ) -> Ran {
+            run_hooked(
+                name,
+                kind,
+                goal,
+                budget,
+                rounds,
+                stopped,
+                replies,
+                &|_, _| {},
+            )
+        }
+
+        /// [`run_maybe_stopped`], with `hook` given the task and the turn's cancel once the replies
+        /// are scripted, so a test can record the run, replay it or stop it during a request.
+        #[expect(
+            clippy::too_many_arguments,
+            reason = "one helper builds every delegate these tests run, and each argument is a choice they make"
+        )]
+        fn run_hooked(
+            name: &str,
+            kind: &str,
+            goal: Option<&str>,
+            budget: Option<u64>,
+            rounds: Option<usize>,
+            stopped: bool,
+            replies: Replies,
+            hook: &dyn Fn(&mut Task, &Cancel),
+        ) -> Ran {
+            try_hooked(name, kind, goal, budget, rounds, stopped, replies, hook).unwrap()
+        }
+
+        /// [`run_hooked`], giving the turn's error where it ended in one.
+        #[expect(
+            clippy::too_many_arguments,
+            reason = "one helper builds every delegate these tests run, and each argument is a choice they make"
+        )]
+        fn try_hooked(
+            name: &str,
+            kind: &str,
+            goal: Option<&str>,
+            budget: Option<u64>,
+            rounds: Option<usize>,
+            stopped: bool,
+            replies: Replies,
+            hook: &dyn Fn(&mut Task, &Cancel),
+        ) -> Result<Ran, TurnError> {
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "look it up");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::from_iter([Capability::FileRead, Capability::FileWrite]),
+                &mut sink,
+            )
+            .unwrap();
+            let goal = goal.map(|goal| Labelled::trusted(goal.to_string()));
+            let budget = budget.map(Labelled::trusted);
+            let spec = policy
+                .before_delegate_or_wait(
+                    &Labelled::trusted(kind.to_string()),
+                    &Labelled::trusted("look it up".to_string()),
+                    None,
+                    bravebot_core::policy::DelegateChoices {
+                        budget: budget.as_ref(),
+                        goal: goal.as_ref(),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+            let scratch = crate::testutil::scratch_dir(name);
+            std::fs::remove_dir_all(&scratch).ok();
+            std::fs::create_dir_all(&scratch).unwrap();
+            let workspace = Workspace::new(&scratch).unwrap();
+            let mut trust = TrustStore::new("/work");
+            trust.trust(".");
+            scripted::script(replies);
+            let mut task = Task::delegated(spec);
+            if rounds.is_some() {
+                task.rounds = rounds;
+            }
+            if stopped {
+                let stop = bravebot_core::cancel::DelegateStop::default();
+                stop.request();
+                task.stop = Some(stop);
+            }
+            let cancel = Cancel::new();
+            hook(&mut task, &cancel);
+            let outcome = super::delegated(
+                &configured(None),
+                &Egress::new(),
+                &workspace,
+                &task,
+                &mut Conversation::new(),
+                &mut crate::confirm::ApproveWrites,
+                &mut crate::report::RecordingReporter::default(),
+                &mut bravebot_core::event::RecordingSink::new(),
+                trust,
+                TrustedPrograms::new(),
+                &cancel,
+                &mut Vouched {
+                    trust: TrustStore::new("/work"),
+                    programs: TrustedPrograms::new(),
+                },
+                &mut Vec::new(),
+                &mut 0,
+                &mut Worked::default(),
+                None,
+                None,
+            );
+            let asked = scripted::asked();
+            let sent = asked.len();
+            scripted::clear();
+            outcome.map(|outcome| Ran {
+                outcome,
+                sent,
+                asked,
+            })
+        }
+
+        /// A reply that calls `list_files`, so a round of the delegate's own is made.
+        fn looks() -> Result<bravebot_aichat::Completion, crate::backend::BackendError> {
+            said("", &[("list_files", r#"{"directory":"."}"#)], None)
+        }
+
+        fn answers(
+            text: &str,
+        ) -> Result<bravebot_aichat::Completion, crate::backend::BackendError> {
+            said(text, &[], None)
+        }
+
+        fn result(ran: &Ran) -> &DelegateGoalResult {
+            ran.outcome.goal.as_ref().unwrap()
+        }
+
+        /// A delegate a person stopped before its answer was judged is not judged: the run ends as
+        /// it is, so no judge request is spent on it and no goal result is reported.
+        ///
+        /// Rejects: a driver that asks the judge about the answer of a stopped delegate, and one that
+        /// reports an outcome for a goal nobody judged.
+        #[test]
+        fn a_delegate_stopped_before_judgement_is_not_judged() {
+            let ran = run_maybe_stopped(
+                "goal-stopped",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                true,
+                vec![answers("done"), answers("MET\nit is")],
+            );
+            assert_eq!(ran.sent, 1, "only the delegate's own request went out");
+            assert!(ran.outcome.goal.is_none());
+            assert!(ran.outcome.had_goal, "it had a goal, never judged");
+        }
+
+        /// A delegate with no goal costs no judge request, so goals add nothing to a delegate that
+        /// never asked for one.
+        ///
+        /// Rejects: a driver that judges every delegate against an empty condition.
+        #[test]
+        fn a_delegate_without_a_goal_is_not_judged() {
+            let ran = run("goal-none", None, None, &["done"]);
+            assert!(ran.outcome.goal.is_none());
+            assert_eq!(ran.sent, 1, "only the delegate's own request went out");
+            assert_eq!(ran.outcome.purposes.of(crate::outcome::Purpose::Goal), 0);
+        }
+
+        /// A goal the judge calls met lets the delegate go at once with the answer it gave, with no
+        /// send-back, so a delegate that did its work is not made to repeat it.
+        ///
+        /// Rejects: a driver that sends back once whatever the verdict.
+        #[test]
+        fn a_goal_met_the_first_time_finishes_with_the_answer() {
+            let ran = run(
+                "goal-met",
+                Some("it is done"),
+                None,
+                &["done", "MET\nit is"],
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::Met);
+            assert_eq!(result(&ran).rounds, 0);
+            assert_eq!(ran.outcome.reply_for_display(), "done");
+        }
+
+        /// A goal not yet met sends the delegate back for another answer, which the judge then reads
+        /// again, so the condition is what finishes the delegate and not its first claim.
+        ///
+        /// Rejects: a driver that finishes on the first answer, or one that never counts the round.
+        #[test]
+        fn a_goal_not_met_sends_the_work_back_and_is_then_met() {
+            let ran = run(
+                "goal-then-met",
+                Some("it is done"),
+                None,
+                &["half", "NOT MET\nno file", "all", "MET\nthere"],
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::Met);
+            assert_eq!(result(&ran).rounds, 1);
+            assert_eq!(ran.sent, 4);
+            assert_eq!(ran.outcome.reply_for_display(), "all");
+        }
+
+        /// The cap of five send-backs is what bounds the spend of a goal that is never met: the
+        /// delegate gives up after it, with the judge's last reason.
+        ///
+        /// Rejects: a loop with no cap, one that stops a round early or late, and one that drops the
+        /// last reason.
+        #[test]
+        fn a_goal_never_met_gives_up_after_the_cap_with_the_last_reason() {
+            // A tool call in every round, so the idle rule of GOAL-20 does not end it first.
+            let mut replies = Vec::new();
+            for _ in 0..=5 {
+                replies.extend([looks(), answers("again"), answers("NOT MET\nstill nothing")]);
+            }
+            let count = replies.len();
+            let ran = run_scripted(
+                "goal-cap",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                replies,
+            );
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: "still nothing".to_string()
+                }
+            );
+            assert_eq!(result(&ran).rounds, 5, "five send-backs and no more");
+            assert_eq!(
+                ran.sent, 18,
+                "six rounds of a call, an answer and a judgement"
+            );
+            assert_eq!(ran.sent, count);
+        }
+
+        /// The work goes back as a user turn that names the condition and the judge's reason, and
+        /// the judge is asked in a request of its own, so neither is lost to a scripted reply.
+        #[test]
+        fn the_work_is_sent_back_with_the_condition_and_the_judges_reason() {
+            let ran = run(
+                "goal-sent-back",
+                Some("it is done"),
+                None,
+                &[
+                    "half",
+                    "NOT MET\nno file named out.txt",
+                    "all",
+                    "MET\nthere",
+                ],
+            );
+            assert_eq!(ran.sent, 4);
+            let again = &ran.asked[2];
+            assert!(
+                again.contains("The stopping condition for this session has not been met")
+                    && again.contains("it is done")
+                    && again.contains("What is missing: no file named out.txt"),
+                "{again}"
+            );
+            assert!(
+                !ran.asked[0].contains("The stopping condition for this session"),
+                "the first request is the delegate's own"
+            );
+        }
+
+        /// GOAL-20 for a delegate: three answers in a row that made no tool call since it was sent
+        /// back end the goal as gave up with the last reason, and it is not sent back a third time.
+        #[test]
+        fn a_delegate_that_answers_with_no_tool_call_three_times_in_a_row_gives_up() {
+            let ran = run(
+                "goal-stalled",
+                Some("it is done"),
+                None,
+                &[
+                    "one",
+                    "NOT MET\nnothing yet",
+                    "two",
+                    "NOT MET\nnothing yet",
+                    "three",
+                    "NOT MET\nstill nothing",
+                    "four",
+                    "NOT MET\nnever asked",
+                ],
+            );
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: "still nothing".to_string()
+                }
+            );
+            assert_eq!(result(&ran).rounds, 2, "sent back twice, not a third time");
+            assert_eq!(ran.sent, 6, "three answers and three judgements");
+            assert_eq!(ran.outcome.reply_for_display(), "three");
+        }
+
+        /// A round that made a tool call is not idle, so it clears the count of idle answers.
+        #[test]
+        fn a_round_with_a_tool_call_clears_the_idle_count() {
+            let ran = run_scripted(
+                "goal-not-idle",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                vec![
+                    answers("one"),
+                    answers("NOT MET\nnothing yet"),
+                    answers("two"),
+                    answers("NOT MET\nnothing yet"),
+                    looks(),
+                    answers("three"),
+                    answers("NOT MET\nnothing yet"),
+                    answers("four"),
+                    answers("MET\nthere"),
+                ],
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::Met);
+            assert_eq!(result(&ran).rounds, 3);
+            assert_eq!(ran.sent, 9);
+        }
+
+        /// No judge is asked on the limiting round: the delegate has no tools and no round to be
+        /// sent back to, so its answer is its report and the goal gave up for want of tools, which
+        /// the sentences say instead of saying the judge could not be reached.
+        #[test]
+        fn no_judge_is_asked_on_the_limiting_round() {
+            let ran = run_scripted(
+                "goal-limiting-round",
+                "reader",
+                Some("it is done"),
+                None,
+                Some(1),
+                vec![looks(), answers("what I have"), answers("MET\nnever asked")],
+            );
+            assert_eq!(ran.sent, 2, "the round and the answer, and no judge");
+            assert_eq!(result(&ran).outcome, GoalOutcome::NoToolsLeft);
+            let (note, told) = crate::turn::delegate_end::goal_sentences(result(&ran));
+            assert_eq!(
+                note,
+                "it gave up on its goal as it had no tools left to do more with, so no judge was asked"
+            );
+            assert!(
+                told.contains(
+                    "had no tools left to do more work, and no judge of the goal was asked"
+                ) && !told.contains("could not be reached"),
+                "{told}"
+            );
+            assert_eq!(ran.outcome.purposes.of(crate::outcome::Purpose::Goal), 0);
+            assert_eq!(ran.outcome.reply_for_display(), "what I have");
+        }
+
+        /// DELEGATE-6: a round sent back for the goal is a round of the bound. With a bound of two a
+        /// goal never met is judged twice, then the delegate loses its tools and answers unjudged,
+        /// where the five send-backs beneath the bound would have made twelve requests.
+        #[test]
+        fn rounds_sent_back_for_the_goal_come_inside_the_delegates_bound() {
+            let ran = run_scripted(
+                "goal-bound",
+                "reader",
+                Some("it is done"),
+                None,
+                Some(2),
+                vec![
+                    answers("one"),
+                    answers("NOT MET\nno"),
+                    answers("two"),
+                    answers("NOT MET\nno"),
+                    answers("three"),
+                    answers("NOT MET\nnever asked"),
+                ],
+            );
+            assert_eq!(ran.sent, 5, "three answers and two judgements");
+            assert_eq!(result(&ran).rounds, 2);
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: "no".to_string()
+                },
+                "the last reason the judge gave, since no judge was asked on the limiting round"
+            );
+            assert_eq!(ran.outcome.reply_for_display(), "three");
+        }
+
+        /// GROUND-7: the judge of a delegate's goal reads that delegate's own counts of the
+        /// commands it ran and the writes it made, which are bravebot's and not the delegate's.
+        #[test]
+        fn the_judge_of_a_delegates_goal_is_given_that_delegates_own_counts() {
+            let ran = run_scripted(
+                "goal-counts",
+                "worker",
+                Some("it is written"),
+                None,
+                None,
+                vec![
+                    answers("nothing yet"),
+                    answers("NOT MET\nnothing written"),
+                    said(
+                        "",
+                        &[("write_file", r#"{"path":"out.txt","contents":"one\n"}"#)],
+                        None,
+                    ),
+                    answers("written"),
+                    answers("MET\nthere"),
+                ],
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::Met);
+            assert_eq!(ran.sent, 5);
+            let first = &ran.asked[1];
+            assert!(
+                first.contains("bravebot counted 0 commands run and 0 writes made"),
+                "{first}"
+            );
+            let second = &ran.asked[4];
+            assert!(
+                second.contains("bravebot counted 0 commands run and 1 write made"),
+                "{second}"
+            );
+        }
+
+        /// A goal the judge calls impossible stops the delegate at once, since another round could
+        /// not change the verdict and would only spend tokens.
+        ///
+        /// Rejects: an IMPOSSIBLE verdict that is treated as not met and sent back.
+        #[test]
+        fn a_goal_the_judge_calls_impossible_stops_at_once() {
+            let ran = run(
+                "goal-never",
+                Some("it is done"),
+                None,
+                &["no", "IMPOSSIBLE\nthe file cannot exist"],
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::Never);
+            assert_eq!(result(&ran).rounds, 0);
+        }
+
+        /// DELEGATE-70: a judge request that fails says nothing about the goal, so the delegate is
+        /// not sent back on a guess. The goal ends as the judge being unavailable, since no reason was
+        /// read.
+        ///
+        /// Rejects: an `Err` arm that sends the delegate back, and one that keeps the failure's words
+        /// as a reason.
+        #[test]
+        fn a_judge_request_that_fails_does_not_send_the_delegate_back() {
+            let ran = run_scripted(
+                "goal-judge-fails",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                vec![
+                    answers("done"),
+                    Err(crate::backend::BackendError::from(
+                        bravebot_aichat::ChatError::NoContent,
+                    )),
+                    answers("never asked"),
+                ],
+            );
+            assert_eq!(
+                ran.sent, 2,
+                "the answer and the judge request, and no send-back"
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::JudgeUnavailable);
+            assert_eq!(ran.outcome.reply_for_display(), "done");
+        }
+
+        /// DELEGATE-70, DELEGATE-29: a judge request that failed after its service reported usage
+        /// still cost those tokens, so the delegate's spend and its goal purpose count them.
+        ///
+        /// Rejects: an `Err` arm that drops the usage of a request that failed.
+        #[test]
+        fn a_judge_request_that_fails_still_counts_the_tokens_it_cost() {
+            let usage = bravebot_aichat::protocol::Usage {
+                prompt_tokens: 40,
+                completion_tokens: 2,
+                ..Default::default()
+            };
+            let ran = run_scripted(
+                "goal-judge-fails-usage",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                vec![
+                    answers("done"),
+                    Err(
+                        crate::backend::BackendError::from(bravebot_aichat::ChatError::NoContent)
+                            .counted(1, Some(usage), None),
+                    ),
+                ],
+            );
+            assert_eq!(ran.sent, 2);
+            assert_eq!(ran.outcome.purposes.of(crate::outcome::Purpose::Goal), 42);
+        }
+
+        /// DELEGATE-70, GOAL-6: a judge reply whose first line is no verdict is unreadable, which
+        /// ends the goal as the judge being unavailable, since no reason was read, and does not send
+        /// the delegate back.
+        ///
+        /// Rejects: a driver that reads an unreadable reply as not met, and one that guesses a
+        /// verdict from the prose.
+        #[test]
+        fn a_judge_reply_with_no_verdict_does_not_send_the_delegate_back() {
+            let ran = run(
+                "goal-judge-unreadable",
+                Some("it is done"),
+                None,
+                &["done", "I think it is MET", "never asked"],
+            );
+            assert_eq!(
+                ran.sent, 2,
+                "the answer and the judge request, and no send-back"
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::JudgeUnavailable);
+            assert_eq!(result(&ran).rounds, 0);
+        }
+
+        /// DELEGATE-70: a judge request that fails after a NOT MET the delegate was sent back with
+        /// keeps that reason, since the planner can still act on it.
+        ///
+        /// Rejects: an `Err` arm that gives up with an empty reason.
+        #[test]
+        fn a_failed_judge_request_after_a_reason_gives_up_with_that_reason() {
+            let ran = run_scripted(
+                "goal-fails-after-reason",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                vec![
+                    answers("half"),
+                    answers("NOT MET\nno file"),
+                    answers("again"),
+                    Err(crate::backend::BackendError::from(
+                        bravebot_aichat::ChatError::NoContent,
+                    )),
+                ],
+            );
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: "no file".to_string()
+                }
+            );
+            assert_eq!(result(&ran).rounds, 1);
+        }
+
+        /// DELEGATE-70: an unreadable judge reply after a NOT MET keeps the earlier reason too.
+        #[test]
+        fn an_unreadable_judge_reply_after_a_reason_gives_up_with_that_reason() {
+            let ran = run(
+                "goal-unreadable-after-reason",
+                Some("it is done"),
+                None,
+                &["half", "NOT MET\nno file", "again", "I think it is MET"],
+            );
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: "no file".to_string()
+                }
+            );
+        }
+
+        /// DELEGATE-70: a judge that read fine and said a bare `NOT MET` through the stall gave no
+        /// reason, and the planner is not told it could not be reached.
+        ///
+        /// Rejects: a sentence for an empty reason that blames the judge's availability.
+        #[test]
+        fn a_bare_not_met_is_not_told_as_a_judge_that_could_not_be_reached() {
+            let ran = run(
+                "goal-bare-not-met",
+                Some("it is done"),
+                None,
+                &["one", "NOT MET", "two", "NOT MET", "three", "NOT MET"],
+            );
+            assert_eq!(
+                result(&ran).outcome,
+                GoalOutcome::GaveUp {
+                    reason: String::new()
+                }
+            );
+            let (_, told) = crate::turn::delegate_end::goal_sentences(result(&ran));
+            assert!(
+                told.contains("gave no reason") && !told.contains("could not be reached"),
+                "{told}"
+            );
+        }
+
+        /// A budget the delegate's own answer has already spent leaves nothing for a judge: none
+        /// is asked, and the goal ended as budget spent.
+        #[test]
+        fn no_judge_is_asked_once_the_answer_has_spent_the_budget() {
+            let ran = run(
+                "goal-budget-before",
+                Some("it is done"),
+                Some(100),
+                &["half", "MET\nnever asked"],
+            );
+            assert_eq!(ran.sent, 1, "the answer and no judge");
+            assert_eq!(result(&ran).outcome, GoalOutcome::BudgetSpent);
+            assert_eq!(ran.outcome.purposes.of(crate::outcome::Purpose::Goal), 0);
+        }
+
+        /// The judge's request is the delegate's own spend: 110 tokens for the answer and 110 for
+        /// the check cross a budget of 200, so no second round is asked.
+        #[test]
+        fn the_judges_tokens_count_against_the_delegates_budget() {
+            let ran = run(
+                "goal-budget",
+                Some("it is done"),
+                Some(200),
+                &["half", "NOT MET\nno file", "all", "MET\nthere"],
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::BudgetSpent);
+            assert_eq!(ran.sent, 2);
+        }
+
+        /// The record a swarm delegate writes: a task that writes to a record in `directory`, which
+        /// the test reads back through the returned handle.
+        fn recorded_in(
+            directory: &str,
+            replay: Option<&[&str]>,
+        ) -> (
+            crate::swarm_record::SwarmRecord,
+            impl Fn(&mut Task, &Cancel) + 'static,
+        ) {
+            use crate::swarm_record::{Replay, SwarmRecord};
+            let state = crate::testutil::scratch_dir(directory);
+            std::fs::remove_dir_all(&state).ok();
+            std::fs::create_dir_all(&state).unwrap();
+            let record = SwarmRecord::begin(&state).unwrap();
+            let held = record.clone();
+            let texts: Option<Vec<String>> =
+                replay.map(|texts| texts.iter().map(ToString::to_string).collect());
+            let attach = move |task: &mut Task, _: &Cancel| {
+                let delegate = task.delegate.as_ref().unwrap().id().to_string();
+                let replay = texts.as_ref().map(|texts| {
+                    let lines: Vec<String> = texts
+                        .iter()
+                        .enumerate()
+                        .map(|(round, text)| {
+                            bravebot_core::swarm_record::answer_line(
+                                0,
+                                &delegate,
+                                round,
+                                bravebot_core::label::Label::trusted_public(),
+                                Some(text),
+                                None,
+                                &[],
+                            )
+                        })
+                        .collect();
+                    Replay::from_lines(&lines.join("\n"))
+                });
+                task.swarm_record = Some(held.clone().with_replay(replay));
+            };
+            (record, attach)
+        }
+
+        /// A reply whose service stated its usage, so a line of the record holds its count.
+        fn answers_stating(
+            text: &str,
+        ) -> Result<bravebot_aichat::Completion, crate::backend::BackendError> {
+            let mut reply = said(text, &[], None)?;
+            reply.usage.usage_stated = true;
+            Ok(reply)
+        }
+
+        /// The `request` lines of a record, as (purpose, outcome, tokens) in order, with the tokens
+        /// `None` where the line holds no count.
+        fn requests_of(
+            record: &crate::swarm_record::SwarmRecord,
+        ) -> Vec<(String, String, Option<u64>)> {
+            std::fs::read_to_string(record.path())
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .filter(|line| line["kind"] == "request")
+                .map(|line| {
+                    (
+                        line["purpose"].as_str().unwrap().to_string(),
+                        line["outcome"].as_str().unwrap().to_string(),
+                        line["tokens"].as_u64(),
+                    )
+                })
+                .collect()
+        }
+
+        /// DELEGATE-64, DELEGATE-70: a delegate answered from a replay is sent to no model, and the
+        /// judge of its goal is one, so no judge request goes out and the goal reports no outcome.
+        ///
+        /// Rejects: a replayed delegate whose goal is judged by a live request, and one that reports
+        /// an outcome for a goal nobody judged.
+        #[test]
+        fn a_replayed_delegate_with_a_goal_is_not_judged() {
+            let (_record, attach) = recorded_in("goal-replayed", Some(&["recorded"]));
+            let ran = run_hooked(
+                "goal-replayed-run",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                false,
+                vec![answers("live"), answers("MET\nnever asked")],
+                &attach,
+            );
+            assert_eq!(
+                ran.sent, 0,
+                "no request went to a model, the judge's included"
+            );
+            assert!(ran.outcome.goal.is_none());
+            assert!(ran.outcome.had_goal, "a replayed goal was judged by nobody");
+            assert_eq!(ran.outcome.reply_for_display(), "recorded");
+        }
+
+        /// DELEGATE-64, DELEGATE-70: a replayed delegate is sent back while answers remain
+        /// recorded for it and finishes when none do, with no judge asked.
+        ///
+        /// Rejects: a replay that finishes at the first recorded answer, so the later rounds
+        /// never replay and the report is an answer the judge had rejected.
+        #[test]
+        fn a_replayed_delegate_is_sent_back_while_answers_remain() {
+            let (_record, attach) = recorded_in("goal-replayed-two", Some(&["first", "second"]));
+            let ran = run_hooked(
+                "goal-replayed-two-run",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                false,
+                vec![answers("live"), answers("MET\nnever asked")],
+                &attach,
+            );
+            assert_eq!(
+                ran.sent, 0,
+                "no request went to a model, the judge's included"
+            );
+            assert!(ran.outcome.goal.is_none());
+            assert!(ran.outcome.had_goal, "a replayed goal was judged by nobody");
+            assert_eq!(ran.outcome.reply_for_display(), "second");
+        }
+
+        /// DELEGATE-64: the judge's request is a line of the record with the word `goal`, so the sum
+        /// of the `request` lines is the delegate's usage.
+        ///
+        /// Rejects: a judge whose tokens reach the delegate's total and no line.
+        #[test]
+        fn the_judges_request_is_a_goal_line_of_the_record() {
+            let (record, attach) = recorded_in("goal-recorded", None);
+            let ran = run_hooked(
+                "goal-recorded-run",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                false,
+                vec![answers_stating("done"), answers_stating("MET\nthere")],
+                &attach,
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::Met);
+            let lines = requests_of(&record);
+            assert_eq!(
+                lines
+                    .iter()
+                    .map(|(purpose, outcome, _)| (purpose.as_str(), outcome.as_str()))
+                    .collect::<Vec<_>>(),
+                vec![("planner", "answered"), ("goal", "answered")]
+            );
+            let goal = ran.outcome.purposes.of(crate::outcome::Purpose::Goal);
+            assert_eq!(goal, 110);
+            assert_eq!(lines[1].2, Some(goal));
+            let summed: u64 = lines.iter().filter_map(|(_, _, tokens)| *tokens).sum();
+            assert_eq!(summed, ran.outcome.tokens);
+        }
+
+        /// DELEGATE-64, DELEGATE-70: a judge request that failed after its service reported usage
+        /// is a `goal` line that says it failed and holds what it cost.
+        ///
+        /// Rejects: a failed judge request counted in the total and absent from the record.
+        #[test]
+        fn a_failed_judge_request_is_a_failed_goal_line_of_the_record() {
+            let usage = bravebot_aichat::protocol::Usage {
+                prompt_tokens: 40,
+                completion_tokens: 2,
+                usage_stated: true,
+                ..Default::default()
+            };
+            let (record, attach) = recorded_in("goal-recorded-fails", None);
+            let ran = run_hooked(
+                "goal-recorded-fails-run",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                false,
+                vec![
+                    answers_stating("done"),
+                    Err(
+                        crate::backend::BackendError::from(bravebot_aichat::ChatError::NoContent)
+                            .counted(1, Some(usage), None),
+                    ),
+                ],
+                &attach,
+            );
+            assert_eq!(result(&ran).outcome, GoalOutcome::JudgeUnavailable);
+            let lines = requests_of(&record);
+            assert_eq!(
+                lines[1],
+                ("goal".to_string(), "failed".to_string(), Some(42))
+            );
+            let summed: u64 = lines.iter().filter_map(|(_, _, tokens)| *tokens).sum();
+            assert_eq!(summed, ran.outcome.tokens);
+        }
+
+        /// DELEGATE-70: a stop that lands while the judge's request is out ends the delegate as
+        /// stopped, with no goal outcome, and not as a judge that could not be reached.
+        ///
+        /// Rejects: a failed judge request that gives up the goal when the delegate was stopped.
+        #[test]
+        fn a_stop_during_the_judge_request_reports_no_goal_outcome() {
+            let ended = try_hooked(
+                "goal-stop-during",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                false,
+                vec![
+                    answers("done"),
+                    Err(crate::backend::BackendError::from(
+                        bravebot_aichat::ChatError::NoContent,
+                    )),
+                ],
+                &|task, _| {
+                    let stop = bravebot_core::cancel::DelegateStop::default();
+                    task.stop = Some(stop.clone());
+                    crate::backend::scripted::after_request(2, move || stop.request());
+                },
+            );
+            assert!(
+                matches!(ended, Err(TurnError::Cancelled { .. })),
+                "{:?}",
+                ended.as_ref().map(|ran| ran.outcome.goal.as_ref()).err()
+            );
+        }
+
+        /// DELEGATE-70: a stop that lands while the judge's request is out, where the request then
+        /// succeeds, is a stop all the same: the verdict is not taken, no goal outcome is reported,
+        /// and the delegate is known to have had a goal so its board task is left `stopped`.
+        ///
+        /// Rejects: a judge that reports `MET`, `IMPOSSIBLE` or a give-up for a delegate a person
+        /// stopped while it was being judged.
+        #[test]
+        fn a_stop_during_a_judge_request_that_succeeds_reports_no_goal_outcome() {
+            for verdict in ["MET\nit is", "IMPOSSIBLE\nit cannot", "no verdict at all"] {
+                let ran = try_hooked(
+                    "goal-stop-during-ok",
+                    "reader",
+                    Some("it is done"),
+                    None,
+                    None,
+                    false,
+                    vec![answers("done"), answers(verdict)],
+                    &|task, _| {
+                        let stop = bravebot_core::cancel::DelegateStop::default();
+                        task.stop = Some(stop.clone());
+                        crate::backend::scripted::after_request(2, move || stop.request());
+                    },
+                )
+                .map_err(|error| format!("{verdict:?} ended in {error:?}"))
+                .unwrap();
+                assert!(
+                    ran.outcome.goal.is_none(),
+                    "{verdict:?} reported an outcome for a stopped delegate"
+                );
+                assert!(ran.outcome.had_goal, "{verdict:?}");
+                assert_eq!(ran.sent, 2, "{verdict:?}: the answer and the judge");
+                assert_eq!(ran.outcome.reply_for_display(), "done");
+            }
+        }
+
+        /// DELEGATE-70: a stop that lands while the delegate's own answering request is out is a stop
+        /// before the answer was judged: no judge is asked, no outcome is reported, and the delegate
+        /// is known to have had a goal, so its board task is not recorded `finished`.
+        ///
+        /// Rejects: a delegate with a goal whose stop leaves nothing to tell it from one with no goal.
+        #[test]
+        fn a_stop_during_the_answering_request_is_a_goal_never_judged() {
+            let ran = try_hooked(
+                "goal-stop-answering",
+                "reader",
+                Some("it is done"),
+                None,
+                None,
+                false,
+                vec![answers("done"), answers("MET\nit is")],
+                &|task, _| {
+                    let stop = bravebot_core::cancel::DelegateStop::default();
+                    task.stop = Some(stop.clone());
+                    crate::backend::scripted::after_request(1, move || stop.request());
+                },
+            )
+            .unwrap();
+            assert_eq!(ran.sent, 1, "no judge was asked");
+            assert!(ran.outcome.goal.is_none());
+            assert!(ran.outcome.had_goal);
+        }
+
+        /// A delegate with no goal has none to be judged, so a stop is no goal that never was.
+        ///
+        /// Rejects: a `had_goal` that is true for every delegate.
+        #[test]
+        fn a_delegate_without_a_goal_did_not_have_one_judged_or_not() {
+            let ran = run("goal-none-had", None, None, &["done"]);
+            assert!(!ran.outcome.had_goal);
+        }
+    }
+
     /// Replies for a turn, by what arrived: text, the calls it asked for, and what it was doing
     /// where the output ceiling stopped it.
     mod ceiling {
@@ -13624,6 +15734,311 @@ mod tests {
         crate::backend::scripted::clear();
         outcome.unwrap();
         asked
+    }
+
+    /// One turn of `replies` in a workspace nobody vouched for, in which the first pipe the driver
+    /// reads fails part way through, with the requests it sent and whether the trail marked a slot
+    /// as holding only part of what a program printed.
+    #[cfg(unix)]
+    fn a_turn_whose_first_pipe_read_fails(
+        name: &str,
+        replies: Vec<Result<bravebot_aichat::Completion, crate::backend::BackendError>>,
+    ) -> (Vec<String>, bool) {
+        a_turn_whose_first_pipe_is_armed(name, crate::exec::fail_the_next_drain, replies)
+    }
+
+    /// Makes the file `looked` as a `job_output` call starts, which `UNTIL_THE_LOOK` waits for.
+    #[cfg(unix)]
+    struct MarksTheLook(std::path::PathBuf);
+
+    #[cfg(unix)]
+    impl crate::report::Reporter for MarksTheLook {
+        fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+        fn tool_started(&mut self, activity: crate::report::Activity) {
+            if activity.tool == "job_output" {
+                std::fs::write(&self.0, "").unwrap();
+            }
+        }
+    }
+
+    /// A background `run` that prints a line and then waits for `looked`, so it cannot end before a
+    /// `job_output` call starts and its end is that look's to report. The wait gives up after ten
+    /// seconds.
+    #[cfg(unix)]
+    const UNTIL_THE_LOOK: &str = r#"{"command":"sh -c 'echo first; n=0; until [ -e looked ]; do n=$((n+1)); [ $n -lt 1000 ] || exit 7; sleep 0.01; done'","background":true}"#;
+
+    /// One turn of `replies` in a workspace nobody vouched for, in which `arm` decides how the
+    /// first pipe the driver reads fails, with the requests it sent and whether the trail marked a
+    /// slot as holding only part of what a program printed.
+    #[cfg(unix)]
+    fn a_turn_whose_first_pipe_is_armed(
+        name: &str,
+        arm: fn(),
+        replies: Vec<Result<bravebot_aichat::Completion, crate::backend::BackendError>>,
+    ) -> (Vec<String>, bool) {
+        let scratch = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(&scratch).unwrap();
+        let workspace = Workspace::new(&scratch).unwrap();
+        let config = Config::from_lookup(|key| match key {
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9/never-asked".into()),
+            _ => None,
+        })
+        .unwrap();
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        crate::backend::scripted::script(replies);
+        arm();
+        let outcome = resume(
+            &config,
+            &Egress::new(),
+            &workspace,
+            &Task::new("run it"),
+            &mut Conversation::new(),
+            &mut crate::confirm::ApproveRuns,
+            &mut MarksTheLook(scratch.join("looked")),
+            &mut sink,
+            TrustStore::new(workspace.root()),
+            TrustedPrograms::new(),
+            None,
+            &Cancel::new(),
+        )
+        .outcome;
+        let asked = crate::backend::scripted::asked();
+        crate::backend::scripted::clear();
+        outcome.unwrap();
+        let marked = sink.events().iter().any(|event| {
+            matches!(event, bravebot_core::event::Event::GatePassed { gate: "slot", detail }
+                if detail.contains("holds only part of what the program printed"))
+        });
+        (asked, marked)
+    }
+
+    /// A foreground `run` that returns once the background job that made the FIFO `ended` and holds
+    /// it open for writing has exited, so the turn finds the job ended between rounds. `cat` reads
+    /// the FIFO to its end, which comes when the job's process closes it by exiting; the wait for
+    /// the FIFO to exist gives up after ten seconds with status 7, which the job never exits with.
+    /// It prints a line, so its own result does not say it printed nothing.
+    #[cfg(unix)]
+    const UNTIL_THE_JOB_ENDS: &str = r#"{"command":"sh -c 'n=0; until [ -p ended ]; do n=$((n+1)); [ $n -lt 1000 ] || exit 7; sleep 0.01; done; cat ended; echo waited'"}"#;
+
+    /// The refusal `read_output` gives `reference` where it holds part of a program's output.
+    #[cfg(unix)]
+    fn refused_as_part(reference: &str) -> String {
+        format!("refused: {reference} holds only part of what the program printed")
+    }
+
+    /// OUTPUT-1 through the real pipes. A foreground run whose output read fails part way is
+    /// quarantined as incomplete, and `read_output` refuses the reference. Without the capture
+    /// beside the outcome of `run`, or without the turn marking the slot, the reference reads as
+    /// the whole of what the program printed.
+    #[cfg(unix)]
+    #[test]
+    fn a_foreground_run_whose_pipe_read_failed_is_not_read_as_the_whole() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-foreground",
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'echo first; sleep 0.3; echo second'"}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("read_output", r#"{"ref":"ref:1"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the run's slot was not marked incomplete");
+        assert_eq!(asked.len(), 3, "the turn did not make three requests");
+        assert!(asked[2].contains(&refused_as_part("ref:1")), "{}", asked[2]);
+    }
+
+    /// OUTPUT-1 for a job whose end a `job_output` look reports: the look's slot is marked
+    /// incomplete and `read_output` refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_pipe_read_failed_is_not_read_as_the_whole_from_its_look() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-job-look",
+            vec![
+                said("", &[("run", UNTIL_THE_LOOK)], None),
+                said(
+                    "",
+                    &[(
+                        "job_output",
+                        r#"{"job":"job:1","wait_seconds":20,"until_exit":true}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("read_output", r#"{"ref":"ref:3"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the look's slot was not marked incomplete");
+        assert_eq!(asked.len(), 4, "the turn did not make four requests");
+        assert!(
+            !asked[2].contains("step 1 exited 7"),
+            "the ten-second wait for `looked` ran out, so the job did not wait for the look"
+        );
+        assert!(asked[3].contains(&refused_as_part("ref:3")), "{}", asked[3]);
+    }
+
+    /// RUN-13 for a foreground run whose read of a standard error failed. The line has two stages,
+    /// so the first pipe the driver reads is the first stage's standard error. Without the standard
+    /// error capture folded into the run's, the reference reads as the whole.
+    #[cfg(unix)]
+    #[test]
+    fn a_foreground_run_whose_stderr_pipe_read_failed_is_not_read_as_the_whole() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-foreground-stderr",
+            vec![
+                said(
+                    "",
+                    &[("run", r#"{"command":"sh -c 'echo first >&2' | cat"}"#)],
+                    None,
+                ),
+                said("", &[("read_output", r#"{"ref":"ref:1"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the run's slot was not marked incomplete");
+        assert_eq!(asked.len(), 3, "the turn did not make three requests");
+        assert!(asked[2].contains(&refused_as_part("ref:1")), "{}", asked[2]);
+    }
+
+    /// RUN-13 for a job whose read of a standard error failed, on a line of two stages as above.
+    /// Without the standard error captures folded into the job's, the look's reference reads as the
+    /// whole.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_stderr_pipe_read_failed_is_not_read_as_the_whole_from_its_look() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-job-stderr",
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'echo first >&2; n=0; until [ -e looked ]; do n=$((n+1)); [ $n -lt 1000 ] || exit 7; sleep 0.01; done' | cat","background":true}"#,
+                    )],
+                    None,
+                ),
+                said(
+                    "",
+                    &[(
+                        "job_output",
+                        r#"{"job":"job:1","wait_seconds":20,"until_exit":true}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("read_output", r#"{"ref":"ref:3"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(marked, "the look's slot was not marked incomplete");
+        assert_eq!(asked.len(), 4, "the turn did not make four requests");
+        assert!(
+            !asked[2].contains("step 1 exited 7"),
+            "the ten-second wait for `looked` ran out, so the job did not wait for the look"
+        );
+        assert!(asked[3].contains(&refused_as_part("ref:3")), "{}", asked[3]);
+    }
+
+    /// OUTPUT-1 for a job whose end the turn finds between rounds: the slot of its account is
+    /// marked incomplete and `read_output` refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_pipe_read_failed_is_not_read_as_the_whole_from_its_end_between_rounds() {
+        use ceiling::said;
+        let (asked, marked) = a_turn_whose_first_pipe_read_fails(
+            "incomplete-job-end",
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'mkfifo ended; exec 3>ended; echo first; sleep 0.3; echo second'","background":true}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("run", UNTIL_THE_JOB_ENDS)], None),
+                said("", &[("read_output", r#"{"ref":"ref:4"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(
+            asked.len() > 2 && !asked[2].contains("step 1 exited 7"),
+            "the wait for the job to end failed; the ten-second wait for `ended` may have run out"
+        );
+        assert!(marked, "the end's slot was not marked incomplete");
+        assert_eq!(asked.len(), 4, "the turn did not make four requests");
+        assert!(asked[3].contains(&refused_as_part("ref:4")), "{}", asked[3]);
+    }
+
+    /// RUN-24 for a foreground run whose first read of its output failed, so nothing of it was
+    /// read: the result says the output is incomplete and does not say the program printed
+    /// nothing. Without the `is_incomplete` guard on `printed_nothing`, the result says "It printed
+    /// nothing."
+    #[cfg(unix)]
+    #[test]
+    fn a_run_whose_first_read_failed_is_not_said_to_have_printed_nothing() {
+        use ceiling::said;
+        let (asked, _) = a_turn_whose_first_pipe_is_armed(
+            "incomplete-empty-run",
+            crate::exec::fail_the_first_read_of_the_next_drain,
+            vec![
+                said("", &[("run", r#"{"command":"sh -c 'echo first'"}"#)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert_eq!(asked.len(), 2, "the turn did not make two requests");
+        assert!(
+            asked[1].contains("The output is incomplete"),
+            "{}",
+            asked[1]
+        );
+        assert!(!asked[1].contains("It printed nothing"), "{}", asked[1]);
+    }
+
+    /// RUN-24 for a job whose first read of its output failed, whose end the turn finds between
+    /// rounds: the account says none of the output was read and does not say the job printed
+    /// nothing. Without the `is_incomplete` choice in the account of an ended job, it says "It
+    /// printed nothing".
+    #[cfg(unix)]
+    #[test]
+    fn a_job_whose_first_read_failed_is_not_said_to_have_printed_nothing_at_its_end() {
+        use ceiling::said;
+        let (asked, _) = a_turn_whose_first_pipe_is_armed(
+            "incomplete-empty-job-end",
+            crate::exec::fail_the_first_read_of_the_next_drain,
+            vec![
+                said(
+                    "",
+                    &[(
+                        "run",
+                        r#"{"command":"sh -c 'mkfifo ended; exec 3>ended; echo first'","background":true}"#,
+                    )],
+                    None,
+                ),
+                said("", &[("run", UNTIL_THE_JOB_ENDS)], None),
+                said("done", &[], None),
+            ],
+        );
+        assert!(
+            asked.len() > 2 && !asked[2].contains("step 1 exited 7"),
+            "the wait for the job to end failed; the ten-second wait for `ended` may have run out"
+        );
+        assert_eq!(asked.len(), 3, "the turn did not make three requests");
+        assert!(asked[2].contains("None of it was read"), "{}", asked[2]);
+        assert!(!asked[2].contains("It printed nothing"), "{}", asked[2]);
     }
 
     /// The first request of a second turn handed `loops`, after a first turn that started `job:1`
@@ -15039,6 +17454,68 @@ mod tests {
             std::fs::remove_dir_all(scratch).unwrap();
         }
 
+        /// LIST-6: a quarantined listing whose walk was read by path says so beside its references,
+        /// in both arms that name them (one reference per entry, and one for a kept-back listing).
+        /// The regression it rejects: the fact carried only for a listing the planner may read, so
+        /// a quarantined listing that may have followed a swapped link reads as checked.
+        #[test]
+        fn a_quarantined_listing_read_by_path_says_so_beside_its_references() {
+            let (scratch, workspace) = workspace("together-listing-unanchored");
+            workspace.list_as_if_unanchored();
+
+            let round = take(
+                &workspace,
+                &[("list_files", r#"{"directory":"m1"}"#)],
+                &Cancel::new(),
+                &mut crate::confirm::ApproveWrites,
+            );
+            round.outcome.as_ref().unwrap();
+            let told = results(&round.requests[1]);
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(
+                told[0].contains("quarantined, one reference each."),
+                "this is not the quarantined case: {}",
+                told[0]
+            );
+            assert!(
+                told[0].contains("This system reads a listing's directories by path"),
+                "{}",
+                told[0]
+            );
+            std::fs::remove_dir_all(scratch).unwrap();
+
+            let kept = kept_back_listing_by_path("together-kept-unanchored");
+            assert!(
+                !kept.contains("quarantined, one reference each."),
+                "this is not the kept-back arm: {kept}"
+            );
+            assert!(
+                kept.contains("This system reads a listing's directories by path"),
+                "{kept}"
+            );
+        }
+
+        /// A kept-back listing of `m1` on a walk read by path.
+        fn kept_back_listing_by_path(scratch_name: &str) -> String {
+            let (scratch, workspace) = workspace(scratch_name);
+            workspace.list_as_if_unanchored();
+            let task = Task::new("look around")
+                .with_permission_mode(crate::PermissionMode::Bypass)
+                .with_output_cap(Some(8));
+            let round = take_as(
+                &workspace,
+                &[("list_files", r#"{"directory":"m1","read":true}"#)],
+                &task,
+                &Cancel::new(),
+                &mut crate::confirm::ApproveWrites,
+            );
+            round.outcome.as_ref().unwrap();
+            let told = results(&round.requests[1]);
+            std::fs::remove_dir_all(scratch).unwrap();
+            assert_eq!(told.len(), 1, "{told:?}");
+            told.into_iter().next().unwrap_or_default()
+        }
+
         /// A listing kept back after `read: true` is one reference, as the output cap forces here
         /// without a check. Every call asks for a listing of `m1`, which the map distrusts.
         fn kept_back_listing(
@@ -15763,5 +18240,173 @@ mod tests {
         config.image_model = Some("openai/gpt-image-1".to_string());
         let off = Task::new("draw").with_image_model(Some(String::new()));
         assert_eq!(check_offer(&off, &config), (false, false));
+    }
+
+    /// A delegate started with its parent's inherited list is offered `need_input` only when its
+    /// definition names it and its parent was offered `job_output`. A parent's own `need_input`
+    /// on the inherited list is taken out for a definition that does not name it (DELEGATE-72).
+    ///
+    /// Rejects: an offer that ignores the parent's list (a reader parent cannot answer), and one
+    /// that keeps a `need_input` the parent was offered for a child not named for it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_inherited_list_gains_need_input_only_for_a_definition_that_names_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let offers = |tools_named: Vec<String>, parent: Vec<&str>| -> bool {
+            let mut definitions = bravebot_core::delegate::Definitions::default();
+            definitions.insert(bravebot_core::delegate::Definition::from_file(
+                "asker",
+                "asks",
+                bravebot_core::delegate::Kind::Reader,
+                Some(tools_named),
+                "",
+                "test",
+            ));
+            let mut sink = bravebot_core::event::RecordingSink::new();
+            let mut routing = Routing::new();
+            routing.insert_trusted("task", "look it up");
+            let mut policy = Policy::begin(
+                routing,
+                ReleasePlan::new(),
+                CapabilitySet::from_iter([Capability::FileRead]),
+                &mut sink,
+            )
+            .expect("policy");
+            policy.install_delegates(definitions.clone());
+            let trusted = |text: &str| Labelled::trusted(text.to_string());
+            let spec = policy
+                .before_delegate(&trusted("asker"), &trusted("look it up"), None)
+                .expect("a trusted run may delegate");
+            let mut task = Task::new("look it up");
+            task.delegate = Some(spec);
+            let mut parent_tools = Vec::new();
+            // The parent's list: `need_input` from its own offer, and `job_output` as a tool of that
+            // name, which is all `parent_may_answer` reads.
+            if parent.contains(&"need_input") || parent.contains(&"job_output") {
+                tools::offer_need_input(&mut parent_tools);
+            }
+            if parent.contains(&"job_output") {
+                let mut answers = parent_tools[0].clone();
+                answers.function.name = "job_output".to_string();
+                parent_tools.push(answers);
+            }
+            if !parent.contains(&"need_input") {
+                parent_tools.retain(|tool| tool.function.name != "need_input");
+            }
+            task.inherited = Some(Inherited {
+                parent_may_answer: Inherited::may_answer(&parent_tools),
+                tools: parent_tools,
+                system: crate::request_view::Prompt::default(),
+            });
+            let (_, offered) = setup::offered_tools(
+                &task,
+                &workspace,
+                &definitions,
+                None,
+                None,
+                tools::Scheduling::NoLaterLook,
+                crate::watch::Arming::Unavailable,
+                &mut policy,
+                false,
+            )
+            .expect("offered_tools");
+            offered.iter().any(|t| t.function.name == "need_input")
+        };
+        let named = || vec!["read_file".to_string(), "need_input".to_string()];
+        assert!(offers(named(), vec!["job_output"]));
+        assert!(!offers(vec!["read_file".into()], vec!["job_output"]));
+        assert!(
+            !offers(named(), vec![]),
+            "a parent with no job_output cannot answer"
+        );
+        assert!(
+            !offers(vec!["read_file".into()], vec!["job_output", "need_input"]),
+            "the parent's own need_input is not passed down"
+        );
+    }
+
+    /// DELEGATE-72: a reader delegate that shares its parent's list, which holds `job_output`,
+    /// may not answer a question, so its own delegates are not offered `need_input`. A turn that
+    /// is not a delegate and holds `job_output` may answer.
+    ///
+    /// Rejects: reading `parent_may_answer` from the inherited list alone, which holds
+    /// `job_output` for a reader that dispatch refuses it to.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_reader_sharing_a_list_with_job_output_may_not_answer_its_delegates() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let mut list = Vec::new();
+        tools::offer_need_input(&mut list);
+        list[0].function.name = "job_output".to_string();
+
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "look it up");
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead]),
+            &mut sink,
+        )
+        .expect("policy");
+        let trusted = |text: &str| Labelled::trusted(text.to_string());
+        let spec = policy
+            .before_delegate(&trusted("reader"), &trusted("look it up"), None)
+            .expect("a trusted run may delegate");
+        let mut task = Task::new("look it up");
+        task.delegate = Some(spec);
+        task.inherited = Some(Inherited {
+            parent_may_answer: true,
+            tools: list.clone(),
+            system: crate::request_view::Prompt::default(),
+        });
+        let definitions = policy.delegates().clone();
+        let reach = reachable_by_delegate(&task, &definitions, &workspace, &list, false);
+        assert!(reach.is_some(), "a delegate sharing a list has a reach");
+        assert!(
+            !kind_may_answer(&reach, &list),
+            "a reader is refused job_output, so it may not answer"
+        );
+        assert!(
+            kind_may_answer(&None, &list),
+            "a turn holding job_output may answer"
+        );
+        assert!(
+            !kind_may_answer(&None, &[]),
+            "a turn without job_output may not"
+        );
+    }
+
+    /// DELEGATE-72: the planner is told to put a delegate's question to the person with
+    /// `ask_user` where it cannot answer, and a parent that is itself a delegate, whose kind
+    /// may not call `ask_user`, is told to answer from what it has.
+    ///
+    /// Rejects: telling every parent to call `ask_user`, which a delegate parent cannot call.
+    #[test]
+    fn a_delegate_parent_is_told_to_answer_from_what_it_has() {
+        let planner = delegate_end::asked_account("reader", DelegateId::nth(2), 1, "which?", true);
+        assert!(planner.contains("with ask_user"), "{planner}");
+        let delegate =
+            delegate_end::asked_account("reader", DelegateId::nth(2), 1, "which?", false);
+        assert!(!delegate.contains("ask_user"), "{delegate}");
+        assert!(delegate.contains("from what you have"), "{delegate}");
+
+        let stop = bravebot_core::cancel::DelegateStop::new();
+        std::thread::scope(|scope| {
+            let (working, go, parked) =
+                a_delegate_that_asks(scope, 2, "reader", stop.clone(), "which?");
+            let delegates = vec![working];
+            go.send(()).unwrap();
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+            let mut conversation = Conversation::new();
+            let mut reporter = crate::report::RecordingReporter::default();
+            let beside = tools::Beside::every().without(tools::Named::AskUser);
+            tell_of_questions(&delegates, &mut conversation, &mut reporter, beside);
+            assert_eq!(conversation.messages()[0].message.content.text(), delegate);
+            stop.answer("the first", bravebot_core::label::Label::trusted_public())
+                .unwrap();
+        });
     }
 }

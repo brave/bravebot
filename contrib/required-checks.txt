@@ -35,6 +35,7 @@ Mobile app
 Android app
 SDK
 Desktop on Windows
+Desktop on macOS
 Specs
 Security
 Locales

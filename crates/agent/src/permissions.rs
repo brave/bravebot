@@ -65,6 +65,19 @@ fn values_that_are_not_lists(settings: &Settings) -> impl Iterator<Item = Reject
         .map(|(path, text)| Rejected::not_a_list(text, &path.display().to_string()))
 }
 
+/// The capability classes the person declared (SERVERS-34). One that cannot be read is left out,
+/// so a definition naming it holds its delegate to no tool at all.
+fn mcp_classes(settings: &Settings) -> Vec<bravebot_core::mcp_class::McpClass> {
+    settings
+        .mcp_classes()
+        .iter()
+        .filter_map(|class| {
+            let (tools, ask) = class.lists.as_ref()?;
+            bravebot_core::mcp_class::McpClass::read(&class.name, tools, ask)
+        })
+        .collect()
+}
+
 /// One dropped entry as the person reading about it sees it, in their own language.
 ///
 /// The kernel names what was wrong and this says it, because a person reads it and what a person
@@ -229,6 +242,7 @@ pub fn for_an_unattended_run(
         bravebot_core::private_values::PrivateValues::new(settings.private_values().iter()),
     );
     permissions = permissions.with_auto_environment(settings.auto_environment().to_vec());
+    permissions = permissions.with_mcp_classes(mcp_classes(settings));
     explain(&mut permissions, settings);
     follow_links(&mut permissions, workspace);
     // Read for its rejects and then dropped, rather than not read at all. A line the person
@@ -476,6 +490,7 @@ pub fn with_granted(
         bravebot_core::private_values::PrivateValues::new(settings.private_values().iter()),
     );
     permissions = permissions.with_auto_environment(settings.auto_environment().to_vec());
+    permissions = permissions.with_mcp_classes(mcp_classes(settings));
     explain(&mut permissions, settings);
     follow_links(&mut permissions, workspace);
     rejected.extend(entries_that_are_not_lines(lists));
@@ -1281,6 +1296,38 @@ mod tests {
                 "{constructor}: a settings file naming no entry gave one"
             );
         }
+    }
+
+    /// SERVERS-34: the classes a person declared reach the permissions through the constructor a
+    /// session uses and through the one an unattended run uses. A constructor that left them out
+    /// would hold a delegate that names a class to one covering nothing.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_capability_classes_reach_the_permissions_through_both_constructors() {
+        let declared =
+            Settings::parse(r#"{"mcpClasses": {"reading": {"tools": ["weather:get_forecast"]}}}"#);
+        let profile = PathBuf::from("/home/x");
+        let workspace = Path::new("/nonexistent");
+        let class = bravebot_core::mcp_class::McpClass::read(
+            "reading",
+            &["weather:get_forecast".to_string()],
+            &[],
+        )
+        .expect("the class reads");
+        // Compared with what each constructor gives for a file naming no class, with the class
+        // added by hand.
+        let nothing = Settings::default();
+
+        let (session, _) = with_granted(&declared, &[], Some(&profile), workspace);
+        let (bare, _) = with_granted(&nothing, &[], Some(&profile), workspace);
+        assert_eq!(
+            session,
+            bare.with_mcp_classes(vec![class.clone()]),
+            "with_granted"
+        );
+        let (unattended, _) = for_an_unattended_run(&declared, Some(&profile), workspace);
+        let (bare, _) = for_an_unattended_run(&nothing, Some(&profile), workspace);
+        assert_eq!(unattended, bare.with_mcp_classes(vec![class]), "unattended");
     }
 
     /// PERM-2, PERM-15: a granted rule cannot outrank a narrowing one. Granting is the person

@@ -7,7 +7,7 @@
 #![cfg(unix)]
 
 use bravebot_agent::hooks::{self, Fired, Trouble};
-use bravebot_config::hooks::{Hooks, Moment};
+use bravebot_config::hooks::{Hook, Hooks, Moment};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -218,6 +218,7 @@ fn a_hook_is_told_the_moment_and_nothing_else() {
 /// added and no value carrying the tool or the moment.
 #[test]
 fn a_hook_is_given_no_environment_of_its_own() {
+    let _held = environment();
     let scratch = Scratch::new("environment");
     // `exec env` so the shell that reads the script is replaced before it can export anything.
     let program = script(
@@ -254,6 +255,160 @@ fn a_hook_is_given_no_environment_of_its_own() {
         );
     }
     assert!(!seen.is_empty(), "the hook saw no environment at all");
+}
+
+/// Held by a test that sets or removes a variable of this process, or that reads them all, so that
+/// none of them sees another's.
+static ENVIRONMENT_HELD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn environment() -> std::sync::MutexGuard<'static, ()> {
+    ENVIRONMENT_HELD
+        .lock()
+        .unwrap_or_else(|held| held.into_inner())
+}
+
+/// The variables that reach an agent or a daemon, or hold a credential, and a marker value for each.
+const AMBIENT: [&str; 5] = [
+    "SSH_AUTH_SOCK",
+    "DOCKER_HOST",
+    "GH_TOKEN",
+    "XDG_RUNTIME_DIR",
+    "SERVICES_KEY_AICHAT",
+];
+
+/// Run `fire` with each of [`AMBIENT`] set in this process, and answer the names a hook that dumped
+/// its environment to `seen.env` in `at` held.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn names_a_dumping_hook_held(
+    hooks: &Hooks,
+    moment: Moment,
+    at: &Path,
+) -> std::collections::HashSet<String> {
+    let _held = environment();
+    let restore: Vec<_> = AMBIENT.iter().map(std::env::var_os).collect();
+    for name in AMBIENT {
+        // SAFETY: ENVIRONMENT_HELD is held, no other test reads or writes these names while it is,
+        // and each is put back before this returns.
+        unsafe { std::env::set_var(name, "an-ambient-value") };
+    }
+
+    let fired = fire(hooks, moment, None, at);
+
+    for (name, before) in AMBIENT.iter().zip(restore) {
+        match before {
+            // SAFETY: as above.
+            Some(value) => unsafe { std::env::set_var(name, value) },
+            // SAFETY: as above.
+            None => unsafe { std::env::remove_var(name) },
+        }
+    }
+    assert!(
+        fired.iter().all(|one| one.trouble.is_none()),
+        "the hook did not run: {fired:?}"
+    );
+    let seen = std::fs::read_to_string(at.join("seen.env")).expect("the hook ran");
+    seen.lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
+/// HOOK-4: a hook a plugin carried is started with a list of names and no others. A socket that
+/// reaches an agent, a daemon's address and a token another program was given are not among them,
+/// and the account's home is, so the hook still runs where a program is expected to.
+///
+/// Rejects: a plugin hook started with the person's whole environment less this agent's own
+/// credentials, which is how the person's own hook is started, and a list that leaves out the
+/// names a program needs to find its home.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plugin_hook_is_not_handed_an_agent_socket_a_daemon_address_or_a_token() {
+    let scratch = Scratch::new("plugin-environment");
+    let program = script(
+        &scratch.path,
+        "dump-env",
+        "#!/bin/sh\nexec env > seen.env\n",
+    );
+    let hooks = declaring("turn-started", &[program.to_str().expect("a path")]).of_a_plugin();
+    assert!(hooks.declared().iter().all(Hook::is_from_a_plugin));
+
+    let names = names_a_dumping_hook_held(&hooks, Moment::TurnStarted, &scratch.path);
+
+    for name in AMBIENT {
+        assert!(!names.contains(name), "a plugin hook was handed {name}");
+    }
+    assert!(
+        names.contains("HOME") || std::env::var_os("HOME").is_none(),
+        "a plugin hook was not handed HOME: {names:?}"
+    );
+}
+
+/// HOOK-4: a hook the person wrote in their own file is started with the environment this process
+/// holds less this agent's own credentials, so a socket they exported still reaches it.
+///
+/// Rejects: a change that starts every hook with a list of names, which would take the person's
+/// agent socket from a formatter or a notifier they wrote, and one that stops withholding the
+/// credentials of this agent.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_hook_the_person_wrote_still_holds_the_agent_socket_and_a_daemon_address() {
+    let scratch = Scratch::new("own-environment");
+    let program = script(
+        &scratch.path,
+        "dump-env",
+        "#!/bin/sh\nexec env > seen.env\n",
+    );
+    let hooks = declaring("turn-started", &[program.to_str().expect("a path")]);
+    assert!(!hooks.declared().iter().any(Hook::is_from_a_plugin));
+
+    let names = names_a_dumping_hook_held(&hooks, Moment::TurnStarted, &scratch.path);
+
+    for name in ["SSH_AUTH_SOCK", "DOCKER_HOST", "GH_TOKEN"] {
+        assert!(names.contains(name), "the person's own hook lost {name}");
+    }
+    assert!(
+        !names.contains("SERVICES_KEY_AICHAT"),
+        "a credential of this agent reached the person's own hook"
+    );
+}
+
+/// HOOK-4, HOOK-5: a plugin hook for a new checkout is still told the checkout and the working
+/// directory it was made from, which are set after the names it inherits are chosen.
+///
+/// Rejects: a list of names that is applied after the two are set, which removes them.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_plugin_checkout_hook_is_still_handed_the_checkout_and_the_working_directory() {
+    let scratch = Scratch::new("plugin-checkout");
+    let program = script(
+        &scratch.path,
+        "keep-both",
+        "#!/bin/sh\nprintf '%s' \"$BRAVEBOT_CHECKOUT\" > checkout.txt\n\
+         printf '%s' \"$BRAVEBOT_WORKING_DIRECTORY\" > working.txt\n",
+    );
+    let hooks = declaring("checkout-made", &[program.to_str().expect("a path")]).of_a_plugin();
+    let checkout = scratch.path.join("checkout");
+    let origin = scratch.path.join("origin");
+    std::fs::create_dir_all(&checkout).expect("checkout");
+    std::fs::create_dir_all(&origin).expect("origin");
+
+    let fired = fire_checkout_made(
+        &hooks,
+        hooks::Made {
+            checkout: &checkout,
+            working_directory: &origin,
+        },
+    );
+
+    assert!(fired.iter().all(|one| one.trouble.is_none()), "{fired:?}");
+    assert_eq!(
+        std::fs::read(checkout.join("checkout.txt")).expect("ran in the checkout"),
+        checkout.as_os_str().as_encoded_bytes()
+    );
+    assert_eq!(
+        std::fs::read(checkout.join("working.txt")).expect("ran in the checkout"),
+        origin.as_os_str().as_encoded_bytes()
+    );
 }
 
 /// HOOK-4, HOOK-5: the hook for a checkout that was just written runs in it, is given the checkout
@@ -848,6 +1003,7 @@ fn two_hooks_on_one_moment_run_in_the_order_the_file_listed_them() {
 /// make this pass without the scrubbing being in force at all.
 #[test]
 fn a_hook_is_not_handed_this_agent_s_own_credentials() {
+    let _held = environment();
     let scratch = Scratch::new("scrubbed");
     let program = script(
         &scratch.path,
@@ -898,10 +1054,9 @@ fn a_hook_is_not_handed_a_gateways_environment_token() {
     );
     let hooks = declaring("turn-started", &[program.to_str().expect("a path")]);
 
-    static ENVIRONMENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _held = ENVIRONMENT.lock().unwrap_or_else(|held| held.into_inner());
+    let _held = environment();
     let previous_home = std::env::var_os("HOME");
-    // SAFETY: ENVIRONMENT is held, nothing else in this binary reads these names, and both
+    // SAFETY: the environment is held, nothing else in this binary reads these names, and both
     // variables are put back before any assertion.
     unsafe {
         std::env::set_var("HOME", &home);

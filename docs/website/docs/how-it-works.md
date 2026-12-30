@@ -92,7 +92,9 @@ no tools, no memory and no conversation.
 | Reads | exactly the references it was given, and nothing else |
 | Writes | at most one new reference, and nothing else |
 
-A processor's answer is quarantined like anything else, and with quarantine on the planner never sees it either. The
+A processor's answer is quarantined like anything else. With quarantine on, the planner reads it only
+through the release any quarantined content takes: `vet_content`, or
+[`read: true`](security/vetting.md#asking-for-the-result-in-the-same-call) on the call that made it. The
 output's label is computed **before** the processor runs, by taint over the inputs, so nothing it
 writes has any say in how what it writes is labelled.
 

@@ -21,7 +21,7 @@ pub(crate) fn print_help() {
         ("bravebot", t!(cli_usage_interactive)),
         ("bravebot -i \"<prompt>\"", t!(cli_usage_interactive_prompt)),
         ("bravebot --handle-uri <link>", t!(cli_usage_handle_uri)),
-        ("bravebot --plain", t!(cli_usage_plain)),
+        ("bravebot --plain [--fresh]", t!(cli_usage_plain)),
         ("bravebot \"<task>\" [--file <path>]...", t!(cli_usage_task)),
         ("cat file | bravebot -p \"<task>\"", t!(cli_usage_piped)),
         ("bravebot --resume [id]", t!(cli_usage_resume)),
@@ -48,6 +48,7 @@ pub(crate) fn print_help() {
         ),
         ("bravebot bug-report", t!(cli_usage_bug_report)),
         ("bravebot update", t!(cli_usage_update)),
+        ("bravebot update --apply", t!(cli_usage_update_apply)),
         ("bravebot sessions [--json]", t!(cli_usage_sessions)),
         ("bravebot sessions stop <id>", t!(cli_usage_sessions_stop)),
         (
