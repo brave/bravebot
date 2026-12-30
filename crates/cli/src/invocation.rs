@@ -94,6 +94,9 @@ pub(crate) struct Invocation {
     pub(crate) approve_input_lines: bool,
     /// The limits the command line gave the run, which end it where they are reached (CLI-38).
     pub(crate) limits: RunLimits,
+    /// The key `--idempotency-key` gave, which a later run with the same request is answered
+    /// from (CLI-47).
+    pub(crate) idempotency_key: Option<String>,
 }
 
 /// The whole number after `--max-rounds`, `--max-tokens` or `--max-seconds`, or `None` where the word is anything
@@ -195,6 +198,7 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
     let mut limits = RunLimits::default();
     // The first flag met that `-i` does not take before it, for the refusal that names it.
     let mut not_before_interactive: Option<&str> = None;
+    let mut idempotency_key = None;
     let mut index = 0;
 
     while index < args.len() {
@@ -348,6 +352,15 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                 );
                 index += 2;
             }
+            // Refused when blank or when it is the next flag: a script that computed an empty
+            // variable asked for a retry that runs once, and would otherwise run every time.
+            "--idempotency-key" => match args.get(index + 1).filter(|text| is_a_value(text)) {
+                Some(key) => {
+                    idempotency_key = Some(key.clone());
+                    index += 2;
+                }
+                None => return Err(t!(cli_idempotency_key_needs_a_value).to_string()),
+            },
             "--max-seconds" => {
                 limits.seconds = Some(
                     limit_count(args.get(index + 1))
@@ -435,6 +448,7 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
         trust_input_lines,
         approve_input_lines,
         limits,
+        idempotency_key,
     })
 }
 

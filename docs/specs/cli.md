@@ -234,6 +234,7 @@ exiting successfully with an explanation on stdout, and each of them has a statu
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` (CLI-28) asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` (CLI-35) gave, and it did not hold |
 | 8 | `BB1008` | reached a limit `--max-rounds`, `--max-tokens` or `--max-seconds` (CLI-38) gave it, and stopped before going past it, or answered at `--max-tokens` with its last request (CLI-38) |
+| 9 | `BB1009` | was given an `--idempotency-key` (CLI-47) already used for another request, so nothing ran |
 
 A status is never renumbered and never given a second meaning. A failure kind nothing here names
 is 1, and one worth telling apart takes the next number.
@@ -3651,3 +3652,67 @@ never runs one, however it reads.
 `verified-by: bravebot_cli::running::a_bare_mcp_word_in_plain_lists_the_servers_prompt_and_asks_the_planner_nothing`
 `verified-by: bravebot_cli::running::a_servers_multiline_description_is_flattened_in_the_plain_listing`
 `verified-by: bravebot_cli::running::a_later_turn_in_lines_does_not_refetch_an_earlier_turns_mcp_prompt`
+
+<a id="CLI-47"></a>
+### CLI-47: `--idempotency-key <key>` runs a one-shot request once, and answers a retry of it with what it ended with
+
+A one-shot run given `--idempotency-key <key>` claims the key before it sends anything. A run without
+the option keeps nothing under this clause and behaves as it always did. A key that is blank, or
+that is the next flag, is refused.
+
+**The request.** A key is used for one request: the working directory and every word of the command
+line after the program name. Those are the person's typed words and nothing else. No byte of a file,
+a tool result or a pipe is part of it ([LABEL-5](labels.md#LABEL-5)), so a file the prompt names that
+has changed does not make a new request. Any difference in the words does, their order and `--json`
+included.
+
+**Claim, waiting and conflict.** The first run holds the key until its process ends. A second run
+with the key and the same request says on stderr that it is waiting, sends nothing, and is given the
+result the first ends with. A run with the key and another request is refused at once on status 9
+(`BB1009`) with nothing sent, whether or not the first has ended.
+
+**Replay.** Once a run has ended, every later run with the key and the request sends nothing, says on
+stderr that it is repeating an earlier result, and exits with that run's status. With `--json` or
+`--json-stream` it prints the result object of [CLI-12](#CLI-12) as the first run rendered it, reply,
+calls, delegates and refusals included; `--json-stream` events are not repeated. Without either it
+prints the reply, and for a run that did not succeed the identifier and message of
+[CLI-6](#CLI-6). A reply withheld for being off `--output-schema` stays withheld. Notices and the
+`--trace` trail are not repeated. A replay changes nothing and decides nothing again: what the first
+run refused stays refused ([CLI-1](#CLI-1)). Every end is a result, a failure and a backend that was
+not reached among them, so trying such a request again takes a new key.
+
+**A run that ended with no result.** A run whose process ended first, killed or interrupted, leaves
+its request recorded with no result. The next run with the key and the same request takes it over:
+it says so on stderr and runs the request from the beginning, under whatever the command line then
+allows. What the earlier run changed is not undone, so a key bounds the turns that are sent for a
+request that ended, and not the effects of one that was cut short. Another request is still a
+conflict.
+
+**What leaves the key unused.** A run refused before its request is sent, for an argument, a file
+named to shape the run that cannot be used, or a configuration that cannot be, keeps no record, so
+the corrected command may use the key. A `--file` is read by the turn, so one that cannot be read
+is a result like any other failure.
+
+**Refused.** `--idempotency-key` beside `--incognito`, which keeps nothing to answer a retry from
+([INCOG-1](incognito.md#INCOG-1)); beside piped input or `--input-format lines` (CLI-2, CLI-3), which
+no request is matched on; and on a command that is not a one-shot run, `--bg` included. A record that
+cannot be read or written stops the run with nothing sent, since a key whose state is unknown is not
+an unused one. A result that cannot be kept is said on stderr. A scheduled run (CLI-42) is given no
+key, so each firing runs.
+
+**Retention.** The record is `idempotency/<SHA-256 of the key>.json` in the state directory, beside a
+lock of the same name, readable only by the user ([STATE-1](state-directory.md#STATE-1)). It holds a
+digest of the request and, once ended, the status and the result object, reply included. It is
+removed with the other files the retention period covers ([STATE-4](state-directory.md#STATE-4)),
+after which the key is unused again.
+
+**Why.** A script that lost a reply cannot tell it from a request that never started, and running it
+again can repeat what it did to the workspace.
+
+`verified-by: bravebot_cli::running::a_keyed_run_is_answered_again_from_its_record_and_another_request_conflicts`
+`verified-by: bravebot_cli::running::a_duplicate_of_a_running_keyed_run_waits_for_its_result`
+`verified-by: bravebot_cli::running::a_keyed_run_that_was_killed_is_taken_over`
+`verified-by: bravebot_cli::running::a_keyed_run_that_failed_is_answered_with_the_same_failure`
+`verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_that_sends_nothing`
+`verified-by: bravebot_session::idempotency::tests::a_record_that_cannot_be_read_is_an_error_and_not_an_unused_key`
+`verified-by: bravebot_session::idempotency::tests::a_sweep_removes_ended_records_past_the_cutoff_and_leaves_held_ones`

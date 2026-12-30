@@ -36911,3 +36911,277 @@ fn stats_confirm_with_no_record_and_no_swarm_run_is_refused_and_writes_nothing()
         assert_eq!(directory.exists(), held.is_some(), "{held:?}");
     }
 }
+
+/// How long a test of CLI-47 waits for a line or a request before it says the run is stuck.
+const KEYED_WITHIN: Duration = Duration::from_secs(60);
+
+/// A gateway whose model answers only when the returned sender says so, and which says on the
+/// returned channel that a request has arrived. A sender dropped answers everything after it.
+#[cfg(unix)]
+fn a_gateway_held() -> (Gateway, mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (arrived, asked) = mpsc::channel();
+    let (answer, answered) = mpsc::channel::<()>();
+    let gateway = a_gateway(r#"["tools"]"#, move |_| {
+        let _ = arrived.send(());
+        let _ = answered.recv_timeout(KEYED_WITHIN);
+        streamed("all done")
+    });
+    (gateway, asked, answer)
+}
+
+/// Start a run and hand back the process beside each line it writes to stderr.
+#[cfg(unix)]
+fn started(scratch: &Scratch, arguments: &[&str]) -> (std::process::Child, mpsc::Receiver<String>) {
+    let mut child = prepared(&scratch.path, None, AT_A_GATEWAY, arguments)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the built binary runs");
+    let stderr = child.stderr.take().expect("a piped stderr");
+    let (sender, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let _ = sender.send(line);
+        }
+    });
+    (child, lines)
+}
+
+/// How many turns the gateway was asked for and not yet counted. A title or another side request
+/// would be counted too, so a replay that sent anything fails.
+fn asked_of(gateway: &Gateway) -> usize {
+    gateway.asked.try_iter().count()
+}
+
+/// CLI-47: the second run with a key and the same command is given the whole result object of the
+/// first, refusals and calls included, with the first run's status, and sends nothing. A third run
+/// with another command under the key is refused. Without `--json` the reply is said again.
+#[cfg(unix)]
+#[test]
+fn a_keyed_run_is_answered_again_from_its_record_and_another_request_conflicts() {
+    let gateway = a_gateway_asking_for_a_run();
+    let scratch = Scratch::new("cli-running-keyed-replay").with_settings(&settings_for(&gateway));
+    let mut environment = AT_A_GATEWAY.to_vec();
+    environment.push(("PATH", "/usr/bin:/bin"));
+    let arguments = ["--idempotency-key", "job-1", "--json", "-p", "say hello"];
+
+    let first = bravebot(&scratch.path, &environment, &arguments);
+    let (first_result, first_said) = said(&first);
+    assert_eq!(first.status.code(), Some(4), "{first_said}{first_result}");
+    let object: serde_json::Value = serde_json::from_str(&first_result).expect("a result object");
+    assert_eq!(object["refusals"].as_array().map(Vec::len), Some(1));
+    assert_eq!(object["calls"].as_array().map(Vec::len), Some(1));
+    assert!(asked_of(&gateway) > 0);
+
+    let again = bravebot(&scratch.path, &environment, &arguments);
+    let (again_result, again_said) = said(&again);
+    assert_eq!(again.status.code(), Some(4), "{again_said}");
+    assert_eq!(again_result, first_result);
+    assert!(
+        again_said.contains(t!(cli_idempotency_key_replayed)),
+        "{again_said}"
+    );
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+
+    let other = bravebot(
+        &scratch.path,
+        &environment,
+        &["--idempotency-key", "job-1", "--json", "-p", "say goodbye"],
+    );
+    let (other_result, other_said) = said(&other);
+    assert_eq!(other.status.code(), Some(9), "{other_said}");
+    let object: serde_json::Value = serde_json::from_str(&other_result).expect("a result object");
+    assert_eq!(object["identifier"], "BB1009");
+    assert_eq!(asked_of(&gateway), 0, "a conflict sent a request");
+
+    let plain = ["--idempotency-key", "job-2", "-p", "say hello"];
+    let first = bravebot(&scratch.path, &environment, &plain);
+    assert!(asked_of(&gateway) > 0);
+    let again = bravebot(&scratch.path, &environment, &plain);
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+    assert_eq!(again.status.code(), first.status.code());
+    assert_eq!(said(&again).0, said(&first).0);
+    assert_eq!(said(&again).0, "all done\n");
+}
+
+/// CLI-47: a turn that failed is a result too. The same command under the key gets the failure
+/// again though its cause is gone, and input lines are refused.
+#[cfg(unix)]
+#[test]
+fn a_keyed_run_that_failed_is_answered_with_the_same_failure() {
+    let gateway = a_gateway_asking_for_a_run();
+    let scratch = Scratch::new("cli-running-keyed-failed").with_settings(&settings_for(&gateway));
+    let arguments = [
+        "--idempotency-key",
+        "job-1",
+        "--json",
+        "--file",
+        "notes.txt",
+        "-p",
+        "say hello",
+    ];
+
+    let first = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+    let (first_result, first_said) = said(&first);
+    assert_ne!(first.status.code(), Some(0), "{first_said}{first_result}");
+
+    std::fs::write(scratch.path.join("notes.txt"), "here now").expect("write");
+    let again = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+    let (again_result, again_said) = said(&again);
+    assert_eq!(again.status.code(), first.status.code(), "{again_said}");
+    assert_eq!(again_result, first_result);
+    assert_eq!(asked_of(&gateway), 0, "a replay sent a request");
+
+    let lines = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["--idempotency-key", "job-2", "--input-format", "lines"],
+    );
+    let (_, told) = said(&lines);
+    assert_eq!(lines.status.code(), Some(2), "{told}");
+    assert!(
+        told.contains(t!(cli_idempotency_key_not_with_piped_input)),
+        "{told}"
+    );
+}
+
+/// CLI-47: a second run with the key of one still going sends nothing, waits, and is given the
+/// result the first one ends with.
+#[cfg(unix)]
+#[test]
+fn a_duplicate_of_a_running_keyed_run_waits_for_its_result() {
+    let (gateway, arrived, answer) = a_gateway_held();
+    let scratch = Scratch::new("cli-running-keyed-wait").with_settings(&settings_for(&gateway));
+    let arguments = ["--idempotency-key", "job-1", "--json", "-p", "say hello"];
+
+    let (first, _first_lines) = started(&scratch, &arguments);
+    arrived.recv_timeout(KEYED_WITHIN).expect("the first asks");
+    let (second, second_lines) = started(&scratch, &arguments);
+    loop {
+        let line = second_lines
+            .recv_timeout(KEYED_WITHIN)
+            .expect("the second says it waits");
+        if line.contains(t!(cli_idempotency_key_waiting)) {
+            break;
+        }
+    }
+    drop(answer);
+
+    let first = first.wait_with_output().expect("the first ends");
+    let second = second.wait_with_output().expect("the second ends");
+    assert_eq!(first.status.code(), Some(0));
+    assert_eq!(second.status.code(), Some(0));
+    assert!(said(&first).0.contains("all done"));
+    assert_eq!(said(&second).0, said(&first).0);
+    assert_eq!(asked_of(&gateway), 1, "one turn for two runs");
+}
+
+/// CLI-47: a key whose run was killed before it had a result is taken over by the next run with the
+/// same command, which sends the request again and says that it does.
+#[cfg(unix)]
+#[test]
+fn a_keyed_run_that_was_killed_is_taken_over() {
+    let (gateway, arrived, answer) = a_gateway_held();
+    let scratch = Scratch::new("cli-running-keyed-killed").with_settings(&settings_for(&gateway));
+    let arguments = ["--idempotency-key", "job-1", "--json", "-p", "say hello"];
+
+    let (mut first, _first_lines) = started(&scratch, &arguments);
+    arrived.recv_timeout(KEYED_WITHIN).expect("the first asks");
+    first.kill().expect("killed");
+    first.wait().expect("reaped");
+    drop(answer);
+
+    let second = bravebot(&scratch.path, AT_A_GATEWAY, &arguments);
+    let (result, told) = said(&second);
+    assert_eq!(second.status.code(), Some(0), "{told}");
+    assert!(told.contains(t!(cli_idempotency_key_taken_over)), "{told}");
+    assert!(result.contains("all done"), "{result}");
+    assert_eq!(asked_of(&gateway), 2);
+}
+
+/// CLI-47: a run refused before its request is sent leaves the key free, piped input and incognito
+/// are refused without a record, and a run with no key writes none.
+#[test]
+fn a_key_is_not_used_by_a_run_that_sends_nothing() {
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("all done"));
+    let scratch = Scratch::new("cli-running-keyed-unused").with_settings(&settings_for(&gateway));
+    let records = scratch.path.join(".bravebot").join("idempotency");
+
+    let refused = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &[
+            "--idempotency-key",
+            "job-1",
+            "--output-schema",
+            "not-there.json",
+            "-p",
+            "say hello",
+        ],
+    );
+    assert_ne!(refused.status.code(), Some(0));
+
+    let incognito = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &[
+            "--incognito",
+            "--idempotency-key",
+            "job-2",
+            "-p",
+            "say hello",
+        ],
+    );
+    let (_, told) = said(&incognito);
+    assert_eq!(incognito.status.code(), Some(2), "{told}");
+    assert!(
+        told.contains(t!(cli_idempotency_key_not_while_incognito)),
+        "{told}"
+    );
+
+    let mut piped = prepared(
+        &scratch.path,
+        None,
+        AT_A_GATEWAY,
+        &["--idempotency-key", "job-3", "-p", "say hello"],
+    )
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .expect("the built binary runs");
+    piped
+        .stdin
+        .take()
+        .expect("a pipe")
+        .write_all(b"some notes\n")
+        .expect("written");
+    let piped = piped.wait_with_output().expect("it ends");
+    let (_, told) = said(&piped);
+    assert_eq!(piped.status.code(), Some(2), "{told}");
+    assert!(
+        told.contains(t!(cli_idempotency_key_not_with_piped_input)),
+        "{told}"
+    );
+    assert_eq!(asked_of(&gateway), 0, "a refused run sent a request");
+
+    let unkeyed = bravebot(&scratch.path, AT_A_GATEWAY, &["-p", "say hello"]);
+    assert_eq!(unkeyed.status.code(), Some(0));
+    let left: Vec<_> = std::fs::read_dir(&records)
+        .expect("the refused run made the directory")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert_eq!(
+        left,
+        [".guard"],
+        "a record outlived a run that sent nothing"
+    );
+
+    let now = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["--idempotency-key", "job-1", "-p", "something else"],
+    );
+    let (_, told) = said(&now);
+    assert_eq!(now.status.code(), Some(0), "{told}");
+}

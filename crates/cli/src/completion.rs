@@ -117,6 +117,7 @@ const FLAGS: [Flag; 61] = [
     flag("max-rounds", None, true),
     flag("max-tokens", None, true),
     flag("max-seconds", None, true),
+    flag("idempotency-key", None, true),
     flag("incognito", None, false),
     flag("safe", None, false),
     flag("locked", None, false),

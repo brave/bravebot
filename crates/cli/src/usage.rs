@@ -211,6 +211,7 @@ pub(crate) fn print_help() {
         ("--max-rounds <n>", t!(cli_option_max_rounds)),
         ("--max-tokens <n>", t!(cli_option_max_tokens)),
         ("--max-seconds <n>", t!(cli_option_max_seconds)),
+        ("--idempotency-key <key>", t!(cli_option_idempotency_key)),
         ("--incognito", t!(cli_option_incognito)),
         ("--safe", t!(cli_option_safe)),
         ("--locked", t!(cli_option_locked)),

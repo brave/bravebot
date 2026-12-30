@@ -1,10 +1,11 @@
 //! Removing what the state directory keeps past the period a person set (STATE-4).
 //!
-//! Three things accumulate for as long as a machine is used and have no other bound: a session
-//! record with the trail beside it, a language server's index of a workspace, and a file of what a
-//! scan found. Each is removed once nothing has written it for the retention period
-//! ([`bravebot_config::Retention`]), by the crate that owns it: the records here, the indexes in
-//! `bravebot-lsp` and the findings in `bravebot-agent`.
+//! Four things accumulate for as long as a machine is used and have no other bound: a session
+//! record with the trail beside it, a language server's index of a workspace, a file of what a
+//! scan found, and the record of an idempotency key. Each is removed once nothing has written it
+//! for the retention period ([`bravebot_config::Retention`]), by the crate that owns it: the
+//! session and key records here, the indexes in `bravebot-lsp` and the findings in
+//! `bravebot-agent`.
 //!
 //! What a person asked to keep past a session is not touched, whatever its age: the rules they
 //! granted, the answers to the startup question, the memories they left untrusted, the prompt
@@ -28,6 +29,8 @@ pub struct Removed {
     pub indexes: usize,
     /// Files of findings.
     pub findings: usize,
+    /// Records of idempotency keys (CLI-47).
+    pub keys: usize,
 }
 
 const SECONDS_PER_DAY: u64 = 86_400;
@@ -70,6 +73,7 @@ pub fn sweep(state: &Path, period: NonZeroU32, now: SystemTime, in_use: InUse<'_
         ),
         indexes: bravebot_agent::lsp::remove_unused_indexes(state, cutoff, in_use.workspace),
         findings: bravebot_agent::findings::remove_unwritten_since(state, cutoff),
+        keys: crate::idempotency::remove_unwritten_since(state, cutoff),
     }
 }
 
@@ -507,11 +511,14 @@ mod tests {
         .iter()
         .map(|relative| state.put(relative, "kept", 400 * DAY))
         .collect();
+        let key = state.put("idempotency/aa.json", "{}", 400 * DAY);
 
         let removed = sweep(&state.path, days(30), SystemTime::now(), InUse::default());
 
         assert_eq!(removed.sessions, 1);
         assert_eq!(removed.findings, 1);
+        assert_eq!(removed.keys, 1);
+        assert!(!key.exists());
         assert!(!record_of_findings.exists());
         assert_eq!(
             removed.indexes, 0,

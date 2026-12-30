@@ -347,13 +347,14 @@ about a directory the other surfaces share.
 `verified-by: bravebot_ui_bridge::layering::the_state_directory_is_written_only_through_the_crate_that_owns_it`
 
 <a id="STATE-4"></a>
-### STATE-4: a record, an index and a findings file that nothing has written for the retention period are removed when a session starts
+### STATE-4: a record, an index, a findings file and an idempotency record that nothing has written for the retention period are removed when a session starts
 
-Once per process, as a session starts, three kinds of file are removed from the state directory when
+Once per process, as a session starts, four kinds of file are removed from the state directory when
 nothing has written them for the retention period: a session record, with the trail, the search
 index, the temporary file and the lock beside it ([sessions.md](sessions.md)); the index a language
-server keeps of a workspace ([tools/lsp.md](tools/lsp.md)); and the file recording what a scan found
-in a workspace ([credential-protection.md](credential-protection.md)).
+server keeps of a workspace ([tools/lsp.md](tools/lsp.md)); the file recording what a scan found
+in a workspace ([credential-protection.md](credential-protection.md)); and the record of an
+idempotency key with its lock, except one a run holds ([CLI-47](cli.md#CLI-47)).
 
 The period is `retentionDays` in the person's own `settings.json`: a whole number of days, one or
 more, and 30 where none is stated. One day is the least it can be, so nothing written in the last day
@@ -382,7 +383,7 @@ Left where they are at any age: the rules a person granted, the answers to the s
 past a session, the memories left untrusted, the acceptances of findings, the prompt history, the
 settings, standing instructions, skills, the premium key and the ChatGPT and xAI sign-ins, which a
 person asked to keep or wrote themselves. The record of Bedrock models that refused the ask to show thinking is left too: it
-bounds its own entries by their age ([BACKEND-63](backends.md#BACKEND-63)). The record of directories a stage may write is left too, and a person clears it by deleting the file ([sandboxing.md](sandboxing.md#SANDBOX-30)). A file in `openshell-policies/`, which a process ended by a signal can leave, is left too: the sweep removes the three kinds of file above and no other, and a policy file holds a host list and a program path from an approved declaration, no secret ([SANDBOX-33](sandboxing.md#SANDBOX-33)). The diagnostic logs are bounded by their own rule
+bounds its own entries by their age ([BACKEND-63](backends.md#BACKEND-63)). The record of directories a stage may write is left too, and a person clears it by deleting the file ([sandboxing.md](sandboxing.md#SANDBOX-30)). A file in `openshell-policies/`, which a process ended by a signal can leave, is left too: the sweep removes the four kinds of file above and no other, and a policy file holds a host list and a program path from an approved declaration, no secret ([SANDBOX-33](sandboxing.md#SANDBOX-33)). The diagnostic logs are bounded by their own rule
 ([diagnostic-log.md](diagnostic-log.md)).
 
 Removal stops at the state directory, and the sessions it looks in are the state directory's own: a
