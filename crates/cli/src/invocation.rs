@@ -3,7 +3,7 @@
 //! Everything here reads the person's own arguments, never content.
 
 use crate::continued;
-use crate::flags::{flag_named, is_a_value};
+use crate::flags::{OTHER_STARTS, TASK_FLAGS, flag_named, is_a_value};
 use bravebot_agent::Mode;
 use bravebot_agent::turn::{MAX_TOOL_ROUNDS, RunLimits, SystemPrompts};
 use bravebot_i18n::t;
@@ -15,9 +15,10 @@ use bravebot_i18n::t;
 /// `--bg` does would flatten them. A missing or blank prompt is refused, for the reason a blank
 /// `--model` is: a script whose variable expanded to nothing asked for a task. So is one opening
 /// with `-` and holding no whitespace, which is the next flag. `--model` and `--effort` may follow it,
-/// read as a one-shot run reads them. Anything else after the prompt is refused by name rather than
-/// ignored, because the other options that describe a task are a one-shot run's, and a session that
-/// dropped `--file` would run without a file the line asked for.
+/// read as a one-shot run reads them, and the ones typed before `-i` have been moved here by
+/// [`crate::flags::put_interactive_first`]. Anything else after the prompt is refused by name
+/// rather than ignored, because the other options that describe a task are a one-shot run's, and a
+/// session that dropped `--file` would run without a file the line asked for.
 pub(crate) fn prompt_to_open_on(
     words: &[String],
 ) -> Result<(String, bravebot_tui::app::AskedFor), String> {
@@ -192,10 +193,20 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
     let mut trust_input_lines = false;
     let mut approve_input_lines = false;
     let mut limits = RunLimits::default();
+    // The first flag met that `-i` does not take before it, for the refusal that names it.
+    let mut not_before_interactive: Option<&str> = None;
     let mut index = 0;
 
     while index < args.len() {
-        match args[index].as_str() {
+        let word = args[index].as_str();
+        if not_before_interactive.is_none()
+            && word.starts_with('-')
+            && !is_a_value(word)
+            && !matches!(word, "--model" | "--effort" | "-i" | "--interactive")
+        {
+            not_before_interactive = Some(word);
+        }
+        match word {
             "--mode" => match args.get(index + 1).map(|name| name.parse::<Mode>()) {
                 Some(Ok(chosen)) => {
                     mode = chosen;
@@ -378,9 +389,21 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                 print = true;
                 index += 1;
             }
-            // Reached only behind a task flag, since a leading one opens a session instead. Taken as
-            // the prompt, `bravebot --model opus -i` would run the task `-i` with nobody watching.
-            "-i" | "--interactive" => return Err(t!(cli_interactive_not_with_a_task).to_string()),
+            // Reached only behind a task or one of its flags, since a `-i` that leads, `--model` and
+            // `--effort` apart, opens a session instead. Taken as the prompt, `bravebot -p -i` would
+            // run the task `-i` with nobody watching.
+            "-i" | "--interactive" => {
+                return Err(match not_before_interactive {
+                    Some(flag) if TASK_FLAGS.contains(&flag) => {
+                        t!(cli_interactive_not_after, flag = flag)
+                    }
+                    Some(flag) if OTHER_STARTS.contains(&flag) || flag == "--bg" => {
+                        t!(cli_interactive_not_with_another_start, flag = flag)
+                    }
+                    Some(flag) => t!(cli_unknown_option, flag = flag),
+                    None => t!(cli_interactive_not_with_a_task).to_string(),
+                });
+            }
             other if prompt.is_empty() => {
                 prompt = other.to_string();
                 index += 1;

@@ -7125,6 +7125,72 @@ fn a_session_on_a_prompt_is_refused_where_there_is_no_terminal_and_sends_nothing
     );
 }
 
+/// CLI-31. `--model` and `--effort` before `-i` leave it a session, so every flag that goes with a
+/// session still does and one that does not is still refused. Without a terminal the accepted lines
+/// reach the terminal refusal, which is past every check of the line, and nothing is sent.
+///
+/// A property of the process: the order the flags are taken out and checked in belongs to the whole
+/// command line. The faults it rejects: the move made after a check that reads the first argument,
+/// which would take `--accept-edits` and drop it or refuse `--issue` as opening no session, and the
+/// link check made while `--system-prompt` still leads the line.
+#[test]
+fn a_model_and_a_level_before_the_session_flag_compose_with_the_other_flags() {
+    const LINK: &str = "https://github.com/brave/bravebot/issues/1";
+    let gateway = a_gateway(r#"["tools"]"#, |_| streamed("done"));
+    let scratch = Scratch::new("cli-running-interactive-after-the-model")
+        .with_settings(&settings_for(&gateway));
+    let refused = |line: &[&str]| {
+        let output = bravebot(&scratch.path, AT_A_GATEWAY, line);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{line:?}: {stderr}");
+        assert!(stdout.is_empty(), "{line:?}: {stdout}");
+        stderr
+    };
+
+    for line in [
+        &["--model", "opus", "-i", "fix it"][..],
+        &["--effort", "high", "--model", "opus", "--interactive", "go"],
+        &["--auto", "--model", "opus", "-i", "fix it"],
+        &["--issue", LINK, "--model", "opus", "-i", "fix it"],
+        &["--issue", LINK, "--system-prompt", "x", "-i", "fix it"],
+        &["--model", "opus", "--safe", "--no-shell", "-i", "fix it"],
+    ] {
+        let stderr = refused(line);
+        assert!(
+            stderr.contains("its input and output must be one"),
+            "{line:?} was not accepted as far as the terminal: {stderr}"
+        );
+    }
+
+    for (line, expected) in [
+        (
+            &["--accept-edits", "--model", "opus", "-i", "fix it"][..],
+            "--accept-edits is for a one-shot run",
+        ),
+        (
+            &["--model", "opus", "--file", "a.txt", "-i", "fix it"],
+            "--file came before -i",
+        ),
+        (
+            &["--model", "opus", "--resume", "abc", "-i", "fix it"],
+            "does not go with --resume",
+        ),
+        (&["--model", "opus", "-i"], "-i takes the prompt"),
+        (
+            &["--layout", "bots", "--model", "opus", "-i", "fix it"],
+            "--layout opens the interface with no session begun, so it does not go with -i",
+        ),
+    ] {
+        let stderr = refused(line);
+        assert!(stderr.contains(expected), "{line:?}: {stderr}");
+    }
+
+    assert!(
+        gateway.asked.try_recv().is_err(),
+        "a refused start sent a turn"
+    );
+}
+
 /// A checkout whose settings files hold escape sequences in the text a report names back: a deny
 /// rule that is not a rule, an `allow` rule, a key nothing reads, two environment names (one of
 /// them set by both files) and a `sandbox.filesystem.denyRead` path. Returns the directory to run

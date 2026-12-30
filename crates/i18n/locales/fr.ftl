@@ -184,7 +184,7 @@ cli-option-tools = Ne proposer à l'agent que ces outils, séparés par des virg
 cli-option-no-shell = Ne proposer à l'agent aucun outil qui lance un programme ou lit ce qu'il a affiché
 cli-option-effort = L'effort de réflexion demandé par cette exécution, à la place de celui mémorisé ou configuré
 cli-option-print = Non interactif. Lit l'entrée redirigée comme contexte en quarantaine
-cli-option-interactive = Ouvrir la session interactive et envoyer cette invite comme premier tour ; --model et --effort peuvent la suivre
+cli-option-interactive = Ouvrir la session interactive et envoyer cette invite comme premier tour ; --model et --effort peuvent aller avant -i ou après l'invite
 cli-option-trace = Afficher le journal d'audit
 cli-option-json = Afficher un objet de résultat sur stdout au lieu de la réponse
 cli-option-json-stream = Afficher un événement par ligne sur stdout pendant l'exécution, puis l'objet de résultat
@@ -384,15 +384,19 @@ cli-interactive-needs-a-prompt = -i prend l'invite à envoyer comme premier tour
 # options que toute façon de démarrer prend, déjà retirées de la ligne à ce stade ; ce qui reste
 # décrit une exécution unique.
 cli-interactive-takes-nothing-else =
-    -i prend une seule invite, entre guillemets si elle contient des espaces, puis --model et --effort,
+    -i prend une seule invite, entre guillemets si elle contient des espaces, et --model et --effort,
     donc '{ $argument }' est refusé. --file et les autres options d'une tâche vont avec une exécution
     unique (-p).
-# Dit quand -i est venu après les options propres à une tâche au lieu de venir en premier.
+# Dit quand -i est venu après une tâche au lieu de la précéder.
 cli-interactive-not-with-a-task =
-    -i ouvre une session et vient en premier, suivi de son invite puis de --model et --effort. --file
-    et les autres options d'une tâche vont avec une exécution unique (-p).
+    -i ouvre une session, il ne suit donc pas une tâche. --model et --effort vont avant -i ou après son
+    invite. --file et les autres options d'une tâche vont avec une exécution unique (-p).
+# Dit quand une option propre à une tâche est venue avant -i. $flag est la première de ces options.
+cli-interactive-not-after =
+    { $flag } est venu avant -i et va avec une exécution unique (-p). Seuls --model et --effort vont
+    avec -i, avant lui ou après son invite.
 # Dit quand -i est venu après une autre façon de démarrer une session, comme --resume ou --fork.
-cli-interactive-not-with-another-start = -i ouvre une nouvelle session et vient en premier, donc il ne va pas avec { $flag }.
+cli-interactive-not-with-another-start = -i ouvre une nouvelle session, il ne va donc pas avec { $flag }.
 # Dit quand -i a reçu autre chose qu'un terminal sur stdin ou stdout, là où rien ne peut afficher
 # la session et où personne ne regarde la tâche.
 cli-interactive-needs-a-terminal =

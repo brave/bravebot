@@ -809,6 +809,7 @@ running in the background, and with `--agent` or `--mode manifest`.
 bravebot -i "fix the failing test in crates/parser"
 bravebot --dangerously-skip-permissions --interactive "fix the failing test, then run the suite"
 bravebot -i "review the diff" --model opus --effort high
+bravebot --model opus -i "review the diff"
 ```
 
 Opens the session a bare `bravebot` opens and sends the prompt as its first turn, as though you had
@@ -819,15 +820,17 @@ working directory included, and leaving at one of them sends nothing. A prompt o
 one-shot run.
 
 The prompt is one argument, so quote it; its line breaks are kept. Characters a terminal draws as
-nothing are removed from it, as from a paste, and the session says how many. `-i` goes first, and
-the flags that combine with every way of starting go anywhere around it, as they do with a bare
-`bravebot`. Only `--model <name>` and `--effort <level>` may follow the prompt, in either order. They
-apply to this session only and are recorded nowhere, so the next session opens on the model and level
-it would have without them. A blank name or a word that is no level is refused with the argument
-status, and a model that nothing serves ends the start before the screen opens, as it does for a
-one-shot run. `/model` and `/effort` change them once the session is open as they always do.
-`--file` and the other options for a task belong to a one-shot run and are refused here rather
-than ignored.
+nothing are removed from it, as from a paste, and the session says how many.
+
+`--model <name>` and `--effort <level>` go before `-i` or after the prompt, in either order, and the
+last of a repeat is used. The flags that combine with every way of starting go anywhere around `-i`,
+as they do with a bare `bravebot`. `--model` and `--effort` apply to this session only and are
+recorded nowhere, so the next session opens on the model and level it would have without them. A
+blank name or a word that is no level is refused with the argument status, and a model that nothing
+serves ends the start before the screen opens, as it does for a one-shot run. `/model` and `/effort`
+change them once the session is open as they always do. `--file` and the other options for a task
+belong to a one-shot run and are refused here rather than ignored. Where one comes before `-i`, the
+refusal names it.
 
 It is refused with the argument status when no prompt follows it, after `--resume`, `--continue`,
 `--fork`, `--from-pr` or `--bg`, and where stdin or stdout is not a terminal, since there is nothing
