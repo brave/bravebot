@@ -950,6 +950,10 @@ pub enum Admitted {
 /// parts moved rather than a sentence about it. [`Admitted::Narrowed`] is answered only where one
 /// of them did, so a value of this always has something to say.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says whether one separate part of a definition was cut, and any of them may be"
+)]
 pub struct Narrowing {
     /// The kind the file named.
     pub named: Kind,
@@ -1830,6 +1834,10 @@ pub const REVIEW_BRIEF: &str = "Another delegate was given the task below and wo
 /// afterwards. The delegate never sees this value: what reaches it is a prompt chosen by its
 /// kind, a task, and a tool list derived from the capabilities recorded here.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts the kernel fixed about one delegate, none of which implies another"
+)]
 pub struct DelegateSpec {
     id: DelegateId,
     kind: Kind,
