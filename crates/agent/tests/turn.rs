@@ -2323,10 +2323,7 @@ fn each_request_of_a_turn_is_reported_with_its_own_cache_read_and_written_figure
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[expect(clippy::panic, reason = "a test fails by panicking")]
-#[expect(
-    clippy::let_underscore_must_use,
-    reason = "the receiver is gone only when the test already timed out"
-)]
+#[expect(clippy::let_underscore_must_use, reason = "sent after a timeout")]
 fn a_planner_reply_that_leaves_a_shown_question_unanswered_declines_it_so_the_delegate_goes_on() {
     let scratch = Scratch::new("question-declined-by-reply");
     let home = Scratch::new("question-declined-by-reply-home");
