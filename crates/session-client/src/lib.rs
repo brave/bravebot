@@ -31,15 +31,19 @@ compile_error!(
 mod client;
 mod error;
 mod framing;
+#[cfg(feature = "link")]
 pub mod link;
+#[cfg(feature = "link")]
 pub mod pairing;
 #[cfg(any(test, feature = "replay"))]
+#[cfg(feature = "link")]
 pub mod replay;
 mod reply;
 mod view;
 mod wire;
 
 #[cfg(test)]
+#[cfg(feature = "link")]
 mod link_tests;
 #[cfg(test)]
 mod scenarios;
@@ -47,10 +51,12 @@ mod scenarios;
 mod tests;
 
 pub use bravebot_view_wire::{Row, RowKind, Status};
+#[cfg(feature = "link")]
+pub use client::Pairing;
 pub use client::{
     AskAnswer, CancelResult, Client, CloseOutcome, Deadlines, Decision, HeldSession, InstanceInfo,
-    Keepalive, MAX_PENDING, MAX_REQUEST, MessageStatus, Options, Pairing, Refusal, SendResult,
-    Session, TargetInfo, Timer, Transport, WeakClient, Workspace, WorkspaceName,
+    Keepalive, MAX_PENDING, MAX_REQUEST, MessageStatus, Options, Refusal, SendResult, Session,
+    TargetInfo, Timer, Transport, WeakClient, Workspace, WorkspaceName,
 };
 pub use error::{ClientError, JoinRefusal, Outcome, RefusalReason};
 pub use framing::MAX_LINE;

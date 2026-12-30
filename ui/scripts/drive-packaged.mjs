@@ -14,6 +14,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdirSync } from 'node:fs'
 import { acceptsInspect } from './fuses.mjs'
 import { checker, SHOTS_DIR } from './drive-support.mjs'
+import { probeHostClient } from './host-client-probe.mjs'
 
 mkdirSync(SHOTS_DIR, { recursive: true })
 
@@ -55,6 +56,12 @@ check(
   answered?.status === 0 && answered.stdout.startsWith('bravebot-acp '),
   `and its --version exits 0 (${answered ? `${answered.status ?? answered.signal ?? answered.error?.message}: ${(answered.stdout ?? '').trim() || (answered.stderr ?? '').trim()}` : 'not run'})`,
 )
+
+// The desktop's client of the host is the Rust session client built for WebAssembly, which the main
+// process loads from the app's archive. Started as the host starts a client, the app has to ask a
+// host and read its answer.
+const hostClient = await probeHostClient(`${BUNDLE}/Contents/MacOS/Brave Bot`)
+check(hostClient.ok, `the app runs its client of the host (${hostClient.detail})`)
 
 const app = await electron.launch({
   executablePath: `${BUNDLE}/Contents/MacOS/Brave Bot`,

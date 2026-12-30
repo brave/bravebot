@@ -1,4 +1,4 @@
-//! `bravebot schedule add|list|remove|pause|resume|pending|clear|run-now|history`: recurring
+//! `bravebot schedule add|edit|list|remove|pause|resume|pending|clear|run-now|history`: recurring
 //! one-shot runs started by the operating system's scheduler: `crontab`, a launchd job or a
 //! systemd timer (CLI-42, SCHEDULE-1 to SCHEDULE-6).
 //!
@@ -377,7 +377,19 @@ struct Entry {
     /// What the person capped the entry's runs at, from `--cap`, `--per` and `--zone` at `add`, or
     /// `None` for an entry with no cap, which runs as it did before caps existed (SCHEDULE-13).
     cap: Option<allowance::Cap>,
+    /// How many times the entry has been written: 1 as `add` left it, and one more for each
+    /// `edit` (SCHEDULE-15).
+    revision: u64,
     prompt: String,
+}
+
+/// What `schedule edit` was given after the id.
+#[derive(Debug, PartialEq, Eq)]
+struct Change {
+    cron: Option<String>,
+    prompt: Option<String>,
+    /// The revision the person last read, where they named one.
+    revision: Option<u64>,
 }
 
 /// What `schedule add` was given, once the words are read.
@@ -398,6 +410,7 @@ pub fn command(args: &[String], context: &Context) -> Reply {
     match args {
         [word, rest @ ..] if word == "add" => add(rest, context),
         _ if context.flags_typed => Reply::said(Outcome::Argument, t!(schedule_usage)),
+        [word, id, rest @ ..] if word == "edit" => edit(id, rest, context, Surface::CommandLine),
         [word] if word == "list" => list(),
         [word, id] if word == "remove" => remove(id),
         [word, id] if word == "pause" => pause(id, true),
@@ -434,6 +447,14 @@ const MODE_WORDS: [&str; 4] = [
     "--dangerously-bypass-approvals-and-sandbox",
 ];
 
+/// Where an `edit` line was typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    CommandLine,
+    /// A session, where the prompt of an entry that may write is not changed (SCHEDULE-15).
+    Session,
+}
+
 /// `/schedule ...` typed in a session, after `/schedule`.
 ///
 /// `typed` is the proof that a person typed the line (CMD-1), taken here in place of the process
@@ -458,10 +479,38 @@ pub fn in_session(args: &[String], typed: TypedLine, project: &Path) -> InSessio
     {
         return InSession::Running(run_now_in_the_background(id.clone()));
     }
+    if let [word, id, rest @ ..] = args
+        && word == "edit"
+    {
+        return InSession::Ended(edit(
+            id,
+            rest,
+            &session_context(typed, project),
+            Surface::Session,
+        ));
+    }
     InSession::Ended(command(args, &session_context(typed, project)))
 }
 
-/// What a client calls to carry out a typed line: [`in_session`] or a stand-in for a test.
+/// [`in_session`] for a line typed in the desktop window. The window's process does not serve
+/// `run-now` and a scheduler job names the process that wrote it, so an expression is not changed
+/// there (SCHEDULE-15).
+pub fn in_window(args: &[String], typed: TypedLine, project: &Path) -> InSession {
+    if let [word, id, rest @ ..] = args
+        && word == "edit"
+        && is_an_id(id)
+        && read_change(rest).is_some_and(|change| change.cron.is_some())
+    {
+        return InSession::Ended(Reply::said(
+            Outcome::Argument,
+            t!(schedule_edit_cron_on_the_command_line, id = id),
+        ));
+    }
+    in_session(args, typed, project)
+}
+
+/// What a client calls to carry out a typed line: [`in_session`], [`in_window`] or a stand-in for
+/// a test.
 pub type SessionRun = fn(&[String], TypedLine, &Path) -> InSession;
 
 /// Cut the argument of `/schedule` into words and carry it out with `carry_out`, for every client
@@ -601,6 +650,34 @@ fn read_addition(words: &[String], mode: Mode) -> Option<Addition> {
         cap,
         mode,
     })
+}
+
+/// `[--cron <expression>] [--prompt <text>] [--revision <number>]`, in any order, naming at least
+/// one of the first two. A repeated flag, a missing value and any other word are refused.
+fn read_change(words: &[String]) -> Option<Change> {
+    let (mut cron, mut prompt, mut revision) = (None, None, None);
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        match word.as_str() {
+            "--cron" if cron.is_none() => cron = Some(rest.next()?.clone()),
+            "--prompt" if prompt.is_none() => prompt = Some(rest.next()?.clone()),
+            "--revision" if revision.is_none() => revision = Some(stored_revision(rest.next()?)?),
+            _ => return None,
+        }
+    }
+    (cron.is_some() || prompt.is_some()).then_some(Change {
+        cron,
+        prompt,
+        revision,
+    })
+}
+
+/// A revision: a number from 1, written in digits alone.
+fn stored_revision(value: &str) -> Option<u64> {
+    if !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok().filter(|revision| *revision > 0)
 }
 
 /// The lowest and highest value of each of the five cron fields, in order: minute, hour, day of
@@ -781,6 +858,8 @@ fn read_entry(id: &str, text: &str, prompt: String) -> Option<Entry> {
     // An entry with no cap has none of these keys. A cap has all three, and a stored value that is
     // not one `add` could have written makes the entry unreadable, so it is never read as uncapped.
     let (mut cap_limit, mut cap_period, mut cap_zone) = (Some(None), Some(None), Some(None));
+    // An entry `edit` has never written has no revision line and is at the first.
+    let mut revision = Some(1);
     for line in text.lines() {
         let (key, value) = line.split_once('=')?;
         match key {
@@ -803,6 +882,7 @@ fn read_entry(id: &str, text: &str, prompt: String) -> Option<Entry> {
                 cap_zone = cap_zone
                     .and(allowance::well_formed_zone(value).then(|| Some(value.to_string())));
             }
+            "revision" => revision = revision.and(stored_revision(value)),
             _ => {}
         }
     }
@@ -824,8 +904,25 @@ fn read_entry(id: &str, text: &str, prompt: String) -> Option<Entry> {
         destination: destination?,
         quiet: quiet?,
         cap,
+        revision: revision?,
         prompt,
     })
+}
+
+/// The text of an entry's file after an edit: every line as it was but the expression, where a new
+/// one was named, and the revision. A line `edit` does not know is kept too.
+fn edited_text(text: &str, cron: Option<&str>, revision: u64) -> String {
+    let mut edited = String::new();
+    for line in text.lines() {
+        match (line.split_once('=').map(|(key, _)| key), cron) {
+            (Some("revision"), _) => continue,
+            (Some("cron"), Some(cron)) => edited.push_str(&format!("cron={cron}")),
+            _ => edited.push_str(line),
+        }
+        edited.push('\n');
+    }
+    edited.push_str(&format!("revision={revision}\n"));
+    edited
 }
 
 /// Every entry in `store`, oldest first. A file that cannot be read as an entry is left out.
@@ -1202,6 +1299,261 @@ fn stop(scheduler: Scheduler, id: &str) -> bool {
     }
 }
 
+/// What entry `id`'s scheduler holds for it, read before a replacement so that a replacement that
+/// fails can put it back.
+enum Registration {
+    Line(Option<String>),
+    Plist(Option<String>),
+    Units {
+        service: Option<String>,
+        timer: Option<String>,
+    },
+}
+
+/// The crontab line in `table` that runs entry `id`.
+fn line_of<'a>(table: &'a str, id: &str) -> Option<&'a str> {
+    let marker = marker(id);
+    table
+        .lines()
+        .find(|line| line.trim_end().ends_with(&marker))
+}
+
+/// `Some(None)` where there is no file at `path`, and `None` where there is one that cannot be read.
+fn held_file(path: &Path) -> Option<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Some(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+        Err(_) => None,
+    }
+}
+
+/// The registration of entry `id` as it is, or `None` where it cannot be read.
+fn registration(scheduler: Scheduler, id: &str) -> Option<Registration> {
+    Some(match scheduler {
+        Scheduler::Crontab => Registration::Line(line_of(&read_table()?, id).map(str::to_string)),
+        Scheduler::Launchd => Registration::Plist(held_file(
+            &launch_agents()?.join(format!("{}.plist", calendar::label(id))),
+        )?),
+        Scheduler::Systemd => {
+            let directory = systemd_units()?;
+            let unit = calendar::unit(id);
+            Registration::Units {
+                service: held_file(&directory.join(format!("{unit}.service")))?,
+                timer: held_file(&directory.join(format!("{unit}.timer")))?,
+            }
+        }
+    })
+}
+
+/// Unload the launchd job of entry `id` and load `text` in its place, or leave none. Loading a job
+/// with a calendar interval starts no run.
+fn reload_plist(id: &str, text: Option<&str>) -> bool {
+    let Some(directory) = launch_agents() else {
+        return false;
+    };
+    let name = format!("{}.plist", calendar::label(id));
+    let path = directory.join(&name);
+    let Some(shown) = path.to_str() else {
+        return false;
+    };
+    // Fails where the job is not loaded, which is not a reason to load none.
+    succeeds("launchctl", &["unload", "-w", shown]);
+    match text {
+        Some(text) => {
+            put_file(&directory, &name, text) && succeeds("launchctl", &["load", "-w", shown])
+        }
+        None => {
+            ignored(std::fs::remove_file(&path));
+            true
+        }
+    }
+}
+
+/// Write entry `id`'s two units over what is there and restart its timer, or leave none where
+/// either is missing.
+fn reload_units(id: &str, service: Option<&str>, timer: Option<&str>) -> bool {
+    let (Some(service), Some(timer)) = (service, timer) else {
+        return stop(Scheduler::Systemd, id);
+    };
+    let Some(directory) = systemd_units() else {
+        return false;
+    };
+    let unit = calendar::unit(id);
+    let timer_name = format!("{unit}.timer");
+    put_file(&directory, &format!("{unit}.service"), service)
+        && put_file(&directory, &timer_name, timer)
+        && succeeds("systemctl", &["--user", "daemon-reload"])
+        && succeeds("systemctl", &["--user", "enable", &timer_name])
+        && succeeds("systemctl", &["--user", "restart", &timer_name])
+}
+
+/// Install `job` for `id` over the registration it has. A second one cannot be installed beside
+/// the first, because each is named for the id.
+fn replace_job(id: &str, job: &Job) -> bool {
+    match job {
+        Job::Line(line) => install(id, Some(line)),
+        Job::Plist(text) => reload_plist(id, Some(text)),
+        Job::Units { service, timer } => reload_units(id, Some(service), Some(timer)),
+    }
+}
+
+/// Give entry `id`'s scheduler back what [`registration`] read.
+fn put_back(id: &str, held: &Registration) -> bool {
+    match held {
+        Registration::Line(line) => {
+            let Some(table) = read_table() else {
+                return false;
+            };
+            line_of(&table, id) == line.as_deref()
+                || write_table(&with_line(&table, id, line.as_deref()))
+        }
+        Registration::Plist(text) => reload_plist(id, text.as_deref()),
+        Registration::Units { service, timer } => {
+            reload_units(id, service.as_deref(), timer.as_deref())
+        }
+    }
+}
+
+/// Write an edited entry's files, each through a temporary file so that no reader sees half of
+/// one. The prompt file is left alone where no prompt is named.
+fn put_entry(store: &Path, id: &str, text: &str, prompt: Option<&str>) -> bool {
+    prompt.is_none_or(|prompt| {
+        bravebot_agent::home::replace(&store.join(format!("{id}.prompt")), prompt).is_ok()
+    }) && bravebot_agent::home::replace(&store.join(format!("{id}.entry")), text).is_ok()
+}
+
+/// `bravebot schedule edit <id> ...`, after the id (SCHEDULE-15). Only the entry's own two files
+/// and, where an expression is named, its scheduler's registration are written, so the history, a
+/// pause, a kept question and what a cap has spent stay as they are.
+fn edit(id: &str, words: &[String], context: &Context, surface: Surface) -> Reply {
+    let Some(change) = is_an_id(id).then(|| read_change(words)).flatten() else {
+        return Reply::said(Outcome::Argument, t!(schedule_edit_usage));
+    };
+    // As for `add`: nothing a turn runs has a terminal.
+    if context.typed.is_none() {
+        return Reply::said(Outcome::Argument, t!(schedule_edit_needs_a_terminal));
+    }
+    let cron = match change.cron.as_deref().map(checked_cron) {
+        Some(None) => return Reply::said(Outcome::Argument, t!(schedule_cron_invalid)),
+        checked => checked.flatten(),
+    };
+    let prompt = change.prompt.as_deref();
+    if prompt.is_some_and(|prompt| !usable_prompt(prompt)) {
+        return Reply::said(Outcome::Argument, t!(schedule_prompt_invalid));
+    }
+    let (store, _) = match writable_entry(id) {
+        Ok(held) => held,
+        Err(reply) => return reply,
+    };
+    edit_in(
+        &store,
+        id,
+        change.revision,
+        cron.as_deref(),
+        prompt,
+        surface,
+    )
+}
+
+/// The part of [`edit`] that reads and writes the entry in `store`, with the words already checked.
+fn edit_in(
+    store: &Path,
+    id: &str,
+    given: Option<u64>,
+    cron: Option<&str>,
+    prompt: Option<&str>,
+    surface: Surface,
+) -> Reply {
+    let kept = kept_beside(store);
+    let Ok(_changing) = kept.lock_changes() else {
+        return Reply::said(Outcome::Failed, t!(schedule_failed));
+    };
+    // Read again under the lock, so what is checked and rewritten is what the last edit left.
+    let (Some(entry), Ok(before)) = (
+        entry_named(store, id),
+        std::fs::read_to_string(store.join(format!("{id}.entry"))),
+    ) else {
+        return Reply::said(Outcome::Argument, t!(schedule_missing, id = id));
+    };
+    if surface == Surface::Session && prompt.is_some() && entry.mode != Mode::Read {
+        return Reply::said(
+            Outcome::Argument,
+            t!(schedule_edit_prompt_on_the_command_line, id = id),
+        );
+    }
+    if let Some(given) = given
+        && given != entry.revision
+    {
+        return Reply::said(
+            Outcome::Argument,
+            t!(
+                schedule_edit_stale,
+                id = id,
+                current = entry.revision,
+                given = given
+            ),
+        );
+    }
+    let Some(revision) = entry.revision.checked_add(1) else {
+        return Reply::said(Outcome::Failed, t!(schedule_failed));
+    };
+    // Unloading a launchd job stops the run it started, so the entry's lock is held over the
+    // replacement and a running entry's expression is not changed.
+    let _not_running = if entry.scheduler == Scheduler::Launchd && cron.is_some() {
+        match kept.hold(id) {
+            Ok(Some(held)) => Some(held),
+            Ok(None) => {
+                return Reply::said(Outcome::Failed, t!(schedule_edit_running, id = id));
+            }
+            Err(_) => return Reply::said(Outcome::Failed, t!(schedule_failed)),
+        }
+    } else {
+        None
+    };
+    // Everything that can refuse the new registration without changing anything is asked first.
+    let replacement = match cron {
+        Some(cron) => {
+            let Ok(me) = bravebot_sandbox::programs::Resolved::own_executable() else {
+                return Reply::said(Outcome::Failed, t!(schedule_failed));
+            };
+            let Some(program) = me.as_path().to_str() else {
+                return Reply::said(Outcome::Failed, t!(schedule_failed));
+            };
+            let job = match job(entry.scheduler, cron, program, id) {
+                Ok(job) => job,
+                Err(sentence) => return Reply::said(Outcome::Failed, sentence),
+            };
+            let Some(held) = registration(entry.scheduler, id) else {
+                return Reply::said(Outcome::Failed, t!(schedule_edit_install_failed, id = id));
+            };
+            Some((job, held))
+        }
+        None => None,
+    };
+    let restore = || put_entry(store, id, &before, prompt.map(|_| entry.prompt.as_str()));
+    if !put_entry(store, id, &edited_text(&before, cron, revision), prompt) {
+        restore();
+        return Reply::said(Outcome::Failed, t!(schedule_failed));
+    }
+    if let Some((job, held)) = &replacement
+        && !replace_job(id, job)
+    {
+        let restored = restore();
+        return Reply::said(
+            Outcome::Failed,
+            if put_back(id, held) && restored {
+                t!(schedule_edit_install_failed, id = id)
+            } else {
+                t!(schedule_edit_restore_failed, id = id)
+            },
+        );
+    }
+    Reply::done(vec![
+        line(t!(schedule_edited, id = id, revision = revision)),
+        line(entry.mode.limit()),
+    ])
+}
+
 /// `bravebot schedule add ...`, after `add`.
 fn add(words: &[String], context: &Context) -> Reply {
     let Some(request) = context.mode.and_then(|mode| read_addition(words, mode)) else {
@@ -1413,13 +1765,22 @@ fn row(entry: &Entry, paused: bool, health: Health) -> String {
         limit = entry.mode.limit(),
         prompt = search::clean(&entry.prompt, LONGEST_PROMPT)
     );
-    if entry.quiet {
+    let row = if entry.quiet {
         format!(
             "{base}  {}  {destination}  {state}",
             t!(schedule_flag_quiet)
         )
     } else {
         format!("{base}  {destination}  {state}")
+    };
+    // An entry at revision 1, never edited, shows no revision.
+    if entry.revision > 1 {
+        format!(
+            "{row}  {}",
+            t!(schedule_flag_revision, revision = entry.revision)
+        )
+    } else {
+        row
     }
 }
 
@@ -1619,9 +1980,8 @@ fn pending(only: Option<&String>) -> Reply {
 }
 
 /// `bravebot schedule clear <id>`: delete the question the entry's last firing stopped at. Nothing
-/// is read from the file and no answer is taken: the prompt is fixed when the entry is written, so
-/// a person who wants the run to go on with an answer removes the entry and adds it again with a
-/// prompt that holds the answer (SCHEDULE-3).
+/// is read from the file and no answer is taken: a person who wants the run to go on with an
+/// answer edits the entry's prompt to hold it (SCHEDULE-3, SCHEDULE-15).
 fn clear(id: &str) -> Reply {
     let (store, _) = match writable_entry(id) {
         Ok(held) => held,
@@ -1672,6 +2032,9 @@ fn remove(id: &str) -> Reply {
     let Some(entry) = entry_named(&store, id) else {
         return Reply::said(Outcome::Argument, t!(schedule_missing, id = id));
     };
+    // An edit under way finishes first, so it does not write the entry again after it is gone. A
+    // directory the lock cannot be made in is one an edit cannot write either.
+    let _changing = kept_beside(&store).lock_changes().ok();
     if !stop(entry.scheduler, id) {
         return Reply::said(Outcome::Failed, t!(schedule_install_failed));
     }
@@ -2583,6 +2946,103 @@ mod tests {
         assert!(context.typed.is_some());
     }
 
+    /// SCHEDULE-15: a session does not change the prompt of an entry that may write, and changes
+    /// the prompt of one that only reads. Rejects a session that takes either mode's prompt.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_session_does_not_change_the_prompt_of_an_entry_that_may_write() {
+        for (mode, changes) in [
+            (Mode::Read, true),
+            (Mode::AcceptEdits, false),
+            (Mode::Bypass, false),
+        ] {
+            let store = tempfile::tempdir().expect("a directory");
+            let text = entry_text(
+                "0 9 * * *",
+                Path::new("/work"),
+                mode,
+                Scheduler::Crontab,
+                None,
+                false,
+            )
+            .expect("an entry");
+            std::fs::write(store.path().join("1.entry"), &text).expect("writes");
+            std::fs::write(store.path().join("1.prompt"), "hi").expect("writes");
+
+            let reply = edit_in(
+                store.path(),
+                "1",
+                None,
+                None,
+                Some("other"),
+                Surface::Session,
+            );
+
+            let entry = entry_named(store.path(), "1").expect("reads");
+            assert_eq!(reply.outcome == Outcome::Done, changes, "{mode:?}");
+            assert_eq!(
+                entry.prompt,
+                if changes { "other" } else { "hi" },
+                "{mode:?}"
+            );
+            assert_eq!(entry.revision, if changes { 2 } else { 1 }, "{mode:?}");
+            assert!(entry.mode == mode, "{mode:?}");
+            if !changes {
+                assert_eq!(
+                    reply.err.as_deref(),
+                    Some(&*t!(schedule_edit_prompt_on_the_command_line, id = "1")),
+                );
+            }
+        }
+    }
+
+    /// A line with no person behind it changes nothing and is told why. Rejects an `edit` that
+    /// reads the store before asking who typed it.
+    #[test]
+    fn an_edit_with_no_person_behind_it_is_refused() {
+        let context = Context {
+            typed: None,
+            mode: Some(Mode::Read),
+            flags_typed: false,
+            project: None,
+        };
+        let words = ["--prompt".to_string(), "other".to_string()];
+        // An id no real store is likely to hold: without the check under test this would otherwise
+        // rewrite the entry of whoever runs the test.
+        let reply = edit("999999999", &words, &context, Surface::CommandLine);
+        assert_eq!(reply.outcome, Outcome::Argument);
+        assert_eq!(
+            reply.err.as_deref(),
+            Some(&*t!(schedule_edit_needs_a_terminal))
+        );
+    }
+
+    /// An entry's revision is 1 until it says otherwise, and one that is not a number from 1 makes
+    /// the entry unreadable rather than matching a revision somebody read.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_entry_without_a_revision_line_is_at_the_first() {
+        let store = tempfile::tempdir().expect("a directory");
+        let text = entry_text(
+            "0 9 * * *",
+            Path::new("/work"),
+            Mode::Read,
+            Scheduler::Crontab,
+            None,
+            false,
+        )
+        .expect("an entry");
+        std::fs::write(store.path().join("1.prompt"), "hi").expect("writes");
+        let revision = |added: &str| {
+            std::fs::write(store.path().join("1.entry"), format!("{text}{added}")).expect("writes");
+            entry_named(store.path(), "1").map(|entry| entry.revision)
+        };
+        assert_eq!(revision(""), Some(1));
+        assert_eq!(revision("revision=7\n"), Some(7));
+        assert_eq!(revision("revision=0\n"), None);
+        assert_eq!(revision("revision=x\n"), None);
+    }
+
     /// Every word that would choose a mode is refused in a session with the sentence that
     /// points at the command line, before anything is stored. Rejects a session that stores the
     /// mode, ignores the word, or gives the generic usage sentence.
@@ -2658,6 +3118,7 @@ mod tests {
             scheduler: Scheduler::Crontab,
             destination: None,
             quiet: false,
+            revision: 1,
             prompt: "hi".to_string(),
         };
         let me = bravebot_sandbox::programs::Resolved::own_executable().expect("own executable");
@@ -2683,6 +3144,7 @@ mod tests {
         );
         let quiet_entry = Entry {
             quiet: true,
+            revision: 1,
             ..entry
         };
         let quiet_command = run_command(&quiet_entry, "7", &me, None);
@@ -2720,6 +3182,7 @@ mod tests {
             scheduler: Scheduler::Crontab,
             destination: None,
             quiet: false,
+            revision: 1,
             prompt: "hi".to_string(),
         };
         let me = bravebot_sandbox::programs::Resolved::own_executable().unwrap();
@@ -3061,6 +3524,7 @@ mod tests {
             scheduler: Scheduler::Crontab,
             destination: destination.map(PathBuf::from),
             quiet: false,
+            revision: 1,
             prompt: "hi".into(),
         };
         let to = t!(schedule_destination_to, path = "/opt/notify").to_string();
@@ -3171,6 +3635,7 @@ mod tests {
                     scheduler: Scheduler::Crontab,
                     destination: Some(PathBuf::from("/opt/notify")),
                     quiet: false,
+                    revision: 1,
                     prompt: prompt.to_string(),
                 };
                 let arguments = run_arguments(&entry);
@@ -3263,6 +3728,7 @@ mod tests {
                 scheduler: Scheduler::Systemd,
                 destination: None,
                 quiet: false,
+                revision: 1,
                 prompt: "do it".into(),
             }
         );
@@ -4779,6 +5245,7 @@ mod tests {
             scheduler: Scheduler::Crontab,
             destination: None,
             quiet: true,
+            revision: 1,
             prompt: "check".into(),
         };
         let failing_row = row(&entry, false, health_of(&three_with_skips));

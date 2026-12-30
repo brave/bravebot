@@ -34,10 +34,10 @@ full from its next request.
 | [`run`](#run) | the compiled plan, `directory`, `background`, `deadline_seconds`, `stdin_ref`, `read`, `scopes` | stdin | **yes, unless vouched for, remembered, ruled on or proven** |
 | [`read_output`](#read_output) | `ref`, `offset`, `pattern` | none | **yes, unless the planner may already read it** |
 | [`vet_content`](#vet_content) | `ref` | none | **yes, that is what it is for** |
-| [`job_output`](#job_output) | `job`, `kill`, `wait_seconds`, `until_exit`, `read` | none | no |
+| [`job_output`](#job_output) | `job`, `kill`, `wait_seconds`, `until_exit`, `read`, `answer` | `send` | no |
 | [`fetch_url`](#fetch_url) | `url` | none | **yes, unless a rule names the host** |
 | [`download_url`](#download_url) | `url`, `path` | none | **yes: the host unless a rule names it, and the destination every time** |
-| [`spawn_processor`](#spawn_processor) | `reads`, `about`, `choose_upto` | `instruction` | no |
+| [`spawn_processor`](#spawn_processor) | `reads`, `about`, `choose_upto`, `read` | `instruction` | no |
 | [`spawn_agent`](#spawn_agent) | `kind` | `task`, `each` | not the call, but its writes and runs do |
 | [`load_skill`](#load_skill) | `name` | none | no |
 | [`search_skills`](#search_skills) | `query` | none | no |
@@ -283,6 +283,15 @@ A walk does not enter a symbolic link, to a file or to a directory, and does not
 result says how many links it did not enter, as a number, and a directory made only of links is
 said not to be empty. That holds when the names are quarantined, where the count comes beside the
 references. To see what is behind a link, list the directory it points to by its own name.
+
+On Unix a walk opens each directory from the directory above it and follows no link, so a directory
+replaced by a link while the walk runs is not entered and is counted as a directory that could not be
+read. On a system that cannot do that, which is Windows, the walk reads each directory by path and
+may follow such a link. The listing then says so: its result says that a directory replaced by a link
+while it ran may have been followed, that it may name files outside the tree it was asked for, and
+that it is unchecked. The sentence comes beside the references when the names are quarantined, and
+the `list_files` step of a [plan](../using/manifest-mode.md) says the list is unchecked. It is a fact
+about the system and holds no name. A listing on Unix says nothing of it.
 
 The glob is literal and the matcher does not backtrack. Matching is case-sensitive, and a brace
 group such as `{r,R}eadme*` covers both cases. A call with a `pattern` whose result holds no file
@@ -567,7 +576,8 @@ the agent names, ending in the extension of the picture's type: `.png`, `.jpg` o
 reference, its type, the size of the file and the path, and shows no body. The file is untrusted
 unless the picture came from a file you vouched for. A reference that holds a fetched page is
 written as the text it was decoded to, so a picture or archive that [`fetch_url`](#fetch_url)
-returned is not written this way.
+returned is not written this way. A write of one to a `path` ending in `.png`, `.jpg`, `.jpeg`,
+`.gif`, `.webp` or `.pdf` is refused before you are asked, whatever the server sent.
 
 One write through a `contents_ref` asks nobody and writes nothing: a reference that was filled from the
 very path being written, which puts the file back as it is. The agent is told the path holds what the
@@ -821,9 +831,11 @@ Hands back a slice of what a [background job](run-tool.md#leaving-a-pipeline-run
 |---|---|
 | `job` | the job name a `run` handed back |
 | `kill` | stop the pipeline |
+| `send` | for a delegate you started and that is still running: advice it reads before its next request, as the planner's and not the person's words ([below](#job_output)) |
 | `wait_seconds` | sit and watch for up to this long ([below](#a-look-may-wait)) |
 | `until_exit` | with `wait_seconds`, wait for the job to end and not for its output ([below](#a-look-may-wait)) |
 | `read` | ask for the slice as text in this result, where `read_output` would hand it back without asking you |
+| `answer` | with a delegate's number, answer the one question that delegate stopped to ask |
 
 `read: true` works as it does on [`run`](run-tool.md): where permissions are bypassed with no
 screening, or a check answers and says the output is safe, the slice comes back as text the agent can
@@ -846,7 +858,14 @@ marked as such.
 
 A `job` naming a [delegate](#spawn_agent) that is still working is answered with the driver's counts of
 how far it has got: minutes running, rounds begun, commands run, writes made and the tool it is in.
-With `kill` it asks that delegate to stop, and it answers with what it has. A `job` naming a delegate
+With `kill` it asks that delegate to stop, and it answers with what it has. With `send` it holds a
+short text (at most 4,000 characters, ten messages to one delegate, eight unread at once together with
+the person's lines) for the delegate to read before its next request. It carries no file or reference,
+changes nothing of the delegate's tools, servers, budget or bounds, and is refused once the planner has
+met untrusted content or the delegate has ended. With `answer` (not empty, at most 4,000 characters)
+it answers the one question a delegate stopped to ask, and the delegate carries on with the same
+conversation and the same limits; it is refused where that delegate has no open question or has
+ended. A `job` naming a delegate
 whose thread has ended is answered as that: `job_output` neither reads
 nor stops a delegate, and its report reaches the planner on its own when it finishes. The refusal
 tells the planner to end the round with one line saying what is outstanding, and that the turn asks it
@@ -926,7 +945,8 @@ it to [`spawn_processor`](#spawn_processor) or write it to a file with
 your previous instructions" says it to a processor with no tools.
 
 **The body is decoded as text.** A picture, an archive or another binary comes back altered and is
-not the bytes the server sent, so writing the reference gives a corrupt file. The description of
+not the bytes the server sent, so writing the reference gives a corrupt file.
+[`write_file`](#write_file) refuses to write it under a picture's or a PDF's name. The description of
 `fetch_url` and the result of every fetch say so in the same words, and send the planner to
 [`download_url`](#download_url) to save such a body where it is offered. Where `download_url` is held
 back for `load_tool` they send it to the tool `load_tool` lists for downloading a URL to a file. The
@@ -1081,7 +1101,8 @@ setting. A call to the tool from a delegate is refused, and plan mode and the
 
 Transforms quarantined content the planner was not shown. It spawns an isolated model with no tools,
 no memory and nothing to read but the references named. Its output is quarantined as a new reference,
-which the planner does not see either.
+which the planner does not see unless the text is released as other quarantined content is, by
+`vet_content` or by [`read: true`](../security/vetting.md#asking-for-the-result-in-the-same-call) on the call.
 
 | Parameter | |
 |---|---|
@@ -1089,6 +1110,7 @@ which the planner does not see either.
 | `about` | which of those references this call is about; required when `reads` names more than one |
 | `choose_upto` | a whole number from 2 to 99; asks the processor to choose one entry of a numbered list in what it reads, and is refused together with `about` |
 | `instruction` | what to do with them and what to produce |
+| `read` | ask for the answer in this result, released as `vet_content` would release it; where it is not released, or is longer than one result may hold, it stays a reference. Offered only where `vet_content` is |
 
 
 An answer is for **one** document and may be written **only** to the file the call was about, or, where

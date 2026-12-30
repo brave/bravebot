@@ -678,7 +678,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // Last, after every step above that can end the turn: a line taken here is in the request that
     // follows, and one taken before a stop or a failed summary would be recorded as delivered and
     // be in no request, and not returned to the person either (DELEGATE-52).
-    super::take_guidance(task, conversation, policy.sink());
+    super::take_guidance(task, policy, conversation);
     Ok(())
 }
 
@@ -891,6 +891,9 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
                 &completion.content,
                 state.answering(&completion.calls),
             )?;
+            // A question the planner was shown and left unanswered is declined, so its delegate
+            // goes on rather than waiting on a wake that cannot come (DELEGATE-72).
+            super::decline_seen_questions(delegates);
             // Asked again when the first delegate ends or a line is typed, while the others
             // keep working (DELEGATE-17). A stop falls back to joining every delegate, so the
             // turn still does not end while one works.
@@ -1608,7 +1611,8 @@ pub(super) fn running_of(
 /// Start the delegates a call asked for, each on a thread of the turn's scope.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the arguments are the turn's scope, the delegates to start and each collaborator a delegate thread borrows"
+    clippy::too_many_lines,
+    reason = "the arguments are the turn's scope, the delegates to start and each collaborator a delegate thread borrows, and the body is one pass that seeds each thread and records it as working"
 )]
 pub(super) fn start_delegates<'scope, 'env, S, C, R>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
@@ -1684,6 +1688,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         let spawning_model = spawning_model.clone();
         let rounds = seeded.spec.rounds();
         let budget = seeded.spec.budget();
+        let kind = seeded.spec.definition().to_string();
         let stop = seeded.stop.clone();
         let stopped_by = stop.clone();
         // Counted as running from here, where the driver starts the thread, until the thread ends
@@ -1764,6 +1769,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
             #[cfg(test)]
             join_started: None,
             id,
+            kind,
             seeded: vouched,
             checkout,
             rounds,
@@ -2801,6 +2807,7 @@ pub(super) fn tools_for_a_call<'a>(
             may_delegate: delegate_may_delegate,
             in_checkout: workspace.checkout().is_some(),
             kind: spec.kind().as_str(),
+            id: spec.id(),
         }),
         offered: Some(&state.offered),
         servers: state.servers.as_deref_mut(),
@@ -2822,6 +2829,7 @@ pub(super) fn tools_for_a_call<'a>(
         board,
         running_delegates,
         team: task.team.clone(),
+        stop: task.stop.clone(),
     }
 }
 
@@ -3008,6 +3016,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         conversation.board().message_fields(),
     );
     let inherited = super::Inherited {
+        parent_may_answer: state.kind_may_answer && super::Inherited::may_answer(&state.offered),
         tools: team_tools,
         system: system.clone().without_trusted("kept facts"),
     };
@@ -3062,7 +3071,8 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     for (at, task_id, refusal) in refused_now {
         // A task set aside for good gives up its place in a pool.
         state.team_pools.release(&task_id);
-        conversation.board_mut().refused(at);
+        let settled = conversation.board_mut().refused(at);
+        policy.record_dependency_progress(settled);
         reporter.save_board(conversation.stored_board());
         state.refused_tasks.push((task_id, refusal));
     }
@@ -3417,6 +3427,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         }
     }
     let inherited = super::Inherited {
+        parent_may_answer: state.kind_may_answer && super::Inherited::may_answer(&state.offered),
         tools: state.offered.clone(),
         system: next_system.without_trusted("kept facts"),
     };

@@ -1439,3 +1439,152 @@ fn a_watcher_does_not_run_an_entry_whose_plugin_was_updated_while_it_was_asked_a
     let recorded = std::fs::read_to_string(home.join("hooks-approved")).expect("recorded");
     assert_eq!(recorded.lines().count(), 1, "{recorded}");
 }
+
+/// Held while a test sets variables of this process that a started program would inherit.
+static ENVIRONMENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Variables that reach an agent or a daemon, or hold a token another program was given.
+const AMBIENT: [&str; 4] = [
+    "SSH_AUTH_SOCK",
+    "DOCKER_HOST",
+    "GH_TOKEN",
+    "XDG_RUNTIME_DIR",
+];
+
+/// Sets each of [`AMBIENT`] in this process until it is dropped, and holds [`ENVIRONMENT`].
+struct Ambient {
+    before: Vec<Option<std::ffi::OsString>>,
+    _held: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Ambient {
+    fn set() -> Self {
+        let held = ENVIRONMENT.lock().unwrap_or_else(|held| held.into_inner());
+        let before = AMBIENT.iter().map(std::env::var_os).collect();
+        for name in AMBIENT {
+            // SAFETY: ENVIRONMENT is held, no other test in this binary reads these names, and
+            // each is put back when this is dropped.
+            unsafe { std::env::set_var(name, "an-ambient-value") };
+        }
+        Self {
+            before,
+            _held: held,
+        }
+    }
+}
+
+impl Drop for Ambient {
+    fn drop(&mut self) {
+        for (name, before) in AMBIENT.iter().zip(self.before.drain(..)) {
+            match before {
+                // SAFETY: as in [`Ambient::set`].
+                Some(value) => unsafe { std::env::set_var(name, value) },
+                // SAFETY: as in [`Ambient::set`].
+                None => unsafe { std::env::remove_var(name) },
+            }
+        }
+    }
+}
+
+/// A state directory holding the plugin `demo`, whose one hook is `entry` and whose script writes
+/// its environment to the returned file. The script writes a temporary file and renames it, so the
+/// returned file exists only once it holds the whole environment.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_home_whose_hook_dumps_its_environment(scratch: &Path, entry: &str) -> (PathBuf, PathBuf) {
+    let dump = scratch.join("seen.env");
+    let source = scratch.join("plugin-source");
+    std::fs::create_dir_all(&source).expect("source");
+    std::fs::write(
+        source.join("plugin.toml"),
+        "name = \"demo\"\nversion = \"1.0.0\"\ndescription = \"A demo\"\nhooks = \"hooks.json\"\n",
+    )
+    .expect("manifest");
+    std::fs::write(
+        source.join("hooks.json"),
+        format!(r#"{{"hooks":[{entry}]}}"#),
+    )
+    .expect("hooks");
+    write_script(
+        &source.join("hook.sh"),
+        &format!(
+            "#!/bin/sh\nenv > '{dump}.partial' && mv '{dump}.partial' '{dump}'\n",
+            dump = dump.display()
+        ),
+    );
+    let home = scratch.join("state");
+    install_plugin(&source, &home);
+    (home, dump)
+}
+
+/// The names in an environment dump.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn names_in(dump: &Path) -> Vec<String> {
+    std::fs::read_to_string(dump)
+        .expect("the hook ran and wrote its environment")
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
+/// HOOK-4, PLUGIN-7 at `turn-started`: a plugin's hook, once the person said yes, runs without the
+/// socket of an agent, the address of a daemon or a token this process holds, and with the names the
+/// program needs to find its home.
+///
+/// Rejects: a turn that starts an approved plugin hook with the environment a hook of the person's
+/// own has, and a list so short the hook has no `HOME`.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_approved_plugin_hook_at_turn_started_is_not_handed_an_agent_socket_or_a_daemon_address() {
+    let scratch = Scratch::new("plugin-hook-environment-turn");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (home, dump) = a_home_whose_hook_dumps_its_environment(
+        &scratch.path,
+        r#"{"on":"turn-started","run":["${PLUGIN_ROOT}/hook.sh"]}"#,
+    );
+    let ambient = Ambient::set();
+
+    let mut person = AnswersHooks::new(Decision::Approve);
+    a_turn(&workspace, &home, &AccountSession::begin(), &mut person);
+    drop(ambient);
+
+    assert_eq!(person.asked.len(), 1, "{:?}", person.asked);
+    let names = names_in(&dump);
+    for name in AMBIENT {
+        assert!(!names.iter().any(|held| held == name), "{name} reached it");
+    }
+    assert!(names.iter().any(|held| held == "HOME"), "{names:?}");
+}
+
+/// HOOK-4, PLUGIN-7, HOOK-11 at `file-changed`: the entry a watcher starts for a plugin has the same
+/// environment as one a turn starts, because the mark that says a plugin carried it survives the
+/// copy the watcher keeps.
+///
+/// Rejects: a watcher that keeps a copy of the entry without that mark, so the hook is started with
+/// the environment a hook of the person's own has.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_approved_plugin_hook_on_file_changed_is_not_handed_an_agent_socket_or_a_daemon_address() {
+    let scratch = Scratch::new("plugin-hook-environment-watch");
+    let (home, dump) = a_home_whose_hook_dumps_its_environment(
+        &scratch.path,
+        r#"{"on":"file-changed","path":"watched","run":["${PLUGIN_ROOT}/hook.sh"]}"#,
+    );
+    let session = AccountSession::begin();
+    let (watching, watched) = watching_for_the_plugin(&home, &scratch.path, &session);
+    let ambient = Ambient::set();
+    let mut person = AnswersHooks::new(Decision::Approve);
+
+    std::fs::write(&watched, "changed").expect("change it");
+    let wrote = served_until(&watching, &mut person, MUST_HAPPEN_WITHIN, |_| {
+        dump.exists()
+    });
+    drop(ambient);
+
+    assert!(wrote, "the hook never ran: asked {:?}", person.asked);
+    let names = names_in(&dump);
+    for name in AMBIENT {
+        assert!(!names.iter().any(|held| held == name), "{name} reached it");
+    }
+    assert!(names.iter().any(|held| held == "HOME"), "{names:?}");
+}

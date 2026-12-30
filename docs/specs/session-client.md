@@ -16,17 +16,18 @@ governs:
   - crates/session-client/src/link.rs
   - crates/session-client/src/link_tests.rs
   - contrib/check-mobile.py
+  - contrib/check-wasm-graph.py
   - crates/ui-bridge/tests/session_client.rs
   - crates/session-client/recordings/one-turn.json
   - crates/session-client/src/scenarios.rs
   - crates/session-client/src/tests.rs
   - packages/agent-client/test-fixtures/README.md
-documented-by: none (internal: no phone app links the client yet, and nothing a person runs uses it)
+documented-by: none (internal: a client library with no behaviour of its own that a person sees; the desktop's host-client window and the host test client are what a person runs)
 ---
 
 ## Scope
 
-The client of a bridge session or of the local host, in Rust, that the phone apps link: reading and writing the newline-delimited JSON the bridge speaks, matching each answer to its request, applying the session view the bridge computes ([session-view.md](session-view.md)), joining a session the host holds ([local-host.md](local-host.md)), and a message id on every send with its lookup. It does what the TypeScript client in `packages/agent-client` does, and both play the same scenarios in `packages/agent-client/test-fixtures/scenarios`. This crate is to be the one implementation of those rules: [item 6 of the mobile plan](../design/mobile/implementation-plan.md#6-move-the-desktop-and-the-host-test-client-onto-the-rust-client) makes the TypeScript client an adapter that calls it, and until then the second copy is a known cost below.
+The client of a bridge session or of the local host, in Rust, that the phone apps link: reading and writing the newline-delimited JSON the bridge speaks, matching each answer to its request, applying the session view the bridge computes ([session-view.md](session-view.md)), joining a session the host holds ([local-host.md](local-host.md)), and a message id on every send with its lookup. It is the one implementation of those rules: the desktop and the host test client in `packages/agent-client` are adapters that call it through [a WebAssembly binding](session-wasm.md), and its scenarios in `packages/agent-client/test-fixtures/scenarios` are played by this crate and through that adapter.
 
 The phone's side of a connection to the host is here too: checking the host's key against the pin, the phone's certificate, reading an invitation and pairing, answering the host's heartbeat and writing a blank line at each tick of a keepalive, and telling apart why the host refused a join. Each is computed with the functions the host checks the same thing with, from `bravebot-listener`. So is the paired phone's connection over the life of the app, the link: when it connects, what it does when a connection ends, joining again the sessions it held, and keeping a send through a restart of the app.
 
@@ -81,6 +82,7 @@ Each request carries the next id, and its answer is matched by that id in whatev
 `verified-by: bravebot_session_client::tests::a_request_with_no_answer_within_its_deadline_ends_the_connection_and_an_answered_one_leaves_none`
 `verified-by: bravebot_session_client::tests::a_deadline_passed_while_its_answer_waits_to_be_applied_ends_nothing`
 `verified-by: bravebot_session_client::tests::a_deadline_passed_with_no_line_waiting_ends_the_connection_while_the_applier_is_stuck`
+`verified-by: bravebot_session_client::tests::a_deadline_is_run_or_taken_back_when_its_request_ends_however_it_ends`
 `verified-by: bravebot_session_client::tests::a_request_whose_write_failed_leaves_no_deadline_behind_to_close_the_connection_later`
 `verified-by: bravebot_session_client::tests::ending_the_connection_fails_every_request_in_flight_and_refuses_new_ones`
 `verified-by: bravebot_session_client::tests::a_request_failed_by_the_connections_end_before_it_is_written_is_not_written`
@@ -304,7 +306,34 @@ When the host stops this connection for a session ([HOST-15](local-host.md#HOST-
 `verified-by: bravebot_session_client::tests::a_stop_while_a_snapshot_is_awaited_is_not_ended_by_the_refused_resync`
 `verified-by: bravebot_ui_bridge::session_client::a_phones_trust_yes_stops_it_and_the_person_approving_ends_the_stop`
 
+<a id="CLIENT-21"></a>
+### CLIENT-21: the phone's pairing and link are a feature, and a client built without it needs none of their crates
+
+The pairing ([CLIENT-13](#CLIENT-13)) and the link ([CLIENT-17](#CLIENT-17) to [CLIENT-19](#CLIENT-19)) are behind the `link` feature, which is on by default and which `replay` needs. They use the host's own functions for the key hash, the invitation and the pairing proof, from `bravebot-listener`, and so `ring` and `rustls`. A client built without `link` has the rest: framing, matching answers to requests, the session view, joining a session, sending, answering and cancelling. Its dependency graph for `wasm32-unknown-unknown` holds none of `bravebot-listener`, `bravebot-core`, `ring`, `rustls`, `cc` or `getrandom` 0.2, and `make check-session-wasm` fails where it does.
+
+**Why.** A client that pairs with no one, such as the desktop's, would otherwise link a C build of `ring` and the whole agent core to read lines of JSON, and could not be built for a target with no C compiler and no operating system. The phone's build has `link`, since the feature is on by default.
+
+`verified-by: by-construction (contrib/check-wasm-graph.py reads the WebAssembly build's graph for the one package and fails on a link crate, its selftest shows a graph holding each is refused, and make check-session-wasm builds, lints and tests the client without the link feature)`
+
+<a id="CLIENT-22"></a>
+### CLIENT-22: on a target with no operating system the time and the random bits of a message id come from JavaScript
+
+The id of a send is made of the time in milliseconds, the count of sends, and 64 random bits ([CLIENT-8](#CLIENT-8)). On `wasm32-unknown-unknown`, which has no operating system, the time is `Date.now()` and the random bits are `crypto.getRandomValues`, through `js-sys` and `getrandom`. Elsewhere they are the system clock and the standard library's randomly keyed hasher. A client with no random source on that target stops, since an id that repeats could make a second send read as the first.
+
+**Why.** The standard library's hasher keys are the same in every process on that target, so two clients that start in the same millisecond with the same count would make the same id. The system clock panics when it is read there.
+
+`verified-by: bravebot_session_client::client::random_bits_for_the_same_count_and_time_differ_between_calls`
+`verified-by: by-construction (the WebAssembly binding's smoke test starts two processes with their clocks stopped and compares the random part of their ids)`
+
+<a id="CLIENT-23"></a>
+### CLIENT-23: a request of any method can be sent for diagnosis, and it gives no authority the host does not
+
+`Client::raw` sends a request of any method and returns the host's answer or its error. It exists for tests and diagnostics, so it is hidden from the documentation and is built only in a test build or with the `raw` feature, which only the WebAssembly binding turns on, and `contrib/check-session-wasm.py` fails where another crate does. The host answers a method that is not on its allowlist with `not_allowed` ([HOST-3](local-host.md#HOST-3)), so `raw` can do no more than the typed calls and the host allow. The WebAssembly binding exports it so the TypeScript package can send a method in its tests, and the package keeps it in a private field and out of its exports, so no caller of the package reaches it.
+
+`verified-by: bravebot_session_client::scenarios::the_shared_scenarios_pass_under_every_chunking`
+`verified-by: by-construction (contrib/check-session-wasm.py --selftest checks that it names a crate that turns the feature on and one that does not, and packages/agent-client/tests/public-surface.test.ts checks that no client of the package has a raw method or a connection and that the package exports neither, and the host's refusal of a method it does not offer is the allowlist of local-host.md)`
+
 ## Known costs
 
 - **A close on another thread can come between the client's last look and a write.** The client checks that a request still waits before it writes the request's line, and writes it with its state let go of, because a transport may answer from inside the write. A close the read thread makes in that gap fails the request as unknown while its line still goes out, so the host can act on a request whose caller was told it may not have happened. A caller treats an unknown outcome as unknown and looks at the current state before trying again, which is what the outcome already asks of it.
-- **The TypeScript client holds a second copy of the rules until it calls this crate.** The desktop's host-client window and the host test client use `packages/agent-client`, which applies the view, matches answers to requests, identifies and looks up sends, checks an answer against the question on screen and names a cancel's target with its own code. The shared scenarios hold both copies to the same transcripts, and a change to a rule they cover changes both clients in the same pull request, or marks the scenario as expected to fail for TypeScript, until [item 6 of the mobile plan](../design/mobile/implementation-plan.md#6-move-the-desktop-and-the-host-test-client-onto-the-rust-client) makes the TypeScript client an adapter over this one and removes its copy.
+- **The TypeScript client trusts the binding with the whole view each time.** The desktop's host-client window and the host test client call this crate through the WebAssembly binding of [session-wasm.md](session-wasm.md), and a view listener is told that the view changed and reads the view as JSON, so a change costs one write of the view and one parse of it. The views a chunk of input passes through one after another are told once, as the latest, the way the crate tells every listener.

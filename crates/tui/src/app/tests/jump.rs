@@ -583,6 +583,8 @@ fn no_button_is_drawn_in_the_scroller_a_delegates_view_or_a_request() {
     let id = DelegateId::nth(1);
     session.delegate_started(Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id,
         kind: "reader".to_string(),
         task: "find the parser".to_string(),

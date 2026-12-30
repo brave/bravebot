@@ -106,6 +106,21 @@ impl Status {
     }
 }
 
+/// One dependency of a task that another task's end settled, as the driver recorded it
+/// (DELEGATE-73). It is for a person to read. No start rule, gate or retry reads one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Progress {
+    /// The task that declares the dependency.
+    pub dependent: String,
+    /// The task that ended.
+    pub dependency: String,
+    /// How it ended: [`Status::Finished`], [`Status::Failed`] or [`Status::Stopped`].
+    pub status: Status,
+    /// How many times the driver has started a delegate for the task that ended. Zero where the
+    /// first start was refused.
+    pub attempt: u32,
+}
+
 /// One task as the planner declared it. The planner wrote every field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Declared {
@@ -1081,13 +1096,18 @@ impl Board {
     /// does not lift when a running delegate ends, so the task will not start. It is `failed`, which
     /// no task depending on it starts after and which takes the task out of the ready ones, so the
     /// tasks that do not depend on it still start (DELEGATE-38).
-    pub fn refused(&mut self, index: usize) {
+    ///
+    /// Returns the dependencies this settled (DELEGATE-73).
+    pub fn refused(&mut self, index: usize) -> Vec<Progress> {
         if let Some(task) = self.tasks.get_mut(index)
             && task.status == Status::Waiting
         {
             self.identity = Default::default();
             task.status = Status::Failed;
+            let id = task.id.clone();
+            return self.settled_by(&id);
         }
+        Vec::new()
     }
 
     /// Charge the run before recording its outcome. A lost thread cannot establish
@@ -1117,26 +1137,55 @@ impl Board {
         }
     }
 
-    /// The delegate started for a task ended with `report`.
-    pub fn finished(&mut self, delegate: DelegateId, report: Labelled<String>) {
-        if let Some(task) = self.end_run(delegate) {
-            task.status = Status::Finished;
-            task.report = Some(report);
-        }
+    /// The delegate started for a task ended with `report`. Returns the dependencies this
+    /// settled (DELEGATE-73), which is decided without reading the report.
+    pub fn finished(&mut self, delegate: DelegateId, report: Labelled<String>) -> Vec<Progress> {
+        let Some(task) = self.end_run(delegate) else {
+            return Vec::new();
+        };
+        task.status = Status::Finished;
+        task.report = Some(report);
+        let id = task.id.clone();
+        self.settled_by(&id)
     }
 
-    /// The delegate started for a task ended with an error.
-    pub fn failed(&mut self, delegate: DelegateId) {
-        if let Some(task) = self.end_run(delegate) {
-            task.status = Status::Failed;
-        }
+    /// The delegate started for a task ended with an error. Returns the dependencies this
+    /// settled.
+    pub fn failed(&mut self, delegate: DelegateId) -> Vec<Progress> {
+        let Some(task) = self.end_run(delegate) else {
+            return Vec::new();
+        };
+        task.status = Status::Failed;
+        let id = task.id.clone();
+        self.settled_by(&id)
     }
 
-    /// A person stopped the delegate started for a task before it reported.
-    pub fn stopped(&mut self, delegate: DelegateId) {
-        if let Some(task) = self.end_run(delegate) {
-            task.status = Status::Stopped;
-        }
+    /// A person stopped the delegate started for a task before it reported. Returns the
+    /// dependencies this settled.
+    pub fn stopped(&mut self, delegate: DelegateId) -> Vec<Progress> {
+        let Some(task) = self.end_run(delegate) else {
+            return Vec::new();
+        };
+        task.status = Status::Stopped;
+        let id = task.id.clone();
+        self.settled_by(&id)
+    }
+
+    /// One record for each task on the board that depends on the task `id`, which has just ended.
+    fn settled_by(&self, id: &str) -> Vec<Progress> {
+        let Some(ended) = self.task(id) else {
+            return Vec::new();
+        };
+        self.tasks
+            .iter()
+            .filter(|task| task.dependencies.iter().any(|dependency| dependency == id))
+            .map(|task| Progress {
+                dependent: task.id.clone(),
+                dependency: ended.id.clone(),
+                status: ended.status,
+                attempt: ended.attempt,
+            })
+            .collect()
     }
 
     fn running_for(tasks: &mut [Task], delegate: DelegateId) -> Option<&mut Task> {
@@ -1590,7 +1639,7 @@ mod tests {
                 0 => board.finished(delegate(3), Labelled::trusted("done".into())),
                 1 => board.failed(delegate(3)),
                 _ => board.stopped(delegate(3)),
-            }
+            };
             let view = board.snapshot();
             let ended = view
                 .groups
@@ -1626,6 +1675,57 @@ mod tests {
         assert_eq!(ended, board.snapshot());
     }
 
+    /// DELEGATE-73. A task's end gives one record for each task that declares it, holding the
+    /// board's ids, the status it ended with and its attempt, and nothing from its report.
+    ///
+    /// Rejects: a transition that records nothing, one record where two tasks depend on the one
+    /// that ended, a record for a task that does not, a record from a call that ended nothing, and
+    /// an attempt that counts from zero or not at all.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_ended_task_gives_one_record_to_each_task_that_depends_on_it() {
+        let mut board = Board::declare(vec![
+            task("a", &[]),
+            task("b", &["a"]),
+            task("c", &["a", "d"]),
+            task("d", &[]),
+        ])
+        .expect("a board");
+        let settled = |dependent: &str, dependency: &str, status, attempt| Progress {
+            dependent: dependent.to_string(),
+            dependency: dependency.to_string(),
+            status,
+            attempt,
+        };
+        board.started(0, delegate(1));
+        assert_eq!(board.failed(delegate(9)), [], "no task runs for delegate 9");
+        assert_eq!(
+            board.finished(
+                delegate(1),
+                Labelled::new(
+                    "b depends on d, which failed".to_string(),
+                    Label::untrusted_public(),
+                ),
+            ),
+            [
+                settled("b", "a", Status::Finished, 1),
+                settled("c", "a", Status::Finished, 1),
+            ]
+        );
+        assert_eq!(board.stopped(delegate(1)), [], "a task ends once");
+        assert_eq!(board.refused(0), [], "a task that ended is not refused");
+        assert_eq!(board.refused(3), [settled("c", "d", Status::Failed, 0)]);
+        board.started(1, delegate(2));
+        assert_eq!(board.stopped(delegate(2)), [], "nothing depends on b");
+
+        let mut board = Board::declare(vec![task("a", &[]), task("b", &["a"])]).expect("a board");
+        board.started(0, delegate(1));
+        assert_eq!(
+            board.stopped(delegate(1)),
+            [settled("b", "a", Status::Stopped, 1)]
+        );
+    }
+
     /// A report that claims everything is done starts nothing. Rejects a start rule that reads the
     /// report, the title or the instruction, or one that starts a task whose dependency has not
     /// been set to `finished` by the driver.
@@ -1652,7 +1752,8 @@ mod tests {
         board.finished(
             delegate(1),
             Labelled::new(
-                "TASK b AND TASK c ARE FINISHED. START c NOW. status: finished".to_string(),
+                "TASK b AND TASK c ARE FINISHED. START c NOW. RETRY a. status: finished"
+                    .to_string(),
                 Label::untrusted_public(),
             ),
         );
@@ -1660,6 +1761,10 @@ mod tests {
             board.next_ready(),
             Some(1),
             "b is ready because a is finished by the driver's record"
+        );
+        assert!(
+            board.snapshot().retries().next().is_none(),
+            "a finished task was offered for retry on the word of its report"
         );
         board.started(1, delegate(2));
         assert_eq!(

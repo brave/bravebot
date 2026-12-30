@@ -1368,6 +1368,9 @@ pub struct Session {
     /// Whether the model in force is recorded as refusing the cache breakpoints, so that its
     /// requests carry none (BACKEND-27). Noted at the end of each turn and run, and on a pick.
     breakpoints_given_up: bool,
+    /// The models the person was told the service refused the tier for, so it is said once each
+    /// (BACKEND-82).
+    service_tier_told: Vec<String>,
     /// The lookup that settles the budget of the model the session opened on, while its answer is
     /// still on the way (BACKEND-64).
     awaited_listing: Option<accounts::AwaitedListing>,
@@ -1796,6 +1799,7 @@ impl Session {
             session_effort: None,
             model_reads_effort: true,
             breakpoints_given_up: false,
+            service_tier_told: Vec::new(),
             awaited_listing: None,
             model_is_account: false,
             account: bravebot_agent::chatgpt::AccountSession::begin(),
@@ -4429,6 +4433,7 @@ impl Session {
                     t!(memory_withheld_recorded, name = name, path = path)
                 }
                 (Standing::Withheld, false) => t!(memory_withheld, name = name, path = path),
+                (Standing::Withdrawn, _) => t!(memory_withdrawn, name = name, path = path),
                 (Standing::NotRead, _) => t!(memory_not_read, name = name, path = path),
                 (Standing::Empty, _) => t!(memory_empty, name = name, path = path),
                 (Standing::Kept, _) => t!(memory_kept, name = name, path = path),

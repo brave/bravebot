@@ -85,6 +85,7 @@ const call = (overrides = {}) =>
     description: 'the forecast for a city',
     mayStand: true,
     askedForPrivateArguments: false,
+    askedByAClass: false,
     also: [],
     ...overrides,
   })
@@ -217,6 +218,10 @@ test('the call card offers to stop asking only where that can be recorded', () =
   assert.deepEqual(buttons(priv), ['Add a note', 'Don’t call', 'Call once'])
   assert.ok(priv.includes('something read earlier was private'), priv)
   assert.ok(!priv.includes('cannot stop asking'), priv)
+  const classed = draw(call({ mayStand: false, askedByAClass: true }))
+  assert.deepEqual(buttons(classed), ['Add a note', 'Don’t call', 'Call once'])
+  assert.ok(classed.includes('A capability class this run is held to asks'), classed)
+  assert.ok(!classed.includes('cannot stop asking'), classed)
 })
 
 test('the call card lists the later calls its answer also covers, and nothing where it covers none', () => {

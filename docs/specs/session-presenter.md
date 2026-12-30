@@ -50,6 +50,7 @@ Each kind of question the bridge puts to a person (a write, a command, a fetch, 
 `verified-by: bravebot_ui_bridge::phone_reads::the_questions_about_what_runs_read_on_the_phone`
 `verified-by: bravebot_ui_bridge::phone_reads::the_questions_about_mcp_servers_read_on_the_phone`
 `verified-by: bravebot_ui_bridge::phone_reads::every_row_the_bridge_writes_reads_on_the_phone`
+`verified-by: bravebot_ui_bridge::phone_reads::a_delegates_call_reads_on_the_phone_as_the_view_writes_it`
 
 <a id="PRESENT-2"></a>
 ### PRESENT-2: the view decides where an answer goes

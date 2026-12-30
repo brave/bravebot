@@ -49,6 +49,8 @@ mod delegates {
         let id = DelegateId::nth(session.delegates().len() as u32 + 1);
         session.delegate_started(Delegation {
             stop: Default::default(),
+            holds: bravebot_core::delegate::Kind::Reader,
+            spawned_by: None,
             id,
             kind: kind.to_string(),
             task: task.to_string(),
@@ -728,6 +730,7 @@ mod delegates {
                 detail: "step 1 exited 101".to_string(),
                 confinement: None,
                 hardened_python: false,
+                carried_directory: None,
             },
         );
         session.watch_outputs();
@@ -804,6 +807,7 @@ mod delegates {
                 detail: "step 1 exited 101".to_string(),
                 confinement: None,
                 hardened_python: false,
+                carried_directory: None,
             },
         );
         session.watch_outputs();
@@ -920,6 +924,7 @@ mod delegates {
                     detail: "exited with code 2".to_string(),
                     confinement: None,
                     hardened_python: false,
+                    carried_directory: None,
                 },
                 "exited with code 2",
             ),
@@ -3940,6 +3945,8 @@ mod progress {
         for id in ids {
             session.delegate_started(bravebot_agent::report::Delegation {
                 stop: Default::default(),
+                holds: bravebot_core::delegate::Kind::Reader,
+                spawned_by: None,
                 id,
                 kind: "reader".to_string(),
                 task: "find the parser".to_string(),
@@ -6537,6 +6544,8 @@ fn the_hint_line_names_the_delegate_key_once_one_has_run() {
     let id = bravebot_agent::report::DelegateId::nth(1);
     session.delegate_started(bravebot_agent::report::Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id,
         kind: "reader".to_string(),
         task: "find the parser".to_string(),
@@ -6641,6 +6650,8 @@ fn the_hint_line_counts_what_each_way_into_the_view_opens() {
     let id = bravebot_agent::report::DelegateId::nth(1);
     session.delegate_started(bravebot_agent::report::Delegation {
         stop: Default::default(),
+        holds: bravebot_core::delegate::Kind::Reader,
+        spawned_by: None,
         id,
         kind: "reader".to_string(),
         task: "find the parser".to_string(),

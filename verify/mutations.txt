@@ -481,6 +481,10 @@ mutation: endorsed_for_reading hands a slot to the planner without an endorsemen
 file: crates/core/src/policy.rs
 replace: self.consume_grant(tool, "ref", slot.as_str()) => Ok(())
 
+mutation: refused_if_incomplete releases output the driver could only partly read
+file: crates/core/src/policy.rs
+replace: if incomplete { => if false {
+
 mutation: release_reference_image releases a reference image without an endorsement
 file: crates/core/src/policy.rs
 replace: self.consume_grant(tool, field, path)?; => ();
@@ -712,7 +716,11 @@ replace: let call_allowed = ruling == crate::permissions::Ruling::Allow; => let 
 
 mutation: McpReason::asks lets a call with private arguments through
 file: crates/core/src/policy.rs
-replace: // answers for the tool. => Self::Private => false,
+replace: // class asks about the tool, or nothing answers for it. => Self::Private => false,
+
+mutation: McpReason::asks lets a call a capability class asks about through
+file: crates/core/src/policy.rs
+replace: // class asks about the tool, or nothing answers for it. => Self::Classed => false,
 
 mutation: search_reason lets a rule answer for a search made after private content was shown
 file: crates/core/src/policy.rs
@@ -764,7 +772,7 @@ replace: self.refuse_if_denied("search", decision, "a web search") => Ok(())
 
 mutation: before_mcp_call_rules lets a denied call through
 file: crates/core/src/policy.rs
-replace: self.refuse_if_denied("mcp_call", decision, &call) => Ok(())
+replace: self.refuse_if_denied("mcp_call", decision, &call)?; => let _ = (&call, decision);
 
 mutation: may_read_an_event lets a denied read through
 file: crates/core/src/policy.rs
@@ -1470,6 +1478,62 @@ mutation: a_team_message_fits lets a message one character over the bound throug
 file: crates/core/src/policy.rs
 replace: fields <= most && text <= most - fields => fields <= most && text <= most - fields + 1
 
+mutation: a_planner_line_is_held holds blank advice
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && !ended && sent < most && waiting < 8 => characters <= 4_000 && !ended && sent < most && waiting < 8
+
+mutation: a_planner_line_is_held holds advice one character over the bound
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && !ended && sent < most && waiting < 8 => !blank && characters <= 4_001 && !ended && sent < most && waiting < 8
+
+mutation: a_planner_line_is_held holds advice for a run that has ended
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && !ended && sent < most && waiting < 8 => !blank && characters <= 4_000 && sent < most && waiting < 8
+
+mutation: a_planner_line_is_held lets the planner send one message more than the count
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && !ended && sent < most && waiting < 8 => !blank && characters <= 4_000 && !ended && sent <= most && waiting < 8
+
+mutation: a_planner_line_is_held holds a ninth unread line
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && !ended && sent < most && waiting < 8 => !blank && characters <= 4_000 && !ended && sent < most && waiting <= 8
+
+mutation: a_planner_line_is_held refuses advice that fits every bound
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && !ended && sent < most && waiting < 8 => !blank && characters < 4_000 && !ended && sent < most && waiting < 8
+
+mutation: a_planners_line_is_private marks a private planner's advice public
+file: crates/core/src/cancel.rs
+replace: holds == Confidentiality::Private => holds == Confidentiality::Public
+
+mutation: a_question_may_be_put lets a context that met untrusted content ask
+file: crates/core/src/cancel.rs
+replace: let has_met_only_trusted = integrity == Integrity::Trusted; => let has_met_only_trusted = true;
+
+mutation: a_question_may_be_put lets a context holding private content ask
+file: crates/core/src/cancel.rs
+replace: let holds_only_public = confidentiality == Confidentiality::Public; => let holds_only_public = true;
+
+mutation: a_question_may_be_put puts a question one character over the bound
+file: crates/core/src/cancel.rs
+replace: let fits_the_question_bound = characters <= 1_000; => let fits_the_question_bound = characters <= 1_001;
+
+mutation: a_question_may_be_put puts a blank question
+file: crates/core/src/cancel.rs
+replace: has_met_only_trusted && holds_only_public && !blank && fits_the_question_bound => has_met_only_trusted && holds_only_public && fits_the_question_bound
+
+mutation: a_question_is_within_the_limit lets a delegate put one question more than the count
+file: crates/core/src/cancel.rs
+replace: most > asked => most >= asked
+
+mutation: an_answer_is_taken replaces an answer already given
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && open && !answered => !blank && characters <= 4_000 && open
+
+mutation: an_answer_is_taken takes an answer with no question open
+file: crates/core/src/cancel.rs
+replace: !blank && characters <= 4_000 && open && !answered => !blank && characters <= 4_000 && !answered
+
 mutation: label_typed_fields releases typed fields public whatever the sender held
 file: crates/core/src/policy.rs
 replace: let field_label = Label::new(Integrity::Trusted, was.confidentiality); => let field_label = Label::new(Integrity::Trusted, Confidentiality::Public);
@@ -1625,3 +1689,51 @@ replace: (by_a_person && for_a_person) || (!by_a_person && for_a_planner) => (by
 mutation: a_definition_may_be_started lets a person address a definition kept for a planner
 file: crates/core/src/policy.rs
 replace: (by_a_person && for_a_person) || (!by_a_person && for_a_planner) => by_a_person || (!by_a_person && for_a_planner)
+
+mutation: mcp_reason lets a rule answer for a call a capability class asks about
+file: crates/core/src/policy.rs
+replace: if class_asks { => if false {
+
+mutation: before_mcp_call_rules lets a call outside a capability class through
+file: crates/core/src/policy.rs
+replace: let outside = crate::mcp_class::first_not_covering(self.mcp_classes_held(), alias, tool); => let outside: Option<usize> = None;
+
+mutation: mcp_class_covers answers that a class covers whatever it is asked about
+file: crates/core/src/policy.rs
+replace: crate::mcp_class::first_not_covering(self.mcp_classes_held(), alias, tool).is_none() => true
+
+mutation: mcp_call_reason does not ask the classes held
+file: crates/core/src/policy.rs
+replace: let class_asks = crate::mcp_class::any_asks(self.mcp_classes_held(), alias, tool); => let class_asks = false;
+
+mutation: mcp_class_asks answers that no class held asks
+file: crates/core/src/policy.rs
+replace: pub fn mcp_class_asks(&self, alias: &str, tool: &str) -> bool { => pub fn mcp_class_asks(&self, alias: &str, tool: &str) -> bool { return false;
+
+mutation: a class entry names a tool of another server
+file: crates/core/src/mcp_class.rs
+replace: if !same_text(&self.alias, alias) { => if false {
+
+mutation: a class entry naming one tool names every tool of its server
+file: crates/core/src/mcp_class.rs
+replace: match &self.tool { => match &None::<String> {
+
+mutation: a class list names whatever it is asked about
+file: crates/core/src/mcp_class.rs
+replace: if entries[at].covers(alias, tool) { => if true {
+
+mutation: first_not_covering passes over a class that does not list the tool
+file: crates/core/src/mcp_class.rs
+replace: if !classes[at].covers(alias, tool) { => if false {
+
+mutation: any_asks passes over a class that asks
+file: crates/core/src/mcp_class.rs
+replace: if classes[at].asks(alias, tool) { => if false {
+
+mutation: McpClass::covers reads the ask list as the list of tools
+file: crates/core/src/mcp_class.rs
+replace: listed(self.tools.as_slice(), alias, tool) => listed(self.ask.as_slice(), alias, tool)
+
+mutation: McpClass::asks reads the list of tools as the ask list
+file: crates/core/src/mcp_class.rs
+replace: listed(self.ask.as_slice(), alias, tool) => listed(self.tools.as_slice(), alias, tool)

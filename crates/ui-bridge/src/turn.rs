@@ -355,6 +355,11 @@ pub struct BridgeReporter {
     spend_limit: Option<bravebot_agent::SpendLimit>,
     /// The turn's own requests attributed to a service and model (SESSION-42).
     served: Vec<bravebot_agent::outcome::Served>,
+    /// Each delegate this reporter was told started, with the kind of delegate it is and the
+    /// `spawn_agent` call that started it, so the calls it makes can be sent with both (ACP-23).
+    /// Both are the driver's own: the kind is from the closed set and the call is dispatch's id.
+    delegates:
+        std::collections::HashMap<DelegateId, (bravebot_core::delegate::Kind, Option<CallId>)>,
 }
 
 impl BridgeReporter {
@@ -378,6 +383,7 @@ impl BridgeReporter {
             window: None,
             spend_limit: None,
             served: Vec::new(),
+            delegates: std::collections::HashMap::new(),
         }
     }
 
@@ -525,6 +531,30 @@ impl BridgeReporter {
     /// to carry it, so the event reporting the failure carries these instead.
     pub fn notices(&self) -> &[String] {
         &self.notices
+    }
+
+    /// A call's data, with the delegate that made it where one did (ACP-23).
+    ///
+    /// `delegate` is `{ id, kind, parentCall }`: the delegate's number, the name of the kind it
+    /// holds out of `Kind::NAMES`, and the id dispatch gave the `spawn_agent` call that started it,
+    /// or `null` where no call did. All three are the driver's own record, taken from the
+    /// `Delegation` it reported and never from the call's arguments or results. Absent for the
+    /// turn's own calls and for a delegate this reporter was not told started.
+    fn of_this_run(&self, mut data: Value) -> Value {
+        if let Some(id) = self.reporting_for
+            && let Some((kind, parent)) = self.delegates.get(&id)
+            && let Some(object) = data.as_object_mut()
+        {
+            object.insert(
+                "delegate".to_string(),
+                json!({
+                    "id": id.to_string(),
+                    "kind": kind.as_str(),
+                    "parentCall": parent.map(CallId::get),
+                }),
+            );
+        }
+        data
     }
 
     fn say(&self, name: &'static str, data: serde_json::Value) {
@@ -714,8 +744,12 @@ impl Reporter for BridgeReporter {
     /// Empty where it went straight from one call to the next, which the engine still
     /// reports. There is nothing to draw for it, and an interface that made a bubble per
     /// empty narration would show a row of blank messages.
+    ///
+    /// A delegate's is dropped, as its `composing` and `thinking` are: what it writes between its
+    /// calls is drawn nowhere ([WATCH-6](../../../docs/specs/watching.md#WATCH-6)), and a client
+    /// that took it for the turn's own words would show the planner saying what it never said.
     fn narration(&mut self, text: String) {
-        if text.trim().is_empty() {
+        if text.trim().is_empty() || self.reporting_for.is_some() {
             return;
         }
         self.say("narration", json!({ "text": text }));
@@ -824,6 +858,8 @@ impl Reporter for BridgeReporter {
             .roster
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.delegates
+            .insert(delegation.id, (delegation.holds, delegation.spawned_by));
         roster.start(delegation.id, delegation.kind, delegation.task);
         self.announce_agents(&roster);
     }
@@ -866,11 +902,11 @@ impl Reporter for BridgeReporter {
         if self.reporting_for.is_none() {
             self.tool_calls += 1;
         }
-        self.say("tool.started", wire::activity(&activity));
+        self.say("tool.started", self.of_this_run(wire::activity(&activity)));
     }
 
     fn tool_finished(&mut self, activity: Activity) {
-        self.say("tool.finished", wire::activity(&activity));
+        self.say("tool.finished", self.of_this_run(wire::activity(&activity)));
         // The turn's own writes only, as `composing` and `thinking` keep to the turn's own. What a
         // delegate wrote in a checkout is counted as a kept checkout instead.
         if self.reporting_for.is_none()
@@ -959,7 +995,8 @@ impl BridgeSink {
 }
 
 /// Each top-level string field of a recorded event, drawn by
-/// `bravebot_agent::confirm::printable_spelled`, keyed by the field's name (TRACE-11).
+/// `bravebot_agent::confirm::printable_spelled`, keyed by the field's name (TRACE-11). A list of
+/// strings, such as the paths of changed files, is drawn name by name and joined with commas.
 ///
 /// Sent beside the event, which stays as the audit file holds it. The window draws these words
 /// instead of the field, so the terminal and the window picture a control character and write out
@@ -974,11 +1011,19 @@ fn pictured_fields(event: &serde_json::Value) -> serde_json::Map<String, serde_j
         .into_iter()
         .flatten()
         .filter_map(|(field, value)| {
-            let text = value.as_str()?;
-            Some((
-                field.clone(),
-                serde_json::Value::String(bravebot_agent::confirm::printable_spelled(text)),
-            ))
+            let drawn = match value.as_array() {
+                Some(entries) => entries
+                    .iter()
+                    .map(|entry| {
+                        entry
+                            .as_str()
+                            .map(bravebot_agent::confirm::printable_spelled)
+                    })
+                    .collect::<Option<Vec<_>>>()?
+                    .join(", "),
+                None => bravebot_agent::confirm::printable_spelled(value.as_str()?),
+            };
+            Some((field.clone(), serde_json::Value::String(drawn)))
         })
         .collect()
 }

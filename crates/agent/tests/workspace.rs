@@ -16120,6 +16120,7 @@ fn a_checkout_records_the_paths_written_in_it() {
 /// and only that: a number or a path the record does not hold, a link in the file's place or on
 /// the way to it, a file a rule covers, and one gone from the checkout are each refused by name.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_checkouts_candidate_is_read_with_its_paths_label_and_nothing_else_is_read() {
     use bravebot_agent::workspace::CheckoutRead;
     let (_scratch, state, workspace) =
@@ -16204,6 +16205,27 @@ fn a_checkouts_candidate_is_read_with_its_paths_label_and_nothing_else_is_read()
             CheckoutRead::Linked,
             "a link on the way to the file was followed"
         );
+
+        // A file another name reaches is refused, whatever that name is, and the same file with
+        // one name is read again.
+        std::fs::write(made.root().join("docs/other.md"), "other\n").unwrap();
+        info.record_typed("docs/other.md");
+        assert_eq!(
+            read("c1", "docs/other.md").expect("one name").label(),
+            Label::trusted_private()
+        );
+        std::fs::hard_link(
+            made.root().join("docs/other.md"),
+            made.root().join("docs/second-name.md"),
+        )
+        .unwrap();
+        assert_eq!(
+            read("c1", "docs/other.md").unwrap_err(),
+            CheckoutRead::HardLinked,
+            "a file with another name was read"
+        );
+        std::fs::remove_file(made.root().join("docs/second-name.md")).unwrap();
+        assert!(read("c1", "docs/other.md").is_ok());
     }
 }
 
@@ -16964,6 +16986,17 @@ fn a_path_that_cannot_be_carried_is_named_with_why() {
     huge.set_len(17 * 1024 * 1024).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink("README", scratch.path.join("link")).unwrap();
+    // A file another name reaches, which the walk takes for a plain file. It is small enough to fit
+    // the bound, so only the link count keeps it out.
+    #[cfg(unix)]
+    {
+        std::fs::write(state.path.join("other-name.txt"), "h").unwrap();
+        std::fs::hard_link(
+            state.path.join("other-name.txt"),
+            scratch.path.join("hard.txt"),
+        )
+        .unwrap();
+    }
     let mut sink = RecordingSink::new();
     let mut policy = checkout_policy(&workspace, &mut sink, &["."], &[]);
     let plan = workspace.plan_carry(&mut policy);
@@ -16992,6 +17025,11 @@ fn a_path_that_cannot_be_carried_is_named_with_why() {
     assert_eq!(left["huge.bin"], NotCarried::TooLarge, "{left:?}");
     #[cfg(unix)]
     assert_eq!(left["link"], NotCarried::Linked, "{left:?}");
+    #[cfg(unix)]
+    {
+        assert_eq!(left["hard.txt"], NotCarried::HardLinked, "{left:?}");
+        assert!(!made.root().join("hard.txt").exists());
+    }
     assert!(!made.root().join("b.txt").exists());
     assert!(!made.root().join("huge.bin").exists());
     assert!(!made.root().join("link").exists());

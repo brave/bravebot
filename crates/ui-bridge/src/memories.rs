@@ -33,6 +33,7 @@ pub fn listing(listed: &[Listed], left: &[String]) -> Value {
 fn standing(standing: Standing) -> &'static str {
     match standing {
         Standing::Withheld => "withheld",
+        Standing::Withdrawn => "withdrawn",
         Standing::NotRead => "notRead",
         Standing::Empty => "empty",
         Standing::Kept => "kept",
@@ -60,6 +61,7 @@ mod tests {
                 listed("c", Standing::NotRead, false),
                 listed("d", Standing::Empty, false),
                 listed("e", Standing::Kept, false),
+                listed("g", Standing::Withdrawn, false),
             ],
             &["f".to_string()],
         );
@@ -72,6 +74,7 @@ mod tests {
                     {"name": "c", "path": "/work/.bravebot/memory/c.md", "standing": "notRead", "recorded": false},
                     {"name": "d", "path": "/work/.bravebot/memory/d.md", "standing": "empty", "recorded": false},
                     {"name": "e", "path": "/work/.bravebot/memory/e.md", "standing": "kept", "recorded": false},
+                    {"name": "g", "path": "/work/.bravebot/memory/g.md", "standing": "withdrawn", "recorded": false},
                 ],
                 "left": ["f"],
             })

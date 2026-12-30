@@ -245,6 +245,7 @@ fn a_delegate_asking_for_a_tool_its_kind_lacks_is_refused_before_anyone_is_asked
             may_delegate: false,
             in_checkout: false,
             kind: "reader",
+            id: bravebot_core::delegate::DelegateId::nth(1),
         });
         dispatch(
             &mut policy,
@@ -331,6 +332,7 @@ fn called_by_a_delegate(
             may_delegate,
             in_checkout,
             kind: kind_name,
+            id: bravebot_core::delegate::DelegateId::nth(1),
         });
         dispatch(
             &mut policy,
@@ -440,6 +442,20 @@ fn a_delegate_naming_any_tool_it_may_not_call_is_refused_by_dispatch_with_one_de
         assert_eq!(denials, 1, "{name}: one denial belongs on the trail");
         assert!(!changed, "{name}: the refused call changed the file");
     }
+}
+
+/// DELEGATE-35 refuses only the names its own list enumerates. `gating_capability` answers `None`
+/// alike for a name no tool has and for a real tool this kind cannot reach.
+///
+/// Rejects a dispatch that still reads an unknown name as one its kind may not call.
+#[test]
+fn a_name_no_tool_has_is_told_so_rather_than_refused_as_one_a_kind_may_not_call() {
+    let (said, asked, denials, changed) =
+        called_by_a_delegate("frobnicate_the_quux", "worker", None, true, false);
+    assert_eq!(said, "error: no such tool 'frobnicate_the_quux'");
+    assert_eq!(asked, 0, "the refusal came after a question");
+    assert_eq!(denials, 0, "an unknown name is not a delegate_tools denial");
+    assert!(!changed, "the refused call changed the file");
 }
 
 /// What a call to the tool `ask` of an asking server answers, through `dispatch_with`, when the run is

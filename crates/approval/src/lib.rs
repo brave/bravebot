@@ -822,6 +822,10 @@ pub fn tools_lines(list: &Tools<'_>) -> Vec<String> {
 }
 
 /// One call to an MCP server's tool.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent fact the question draws"
+)]
 pub struct Call<'a> {
     /// `alias:tool`, the name a person reads and a rule matches.
     pub name: &'a str,
@@ -839,6 +843,9 @@ pub struct Call<'a> {
     /// Whether the call is asked because its arguments are private, so `call_lines` says no
     /// stored answer covers it (SERVERS-7). Ignored where `asked_every_call` is set.
     pub asked_for_private_arguments: bool,
+    /// Whether a capability class asks about this tool, so `call_lines` says no stored answer
+    /// covers it (SERVERS-34). Ignored where either of the two above is set.
+    pub asked_by_a_class: bool,
     /// The arguments of the later calls of the same round to the same tool that the answer also
     /// covers (SERVERS-7). Empty where the call is asked on its own.
     pub also: &'a [Vec<(String, String)>],
@@ -884,6 +891,8 @@ pub fn call_lines(call: &Call<'_>) -> Vec<String> {
         lines.push(t!(mcp_call_asked_every_time).to_string());
     } else if call.asked_for_private_arguments {
         lines.push(t!(mcp_call_asked_for_private_arguments).to_string());
+    } else if call.asked_by_a_class {
+        lines.push(t!(mcp_call_asked_by_a_class).to_string());
     }
     lines
 }
@@ -1641,6 +1650,7 @@ mod tests {
                 offers_remember,
                 asked_every_call: false,
                 asked_for_private_arguments: false,
+                asked_by_a_class: false,
                 also: &[],
             })
             .join("\n")
@@ -1679,6 +1689,7 @@ mod tests {
             offers_remember: false,
             asked_every_call: true,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: &[],
         });
         assert_eq!(
@@ -1711,6 +1722,7 @@ mod tests {
                 offers_remember: false,
                 asked_every_call: every,
                 asked_for_private_arguments: private,
+                asked_by_a_class: false,
                 also: &[],
             })
             .join("\n")
@@ -1726,6 +1738,29 @@ mod tests {
             !both.contains("something read earlier was private"),
             "{both}"
         );
+    }
+
+    /// SERVERS-34: a call a capability class asks about says so under the call, and the
+    /// declaration's and private-argument reasons win where either holds too.
+    #[test]
+    fn a_call_a_class_asks_about_says_so_and_the_other_reasons_win() {
+        let lines = |every, private, class| {
+            call_lines(&Call {
+                name: "weather:get_forecast",
+                arguments: &[],
+                description: None,
+                offers_remember: false,
+                asked_every_call: every,
+                asked_for_private_arguments: private,
+                asked_by_a_class: class,
+                also: &[],
+            })
+            .join("\n")
+        };
+        assert!(lines(false, false, true).contains("A capability class this run is held to asks"));
+        assert!(!lines(false, false, false).contains("capability class"));
+        assert!(!lines(true, false, true).contains("capability class"));
+        assert!(!lines(false, true, true).contains("capability class"));
     }
 
     /// SERVERS-7: a call whose answer also covers later calls of the round lists each of them
@@ -1747,6 +1782,7 @@ mod tests {
                 offers_remember: false,
                 asked_every_call: false,
                 asked_for_private_arguments: false,
+                asked_by_a_class: false,
                 also,
             })
         };
@@ -1780,6 +1816,7 @@ mod tests {
             offers_remember: false,
             asked_every_call: true,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: &[],
         });
         assert_eq!(

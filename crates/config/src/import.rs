@@ -15,6 +15,7 @@ use crate::provider::{
     Provider, RESPONSES_SDK,
 };
 use serde_json::{Map, Value};
+use std::ffi::OsString;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
@@ -276,6 +277,9 @@ pub struct Places {
     pub opencode: Vec<PathBuf>,
     /// opencode's `auth.json`.
     pub opencode_auth: Option<PathBuf>,
+    /// The database opencode keeps its sessions in. Read only by `sessions import opencode`
+    /// (SESSION-32) and never for a setting, so it is not among [`Places::files`].
+    pub opencode_sessions: Option<PathBuf>,
     /// Where each server listens, in the order the questions are asked: Ollama, LM Studio, then
     /// llama-server. Empty where nothing is read at all.
     pub servers: Vec<(Source, Listens)>,
@@ -284,14 +288,19 @@ pub struct Places {
 impl Places {
     /// Where the sources are for this process.
     pub fn from_env() -> Self {
-        Self::from_lookup(|name| std::env::var(name).ok())
+        Self::from_lookup(|name| std::env::var_os(name))
     }
 
     /// Where the sources are, given what the variables hold.
     ///
     /// Nothing where the platform names no profile directory, or names a relative one (STATE-2's
     /// rule): there is then no directory that is the person's own to read from.
-    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+    pub fn from_lookup<V: Into<OsString>>(lookup: impl Fn(&str) -> Option<V>) -> Self {
+        let exported = |name: &str| lookup(name).map(Into::<OsString>::into);
+        // `OPENCODE_DB` is a path, so it is taken as the OS holds it: read as text, a name that
+        // is not UTF-8 would open the default database in its place.
+        let database = exported("OPENCODE_DB").filter(|value| !value.is_empty());
+        let lookup = |name: &str| exported(name).and_then(|value| value.into_string().ok());
         let named = |name: &str| lookup(name).filter(|value| !value.is_empty());
         let absolute = |name: &str| named(name).map(PathBuf::from).filter(|p| p.is_absolute());
         let Some(profile) = crate::settings::PROFILE_VARIABLES
@@ -320,6 +329,10 @@ impl Places {
             .join("opencode");
         let mut opencode = vec![config.join("opencode.json"), config.join("opencode.jsonc")];
         opencode.extend(absolute("OPENCODE_CONFIG"));
+
+        // opencode reads OPENCODE_DB as the database's own path, a relative one against its data
+        // directory and never against the working directory.
+        let sessions = data.join(database.unwrap_or_else(|| "opencode.db".into()));
 
         let servers = vec![
             (
@@ -353,6 +366,7 @@ impl Places {
             claude_code,
             opencode,
             opencode_auth: Some(data.join("auth.json")),
+            opencode_sessions: Some(sessions),
             servers,
         }
     }
@@ -2277,6 +2291,52 @@ mod tests {
         // The list of the stronger file replaces the weaker one: `b` is offered, `c` is not. Two
         // lists joined would disable both.
         assert_eq!(ids(&found), ["a", "b"]);
+    }
+
+    /// SESSION-32: the database is the one `OPENCODE_DB` names, a relative one under opencode's
+    /// data directory and never the working directory, and setup does not read it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_session_database_is_where_opencode_says_it_is() {
+        let home = Scratch::new("import-opencode-sessions");
+        let moved = Scratch::new("import-opencode-sessions-moved");
+        let at = |set: &[(&str, &str)]| {
+            Places::from_lookup(environment(&home.path, set))
+                .opencode_sessions
+                .expect("a path")
+        };
+        let data = home.path.join(".local/share/opencode");
+        assert_eq!(at(&[]), data.join("opencode.db"));
+        assert_eq!(at(&[("OPENCODE_DB", "other.db")]), data.join("other.db"));
+        let elsewhere = moved.path.join("sessions.db");
+        assert_eq!(
+            at(&[("OPENCODE_DB", elsewhere.to_str().expect("utf-8"))]),
+            elsewhere
+        );
+        let places = Places::from_lookup(environment(&home.path, &[]));
+        assert!(
+            !places.files().any(|file| file == data.join("opencode.db")),
+            "setup would open the session database"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+
+            let text = environment(&home.path, &[]);
+            let holding = |database: OsString| {
+                Places::from_lookup(|name| match name {
+                    "OPENCODE_DB" => Some(database.clone()),
+                    _ => text(name).map(OsString::from),
+                })
+                .opencode_sessions
+                .expect("a path")
+            };
+            let bytes = OsString::from_vec(b"db-\xff".to_vec());
+            let lookalike = OsString::from("db-\u{FFFD}");
+            assert_eq!(holding(bytes.clone()), data.join(&bytes));
+            assert_eq!(holding(lookalike.clone()), data.join(&lookalike));
+            assert_ne!(holding(bytes), holding(lookalike));
+        }
     }
 
     /// IMPORT-2: an absolute `XDG_DATA_HOME` is where opencode keeps `auth.json`, and a relative

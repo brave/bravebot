@@ -21,6 +21,7 @@
 
 # The build output of UniFFI's generator, a workspace of its own.
 /uniffi-bindgen/target/
+/session-wasm-bindgen/target/
 
 # Build output
 /dist/

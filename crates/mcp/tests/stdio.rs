@@ -2404,14 +2404,15 @@ fn the_time_a_handler_takes_without_a_form_open_is_charged_to_the_calls_bound() 
         .expect("handshake");
     // The server asks, then answers the call at once. The handler takes longer than the bound, so
     // the call is over its bound by the time the handler returns, and a deadline extended for a form
-    // nobody saw would let the reply through.
-    server.set_bound(std::time::Duration::from_millis(300));
+    // nobody saw would let the reply through. The server has to ask inside the bound, so the bound
+    // is long enough for a shell on a loaded machine to do that.
+    server.set_bound(std::time::Duration::from_secs(5));
     let mut sink = RecordingSink::new();
     let mut policy = policy_for_fake(&mut sink);
     let elicited = Arc::new(AtomicUsize::new(0));
     let credited = Arc::new(AtomicUsize::new(0));
     let mut handler = Unasked {
-        takes: std::time::Duration::from_millis(900),
+        takes: std::time::Duration::from_secs(6),
         elicited: Arc::clone(&elicited),
         credited: Arc::clone(&credited),
     };
@@ -2453,9 +2454,9 @@ fn an_answer_after_the_limit_is_not_delivered_and_the_server_is_told_cancel_and_
     }
     let (first, later) = asked_slowly(
         "elicit-late",
-        std::time::Duration::from_millis(900),
+        std::time::Duration::from_secs(3),
         std::time::Duration::from_secs(10),
-        std::time::Duration::from_millis(300),
+        std::time::Duration::from_secs(2),
     );
 
     assert_eq!(
@@ -2481,8 +2482,8 @@ fn the_time_a_person_takes_over_a_question_is_not_charged_to_the_calls_bound() {
     }
     let (first, later) = asked_slowly(
         "elicit-not-charged",
-        std::time::Duration::from_millis(2500),
-        std::time::Duration::from_secs(1),
+        std::time::Duration::from_secs(6),
+        std::time::Duration::from_secs(5),
         std::time::Duration::from_secs(30),
     );
 
@@ -2569,10 +2570,10 @@ fn asked_twice(
 /// more. A server that asks twice is credited only what the call has left of it, so a call whose
 /// forms together take longer than that ends at its bound instead of reaching its reply.
 ///
-/// The limit is the call's whole allowance and one form's handler takes 1200 ms against a 300 ms
-/// bound, so the first form is credited whole and the call is already past its bound by the time the
-/// second request could be answered. Rejects: `deadline += form_open` with no cap on the sum, which
-/// credits both forms and returns the reply the server wrote about 2.4 s in.
+/// The limit is the call's whole allowance, 8 s, and each form's handler takes 7 s against a 5 s
+/// bound, so the first form is credited whole, the second only the 1 s left, and the two handlers
+/// together outlast the 13 s the call can have. Rejects: `deadline += form_open` with no cap on the
+/// sum, which credits both forms and returns the reply the server wrote about 14 s in.
 #[test]
 fn a_calls_total_time_in_forms_is_capped() {
     let _spawning = one_at_a_time();
@@ -2581,9 +2582,9 @@ fn a_calls_total_time_in_forms_is_capped() {
     }
     let (result, asked) = asked_twice(
         "elicit-capped-total",
-        std::time::Duration::from_millis(1200),
-        std::time::Duration::from_millis(300),
-        std::time::Duration::from_secs(2),
+        std::time::Duration::from_secs(7),
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(8),
     );
 
     assert!(asked >= 1, "no form was put, so this is not the accounting");
@@ -2598,9 +2599,9 @@ fn a_calls_total_time_in_forms_is_capped() {
 /// left of its allowance, and an answer after that is written to the server as `cancel` rather than
 /// as the answer the person gave, so the call cannot wait past the time the person was shown.
 ///
-/// One handler call takes 1200 ms for both forms and the allowance is 2 s, so the first form is
-/// answered and leaves 800 ms: the second form's own answer, which is inside the 2 s a form may be
-/// open for, comes after the 800 ms the call had left and is not delivered. Rejects: a transport
+/// Each handler call takes 3 s and the allowance is 5 s, so the first form is answered and leaves
+/// 2 s: the second form's own answer, which is inside the 5 s a form may be open for, comes after
+/// the 2 s the call had left and is not delivered. Rejects: a transport
 /// that checks an answer against the per-form limit alone, which sends the second answer as
 /// accepted although the person was told the form closed sooner.
 #[test]
@@ -2612,9 +2613,9 @@ fn an_answer_after_the_time_a_call_had_left_for_a_form_is_not_delivered() {
     }
     let (result, asked) = asked_twice(
         "elicit-left-capped",
-        std::time::Duration::from_millis(1200),
+        std::time::Duration::from_secs(3),
         std::time::Duration::from_secs(10),
-        std::time::Duration::from_secs(2),
+        std::time::Duration::from_secs(5),
     );
 
     assert_eq!(asked, 2, "the second form was not put");

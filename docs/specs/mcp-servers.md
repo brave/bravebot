@@ -20,6 +20,7 @@ governs:
   - crates/agent/src/images.rs
   - crates/core/src/capability.rs
   - crates/core/src/permissions.rs
+  - crates/core/src/mcp_class.rs
   - crates/core/src/policy.rs
   - crates/agent/src/tools.rs
   - crates/agent/src/tools/offered.rs
@@ -776,8 +777,9 @@ per [SERVERS-8](#SERVERS-8).
 Answer 2 records the alias, the tool and the project path. It reaches that one tool of that one
 server in that one project, and says nothing about the same tool elsewhere, another tool of the same
 server, or the arguments a later call carries. A server whose declaration says every call is asked
-about is offered no answer 2 ([SERVERS-21](#SERVERS-21)), and neither is a call asked because its
-arguments are private (the paragraph on labelled arguments below).
+about is offered no answer 2 ([SERVERS-21](#SERVERS-21)), neither is a call asked because its
+arguments are private (the paragraph on labelled arguments below), and neither is a call a
+capability class asks about ([SERVERS-34](#SERVERS-34)).
 
 A permission rule decides first, exactly as it does for a command line
 ([PERM-2](permissions.md#PERM-2)): a standing answer removes the default prompt and does not overrule
@@ -2048,6 +2050,11 @@ wire name of the tool, and a later turn of the session offers it from its first 
 `load_tool`, only where the person's list still holds it and the turn would offer it by name
 ([TOOL-8](tools/tool-surface.md#TOOL-8)).
 
+A delegate that is sent its parent's tool list ([DELEGATE-35](delegation.md#DELEGATE-35)) is given no
+definition that list lacks. Where the setting names a size and the list lacks the definition of a
+tool the delegate is offered, the delegate's offer is deferred however little it weighs,
+`load_tool` loads the tool, and a tool whose definition the list holds counts as loaded.
+
 A call to a tool that is on the list and not loaded is refused with the sentence to load it first,
 and is not put to the person or sent to the server. Loading changes what is offered and nothing
 about who is asked: a loaded tool is put to the person before each call as any other is
@@ -2081,6 +2088,8 @@ text is shown and decides nothing from it.
 `verified-by: bravebot_agent::mcp::a_retained_name_the_server_does_not_list_offers_nothing`
 `verified-by: bravebot_agent::mcp::a_retained_server_tool_named_twice_is_offered_and_handed_back_once`
 `verified-by: bravebot_agent::mcp::tools_under_the_threshold_are_offered_in_full_with_no_loader`
+`verified-by: bravebot_agent::mcp::a_delegate_narrowed_under_the_size_loads_what_its_parents_list_lacks`
+`verified-by: bravebot_agent::mcp::a_delegate_calls_a_tool_its_parent_loaded_without_loading_it`
 `verified-by: bravebot_agent::mcp::a_delegate_holding_no_server_is_sent_the_parents_loader_and_refused_its_call`
 `verified-by: bravebot_agent::mcp::a_delegate_holding_the_server_is_offered_the_loader_and_loads_through_it`
 `verified-by: bravebot_agent::mcp::an_addressed_worker_with_a_tools_line_is_offered_no_loader_unless_it_names_the_server`
@@ -3975,3 +3984,57 @@ the person wrote.
 `verified-by: bravebot_tui::confirm::a_shaped_start_question_draws_every_listed_word_before_it_takes_a_yes`
 `verified-by: bravebot_tui::confirm::mcp::the_start_question_draws_a_shapes_words_behind_the_marker_and_none_in_its_own`
 `verified-by: bravebot_ui_bridge::connectors::editing_a_connector_that_reads_results_by_a_shape_keeps_it_and_approves_it`
+
+<a id="SERVERS-34"></a>
+### SERVERS-34: a capability class the person declared only narrows what a delegate may call
+
+The person may declare classes under `mcpClasses` in their own settings or in the file `--settings`
+names. A project or local settings file that names the key is ignored and reported. A class holds a
+`tools` list, what may be called, and an `ask` list, what is asked about every time. Entries are
+`alias`, `alias:*` or `alias:tool`, matched whole. A delegate definition names one class with
+`mcpClass:`, and a turn addressed to that definition is held to it too.
+
+- A call to a tool the class does not cover is refused, naming the class, and nothing is asked or sent.
+- A call an `ask` entry covers is put to the person whatever an `allow` rule, a plan or an answer to
+  stop asking says. A permission mode answers it as it answers a call an `ask` rule names.
+- A question about a call an `ask` entry covers offers no answer 2, since no stored answer stops it,
+  and says a capability class asks. An answer 2 that arrives anyway is a yes to that call, and
+  nothing is written to `mcp-tools`. Where the server is declared to ask every call, or the
+  arguments are private, the prompt gives that reason.
+- A class never allows a call. A `deny` rule, [SERVERS-21](#SERVERS-21) and the question about
+  private arguments apply unchanged.
+- Every delegate started below holds the classes above it, and a definition that replaces another
+  keeps the classes of the one it replaces.
+- A prompt a person runs in a turn addressed to the definition is matched by its name as a tool is,
+  and refused where `tools` does not cover it. An `ask` entry asks nothing about it, since the line
+  is the person's own ([MCP-11](mcp.md#MCP-11)).
+- A name the settings do not declare, or a class that cannot be read, covers no tool, and the trail
+  says so.
+- Only the alias and the tool name are read. Arguments decide nothing.
+- No call of a run held to no class is refused or asked about by one.
+
+**Why.** A definition could choose which servers its delegate holds but not which of their tools. A
+class only removes calls or adds questions, so a definition from a checkout may name one.
+
+`verified-by: bravebot_core::policy::a_definition_naming_a_class_holds_its_delegates_to_it`
+`verified-by: bravebot_core::delegate::a_later_definition_cannot_take_a_capability_class_away`
+`verified-by: bravebot_agent::mcp::a_worker_held_to_a_class_is_refused_a_tool_outside_it`
+`verified-by: bravebot_agent::mcp::an_addressed_turn_held_to_a_class_is_not_offered_what_is_outside_it`
+`verified-by: bravebot_agent::mcp::an_addressed_turn_held_to_a_class_is_refused_a_prompt_outside_it`
+`verified-by: bravebot_agent::mcp::a_class_decides_by_the_tool_and_never_by_the_arguments`
+`verified-by: bravebot_agent::mcp::a_class_asks_about_a_call_an_answer_stands_for`
+`verified-by: bravebot_agent::mcp::answer_two_is_not_offered_or_recorded_for_a_call_a_class_asks_about`
+`verified-by: bravebot_core::policy::a_class_that_asks_is_told_to_the_driver`
+`verified-by: bravebot_tui::confirm::mcp::a_call_a_class_asks_about_is_drawn_with_that_reason_for_offering_no_lasting_answer`
+`verified-by: bravebot_approval::lib::a_call_a_class_asks_about_says_so_and_the_other_reasons_win`
+`verified-by: bravebot_ui_bridge::acp::a_call_a_class_asks_about_reads_to_the_editor_with_its_reason`
+`verified-by: bravebot_cli::plain::a_call_a_class_asks_about_says_so_in_lines_and_another_call_does_not`
+`verified-by: bravebot_agent::mcp::a_class_does_not_let_a_worker_reach_a_server_asked_every_call`
+`verified-by: bravebot_agent::mcp::a_worker_naming_no_class_is_unchanged_by_the_ones_declared`
+`verified-by: bravebot_config::settings::a_capability_class_is_read_from_both_the_home_file_and_a_named_one`
+`verified-by: bravebot_agent::permissions::the_capability_classes_reach_the_permissions_through_both_constructors`
+`verified-by: bravebot_agent::mcp::a_class_not_written_as_two_lists_of_strings_covers_no_tool`
+`verified-by: bravebot_agent::agents::a_definition_reads_the_class_it_names`
+`verified-by: bravebot_core::mcp_class::a_class_covers_the_whole_names_it_lists`
+`verified-by: bravebot_core::mcp_class::an_entry_that_names_no_tool_leaves_no_class`
+`verified-by: bravebot_core::mcp_class::a_class_listing_nothing_covers_nothing`

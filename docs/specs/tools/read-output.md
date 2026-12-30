@@ -77,6 +77,40 @@ that the slot holds 0 bytes, so no check was made and nothing was released. A ru
 `read` ([RUN-22](run.md#RUN-22)) over such a slot gets the same treatment in its own result
 ([RUN-24](run.md#RUN-24)).
 
+**Nothing is released from a slot the driver could only partly read.** The driver reads what a
+program prints through a pipe for each stream. Where a read of that pipe fails, what was read is
+only part of what the program printed ([RUN-13](run.md#RUN-13)). The slot then holds a record that
+the capture was incomplete, beside the command that printed it. The record is a fact the driver
+observed (a read failed), and never a byte of the slot or the text of the error. It is carried for
+command output only: a file, a tool result or any other slot has no such record and is never
+refused on the strength of one. It changes no label: the slot keeps the label it was quarantined
+at, and a person still sees it and may still hand it to an isolated processor.
+
+`read_output` on such a slot is refused, in every mode and with a person's approval or a check's
+verdict in hand, since either would be an assertion about bytes that stop where a read failed. The
+refusal says the slot holds only part of what the program printed and that it cannot be read as the
+whole. It makes no check, draws no prompt and spends no endorsement. A run that asked with `read`
+([RUN-22](run.md#RUN-22)) and the account of a job that ended through the same release are refused
+the same way and make no check. `vet_content` on such a slot is refused the same way, before any
+check is made or anybody is asked ([VET-2](vet-content.md#VET-2)). A slot that is empty because a
+read failed is refused as well, and is not answered as a program that printed nothing
+([RUN-24](run.md#RUN-24)). This is refusal and not a label on the released value, because a
+released value that carries a label still hands the planner the fragment, and a planner that does not
+read the label takes it for the whole.
+
+`verified-by: bravebot_core::policy::output_the_driver_could_only_partly_read_is_not_released`
+`verified-by: bravebot_core::policy::output_read_to_its_end_is_still_released`
+`verified-by: bravebot_core::policy::only_command_output_takes_the_incomplete_mark_and_no_label_changes`
+`verified-by: bravebot_core::policy::a_refused_partial_slot_keeps_its_bytes_and_its_label`
+`verified-by: bravebot_agent::tools::tests::incomplete_output::a_run_asking_to_read_incomplete_output_is_not_given_it`
+`verified-by: bravebot_agent::tools::tests::incomplete_output::a_run_asking_to_read_whole_output_is_still_given_it`
+`verified-by: bravebot_agent::tools::tests::incomplete_output::read_output_refuses_incomplete_output_with_a_reason_the_planner_can_act_on`
+`verified-by: bravebot_core::policy::vetting_refuses_output_the_driver_could_only_partly_read`
+`verified-by: bravebot_core::policy::vetting_still_releases_output_read_to_its_end`
+`verified-by: bravebot_agent::tools::tests::incomplete_release::vet_content_refuses_incomplete_output_before_anybody_is_asked`
+`verified-by: bravebot_agent::tools::tests::incomplete_release::vet_content_still_releases_whole_output`
+`verified-by: bravebot_agent::tools::tests::incomplete_release::read_output_of_an_empty_incomplete_slot_is_refused_and_not_said_to_have_printed_nothing`
+
 **Why.** This is the strongest assertion in the system and the only one made about bytes rather
 than about a prediction: vouching guesses at output that does not exist yet, while this is a
 statement about text in front of the reader. Errors count: a run that failed put its explanation on

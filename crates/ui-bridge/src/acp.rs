@@ -97,6 +97,8 @@ fn available_commands() -> Value {
 struct Tool {
     call: u64,
     id: String,
+    /// The `_meta` the call's start was sent with (ACP-23), sent again on its finish.
+    meta: Option<Value>,
 }
 
 #[derive(Default)]
@@ -110,6 +112,10 @@ struct Session {
     /// Whether the prompt waiting is a `/compact` (ACP-13), which `compact.done` answers.
     compacting: bool,
     tools: Vec<Tool>,
+    /// The editor's id for each `spawn_agent` call this turn started, by the call id dispatch gave
+    /// it. Kept after the call finishes, because it finishes before its delegates start and they
+    /// make calls after that (ACP-23). Cleared where `tools` is.
+    spawners: Vec<(u64, String)>,
     next_tool: u64,
     /// How many compactions this session has told the editor of, which names the next one's
     /// `compactionId` (ACP-17). Unique within the session, as the protocol requires, because it
@@ -191,6 +197,10 @@ struct Queued {
     params: Value,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one capability the client advertised at initialize, read once"
+)]
 struct Shared {
     write: Writer,
     wake: Box<dyn Fn() + Send>,
@@ -207,6 +217,8 @@ struct Shared {
     wants_compaction: bool,
     /// Whether the client advertised `session.notices` at `initialize` (ACP-17), the same way.
     wants_notices: bool,
+    /// Whether the client advertised `session.agents` at `initialize` (ACP-22), the same way.
+    wants_agents: bool,
     /// Whether the client advertised `elicitation.form` in `initialize`, which is whether the
     /// planner's own questions are put to it as forms (ACP-16). Nothing is assumed before then.
     forms: bool,
@@ -372,6 +384,7 @@ impl Acp {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         // A home-only key: no checkout's file is read for it, so no project is passed.
@@ -568,6 +581,7 @@ impl Acp {
         let mut shared = self.lock();
         shared.wants_compaction = session["compaction"].is_object();
         shared.wants_notices = session["notices"].is_object();
+        shared.wants_agents = session["agents"].is_object();
         shared.forms = forms;
         drop(shared);
         initialized(params, &self.sign_in)
@@ -1585,6 +1599,7 @@ fn finish(shared: &mut Shared, session: &str, reason: &str) {
         return;
     };
     held.tools.clear();
+    held.spawners.clear();
     // A prompt the editor asked to stop ends as stopped, whichever way its turn ended.
     let reason = if held.cancelled { "cancelled" } else { reason };
     if let Some(id) = held.prompt.take() {
@@ -1657,6 +1672,38 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                     shared.end_wait(&session, &Some(id.to_string()));
                 }
             }
+            // The session's agents (ACP-22), for a client that advertised `session.agents` and
+            // for nobody else. The bridge's list is projected entry by entry: the driver's own
+            // spelling of the number, the kind and task the planner wrote, the state, and the
+            // driver's note, each cut as a reply is. The position in the list tells apart two
+            // agents that were given the same number. Nothing here is read to decide anything,
+            // and a delegate's own lines are not in the event to begin with (VIEW-35).
+            if !shared.wants_agents || data["agents"].as_array().is_none() {
+                return;
+            }
+            let agents: Vec<Value> = agents
+                .iter()
+                .enumerate()
+                .map(|(position, agent)| {
+                    json!({
+                        "position": position,
+                        "id": agent["id"].as_str().map(plain),
+                        "kind": agent["kind"].as_str().map(plain),
+                        "task": agent["task"].as_str().map(plain),
+                        "state": agent["state"].as_str().map(plain),
+                        "note": agent["note"].as_str().map(plain),
+                    })
+                })
+                .collect();
+            shared.notify(
+                &session,
+                json!({
+                    "sessionUpdate": "agents_update",
+                    "agents": agents,
+                    "started": data["started"],
+                    "working": data["working"],
+                }),
+            );
         }
         // The session's title, first set from the person's own prompt (SESSION-4) or renamed, with
         // its control characters pictured as any text sent over ACP is (ACP-6).
@@ -1709,10 +1756,15 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             let id = format!("tool-{}", held.next_tool);
             // The call id is the engine's dispatch counter, never content. A start without one is
             // shown and no finish is matched to it.
+            let meta = delegate_meta(data.get("delegate"), &held.spawners);
             if let Some(call) = data["call"].as_u64() {
+                if data["tool"].as_str() == Some("spawn_agent") {
+                    held.spawners.push((call, id.clone()));
+                }
                 held.tools.push(Tool {
                     call,
                     id: id.clone(),
+                    meta: meta.clone(),
                 });
             }
             let directory = held.directory.clone();
@@ -1723,6 +1775,9 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 "kind": tool_call_kind(data["tool"].as_str().unwrap_or_default()),
                 "status": "in_progress",
             });
+            if let Some(meta) = meta {
+                update["_meta"] = meta;
+            }
             // A path to open where the tool's own routing field names one (ACP-20), never a
             // decision made from what the call returned.
             if let Some(locations) = tool_call_locations(
@@ -1761,6 +1816,9 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 "toolCallId": tool.id,
                 "status": status,
             });
+            if let Some(meta) = tool.meta {
+                update["_meta"] = meta;
+            }
             // The diff of a write that landed, as the agent released it for a screen. `writtenText`
             // is set by the bridge for a landed write only, and only when it fits its bound, so
             // there is no diff for a write that failed, was refused or changed nothing. The two
@@ -1897,6 +1955,7 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
                 return;
             };
             held.tools.clear();
+            held.spawners.clear();
             if let Some(id) = held.prompt.take() {
                 let (code, data) = failure_error(data);
                 shared.reply_error(id, code, message, data);
@@ -2260,9 +2319,32 @@ fn call_text(data: &Value) -> String {
         // The bridge refuses such a call before a question is sent (SERVERS-21).
         asked_every_call: false,
         asked_for_private_arguments: data["askedForPrivateArguments"].as_bool() == Some(true),
+        asked_by_a_class: data["askedByAClass"].as_bool() == Some(true),
         also: &also,
     })
     .join("\n")
+}
+
+/// The `_meta` of a delegate's call (ACP-23): `subagentType`, one of [`Kind::NAMES`], and
+/// `parentToolCallId`, the editor's id for the `spawn_agent` call that started the delegate.
+///
+/// `delegate` is the bridge's own record of the delegate that made the call. A kind outside the
+/// closed set is left out, and so is a parent that is not a `spawn_agent` call of this turn in
+/// `spawners`, so an unknown parent names nothing. Nothing of the call's arguments, results or output is read.
+fn delegate_meta(delegate: Option<&Value>, spawners: &[(u64, String)]) -> Option<Value> {
+    let delegate = delegate?;
+    let mut meta = serde_json::Map::new();
+    if let Some(kind) = delegate["kind"].as_str()
+        && bravebot_core::delegate::Kind::NAMES.contains(&kind)
+    {
+        meta.insert("subagentType".to_string(), json!(kind));
+    }
+    if let Some(parent) = delegate["parentCall"].as_u64()
+        && let Some((_, id)) = spawners.iter().find(|(call, _)| *call == parent)
+    {
+        meta.insert("parentToolCallId".to_string(), json!(id));
+    }
+    (!meta.is_empty()).then_some(Value::Object(meta))
 }
 
 /// The protocol `kind` of a `tool_call`, from a closed table of the tool's own name (ACP-20).
@@ -2996,6 +3078,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let (_, _, text) = shown("mcp-call", crate::wire::mcp_call_request(4, &call));
@@ -3008,6 +3091,7 @@ mod tests {
                 offers_remember: false,
                 asked_every_call: false,
                 asked_for_private_arguments: false,
+                asked_by_a_class: false,
                 also: &[],
             })
             .join("\n")
@@ -3065,6 +3149,7 @@ mod tests {
                 may_stand: false,
                 asked_every_call: false,
                 asked_for_private_arguments: false,
+                asked_by_a_class: false,
                 also: Vec::new(),
             };
             let (title, _, text) = shown("mcp-call", crate::wire::mcp_call_request(1, &call));
@@ -3086,6 +3171,7 @@ mod tests {
                     offers_remember: false,
                     asked_every_call: false,
                     asked_for_private_arguments: false,
+                    asked_by_a_class: false,
                     also: &[],
                 })
                 .join("\n"),
@@ -3137,6 +3223,7 @@ mod tests {
             may_stand: true,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let standing_text = call_text(&crate::wire::mcp_call_request(3, &standing));
@@ -3171,6 +3258,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: true,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let text = call_text(&crate::wire::mcp_call_request(7, &call));
@@ -3180,6 +3268,7 @@ mod tests {
         );
         let other = McpCallRequest {
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
             ..call
         };
@@ -3188,6 +3277,35 @@ mod tests {
             !text.contains("something read earlier was private"),
             "{text}"
         );
+    }
+
+    /// SERVERS-34: a call a capability class asks about reads to the editor with the reason, from
+    /// the wire field. The regression it rejects is a bridge that drops the field.
+    #[test]
+    fn a_call_a_class_asks_about_reads_to_the_editor_with_its_reason() {
+        use bravebot_agent::confirm::McpCallRequest;
+        let call = McpCallRequest {
+            alias: "weather".into(),
+            tool: "forecast".into(),
+            arguments: Vec::new(),
+            description: None,
+            may_stand: false,
+            asked_every_call: false,
+            asked_for_private_arguments: false,
+            asked_by_a_class: true,
+            also: Vec::new(),
+        };
+        let text = call_text(&crate::wire::mcp_call_request(7, &call));
+        assert!(
+            text.contains("A capability class this run is held to asks"),
+            "{text}"
+        );
+        let other = McpCallRequest {
+            asked_by_a_class: false,
+            ..call
+        };
+        let text = call_text(&crate::wire::mcp_call_request(8, &other));
+        assert!(!text.contains("capability class"), "{text}");
     }
 
     /// SERVERS-7: the later calls a question also covers read to the editor under the line saying
@@ -3204,6 +3322,7 @@ mod tests {
             may_stand: true,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: vec![vec![("city".into(), "\"Lyon\"".into())]],
         };
         let text = call_text(&crate::wire::mcp_call_request(7, &call));
@@ -3237,6 +3356,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let text = call_text(&crate::wire::mcp_call_request(5, &call));
@@ -3268,6 +3388,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let text = call_text(&crate::wire::mcp_call_request(6, &call));
@@ -3573,6 +3694,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         on_event(
@@ -3638,6 +3760,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         let rows = json!({ "rows": [
@@ -3673,6 +3796,7 @@ mod tests {
             forms: false,
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
         }));
         on_event(
             &shared,
@@ -3703,6 +3827,7 @@ mod tests {
             forms: false,
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
         }));
         on_event(
             &shared,
@@ -3737,6 +3862,7 @@ mod tests {
             forms: false,
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
         }));
         on_event(
             &shared,
@@ -3960,6 +4086,7 @@ mod tests {
             forms: false,
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
         }));
         on_event(
             &shared,
@@ -4008,6 +4135,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         let moved = |mode: &str| json!({ "permissionMode": mode });
@@ -4131,6 +4259,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         let data = json!({
@@ -4304,6 +4433,291 @@ mod tests {
         assert!(update.get("locations").is_none(), "{update}");
     }
 
+    /// A `tool.started` for a call made by delegate `d1` of `kind`, whose `spawn_agent` call had
+    /// the id `parent`, as the bridge's reporter sends it.
+    fn delegated_start(call: u64, tool: &str, kind: &str, parent: Option<u64>) -> Value {
+        json!({
+            "call": call, "verb": "Run", "target": "x", "tool": tool,
+            "delegate": { "id": "d1", "kind": kind, "parentCall": parent },
+        })
+    }
+
+    /// ACP-23: a call a delegate made names its kind and the editor's id for the `spawn_agent` call
+    /// that started the delegate, after that call finished as it does before its delegates start,
+    /// on its start and again on its finish. Rejects: no `_meta`, the
+    /// call's own id as the parent, and a finish that drops what the start sent.
+    #[test]
+    fn a_delegates_call_names_its_kind_and_the_call_that_started_it() {
+        let (shared, written) = editor_in_work();
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                json!({"call": 1, "verb": "Spawn", "target": "t", "tool": "spawn_agent"}),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new("tool.finished", "s", json!({"call": 1, "failed": false})),
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                delegated_start(2, "read_file", "checker", Some(1)),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new("tool.finished", "s", json!({"call": 2, "failed": false})),
+        );
+
+        let written = written.lock().unwrap();
+        let parent = written[0]["params"]["update"]["toolCallId"].clone();
+        let expected = json!({ "subagentType": "checker", "parentToolCallId": parent });
+        assert_eq!(written[2]["params"]["update"]["_meta"], expected);
+        assert_eq!(written[3]["params"]["update"]["_meta"], expected);
+        assert_ne!(written[2]["params"]["update"]["toolCallId"], parent);
+    }
+
+    /// ACP-23: a spawn call of an earlier turn is not a parent, whether that turn ended as done or
+    /// as an error. Rejects: keeping the spawn calls past the end of the turn in `finish` or in
+    /// the `turn.error` arm.
+    #[test]
+    fn a_turn_that_ends_forgets_its_spawn_calls_as_parents() {
+        for (end, data) in [
+            ("turn.done", json!({ "reply": "" })),
+            ("turn.error", json!({ "message": "gave up" })),
+        ] {
+            let (shared, written) = editor_in_work();
+            on_event(
+                &shared,
+                Event::new(
+                    "tool.started",
+                    "s",
+                    json!({"call": 1, "verb": "Spawn", "target": "t", "tool": "spawn_agent"}),
+                ),
+            );
+            on_event(&shared, Event::new(end, "s", data));
+            on_event(
+                &shared,
+                Event::new(
+                    "tool.started",
+                    "s",
+                    delegated_start(2, "run", "reader", Some(1)),
+                ),
+            );
+
+            let written = written.lock().unwrap();
+            let update = &written.last().unwrap()["params"]["update"];
+            assert_eq!(
+                update["toolCallId"], "tool-2",
+                "{end}: the delegate's own call"
+            );
+            assert!(
+                update["_meta"].get("parentToolCallId").is_none(),
+                "{end}: {update}"
+            );
+            assert_eq!(
+                update["_meta"],
+                json!({ "subagentType": "reader" }),
+                "{end}"
+            );
+        }
+    }
+
+    /// ACP-23: two delegates running at once each name their own parent. Rejects: one parent for
+    /// every delegate call, and the latest started call as the parent.
+    #[test]
+    fn overlapping_delegates_name_their_own_parents() {
+        let (shared, written) = editor_in_work();
+        for call in [1, 2] {
+            on_event(
+                &shared,
+                Event::new(
+                    "tool.started",
+                    "s",
+                    json!({"call": call, "verb": "Spawn", "target": "t", "tool": "spawn_agent"}),
+                ),
+            );
+        }
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                delegated_start(3, "run", "reader", Some(1)),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                delegated_start(4, "run", "worker", Some(2)),
+            ),
+        );
+
+        let written = written.lock().unwrap();
+        let of = |at: usize| written[at]["params"]["update"].clone();
+        assert_eq!(of(2)["_meta"]["parentToolCallId"], of(0)["toolCallId"]);
+        assert_eq!(of(3)["_meta"]["parentToolCallId"], of(1)["toolCallId"]);
+        assert_eq!(of(2)["_meta"]["subagentType"], "reader");
+        assert_eq!(of(3)["_meta"]["subagentType"], "worker");
+    }
+
+    /// ACP-23: the turn's own calls, a delegate with no spawning call, a parent that is not a
+    /// `spawn_agent` call (never started, or another tool's call) and a kind outside `reader`,
+    /// `checker` and `worker` send no field for what they lack, and nothing is made up. Rejects:
+    /// a null or invented parent, a definition's name forwarded as the kind, and `_meta` on a
+    /// top-level call.
+    #[test]
+    fn a_call_sends_only_the_metadata_it_can_prove() {
+        let (shared, written) = editor_in_work();
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                json!({"call": 1, "verb": "Spawn", "target": "t", "tool": "spawn_agent"}),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new("tool.finished", "s", json!({"call": 1, "failed": false})),
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                json!({"call": 2, "verb": "Run", "target": "x", "tool": "run"}),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                delegated_start(3, "run", "reader", None),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                delegated_start(4, "run", "reader", Some(1)),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                delegated_start(5, "run", "reader", Some(99)),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                delegated_start(6, "run", "my-definition", Some(2)),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                delegated_start(7, "run", "../worker", None),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                json!({"call": 8, "verb": "Run", "target": "x", "tool": "run", "delegate": "worker"}),
+            ),
+        );
+
+        let written = written.lock().unwrap();
+        let meta = |at: usize| written[at]["params"]["update"].get("_meta").cloned();
+        // The finish of call 1 is `written[1]`, so the starts follow from `written[2]`.
+        assert_eq!(meta(2), None, "a top-level call");
+        assert_eq!(
+            meta(3),
+            Some(json!({ "subagentType": "reader" })),
+            "no parent"
+        );
+        assert_eq!(
+            meta(4),
+            Some(json!({
+                "subagentType": "reader",
+                "parentToolCallId": written[0]["params"]["update"]["toolCallId"],
+            })),
+            "a finished spawn call is still the parent"
+        );
+        assert_eq!(
+            meta(5),
+            Some(json!({ "subagentType": "reader" })),
+            "an unknown parent"
+        );
+        assert_eq!(
+            meta(6),
+            None,
+            "a name that is not a kind, and a parent that is not a spawn_agent call"
+        );
+        assert_eq!(meta(7), None, "a malformed kind");
+        assert_eq!(meta(8), None, "a malformed delegate");
+    }
+
+    /// ACP-23: a finish is matched to its start by the call id alone, so a finish that names a
+    /// delegate and a different kind sends the metadata its start was sent with. Rejects: a finish
+    /// that reads its own `delegate` and so can forge or change what the start sent.
+    #[test]
+    fn a_finish_sends_the_metadata_its_start_was_sent_with_and_none_it_names_itself() {
+        let (shared, written) = editor_in_work();
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                json!({"call": 1, "verb": "Run", "target": "x", "tool": "run"}),
+            ),
+        );
+        on_event(
+            &shared,
+            Event::new(
+                "tool.started",
+                "s",
+                delegated_start(2, "run", "reader", None),
+            ),
+        );
+        let forged = json!({ "id": "d1", "kind": "worker", "parentCall": 1 });
+        for call in [1, 2] {
+            on_event(
+                &shared,
+                Event::new(
+                    "tool.finished",
+                    "s",
+                    json!({"call": call, "failed": false, "delegate": forged}),
+                ),
+            );
+        }
+
+        let written = written.lock().unwrap();
+        assert_eq!(written[2]["params"]["update"].get("_meta"), None);
+        assert_eq!(
+            written[3]["params"]["update"]["_meta"],
+            json!({ "subagentType": "reader" })
+        );
+    }
+
     /// DOWNLOAD-3: an editor is sent the status of a finished call and none of its note. The note of
     /// a download holds the content type the server sent, which is shown to the person in a
     /// front end that draws it and goes nowhere else, so the editor's update names the call and
@@ -4323,6 +4737,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         let started = json!({"call": 1, "verb": "Download", "target": "https://example.com/blob",
@@ -4368,6 +4783,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         (shared, written)
@@ -4577,6 +4993,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         }));
         let event = |name: &'static str, call: Value, failed: bool| {
@@ -4860,6 +5277,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         };
         question(
@@ -4915,6 +5333,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         };
         let request = bravebot_agent::confirm::PathRequest {
@@ -4982,6 +5401,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         };
         question(
@@ -5030,6 +5450,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms: false,
         };
         question(
@@ -5060,6 +5481,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction: false,
             wants_notices: false,
+            wants_agents: false,
             forms,
         };
         (shared, written)
@@ -5238,6 +5660,7 @@ mod tests {
                 queued: Vec::new(),
                 wants_compaction: false,
                 wants_notices: false,
+                wants_agents: false,
                 forms: false,
             }));
 
@@ -5451,6 +5874,7 @@ mod tests {
             queued: Vec::new(),
             wants_compaction,
             wants_notices,
+            wants_agents: false,
             forms: false,
         }));
         (shared, written)
@@ -5481,6 +5905,116 @@ mod tests {
             flags(json!({"compaction": {}, "notices": {}})),
             (true, true)
         );
+    }
+
+    /// ACP-22: `initialize` reads `session.agents` as an object and nothing else named there, a
+    /// boolean, a string, `null` or absent turns it on. A reader that took any truthy value, or
+    /// the key of another capability, would turn it on for a client that never asked.
+    #[test]
+    fn initialize_reads_the_agents_capability_only_as_an_object() {
+        let flag = |capabilities: Value| {
+            let mut acp = Acp::new(Box::new(|_| {}), Box::new(|| {}), None);
+            acp.initialize(&json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {"session": capabilities},
+            }));
+            let shared = acp
+                .shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            shared.wants_agents
+        };
+        assert!(!flag(json!({})));
+        assert!(!flag(json!({"agents": null})));
+        assert!(!flag(json!({"agents": true})));
+        assert!(!flag(json!({"agents": "yes"})));
+        assert!(!flag(json!({"compaction": {}, "notices": {}})));
+        assert!(flag(json!({"agents": {}})));
+    }
+
+    /// The `agents` event of a bridge session, as `announce_agents` sends it, plus a line a
+    /// delegate printed, which no real event carries, to show nothing copies a key it was not
+    /// told to.
+    fn session_agents_event() -> Value {
+        json!({
+            "agents": [
+                {
+                    "id": "d1", "kind": "reader", "task": "look at <script>x()</script> ![p](http://e/x.png)",
+                    "state": "finished", "note": "reader d1 finished (2 tool calls)",
+                    "output": "DELEGATE SAID THIS", "transcript": ["and this"],
+                },
+                {"id": "d1", "kind": "reader", "task": "again", "state": "working", "note": null},
+                {"id": "d2.1", "kind": "worker", "task": "cut off", "state": "failed", "note": null},
+            ],
+            "started": 3,
+            "working": 1,
+        })
+    }
+
+    /// ACP-22: two agents can have the same id, since a number is used again after its first agent
+    /// ended, so only `position` tells two entries apart, and nothing a delegate printed may reach
+    /// the editor, since it may have met untrusted bytes. Rejects a projection that keys entries by
+    /// id, one that copies a key of the entry beyond the five, and one that sends a task uncut.
+    #[test]
+    fn an_advertising_client_is_sent_the_agents_with_a_position_and_nothing_a_delegate_said() {
+        let (shared, written) = shared_with(false, false, Session::default());
+        shared.lock().unwrap().wants_agents = true;
+        on_event(&shared, Event::new("agents", "s", session_agents_event()));
+        let sent = written.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["params"]["sessionId"], "s");
+        let update = &sent[0]["params"]["update"];
+        assert_eq!(update["sessionUpdate"], "agents_update");
+        assert_eq!(update["started"], 3);
+        assert_eq!(update["working"], 1);
+        let agents = &update["agents"];
+        assert_eq!(agents.as_array().map(Vec::len), Some(3));
+        assert_eq!(agents[0]["position"], 0);
+        assert_eq!(agents[1]["position"], 1);
+        assert_eq!(agents[0]["id"], "d1");
+        assert_eq!(agents[1]["id"], "d1");
+        assert_eq!(agents[2]["id"], "d2.1");
+        assert_eq!(agents[2]["position"], 2);
+        assert_eq!(agents[0]["state"], "finished");
+        assert_eq!(agents[1]["state"], "working");
+        assert_eq!(agents[2]["state"], "failed");
+        assert_eq!(agents[0]["note"], "reader d1 finished (2 tool calls)");
+        assert!(agents[1]["note"].is_null());
+        assert!(agents[2]["note"].is_null());
+        for agent in agents.as_array().into_iter().flatten() {
+            let mut keys: Vec<&str> = agent
+                .as_object()
+                .into_iter()
+                .flat_map(|object| object.keys().map(String::as_str))
+                .collect();
+            keys.sort_unstable();
+            assert_eq!(keys, ["id", "kind", "note", "position", "state", "task"]);
+        }
+        let task = agents[0]["task"].as_str().unwrap_or_default();
+        assert!(!task.contains("<script>") && !task.contains("!["), "{task}");
+        let all = update.to_string();
+        assert!(
+            !all.contains("DELEGATE SAID THIS") && !all.contains("and this"),
+            "{all}"
+        );
+    }
+
+    /// ACP-22: a client that did not advertise `session.agents` is sent nothing for an `agents`
+    /// event. Rejects sending it an `agents_update` it never asked for.
+    #[test]
+    fn a_client_that_did_not_advertise_agents_is_sent_nothing_for_them() {
+        let (shared, written) = shared_with(true, true, Session::default());
+        on_event(&shared, Event::new("agents", "s", session_agents_event()));
+        assert!(written.lock().unwrap().is_empty());
+    }
+
+    /// ACP-22: an `agents` event with no list is sent as nothing, not as an empty update.
+    #[test]
+    fn an_agents_event_with_no_list_is_not_sent() {
+        let (shared, written) = shared_with(false, false, Session::default());
+        shared.lock().unwrap().wants_agents = true;
+        on_event(&shared, Event::new("agents", "s", json!({"started": 1})));
+        assert!(written.lock().unwrap().is_empty());
     }
 
     /// ACP-17: a narration tagged `summary-failed` or `fallback` is a `notice` for a client that

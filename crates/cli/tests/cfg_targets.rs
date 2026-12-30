@@ -32,6 +32,36 @@ const BEYOND_THE_OPERATING_SYSTEM: [&str; 9] = [
 /// The operating systems that have a lint job.
 const LINTED_OPERATING_SYSTEMS: [&str; 3] = ["macos", "linux", "windows"];
 
+/// The files that hold the arm for `wasm32-unknown-unknown`, which no operating system names.
+/// `make check-session-wasm` compiles, lints and tests that arm, and the Front end job runs it
+/// (`docs/development/checks.md`). Any other condition in these files is still reported.
+const WASM_ARM_FILES: [&str; 4] = [
+    "crates/session-client/Cargo.toml",
+    "crates/session-client/src/client.rs",
+    "crates/session-wasm/Cargo.toml",
+    "crates/session-wasm/src/lib.rs",
+];
+
+/// The two conditions that select the arm for `wasm32-unknown-unknown`.
+const WASM_ARM: [&str; 2] = ["target_arch = \"wasm32\"", "target_os = \"unknown\""];
+
+/// `source` without the conditions that select the arm for `wasm32-unknown-unknown`.
+fn without_the_wasm_arm(source: &str) -> String {
+    WASM_ARM.iter().fold(source.to_string(), |rest, condition| {
+        rest.replace(condition, "")
+    })
+}
+
+/// The conditions in `source`, a file at `relative` under the workspace root, that no lint job
+/// covers. The arm for `wasm32-unknown-unknown` is not counted in the files that hold it.
+fn uncovered_in(relative: &str, source: &str) -> Vec<String> {
+    if WASM_ARM_FILES.contains(&relative) {
+        uncovered(&without_the_wasm_arm(source))
+    } else {
+        uncovered(source)
+    }
+}
+
 /// The conditions in `source` that a lint job per operating system does not cover.
 fn uncovered(source: &str) -> Vec<String> {
     let mut found = Vec::new();
@@ -98,13 +128,13 @@ fn no_condition_in_the_crates_depends_on_more_than_the_operating_system() {
         .filter(|file| file.file_name() != Some(this_file))
     {
         let source = std::fs::read_to_string(file).expect("a source or manifest file");
-        for condition in uncovered(&source) {
-            offending.push(format!(
-                "{}: {condition}",
-                file.strip_prefix(root)
-                    .expect("a path under the root")
-                    .display()
-            ));
+        let relative = file
+            .strip_prefix(root)
+            .expect("a path under the root")
+            .to_string_lossy()
+            .replace('\\', "/");
+        for condition in uncovered_in(&relative, &source) {
+            offending.push(format!("{relative}: {condition}"));
         }
     }
     assert!(
@@ -154,4 +184,30 @@ fn the_three_linted_operating_systems_and_the_unix_and_windows_families_are_cove
     for source in covered {
         assert_eq!(uncovered(source), Vec::<String>::new(), "{source}");
     }
+}
+
+#[test]
+fn the_wasm_arm_is_tolerated_only_as_those_two_conditions() {
+    let arm = "#[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]";
+    assert_eq!(uncovered(&without_the_wasm_arm(arm)), Vec::<String>::new());
+    // Another architecture or operating system beside it is still reported.
+    let other = "#[cfg(all(target_arch = \"aarch64\", target_os = \"unknown\"))]";
+    assert_eq!(uncovered(&without_the_wasm_arm(other)), ["target_arch"]);
+    let freebsd = "#[cfg(all(target_arch = \"wasm32\", target_os = \"freebsd\"))]";
+    assert_eq!(
+        uncovered(&without_the_wasm_arm(freebsd)),
+        ["target_os = \"freebsd\""]
+    );
+}
+
+#[test]
+fn the_wasm_arm_is_tolerated_only_in_the_files_that_hold_it() {
+    let arm = "#[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]";
+    for listed in WASM_ARM_FILES {
+        assert_eq!(uncovered_in(listed, arm), Vec::<String>::new(), "{listed}");
+    }
+    assert_eq!(
+        uncovered_in("crates/cli/src/main.rs", arm),
+        ["target_arch", "target_os = \"unknown\""]
+    );
 }

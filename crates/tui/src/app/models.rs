@@ -749,6 +749,18 @@ pub(super) fn note_a_refused_level(session: &mut Session, refused: bool) {
     say_if_unread(session);
 }
 
+/// Tell the person, once, that the service refused the tier the entry asks for, where the turn or
+/// run that has just ended learned it ([BACKEND-82](../../../../docs/specs/backends.md#BACKEND-82)).
+/// The request without the tier is the one that was answered, so nothing else on the turn says so.
+pub(super) fn note_a_refused_service_tier(session: &mut Session, config: &Config) {
+    let in_force = model_in_force(session.model(), config).to_string();
+    let refused = bravebot_agent::backend::service_tier_in_force(config, &in_force)
+        .is_some_and(|(_, refused)| refused);
+    if refused && session.note_service_tier_told(&in_force) {
+        session.note(t!(session_service_tier_refused));
+    }
+}
+
 /// Record whether the model in force is recorded as refusing the cache breakpoints, which the turn
 /// or run that has just ended may have learned, or which has lapsed since. Drawn by `/status` and
 /// the info panel, since a prefix paid for in full on every request draws no cache figure to show

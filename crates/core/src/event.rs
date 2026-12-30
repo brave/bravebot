@@ -6,6 +6,7 @@
 //!
 //! Events carry labels and decisions, never slot contents.
 
+use crate::board::Progress;
 use crate::capability::Capability;
 use crate::delegate::DelegateId;
 use crate::label::Label;
@@ -109,6 +110,13 @@ pub enum Event {
         to: Label,
         reason: &'static str,
     },
+    /// A task of the team board ended and another task declares it as a dependency
+    /// (DELEGATE-73). Informational: the board's statuses decide what starts, and nothing reads
+    /// this back to decide anything.
+    DependencyProgress(Progress),
+    /// Files found changed after a program ran or a delegate's checkout was kept (TRACE-14).
+    /// Informational: nothing reads it back.
+    ChangedPaths(ChangedPaths),
     /// A field was checked immediately before an effect fired.
     ActionField {
         tool: String,
@@ -119,7 +127,60 @@ pub enum Event {
     },
 }
 
+/// What the driver compared to find a set of changed files (TRACE-14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeOperation {
+    /// The working directory before and after a foreground command line.
+    Line,
+    /// The working directory before a background line and when its end was reported.
+    Job,
+    /// A delegate's kept checkout against its commit, when the delegate ended.
+    Checkout {
+        /// The delegate the checkout was made for. Carried on the event because the record is
+        /// made by the parent run, whose sink cannot name a delegate for it.
+        made_for: DelegateId,
+    },
+}
+
+impl ChangeOperation {
+    /// The word the audit file holds.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Line => "line",
+            Self::Job => "job",
+            Self::Checkout { .. } => "checkout",
+        }
+    }
+}
+
+/// The files one operation was found to have changed (TRACE-14).
+///
+/// The names are a program's to choose, so this goes to the trail and to nothing a planner reads.
+/// It holds no file contents, and it does not say which run wrote a file: runs sharing a working
+/// directory see each other's writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedPaths {
+    pub operation: ChangeOperation,
+    /// Relative to the working directory, or to the checkout.
+    pub paths: Vec<String>,
+    /// How many changed paths were found and left out of `paths`.
+    pub omitted: usize,
+    /// False where the comparison may have missed a change, or `omitted` is not zero.
+    pub complete: bool,
+}
+
 impl Event {
+    /// The delegate the event itself is about, where that is not the run whose sink recorded it.
+    pub fn of_delegate(&self) -> Option<DelegateId> {
+        match self {
+            Self::ChangedPaths(ChangedPaths {
+                operation: ChangeOperation::Checkout { made_for },
+                ..
+            }) => Some(*made_for),
+            _ => None,
+        }
+    }
+
     /// Whether this event is something a gate refused.
     ///
     /// The one answer to that question. A refusal is two shapes rather than one, a gate that

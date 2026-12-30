@@ -695,3 +695,66 @@ fn a_failure_beside_a_handled_step_is_still_told_as_a_failure() {
     let none = told_with_handled(&[Some(1), Some(1)], &[false, false], None);
     assert_eq!(none, "It failed: step 1 exited 1, step 2 exited 1.");
 }
+
+/// CMDLINE-12: a failure of a line that ran in a directory an earlier call named says which, as
+/// the planner typed it, before the other sentences. A line that exited 0 or whose failure a `||`
+/// handled says nothing of it, and `summary`, which is the person's few words, does not either. The
+/// regressions it rejects are a failure that omits the directory, one that tells it for a success,
+/// and a sentence that replaces the confinement one.
+#[test]
+fn a_failure_in_a_carried_directory_names_it_and_a_success_does_not() {
+    let failed = how_it_ended(
+        &StepsEnded {
+            codes: &[Some(1)],
+            signals: &[None],
+            closed: &[false],
+            handled: &[false],
+            hardened: &[false],
+        },
+        Some("Confined."),
+    );
+    let told = failed.clone().run_in_carried(Some("sub")).describe();
+    assert_eq!(
+        told,
+        "It failed: step 1 exited 1. It ran in 'sub', carried from the last run that named a \
+         directory; pass `directory` to change it. Confined."
+    );
+    assert_eq!(
+        failed.run_in_carried(Some("sub")).summary(),
+        "step 1 exited 1"
+    );
+
+    let none = ended_told(&[Some(1)], &[false], None);
+    assert_eq!(none, "It failed: step 1 exited 1.");
+
+    let handled = how_it_ended(
+        &StepsEnded {
+            codes: &[Some(1), Some(0)],
+            signals: &[None, None],
+            closed: &[false, false],
+            handled: &[true, false],
+            hardened: &[false, false],
+        },
+        None,
+    )
+    .run_in_carried(Some("sub"))
+    .describe();
+    assert_eq!(
+        handled,
+        "It exited 0. step 1 exited 1 and the line went on after ||."
+    );
+
+    let ok = how_it_ended(
+        &StepsEnded {
+            codes: &[Some(0)],
+            signals: &[None],
+            closed: &[false],
+            handled: &[false],
+            hardened: &[false],
+        },
+        None,
+    )
+    .run_in_carried(Some("sub"))
+    .describe();
+    assert_eq!(ok, "It exited 0.");
+}

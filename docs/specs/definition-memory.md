@@ -245,6 +245,7 @@ memory that is a hard link to a distrusted file is withheld. The run is told, in
 | The path | What the run is told |
 |---|---|
 | not trusted | its path, and that the memory is withheld; a read of it is quarantined like any other |
+| trusted, and the person withdrew it ([MEMORY-15](#MEMORY-15)) | its path, and that it is withdrawn and is not to be read or written unless the person asks |
 | trusted, and a link, reached through one, or not a file | its path, and that it is not read |
 | trusted, and nothing is there | its path, and that nothing is kept yet |
 | trusted, and a file is there | its path, and that its notes are there to read |
@@ -301,6 +302,7 @@ made the path trusted again: a copy is how untrusted bytes are laundered.
 `verified-by: bravebot_agent::turn::an_addressed_run_is_told_where_its_memory_is_and_not_what_it_holds`
 `verified-by: bravebot_agent::turn::a_delegate_under_a_definition_keeping_a_memory_is_told_where_it_is`
 `verified-by: bravebot_agent::memory::a_run_is_told_a_memory_that_is_not_a_file_is_not_to_be_read`
+`verified-by: bravebot_agent::memory::a_withdrawn_memory_is_told_as_withdrawn_and_a_distrusted_one_stays_withheld`
 
 <a id="MEMORY-5"></a>
 ### MEMORY-5: a memory a write left untrusted is still untrusted in the next session
@@ -868,8 +870,10 @@ listed on a page of their own, reached from the conversation's header.
 that table gives the path. A withheld memory says the map does not trust the path, and says a write
 left it untrusted where the record [MEMORY-5](#MEMORY-5) keeps names it. Where no definition keeps a
 memory, it says so. Where a session left definitions without one because its working directory is
-the home directory or inside it ([MEMORY-2](#MEMORY-2)), it names them in one note. The word takes
-no argument, so `/memory` followed by words is a prompt ([CMD-2](commands.md#CMD-2)).
+the home directory or inside it ([MEMORY-2](#MEMORY-2)), it names them in one note. A memory the
+person withdrew ([MEMORY-15](#MEMORY-15)) says so and names `/memory restore`. The bare word lists,
+`withdraw <name>` and `restore <name>` are [MEMORY-15](#MEMORY-15), and any other words after it
+are answered by saying what the command takes ([CMD-2](commands.md#CMD-2)).
 
 The desktop lists the same thing from a conversation's More menu: "Memories…" opens a window that
 asks the bridge's `memory.list` for the session and draws one row for each definition, with its
@@ -904,7 +908,7 @@ run, so a person has to read `.bravebot/memory/` and `~/.bravebot/untrusted/` by
 definitions keep one, where it is, or that it is withheld.
 
 `verified-by: bravebot_agent::memory::a_listed_memory_is_withheld_when_the_map_does_not_trust_it_whatever_is_on_disk`
-`verified-by: bravebot_tui::app::tests::instructions::the_memory_command_lists_and_takes_no_argument`
+`verified-by: bravebot_tui::app::tests::instructions::the_memory_command_lists_and_takes_withdraw_and_restore`
 `verified-by: bravebot_tui::app::tests::instructions::the_memory_listing_says_each_standing_with_its_path`
 `verified-by: bravebot_agent::agents::the_definitions_left_without_a_memory_in_the_home_directory_are_named_on_request`
 `verified-by: bravebot_tui::app::tests::instructions::the_memory_listing_names_the_definitions_left_without_one_in_one_note`
@@ -917,6 +921,58 @@ definitions keep one, where it is, or that it is withheld.
 `verified-by: bravebot_ui_bridge::memory_list_tests::a_definition_in_the_home_directory_is_left_without_a_memory`
 `verified-by: bravebot_ui_bridge::memory_list_tests::a_listing_while_a_turn_holds_the_state_is_refused`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/memory-listing.test.mjs reads a memory.list answer, holds a malformed or older answer to no listing, holds each standing to its sentence, with the record named only where the path is withheld, holds the definitions left without a memory to one note, and holds a bot's panel to its own definition's entry, and make check-ui runs it)`
+
+<a id="MEMORY-15"></a>
+### MEMORY-15: a person may withdraw a definition's memory and restore it
+
+`/memory withdraw <name>` stops offering the memory of the definition called `<name>`, and
+`/memory restore <name>` offers it again. The name is checked against the listing
+([MEMORY-12](#MEMORY-12)) before anything is recorded, so only a memory a definition this session
+resolved keeps can be named. The typed command is the person's answer, so nothing more is asked,
+and the other command takes the change back. The change is recorded and reported in a note.
+`restore` of a memory that is not withdrawn records nothing and says so.
+
+The change records the path, and nothing else, in `withdrawn/` of the state directory, one file for
+each working directory, beside the record of untrusted paths ([MEMORY-5](#MEMORY-5)). It is keyed
+and written as that record is, and nothing is recorded where the working directory's name is not
+text, because its lossy rendering would also name another directory. The lines name no byte of the
+memory, no note, no tool output and no observation. A line this build cannot read names nothing, so
+malformed metadata withdraws nothing. The file is not opened and need not exist. Withdrawing changes
+nothing the map holds, and restoring removes only the withdrawal.
+
+A withdrawn memory is a standing between "not trusted" and the filesystem in the table of
+[MEMORY-4](#MEMORY-4): the map is asked first, so a path the map does not trust is withheld whether
+or not it is withdrawn, and restoring one that is withheld leaves it withheld. The run is told the
+memory is withdrawn and is not to read it or write to it unless the person asks. `/memory` and
+`memory.list` say it too, from the same function, as `withdrawn`. The bot turns that ask a run to
+bring that memory up to date ([BOT-15](bots.md#BOT-15), [BOT-16](bots.md#BOT-16)) are not sent for
+a folder where it is withdrawn, and a carry-over that is owed stays owed.
+
+Only a person's typed line reaches this ([CMD-1](commands.md#CMD-1)). Nothing a file, a tool or a
+planner returns selects the name or the transition, and none of it is copied into the record. The
+record is under the person's home, so another working directory has its own, a checkout cannot
+write one, and an incognito session writes none and says so. A rewind does not change it, since a
+withdrawal is the person's own choice and not the effect of a write the rewind undoes.
+
+The desktop lists the standing and has no command to change it. A memory is not given a "stale"
+standing: what a person has to say about one is that it is offered or that it is not.
+
+**Why.** Without a withdrawal, stopping a run from reading a checkout's stale guidance means
+deleting the file, which loses it, or leaving it untrusted, which a write alone does and a person
+cannot.
+
+**Why a record in the state directory.** A mark in the checkout would be a file a run or a program
+writes, and the withdrawal has to be the person's.
+
+`verified-by: bravebot_agent::memory::a_withdrawn_memory_is_listed_as_withdrawn_through_the_listing`
+`verified-by: bravebot_agent::memory::a_withdrawal_is_recorded_for_one_directory_and_one_name`
+`verified-by: bravebot_agent::memory::a_withdrawn_memory_is_told_as_withdrawn_and_a_distrusted_one_stays_withheld`
+`verified-by: bravebot_agent::memory::a_withdrawal_line_this_build_cannot_read_withdraws_nothing`
+`verified-by: bravebot_tui::memory_command::withdraw_and_restore_take_exactly_one_name`
+`verified-by: bravebot_tui::app::tests::instructions::a_withdrawal_is_recorded_as_typed_and_restored_by_the_other_command`
+`verified-by: bravebot_tui::app::tests::instructions::a_withdrawal_names_only_a_listed_memory_and_is_refused_where_nothing_is_written`
+`verified-by: bravebot_ui_bridge::memories::each_standing_is_listed_with_its_path`
+`verified-by: by-construction (the desktop has no command that changes it; ui/scripts/memory-listing.test.mjs holds the standing to its sentence)`
 
 ## Open questions
 

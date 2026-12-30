@@ -1021,6 +1021,7 @@ fn begin(
         in_force: named,
         agent,
         reads_effort,
+        service_tier_told: Vec::new(),
         effort,
         // At the level the session opened with, which is the one the ChatGPT account is sent for all
         // of it. This mode has no command that changes the level, so the two never differ here.
@@ -1300,6 +1301,9 @@ struct Running<'a> {
     /// the rest of its life after the requests carrying one had stopped. A turn carries the
     /// recorded level only where this is true (BACKEND-22).
     reads_effort: bool,
+    /// The models this session has said the service refused the service tier for, so it is said
+    /// once each (BACKEND-82).
+    service_tier_told: Vec<String>,
     /// How hard the turns of this session ask the model to think, where anything asked.
     ///
     /// The pick `/effort` recorded, and otherwise the level a settings file named (BACKEND-43).
@@ -1730,11 +1734,41 @@ impl<C: Confirmer + Send> Turns<C> for Running<'_> {
         // After either ending, because either can have learned it: the level goes out on the first
         // request a turn makes, and a turn that then failed refused nothing about the field.
         said.notices.extend(self.a_level_refused_this_turn());
+        said.notices.extend(self.a_service_tier_refused_this_turn());
         said
     }
 }
 
+/// What to say where the service refused the service tier the entry asks for `model`, and only for
+/// a model not in `told`, which it then joins
+/// ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)). The refusal is kept for the process,
+/// so a plain session and a run reading lines would otherwise say it after every turn that followed
+/// it.
+pub(crate) fn a_service_tier_refused_once(
+    config: &Config,
+    model: &str,
+    told: &mut Vec<String>,
+) -> Option<String> {
+    let refused = bravebot_agent::backend::service_tier_in_force(config, model)
+        .is_some_and(|(_, refused)| refused);
+    if !refused || told.iter().any(|held| held == model) {
+        return None;
+    }
+    told.push(model.to_string());
+    Some(t!(session_service_tier_refused).to_string())
+}
+
 impl Running<'_> {
+    /// What to say, once, where the service refused the service tier the entry asks for
+    /// ([BACKEND-82](../../../docs/specs/backends.md#BACKEND-82)).
+    ///
+    /// The request without the tier is the one that was answered, so nothing else on the turn says
+    /// the tier is not in force. The refusal holds until the process ends, so it is said on the first
+    /// turn that finds it and not again.
+    fn a_service_tier_refused_this_turn(&mut self) -> Option<String> {
+        a_service_tier_refused_once(self.config, &self.in_force, &mut self.service_tier_told)
+    }
+
     /// Take down a level the service refused during the turn, and what to say about it.
     ///
     /// The roster answered this question before the first prompt, and a service that refuses the
@@ -2433,6 +2467,7 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
             offers_remember: false,
             asked_every_call: request.asked_every_call,
             asked_for_private_arguments: request.asked_for_private_arguments,
+            asked_by_a_class: request.asked_by_a_class,
             also: &request.also,
         });
         self.about(Held::Tools);
@@ -6395,6 +6430,7 @@ mod tests {
             may_stand: false,
             asked_every_call,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         for (asked_every_call, said) in [(true, true), (false, false)] {
@@ -6436,6 +6472,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: true,
+            asked_by_a_class: false,
             also: vec![vec![("city".to_string(), "\"Rome\"".to_string())]],
         };
         let mut asking = Prompting::new(
@@ -6449,6 +6486,39 @@ mod tests {
             drawn.contains(t!(mcp_call_asked_for_private_arguments)),
             "{drawn}"
         );
+    }
+
+    /// SERVERS-34: a call a capability class asks about says so in lines, and another call does
+    /// not. A line offers no answer 2, so the sentence is the only thing that tells the person why
+    /// they are asked. The regression it rejects is a plain interface that drops the field, or says
+    /// a class asked about every call.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_call_a_class_asks_about_says_so_in_lines_and_another_call_does_not() {
+        for asked_by_a_class in [true, false] {
+            let request = McpCallRequest {
+                alias: "weather".to_string(),
+                tool: "get_forecast".to_string(),
+                arguments: Vec::new(),
+                description: None,
+                may_stand: false,
+                asked_every_call: false,
+                asked_for_private_arguments: false,
+                asked_by_a_class,
+                also: Vec::new(),
+            };
+            let mut asking = Prompting::new(
+                std::io::BufReader::new(std::io::Cursor::new(b"y\n".to_vec())),
+                Vec::new(),
+            );
+            assert_eq!(asking.confirm_mcp_call(&request), CallDecision::approve());
+            let drawn = String::from_utf8(asking.output).expect("text");
+            assert_eq!(
+                drawn.contains(t!(mcp_call_asked_by_a_class)),
+                asked_by_a_class,
+                "asked by a class {asked_by_a_class}: {drawn}"
+            );
+        }
     }
 
     /// SERVERS-7: a call the plain interface asks about draws the server's description from the
@@ -6468,6 +6538,7 @@ mod tests {
             may_stand: false,
             asked_every_call: false,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let mut asking = Prompting::new(
@@ -6524,6 +6595,7 @@ mod tests {
                 may_stand: false,
                 asked_every_call: true,
                 asked_for_private_arguments: false,
+                asked_by_a_class: false,
                 also: Vec::new(),
             };
             for (typed, expected) in [
@@ -6572,6 +6644,7 @@ mod tests {
             may_stand: false,
             asked_every_call: true,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let mut asking = Prompting::new(
@@ -6619,6 +6692,7 @@ mod tests {
             may_stand: false,
             asked_every_call: true,
             asked_for_private_arguments: false,
+            asked_by_a_class: false,
             also: Vec::new(),
         };
         let mut asking = Prompting::new(
@@ -6813,6 +6887,7 @@ mod tests {
                     may_stand: false,
                     asked_every_call: false,
                     asked_for_private_arguments: false,
+                    asked_by_a_class: false,
                     also: Vec::new(),
                 });
             }),

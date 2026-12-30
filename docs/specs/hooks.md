@@ -272,6 +272,20 @@ its environment is the one it was started from less this agent's own credentials
 same names taken off a program the planner asked for, a gateway's token variables included
 ([RUN-12](tools/run.md#RUN-12)), and with its `PATH` reduced as described below.
 
+A hook a plugin carries is started with a list of names and, apart from the two directories a
+`checkout-made` hook is given ([HOOK-5](#HOOK-5)), no others: `HOME`, `USER`, `LOGNAME`,
+`SHELL`, `TERM`, `TZ`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES`, and on
+Windows `USERPROFILE`, `SystemRoot`, `ComSpec`, `PATHEXT`, `TEMP`, `TMP` and `APPDATA`, each where
+this process has it set, with its `PATH` reduced as below. It is not handed an agent socket
+(`SSH_AUTH_SOCK`), a daemon's address (`DOCKER_HOST`), the runtime directory (`XDG_RUNTIME_DIR`),
+which holds the sockets of a rootless container daemon, the GPG agent and the SSH agent, a token the
+person exported or any other name not listed, except `BRAVEBOT_CHECKOUT` and
+`BRAVEBOT_WORKING_DIRECTORY`, which a `checkout-made` hook is given whatever its source
+([HOOK-5](#HOOK-5)). Whether a hook came from a plugin is set where the
+plugin's hooks file is read and
+nowhere a file can say it, so the person's own hook in `hooks.json` is started as above, at every
+moment, including `file-changed`.
+
 A bare program name is the one exception to "the person's own shell would give it": it is looked up
 as every program bravebot starts unconfined is ([SANDBOX-30](sandboxing.md#SANDBOX-30)), so a
 `.venv/bin/ruff` a confined stage wrote is not the `ruff` that runs. The directories that lookup
@@ -296,6 +310,18 @@ The credentials come off for the reason they come off a run: a person reads the 
 arguments they wrote down, so a secret travelling beside those is something they were never shown.
 A hook has no more use for one than a formatter has.
 
+A plugin's hook is a program somebody else wrote, and the person was shown its argv and not what it
+does with the environment it is started in. A name that reaches an agent or a daemon, or holds a
+token another program was given, is not something the question in HOOK-11 told them the hook would
+hold. The person's own hook is their program, so it keeps the environment they started from. The
+list is what a script needs to find its home and its language, and a plugin hook that needs another
+name does not receive it.
+
+`verified-by: bravebot_agent::hooks::a_plugin_hook_is_not_handed_an_agent_socket_a_daemon_address_or_a_token`
+`verified-by: bravebot_agent::hooks::a_hook_the_person_wrote_still_holds_the_agent_socket_and_a_daemon_address`
+`verified-by: bravebot_agent::hooks::a_plugin_checkout_hook_is_still_handed_the_checkout_and_the_working_directory`
+`verified-by: bravebot_agent::plugin_hooks::an_approved_plugin_hook_at_turn_started_is_not_handed_an_agent_socket_or_a_daemon_address`
+`verified-by: bravebot_agent::plugin_hooks::an_approved_plugin_hook_on_file_changed_is_not_handed_an_agent_socket_or_a_daemon_address`
 `verified-by: bravebot_agent::hooks::a_hook_runs_the_program_the_file_named`
 `verified-by: bravebot_agent::hooks::a_hook_runs_in_the_directory_the_turn_is_working_in`
 `verified-by: bravebot_agent::turn::a_hook_runs_in_the_checkout_made_for_a_delegate_before_its_first_round`
@@ -820,6 +846,8 @@ another moment.
 `verified-by: bravebot_agent::plugin_hooks::an_update_that_removes_the_file_changed_entry_leaves_nothing_to_ask_run_or_watch`
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_disabled_after_the_watcher_began_stays_silent_and_is_not_read_again`
 `verified-by: bravebot_agent::plugin_hooks::a_hook_read_before_an_update_is_stopped_with_no_notice`
+`verified-by: bravebot_agent::plugin_hooks::an_approved_plugin_hook_at_turn_started_is_not_handed_an_agent_socket_or_a_daemon_address`
+`verified-by: bravebot_agent::plugin_hooks::an_approved_plugin_hook_on_file_changed_is_not_handed_an_agent_socket_or_a_daemon_address`
 `verified-by: bravebot_tui::plugin_watch_tests::add_builds_the_watcher_for_the_new_plugin`
 `verified-by: bravebot_tui::plugin_watch_tests::update_builds_the_watcher_from_the_new_version`
 `verified-by: bravebot_tui::plugin_watch_tests::remove_builds_the_watcher_without_the_plugin`

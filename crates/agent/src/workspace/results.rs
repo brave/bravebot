@@ -409,6 +409,15 @@ pub struct Listing {
     /// A fact about the walk and never a name, released the way `truncated` is. Not part of
     /// `truncated`, which is the caps, so a sentence about a cap is not said for a clock.
     pub timed_out: bool,
+    /// Whether the walk read its directories by path because this system cannot hold a directory
+    /// open and open each one beneath it, so a directory replaced by a link while the walk ran may
+    /// have been followed and a name in the listing may belong to a tree outside the one asked for
+    /// (LIST-6). False wherever the walk is anchored, which is every Unix.
+    ///
+    /// A fact about the platform and never a name, released the way `timed_out` is. Not part of
+    /// `unreadable`, which says a directory could not be opened and is not set for a directory
+    /// that opened.
+    pub unanchored: bool,
 }
 
 /// The result of a repository map.

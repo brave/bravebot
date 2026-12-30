@@ -2,17 +2,34 @@
 
 A thin typed client for the bravebot session view. It drives a local `bravebot-rpc` process over
 stdio, requires the `sessionView` capability (version 1), and applies the view updates Rust sends.
-Rust owns session transitions and approvals; this package frames, correlates, and applies. See
+Rust owns session transitions and approvals, and the Rust session client of `crates/session-client`
+frames, correlates and applies the view. This package calls it through its WebAssembly build and adds
+the connection, the clock, this package's errors, and callbacks that cannot break the client. See
 [the client contract](../../docs/design/mobile/client-contract.md#implemented-typescript-client)
 and [the spec](../../docs/specs/session-view.md).
 
 ```
-src/common   wire types, framing, correlation, view application, AgentClient interface
+src/common   wire types, the AgentClient interface and the adapter over the Rust client
              (no Node, DOM, Electron or JNI)
-src/node     the child-process adapter
+src/node     the child-process adapter, which also loads the WebAssembly module
+session-core the WebAssembly session client and its loader, copied from `dist/session-wasm` (not committed)
 scripts      local-client: drives one session from a terminal
 test-fixtures  wire-contract.json (written by a Rust test) and scenarios/ (language-independent)
 tests        node:test suites, including ones that run a real bravebot-rpc
+```
+
+## Build
+
+The package calls the Rust client through `session-core/`, which `pnpm run session-core` copies from
+`dist/session-wasm` under the repository root, or from `SESSION_WASM_OUT`. Build that first with
+`make session-wasm`. `@brave/agent-client/node` loads the module itself. Code that imports
+`@brave/agent-client` alone, such as the desktop's main process, passes it the compiled module once,
+before it makes a client:
+
+```ts
+import { useSessionCore } from '@brave/agent-client'
+
+useSessionCore(new WebAssembly.Module(bytesOfBravebotSessionWasmBg))
 ```
 
 ## Use

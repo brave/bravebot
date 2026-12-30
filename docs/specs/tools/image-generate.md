@@ -140,8 +140,10 @@ JSON and base64 image payload is decoded in `bravebot-aichat` through `Policy::d
 bounded by `download.maxBytes`, and written through `workspace.write_streamed_endorsed` into a
 staged file beside the destination that atomically replaces the destination only when complete. HTTP
 errors, cancellation, oversized payloads, and malformed responses leave the destination untouched
-and leave no staging file behind, and so do they for a file written in place because it may have a
-hard link the write does not know of, whose bytes are copied in only once the picture is complete.
+and leave no staging file behind, and so do they for a file written in place because it has more
+than one hard link and the lookup of its names did not finish, whose bytes are copied in only once
+the picture is complete. Such a file with more links than the lookup found names is refused before
+it is truncated ([WRITE-10](write-file.md#WRITE-10)).
 Either way a read-only destination is refused and keeps its bytes, and a stage that
 replaces a file has mode 0600 until it takes the file's mode ([WRITE-10](write-file.md#WRITE-10)).
 

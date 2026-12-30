@@ -93,7 +93,8 @@ impl Driven for GenerateContentClient<'_> {
                 | Concession::Breakpoints
                 | Concession::Ceiling
                 | Concession::ArgumentsAsWritten
-                | Concession::ThinkingShown => false,
+                | Concession::ThinkingShown
+                | Concession::ServiceTier => false,
             }
     }
 

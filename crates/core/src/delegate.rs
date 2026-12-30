@@ -28,6 +28,7 @@
 
 use crate::capability::{Capability, CapabilitySet, ServerAlias};
 use crate::label::Confidentiality;
+use crate::mcp_class::McpClass;
 use crate::permissions::Permissions;
 
 /// A kind of delegate: what it may hold, and how long it may go on.
@@ -312,6 +313,10 @@ fn reachable_by(tool: &str) -> Option<Capability> {
     if NEVER_DELEGATED.contains(&tool) {
         return None;
     }
+    if tool == "need_input" {
+        // Every kind holds file reading, so a definition naming it is within its kind.
+        return Some(Capability::FileRead);
+    }
     gating_capability(tool)
 }
 
@@ -378,6 +383,14 @@ pub struct Definition {
     /// than taken over, since a figure only restricts and a later definition may lower it and
     /// may not take it away.
     budget: Option<u64>,
+    /// The condition its delegate is judged against each time it would answer, where the definition
+    /// names one (DELEGATE-70). The call's own condition takes its place.
+    ///
+    /// `None` is no goal. Held to [`MOST_GOAL_CHARS`] where it is set, never read as a command,
+    /// and carried to no delegate whose definition gives its answer a shape, which is one request
+    /// with no round to judge (DELEGATE-66). A later definition of the same name that names none
+    /// keeps the one it replaced.
+    goal: Option<String>,
     /// The shape its delegate's answer is read by, as the canonical text of one shape in the
     /// SERVERS-33 grammar, where the person's own definition file declared one (DELEGATE-65).
     ///
@@ -415,6 +428,10 @@ pub struct Definition {
     /// cannot take one away. Kept as written: reading a pattern needs the host's separators and
     /// case folding, which the kernel has from the rules in force when a delegate is started.
     writes: Vec<Vec<String>>,
+    /// The capability classes a delegate of it is held to, by name, one for each `mcpClass:` line
+    /// that named one (SERVERS-34). A call must be inside every one, so a replacement keeps the
+    /// names of the definition it replaced beside its own.
+    mcp_classes: Vec<String>,
     /// The keys its file declared that nothing reads, in the order a sorted block declares them
     /// (DELEGATE-19).
     ///
@@ -447,12 +464,14 @@ impl Definition {
             spawns: None,
             rounds: None,
             budget: None,
+            goal: None,
             answer: None,
             memory: false,
             checkout: false,
             by_person: true,
             by_planner: true,
             writes: Vec::new(),
+            mcp_classes: Vec::new(),
             unread: Vec::new(),
             prompt: String::new(),
             origin: "built-in".to_string(),
@@ -480,12 +499,14 @@ impl Definition {
             spawns: None,
             rounds: None,
             budget: None,
+            goal: None,
             answer: None,
             memory: false,
             checkout: false,
             by_person: true,
             by_planner: true,
             writes: Vec::new(),
+            mcp_classes: Vec::new(),
             unread: Vec::new(),
             prompt: prompt.into(),
             origin: origin.into(),
@@ -626,6 +647,19 @@ impl Definition {
         self
     }
 
+    /// The condition its delegate is judged against, where the definition names one
+    /// (DELEGATE-70).
+    pub fn goal(&self) -> Option<&str> {
+        self.goal.as_deref()
+    }
+
+    /// Judge its delegate against this condition. The caller has trimmed it and held it to
+    /// [`MOST_GOAL_CHARS`]; a word outside that is not a goal, so it is dropped here too.
+    pub fn with_goal(mut self, condition: &str) -> Self {
+        self.goal = Some(condition.trim().to_string()).filter(|goal| is_a_goal(goal));
+        self
+    }
+
     /// The canonical text of the shape its delegate's answer is read by, where the person's own
     /// definition declared one (DELEGATE-65).
     pub fn answer(&self) -> Option<&str> {
@@ -695,6 +729,22 @@ impl Definition {
     /// line into patterns; an empty list is a limit that covers nothing.
     pub fn with_writes(mut self, patterns: Vec<String>) -> Self {
         self.writes.push(patterns);
+        self
+    }
+
+    /// The names of the capability classes a delegate of it is held to (SERVERS-34).
+    pub fn mcp_classes(&self) -> &[String] {
+        &self.mcp_classes
+    }
+
+    /// Hold a delegate of it to the capability class `name` as well as any already named. A name
+    /// the person's settings do not declare covers no tool, which the kernel decides when a
+    /// delegate is started.
+    pub fn with_mcp_class(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        if !self.mcp_classes.contains(&name) {
+            self.mcp_classes.push(name);
+        }
         self
     }
 
@@ -892,6 +942,9 @@ pub struct Narrowing {
     /// The write limits it is held to that its own file did not write, because the one it
     /// replaced did (DELEGATE-28). Empty where its own stand alone.
     pub writes_confined_to: Vec<Vec<String>>,
+    /// The capability classes it is held to that its own file did not name, because the one it
+    /// replaced did (SERVERS-34).
+    pub mcp_classes_held_to: Vec<String>,
     /// Where the definition that cut it down came from.
     pub replaced: String,
 }
@@ -1034,6 +1087,19 @@ impl Definitions {
                 writes.push(limit);
             }
         }
+        // Every class of either is held to, those of the one replaced first.
+        let mcp_classes_held_to: Vec<String> = existing
+            .mcp_classes
+            .iter()
+            .filter(|name| !definition.mcp_classes.contains(name))
+            .cloned()
+            .collect();
+        let mut mcp_classes = existing.mcp_classes.clone();
+        for name in std::mem::take(&mut definition.mcp_classes) {
+            if !mcp_classes.contains(&name) {
+                mcp_classes.push(name);
+            }
+        }
 
         definition.budget = match (definition.budget, existing.budget) {
             (Some(asked), Some(held)) => Some(asked.min(held)),
@@ -1042,8 +1108,12 @@ impl Definitions {
         if definition.answer.is_none() {
             definition.answer = existing.answer.take();
         }
+        if definition.goal.is_none() {
+            definition.goal = existing.goal.take();
+        }
         definition.kind = loaded;
         definition.writes = writes;
+        definition.mcp_classes = mcp_classes;
         definition.tools = tools;
         definition.servers = servers;
         definition.spawns = meet(definition.spawns.as_deref(), existing.spawns.as_deref());
@@ -1061,6 +1131,7 @@ impl Definitions {
             && !no_longer_for_a_person
             && !no_longer_for_a_planner
             && writes_confined_to.is_empty()
+            && mcp_classes_held_to.is_empty()
         {
             return Admitted::AsWritten;
         }
@@ -1073,6 +1144,7 @@ impl Definitions {
             no_longer_for_a_person,
             no_longer_for_a_planner,
             writes_confined_to,
+            mcp_classes_held_to,
             replaced,
         })
     }
@@ -1329,6 +1401,16 @@ impl DelegateId {
 /// `parse` refuses zero. The word is not `d` and digits, so it is never read back as a delegate's
 /// number.
 pub const TURN_NUMBER: &str = "turn";
+
+/// The most characters a delegate's goal may hold, as a task is held (DELEGATE-70).
+pub const MOST_GOAL_CHARS: usize = 4_000;
+
+/// Whether `condition` can be a goal: something once trimmed, and no more than
+/// [`MOST_GOAL_CHARS`] characters.
+pub fn is_a_goal(condition: &str) -> bool {
+    let condition = condition.trim();
+    !condition.is_empty() && condition.chars().count() <= MOST_GOAL_CHARS
+}
 
 /// How a planner names one when it asks about it again, and how a record names the run it
 /// belongs to.
@@ -1661,6 +1743,9 @@ pub struct DelegateSpec {
     /// The limits on the files it may write, read by the run that started it: those of every
     /// delegate above it and those of its own definition (DELEGATE-28).
     writes: Vec<Permissions>,
+    /// The capability classes it is held to, read from the person's settings by the run that
+    /// started it: those of every delegate above it and those of its own definition (SERVERS-34).
+    mcp_classes: Vec<McpClass>,
     task: String,
     capabilities: CapabilitySet,
     /// What its definition asks to hold that the run starting it does not, so the report of its
@@ -1673,6 +1758,13 @@ pub struct DelegateSpec {
     budget: Option<u64>,
     /// Whether its share of the call's `total_budget` lowered `budget` (DELEGATE-69).
     lowered_by_total: bool,
+    /// The condition it is judged against each time it would answer, where the call or its
+    /// definition named one (DELEGATE-70). The call's wins.
+    ///
+    /// Fixed by [`crate::policy::Policy::before_delegate_or_wait`] from the parent's call and a
+    /// definition in the trusted set, and read by nothing that can write it: no method of the spec
+    /// is reachable from the delegate's tools, and nothing it reads is parsed for one.
+    goal: Option<String>,
     /// The place it holds in its tree, and through it the tree, which is the one the delegates it
     /// spawns draw on.
     ///
@@ -1718,12 +1810,17 @@ impl DelegateSpec {
             checkout: definition.asks_for_checkout(),
             answer: definition.answer().map(str::to_string),
             writes: Vec::new(),
+            mcp_classes: Vec::new(),
             task: task.into(),
             capabilities,
             without: Vec::new(),
             rounds,
             budget: definition.budget(),
             lowered_by_total: false,
+            goal: definition
+                .goal()
+                .filter(|_| definition.answer().is_none())
+                .map(str::to_string),
             place: std::sync::Arc::new(place),
             holds: Confidentiality::Public,
         }
@@ -1811,6 +1908,18 @@ impl DelegateSpec {
         self
     }
 
+    /// Judge it against the condition the `spawn_agent` call named, in place of its definition's,
+    /// where the call named one (DELEGATE-70). `None` leaves the definition's.
+    ///
+    /// Set by the kernel from the call's own field once the integrity gate has passed, never from
+    /// a word a delegate or a processor wrote.
+    pub(crate) fn judged_by_call(mut self, goal: Option<String>) -> Self {
+        if goal.is_some() {
+            self.goal = goal;
+        }
+        self
+    }
+
     /// Meet the names its definition allowed it to start with those the run that started it may,
     /// so a list further down can shorten what is above it and never lengthen it (DELEGATE-30).
     pub(crate) fn spawning_within(mut self, above: Option<&[String]>) -> Self {
@@ -1825,6 +1934,15 @@ impl DelegateSpec {
 
     pub(crate) fn write_limits(&self) -> &[Permissions] {
         &self.writes
+    }
+
+    pub(crate) fn classed(mut self, classes: Vec<McpClass>) -> Self {
+        self.mcp_classes = classes;
+        self
+    }
+
+    pub(crate) fn mcp_classes(&self) -> &[McpClass] {
+        &self.mcp_classes
     }
 
     pub(crate) fn holds(&self) -> Confidentiality {
@@ -1968,6 +2086,15 @@ impl DelegateSpec {
         self.budget
     }
 
+    /// The condition it is judged against each time it would answer, where the call or its
+    /// definition named one (DELEGATE-70). `None` is a delegate that ends when it answers.
+    ///
+    /// A condition is never an instruction to the kernel: it is read to the judge and said back to
+    /// the delegate, and it widens no kind, tool, server, checkout, round bound or budget.
+    pub fn goal(&self) -> Option<&str> {
+        self.goal.as_deref()
+    }
+
     /// The delegate as the audit trail describes it: what it is and what it holds, never the
     /// task, which can be long.
     pub fn describe(&self) -> String {
@@ -2051,6 +2178,34 @@ pub enum Finish {
     /// Its thread ended without handing anything back, so neither its time nor its rounds are
     /// known.
     Lost,
+}
+
+/// How a delegate's goal ended, as the trail names it: a fixed kind and nothing the judge said.
+///
+/// The judge's last reason is model text, so the record carries the kind and a count of rounds and
+/// never the reason (TRACE-2, TRACE-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoalEnded {
+    /// The judge said the condition held.
+    Met,
+    /// The judge said the condition could never hold.
+    Never,
+    /// The delegate stopped before the condition held.
+    GaveUp,
+    /// The delegate's token budget was spent before the condition held.
+    BudgetSpent,
+}
+
+impl GoalEnded {
+    /// The fixed words the trail uses.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Met => "its goal was met",
+            Self::Never => "its goal can never be met",
+            Self::GaveUp => "it gave up on its goal",
+            Self::BudgetSpent => "it spent its token budget before its goal was met",
+        }
+    }
 }
 
 /// The routing field a person's line names a definition under, where the line addressed one.
@@ -2551,6 +2706,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -2582,6 +2738,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -3041,6 +3198,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3147,6 +3305,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3197,6 +3356,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3242,6 +3402,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3714,6 +3875,37 @@ mod tests {
         );
     }
 
+    /// SERVERS-34: a replacement naming no class keeps the one the definition it replaced names,
+    /// and one naming another is held to both, so a later definition can neither drop a class nor
+    /// swap a narrow one for a wider one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_cannot_take_a_capability_class_away() {
+        let named = |class: &str| {
+            Definition::from_file("fixer", "fixes", Kind::Worker, None, "", "")
+                .with_mcp_class(class)
+        };
+        let mut definitions = Definitions::default();
+        definitions.insert(named("reading"));
+        definitions.insert(Definition::from_file(
+            "fixer",
+            "fixes",
+            Kind::Worker,
+            None,
+            "",
+            "",
+        ));
+        let kept = definitions.get("fixer").expect("the replacement");
+        assert_eq!(kept.mcp_classes(), ["reading".to_string()]);
+
+        definitions.insert(named("writing"));
+        let both = definitions.get("fixer").expect("the second replacement");
+        assert_eq!(
+            both.mcp_classes(),
+            ["reading".to_string(), "writing".to_string()]
+        );
+    }
+
     /// DELEGATE-28: a write limit is met as the tools are. A replacement writing none keeps the
     /// one the definition it replaced wrote and is reported as narrowed, one writing its own is
     /// held to both, and one repeating the limit is admitted as written because it changed
@@ -3754,6 +3946,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: vec![limit(&["docs/**"])],
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -3832,6 +4025,112 @@ mod tests {
         );
     }
 
+    /// DELEGATE-70: a later definition of the same name that names no goal keeps the one the
+    /// earlier definition named, so a project or plugin file of that name cannot lift the
+    /// condition the person's own file holds its delegate to.
+    ///
+    /// Rejects: a merge that takes the later definition's absent goal in place of the earlier one.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_naming_no_goal_keeps_the_goal_of_the_one_it_replaces() {
+        let mut definitions = Definitions::default();
+        definitions.insert(
+            Definition::from_file("shipper", "home", Kind::Reader, None, "", "~/a.md")
+                .with_goal("the change is pushed"),
+        );
+
+        definitions.insert(Definition::from_file(
+            "shipper",
+            "project",
+            Kind::Reader,
+            None,
+            "",
+            ".b.md",
+        ));
+        assert_eq!(
+            definitions.get("shipper").expect("selectable").goal(),
+            Some("the change is pushed"),
+            "a later definition naming no goal lifted the earlier one"
+        );
+
+        definitions.insert(Definition::from_file(
+            "shipper",
+            "again",
+            Kind::Reader,
+            None,
+            "",
+            ".c.md",
+        ));
+        assert_eq!(
+            definitions.get("shipper").expect("selectable").goal(),
+            Some("the change is pushed"),
+            "a third definition naming no goal lifted the one the first two kept"
+        );
+    }
+
+    /// DELEGATE-70: a goal only judges, it grants nothing, so a later definition naming its own
+    /// goal is the one in force, as its body is.
+    ///
+    /// Rejects: a merge that keeps the earlier goal over the later definition's own.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_naming_a_goal_replaces_the_goal_of_the_one_it_replaces() {
+        let mut definitions = Definitions::default();
+        definitions.insert(
+            Definition::from_file("shipper", "home", Kind::Reader, None, "", "~/a.md")
+                .with_goal("the change is pushed"),
+        );
+        definitions.insert(
+            Definition::from_file("shipper", "project", Kind::Reader, None, "", ".b.md")
+                .with_goal("a pull request is open"),
+        );
+
+        assert_eq!(
+            definitions.get("shipper").expect("selectable").goal(),
+            Some("a pull request is open"),
+            "the earlier goal outlived a later definition's own"
+        );
+    }
+
+    /// DELEGATE-70: a delegate whose answer is read by a shape is not judged, so a later
+    /// definition that adds an answer shape to a definition holding a goal leaves the spec with
+    /// no goal, though the definition still names one.
+    ///
+    /// Rejects: a spec that carries the goal of a definition that also declares an answer shape.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_adding_an_answer_shape_leaves_the_spec_without_a_goal() {
+        let mut definitions = Definitions::default();
+        definitions.insert(
+            Definition::from_file("shipper", "home", Kind::Reader, None, "", "~/a.md")
+                .with_goal("the change is pushed"),
+        );
+        definitions.insert(
+            Definition::from_file("shipper", "project", Kind::Reader, None, "", ".b.md")
+                .with_answer("{\"verdict\":[\"pass\",\"fail\"]}"),
+        );
+
+        let definition = definitions.get("shipper").expect("selectable");
+        assert_eq!(
+            definition.goal(),
+            Some("the change is pushed"),
+            "the replaced definition's goal was not carried over"
+        );
+        let spec = DelegateSpec::new(
+            DelegateId::nth(1),
+            definition,
+            "read something",
+            Kind::Reader.capabilities(),
+            60,
+            a_place(),
+        );
+        assert_eq!(
+            spec.goal(),
+            None,
+            "a delegate with an answer shape was given a goal"
+        );
+    }
+
     /// CHECKOUT-2: a checkout is met as the kind is. A replacement asking for none keeps the one
     /// the definition it replaced asked for, and is reported as narrowed, and one asking for a
     /// checkout its replaced definition did not is admitted as written, because a checkout gives
@@ -3869,6 +4168,7 @@ mod tests {
                 no_longer_for_a_person: false,
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
+                mcp_classes_held_to: Vec::new(),
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -3943,6 +4243,7 @@ mod tests {
                         no_longer_for_a_person: no_person,
                         no_longer_for_a_planner: no_planner,
                         writes_confined_to: Vec::new(),
+                        mcp_classes_held_to: Vec::new(),
                         replaced: "~/a.md".to_string(),
                     })
                 ),

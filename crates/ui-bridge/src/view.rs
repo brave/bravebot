@@ -46,6 +46,16 @@ impl Acting<'_> {
     }
 }
 
+/// A call's event data as its row holds it: without the `delegate` a delegate's call carries, which
+/// is for an editor (ACP-23) and which a phone's reader of the row does not accept (PRESENT-1).
+fn activity_row(data: &Value) -> Value {
+    let mut data = data.clone();
+    if let Some(object) = data.as_object_mut() {
+        object.remove("delegate");
+    }
+    data
+}
+
 /// The current control and display state, and the last [`RETAINED_ROWS`] rows in the order each
 /// first appeared. The pending question is kept apart from the rows, so it is never left out of a
 /// snapshot.
@@ -237,7 +247,11 @@ impl View {
             "narration" => RowKind::Narration,
             "quarantined" => RowKind::Quarantined,
             "tool.started" => {
-                let row = self.row(RowKind::Activity, Some(event.name), event.data.clone());
+                let row = self.row(
+                    RowKind::Activity,
+                    Some(event.name),
+                    activity_row(&event.data),
+                );
                 // The call id is the engine's dispatch counter, written by the bridge, never by
                 // content. A start without one is not waited on.
                 if let Some(call) = event.data["call"].as_u64() {
@@ -253,7 +267,7 @@ impl View {
                 // The whole text of a write and the lines a command printed are for an editor and
                 // stay out of the row, so a snapshot holds the hunks and the counts and not every
                 // file written twice over or a log of two thousand lines for each call.
-                let mut data = event.data.clone();
+                let mut data = activity_row(&event.data);
                 if let Some(object) = data.as_object_mut() {
                     object.remove("writtenText");
                     object.remove("output");
