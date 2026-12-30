@@ -6,6 +6,7 @@
 //!
 //! Events carry labels and decisions, never slot contents.
 
+use crate::board::Progress;
 use crate::capability::Capability;
 use crate::delegate::DelegateId;
 use crate::label::Label;
@@ -109,6 +110,10 @@ pub enum Event {
         to: Label,
         reason: &'static str,
     },
+    /// A task of the team board ended and another task declares it as a dependency
+    /// (DELEGATE-73). Informational: the board's statuses decide what starts, and nothing reads
+    /// this back to decide anything.
+    DependencyProgress(Progress),
     /// A field was checked immediately before an effect fired.
     ActionField {
         tool: String,

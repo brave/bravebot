@@ -3071,7 +3071,8 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     for (at, task_id, refusal) in refused_now {
         // A task set aside for good gives up its place in a pool.
         state.team_pools.release(&task_id);
-        conversation.board_mut().refused(at);
+        let settled = conversation.board_mut().refused(at);
+        policy.record_dependency_progress(settled);
         reporter.save_board(conversation.stored_board());
         state.refused_tasks.push((task_id, refusal));
     }

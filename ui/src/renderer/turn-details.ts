@@ -155,6 +155,8 @@ export function auditDescription(event: Record<string, unknown>, pictured: Recor
     case 'slot_written': return { title: 'Slot written', detail: text(event.slot) }
     case 'slot_deferred': return { title: 'File reserved for later reading', detail: shown('origin') || shown('slot') }
     case 'declassified': return { title: 'Data authorized for release', detail: shown('reason') }
+    case 'dependency_progress': return { title: 'Dependency progress (informational)',
+      detail: `${text(event.dependent)} depends on ${text(event.dependency)} · ${text(event.status)} · attempt ${Number(event.attempt) || 0}` }
     default: return { title: 'Audit event', detail: text(event.kind) }
   }
 }

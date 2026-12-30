@@ -2342,12 +2342,16 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     || delegate_end::used_its_bound(ran, limit, tokens)
                     || delegate_end::goal_not_met(delegated.had_goal, delegated.goal.as_ref())
                 {
-                    true => conversation.board_mut().stopped(id),
+                    true => {
+                        let settled = conversation.board_mut().stopped(id);
+                        policy.record_dependency_progress(settled);
+                    }
                     false => {
                         conversation.mail().finished();
-                        conversation
+                        let settled = conversation
                             .board_mut()
                             .finished(id, delegated.report.clone());
+                        policy.record_dependency_progress(settled);
                     }
                 }
                 if policy.swarm() && !conversation.board().is_empty() {
@@ -2454,10 +2458,11 @@ fn collect_delegates<S: Sink, R: Reporter>(
             }
             Err(_) => {
                 conversation.mail().ended(id);
-                match stop.was_honoured() {
+                let settled = match stop.was_honoured() {
                     true => conversation.board_mut().stopped(id),
                     false => conversation.board_mut().failed(id),
-                }
+                };
+                policy.record_dependency_progress(settled);
                 if policy.swarm() && !conversation.board().is_empty() {
                     reporter.save_board(conversation.stored_board());
                     reporter.board_changed(conversation.board().snapshot());
@@ -9355,11 +9360,35 @@ mod tests {
                 )
                 .expect("collected");
             });
+            // Each way a delegate comes back settles its dependent once (DELEGATE-73).
+            let task = &conversation.board().tasks()[0];
+            assert_eq!(
+                dependency_records(&sink),
+                [("b".to_string(), "a".to_string(), task.status(), 1)]
+            );
             (
                 conversation.board().tasks()[0].status(),
                 conversation.board().next_ready(),
             )
         }
+    }
+
+    /// The dependency records a trail holds, as dependent, dependency, status and attempt.
+    fn dependency_records(
+        sink: &bravebot_core::event::RecordingSink,
+    ) -> Vec<(String, String, bravebot_core::board::Status, u32)> {
+        sink.events()
+            .iter()
+            .filter_map(|event| match event {
+                bravebot_core::event::Event::DependencyProgress(progress) => Some((
+                    progress.dependent.clone(),
+                    progress.dependency.clone(),
+                    progress.status,
+                    progress.attempt,
+                )),
+                _ => None,
+            })
+            .collect()
     }
 
     fn goal_ended(outcome: crate::goal::GoalOutcome) -> Option<crate::goal::DelegateGoalResult> {
@@ -9717,6 +9746,16 @@ mod tests {
                 )
                 .expect("collected");
             });
+            // A stopped or failed delegate settles its dependent too (DELEGATE-73).
+            assert_eq!(
+                dependency_records(&sink),
+                [(
+                    "b".to_string(),
+                    "a".to_string(),
+                    conversation.board().tasks()[0].status(),
+                    1
+                )]
+            );
             (
                 conversation.board().tasks()[0].status(),
                 conversation.board().next_ready(),

@@ -765,6 +765,11 @@ given a different meaning, so a caller reading the fields it knows keeps working
 (CLI-28) is such a field: the reply as a JSON value when the run was given `--output-schema`, and
 `null` otherwise.
 
+`dependency_progress` is another: an array of the dependency records of
+[DELEGATE-73](delegation.md#DELEGATE-73), in the order the driver wrote them, each holding
+`dependent`, `dependency`, `status`, `attempt` and `source`. A run with no such record gives an
+empty array.
+
 `delegates` is another: the number of delegates the run started, its delegates' own delegates
 included, as the driver counted them when it started each one. One `spawn_agent` call can start
 several with `each`, so the number of `spawn_agent` entries in the calls is not this count. A run
@@ -805,6 +810,7 @@ what may change, every field is either frozen by accident or broken without warn
 `verified-by: bravebot_cli::json::content_cannot_break_out_of_the_object_it_is_written_in`
 `verified-by: bravebot_cli::json::a_run_says_how_many_delegates_it_started_apart_from_its_calls`
 `verified-by: bravebot_cli::json::silent_is_written_as_a_boolean_field`
+`verified-by: bravebot_cli::json::a_settled_dependency_is_streamed_and_listed_in_the_result_object`
 `verified-by: bravebot_cli::running::a_manifest_answer_from_an_unvouched_file_is_never_marked_silent`
 `verified-by: bravebot_cli::progress::every_delegate_the_driver_starts_is_counted_however_many_calls_started_them`
 `verified-by: bravebot_cli::running::a_result_object_counts_every_delegate_one_call_started`
@@ -1876,6 +1882,9 @@ line, to stdout as each of these happens, in the order they happen:
   for each entry of `calls`;
 - a gate refuses something: `event` is `refusal`, with `gate`, `principle` and `reason` as CLI-12
   gives them for each entry of `refusals`;
+- a task another depends on ends: `event` is `dependency_progress`, with `dependent`,
+  `dependency`, `status`, `attempt` and `source` as CLI-12 gives them for each entry of
+  `dependency_progress`;
 - the run's cumulative token usage changes, which is when a model request finishes: `event` is
   `usage`, with `tokens` holding the counts CLI-12 gives under that name. A report that leaves the
   counts as they were is not an event. The event of a finished model request also holds `request`,
@@ -1929,6 +1938,7 @@ would otherwise receive several lines it never expected.
 `verified-by: bravebot_cli::json::an_event_carries_the_fields_the_result_object_carries_for_the_same_thing`
 `verified-by: bravebot_cli::json::a_refusal_is_streamed_when_the_gate_takes_it`
 `verified-by: bravebot_cli::json::a_run_without_a_stream_writes_no_events`
+`verified-by: bravebot_cli::json::a_settled_dependency_is_streamed_and_listed_in_the_result_object`
 
 <a id="CLI-25"></a>
 ### CLI-25: a one-shot run is written down, and `--resume` and `--continue` carry one on with a task

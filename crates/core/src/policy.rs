@@ -7757,6 +7757,14 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record the dependencies an ended task settled, one record each (DELEGATE-73). The board
+    /// made each record from its own ids, statuses and attempt numbers.
+    pub fn record_dependency_progress(&mut self, settled: Vec<crate::board::Progress>) {
+        for progress in settled {
+            self.sink.emit(Event::DependencyProgress(progress));
+        }
+    }
+
     /// Record that the driver started the delegate `delegate` for the task `task` of the board
     /// (DELEGATE-47). The id is one the board accepted, so it holds only ASCII letters, digits, `.`,
     /// `_` and `-` ([`crate::board::valid_id`]). Nothing of the task's title or instruction is in it.

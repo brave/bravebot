@@ -2363,6 +2363,41 @@ turn's bounds. A change of target uses the same checks. The decision reads no re
 `verified-by: bravebot_agent::turn::a_delegate_the_person_stopped_leaves_its_task_stopped_and_its_dependent_waiting`
 `verified-by: bravebot_agent::turn::a_delegate_whose_goal_was_not_met_leaves_its_task_stopped_and_one_that_met_it_finished`
 
+<a id="DELEGATE-73"></a>
+### DELEGATE-73: the trail records how each dependency of a task ended, in the driver's facts only
+
+When a task another task depends on ends `finished`, `failed` or `stopped`, the driver writes one
+record of the kind `dependency_progress` for each task that declares the dependency. A task with no
+dependent writes none. A retry that ends again writes new records, and no record is changed or
+removed. Restoring a board when a session is resumed writes none.
+
+A record holds the dependent's task id, the dependency's task id, the status the dependency ended
+with, the attempt that ended counted from one, and the fixed `source` `driver`. A dependency the
+driver could not start at all has the attempt `0`. It holds no title, instruction, report, message
+or command output, and no text a planner or a delegate wrote other than the two ids, which the board
+accepted only as ids ([DELEGATE-39](#DELEGATE-39)).
+
+The record is informational. No status, start, retry, routing, permission or timing depends on it,
+and no model is sent it ([DELEGATE-38](#DELEGATE-38)). It is written to the audit file with the
+rest of
+the turn's records ([TRACE-4](trace.md#TRACE-4)), is kept when a resumed session reads its trail,
+and is shown by the terminal, the window and the JSON stream ([CLI-12](cli.md#CLI-12),
+[CLI-24](cli.md#CLI-24)). A stored record whose ids are not task ids, or whose status is not one a
+task ends with, is not read back.
+
+**Why.** The trail records each start the driver makes from the board
+([DELEGATE-47](#DELEGATE-47)) and not what a task's end meant for the tasks waiting on it, so a
+person reading it could not tell why a dependent started or stayed waiting. Delegate text is kept
+out: the trail holds no content ([TRACE-2](trace.md#TRACE-2)).
+
+`verified-by: bravebot_core::board::an_ended_task_gives_one_record_to_each_task_that_depends_on_it`
+`verified-by: bravebot_agent::team_board::a_finished_dependency_is_recorded_in_the_boards_own_words`
+`verified-by: bravebot_agent::team_board::a_task_whose_dependency_failed_is_never_started`
+`verified-by: bravebot_agent::team_board::a_task_refused_for_good_does_not_hold_back_the_independent_tasks_listed_after_it`
+`verified-by: bravebot_agent::turn::a_delegate_the_person_stopped_leaves_its_task_stopped_and_its_dependent_waiting`
+`verified-by: bravebot_session::audit::a_stored_dependency_record_is_labelled_and_holds_only_the_boards_own_words`
+`verified-by: bravebot_cli::json::a_settled_dependency_is_streamed_and_listed_in_the_result_object`
+
 <a id="DELEGATE-39"></a>
 ### DELEGATE-39: a board with a cycle, an unknown id or a repeated id is refused when it is written
 

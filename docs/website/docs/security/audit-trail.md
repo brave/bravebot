@@ -258,6 +258,12 @@ answer, and not that starting the delegate again meets the same ending.
 Each [checkout](../customize/agents.md#a-checkout-of-its-own) made for a delegate, and each one
 removed, is recorded as well.
 
+With [`swarm`](../customize/configuration.md#swarm) on, a task of a board that others depend on gets
+a `dependency_progress` line for each of them when it ends: the two task ids, whether it `finished`,
+`failed` or `stopped`, and which attempt that was, `0` where its delegate could not be started. The
+driver writes it from what it observed, and it holds nothing a delegate reported. It changes nothing:
+which task starts is decided by the board.
+
 The trail has no entry for a delegate's requests. A run with `swarm` on writes them, with each
 answer's label and the token counts, to a [swarm run record](swarm-run-record.md).
 

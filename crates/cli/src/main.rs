@@ -2173,6 +2173,7 @@ fn run_and_report(
                     calls: reporter.calls(),
                     delegates: reporter.delegates(),
                     refusals: &with_declined(refusals(sink.recorded()), &declined),
+                    dependency_progress: &finish::dependency_progress(sink.recorded()),
                     notices: &outcome.notices,
                     structured: structured.as_deref(),
                 })
@@ -2570,6 +2571,7 @@ fn report_a_failed_turn(
             finish::Ran {
                 calls: reporter.calls(),
                 delegates: reporter.delegates(),
+                dependency_progress: &finish::dependency_progress(sink.recorded()),
             },
             &with_declined(refusals(sink.recorded()), declined),
             reporter.notices(),

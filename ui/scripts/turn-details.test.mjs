@@ -81,7 +81,13 @@ test('structured decisions explain refusals without interpreting arbitrary prose
   assert.match(auditDescription(routing).title, /Untrusted data/)
   assert.doesNotMatch(auditDescription({ ...routing, role: 'content' }).title, /destination/)
   assert.deepEqual(auditDescription({ kind: 'future_event' }), { title: 'Audit event', detail: 'future_event' })
-  for (const kind of ['gate_passed', 'gate_blocked', 'observed', 'slot_written', 'slot_deferred', 'declassified', 'action_field']) assert.notEqual(auditDescription({ kind }).title, 'Audit event')
+  for (const kind of ['gate_passed', 'gate_blocked', 'observed', 'slot_written', 'slot_deferred', 'declassified', 'action_field', 'dependency_progress']) assert.notEqual(auditDescription({ kind }).title, 'Audit event')
+})
+
+test('a dependency record is named informational and is not drawn as a refusal', () => {
+  const record = { kind: 'dependency_progress', source: 'driver', informational: true, dependent: 'test', dependency: 'build', status: 'failed', attempt: 2, refusal: false }
+  assert.equal(isRefusal(record), false)
+  assert.deepEqual(auditDescription(record), { title: 'Dependency progress (informational)', detail: 'test depends on build · failed · attempt 2' })
 })
 
 test('the verdict decides a refusal, and an unreadable one is drawn as a refusal rather than dropped', () => {
