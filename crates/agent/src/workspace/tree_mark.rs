@@ -308,6 +308,37 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// TRACE-14. A name that is not text is left out and counted, so it is never listed as the
+    /// file whose name is its lossy rendering.
+    ///
+    /// Rejects rendering names with `to_string_lossy`, which lists both under one text and says
+    /// the list is complete. The marks are built in memory, since macOS refuses to make the file.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_text_is_counted_and_not_listed_as_its_lookalike() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let root = PathBuf::from("/workspace");
+        let holding = |names: &[&[u8]]| TreeMark {
+            files: Some(
+                names
+                    .iter()
+                    .map(|name| (root.join(OsStr::from_bytes(name)), (1, None)))
+                    .collect(),
+            ),
+            unread: false,
+        };
+        let later = holding(&[b"tool-\xff", "tool-\u{FFFD}".as_bytes()]);
+        assert_eq!(
+            holding(&[]).changed(&later, &root),
+            Changed {
+                paths: vec!["tool-\u{FFFD}".to_string()],
+                omitted: 1,
+                complete: false,
+            }
+        );
+    }
+
     #[test]
     fn a_tree_past_the_bound_reports_no_change() {
         let root = tree("bound");
