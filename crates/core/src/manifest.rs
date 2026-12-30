@@ -32,6 +32,7 @@
 //! - [`Tier::Act`] changes something or shows something. These are the only steps with a
 //!   consequence outside the slot store, and they are the ones a person endorses.
 
+use crate::block_rules;
 use crate::slot::SlotId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -1323,13 +1324,25 @@ pub(crate) fn validate(draft: &Draft) -> Result<Manifest, ManifestError> {
 /// The walk has already read the steps as one list, which holds each pass of a `repeat` to every
 /// read and processor before the first action. Only what the list cannot say is checked here.
 fn check_blocks(steps: &[Step], blocks: &[Block]) -> Result<(), ManifestError> {
-    const MISPLACED: &str = "a block holds no steps, or its steps are not the plan's next ones";
+    let held: Vec<block_rules::Held> = steps
+        .iter()
+        .map(|step| block_rules::Held {
+            kind: block_rules::kind_of(step.tool),
+            out: step.out_slot.as_ref().map(|slot| slot.as_str().to_string()),
+            reads: step
+                .reads
+                .iter()
+                .map(|slot| slot.as_str().to_string())
+                .collect(),
+        })
+        .collect();
     let mut after = 0;
     for block in blocks {
         let span = block.span();
         let refused = |step: usize, why: &'static str| ManifestError::InBlock { step, why };
         if span.start < after || span.is_empty() || span.end > steps.len() {
-            return Err(refused(span.start, MISPLACED));
+            let (step, why) = block_rules::misplaced(span.start);
+            return Err(refused(step, why));
         }
         after = span.end;
         match block {
@@ -1342,34 +1355,10 @@ fn check_blocks(steps: &[Step], blocks: &[Block]) -> Result<(), ManifestError> {
                         "a parallel block holds 1 to 8 branches and runs 1 to 8 at once",
                     ));
                 }
-                let mut next = span.start;
-                for branch in branches {
-                    if branch.start != next || branch.is_empty() {
-                        return Err(refused(branch.start, MISPLACED));
-                    }
-                    next = branch.end;
-                    for index in branch.clone() {
-                        let step = &steps[index];
-                        if !matches!(step.tool, "read_file" | "list_files" | "search" | "process") {
-                            return Err(refused(
-                                index,
-                                "a branch holds only FILE_READ, FILE_LIST, FILE_SEARCH and \
-                                 TRANSFORM",
-                            ));
-                        }
-                        let from_another = step.reads.iter().any(|slot| {
-                            steps[span.start..branch.start]
-                                .iter()
-                                .any(|other| other.out_slot.as_ref() == Some(slot))
-                        });
-                        if from_another {
-                            return Err(refused(
-                                index,
-                                "a branch reads only what was written before the block or \
-                                 earlier in itself",
-                            ));
-                        }
-                    }
+                if let Some((step, why)) =
+                    block_rules::parallel_refused(&held, span.start, branches)
+                {
+                    return Err(refused(step, why));
                 }
             }
             Block::Repeat {
@@ -1389,17 +1378,9 @@ fn check_blocks(steps: &[Step], blocks: &[Block]) -> Result<(), ManifestError> {
                         "the file a repeat waits for is a path inside the workspace",
                     ));
                 }
-                for index in body.clone() {
-                    if !matches!(
-                        steps[index].tool,
-                        "read_file" | "list_files" | "search" | "process" | "write_file"
-                    ) {
-                        return Err(refused(
-                            index,
-                            "a repeat holds only FILE_READ, FILE_LIST, FILE_SEARCH, TRANSFORM \
-                             and FILE_WRITE",
-                        ));
-                    }
+                if let Some((step, why)) = block_rules::repeat_refused(&held, body.start, body.end)
+                {
+                    return Err(refused(step, why));
                 }
             }
         }
