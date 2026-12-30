@@ -44,6 +44,9 @@ bravebot-skus = { path = "../skus", features = ["test-hosts"] }
 # binary against a stand-in can see the level the body asks for. Already in the lockfile for the client
 # that writes the frames.
 ruzstd.workspace = true
+# Writes the opencode database the `sessions import opencode` test reads. Already in the lockfile
+# for the session crate.
+rusqlite.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]

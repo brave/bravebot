@@ -75,6 +75,10 @@ pkcs8 = { version = "0.10", default-features = false, features = ["encryption", 
 # (alloc, dev_urandom_fallback), through rustls-webpki, so the lock gains the one line saying
 # bravebot-skus uses it and nothing is built twice.
 ring = "0.17.14"
+# Reads opencode's session database for `sessions import opencode` (SESSION-32). `bundled` compiles
+# SQLite's C source in, so no target needs a system library; the default statement cache and wasm
+# backend are off. The alternative is running the `sqlite3` program, which Windows does not ship.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 rustix = "1"
 # Compares a client certificate's public key with its private key (`CertifiedKey::keys_match`),
 # which returns an error where the stand-in connection NET-11 used to rely on panicked, and a panic

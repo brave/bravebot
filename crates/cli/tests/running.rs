@@ -20737,9 +20737,8 @@ fn sessions_rm_refuses_a_running_session_and_removes_a_stopped_one() {
     assert!(said(&output).1.contains("No background session"));
 }
 
-/// SESSION-32: a person copies a Claude Code session of a workspace in. Listing writes nothing, the
-/// named session is written once and a second run leaves it alone, and opencode's, which this build
-/// cannot read, is refused by name without touching the state directory.
+/// SESSION-32: a person copies a Claude Code session of a workspace in. Listing writes nothing, and
+/// the named session is written once and a second run leaves it alone.
 #[test]
 fn a_claude_code_session_is_copied_once_and_only_when_asked() {
     const CLAUDE_SESSION: &str = "6b1d3f5a-0000-4000-8000-000000000042";
@@ -20819,11 +20818,6 @@ fn a_claude_code_session_is_copied_once_and_only_when_asked() {
     ));
     assert!(out.contains("(already copied)"), "{out}");
 
-    let output = bravebot(&home.path, &[], &["sessions", "import", "opencode"]);
-    assert!(!output.status.success());
-    assert!(said(&output).1.contains("database"), "{}", said(&output).1);
-    assert_eq!(records(), 1);
-
     let output = bravebot(
         &home.path,
         &[],
@@ -20838,6 +20832,150 @@ fn a_claude_code_session_is_copied_once_and_only_when_asked() {
     );
     assert!(!output.status.success());
     assert!(said(&output).1.contains("No Claude Code session"));
+}
+
+/// SESSION-32: `sessions import opencode` reads the database under opencode's data directory, or
+/// the one `OPENCODE_DB` names, writes a record only for a session a person named, and says a
+/// database it cannot read is one.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_opencode_session_is_listed_and_copied_from_its_database() {
+    let home = Scratch::new("sessions-import-opencode");
+    let work = home.path.join("work");
+    let data = home.path.join(".local/share/opencode");
+    std::fs::create_dir_all(&work).expect("create the workspace");
+    std::fs::create_dir_all(&data).expect("create opencode's directory");
+    let work = work.canonicalize().expect("canonical workspace");
+    let project = work.to_str().expect("utf-8");
+
+    let db = rusqlite::Connection::open(data.join("opencode.db")).expect("create a database");
+    db.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, directory text,
+             time_created integer, time_updated integer);
+         CREATE TABLE session_message (id text PRIMARY KEY, session_id text, type text,
+             seq integer, data text);",
+    )
+    .expect("create the tables");
+    db.execute(
+        "INSERT INTO session_v2 VALUES ('ses_0a1b2c3d4e', NULL, ?1, 1791000000000, 1791000000000)",
+        [project],
+    )
+    .expect("insert a session");
+    db.execute(
+        "INSERT INTO session_message VALUES ('msg_1', 'ses_0a1b2c3d4e', 'user', 1, ?1)",
+        [serde_json::json!({"text": "rename the parser"}).to_string()],
+    )
+    .expect("insert a message");
+    drop(db);
+
+    let import = |env: &[(&str, &str)], extra: &[&str]| {
+        let mut args = vec!["sessions", "import", "opencode", "--project", project];
+        args.extend_from_slice(extra);
+        bravebot(&home.path, env, &args)
+    };
+
+    let (out, err) = said(&import(&[], &[]));
+    assert!(
+        out.contains("ses_0a1b2c3d4e") && out.contains("rename the parser"),
+        "{out} {err}"
+    );
+    assert!(!home.path.join(".bravebot/sessions").exists(), "{out}");
+
+    let (out, err) = said(&import(&[], &["ses_0a1b"]));
+    assert!(out.contains("opencode-ses_0a1b2c3d4e"), "{out} {err}");
+    let (out, _) = said(&import(&[], &["--all"]));
+    assert!(out.contains("already here"), "{out}");
+
+    std::fs::write(data.join("other.db"), "not a database").expect("write");
+    let output = import(&[("OPENCODE_DB", "other.db")], &[]);
+    assert!(!output.status.success());
+    let err = said(&output).1;
+    assert!(
+        err.contains("Could not read") && err.contains("other.db"),
+        "{err}"
+    );
+}
+
+/// SESSION-32: resuming an imported session sends a model none of the other program's words, not
+/// even the title taken from them, under the system message and tools a new session has, and the
+/// copy brings no trust or grant with it.
+///
+/// Rejects: a copy whose words are its conversation and not its archive, and one that records a
+/// trust map or a grant.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_resumed_opencode_copy_sends_none_of_its_words_and_carries_no_trust() {
+    let gateway = a_gateway(r#"["tools"]"#, answered("a reply"));
+    let scratch = Scratch::new("sessions-import-resume").with_settings(&settings_for(&gateway));
+    let work = a_checkout_of_its_own_under(&scratch.path)
+        .canonicalize()
+        .expect("canonical workspace");
+    let data = scratch.path.join(".local/share/opencode");
+    std::fs::create_dir_all(&data).expect("create opencode's directory");
+
+    let db = rusqlite::Connection::open(data.join("opencode.db")).expect("create a database");
+    db.execute_batch(
+        "CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, directory text,
+             time_created integer, time_updated integer);
+         CREATE TABLE session_message (id text PRIMARY KEY, session_id text, type text,
+             seq integer, data text);",
+    )
+    .expect("create the tables");
+    db.execute(
+        "INSERT INTO session_v2 VALUES ('ses_resume', NULL, ?1, 1791000000000, 1791000000000)",
+        [work.to_str().expect("utf-8")],
+    )
+    .expect("insert a session");
+    for (seq, kind, said) in [
+        (1, "user", serde_json::json!({"text": "IMPORTED-QUESTION"})),
+        (
+            2,
+            "assistant",
+            serde_json::json!({"content": [
+                {"type": "tool", "state": {"output": "IMPORTED-RESULT"}},
+                {"type": "text", "text": "IMPORTED-ANSWER"},
+            ]}),
+        ),
+    ] {
+        db.execute(
+            "INSERT INTO session_message VALUES (?1, 'ses_resume', ?2, ?3, ?4)",
+            (format!("msg_{seq}"), kind, seq, said.to_string()),
+        )
+        .expect("insert a message");
+    }
+    drop(db);
+
+    let (out, err) = said(&bravebot(
+        &scratch.path,
+        &[],
+        &["sessions", "import", "opencode", "--all"],
+    ));
+    let id = "opencode-ses_resume";
+    assert!(out.contains(id), "{out} {err}");
+    let project = std::fs::read_dir(scratch.path.join(".bravebot/sessions"))
+        .expect("the sessions")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.is_dir())
+        .expect("the workspace's records");
+    let record: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(project.join(format!("{id}.json"))).expect("the record"),
+    )
+    .expect("a record is JSON");
+    for field in ["trust", "programs", "directories"] {
+        let held = &record[field];
+        assert!(
+            held.is_null() || held.as_array().is_some_and(Vec::is_empty),
+            "{field}: {held}"
+        );
+    }
+
+    let fresh = the_first_request_of_a_process(&gateway, &scratch, &["--incognito", "-p", "NEXT"]);
+    let resumed =
+        the_first_request_of_a_process(&gateway, &scratch, &["--resume", id, "-p", "NEXT"]);
+    assert!(!resumed.contains("IMPORTED"), "{resumed}");
+    assert_eq!(the_standing_prefix(&resumed), the_standing_prefix(&fresh));
 }
 
 /// LAYER-3: `sessions import claude-code` draws the directory it found no sessions for and the
