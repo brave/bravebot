@@ -20,7 +20,7 @@ workspace = true
 # without its `link` feature, since nothing here pairs, and a build of this package must never be
 # made together with one that wants `link`: `contrib/check-wasm-graph.py` names this package alone.
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-bravebot-session-client = { path = "../session-client", default-features = false }
+bravebot-session-client = { path = "../session-client", default-features = false, features = ["raw"] }
 # Without `std`, which brings in the `futures` crates the promises below do not need from it.
 js-sys = { version = "0.3", default-features = false }
 serde = { workspace = true }

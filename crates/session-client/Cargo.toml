@@ -17,6 +17,11 @@ replay = ["link"]
 # The phone's pairing and its link, which need the host's key, invitation and proof functions, and so
 # ring and rustls. A client that pairs with no one, such as the desktop's, builds without it.
 link = ["dep:bravebot-listener"]
+# `Client::raw`, which sends a method of any name for tests and diagnosis. Only the WebAssembly
+# binding turns it on, for the host test client's tests; no other build has it, so no other program
+# that links this crate can send a method the typed calls do not. `contrib/check-session-wasm.py`
+# fails where another crate names it.
+raw = []
 default = ["link"]
 
 [dependencies]

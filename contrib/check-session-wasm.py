@@ -13,6 +13,9 @@ another's generator. They are in different lockfiles, so this fails where the ro
 a `wasm-bindgen` release the generator's Cargo.lock does not hold `wasm-bindgen-cli-support` at,
 and where the generator's manifest does not pin that release exactly.
 
+It also fails where a crate other than the binding turns on the session client's `raw` feature,
+which sends a request of any method and is for the binding's tests alone.
+
 Standard library only.
 """
 
@@ -71,6 +74,20 @@ def mismatches(root_lock, generator_lock, manifest):
     return problems
 
 
+def raw_users(manifests):
+    """The crates, other than the WebAssembly binding, whose manifest turns on the session client's
+    `raw` feature, which sends a request of any method. `manifests` maps a path to its text."""
+    users = []
+    for path, text in sorted(manifests.items()):
+        if path == "crates/session-wasm/Cargo.toml":
+            continue
+        for line in text.splitlines():
+            if "bravebot-session-client" in line and re.search(r'raw', line):
+                users.append(path)
+                break
+    return users
+
+
 def selftest():
     def lock(*packages):
         return "".join(
@@ -106,6 +123,17 @@ def selftest():
          ["session-wasm-bindgen/Cargo.toml pins wasm-bindgen-cli-support 0.2.126 and its "
           "lockfile holds ['0.2.127']"]),
     )
+    plain = 'bravebot-session-client = { path = "../session-client" }\n'
+    binding = 'bravebot-session-client = { path = "../session-client", default-features = false, features = ["raw"] }\n'
+    cases += (
+        ("the binding turns raw on", raw_users({"crates/session-wasm/Cargo.toml": binding}), []),
+        ("a crate that does not", raw_users({"crates/session-bindings/Cargo.toml": plain}), []),
+        ("a crate that does", raw_users({"crates/session-bindings/Cargo.toml": binding}),
+         ["crates/session-bindings/Cargo.toml"]),
+        ("a forwarding feature", raw_users({"crates/a/Cargo.toml": 'raw = ["bravebot-session-client/raw"]\n'}),
+         ["crates/a/Cargo.toml"]),
+        ("another crate's raw", raw_users({"crates/a/Cargo.toml": 'serde = { features = ["raw"] }\n'}), []),
+    )
     failed = 0
     for claim, got, expected in cases:
         if got != expected:
@@ -128,6 +156,12 @@ def main():
         (ROOT / GENERATOR / "Cargo.lock").read_text(encoding="utf-8"),
         (ROOT / GENERATOR / "Cargo.toml").read_text(encoding="utf-8"),
     )
+    manifests = {
+        str(path.relative_to(ROOT)): path.read_text(encoding="utf-8")
+        for path in (ROOT / "crates").glob("*/Cargo.toml")
+    }
+    for path in raw_users(manifests):
+        found.append(f"{path} turns on the session client's raw feature, which only the WebAssembly binding may")
     for line in found:
         print(f"check-session-wasm: {line}", file=sys.stderr)
     if found:

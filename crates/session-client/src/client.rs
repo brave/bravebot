@@ -1894,6 +1894,7 @@ impl Client {
     /// refuses a method it does not offer, so it does no more than the calls above
     /// ([CLIENT-23](../../../docs/specs/session-client.md#CLIENT-23)).
     #[doc(hidden)]
+    #[cfg(any(test, feature = "raw"))]
     pub async fn raw(&self, method: &str, params: Value) -> Result_<Value> {
         self.shared
             .request(method, params, RequestOptions::default())

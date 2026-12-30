@@ -328,10 +328,10 @@ The id of a send is made of the time in milliseconds, the count of sends, and 64
 <a id="CLIENT-23"></a>
 ### CLIENT-23: a request of any method can be sent for diagnosis, and it gives no authority the host does not
 
-`Client::raw` sends a request of any method and returns the host's answer or its error. It is public for the bindings and is hidden from the documentation, since it exists for tests and diagnostics. The host answers a method that is not on its allowlist with `not_allowed` ([HOST-3](local-host.md#HOST-3)), so `raw` can do no more than the typed calls and the host allow. The WebAssembly binding exports it so the TypeScript package can send a method in its tests, and the package keeps it in a private field and out of its exports, so no caller of the package reaches it.
+`Client::raw` sends a request of any method and returns the host's answer or its error. It exists for tests and diagnostics, so it is hidden from the documentation and is built only in a test build or with the `raw` feature, which only the WebAssembly binding turns on, and `contrib/check-session-wasm.py` fails where another crate does. The host answers a method that is not on its allowlist with `not_allowed` ([HOST-3](local-host.md#HOST-3)), so `raw` can do no more than the typed calls and the host allow. The WebAssembly binding exports it so the TypeScript package can send a method in its tests, and the package keeps it in a private field and out of its exports, so no caller of the package reaches it.
 
 `verified-by: bravebot_session_client::scenarios::the_shared_scenarios_pass_under_every_chunking`
-`verified-by: by-construction (packages/agent-client/tests/public-surface.test.ts checks that no client of the package has a raw method or a connection and that the package exports neither, and the host's refusal of a method it does not offer is the allowlist of local-host.md)`
+`verified-by: by-construction (contrib/check-session-wasm.py --selftest checks that it names a crate that turns the feature on and one that does not, and packages/agent-client/tests/public-surface.test.ts checks that no client of the package has a raw method or a connection and that the package exports neither, and the host's refusal of a method it does not offer is the allowlist of local-host.md)`
 
 ## Known costs
 
