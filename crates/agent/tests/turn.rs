@@ -2406,6 +2406,22 @@ fn a_planner_reply_that_leaves_a_shown_question_unanswered_declines_it_so_the_de
                 && body.contains("The planner did not answer your question")),
         "the delegate was not told its question went unanswered: {sent:#?}"
     );
+    // The delegate's definition names need_input, so its first request tells it that it may ask
+    // the agent that started it, and not that nobody can answer.
+    let first_of_the_delegate = sent
+        .iter()
+        .find(|body| {
+            body.contains("DELEGATE-TASK-THAT-ASKS") && !body.contains("PROMPT-OF-THE-TURN")
+        })
+        .expect("the delegate made a request");
+    assert!(
+        first_of_the_delegate.contains("call need_input with one question"),
+        "the delegate was not told it may call need_input: {first_of_the_delegate}"
+    );
+    assert!(
+        !first_of_the_delegate.contains("there is nobody to ask"),
+        "the delegate was told nobody can answer it: {first_of_the_delegate}"
+    );
 }
 
 /// DELEGATE-35, CLI-24. A model request a delegate makes reaches the turn's reporter named for that

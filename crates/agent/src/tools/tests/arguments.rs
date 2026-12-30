@@ -5023,6 +5023,68 @@ fn an_answer_given_together_with_kill_is_refused_and_does_neither() {
     );
 }
 
+/// DELEGATE-72: an answer and a `send` given together are refused whole: no advice is sent, the
+/// delegate is not answered, and its question stays open for a later call.
+///
+/// Rejects: the `send` branch of `job_output` returning before the answer is looked at, so the
+/// planner is told the advice was sent while the answer is dropped and the delegate stays parked;
+/// remove the `if arguments.get("answer").is_some()` arm inside the `send` branch.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answer_given_together_with_send_is_refused_and_does_neither() {
+    use bravebot_core::cancel::{Asked, DelegateStop};
+    let scratch = Scratch::new("answer-and-send");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut sink = RecordingSink::new();
+    let mut policy = policy(&mut sink);
+    let stop = DelegateStop::new();
+    let id = bravebot_core::delegate::DelegateId::nth(1);
+    let (parked_tx, parked_rx) = std::sync::mpsc::channel::<()>();
+    let said = std::thread::scope(|scope| {
+        let asking = stop.clone();
+        let delegate = scope.spawn(move || {
+            let began = std::time::Instant::now();
+            asking.ask(
+                "which file?".to_string(),
+                move || began.elapsed() > std::time::Duration::from_secs(10),
+                |_| {
+                    parked_tx.send(()).unwrap();
+                },
+            )
+        });
+        parked_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the delegate parked");
+        let produced = with_tools(&workspace, |tools| {
+            tools.running_delegates.push((id, stop.clone()));
+            job_output(
+                &mut policy,
+                tools,
+                &mut crate::report::IgnoreReports,
+                &json!({"job": "d1", "send": "look in src", "answer": "go on"}),
+            )
+        });
+        let said = told(&mut policy, &produced.text);
+        assert!(
+            stop.open_question().is_some(),
+            "the refused answer closed the question"
+        );
+        assert_eq!(
+            stop.planner_messages_unread(),
+            0,
+            "the advice was sent although the call was refused"
+        );
+        // Release the parked call so the thread ends.
+        stop.request_by_planner();
+        assert_eq!(delegate.join().unwrap(), Asked::Released);
+        said
+    });
+    assert_eq!(
+        said,
+        "refused: send and answer cannot be given together; nothing was sent to d1 and it was not answered."
+    );
+}
+
 /// DELEGATE-72: an answer that cannot be delivered is refused in the driver's words and nothing is
 /// sent: none open, empty, past the limit, or addressed to a name that is not a running delegate.
 ///

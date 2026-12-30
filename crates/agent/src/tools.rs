@@ -15999,8 +15999,16 @@ fn job_output<S: Sink, R: Reporter>(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    // Advice for a delegate is handled before anything is waited for or read (DELEGATE-71).
+    // Advice for a delegate is handled before anything is waited for or read (DELEGATE-71). An
+    // answer in the same call is refused with it, so the answer is not dropped while the planner
+    // is told the advice was sent and the delegate stays parked on its question (DELEGATE-72).
     if let Some(advice) = argument(arguments, "send") {
+        if arguments.get("answer").is_some() {
+            return Produced::problem(format!(
+                "refused: send and answer cannot be given together; nothing was sent to {name} \
+                 and it was not answered."
+            ));
+        }
         return send_to_a_delegate(policy, tools, &name, &advice, kill);
     }
 
