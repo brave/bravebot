@@ -165,8 +165,14 @@ if (flag === '--id') {
   for (const request of [-1, 4.5, 2 ** 53 + 2, Number.NaN, Number.POSITIVE_INFINITY]) {
     const bad = await caught(session3.decide(request, 'approve', '[]'))
     assert.equal(bad.name, 'UnsupportedError', `decide(${request})`)
+    assert.equal(bad.message, 'a request number is a whole number', `decide(${request}) was refused by the binding`)
     const answered = await caught(session3.answer(request, '[]'))
     assert.equal(answered.name, 'UnsupportedError', `answer(${request})`)
+    assert.equal(answered.message, 'a request number is a whole number', `answer(${request}) was refused by the binding`)
+    const cancelled = await caught(session3.cancel(request))
+    assert.equal(cancelled.name, 'UnsupportedError', `cancel(${request})`)
+    // The client refuses a target that is not on screen in words of its own, so the words say who refused.
+    assert.equal(cancelled.message, 'a request number is a whole number', `cancel(${request}) was refused by the binding`)
   }
   const names = await caught(session3.answerTrust(true, 'not json'))
   assert.equal(names.name, 'UnsupportedError')
