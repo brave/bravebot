@@ -1012,7 +1012,9 @@ pub enum Why {
     /// The definition declares an `answer:` shape, so its delegate is asked once and is given no
     /// tools at all (DELEGATE-66).
     AnswerShape,
-    /// Some other rule of the delegate's tool list leaves it out.
+    /// Some other rule of the delegate's tool list leaves it out. This includes a built-in the
+    /// planner holds back for `load_tool`: a delegate is sent its parent's list and has nothing of
+    /// its own held back, so it cannot load it (DELEGATE-35).
     NotOfferedToADelegate,
 }
 
@@ -1033,7 +1035,9 @@ pub struct Details {
     pub kind: Kind,
     pub origin: String,
     pub direct: RunPreview,
-    /// `None` where the definition is for a person alone, so a planner cannot start it.
+    /// `None` where the definition is for a person alone, so a planner cannot start it, and where
+    /// the kernel would refuse to start it now, such as under a standing definition whose
+    /// `spawns:` line does not name it.
     pub delegated: Option<RunPreview>,
     pub differences: Vec<Difference>,
     /// The aliases of servers a run holds whose tool list nobody has been asked about yet, so the

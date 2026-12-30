@@ -762,7 +762,10 @@ shape is asked once with no tools and no servers ([DELEGATE-66](delegation.md#DE
 delegated run lists no tools, writes nowhere, and the difference lines give the shape as the reason.
 
 Both lists come from the functions a turn builds its own list with, run under the session's own
-restrictions, so the preview and a run cannot disagree. The tools of an MCP server are added as a
+restrictions, so the preview and a run cannot disagree. A delegate is sent its parent's list
+([DELEGATE-35](delegation.md#DELEGATE-35)), so the delegated list is the list the session's planner
+sends, after the built-ins it holds back for `load_tool`, less each tool the delegate is refused at
+dispatch. The tools of an MCP server are added as a
 turn adds them, for each server whose list the session has already settled; a server held by a run
 whose list nobody has been asked about is named as unsettled, and its tools are not listed. The line is read-only: no turn is sent, no
 tool or server is reached, no checkout is made and nothing is granted. It is not a dispatch, so
@@ -772,6 +775,7 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 ([ADDRESS-5](#ADDRESS-5)), so such a directory contributes no names.
 
 `verified-by: bravebot_agent::turn::agent_details::the_preview_lists_what_a_real_addressed_run_and_a_real_delegate_were_offered`
+`verified-by: bravebot_agent::turn::agent_details::the_preview_lists_what_a_delegate_is_sent_when_the_planner_holds_tools_back`
 `verified-by: bravebot_agent::turn::agent_details::a_worker_naming_ask_user_with_a_checkout_is_asked_about_only_when_addressed`
 `verified-by: bravebot_agent::turn::agent_details::an_untrusted_agents_directory_contributes_no_names_to_the_preview`
 `verified-by: bravebot_tui::app::tests::details_line::only_a_name_followed_by_the_word_details_is_a_request`

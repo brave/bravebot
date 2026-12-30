@@ -173,6 +173,95 @@ fn the_preview_lists_what_a_real_addressed_run_and_a_real_delegate_were_offered(
     }
 }
 
+/// ADDRESS-15, DELEGATE-35, TOOL-8. With the planner holding built-ins back for `load_tool`, as a
+/// session does, the preview's delegated list is the list a real delegate was sent and may call,
+/// so a held-back built-in such as `repo_map` is not in it, and the difference gives a reason.
+///
+/// Rejects: a delegated list built fresh for the delegate's kind, which lists built-ins the planner
+/// holds back and the delegate, sent its parent's list, cannot load.
+#[test]
+fn the_preview_lists_what_a_delegate_is_sent_when_the_planner_holds_tools_back() {
+    for (name, fields) in [
+        ("everything", "kind: worker\n"),
+        ("looker", "kind: reader\n"),
+    ] {
+        let scratch = Scratch::new(&format!("details-held-back-{name}"));
+        let home = Scratch::new(&format!("details-held-back-{name}-home"));
+        define(&home, name, fields, "DEFINITION-BODY");
+        repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+
+        let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+        trust.trust(".");
+        let definitions = resolved_under(&workspace, &home, trust);
+        let details = bravebot_agent::turn::agent_details(
+            &config_for("http://127.0.0.1:1"),
+            &workspace,
+            &definitions,
+            &Task::new("").with_home(Some(home.path.clone())),
+            name,
+        )
+        .expect("a definition a person may address");
+        let delegated = details.delegated.expect("a planner may start it");
+
+        let kind = format!(r#"{{"kind":"{name}","task":"DELEGATED-TASK"}}"#);
+        let (endpoint, received) = serve_by_marker(vec![
+            (
+                "START-THE-DEFINITION",
+                vec![
+                    tool_request("spawn_agent", &kind),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            ("DEFINITION-BODY", vec![reply_with("did it")]),
+        ]);
+        let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+        trust.trust(".");
+        turns::run_with_trust(
+            &config_for(&endpoint),
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &Task::new("START-THE-DEFINITION").with_home(Some(home.path.clone())),
+            &mut RecordingConfirmer::approving(),
+            &mut RecordingSink::new(),
+            trust,
+        )
+        .expect("turn runs");
+        let requests = every_request(&received);
+        let sent = requests
+            .iter()
+            .find(|body| body.contains("DEFINITION-BODY") && !body.contains("START-THE-DEFINITION"))
+            .unwrap_or_else(|| panic!("no request came from the delegate: {requests:?}"));
+
+        assert_eq!(
+            delegated.tools,
+            callable_in(sent),
+            "{name}: the preview's delegated list is not the list a delegate was sent"
+        );
+        assert!(
+            !delegated.tools.iter().any(|tool| tool == "repo_map"),
+            "{name}: a built-in the planner holds back is listed for the delegate: {:?}",
+            delegated.tools
+        );
+        assert!(
+            details.direct.tools.iter().any(|tool| tool == "repo_map"),
+            "{name}: control: the direct run, which can load it, does not list repo_map: {:?}",
+            details.direct.tools
+        );
+        assert!(
+            details
+                .differences
+                .iter()
+                .any(|difference| difference.tool == "repo_map"
+                    && difference.direct_only
+                    && difference.why == Some(Why::NotOfferedToADelegate)),
+            "{name}: the difference was not explained: {:?}",
+            details.differences
+        );
+    }
+}
+
 /// ADDRESS-15. A worker that names `ask_user` and asks for a checkout is offered `ask_user` when
 /// the person addresses it and not when a planner starts it, the preview says so with the reason,
 /// the delegate writes in its own checkout and the person's run in the working directory.

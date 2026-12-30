@@ -314,6 +314,45 @@ fn without_processor_tools(task: &Task, offered: &mut Vec<Tool>) {
     }
 }
 
+/// The built-ins outside the core list that a turn offers in full rather than holding back for
+/// `load_tool` (TOOL-8). A name a definition's `tools:` line or `--tools` named is offered in full,
+/// since a person wrote it. A tick of a self-paced loop is asked by its preamble and by the `loop`
+/// skill to call `schedule_next` on every tick, so that tick is offered it in full. A turn in plan
+/// mode is asked by its preamble to call `propose_plan` once the plan is settled (MODE-14), so that
+/// turn is offered it in full. Decided by those lines, the scheduling mode and the permission mode,
+/// and by nothing a file, a result or a server holds.
+pub(super) fn named_in_full(
+    task: &Task,
+    delegates: &Definitions,
+    addressed: Option<&Addressed>,
+    scheduling: tools::Scheduling,
+) -> Vec<String> {
+    match (&task.delegate, addressed) {
+        (Some(spec), _) => spec.tools().map(<[String]>::to_vec),
+        (None, Some(addressed)) => delegates
+            .get(addressed.name())
+            .and_then(bravebot_core::delegate::Definition::tools)
+            .map(<[String]>::to_vec),
+        (None, None) => None,
+    }
+    .into_iter()
+    .flatten()
+    .chain(
+        bravebot_core::tool_set::settled()
+            .only
+            .into_iter()
+            .flatten(),
+    )
+    .chain(
+        matches!(scheduling, tools::Scheduling::PacingALoop).then(|| "schedule_next".to_string()),
+    )
+    .chain(
+        (task.permission_mode.get() == crate::PermissionMode::Plan)
+            .then(|| "propose_plan".to_string()),
+    )
+    .collect()
+}
+
 /// Whether a delegate is offered `spawn_agent` and told it may delegate: it sits above the bottom
 /// of the tree, its definition did not leave the tool out, and the set its `spawns:` line left
 /// holds a delegate to start. A line whose every name resolved to nothing leaves none, and the

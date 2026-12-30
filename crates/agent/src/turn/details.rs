@@ -1,12 +1,15 @@
 //! What a definition's two runs are offered, for `/agent <name> details` (ADDRESS-15).
 //!
 //! The built-in tools come from [`super::setup::offered_tools`], the function a turn calls to
-//! decide what it is offered. Three steps a run takes outside that function are repeated here:
-//! a delegate with an answer shape is given no tools, a delegate given a checkout of its own is
-//! offered no `lsp`, and the tools of the servers a run holds are appended after the built-ins.
-//! The direct run is the turn a person addressing the definition starts. The delegated run is the
-//! delegate a planner starts under the definition's name. Neither is started: the policies built
-//! here record into a sink that discards, and no request, tool or server is reached.
+//! decide what it is offered. The direct run is the turn a person addressing the definition starts.
+//! The delegated run is the delegate a planner starts under the definition's name, which is sent its
+//! parent's list (DELEGATE-35): the planner's list after the built-ins it holds back for
+//! `load_tool` and after the tools it loaded earlier in the session, as the turn builds them with
+//! [`super::setup::named_in_full`] and [`super::setup::offer_retained_loads`], narrowed to what the
+//! delegate may call at dispatch ([`tools::team_may_call`]). A delegate with an answer shape is
+//! given no tools, and the tools of the servers a run holds are appended after the built-ins.
+//! Neither run is started: the policies built here record into a sink that discards, and no
+//! request, tool or server is reached.
 
 use bravebot_config::Config;
 use bravebot_core::capability::{Capability, CapabilitySet, ServerAlias};
@@ -15,8 +18,12 @@ use bravebot_core::event::NullSink;
 use bravebot_core::policy::{Policy, ReleasePlan};
 use bravebot_core::value::Labelled;
 
-use super::setup::{arming_for, offered_tools, precommit_routing, scheduling_for};
+use super::setup::{
+    arming_for, delegate_may_delegate, named_in_full, offer_retained_loads, offered_tools,
+    precommit_routing, scheduling_for,
+};
 use super::{Task, held};
+use crate::tools;
 use crate::workspace::Workspace;
 
 /// The names a run of `name` is offered by a turn addressed to it and by a delegate a planner
@@ -67,6 +74,24 @@ fn servers_tools(session: &Task, held: &CapabilitySet) -> Vec<String> {
     }
     let offer = mcp.offer().holding(&in_a_turn(mcp, held));
     names_of(&offer.functions())
+}
+
+/// Whether a run holding `held` is offered its servers' tools by name under `load_tool`, as a
+/// turn's [`super::setup::settle_servers`] decides it: past `deferMcpToolsAbove`, weighed with no
+/// `read` argument, since a delegate is never offered `vet_content`. A delegate sent its parent's
+/// list may call `load_tool` only then (DELEGATE-35).
+fn servers_deferred(config: &Config, session: &Task, held: &CapabilitySet) -> bool {
+    let (Some(mcp), Some(threshold)) = (&session.mcp, config.defer_mcp_tools_above) else {
+        return false;
+    };
+    if bravebot_core::tool_set::names_only() {
+        return false;
+    }
+    mcp.offer()
+        .holding(&in_a_turn(mcp, held))
+        .reading(false)
+        .deferring_above(threshold)
+        .is_deferred()
 }
 
 /// `held` as a turn's [`super::setup::settle_servers`] narrows it before it offers a server: less a
@@ -141,8 +166,9 @@ fn direct_tools(
     Some((names, held))
 }
 
-/// What a delegate a planner starts under `name` is offered, from the spec the kernel gives it and
-/// the function a delegate's turn builds its list with.
+/// What a delegate a planner starts under `name` is offered: the list the session's planner sends,
+/// which the delegate is sent as it is (DELEGATE-35), less each name the delegate is refused at
+/// dispatch, with the tools of its own servers after it.
 fn delegated_tools(
     config: &Config,
     workspace: &Workspace,
@@ -158,14 +184,52 @@ fn delegated_tools(
         &mut sink,
     )
     .ok()?
+    .with_swarm(config.swarm)
+    .with_pools(config.resource_pools.keys().cloned())
     .with_delegate_depth(config.max_delegate_depth)
     .with_delegate_rounds(config.max_delegate_rounds);
     policy.install_delegates(definitions.clone());
-    // A session working under a definition sends every turn addressed to it, and that turn's
-    // delegates are carved from the capabilities and the `spawns:` line the definition leaves
-    // (ADDRESS-10, DELEGATE-30). The routing above already carries the name.
-    if session.addressing.is_some() {
-        policy.address(&[]).ok()?;
+    let delegates = policy.delegates().clone();
+    let advisor = super::advisor_for(session, config);
+    let image_model = super::image_model_for(session, config);
+    // The planner's own list. A session working under a definition sends every turn addressed to
+    // it, so `offered_tools` narrows the list by the kernel's answer to that address, and the
+    // delegate below is carved from the capabilities and the `spawns:` line the definition leaves
+    // (ADDRESS-10, DELEGATE-30).
+    let (addressed, mut parent) = offered_tools(
+        session,
+        workspace,
+        &delegates,
+        advisor.as_deref(),
+        image_model.as_deref(),
+        scheduling_for(session),
+        arming_for(session),
+        &mut policy,
+        config.offers_web_search(),
+    )
+    .ok()?;
+    // The built-ins the planner holds back for `load_tool`, and the ones it loaded earlier in the
+    // session offered again after the loader, as its turn does (TOOL-8). A delegate sent this list
+    // has nothing of its own held back, so it cannot load what the planner holds back.
+    if !session.every_tool_in_full {
+        let in_full = named_in_full(
+            session,
+            &delegates,
+            addressed.as_ref(),
+            scheduling_for(session),
+        );
+        let mut deferred = tools::Deferred::split(&mut parent, &in_full);
+        if deferred.holds_any() {
+            tools::offer_tool_loader(&mut parent, &deferred.names(), &[], false);
+        }
+        let beside = tools::Beside::on(&parent);
+        let (_, _) = offer_retained_loads(
+            &session.loaded_tools,
+            &mut deferred,
+            &mut None,
+            beside,
+            &mut parent,
+        );
     }
     let spec = policy
         .before_delegate(
@@ -174,38 +238,33 @@ fn delegated_tools(
             None,
         )
         .ok()?;
-    // A delegate's turn runs `within` its spec before installing the definitions, which narrows
-    // them to the definition's `spawns:` line (DELEGATE-30), so `spawn_agent` is listed only
-    // where that leaves a definition it may start.
-    let mut policy = policy.within(&spec);
-    policy.install_delegates(definitions.clone());
-    let delegates = policy.delegates().clone();
-    let in_a_checkout = spec.asks_for_checkout();
     let spec_held = spec.capabilities().clone();
     // A definition with an answer shape is asked once, with no tools and no servers (DELEGATE-66).
     if spec.answer().is_some() {
         return Some((Vec::new(), spec_held));
     }
-    let mut task = Task::delegated(spec).with_permission_mode(session.permission_mode.get());
-    task.quarantine_off = session.quarantine_off;
-    let (_, offered) = offered_tools(
-        &task,
-        workspace,
-        &delegates,
-        None,
-        None,
-        scheduling_for(&task),
-        arming_for(&task),
-        &mut policy,
-        config.offers_web_search(),
-    )
-    .ok()?;
-    let mut names = names_of(&offered);
-    // A delegate given a checkout of its own is offered no `lsp`: `offered_tools` drops it where
-    // the workspace it is given holds a checkout, which this preview does not make.
-    if in_a_checkout {
-        names.retain(|name| name != "lsp");
-    }
+    // A delegate's turn runs `within` its spec before installing the definitions, which narrows
+    // them to the definition's `spawns:` line (DELEGATE-30), so `spawn_agent` is callable only
+    // where that leaves a definition it may start.
+    let mut policy = policy.within(&spec);
+    policy.install_delegates(definitions.clone());
+    let may_delegate = delegate_may_delegate(&spec, policy.delegates());
+    let in_a_checkout = spec.asks_for_checkout();
+    let loads = servers_deferred(config, session, &spec_held);
+    let mut names: Vec<String> = names_of(&parent)
+        .into_iter()
+        .filter(|tool| match tool.as_str() {
+            "load_tool" => loads,
+            _ => tools::team_may_call(
+                tool,
+                &spec_held,
+                spec.tools(),
+                may_delegate,
+                in_a_checkout,
+                false,
+            ),
+        })
+        .collect();
     names.extend(servers_tools(session, &spec_held));
     Some((names, spec_held))
 }
