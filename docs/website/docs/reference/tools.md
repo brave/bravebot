@@ -47,6 +47,7 @@ full from its next request.
 | [`request_path`](#request_path) | `path`, `write` | none | **yes, unless you bypass permissions** |
 | [`todo_write`](#todo_write) | none | `todos` | no |
 | [`remember`](#remember) | `key`, `scope`, `supersedes`, `new` | `text` | no |
+| [`remember_ctr`](#remember_ctr) | `scope`, `condition`, `supersedes` | `transition`, `reasoning` | no |
 | [`recall`](#recall) | `query`, `key` | none | no |
 | [`propose_rule`](#propose_rule) | `scope` | `text`, `reason` | **yes, that is what it is for** |
 | [`set_link`](#set_link) | `kind`, `url` | none | no |
@@ -1709,6 +1710,10 @@ counted in the turn's tokens and recorded in the trail with its model and cost. 
 reported to the planner as a category of failure, without anything the service said.
 
 ---
+
+## `remember_ctr`
+
+Offered only with `"ctrMemory": true` in your own settings file or in the file `--settings` names. It keeps a condition, what followed it and why, for every project or for this one. A later turn whose prompt matches is shown at most three of these records, up to 2000 bytes, as background. Different outcomes of one condition are all kept. Each save is shown and `/undo` takes it back. The records are Markdown files under `~/.bravebot/ctr/` and `~/.bravebot/projects/<project>/ctr/`, which you can edit or delete; `/memory` does not list them. An incognito session reads them and keeps none. A session with [quarantine](../security/security.md#turning-quarantine-off) turned off keeps none either, because its context stays trusted after reading a file or a web page. Delegates and definitions you address get neither the tool nor the records.
 
 ## `remember`
 

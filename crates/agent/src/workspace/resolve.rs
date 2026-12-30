@@ -512,13 +512,14 @@ impl Workspace {
     /// The directories under `state` that hold the person's facts and rules, as a path lands on
     /// them: the facts, and `projects`, which holds each project's `rules.md`.
     pub(crate) fn stores_in(state: &Path) -> Vec<PathBuf> {
-        ["facts", "projects"]
+        ["facts", "projects", "ctr"]
             .into_iter()
             .map(|name| destination(&state.join(name)).unwrap_or_else(|| state.join(name)))
             .collect()
     }
 
-    /// What under `state` the file tools refuse, as a path lands on it: the fact and rule stores of
+    /// What under `state` the file tools refuse, as a path lands on it: the fact, rule and
+    /// condition record stores of
     /// [`Workspace::stores_in`], the one file `~/.bravebot/AGENTS.md` that holds the person's rules
     /// for every project, and `sessions`, which holds every session's record (RECALL-8).
     pub(crate) fn refused_in(state: &Path) -> Vec<PathBuf> {

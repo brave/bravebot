@@ -10,6 +10,7 @@ guards:
   - symbol: Produced::problem
     sites:
       - crates/agent/src/tools.rs: 291
+      - crates/agent/src/tools/ctr.rs: 11
       - crates/agent/src/tools/image_generate.rs: 31
       - crates/agent/src/tools/message.rs: 53
       - crates/agent/src/tools/need_input.rs: 4
@@ -77,6 +78,7 @@ may be untrusted. No argument is both, and nothing at run time reclassifies one.
 | [`request_path`](request-path.md) | `path`, `write` | none | what the person answered |
 | [`propose_plan`](../permission-modes.md#MODE-14) | `plan` | none | what the person answered, and whether plan mode ended |
 | [`remember`](remember.md) | `key`, `scope`, `supersedes`, `new` | `text` | confirmation, and the kept facts close to the new one |
+| [`remember_ctr`](../ctr-memory.md) | `scope`, `condition`, `supersedes` | `transition`, `reasoning` | confirmation, and the competing records of the same condition |
 | [`propose_rule`](propose-rule.md) | `scope` | `text`, `reason` | what the person answered, and whether the rule was written |
 | [`set_link`](set-link.md) | `kind`, `url` | none | confirmation that the address was recorded, or that it was not a word the person typed |
 | [`recall`](recall.md) | `query`, `key` | none | the kept facts that match, or the one fact read |

@@ -12410,6 +12410,9 @@ mod tests {
             ".bravebot/facts/new/deeper.md",
             ".bravebot/projects/-repo/rules.md",
             ".bravebot/projects/-repo/new.md",
+            ".bravebot/ctr/0123456789abcdef.md",
+            ".bravebot/ctr/new.md",
+            ".bravebot/projects/-repo/ctr/0123456789abcdef.md",
         ] {
             let error = workspace
                 .resolve(named)
@@ -12730,6 +12733,8 @@ mod tests {
         std::fs::create_dir_all(state.join("other")).expect("other");
         std::fs::write(state.join("facts/x.md"), "secret fact").expect("fact");
         std::fs::write(state.join("projects/-repo/rules.md"), "secret rule").expect("rule");
+        std::fs::create_dir_all(state.join("ctr")).unwrap();
+        std::fs::write(state.join("ctr/r.md"), "secret condition").unwrap();
         std::fs::write(state.join("other/y.md"), "ordinary").expect("other file");
         std::fs::write(state.join("AGENTS.md"), "secret home rule").expect("home rules");
         std::fs::create_dir_all(state.join("sessions")).expect("sessions");
@@ -12760,6 +12765,7 @@ mod tests {
         assert!(
             files.iter().all(|f| !f.contains("facts")
                 && !f.contains("projects")
+                && !f.contains(".bravebot/ctr")
                 && !f.ends_with(".bravebot/AGENTS.md")
                 && !f.contains("sessions")),
             "{files:?}"
@@ -12849,13 +12855,17 @@ mod tests {
         let state = home.join(".bravebot");
         std::fs::create_dir_all(state.join("facts")).expect("facts");
         std::fs::write(state.join("facts/x.md"), "a fact").expect("fact");
+        std::fs::create_dir_all(state.join("ctr")).unwrap();
+        std::fs::write(state.join("ctr/r.md"), "a record").unwrap();
         let workspace = Workspace::new(&home).expect("workspace").with_state(&state);
-        workspace
-            .read_back(&state.join("facts/x.md"))
-            .expect_err("a rewind must not read a fact");
-        workspace
-            .confine_put_back(&state.join("facts/x.md"), true)
-            .expect_err("a rewind must not unlink a fact");
+        for kept in ["facts/x.md", "ctr/r.md"] {
+            workspace
+                .read_back(&state.join(kept))
+                .expect_err("a rewind must not read a kept store");
+            workspace
+                .confine_put_back(&state.join(kept), true)
+                .expect_err("a rewind must not unlink from a kept store");
+        }
         workspace
             .confine_put_back(&home.join("ordinary.md"), false)
             .expect("an ordinary file is still reachable");

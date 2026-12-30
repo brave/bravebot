@@ -678,6 +678,69 @@ fn a_private_session_goes_on_creating_and_editing_files_in_the_project() {
     );
 }
 
+/// CTR-7, INCOG-1: an incognito session is given the records an earlier session kept and keeps
+/// none, whether it asks to or not. Rejects: recall skipped because nothing may be written, a save
+/// that writes, and a recalled record copied or marked on disk.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_private_session_recalls_a_condition_record_and_keeps_none() {
+    let scratch = Scratch::new("condition-records");
+    let records = scratch.home.join("ctr");
+    std::fs::create_dir_all(&records).expect("ctr");
+    let kept = "---\nlabel: public\nverified: 2026-10-01\n\
+                condition: the linux build fails to link\ntransition: a clean build passed\n---\n\
+                the cache was stale\n";
+    std::fs::write(records.join("seeded.md"), kept).expect("record");
+    let work = scratch.home.join("work");
+    std::fs::create_dir_all(&work).expect("create the working directory");
+    let workspace = bravebot_agent::Workspace::new(&work).expect("workspace");
+    let (endpoint, received) = mock_model::serve_sequence(vec![
+        mock_model::tool_request("load_tool", r#"{"name":"remember_ctr","why":"keep it"}"#),
+        mock_model::tool_request(
+            "remember_ctr",
+            r#"{"scope":"everywhere","condition":"the macos build fails","transition":"ran again","reasoning":"a flake","why":"keep it"}"#,
+        ),
+        mock_model::reply_with("done"),
+    ]);
+    let mut config = mock_model::config_for(&endpoint);
+    config.ctr_memory = true;
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &bravebot_agent::turn::Task::new("the linux build fails to link")
+            .with_home(Some(scratch.home.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut bravebot_core::event::RecordingSink::new(),
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let bodies: Vec<String> = received.try_iter().collect();
+    assert!(bodies[0].contains("the cache was stale"), "{}", bodies[0]);
+    assert!(
+        bodies[2].contains("remember_ctr kept nothing"),
+        "the save was not refused: {}",
+        bodies[2]
+    );
+    let held: Vec<String> = std::fs::read_dir(&records)
+        .expect("ctr")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(held, ["seeded.md"]);
+    assert_eq!(
+        std::fs::read_to_string(records.join("seeded.md")).expect("record"),
+        kept
+    );
+    assert!(!scratch.home.join("projects").exists());
+}
+
 /// One reply as the SSE stream the turn loop reads: `content`, or a call to `spawn_agent`.
 fn sse(content: Option<&str>, spawn: Option<&str>) -> String {
     let mut frames = vec![serde_json::json!({"choices": [{"delta": {"role": "assistant"}}]})];

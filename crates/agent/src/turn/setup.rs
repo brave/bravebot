@@ -110,6 +110,8 @@ pub(super) fn arming_under(task: &Task, watch_file_allowed: bool) -> crate::watc
 ///
 /// `offers_web_search` is whether a variable `webSearch.env` names holds text or a key file is
 /// configured, which is what puts `web_search` on the planner's list (WEBSEARCH-4).
+///
+/// `ctr` is [`keeps_ctr`]'s answer for the turn, which puts `remember_ctr` on it (CTR-2).
 #[expect(
     clippy::too_many_arguments,
     reason = "each argument is a value the turn has already resolved, and turn.rs is its only caller"
@@ -124,6 +126,7 @@ pub(super) fn offered_tools<S: Sink>(
     arming: crate::watch::Arming,
     policy: &mut Policy<'_, S>,
     offers_web_search: bool,
+    ctr: bool,
 ) -> Result<(Option<Addressed>, Vec<Tool>), Denial> {
     let Some(spec) = &task.delegate else {
         // What the command line took away is decided before the table is written, for the
@@ -145,6 +148,7 @@ pub(super) fn offered_tools<S: Sink>(
             running,
             policy.swarm(),
             &policy.pool_names(),
+            ctr,
         );
         let names: Vec<&str> = offered
             .iter()
@@ -179,6 +183,7 @@ pub(super) fn offered_tools<S: Sink>(
                     running,
                     policy.swarm(),
                     &policy.pool_names(),
+                    ctr,
                 );
             }
             offered.retain(|tool| addressed.tools().contains(&tool.function.name));
@@ -217,6 +222,12 @@ pub(super) fn offered_tools<S: Sink>(
     Ok((None, offered))
 }
 
+/// Whether this turn keeps condition records: the person's settings turn them on, and the turn is
+/// their own planner's, neither a delegate's nor a definition's run (CTR-2).
+pub(super) fn keeps_ctr(setting: bool, task: &Task) -> bool {
+    setting && task.delegate.is_none() && task.addressing.is_none()
+}
+
 /// The planner's list: what `for_planner` offers, then each tool the turn adds, then what the
 /// command line took away. Written once so the table `offered_tools` builds first and the one it
 /// builds again for a narrowed definition cannot differ in what they offer.
@@ -239,6 +250,7 @@ fn planner_table(
     running: tools::Running,
     swarm: bool,
     pools: &[String],
+    ctr: bool,
 ) -> Vec<Tool> {
     let mut offered = tools::for_planner(scheduling, arming, reached, task.deadlines, running);
     if advisor {
@@ -248,6 +260,9 @@ fn planner_table(
         tools::offer_image_generate(&mut offered);
     }
     tools::offer_remember(&mut offered);
+    if ctr {
+        tools::offer_remember_ctr(&mut offered);
+    }
     tools::offer_propose_rule(&mut offered);
     if tools::keeps_links(task.keeps_links) && task.delegate.is_none() {
         tools::offer_set_link(&mut offered);

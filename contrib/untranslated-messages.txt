@@ -190,6 +190,7 @@ fr:cost-reported-usd
 fr:cost-served-label
 fr:cost-served-requests
 fr:cost-served-split
+fr:ctr-remembered
 fr:delegate-answered-stopped-by-planner
 fr:delegate-goal-budget-spent
 fr:delegate-goal-gave-up
@@ -265,6 +266,7 @@ fr:doctor-retrieval-off
 fr:doctor-retrieval-off-from
 fr:doctor-retrieval-on
 fr:doctor-settings-auto-environment-ignored
+fr:doctor-settings-ctr-memory-ignored
 fr:doctor-settings-model-names-ignored
 fr:doctor-settings-private-values-ignored
 fr:doctor-settings-quarantine-ignored
@@ -955,6 +957,7 @@ fr:unfinished-todos
 fr:unfinished-unbuilt
 fr:unfinished-uncommitted
 fr:verb-need-input
+fr:verb-remember-ctr
 fr:verb-web-search
 fr:voice-reconnected
 fr:voice-reconnecting

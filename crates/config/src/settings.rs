@@ -187,6 +187,9 @@ const SLASH_COMMANDS_NAME: &str = "slashCommands";
 /// build reads and the report of the file that carried it all spell it here.
 const SWARM_KEY: &str = "swarm";
 
+/// The key that turns condition-transition-reasoning memory on (CTR-1).
+const CTR_MEMORY_KEY: &str = "ctrMemory";
+
 /// The key that sets how many messages a swarm's board accepts in all (DELEGATE-54).
 ///
 /// Named as a constant for the reason [`SWARM_KEY`] is.
@@ -398,6 +401,7 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // to the person for each message, and a checkout's file arrives with a clone, so it cannot
     // choose whether a session runs a team (DELEGATE-36).
     (SWARM_KEY, Entitled::OwnOrNamed),
+    (CTR_MEMORY_KEY, Entitled::OwnOrNamed),
     // The count refuses messages between delegates once it is spent, so a checkout's file, which
     // arrives with a clone, would be choosing when a person's team stops being able to talk. The
     // same file could also raise it past what the person allowed (DELEGATE-54).
@@ -841,6 +845,7 @@ const READ_KEYS: &[&str] = &[
     "style",
     "summaryModel",
     SWARM_KEY,
+    CTR_MEMORY_KEY,
     SWARM_MESSAGE_ALLOWANCE_KEY,
     SWARM_MESSAGE_CHARACTERS_KEY,
     SWARM_MESSAGES_HELD_UNREAD_KEY,
@@ -1123,6 +1128,11 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a session with
     /// swarm mode off (DELEGATE-36).
     swarm: Option<bool>,
+    /// What the top-level `ctrMemory` key said, if it said a boolean.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a session with
+    /// condition records off (CTR-1).
+    ctr_memory: Option<bool>,
     /// What the top-level `swarmMessageAllowance` key said, if it said a whole positive count.
     ///
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a board with no
@@ -2632,6 +2642,7 @@ impl Settings {
         settings.slash_commands =
             object(root, ACP_BLOCK).and_then(|block| flag(block, SLASH_COMMANDS_NAME));
         settings.swarm = flag(root, SWARM_KEY);
+        settings.ctr_memory = flag(root, CTR_MEMORY_KEY);
         settings.swarm_message_allowance = positive(root.get(SWARM_MESSAGE_ALLOWANCE_KEY));
         settings.resource_pools = object(root, RESOURCE_POOLS_KEY)
             .map(|pools| {
@@ -3685,6 +3696,7 @@ impl Settings {
             && self.start_in_auto.is_none()
             && self.slash_commands.is_none()
             && self.swarm.is_none()
+            && self.ctr_memory.is_none()
             && self.swarm_message_allowance.is_none()
             && self.resource_pools.is_empty()
             && self.model_names.is_empty()
@@ -3891,6 +3903,13 @@ impl Settings {
         self.swarm == Some(true)
     }
 
+    /// Whether the settings in force turn condition records on, which only the person's own file
+    /// and the file `--settings` names can say (CTR-1). `false` where nothing is stated, where the
+    /// value is not a boolean, and where it is `false`.
+    pub fn ctr_memory(&self) -> bool {
+        self.ctr_memory == Some(true)
+    }
+
     /// How many messages the board of a swarm accepts in all, which only the person's own file and
     /// the file `--settings` names can say (DELEGATE-54).
     ///
@@ -4071,6 +4090,8 @@ impl Settings {
             )
             .chain(
                 [
+                    // In this array because one more `chain` overflows the CLI's query depth.
+                    (self.ctr_memory.is_some(), CTR_MEMORY_KEY),
                     (self.max_delegate_depth.is_some(), MAX_DELEGATE_DEPTH_KEY),
                     (self.max_delegate_rounds.is_some(), MAX_DELEGATE_ROUNDS_KEY),
                     (
@@ -12784,6 +12805,7 @@ mod tests {
         ("permissions.startInAuto", false, false),
         ("acp.slashCommands", false, false),
         ("swarm", false, false),
+        ("ctrMemory", false, false),
         ("swarmMessageAllowance", false, false),
         ("maxDelegateDepth", false, false),
         ("maxDelegateRounds", false, false),
@@ -14787,6 +14809,31 @@ mod tests {
             assert!(!Settings::parse(text).swarm(), "{text:?} turned swarm on");
         }
         assert!(!Settings::default().swarm());
+    }
+
+    /// CTR-1: only a boolean `true` from the person's own file or the named one turns condition
+    /// records on. Rejects: a default of `true`, a truthy value, and a checkout layer obeyed.
+    #[test]
+    fn only_the_persons_boolean_true_turns_ctr_memory_on() {
+        let settings = Settings::parse(r#"{"ctrMemory": true}"#);
+        assert!(settings.ctr_memory());
+        assert!(!settings.is_empty());
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["ctrMemory"]);
+        assert_eq!(settings.unread_keys().count(), 0);
+        for text in [
+            r#"{"ctrMemory": false}"#,
+            r#"{"ctrMemory": "true"}"#,
+            r#"{"ctrMemory": 1}"#,
+            "{}",
+        ] {
+            assert!(!Settings::parse(text).ctr_memory(), "{text:?} turned it on");
+        }
+        let on = r#"{"ctrMemory": true}"#;
+        assert!(Layers::new("ctr-home").global(on).read().ctr_memory());
+        assert!(Layers::new("ctr-named").named(on).read().ctr_memory());
+        let checkout = Layers::new("ctr-checkout").project(on).local(on).read();
+        assert!(!checkout.ctr_memory());
+        assert_eq!(checkout.not_obeyed("ctrMemory").count(), 2);
     }
 
     /// DELEGATE-36: swarm is the person's to say, so a checkout's layers cannot turn it on and each

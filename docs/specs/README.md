@@ -26,6 +26,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [definition-memory.md](definition-memory.md) | `MEMORY` | 15 | what a definition keeps between conversations, which checkout it works in, and the desktop's bots as definitions (the desktop's bots proposed, not built) |
 | [bots.md](bots.md) | `BOT` | 18 | how the terminal gets the bots the GUI has: one set of rows both read and write, one module that holds the code, the writes a window cannot reach, where a turn runs, the memory view, and a second layout for bots (proposed, the memory view built, the consolidation turns built, a live terminal `/compact` not run) |
 | [recall.md](recall.md) | `RECALL` | 11 | what a person's sessions remember across projects: rules loaded in full every turn, facts ranked and recalled, and how neither lets untrusted content in (proposed: built, thresholds not yet measured on a bravebot store) |
+| [ctr-memory.md](ctr-memory.md) | `CTR` | 8 | opt-in records of a condition, what followed and why: who may keep them, how duplicates and competing outcomes are kept, their labels and what a turn recalls |
 | [checkouts.md](checkouts.md) | `CHECKOUT` | 23 | a delegate given a checkout of its own, so workers stop editing and building in one tree, and how its work comes back (partly built) |
 | [worktrees.md](worktrees.md) | `WORKTREE` | 10 | a session working in a worktree the driver made for it: asking for one, its name, what the session keeps of it, resuming into it and leaving it (proposed, nothing built) |
 | [turns.md](turns.md) | `TURN` | 19 | how long a turn may go on, what happens when it does not stop, what is said when it produces nothing, checks nothing or runs into its output ceiling, what a session does when it has spent its limit, what is done about the same call three times running (it is refused and nobody is asked), how the reads of one round are run together, what the note under a finished turn says about refusals, what is done about the planner's task list when a turn answers with tasks still open, what the planner is told when a turn ends in a failure, and what a limit a person gave a run does to it |
@@ -139,6 +140,7 @@ the routing-versus-content split they share.
 | [tools/request-path.md](tools/request-path.md) | `PATHREQ` | 7 | `request_path` |
 | [tools/advisor.md](tools/advisor.md) | `ADVISOR` | 9 | `advisor` |
 | [tools/remember.md](tools/remember.md) | `REMEMBER` | 3 | `remember` |
+| [tools/remember-ctr.md](tools/remember-ctr.md) | `REMEMBERCTR` | 2 | `remember_ctr` |
 | [tools/propose-rule.md](tools/propose-rule.md) | `RULE` | 3 | `propose_rule` |
 | [tools/set-link.md](tools/set-link.md) | `SETLINK` | 3 | `set_link` |
 | [tools/recall.md](tools/recall.md) | `RECALLTOOL` | 4 | `recall` |

@@ -35996,7 +35996,7 @@ five
         use crate::delegate::{ADDRESSED, Definition, Definitions, Kind};
 
         /// Every tool name a turn might be offered that the tests below turn on.
-        const OFFERED: [&str; 21] = [
+        const OFFERED: [&str; 22] = [
             "team_board",
             "read_file",
             "list_files",
@@ -36014,6 +36014,7 @@ five
             "image_generate",
             "vet_content",
             "remember",
+            "remember_ctr",
             "recall",
             "propose_rule",
             "set_link",
@@ -36057,6 +36058,7 @@ five
                         "image_generate",
                         "vet_content",
                         "remember",
+                        "remember_ctr",
                         "recall",
                         "propose_rule",
                         "set_link",

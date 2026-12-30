@@ -44,6 +44,7 @@ use serde_json::{Value, json};
 use crate::lsp::LanguageServers;
 use crate::workspace::{Listing, Page, Paging, Workspace};
 
+mod ctr;
 mod image_generate;
 mod link;
 mod message;
@@ -53,6 +54,7 @@ mod team_board;
 mod wait_for_message;
 mod web_search;
 mod work_items;
+use ctr::remember_ctr;
 use image_generate::image_generate;
 use link::set_link;
 use recall::{propose_rule, recall, remember};
@@ -65,8 +67,8 @@ use offered::state_withheld;
 pub use offered::{
     Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
     for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_need_input,
-    offer_propose_plan, offer_propose_rule, offer_recall, offer_remember, offer_set_link,
-    offer_team_board, offer_team_message, offer_team_tools, offer_tool_loader,
+    offer_propose_plan, offer_propose_rule, offer_recall, offer_remember, offer_remember_ctr,
+    offer_set_link, offer_team_board, offer_team_message, offer_team_tools, offer_tool_loader,
     offer_wait_for_message, offer_web_search, offer_work_items, state_confinement,
     state_read_output_answer, state_run_expansions, state_vet_content_answer, state_watching_route,
     state_what_is_beside, state_what_is_held, state_withheld_variables, team_may_call,
@@ -711,6 +713,9 @@ pub struct Tools<'a> {
     /// Read by dispatch as well as by the tool list, for the reason `messaging` is: a call to a tool
     /// this turn was not offered is answered as an unknown name rather than recorded and dropped.
     pub keeping_links: bool,
+    /// Whether this turn keeps condition records (CTR-2): the person's settings turn them on and
+    /// this is their own planner, not a delegate's or a definition's.
+    pub ctr: bool,
     /// The repository a bare issue or pull request number in a command belongs to, from the
     /// person's own `/pr` or `/issue` link, where the session has one (PANEL-16).
     pub default_repository: Option<(&'a str, &'a str)>,
@@ -2941,6 +2946,7 @@ fn is_a_dispatched_tool_name(name: &str) -> bool {
             | "watch_file"
             | "advisor"
             | "remember"
+            | "remember_ctr"
             | "propose_rule"
             | "set_link"
             | "recall"
@@ -2980,6 +2986,7 @@ fn target_key(tool: &str) -> Option<&'static str> {
         "advisor" => Some("question"),
         "message_session" => Some("target"),
         "remember" => Some("key"),
+        "remember_ctr" => Some("condition"),
         "propose_rule" => Some("text"),
         "set_link" => Some("url"),
         _ => None,
@@ -4304,6 +4311,9 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // from a planner, and what a planner keeps is for the person to have asked for (RECALL-5).
         // Refused here as well as absent from the list.
         "remember" if !tools.delegated => remember(policy, tools, &arguments),
+        // Offered only where the settings turn condition records on, and refused inside for a
+        // delegate or a definition's run (CTR-2).
+        "remember_ctr" if !tools.delegated && tools.ctr => remember_ctr(policy, tools, &arguments),
         "propose_rule" if !tools.delegated => propose_rule(policy, tools, confirmer, &arguments).0,
         // Offered to the planner of a session the person has typed to, and never to a delegate:
         // the address has to be one the person wrote, and a delegate's task is the driver's
@@ -19691,6 +19701,9 @@ mod tests {
     /// RECALL-4 to RECALL-8: the `remember` tool, called against a state directory of its own.
     #[cfg(unix)]
     mod remember;
+    /// CTR-3 to CTR-6: the `remember_ctr` tool.
+    #[cfg(unix)]
+    mod remember_ctr;
 
     /// TURN-10: reads of one round that run beside each other.
     mod reading_together;

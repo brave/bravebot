@@ -1989,7 +1989,7 @@ fn in_the_stores(state: &Path, path: &Path) -> bool {
     linked
         || spellings.iter().any(|state| {
             path == state.join("AGENTS.md")
-                || ["facts", "projects"].into_iter().any(|store| {
+                || ["facts", "projects", "ctr"].into_iter().any(|store| {
                     path.strip_prefix(state.join(store))
                         .is_ok_and(|rest| rest.components().next().is_some())
                 })
@@ -10120,6 +10120,26 @@ mod tests {
             .remove("kept");
         let old: StoredRewind = serde_json::from_value(encoded).unwrap();
         assert!(!old.into_point(Path::new("/work")).backups[0].kept);
+    }
+
+    /// CTR-7, SESSION-9. The bytes of a condition record go into a session record only where its
+    /// own `label` says public. Rejects: a private record's words copied into a session record.
+    #[test]
+    fn a_kept_condition_record_is_private_unless_its_label_says_public() {
+        let state = Some(Path::new("/state"));
+        let path = Path::new("/state/ctr/0123456789abcdef.md");
+        for (held, recorded) in [
+            ("---\nlabel: public\n---\nwhy\n", true),
+            ("---\nlabel: private\n---\nwhy\n", false),
+            ("why\n", false),
+        ] {
+            assert_eq!(
+                super::may_record_kept(state, path, held.as_bytes()),
+                recorded,
+                "{held:?}"
+            );
+        }
+        assert!(super::in_the_stores(Path::new("/state"), path));
     }
 
     /// TRUST-2, RECALL-5. A backup that is not marked kept but names a path with a `..` is not

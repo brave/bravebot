@@ -1056,6 +1056,9 @@ doctor-settings-prompt-cache-ttl-ignored =
 # that share a task board; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-ignored =
     swarm in { $path } is not obeyed: a team of delegates is started only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file cannot turn on records that later prompts carry.
+doctor-settings-ctr-memory-ignored =
+    ctrMemory in { $path } is not obeyed: condition records are turned on only by ~/.bravebot/settings.json and the file --settings names
 # A checkout's file arrives with the clone and is content, so it cannot choose how many messages a
 # team's board accepts; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-message-allowance-ignored =
@@ -6553,6 +6556,9 @@ verb-work-items = Work
 verb-wait-for-message = Wait
 verb-need-input = Ask
 verb-remember = Remember
+verb-remember-ctr = Remember record
+# The line under a save of a condition record, naming what it was kept for and what followed.
+ctr-remembered = remembered condition: { $condition } -> { $transition }
 verb-propose-rule = Propose
 verb-set-link = Link
 verb-recall = Recall

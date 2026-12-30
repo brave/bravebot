@@ -684,6 +684,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             typed: &[],
             messaging: None,
             keeping_links: false,
+            ctr: false,
             default_repository: None,
             found: Vec::new(),
             delegated: false,
@@ -1137,6 +1138,44 @@ fn inject_kept_facts<S: Sink>(
     block.push_str(KEPT_FACTS_END);
     block.push('\n');
     (block, injected)
+}
+
+/// Append the condition records for this turn's prompt (CTR-7) to the block of kept facts, and add
+/// what was shown to the session's injected set. Only where [`setup::keeps_ctr`] holds.
+///
+/// Read only, so it works in an incognito session. It goes in the kept facts' piece of the system
+/// prompt, which is taken out of what a delegate inherits, so no delegate is given a record.
+fn inject_ctr_records<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    workspace: &Workspace,
+    task: &Task,
+    block: &mut String,
+    injected: &mut std::collections::BTreeSet<String>,
+) {
+    // The person's own prompt only, as for the facts.
+    if task.driver_wrote_the_prompt || task.composed.is_some() {
+        return;
+    }
+    let Some(home) = &task.home else {
+        return;
+    };
+    let project = crate::recall::project::settled(
+        home,
+        workspace.root(),
+        tools::workspace_is_trusted(policy, workspace),
+    );
+    let records = crate::recall::ctr::Store::new(home, project).load();
+    let Some(recalled) = crate::recall::ctr::recall(&task.prompt, &records, injected) else {
+        return;
+    };
+    let labelled = policy.label_kept_fact(
+        "injected condition record",
+        recalled.block.clone(),
+        recalled.label,
+    );
+    policy.read_kept_fact(&labelled);
+    block.push_str(&recalled.block);
+    injected.extend(recalled.keys);
 }
 
 /// The path a precommitted routing entry holds, which is trusted by construction.
@@ -3818,6 +3857,8 @@ where
     // What the kernel holds, which is the set narrowed by every `spawns:` line above this run, so
     // the kinds the planner is offered are the ones it may select (DELEGATE-30).
     let delegates = policy.delegates().clone();
+    // The person's settings and the shape of the task, never content (CTR-2).
+    let ctr = setup::keeps_ctr(config.ctr_memory, task);
 
     let resolved = setup::offered_tools(
         task,
@@ -3829,6 +3870,7 @@ where
         arming,
         policy,
         config.offers_web_search(),
+        ctr,
     );
     // What the list holds, read before the skills are shown so the words around a skill's files name
     // only tools it holds. The list is not changed after this except by adding a server's tools.
@@ -4149,7 +4191,10 @@ where
     // it, so the answer can be compared with it at the end of the turn (SKILL-15).
     let mut switched_by: Option<(String, String)> = None;
 
-    let (kept_facts, injected) = inject_kept_facts(policy, workspace, task);
+    let (mut kept_facts, mut injected) = inject_kept_facts(policy, workspace, task);
+    if ctr {
+        inject_ctr_records(policy, workspace, task, &mut kept_facts, &mut injected);
+    }
     *injected_slot = injected;
     let memory = |keeps: bool, name: &str| match keeps && workspace.checkout().is_none() {
         true => crate::memory::told(policy, workspace, name),
@@ -18026,6 +18071,17 @@ mod tests {
             )
         }
 
+        /// CTR-2: only the planner's own turn, with the setting on, offers and recalls condition
+        /// records. Rejects: a delegate or an addressed run relying on its prompt being stripped.
+        #[test]
+        fn only_the_planners_own_turn_keeps_condition_records() {
+            let planner = Task::new("deploy the staging forge");
+            let delegate = Task::delegated(a_delegate_spec("reader", CapabilitySet::default()));
+            assert!(setup::keeps_ctr(true, &planner));
+            assert!(!setup::keeps_ctr(false, &planner));
+            assert!(!setup::keeps_ctr(true, &delegate));
+        }
+
         #[test]
         fn a_delegate_gets_no_injected_facts() {
             let (home, workspace) = kept_in("injection-delegate", "public");
@@ -18215,6 +18271,7 @@ mod tests {
                 crate::watch::Arming::Allowed { free: 1 },
                 &mut policy,
                 false,
+                false,
             )
             .expect("offered_tools");
             let deferred = tools::Deferred::split(&mut offered, &[]);
@@ -18308,6 +18365,7 @@ mod tests {
                 tools::Scheduling::NoLaterLook,
                 crate::watch::Arming::Unavailable,
                 &mut policy,
+                false,
                 false,
             )
             .expect("offered_tools");
