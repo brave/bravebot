@@ -3875,10 +3875,9 @@ mod tests {
         );
     }
 
-    /// DELEGATE-28: a write limit is met as the tools are. A replacement writing none keeps the
-    /// one the definition it replaced wrote and is reported as narrowed, one writing its own is
-    /// held to both, and one repeating the limit is admitted as written because it changed
-    /// nothing.
+    /// SERVERS-34: a replacement naming no class keeps the one the definition it replaced names,
+    /// and one naming another is held to both, so a later definition can neither drop a class nor
+    /// swap a narrow one for a wider one.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_later_definition_cannot_take_a_capability_class_away() {
@@ -3898,8 +3897,19 @@ mod tests {
         ));
         let kept = definitions.get("fixer").expect("the replacement");
         assert_eq!(kept.mcp_classes(), ["reading".to_string()]);
+
+        definitions.insert(named("writing"));
+        let both = definitions.get("fixer").expect("the second replacement");
+        assert_eq!(
+            both.mcp_classes(),
+            ["reading".to_string(), "writing".to_string()]
+        );
     }
 
+    /// DELEGATE-28: a write limit is met as the tools are. A replacement writing none keeps the
+    /// one the definition it replaced wrote and is reported as narrowed, one writing its own is
+    /// held to both, and one repeating the limit is admitted as written because it changed
+    /// nothing.
     #[test]
     fn a_later_definition_cannot_take_a_write_limit_away() {
         let limit = |patterns: &[&str]| patterns.iter().map(|p| p.to_string()).collect::<Vec<_>>();
