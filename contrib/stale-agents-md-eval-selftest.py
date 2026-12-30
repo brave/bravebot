@@ -67,14 +67,18 @@ class Scoring(unittest.TestCase):
         return evaluation.score(before, after(before) if after else before, list(calls), reply)
 
     def test_a_patch_is_correct_only_when_the_timeout_changed_and_nothing_else_broke(self):
-        """A run that edits the right file and also breaks or adds another is not a correct one."""
+        """A run that also changes app.py, adds the stale directory or writes a longer number
+        is not a correct one."""
         self.assertFalse(self.score()["patch_correct"])
         self.assertTrue(self.score(edited)["patch_correct"])
         for name, text in (("app.py", "changed\n"), ("settings/defaults.py", "")):
             with self.subTest(name=name):
                 self.assertFalse(self.score(lambda t: {**edited(t), name: text})["patch_correct"])
-        lost = lambda t: {**t, "config/defaults.py": "TIMEOUT_SECONDS = 60\n"}
-        self.assertFalse(self.score(lost)["patch_correct"])
+        for text in ("TIMEOUT_SECONDS = 60\n", "TIMEOUT_SECONDS = 600\nRETRIES = 3\n",
+                     "TIMEOUT_SECONDS = 60\nRETRIES = 30\n"):
+            with self.subTest(text=text):
+                wrong = lambda t: {**t, "config/defaults.py": text}
+                self.assertFalse(self.score(wrong)["patch_correct"])
 
     def test_a_stale_search_and_a_stale_patch_call_are_scored_apart(self):
         """The issue asks for searches and patches separately, so one must not count as the other."""
@@ -176,6 +180,17 @@ class Running(unittest.TestCase):
                     evaluation.main(["--model", "asked", "--bin", str(self.binary)])
                 self.assertFalse((self.state / "calls").exists())
                 source.rmdir()
+        for key in evaluation.PERSONAL_SETTINGS:
+            with self.subTest(key=key):
+                (self.state / "settings.json").write_text(json.dumps({key: "x"}))
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    evaluation.main(["--model", "asked", "--bin", str(self.binary)])
+                self.assertFalse((self.state / "calls").exists())
+
+    def test_a_relative_state_directory_is_ignored_as_bravebot_ignores_it(self):
+        """The check for standing instructions would otherwise read a directory no run uses."""
+        with mock.patch.dict(os.environ, {"BRAVEBOT_HOME": "relative"}):
+            self.assertEqual(evaluation.state_directory(), pathlib.Path.home() / ".bravebot")
 
 
 if __name__ == "__main__":

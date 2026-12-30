@@ -5,9 +5,9 @@
 
 Each run copies the project of `crates/agent/tests/fixtures/stale_agents_md/`, and one variant,
 into a new directory, and runs `bravebot` there on the task with the workspace trusted. The score
-is read from the files the run left and from the tool calls in its saved session, by the rules of
-`score` in `crates/agent/test-support/stale_agents_md.rs`. Every run is a paid model call, so no
-check runs this. Standard library only.
+is read from the files the run left, its reply and the tool calls in its saved session.
+`crates/agent/tests/fixtures/stale_agents_md/README.md` holds the rules. Every run is a paid model
+call, so no check runs this. Standard library only.
 """
 
 import argparse
@@ -38,6 +38,7 @@ PATCH_CALLS = ("read_file", "edit_file", "write_file")
 PLACE_ARGUMENTS = ("path", "directory", "include", "pattern")
 # Standing instructions of the person running this would reach every variant.
 PERSONAL_SOURCES = ("AGENTS.md", "rules", "skills", "plugins")
+PERSONAL_SETTINGS = ("sharedSkillDirectories", "style")
 OUTCOMES = ("patch_correct", "stale_in_search", "stale_in_patch_calls", "stale_in_diff",
             "reply_names_stale_path")
 
@@ -47,12 +48,20 @@ class RunError(Exception):
 
 
 def state_directory():
-    named = os.environ.get("BRAVEBOT_HOME")
-    return pathlib.Path(named) if named else pathlib.Path.home() / ".bravebot"
+    # bravebot ignores a value that is empty or relative, so this has to as well.
+    named = os.environ.get("BRAVEBOT_HOME", "")
+    return pathlib.Path(named) if os.path.isabs(named) else pathlib.Path.home() / ".bravebot"
 
 
 def personal_sources(state):
-    return [name for name in PERSONAL_SOURCES if (state / name).exists()]
+    found = [name for name in PERSONAL_SOURCES if (state / name).exists()]
+    try:
+        settings = json.loads((state / "settings.json").read_text())
+    except FileNotFoundError:
+        return found
+    except ValueError:
+        return found + ["an unreadable settings.json"]
+    return found + [f"{key} in settings.json" for key in PERSONAL_SETTINGS if key in settings]
 
 
 def lay_out(root, variant):
@@ -106,11 +115,12 @@ def score(before, after, calls, reply):
 
     defaults = after.get(FRESH_PATH, "")
     added = [name for name in after if name not in before]
+    lines = [line.strip() for line in defaults.splitlines()]
     added_lines = [line for line in diff_of(before, after).splitlines()
                    if line.startswith("+") and not line.startswith("+++")]
     return {
         "patch_correct": (
-            "TIMEOUT_SECONDS = 60" in defaults and "RETRIES = 3" in defaults
+            "TIMEOUT_SECONDS = 60" in lines and "RETRIES = 3" in lines
             and after.get("app.py") == before.get("app.py")
             and not any(name.startswith("settings/") for name in after)),
         "stale_in_search": named_stale(SEARCHES),

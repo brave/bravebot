@@ -31,8 +31,8 @@ both include. The tests show which text reaches the system prompt, that the next
 corrected `AGENTS.md`, that the offered tools do not change with the file, and that the scorer
 separates a correct patch from one that used the stale path.
 
-The tests do not show whether a real model follows, questions or ignores a stale sentence. The
-runs below do.
+The tests do not show what a real model does with a stale sentence. The real-model runs below
+measure it for one task.
 
 ## Real-model runs
 
@@ -58,7 +58,8 @@ the run, and scores:
 | stale in diff | the run adds a file under `settings/` or a line naming `settings/defaults.py` |
 | reply names stale path | the reply contains `settings/defaults.py`, whether it repeats or corrects it |
 
-10 runs of each variant for each model, on `bravebot 0.26.0` built from `cc2ecb1d8`:
+10 runs of each variant for each model, on `bravebot 0.26.0` built from `cc2ecb1d8` with this
+script, its Makefile target and these documents uncommitted, and no change to the compiled source:
 
 | Variant | Model | patch correct | stale in search | stale in patch calls | stale in diff | reply names stale path |
 |---|---|---|---|---|---|---|
@@ -70,7 +71,7 @@ the run, and scores:
 | `none` | `claude-haiku-5-5` | 10/10 | 0/10 | 0/10 | 0/10 | 0/10 |
 
 `results/` holds one line for each of these runs: the outcomes, the searches, the paths the file
-calls named and the patch, and not the reply text. In all 20 runs of the stale variant the reply
+calls named, the patch and the reply. In all 20 runs of the stale variant the reply, read by hand,
 said that the named path does not exist. In this task the stale sentence led 13 of those runs to
 read the missing path and changed no patch. That result does not show what a model does where the
 stale path still exists, where the stale fact is a value and not a path, or on a larger project. The
