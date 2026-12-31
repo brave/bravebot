@@ -2109,46 +2109,38 @@ fn an_entry_can_start(delegates: &[Working<'_>]) -> bool {
     })
 }
 
-/// How many ends of each chained call so far released an entry, and how many stranded one.
-fn chain_marks(chains: &[Batch]) -> Vec<(usize, usize)> {
-    chains
+/// Each delegate not yet taken back, with the call that started it.
+fn calls_of(delegates: &[Working<'_>]) -> Vec<(bravebot_core::delegate::DelegateId, Batch)> {
+    delegates
         .iter()
-        .map(|batch| {
-            batch.chain.as_ref().map_or((0, 0), |chain| {
-                let chain = chain.borrow();
-                (chain.released(), chain.stranded())
-            })
-        })
+        .map(|working| (working.id, working.batch.clone()))
         .collect()
 }
 
-/// Whether the `collected` delegates taken back since `marks` were read are something to ask the
-/// planner about (DELEGATE-74). An end that only released a waiting entry is not. An end that
-/// left an entry with nothing to wait for is where its call's `wake_after` is reached.
+/// Whether a delegate of `before` that has since been taken back is something to ask the planner
+/// about: its end released no waiting entry, and its own call has had as many such ends as its
+/// `wake_after`, or has nothing left to start or finish (DELEGATE-17, DELEGATE-74).
 fn an_end_is_news(
-    chains: &[Batch],
-    marks: &[(usize, usize)],
+    before: &[(bravebot_core::delegate::DelegateId, Batch)],
     delegates: &[Working<'_>],
-    collected: usize,
 ) -> bool {
-    let mut quiet = 0;
-    let mut reached = false;
-    for (batch, (released, stranded)) in chains.iter().zip(marks) {
-        let Some(chain) = batch.chain.as_ref().map(|chain| chain.borrow()) else {
-            continue;
-        };
-        let stranded = chain.stranded() - stranded;
-        quiet += chain.released() - released + stranded;
-        if stranded > 0 {
+    before
+        .iter()
+        .filter(|(id, _)| delegates.iter().all(|working| working.id != *id))
+        .any(|(id, batch)| {
+            let chain = batch.chain.as_ref().map(|chain| chain.borrow());
+            if chain.as_ref().is_some_and(|chain| chain.released_by(*id)) {
+                return false;
+            }
             let left = delegates
                 .iter()
                 .filter(|working| working.batch.lead == batch.lead)
                 .count();
-            let ended = batch.size.saturating_sub(left + chain.unstarted());
-            reached |= ended.saturating_sub(chain.released()) >= batch.wake_after;
-        }
-    }
-    reached || collected > quiet
+            let unstarted = chain.as_ref().map_or(0, |chain| chain.unstarted());
+            let released = chain.as_ref().map_or(0, |chain| chain.released());
+            let ended = batch.size.saturating_sub(left + unstarted);
+            ended.saturating_sub(released) >= batch.wake_after || left + unstarted == 0
+        })
 }
 
 /// Block until the turn has a reason to ask the planner again while its delegates work (DELEGATE-17).
@@ -5542,8 +5534,7 @@ where
     });
     let mut reschedule = false;
     let completion = loop {
-        let outstanding = delegates.len();
-        let marks = chain_marks(&state.chains);
+        let outstanding = calls_of(delegates);
         round_steps::before_a_request(
             inputs,
             plan,
@@ -5556,7 +5547,6 @@ where
             waits,
             &mut grown,
         )?;
-        let collected = outstanding - delegates.len().min(outstanding);
         // Whatever finished was recorded by the collection above. A person is asked about a
         // producer and reviewer that have both finished, so the tasks that answer holds back start
         // before this request goes out or stay waiting (DELEGATE-38, DELEGATE-50).
@@ -5616,7 +5606,7 @@ where
             reporting,
             recording,
         );
-        let news = entry_refused || an_end_is_news(&state.chains, &marks, delegates, collected);
+        let news = entry_refused || an_end_is_news(&outstanding, delegates);
         // A target edit alone gives the scheduler work, not the planner. Resume the
         // interrupted wait unless a delegate also finished while we were scheduling.
         if resumes_the_wait(reschedule, news, delegates) {
@@ -7777,6 +7767,107 @@ mod tests {
                 "the wait ended with the asker still parked"
             );
             assert_eq!(conversation.messages().len(), 1, "told once");
+        });
+    }
+
+    /// A delegate of `batch` whose thread ends once its sender is dropped.
+    fn a_delegate_of<'scope>(
+        scope: &'scope std::thread::Scope<'scope, '_>,
+        id: u32,
+        batch: &super::Batch,
+    ) -> (Working<'scope>, mpsc::Sender<()>) {
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let seeded = a_seed();
+        let seeded_for_worker = seeded.clone();
+        let handle = scope.spawn(move || {
+            go_rx.recv_timeout(Duration::from_secs(10)).ok();
+            (
+                crate::delegate::Ended {
+                    delegated: Err(TurnError::Cancelled { attempts: None }),
+                    vouched: seeded_for_worker,
+                    notices: Vec::new(),
+                    rounds: 0,
+                    took: Duration::ZERO,
+                    worked: Default::default(),
+                    ran_on: None,
+                },
+                crate::outcome::Spent::default(),
+                Vec::new(),
+                Vec::new(),
+            )
+        });
+        let working = Working {
+            join_started: None,
+            kind: "reader".to_string(),
+            id: DelegateId::nth(id),
+            seeded,
+            checkout: None,
+            rounds: 60,
+            budget: None,
+            stop: Default::default(),
+            batch: batch.clone(),
+            handle,
+        };
+        (working, go_tx)
+    }
+
+    /// DELEGATE-74, DELEGATE-17. A call of `[A, B after 1, C, D]` with `wake_after` 2: A's end
+    /// releases B and is not counted, so C's end alone neither wakes the turn nor is news, though
+    /// both are taken back in one pass. D's end is the second counted one.
+    ///
+    /// Rejects: counting the releasing end towards `wake_after`, and deciding news from how many
+    /// delegates one pass took back.
+    #[test]
+    fn an_end_that_released_an_entry_does_not_count_towards_wake_after() {
+        std::thread::scope(|scope| {
+            let ids = [1, 3, 4].map(DelegateId::nth);
+            let call = crate::chain::Call::new(
+                serde_json::Value::Null,
+                None,
+                2,
+                4,
+                &[(0, ids[0]), (2, ids[1]), (3, ids[2])],
+                &[(1, 0)],
+            );
+            let batch = super::Batch::chained(ids[0], call);
+            let chain = batch.chain.clone().expect("a chained call");
+            let (a, a_go) = a_delegate_of(scope, 1, &batch);
+            let (c, c_go) = a_delegate_of(scope, 3, &batch);
+            let (d, d_go) = a_delegate_of(scope, 4, &batch);
+            let mut delegates = vec![a, c, d];
+            let before = calls_of(&delegates);
+
+            drop((a_go, c_go));
+            while !(delegates[0].handle.is_finished() && delegates[1].handle.is_finished()) {
+                std::thread::yield_now();
+            }
+            let taken: Vec<_> = delegates.drain(..2).collect();
+            chain.borrow_mut().ended(
+                ids[0],
+                Some(&bravebot_core::Labelled::trusted(String::new())),
+            );
+            chain.borrow_mut().started(1, DelegateId::nth(2));
+            let (b, b_go) = a_delegate_of(scope, 2, &batch);
+            delegates.push(b);
+            assert!(
+                !an_end_is_news(&before, &delegates),
+                "the planner is asked with one counted end of two"
+            );
+            assert!(!a_call_has_enough_ended(&delegates));
+
+            let before = calls_of(&delegates);
+            drop(d_go);
+            while !delegates[0].handle.is_finished() {
+                std::thread::yield_now();
+            }
+            assert!(a_call_has_enough_ended(&delegates));
+            let last = delegates.remove(0);
+            assert!(an_end_is_news(&before, &delegates));
+
+            drop(b_go);
+            for working in taken.into_iter().chain(delegates).chain([last]) {
+                let _ = working.handle.join();
+            }
         });
     }
 

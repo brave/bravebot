@@ -30,8 +30,6 @@ pub(crate) struct Call {
     waiting: Vec<Waiting>,
     /// The delegates whose finishing released another entry, which `wake_after` does not count.
     released: Vec<DelegateId>,
-    /// How many delegates ended without finishing while another entry waited for them.
-    stranded: usize,
 }
 
 /// An entry not yet started: its position, the position it waits for, and that entry's report
@@ -87,7 +85,6 @@ impl Call {
                 })
                 .collect(),
             released: Vec::new(),
-            stranded: 0,
         }
     }
 
@@ -110,8 +107,9 @@ impl Call {
         self.released.len()
     }
 
-    pub(crate) fn stranded(&self) -> usize {
-        self.stranded
+    /// Whether the end of the delegate `id` released another entry.
+    pub(crate) fn released_by(&self, id: DelegateId) -> bool {
+        self.released.contains(&id)
     }
 
     fn position_of(&self, id: DelegateId) -> Option<usize> {
@@ -171,21 +169,18 @@ impl Call {
                 self.released.push(id);
                 Vec::new()
             }
-            None => {
-                self.stranded += 1;
-                dependents
-                    .into_iter()
-                    .map(|at| {
-                        self.refused(
-                            at,
-                            &format!(
-                                "it waits for entry {}, the delegate {id}, which did not finish.",
-                                after + 1
-                            ),
-                        )
-                    })
-                    .collect()
-            }
+            None => dependents
+                .into_iter()
+                .map(|at| {
+                    self.refused(
+                        at,
+                        &format!(
+                            "it waits for entry {}, the delegate {id}, which did not finish.",
+                            after + 1
+                        ),
+                    )
+                })
+                .collect(),
         }
     }
 
