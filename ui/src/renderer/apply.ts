@@ -185,11 +185,12 @@ export function apply(
         return { ...old, running: true, phase: null, checking: null, hook: null, thinking: '', tokens: 0 }
       case 'checkouts.done': {
         refresh()
-        const { text } = message.data
+        const { text, rewindable } = message.data
         return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', outcome: 'complete', renamedInTurn: false,
           // A write that can be rewound joins the newest point (CHECKOUT-17), so the event lists them again.
           rewind: message.data.rewind,
-          entries: [...t.interruptPending(old.entries), ...(text ? [t.narrated(text)] : [])] }
+          entries: [...t.interruptPending(old.entries), ...(text ? [t.narrated(text)] : []),
+            ...(rewindable ? [] : [t.narrated('Undo does not cover these files, since there is no turn it can go back to.')])] }
       }
       case 'checkouts.error':
         refresh()

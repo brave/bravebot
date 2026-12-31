@@ -118,6 +118,15 @@ test('an apply holds the session until done, whose text is drawn as a notice', (
   assert.deepEqual(session.live.rewind, DONE.rewind)
 })
 
+test('an apply no rewind covers says Undo will not put the files back', () => {
+  const session = liveSession()
+  session.send('checkouts.started', { id: 'c1' })
+  session.send('checkouts.done', { ...DONE, rewindable: false, rewind: [] })
+  assert.deepEqual(session.live.entries.map((entry) => entry.kind), ['narration', 'narration'])
+  assert.equal(session.live.entries[0].text, DONE.text)
+  assert.match(session.live.entries[1].text, /^Undo does not cover these files/)
+})
+
 test('an apply that failed frees the session and says why', () => {
   const session = liveSession()
   session.send('checkouts.started', { id: 'c9' })
