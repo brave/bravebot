@@ -3380,6 +3380,13 @@ mod tests {
             (Some(true), vec![])
         );
         assert_eq!(admitted("memory: local\n"), (Some(false), vec![]));
+        for declined in ["false", ""] {
+            assert_eq!(
+                admitted(&format!("memory: project\nmemoryRecords: {declined}\n")),
+                (Some(false), vec![]),
+                "{declined:?}"
+            );
+        }
         for lines in [
             "memory: project\nmemoryRecords: yes\n",
             "memoryRecords: true\n",

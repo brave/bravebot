@@ -980,8 +980,9 @@ writes, and the withdrawal has to be the person's.
 ### MEMORY-16: a definition may keep its memory as dated records
 
 `memoryRecords: true` beside `memory: project` or `memory: local` asks for the memory to be kept as
-records. Another value, or the line on a definition keeping no memory, is ignored and the turn says
-so. It adds no file, tool or reach. A definition without it is told and treated as before.
+records. An empty value or `false` asks for nothing and nothing is said. Any other value than `true`,
+or `true` on a definition keeping no memory, is ignored and the turn says so. It adds no file, tool or
+reach. A definition without it is told and treated as before.
 
 Where the memory is offered ([MEMORY-4](#MEMORY-4)), the sentence naming it is followed by fixed
 words describing the format. They are the same whatever the file holds, and they are not added where
