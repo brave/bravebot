@@ -7,7 +7,7 @@
 use bravebot_agent::Workspace;
 use bravebot_agent::turn::{Task, agent_details};
 use bravebot_config::Config;
-use bravebot_core::delegate::{Definitions, Details, Why, WritesTo};
+use bravebot_core::delegate::{Definitions, Details, RunPreview, Why, WritesTo};
 use bravebot_core::permissions::Permissions;
 use bravebot_i18n::t;
 use bravebot_session::sessions::Handle;
@@ -84,14 +84,14 @@ fn lines_of(details: &Details) -> Vec<String> {
         agent_details_direct,
         tools = tools_of(&details.direct.tools)
     ));
-    lines.push(writes_of(true, details.direct.writes, false));
+    lines.push(writes_of(true, &details.direct));
     match &details.delegated {
         Some(delegated) => {
             lines.push(t!(
                 agent_details_delegated,
                 tools = tools_of(&delegated.tools)
             ));
-            lines.push(writes_of(false, delegated.writes, delegated.write_limited));
+            lines.push(writes_of(false, delegated));
         }
         None => lines.push(t!(agent_details_no_delegated_run).to_string()),
     }
@@ -124,16 +124,19 @@ fn tools_of(tools: &[String]) -> String {
     }
 }
 
-fn writes_of(direct: bool, writes: WritesTo, limited: bool) -> String {
-    match (direct, writes) {
+fn writes_of(direct: bool, run: &RunPreview) -> String {
+    let limit = (run.write_limited, run.programs_unlimited);
+    match (direct, run.writes) {
         (_, WritesTo::Nowhere) => t!(agent_details_writes_nowhere).to_string(),
-        (true, _) | (false, WritesTo::WorkingDirectory) => match limited {
-            true => t!(agent_details_writes_working_directory_limited).to_string(),
-            false => t!(agent_details_writes_working_directory).to_string(),
+        (true, _) | (false, WritesTo::WorkingDirectory) => match limit {
+            (true, true) => t!(agent_details_writes_working_directory_limited_programs).to_string(),
+            (true, false) => t!(agent_details_writes_working_directory_limited).to_string(),
+            (false, _) => t!(agent_details_writes_working_directory).to_string(),
         },
-        (false, WritesTo::OwnCheckout) => match limited {
-            true => t!(agent_details_writes_own_checkout_limited).to_string(),
-            false => t!(agent_details_writes_own_checkout).to_string(),
+        (false, WritesTo::OwnCheckout) => match limit {
+            (true, true) => t!(agent_details_writes_own_checkout_limited_programs).to_string(),
+            (true, false) => t!(agent_details_writes_own_checkout_limited).to_string(),
+            (false, _) => t!(agent_details_writes_own_checkout).to_string(),
         },
     }
 }

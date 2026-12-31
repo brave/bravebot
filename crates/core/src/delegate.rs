@@ -994,6 +994,9 @@ pub struct RunPreview {
     pub writes: WritesTo,
     /// Whether the run may write only the files its definition's `writes:` lines cover.
     pub write_limited: bool,
+    /// Whether a run so limited can also have a program run, whose writes the limit does not
+    /// cover (DELEGATE-28): it holds `run`, or its definition declares a validation.
+    pub programs_unlimited: bool,
 }
 
 /// Tools a delegate cannot call, beyond [`NEVER_DELEGATED`]: they act on the person's session,
@@ -1093,18 +1096,24 @@ impl Definitions {
             // The person's own turn takes no checkout and no `writes:` limit (ADDRESS-8).
             writes: writes_of(direct_held, false),
             write_limited: false,
+            programs_unlimited: false,
         };
         let answers_once = definition.answer().is_some();
         let in_checkout = definition.asks_for_checkout();
-        let delegated = delegated.map(|(tools, held)| RunPreview {
-            tools,
-            // A delegate with an answer shape is asked once and cannot write (DELEGATE-66).
-            writes: if answers_once {
-                WritesTo::Nowhere
-            } else {
-                writes_of(&held, in_checkout)
-            },
-            write_limited: !answers_once && !definition.write_limits().is_empty(),
+        let delegated = delegated.map(|(tools, held)| {
+            let write_limited = !answers_once && !definition.write_limits().is_empty();
+            RunPreview {
+                tools,
+                // A delegate with an answer shape is asked once and cannot write (DELEGATE-66).
+                writes: if answers_once {
+                    WritesTo::Nowhere
+                } else {
+                    writes_of(&held, in_checkout)
+                },
+                write_limited,
+                programs_unlimited: write_limited
+                    && (held.contains(&Capability::ShellExec) || definition.validation().is_some()),
+            }
         });
         let reason = |tool: &str| {
             if answers_once {

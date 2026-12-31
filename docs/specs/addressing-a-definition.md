@@ -758,7 +758,10 @@ under its name is offered, side by side. For each tool present in one list and a
 it says why, except that a tool only the delegate is offered, such as `need_input`
 ([DELEGATE-72](delegation.md#DELEGATE-72)), is named with no further reason. For each run it says
 where the run would write: nowhere, the working directory, or a checkout of its own where the
-definition asks for one. A definition no planner may start
+definition asks for one. Where the definition has a `writes:` line, the delegated run's line says it
+writes only the files that line covers, and, where the delegate holds `run` or the definition carries
+a `validate:` command, that the limit does not cover what programs write
+([DELEGATE-28](delegation.md#DELEGATE-28)). A definition no planner may start
 ([ADDRESS-14](#ADDRESS-14)) shows the direct run only and says so. A definition with an `answer:`
 shape is asked once with no tools and no servers ([DELEGATE-66](delegation.md#DELEGATE-66)), so its
 delegated run lists no tools, writes nowhere, and the difference lines give the shape as the reason.
@@ -815,6 +818,7 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 `verified-by: bravebot_agent::mcp::the_preview_of_a_reader_lists_no_server_tools_and_names_no_unsettled_server`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_follows_the_sessions_links_plan_mode_and_quarantine`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_delegate_writes_only_what_its_writes_lines_cover`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_names_programs_only_where_one_can_run_for_the_delegate`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_why_a_delegate_is_not_offered_a_server_that_asks_every_call`
 `verified-by: bravebot_tui::app::tests::details_line::a_definition_no_planner_starts_says_so_and_shows_no_delegated_run`
 `verified-by: bravebot_tui::app::tests::details_line::a_definition_kept_for_a_planner_has_no_details_for_a_person`

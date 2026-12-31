@@ -161,7 +161,8 @@ fn the_details_line_follows_the_sessions_links_plan_mode_and_quarantine() {
 
 /// Rejects: `write_limited` dropped or hardcoded false, or the `-limited` lines swapped: a worker
 /// with a `writes:` line is said to write only the files it covers when a planner starts it, and its
-/// addressed run, which no `writes:` line limits, is not.
+/// addressed run, which no `writes:` line limits, is not. Also rejects the sentence saying nothing
+/// of programs for a delegate that holds `run`.
 #[test]
 fn the_details_line_says_a_delegate_writes_only_what_its_writes_lines_cover() {
     let said = said_for(
@@ -176,7 +177,8 @@ fn the_details_line_says_a_delegate_writes_only_what_its_writes_lines_cover() {
         .with_writes(vec!["docs/**".to_string()]),
         "scribe",
     );
-    let limited = "it writes in your working directory, only the files its writes lines cover";
+    let limited = "it writes in your working directory, only the files its writes lines cover, a \
+                   limit that does not cover what programs write";
     let lines: Vec<&str> = said.lines().collect();
     let after = |heading: &str| {
         lines
@@ -213,8 +215,49 @@ fn the_details_line_says_a_delegate_writes_only_what_its_writes_lines_cover() {
     );
     assert!(
         isolated.lines().any(|line| line
-            == "it writes in a checkout of its own, only the files its writes lines cover"),
+            == "it writes in a checkout of its own, only the files its writes lines cover, a \
+                limit that does not cover what programs write"),
         "{isolated}"
+    );
+}
+
+/// Rejects: programs named for every limited delegate, and a `validate:` command, which the driver
+/// runs for a delegate that holds no `run`, left out of what the limit does not cover.
+#[test]
+fn the_details_line_names_programs_only_where_one_can_run_for_the_delegate() {
+    let editor = || {
+        bravebot_core::delegate::Definition::from_file(
+            "editor",
+            "Edits docs.",
+            bravebot_core::delegate::Kind::Worker,
+            Some(vec!["read_file".to_string(), "write_file".to_string()]),
+            "EDITOR",
+            "~/.bravebot/agents",
+        )
+        .with_writes(vec!["docs/**".to_string()])
+    };
+    let limited = "only the files its writes lines cover";
+    let programs = "a limit that does not cover what programs write";
+
+    let said = said_for(editor(), "editor");
+    assert!(
+        said.lines().any(|line| line.ends_with(limited)),
+        "the limit is not said: {said}"
+    );
+    assert!(
+        !said.contains(programs),
+        "programs are named for a delegate that runs none: {said}"
+    );
+
+    let validated = said_for(
+        editor().with_checkout().with_validation(
+            bravebot_core::delegate::Validation::new("make test", 1).expect("one command line"),
+        ),
+        "editor",
+    );
+    assert!(
+        validated.lines().any(|line| line.ends_with(programs)),
+        "the validation command is not covered by the sentence: {validated}"
     );
 }
 
