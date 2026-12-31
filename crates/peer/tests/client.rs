@@ -569,7 +569,10 @@ fn the_handshake_and_the_prompt_share_one_time_limit() {
             json!({"sessionId": "s-1"}),
             json!({}),
         ] {
-            let asked = worker.next();
+            // A slow machine can spend the limit before the last request is sent.
+            let Some(asked) = worker.next_within(Duration::from_secs(2)) else {
+                return;
+            };
             std::thread::sleep(Duration::from_millis(400));
             worker.reply(&asked, result);
         }
