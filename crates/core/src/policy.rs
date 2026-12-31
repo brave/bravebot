@@ -8997,6 +8997,63 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             ));
         };
 
+        // The kind each entry of `each` starts under, which the checks below compare for every
+        // entry and not only this delegate's. The kinds were compared with the offered set above.
+        let entry_kinds: Vec<(usize, String)> = kinds_of_the_entries
+            .iter()
+            .enumerate()
+            .filter_map(|(at, named)| {
+                named
+                    .as_ref()
+                    .or(kind_of_the_call)
+                    .map(|named| (at, named.clone().declassify(&proof)))
+            })
+            .collect();
+
+        // A definition naming an external worker sends the task to another program, which runs no
+        // model or round here. What the call chose for one would be dropped, so it is refused
+        // before anything starts (WORKER-9). Every entry's definition is compared, so a later
+        // entry that starts a worker refuses the first delegate (AGENT-5). Only whether each
+        // choice was named is looked at.
+        let worker = entry_kinds
+            .iter()
+            .find_map(|(at, named)| {
+                self.delegates
+                    .get(named)
+                    .filter(|spec| spec.worker().is_some())
+                    .map(|spec| {
+                        let entry = format!("entry {} of 'each' starts ", at + 1);
+                        (entry, spec.name().to_string())
+                    })
+            })
+            .or_else(|| {
+                selected
+                    .worker()
+                    .map(|_| (String::new(), selected.name().to_string()))
+            });
+        if a_worker_is_asked_for_what_it_cannot_take(
+            worker.is_some(),
+            model.is_some() || models_of_the_call.iter().any(Option::is_some),
+            effort.is_some() || efforts_of_the_call.iter().any(Option::is_some),
+            temperature.is_some() || temperatures_of_the_call.iter().any(Option::is_some),
+            budget.is_some()
+                || total_budget.is_some()
+                || budgets_of_the_entries.iter().any(Option::is_some),
+            goal.is_some(),
+            keeping.is_some(),
+        ) && let Some((entry, name)) = worker
+        {
+            return Err(self.deny(
+                "delegate",
+                Principle::Capability,
+                format!(
+                    "{entry}{name}, which sends its task to another program, so the call takes no \
+                     model, effort, temperature, budget, total_budget, goal or mcp_servers; leave \
+                     them out and call again"
+                ),
+            ));
+        }
+
         // Read now and not before the integrity gate, as the task is. Where the delegate's
         // definition gives its answer a shape it is one request with no round to judge, so a goal
         // for it is refused with the form that is accepted (DELEGATE-66, DELEGATE-70).
@@ -9019,17 +9076,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         // first delegate and nothing starts (AGENT-5, AGENT-12, DELEGATE-74). The kinds were
         // compared with the offered set above.
         if goal.is_some() {
-            let entry_kinds = kinds_of_the_entries
-                .iter()
-                .enumerate()
-                .filter_map(|(at, named)| {
-                    named
-                        .as_ref()
-                        .or(kind_of_the_call)
-                        .map(|named| (at, named.clone().declassify(&proof)))
-                });
-            for (at, named) in entry_kinds {
-                if let Some(validated) = self.delegates.get(&named).filter(|definition| {
+            for (at, named) in &entry_kinds {
+                if let Some(validated) = self.delegates.get(named).filter(|definition| {
                     a_goal_meets_a_validation(true, definition.validation().is_some())
                 }) {
                     return Err(self.deny(
@@ -9045,7 +9093,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 }
                 if let Some(shaped) = self
                     .delegates
-                    .get(&named)
+                    .get(named)
                     .filter(|spec| spec.answer().is_some())
                 {
                     return Err(self.deny(
@@ -9446,7 +9494,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             None => String::new(),
         };
         let refused_for = match cause {
-            crate::delegate::CheckoutRefusal::AnswerShape => "for what its definition holds",
+            crate::delegate::CheckoutRefusal::AnswerShape
+            | crate::delegate::CheckoutRefusal::ExternalWorker => "for what its definition holds",
             _ => "for its checkout",
         };
         let _ = self.deny(
@@ -14766,6 +14815,30 @@ pub const NEXT_TURN: &str = "a definition file written or changed during \
 pub(crate) fn a_replacement_keeps_a_use(earlier: bool, later: bool) -> bool {
     // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
     earlier && later
+}
+
+/// Whether a call starting a definition that names an external worker chose something only a
+/// delegate of this program takes (WORKER-9). Each argument after the first says whether the call
+/// named that choice, for this delegate or for another of the same call.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "each flag says whether the call names one argument a worker cannot take"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (worker && (model || effort || temperature || budget || goal || mcp_servers)),
+))]
+pub(crate) fn a_worker_is_asked_for_what_it_cannot_take(
+    worker: bool,
+    model: bool,
+    effort: bool,
+    temperature: bool,
+    budget: bool,
+    goal: bool,
+    mcp_servers: bool,
+) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    worker && (model || effort || temperature || budget || goal || mcp_servers)
 }
 
 /// Whether a definition may be started by the one asking (ADDRESS-14): a person's start reads the
@@ -33168,6 +33241,168 @@ five
                 models_of_the_entries: &[],
                 budgets_of_the_entries: &[],
             }
+        }
+
+        /// A choice by name, the call's choices, and the servers it kept.
+        type Chosen<'a> = (
+            &'a str,
+            DelegateChoices<'a>,
+            Option<&'a Labelled<Vec<String>>>,
+        );
+
+        /// WORKER-9. A call that chose a model, effort, temperature, budget, goal or MCP servers
+        /// for a definition that names an external worker is refused in words, since the program it
+        /// is sent to takes none of them. Rejects: a gate that starts the worker and drops the
+        /// choice, one that refuses a call that chose nothing, and one that starts the entries of
+        /// `each` before the worker's and refuses only the worker's.
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        #[expect(
+            clippy::too_many_lines,
+            reason = "one case for each argument a worker cannot take, over one fixture"
+        )]
+        #[test]
+        fn a_call_choosing_what_a_worker_cannot_take_is_refused() {
+            let word = argument("a-word");
+            let figure = a_public_figure(1_000_000);
+            let servers = Labelled::new(vec!["weather".to_string()], Label::untrusted_public());
+            let none = [None];
+            let one = [Some(word.clone())];
+            let choices: [Chosen; 10] = [
+                ("goal", goaling(&word), None),
+                (
+                    "a budget for another of the call",
+                    DelegateChoices {
+                        budgets_of_the_entries: &[None, Some(a_public_figure(1_000_000))],
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                (
+                    "an effort for another of the call",
+                    DelegateChoices {
+                        efforts_of_the_call: &one,
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                (
+                    "a temperature for another of the call",
+                    DelegateChoices {
+                        temperatures_of_the_call: &one,
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                (
+                    "budget",
+                    DelegateChoices {
+                        budget: Some(&figure),
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                (
+                    "total_budget",
+                    DelegateChoices {
+                        total_budget: Some(&figure),
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                (
+                    "a model for another of the call",
+                    DelegateChoices {
+                        models_of_the_call: &one,
+                        efforts_of_the_call: &none,
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                ("effort", choosing(None, Some(&word)), None),
+                (
+                    "temperature",
+                    DelegateChoices {
+                        temperature: Some(&word),
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                ("mcp_servers", choosing(None, None), Some(&servers)),
+            ];
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "helper",
+                    "an outside agent",
+                    Kind::Reader,
+                    None,
+                    "do it",
+                    "home",
+                )
+                .with_worker("stand-in"),
+            );
+            for (named, chosen, keeping) in choices {
+                let mut sink = RecordingSink::new();
+                let mut policy = open_policy(&mut sink);
+                policy.install_delegates(definitions.clone());
+                let err = policy
+                    .before_delegate_or_wait(
+                        &argument("helper"),
+                        &argument("fix it"),
+                        keeping,
+                        chosen,
+                        None,
+                        None,
+                    )
+                    .expect_err(named)
+                    .denial;
+                assert!(
+                    format!("{err}").contains("sends its task to another program"),
+                    "{named}: {err}"
+                );
+                assert_eq!(policy.delegates_started().count(), 0, "{named}");
+            }
+            // A reader is the delegate being approved and the worker is another entry of the call.
+            let reader = argument("reader");
+            let kinds = [None, Some(argument("helper"))];
+            let choice = [Some(word.clone())];
+            for (named, goal, models) in [
+                ("goal", Some(&word), &none),
+                ("a model for the reader alone", None, &choice),
+            ] {
+                let mut sink = RecordingSink::new();
+                let mut policy = open_policy(&mut sink);
+                policy.install_delegates(definitions.clone());
+                let mixed = DelegateChoices {
+                    goal,
+                    kind_of_the_call: Some(&reader),
+                    kinds_of_the_entries: &kinds,
+                    models_of_the_call: models,
+                    ..choosing(None, None)
+                };
+                let err = policy
+                    .before_delegate_or_wait(&reader, &argument("fix it"), None, mixed, None, None)
+                    .expect_err(named)
+                    .denial;
+                assert!(
+                    format!("{err}").contains("entry 2 of 'each' starts helper"),
+                    "{named}: {err}"
+                );
+                assert_eq!(policy.delegates_started().count(), 0, "{named}");
+            }
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+            policy
+                .before_delegate_or_wait(
+                    &argument("helper"),
+                    &argument("fix it"),
+                    None,
+                    choosing(None, None),
+                    None,
+                    None,
+                )
+                .expect("a call that chose nothing starts the worker's delegate");
         }
 
         /// AGENT-9, ROUTE-7. A call may name a model only from the names a person wrote before

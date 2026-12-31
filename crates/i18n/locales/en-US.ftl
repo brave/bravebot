@@ -981,6 +981,8 @@ doctor-settings-retrieval-ignored =
     retrieval in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-mcp-classes-ignored =
     mcpClasses in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so a checkout cannot declare or change a capability class
+doctor-settings-acp-workers-ignored =
+    acpWorkers in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so a checkout cannot declare a program to hand tasks to
 doctor-settings-ask-idle-ignored =
     askIdleSeconds in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-private-values-ignored =
@@ -2615,6 +2617,8 @@ delegate-check-unusable =
     delegateChecks for { $definition } cannot be used, so it did not run. An entry is a list holding a program and its arguments
 delegate-check-not-for-an-answer =
     delegateChecks does not apply to { $definition }, which answers in a declared shape and runs nothing a check could follow
+delegate-check-not-for-a-worker =
+    delegateChecks does not apply to { $definition }, whose task another program's agent runs
 delegate-check-not-recorded =
     what the check said about { $definition } could not be recorded
 delegate-check-passed = its check passed on { $model }
@@ -6894,6 +6898,38 @@ delegate-answer-not-a-shape = { $definition } loaded with no answer shape: its a
 # answer shape, so the file did not load. The definition is its file's path. "answer" and the path
 # are typed and stay as they are.
 delegate-answer-not-owned = { $definition } was skipped: an answer shape is read only from a definition in ~/.bravebot/agents
+# A definition outside the person's own ~/.bravebot/agents (a plugin's or the project's) had an
+# "acp" line, which hands a task to an external agent, so the file did not load. The definition is
+# its file's path. "acp" and the path are typed and stay as they are.
+delegate-worker-not-owned = { $definition } was skipped: an acp line is read only from a definition in ~/.bravebot/agents
+# A definition with an "acp" line that cannot be used. The definition is its file's path. "acp",
+# "kind" and "reader" are typed in the file and stay as they are.
+delegate-worker-not-a-worker = { $definition } was skipped: a definition with an acp line names one declared worker, has kind: reader, and has no line that only a delegate of this program can follow
+# A delegate that runs another program's agent did not run or did not finish. In each message the
+# definition is the name the person gave it and the alias is the agent's name in their settings.
+# "acpWorkers" is a settings key and stays as it is.
+delegate-worker-not-declared = the { $definition } delegate did not run: no external agent called { $alias } is declared under acpWorkers in your settings
+delegate-worker-not-for-a-delegate = the { $definition } delegate did not run: only the turn itself can send a task to { $alias }
+delegate-worker-not-approved = the { $definition } delegate did not run: sending its task to { $alias } was not approved
+delegate-worker-cannot-ask = the { $definition } delegate did not run: this client cannot ask you about sending its task to { $alias }, so run it from the terminal client
+# The reason is a short sentence from this program or from the operating system.
+delegate-worker-not-started = the { $definition } delegate did not run: { $alias } was not started: { $reason }
+delegate-worker-not-confined-here = this machine cannot confine an external agent the way one has to be confined
+delegate-worker-directory-not-text = the working directory's name is not text the protocol can carry
+delegate-worker-workspace-holds-scratch = the workspace contains the directory the agent would write
+delegate-worker-workspace-holds-credentials = the agent reads the workspace, and this one holds credentials
+delegate-worker-error-reply = the { $definition } delegate did not finish: { $alias } answered with an error
+delegate-worker-exited = the { $definition } delegate did not finish: { $alias } exited or closed its output before answering
+delegate-worker-timed-out = the { $definition } delegate did not finish: { $alias } took longer than its time limit
+delegate-worker-stopped = the { $definition } delegate was stopped before { $alias } answered
+delegate-worker-unusable = the { $definition } delegate did not finish: what { $alias } sent was not the Agent Client Protocol this version speaks
+# The limit is a number of bytes.
+delegate-worker-cut = the answer from { $alias } was longer than { $limit } bytes, and the rest was left out
+# Shown on the question asked before a task is sent to an external agent, above the text it is sent.
+delegate-worker-describes = Sends the task of the { $definition } delegate to this external agent. The agent runs as its own program, confined to what your settings declare for it.
+# A form drawing what an external agent asked permission for, in the agent's own words. Picking
+# one of its options answers the agent; skipping or closing the form refuses the request.
+delegate-worker-asks-header = { $alias } asks for permission
 # --answer-shape on the command line named a definition this run does not have, so the shape applies
 # to nothing. The definition is the name typed after the flag. "--answer-shape" is typed and stays.
 delegate-answer-names-no-definition = --answer-shape names { $definition }, which is not a definition this run has, so no answer shape was set for it

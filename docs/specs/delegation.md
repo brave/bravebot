@@ -1894,10 +1894,11 @@ no other, and not the turn's: the turn, every other delegate and the box are unt
 
 The delegate reads it at the end of a round, as it reads its limit ([DELEGATE-6](#DELEGATE-6)).
 The calls the planner already asked for in that round run, and the next request carries no tools,
-so the delegate answers with what it has. A question it has put to the person and not had
-answered, or one still queued behind another delegate's ([DELEGATE-16](#DELEGATE-16)), is declined
-and not shown to them. A delegate that has answered by then is not reported as stopped, since the
-press changed nothing about how it ended.
+so the delegate answers with what it has. A worker's delegate has no round: its program is ended
+and none of its answer is returned ([WORKER-11](external-workers.md#WORKER-11)). A question it has
+put to the person and not had answered, or one still queued behind another delegate's
+([DELEGATE-16](#DELEGATE-16)), is declined and not shown to them. A delegate that has answered by
+then is not reported as stopped, since the press changed nothing about how it ended.
 
 Where the delegate acted on it, the driver says so in its own words before the report, as
 [DELEGATE-14](#DELEGATE-14) has it say whose work a report is: that the person stopped delegate
@@ -3619,9 +3620,11 @@ report has been collected, and a number nothing started, are answered as
 
 `job_output` with `kill` true on a running delegate asks that delegate to stop, with the same token
 a person's stop sets ([DELEGATE-25](#DELEGATE-25)): the delegate finishes the round it is in, loses
-its tools and answers with what it has, and the turn and every other delegate go on. The delegate
-is told that the planner that started it stopped it, and the driver says so beside its report as
-[DELEGATE-25](#DELEGATE-25) says for a person. A delegate already asked to stop is left as it was,
+its tools and answers with what it has, and the turn and every other delegate go on. A worker's
+delegate is instead ended at once and returns none of its answer
+([WORKER-11](external-workers.md#WORKER-11)). The delegate is told that the planner that started it
+stopped it, and the driver says so beside its report as [DELEGATE-25](#DELEGATE-25) says for a
+person. A delegate already asked to stop is left as it was,
 so whoever asked first is the one named. The trail records the planner's ask as a `delegate_stop`
 entry naming the delegate and how long it had run, once, and only for the ask that took effect.
 
@@ -3646,6 +3649,7 @@ delegate or end the whole turn, which ends every other delegate too.
 `verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_stop_ended_a_delegate_or_that_its_thread_was_lost`
 `verified-by: bravebot_core::cancel::a_stop_names_whoever_asked_first`
 `verified-by: bravebot_core::cancel::the_counts_a_delegate_notes_reach_a_clone_and_no_other_delegate`
+`verified-by: bravebot_agent::external_worker::a_running_worker_takes_no_message_and_a_stop_returns_no_answer`
 
 <a id="DELEGATE-68"></a>
 ### DELEGATE-68: a planner that may delegate is told to start in its own context
@@ -3885,7 +3889,8 @@ The send is refused, and nothing is held, when the planner's context has met unt
 ([DELEGATE-43](#DELEGATE-43)), when the name is not a delegate this turn started and has not
 taken back, when the delegate's run has ended, when the text is blank or over 4,000 characters,
 when ten messages were already sent to that delegate over its run, when eight lines wait unread
-(the person's lines count toward the same eight), and when `kill` is asked in the same call.
+(the person's lines count toward the same eight), when the delegate is another program's agent
+([WORKER-11](external-workers.md#WORKER-11)), and when `kill` is asked in the same call.
 Advice unread when the run ends is dropped and counted in the trail as `planner to dN: not read by
 the delegate`; it is never given to the person as their own line. The trail records each message
 as a `delegate_message` entry naming the delegate and no word of the text.
@@ -4266,7 +4271,8 @@ When a delegate whose definition has a check ends, the driver runs the check as 
 delegate at its workspace root: the same rules, confinement and confirmer, so a delegate that holds
 no `run` and a check the person refuses give no result. Every argument is quoted. A delegate the
 person or the planner stopped is not checked, and where it still reports, the check is reported as
-giving no result. One whose turn was stopped is not checked either. A delegate that ends with
+giving no result. One whose turn was stopped is not checked either. A definition that names another
+program's agent ([WORKER-8](external-workers.md#WORKER-8)) is not checked, and the person is told. A delegate that ends with
 an error instead of a report, such as a model request the service refused, is not checked either:
 nothing is run, and no sentence, event or line is written for it. A definition that declares an
 answer shape is not checked, and the person is told. The check is accounted for as any call of the delegate
@@ -4311,6 +4317,7 @@ check passes is therefore not built. Nothing reads the record back.
 `verified-by: bravebot_agent::delegate_checks::a_delegate_the_planner_stopped_is_not_checked`
 `verified-by: bravebot_agent::delegate_checks::a_delegate_that_ends_in_an_error_is_not_checked`
 `verified-by: bravebot_agent::delegate_checks::the_check_runs_at_the_root_after_the_delegate_ran_elsewhere`
+`verified-by: bravebot_agent::external_worker::a_workers_delegate_check_refuses_it_or_is_said_not_to_apply`
 `verified-by: bravebot_agent::delegate_checks::what_a_check_prints_is_shown_to_the_person`
 `verified-by: bravebot_agent::delegate_checks::a_note_typed_at_the_check_reaches_the_planner`
 `verified-by: bravebot_agent::delegate_checks::a_check_a_rule_allows_runs_with_no_prompt`

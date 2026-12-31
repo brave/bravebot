@@ -735,6 +735,10 @@ doctor-settings-mcp-classes-ignored =
     mcpClasses dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc un
     dépôt ne peut ni déclarer ni modifier une classe de capacités
+doctor-settings-acp-workers-ignored =
+    acpWorkers dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc un
+    dépôt ne peut pas déclarer un programme auquel confier des tâches
 doctor-settings-ask-idle-ignored =
     askIdleSeconds dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
@@ -4740,6 +4744,44 @@ delegate-answer-not-a-shape =
     { $definition } a été chargé sans forme de réponse : sa ligne de réponse (answer) n'est pas une forme de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci
 delegate-answer-not-owned =
     { $definition } a été ignoré : une forme de réponse (answer) n'est lue que d'une définition dans ~/.bravebot/agents
+delegate-worker-not-owned =
+    { $definition } a été ignoré : une ligne acp n'est lue que d'une définition dans ~/.bravebot/agents
+delegate-worker-not-a-worker =
+    { $definition } a été ignoré : une définition avec une ligne acp nomme un agent externe déclaré, a kind: reader, et n'a aucune ligne que seul un délégué de ce programme peut suivre
+delegate-worker-not-declared =
+    le délégué { $definition } n'a pas été exécuté : aucun agent externe nommé { $alias } n'est déclaré sous acpWorkers dans vos réglages
+delegate-worker-not-for-a-delegate =
+    le délégué { $definition } n’a pas été lancé : seul le tour lui-même peut envoyer une tâche à { $alias }
+delegate-worker-not-approved =
+    le délégué { $definition } n'a pas été exécuté : l'envoi de sa tâche à { $alias } n'a pas été approuvé
+delegate-worker-cannot-ask =
+    le délégué { $definition } n'a pas été exécuté : ce client ne peut pas vous demander d'envoyer sa tâche à { $alias } ; lancez-le depuis le client en terminal
+delegate-worker-not-started =
+    le délégué { $definition } n'a pas été exécuté : { $alias } n'a pas été démarré : { $reason }
+delegate-worker-not-confined-here =
+    cette machine ne peut pas confiner un agent externe comme il doit l'être
+delegate-worker-directory-not-text =
+    le nom du répertoire de travail n'est pas un texte que le protocole peut transporter
+delegate-worker-workspace-holds-scratch =
+    l'espace de travail contient le répertoire que l'agent écrirait
+delegate-worker-workspace-holds-credentials =
+    l'agent lit l'espace de travail, et celui-ci contient des identifiants
+delegate-worker-error-reply =
+    le délégué { $definition } n'a pas terminé : { $alias } a répondu par une erreur
+delegate-worker-exited =
+    le délégué { $definition } n'a pas terminé : { $alias } s'est arrêté ou a fermé sa sortie avant de répondre
+delegate-worker-timed-out =
+    le délégué { $definition } n'a pas terminé : { $alias } a dépassé son délai
+delegate-worker-stopped =
+    le délégué { $definition } a été arrêté avant la réponse de { $alias }
+delegate-worker-unusable =
+    le délégué { $definition } n'a pas terminé : ce que { $alias } a envoyé n'est pas le Agent Client Protocol que parle cette version
+delegate-worker-cut =
+    la réponse de { $alias } dépassait { $limit } octets, et la suite a été omise
+delegate-worker-describes =
+    Envoie la tâche du délégué { $definition } à cet agent externe. L'agent s'exécute dans son propre programme, confiné à ce que vos réglages déclarent pour lui.
+delegate-worker-asks-header =
+    { $alias } demande une autorisation
 delegate-answer-names-no-definition =
     --answer-shape nomme { $definition }, qui n'est pas une définition de cette exécution, donc aucune forme de réponse n'a été fixée pour elle
 delegate-rounds-held =

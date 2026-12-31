@@ -1218,6 +1218,61 @@ pub fn run(
         id: seeded.spec.id(),
         sink,
     };
+    // The person's check for this definition (DELEGATE-80). Read before a worker is started, so
+    // an entry that cannot be used refuses it as it refuses any delegate.
+    let definition = seeded.spec.definition();
+    let entry = config.delegate_checks.get(definition);
+    if matches!(entry, Some(None)) {
+        let said = t!(delegate_check_unusable, definition = definition);
+        reporter.notice(said.clone());
+        return Ended {
+            delegated: Err(TurnError::Precommit(
+                "the delegateChecks entry for this definition cannot be used".to_string(),
+            )),
+            vouched: seeded.vouched.clone(),
+            notices: vec![said],
+            rounds: 0,
+            took: began.elapsed(),
+            worked: crate::turn::Worked::default(),
+            ran_on: None,
+            reviewed: None,
+        };
+    }
+    // The person's definition sends this task to another program (WORKER-8), so no request is made
+    // of a model for it and nothing of this program's runs it (WORKER-9).
+    if let Some(alias) = seeded.spec.worker() {
+        let mut notices = Vec::new();
+        let delegated = crate::external::run(
+            seeded,
+            alias,
+            config,
+            seeded.workspace.as_ref().unwrap_or(workspace).root(),
+            cancel,
+            confirmer,
+            &mut notices,
+            &mut *ending.sink,
+        );
+        // A check is a `run` call of the delegate, and no program of this one's runs a worker's
+        // task (DELEGATE-81).
+        if entry.is_some() {
+            notices.push(t!(delegate_check_not_for_a_worker, definition = definition));
+        }
+        for said in &notices {
+            reporter.notice(said.clone());
+        }
+        return Ended {
+            delegated,
+            vouched: seeded.vouched.clone(),
+            notices,
+            rounds: 0,
+            took: began.elapsed(),
+            worked: crate::turn::Worked::default(),
+            ran_on: None,
+            // A worker's definition is a reader's, which carries no validation, so no checker
+            // follows it (WORKER-8, DELEGATE-77).
+            reviewed: None,
+        };
+    }
     let definition_model = seeded
         .spec
         .model()
@@ -1302,25 +1357,6 @@ pub fn run(
         .as_ref()
         .map(|(_, resolved)| resolved.clone())
         .or_else(|| model.map(str::to_string));
-    // The person's check for this definition (DELEGATE-80).
-    let definition = seeded.spec.definition();
-    let entry = config.delegate_checks.get(definition);
-    if matches!(entry, Some(None)) {
-        let said = t!(delegate_check_unusable, definition = definition);
-        reporter.notice(said.clone());
-        return Ended {
-            delegated: Err(TurnError::Precommit(
-                "the delegateChecks entry for this definition cannot be used".to_string(),
-            )),
-            vouched: seeded.vouched.clone(),
-            notices: vec![said],
-            rounds: 0,
-            took: began.elapsed(),
-            worked: crate::turn::Worked::default(),
-            ran_on: None,
-            reviewed: None,
-        };
-    }
     let mut check = entry
         .and_then(Option::as_deref)
         .map(crate::delegate_checks::line);

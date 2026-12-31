@@ -15,6 +15,7 @@ guards:
       - crates/agent/src/commit_message.rs: 1
       - crates/agent/src/conversation.rs: 1
       - crates/agent/src/delegate.rs: 8
+      - crates/agent/src/external.rs: 1
       - crates/agent/src/hunks.rs: 2
       - crates/agent/src/kept_answers.rs: 2
       - crates/agent/src/lsp.rs: 6
@@ -47,7 +48,7 @@ guards:
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
       - crates/core/src/board.rs: 5
-      - crates/core/src/policy.rs: 209
+      - crates/core/src/policy.rs: 210
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/adaptive_adversarial.rs: 6
@@ -57,11 +58,13 @@ guards:
       - crates/mcp/src/protocol.rs: 8
       - crates/mcp/src/stdio.rs: 2
       - crates/net/src/lib.rs: 4
+      - crates/peer/src/lib.rs: 1
   - symbol: Labelled::declassify
     every-spelling: yes
     sites:
       - crates/agent/src/aside.rs: 3
       - crates/agent/src/commit_message.rs: 2
+      - crates/agent/src/external.rs: 3
       - crates/agent/src/file_preview.rs: 1
       - crates/agent/src/images.rs: 1
       - crates/agent/src/manifest.rs: 5
@@ -73,7 +76,7 @@ guards:
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/recall.rs: 1
       - crates/agent/src/tools/tests/arguments.rs: 1
-      - crates/agent/src/tools/tests/delegate_offers.rs: 5
+      - crates/agent/src/tools/tests/delegate_offers.rs: 6
       - crates/agent/src/tools/tests/editing.rs: 5
       - crates/agent/src/tools/tests/questions.rs: 1
       - crates/agent/src/tools/tests/scheduling.rs: 3
@@ -83,6 +86,7 @@ guards:
       - crates/agent/src/turn/round_steps.rs: 1
       - crates/agent/src/vet.rs: 2
       - crates/agent/src/workspace.rs: 11
+      - crates/peer/tests/client.rs: 1
       - crates/voice/src/session.rs: 2
       - crates/agent/tests/audited_environment.rs: 1
       - crates/agent/tests/workspace.rs: 76
@@ -1081,7 +1085,7 @@ arrives at all.
 
 ## Known costs
 
-- **Fifteen places do look at untrusted bytes in order to decide something.** Three are in the policy
+- **Sixteen places do look at untrusted bytes in order to decide something.** Three are in the policy
   layer, the fourth is the search, which is in `bravebot-agent`, the fifth is the diagnostics
   sentence, the sixth is `read_git` and the seventh is the text-or-binary sniff and decoding of a
   read, which are in `bravebot-agent` too, the eighth is the choice of which parts of a tool
@@ -1822,8 +1826,27 @@ arrives at all.
   diagnostic log, and the text of a message from a clean context, which is not read. The callers of
   the gate are pinned under `guards`.
 
+- **The sixteenth is the choice of which parts of an external worker's messages are read**
+  ([WORKER-3](external-workers.md#WORKER-3)). `bravebot-peer` speaks the Agent Client Protocol to a
+  program the person declared. It decides from the worker's bytes whether a line is a reply to the
+  request it sent, a request or an update, whether a reply holds an `error`, and whether an update is
+  a text part of the agent's message, which alone is kept as the answer. A permission request is
+  refused unasked where it offers no option or more than 8, where a word of it is too long to
+  draw whole, or where it has no arguments and its title holds nothing but whitespace, control and
+  invisible characters, so their number, their length and whether the title is blank are read too.
+  The crate
+  holds no `declassify`, and what it keeps is labelled untrusted and private before the driver has it.
+  The driver reads one of five failures the crate chose and whether the answer was cut. A worker
+  chooses among those outcomes and nothing else in them: none holds a word or a number of its own.
+  To draw a permission request the driver also reads whether it holds arguments and how many options
+  it offers. Its words are released to the screen alone, and what goes back to the worker is the
+  option at the position the person picked ([WORKER-4](external-workers.md#WORKER-4)).
+
+  `verified-by: bravebot_peer::client::the_answer_is_the_message_text_alone_and_is_untrusted`
+  `verified-by: bravebot_peer::client::an_error_reply_is_a_failure_with_none_of_the_workers_words`
+
 - **A bounded listing's counts of the files and the subdirectories left out of each directory it
-  cut are not one of the fifteen.** A listing with a depth takes at most 200 files and at most 200
+  cut are not one of the sixteen.** A listing with a depth takes at most 200 files and at most 200
   subdirectories from any one directory ([LIST-5](tools/list-files.md#LIST-5)). The walk sorts a
   directory's files by name, drops each file the include pattern does not match or a permission
   rule covers, and keeps the first 200 of the rest, so which 200 are kept is decided by the name
@@ -1864,7 +1887,7 @@ arrives at all.
   word the sentence made from a name, is a violation and not covered here.
 
 - **A listing's walk is stopped by a clock and skips a directory a pattern's prefix rules out, and
-  neither is one of the fifteen.** `Workspace::list` gives the walk a deadline, `search.maxSeconds`
+  neither is one of the sixteen.** `Workspace::list` gives the walk a deadline, `search.maxSeconds`
   from the time of the call ([LIST-4](tools/list-files.md#LIST-4)). `walk_filtered` asks the clock
   before each file and each subdirectory it takes, and stops when it has run out. That is a
   comparison of the time with the deadline, which no name enters, and it decides where the walk
@@ -1885,7 +1908,7 @@ arrives at all.
   with it, is a violation and not covered here.
 
 - **The reason a checkout's refused filesystem entry is named is chosen from the entry's spelling,
-  and is not one of the fifteen.** A `run` is not started while an entry of `sandbox.filesystem.denyRead`
+  and is not one of the sixteen.** A `run` is not started while an entry of `sandbox.filesystem.denyRead`
   or `denyWrite` cannot be applied ([SANDBOX-25](sandboxing.md#SANDBOX-25)). Where the project or
   local settings file of a checkout wrote that entry, the sentence the planner reads names the list,
   one reason and the file, and not the spelling. The reason is one of six sentences the driver
@@ -1900,7 +1923,7 @@ arrives at all.
   What the planner can learn is which of those six the first refused entry hit: one of six, about
   2.6 bits, and for the last one that the wildcard's directory held more entries than a pattern may
   visit. This is a branch on bytes a checkout wrote whose result reaches the planner, and it is
-  recorded here for that reason. It is not counted among the fifteen because the same function, reading
+  recorded here for that reason. It is not counted among the sixteen because the same function, reading
   the same text, already decided that the entry is refused and the stage not started, which the
   planner was already told, and because the sentence chosen carries no byte of the entry. The file
   that holds the entry is a checkout's file the person did not trust, and its author wrote the entry
@@ -1912,7 +1935,7 @@ arrives at all.
   purpose is a violation and not covered here.
 
 - **Whether a `run` line is refused for standing for too many names, for reading too many
-  directories, or for a pattern reaching a name that is not valid UTF-8 is not one of the fifteen,
+  directories, or for a pattern reaching a name that is not valid UTF-8 is not one of the sixteen,
   and is one bit per call about a directory nobody vouched for.** [CMDLINE-4](tools/command-line.md#CMDLINE-4)
   bounds a word at 100 arguments and a walk at
   4,096 directories. The compile compares the number of names the patterns matched with the first,
@@ -2116,7 +2139,7 @@ arrives at all.
   [edit-file.md](tools/edit-file.md#known-costs).
 
 - **A scheduled `--quiet` run reads one driver-computed boolean (`silent`) from its one-shot `--json`
-  output to decide whether to skip delivery, and is not one of the fifteen.** Only when the one-shot
+  output to decide whether to skip delivery, and is not one of the sixteen.** Only when the one-shot
   driver runs a `--quiet` scheduled entry (`BRAVEBOT_SCHEDULE_ENTRY` naming a stored entry beside
   `BRAVEBOT_SCHEDULE_QUIET=1`, setting `Task::check_quiet_marker`), `is_silent_answer` inside
   `bravebot-agent` checks `answer.label().is_trusted()` while the policy is still open and reads
@@ -2127,30 +2150,30 @@ arrives at all.
   object ([CLI-12](cli.md#CLI-12)), set to `true` only when the run ended cleanly with
   `outcome.silent`. `bravebot-schedule` scans only that top-level boolean outside JSON strings
   (rejecting multiline output, nested keys, duplicate keys and malformed output) and never decodes
-  `reply` or any untrusted field. It is not counted among the fifteen because no untrusted byte is
+  `reply` or any untrusted field. It is not counted among the sixteen because no untrusted byte is
   compared: an untrusted answer can never set `silent` to `true` or suppress delivery. A change that
   reads `reply` directly in `bravebot-schedule`, or that drops the `Policy::read_trusted_content`
   gate or the trusted-label requirement, is a violation of shape 1 or 3 and is not covered here.
 
-- **A provider-stated cost is kept or dropped by a validity filter, and is not one of the fifteen.**
+- **A provider-stated cost is kept or dropped by a validity filter, and is not one of the sixteen.**
   An OpenAI-compatible reply may state `usage.cost` and `usage.currency` ([BACKEND-31](backends.md#BACKEND-31),
   [SESSION-43](sessions.md#SESSION-43)). `Costs::micros_of` and the read of `currency` in
   `bravebot-aichat` keep the figure only where it is a JSON number that is finite, not negative and
   at most 1e9, and where the currency is absent or `USD`. Any other figure is dropped and the reply
   is not failed. That is a branch on bytes a service wrote, taken in the transport crate, which is
-  not the driver and holds no `declassify`. It is not counted among the fifteen because it chooses
+  not the driver and holds no `declassify`. It is not counted among the sixteen because it chooses
   only whether a number is kept: no limit, budget, stop, route or label reads the number, and the
   number reaches the display as digits the driver formatted. A change that lets a limit, a gate or
   a label depend on the stated cost, or that keeps a stated word from the reply, is a violation of
   shape 1 and is not covered here.
 
-- **The voice mint reply is parsed and refused on its shape, and is not one of the fifteen.**
+- **The voice mint reply is parsed and refused on its shape, and is not one of the sixteen.**
   `bravebot-voice` posts the OpenAI key to the client-secrets endpoint, takes the reply through
   `Policy::decode_transport`, and reads it as JSON for a non-empty string `value` (or
   `client_secret.value`). It refuses the reply where the body is cut or larger than 16 KiB, is not
   an object, or holds no such string or an empty one, and the refusal names no text of the reply.
   That is a branch on bytes a service wrote, taken in the transport crate, which is not the driver.
-  It is not counted among the fifteen because it decides only whether the voice session starts. The
+  It is not counted among the sixteen because it decides only whether the voice session starts. The
   secret is carried unchanged into the `Authorization` header of the WebSocket upgrade request,
   and nothing else is read from the reply: no route, limit, stop or label depends on it. A change
   that reads another field of the reply, or that lets the value pick the host the upgrade goes to,

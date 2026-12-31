@@ -284,11 +284,13 @@ fn planner_table(
     // planner that cannot use it is not offered it (DELEGATE-36, TEAMBOARD-4). From the person's
     // settings and the definitions, never content.
     if swarm && !reached.for_a_planner().is_empty() {
+        // Without the definitions that run another program's agent, which no task can be
+        // (WORKER-9).
         let kinds: Vec<String> = reached
             .for_a_planner()
-            .names()
-            .into_iter()
-            .map(str::to_string)
+            .iter()
+            .filter(|definition| definition.worker().is_none())
+            .map(|definition| definition.name().to_string())
             .collect();
         tools::offer_team_board(&mut offered, &kinds, pools);
     }

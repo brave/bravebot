@@ -1098,6 +1098,18 @@ mutation: paging::within lets a page pass its bound by one byte
 file: crates/core/src/paging.rs
 replace: if used > most || more > most - used { => if used > most || more > most - used + 1 {
 
+mutation: paging::keeps takes a chunk after an earlier one was left out, so what is held has a gap
+file: crates/core/src/paging.rs
+replace: !cut && within(held, more, most).is_some() => within(held, more, most).is_some()
+
+mutation: paging::keeps takes a chunk that passes the cap, so a worker decides how much is held
+file: crates/core/src/paging.rs
+replace: !cut && within(held, more, most).is_some() => !cut
+
+mutation: ask::is_the_question_that_sends takes the last question of any form, so the only question of a worker's form, made of the worker's words, is drawn as this program's own
+file: crates/core/src/ask.rs
+replace: confirms && total > 0 && at == total - 1 => total > 0 && at == total - 1
+
 mutation: counts::saturating_token_sum adds the counts without asking whether they fit, so a sum past u64 panics a debug build and wraps in a release build to a number below both counts
 file: crates/core/src/counts.rs
 replace: if a > u64::MAX - b { => if false {
@@ -1709,6 +1721,10 @@ replace: earlier && later => later
 mutation: a_replacement_keeps_a_use gives a use the later definition did not ask for
 file: crates/core/src/policy.rs
 replace: earlier && later => earlier
+
+mutation: a_worker_is_asked_for_what_it_cannot_take lets a goal through that nothing will judge
+file: crates/core/src/policy.rs
+replace: worker && (model || effort || temperature || budget || goal || mcp_servers) => worker && (model || effort || temperature || budget || mcp_servers)
 
 mutation: a_definition_may_be_started lets a planner start a definition kept for a person
 file: crates/core/src/policy.rs

@@ -1789,6 +1789,66 @@ fn goals_of(arguments: &Value) -> (Vec<Option<String>>, String, bool) {
     (goals, told, produced.failed)
 }
 
+/// WORKER-9. Another program's agent is sent its definition's instructions and the task alone, so
+/// a call whose entry for one waits for an earlier report starts no delegate. The `references`
+/// half is `external_worker::a_worker_cannot_be_handed_references`.
+///
+/// Rejects: starting the worker and dropping the report, starting the entries before it, and
+/// refusing a worker that waits for none.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_call_that_would_hand_a_worker_more_than_its_task_starts_none() {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = Scratch::new("delegate-worker-waiting");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let spawn = |arguments: Value| {
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "fan a task out");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::FileRead]),
+            &mut sink,
+        )
+        .expect("policy");
+        let mut definitions = Definitions::default();
+        definitions.insert(
+            Definition::from_file("helper", "an outside agent", Kind::Reader, None, "", "home")
+                .with_worker("stand-in"),
+        );
+        policy.install_delegates(definitions);
+        let produced = with_tools(&workspace, |tools| {
+            spawn_agent(
+                &mut policy,
+                tools,
+                &mut crate::report::IgnoreReports,
+                &arguments,
+                None,
+            )
+        });
+        let proof = policy.authorise_display_release("test inspects the tool result");
+        let told = produced.text.clone().declassify(&proof);
+        let started = produced.delegate.len();
+        (started, told, produced.failed)
+    };
+    let (started, told, failed) = spawn(json!({
+        "kind": "reader", "task": "x",
+        "each": [{"task": "a"}, {"kind": "helper", "task": "b", "after": 1}]
+    }));
+    assert!(failed && started == 0, "{told}");
+    assert!(
+        told.contains("helper runs another program's agent") && told.contains("entry 2 of 'each'"),
+        "{told}"
+    );
+    let (started, told, failed) = spawn(json!({"kind": "helper", "task": "x"}));
+    assert!(!failed && started == 1, "{told}");
+}
+
 /// DELEGATE-70. The `goal` a call names is the one every delegate of the call carries, `each`
 /// included, in place of the definition's; a call naming none leaves the definition's, and a
 /// definition with none leaves none. Rejects: a handler that drops the field, one that gives it to
@@ -2141,6 +2201,49 @@ fn each_kind_the_planner_may_pick_names_the_rounds_it_allows() {
             "{name}: {line}"
         );
     }
+}
+
+/// AGENT-8: a definition naming an external worker runs no rounds here, so its line names the
+/// worker's alias and no round limit.
+///
+/// Rejects: the kind's round limit on a worker's line.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_definition_naming_a_worker_is_listed_with_no_round_limit() {
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+
+    let mut delegates = Definitions::default();
+    delegates.insert(
+        Definition::from_file(
+            "helper",
+            "An outside agent.",
+            Kind::Reader,
+            None,
+            "",
+            "home",
+        )
+        .with_worker("stand-in"),
+    );
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &delegates,
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    let described = spawn.function.parameters["properties"]["kind"]["description"]
+        .as_str()
+        .expect("a description");
+    let line = described
+        .lines()
+        .find(|line| line.starts_with("- helper: "))
+        .expect("a line for the definition");
+    assert!(line.contains("stand-in"), "{line}");
+    assert!(!line.contains("limit:"), "{line}");
 }
 
 /// AGENT-5: an `each` that names no delegate is refused with a sentence saying it was empty. An

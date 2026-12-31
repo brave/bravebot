@@ -3767,11 +3767,24 @@ fn offer_kinds(tools: &mut [Tool], delegates: &bravebot_core::delegate::Definiti
             };
             // The kind's own figure, so a task can be sized to it. Not the definition's
             // `rounds:` and not the kind's ceiling, which the person who wrote the file owns.
+            // Another program's agent makes no round of this program's, so it is named instead
+            // (WORKER-9).
+            let bound = match definition.worker() {
+                Some(alias) => format!(
+                    " (runs {alias}, another program's agent, which is sent this definition's \
+                     instructions and the task; it takes no model, effort, temperature, budget, \
+                     goal or mcp_servers, a delegate cannot start it, and a team board's task \
+                     cannot be it)"
+                ),
+                None => format!(
+                    " (limit: {} rounds; a round is one reply with its tool calls){apart}{alone}",
+                    definition.kind().rounds_within(delegates.rounds_ceiling())
+                ),
+            };
             format!(
-                "\n- {}: {} (limit: {} rounds; a round is one reply with its tool calls){apart}{alone}",
+                "\n- {}: {}{bound}",
                 definition.name(),
-                definition.description(),
-                definition.kind().rounds_within(delegates.rounds_ceiling())
+                definition.description()
             )
         })
         .collect::<String>();

@@ -1894,6 +1894,7 @@ fn a_servers_form_is_answered_without_touching_the_sessions_memory_or_transcript
             required: vec![false],
             numbers: vec![false],
             opening: None,
+            confirms: true,
         }),
     };
     let mut session = Session::new("none");

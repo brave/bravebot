@@ -65,6 +65,16 @@ use openshell::{
     OpenShellFields, OpenShellPlaces, start_and_handshake_in_openshell, sweep_openshell,
 };
 use policy_view::nameable;
+
+/// [`nameable`] for a worker's policy, which has no view of it to show.
+pub(crate) fn nameable_for_a_worker(
+    alias: &str,
+    policy: SandboxPolicy,
+    granted: &Capabilities,
+) -> (SandboxPolicy, Option<String>) {
+    let (policy, _, note) = nameable(alias, policy, granted);
+    (policy, note)
+}
 pub use policy_view::{Access, EffectivePolicy, PolicyEgress, PolicyRow};
 use runner::{Unpinned, fetches};
 
@@ -3936,7 +3946,7 @@ fn temporary_directory() -> PathBuf {
 /// ([`crate::stage_record`]). It is made from the policy
 /// the server is launched under, once the rows the backend cannot name are dropped, and before
 /// the launch, so it holds what the server can write and is complete before it runs.
-fn keep_out_what_it_may_write(policy: &SandboxPolicy) {
+pub(crate) fn keep_out_what_it_may_write(policy: &SandboxPolicy) {
     for row in &policy.writable {
         bravebot_sandbox::programs::keep_out(&row.path);
     }

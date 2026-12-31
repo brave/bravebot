@@ -16160,10 +16160,15 @@ fn about_a_running_delegate<S: Sink>(
         if asked {
             policy.record_delegate_stop_by_planner(id, ran_for);
         }
+        let ends = if crate::external::is_a_worker(stop) {
+            "Its program is ended and none of its answer is returned."
+        } else {
+            "It finishes the round it is in and then answers with what it has."
+        };
         let said = if asked {
             format!(
-                "You asked {id} to stop. It finishes the round it is in and then answers with \
-                 what it has. {counts} Its report reaches you on its own, saying you stopped it.{waiting}"
+                "You asked {id} to stop. {ends} {counts} Its report reaches you on its own, \
+                 saying you stopped it.{waiting}"
             )
         } else {
             format!(
@@ -16224,6 +16229,12 @@ fn send_to_a_delegate<S: Sink>(
             format!("error: {name} is not a delegate you started, so nothing was sent")
         });
     };
+    if crate::external::is_a_worker(stop) {
+        return Produced::problem(format!(
+            "error: nothing was sent to {id}: it runs another program's agent, which takes no \
+             messages after its task"
+        ));
+    }
     match stop.send_by_planner(&text, policy.context_confidentiality()) {
         Ok(()) => {
             policy.record_delegate_message_by_planner(*id);
@@ -17258,6 +17269,14 @@ fn spawn_entries<S: Sink, R: Reporter>(
                 policy.withdraw_delegate(spec, &cause, tasks.len());
                 return refused_after_reading(Produced::problem(refusal), &read_to_hand);
             }
+            // Another program's agent is sent its instructions and the task alone (WORKER-9).
+            if let Some(refusal) =
+                a_worker_given_more(arguments, policy, &tasks, !handed.is_empty())
+            {
+                let cause = bravebot_core::delegate::CheckoutRefusal::ExternalWorker;
+                policy.withdraw_delegate(spec, &cause, tasks.len());
+                return refused_after_reading(Produced::problem(refusal), &read_to_hand);
+            }
             // A handed reference names what is in the working directory: its address and whether
             // a write would leave the file as it was are both about that tree.
             if !handed.is_empty() && wanted.iter().any(Option::is_some) {
@@ -17719,6 +17738,18 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
     instruction: &str,
     reports: &[(String, Labelled<String>)],
 ) -> TaskStart {
+    // A board's task is told the reports of the tasks it depends on, and another program's agent is
+    // sent its instructions and the task alone, so no task is one (WORKER-9).
+    if policy
+        .delegates()
+        .get(kind)
+        .is_some_and(|definition| definition.worker().is_some())
+    {
+        return TaskStart::Refused(format!(
+            "'{kind}' runs another program's agent, which a board's task cannot be. Start it with \
+             spawn_agent."
+        ));
+    }
     let mut arguments = json!({ "kind": kind, "task": instruction });
     if let Some(isolation) = isolation {
         arguments["isolation"] = json!(isolation);
@@ -18170,15 +18201,17 @@ fn checkouts_wanted_by_every_entry<'a, S: Sink>(
     Ok(wanted)
 }
 
-/// The refusal of a call that would hand a reference or an earlier report to a delegate whose
-/// definition gives its answer a shape, naming the first such entry (DELEGATE-78, DELEGATE-79).
-/// Read after the gate has approved a delegate of the call, which has compared every kind.
-fn an_answer_shape_given_more<S: Sink>(
+/// The first entry of a call that would be handed a reference or an earlier report although its
+/// definition, which `takes_neither` picks, can be given neither: the definition's name, and the
+/// words saying which entry of `each` it is. Read after the gate has approved a delegate of the
+/// call, which has compared every kind.
+fn first_entry_given_more<S: Sink>(
     arguments: &Value,
     policy: &Policy<'_, S>,
     tasks: &[Entry],
     hands: bool,
-) -> Option<String> {
+    takes_neither: fn(&bravebot_core::delegate::Definition) -> bool,
+) -> Option<(String, String)> {
     let entries = arguments.get("each").and_then(Value::as_array);
     let call_kind = arguments.get("kind").and_then(Value::as_str);
     tasks.iter().enumerate().find_map(|(at, task)| {
@@ -18190,7 +18223,7 @@ fn an_answer_shape_given_more<S: Sink>(
         let definition = policy
             .delegates()
             .get(named)
-            .filter(|definition| definition.answer().is_some())?;
+            .filter(|definition| takes_neither(definition))?;
         if !hands && task.after.is_none() {
             return None;
         }
@@ -18198,13 +18231,45 @@ fn an_answer_shape_given_more<S: Sink>(
             Some(_) => format!("; this is entry {} of 'each'", at + 1),
             None => String::new(),
         };
-        Some(format!(
-            "error: {} gives its answer a shape, so it is one request that holds no references \
-             and is given no earlier report. Leave out 'references' and 'after' for it, or start \
-             a delegate without an answer shape{which}",
-            definition.name()
-        ))
+        Some((definition.name().to_string(), which))
     })
+}
+
+/// The refusal of a call that would hand a reference or an earlier report to a delegate whose
+/// definition gives its answer a shape, naming the first such entry (DELEGATE-78, DELEGATE-79).
+fn an_answer_shape_given_more<S: Sink>(
+    arguments: &Value,
+    policy: &Policy<'_, S>,
+    tasks: &[Entry],
+    hands: bool,
+) -> Option<String> {
+    let (name, which) = first_entry_given_more(arguments, policy, tasks, hands, |definition| {
+        definition.answer().is_some()
+    })?;
+    Some(format!(
+        "error: {name} gives its answer a shape, so it is one request that holds no references \
+         and is given no earlier report. Leave out 'references' and 'after' for it, or start a \
+         delegate without an answer shape{which}"
+    ))
+}
+
+/// The refusal of a call that would hand a reference or an earlier report to another program's
+/// agent, which is sent its definition's instructions and the task alone, naming the first such
+/// entry (WORKER-9).
+fn a_worker_given_more<S: Sink>(
+    arguments: &Value,
+    policy: &Policy<'_, S>,
+    tasks: &[Entry],
+    hands: bool,
+) -> Option<String> {
+    let (name, which) = first_entry_given_more(arguments, policy, tasks, hands, |definition| {
+        definition.worker().is_some()
+    })?;
+    Some(format!(
+        "error: {name} runs another program's agent, which is sent its instructions and the task \
+         alone, so it holds no references and is given no earlier report. Leave out 'references' \
+         and 'after' for it, or start a delegate of another definition{which}"
+    ))
 }
 
 /// Make the checkout `wanted` for the delegate `id`, and carry the working directory's uncommitted

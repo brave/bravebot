@@ -448,6 +448,9 @@ pub struct Definition {
     /// is in force. Never read by the kernel, so it decides nothing. A replacement carries its own
     /// file's keys and not those of the definition it replaced.
     unread: Vec<String>,
+    /// The declared external worker its delegate is, by alias, where its `acp:` line named one
+    /// (WORKER-7). Set only from the person's own definition.
+    worker: Option<String>,
     /// The standing part of what a delegate of this name is told about itself.
     ///
     /// Empty where the file had no body. Carried rather than read: the kernel never branches on
@@ -484,6 +487,7 @@ impl Definition {
             writes: Vec::new(),
             mcp_classes: Vec::new(),
             unread: Vec::new(),
+            worker: None,
             prompt: String::new(),
             origin: "built-in".to_string(),
         }
@@ -521,6 +525,7 @@ impl Definition {
             writes: Vec::new(),
             mcp_classes: Vec::new(),
             unread: Vec::new(),
+            worker: None,
             prompt: prompt.into(),
             origin: origin.into(),
         }
@@ -712,6 +717,19 @@ impl Definition {
     /// grammar. The caller has read the shape and held it to a definition of the person's own.
     pub fn with_answer(mut self, shape: impl Into<String>) -> Self {
         self.answer = Some(shape.into());
+        self
+    }
+
+    /// The declared external worker its delegate is, by alias (WORKER-7).
+    pub fn worker(&self) -> Option<&str> {
+        self.worker.as_deref()
+    }
+
+    /// Hand its delegate's task to the declared worker `alias`. The caller has held this to a
+    /// definition of the person's own. It is started by the planner alone.
+    pub fn with_worker(mut self, alias: impl Into<String>) -> Self {
+        self.worker = Some(alias.into());
+        self.by_person = false;
         self
     }
 
@@ -1099,6 +1117,10 @@ impl Definitions {
     /// claim one would be a file renaming the narrowest kind to the widest, and a planner
     /// choosing the narrowest thing that can do the job would be choosing from a list whose order
     /// had stopped being true.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one gate, with each of its refusals written in order"
+    )]
     pub fn insert(&mut self, mut definition: Definition) -> Admitted {
         if !Self::may_be_named(&definition.name) {
             return Admitted::Refused;
@@ -1165,6 +1187,9 @@ impl Definitions {
             (Some(asked), Some(held)) => Some(asked.min(held)),
             (asked, held) => asked.or(held),
         };
+        // A replacement cannot turn a worker back into a delegate of this program, or swap one
+        // worker for another.
+        definition.worker = existing.worker.take().or(definition.worker);
         if definition.answer.is_none() {
             definition.answer = existing.answer.take();
         }
@@ -1182,7 +1207,9 @@ impl Definitions {
         definition.tools = tools;
         definition.servers = servers;
         definition.spawns = meet(definition.spawns.as_deref(), existing.spawns.as_deref());
-        definition.checkout |= existing.checkout;
+        // A worker is given no checkout: it writes nothing in the workspace.
+        definition.checkout =
+            definition.worker.is_none() && (definition.checkout || existing.checkout);
         // Asked once the kind, the checkout and the shape are the merged ones, which decide
         // whether the validation kept above can still apply.
         let validation_dropped =
@@ -1794,7 +1821,7 @@ impl std::fmt::Debug for Tree {
 }
 
 /// Why a delegate the gate approved was not started, because of the checkout it was to run in or
-/// of what a definition with an answer shape cannot be given.
+/// of what its definition cannot be given.
 ///
 /// A fixed category chosen by the driver where it refuses, so the trail says which refusal it was
 /// without holding the sentence the planner was told. A directory a person opened is the only
@@ -1815,6 +1842,9 @@ pub enum CheckoutRefusal {
     /// The call hands references or an earlier report to a definition that gives its answer a
     /// shape, which is one request that holds neither (DELEGATE-66).
     AnswerShape,
+    /// The call hands references or an earlier report to a definition that runs another
+    /// program's agent, which is sent its instructions and the task alone (WORKER-9).
+    ExternalWorker,
     /// The directory for checkouts would sit inside the working directory.
     InsideWorkingDirectory,
     /// A directory opened beside the working directory holds the working directory.
@@ -1838,6 +1868,7 @@ impl CheckoutRefusal {
             Self::ReadOnlySandbox => "read-only-sandbox",
             Self::HandedReferences => "handed-references",
             Self::AnswerShape => "answer-shape",
+            Self::ExternalWorker => "external-worker",
             Self::InsideWorkingDirectory => "inside-working-directory",
             Self::OpenedHoldsWorkingDirectory(_) => "opened-directory-holds-working-directory",
             Self::OpenedHoldsCheckouts(_) => "opened-directory-holds-checkouts",
@@ -1909,6 +1940,8 @@ pub struct DelegateSpec {
     /// The shape its definition gives its answer, as canonical text, where it gives one. Such a
     /// delegate is one request with no tools and no servers (DELEGATE-66).
     answer: Option<String>,
+    /// The external worker this delegate is, by alias (WORKER-7).
+    worker: Option<String>,
     /// The limits on the files it may write, read by the run that started it: those of every
     /// delegate above it and those of its own definition (DELEGATE-28).
     writes: Vec<Permissions>,
@@ -1985,6 +2018,7 @@ impl DelegateSpec {
             records: definition.keeps_records(),
             checkout: definition.asks_for_checkout(),
             answer: definition.answer().map(str::to_string),
+            worker: definition.worker().map(str::to_string),
             writes: Vec::new(),
             mcp_classes: Vec::new(),
             task: task.into(),
@@ -2268,6 +2302,11 @@ impl DelegateSpec {
     /// (DELEGATE-74).
     pub fn validation(&self) -> Option<&Validation> {
         self.validation.as_ref()
+    }
+
+    /// The declared external worker this delegate is, by alias (WORKER-7).
+    pub fn worker(&self) -> Option<&str> {
+        self.worker.as_deref()
     }
 
     /// The shape its definition gives its answer, where it gives one: the canonical text the
@@ -3398,6 +3437,26 @@ mod tests {
         assert_eq!(found.origin(), ".bravebot/agents/rule-reviewer.md");
         assert_eq!(found.kind(), Kind::Checker);
         assert!(!found.capabilities().contains(&Capability::FileWrite));
+    }
+
+    /// A replacement has no say over whether a name's task goes to another program (WORKER-8).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_cannot_drop_or_swap_the_worker_of_the_one_it_replaces() {
+        for other in [None, Some("second")] {
+            let file = |kind| Definition::from_file("helper", "d", kind, None, "p", "a.md");
+            let mut definitions = Definitions::default();
+            definitions.insert(file(Kind::Reader).with_worker("first"));
+            let mut later = file(Kind::Worker).with_checkout();
+            if let Some(alias) = other {
+                later = later.with_worker(alias);
+            }
+            definitions.insert(later);
+
+            let found = definitions.get("helper").expect("selectable");
+            assert_eq!(found.worker(), Some("first"), "{other:?}");
+            assert!(!found.checkout, "{other:?}");
+        }
     }
 
     /// A replacement has the last word about what a name is *for* and none at all about what it

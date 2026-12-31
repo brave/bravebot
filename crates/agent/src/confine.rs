@@ -3377,22 +3377,37 @@ pub fn held_to_the_session_network(
 ) -> Result<(SandboxPolicy, Vec<(String, String)>), String> {
     held_under_the_session_network(
         policy,
-        program,
+        Some(program),
         network,
         hosts,
         capabilities,
-        &|policy, list| {
-            let proxy = crate::host_proxy::proxy_for(list)
-                .map_err(|error| format!("the allowed-hosts proxy could not start: {error}"))?;
-            let held = policy.allow_network_egress_only_to(proxy.addr().port());
-            #[cfg(target_os = "linux")]
-            let held = match proxy.socket_path() {
-                Some(socket) => held.with_egress_through(socket),
-                None => held,
-            };
-            Ok((held, proxy.environment()))
-        },
+        &behind_a_proxy,
     )
+}
+
+/// [`held_to_the_session_network`] for a program reaching the entries of `hosts` and no other:
+/// no toolchain's registry hosts are added, whatever the program is (WORKER-10).
+pub(crate) fn held_to_a_declared_list(
+    policy: SandboxPolicy,
+    network: Network,
+    hosts: Option<&Hosts>,
+    capabilities: &bravebot_sandbox::policy::Capabilities,
+) -> Result<(SandboxPolicy, Vec<(String, String)>), String> {
+    held_under_the_session_network(policy, None, network, hosts, capabilities, &behind_a_proxy)
+}
+
+/// `policy` with egress to the port of the proxy applying `list`, and the variables that send a
+/// program to it.
+fn behind_a_proxy(policy: SandboxPolicy, list: &bravebot_sandbox::hosts::HostList) -> Held {
+    let proxy = crate::host_proxy::proxy_for(list)
+        .map_err(|error| format!("the allowed-hosts proxy could not start: {error}"))?;
+    let held = policy.allow_network_egress_only_to(proxy.addr().port());
+    #[cfg(target_os = "linux")]
+    let held = match proxy.socket_path() {
+        Some(socket) => held.with_egress_through(socket),
+        None => held,
+    };
+    Ok((held, proxy.environment()))
 }
 
 /// The hosts a local server is held to: the list its declaration carries, narrowed to what the
@@ -3444,7 +3459,7 @@ pub fn foreseen_under_the_session_network(
 ) -> Result<SandboxPolicy, String> {
     held_under_the_session_network(
         policy,
-        program,
+        Some(program),
         network,
         hosts,
         capabilities,
@@ -3469,9 +3484,10 @@ fn refused_as_not_confined(step: &Step, refused: &crate::host_proxy::Refused) ->
 }
 
 /// The list a server's proxy decides with: the entries of `hosts` and the registry hosts of the
-/// toolchain the server's program is (SANDBOX-24, SERVERS-10).
+/// toolchain the server's program is (SANDBOX-24, SERVERS-10). With no program it is the entries
+/// of `hosts` alone.
 fn host_list_of_a_server(
-    program: &Path,
+    program: Option<&Path>,
     hosts: &Hosts,
 ) -> Result<bravebot_sandbox::hosts::HostList, crate::host_proxy::Refused> {
     let spelled = |entries: &[bravebot_config::sandbox_network::HostEntry]| {
@@ -3480,7 +3496,10 @@ fn host_list_of_a_server(
             .map(|host| host.entry.clone())
             .collect::<Vec<_>>()
     };
-    let toolchains: Vec<Toolchain> = Toolchain::of(&canonical(program)).into_iter().collect();
+    let toolchains: Vec<Toolchain> = program
+        .and_then(|program| Toolchain::of(&canonical(program)))
+        .into_iter()
+        .collect();
     crate::host_proxy::list_for(
         &spelled(hosts.allowed.as_deref().unwrap_or_default()),
         &spelled(&hosts.denied),
@@ -3493,7 +3512,7 @@ fn host_list_of_a_server(
 /// `limit`, so that a launch and a view of one cannot decide differently.
 fn held_under_the_session_network(
     policy: SandboxPolicy,
-    program: &Path,
+    program: Option<&Path>,
     network: Network,
     hosts: Option<&Hosts>,
     capabilities: &bravebot_sandbox::policy::Capabilities,
@@ -3721,15 +3740,7 @@ pub(crate) fn reaching_credentials<'a>(
     moved: Option<&Path>,
     directories: impl Iterator<Item = &'a PathBuf>,
 ) -> Option<(&'a Path, PathBuf)> {
-    // The locations under the home need one to name them; `/Library/Keychains` does not.
-    let mut locations = home
-        .map(|home| credential_locations(prelude, home, moved))
-        .unwrap_or_default();
-    if prelude == Prelude::MacOs {
-        locations.push(PathBuf::from(
-            bravebot_sandbox::base::MACOS_SYSTEM_KEYCHAINS,
-        ));
-    }
+    let locations = credential_places(prelude, home, moved);
     let reaches = |root: &Path, candidate: &Path| match prelude {
         Prelude::Windows => overlaps(root, candidate),
         Prelude::MacOs => {
@@ -3746,6 +3757,36 @@ pub(crate) fn reaching_credentials<'a>(
                 .then(|| (root.as_path(), location.clone()))
         })
     })
+}
+
+/// Every credential location there is to refuse.
+fn credential_places(prelude: Prelude, home: Option<&Path>, moved: Option<&Path>) -> Vec<PathBuf> {
+    // The locations under the home need one to name them; `/Library/Keychains` does not.
+    let mut locations = home
+        .map(|home| credential_locations(prelude, home, moved))
+        .unwrap_or_default();
+    if prelude == Prelude::MacOs {
+        locations.push(PathBuf::from(
+            bravebot_sandbox::base::MACOS_SYSTEM_KEYCHAINS,
+        ));
+    }
+    locations
+}
+
+/// Whether `root` is, lies inside, or holds a credential location, for a policy that grants
+/// `root` with no row refusing a location within it.
+///
+/// The persistence locations are not tested: `root` is granted for reading only, and they are
+/// refused to writes. A caller that grants `root` for writing has to test them too.
+pub(crate) fn overlapping_credentials(
+    prelude: Prelude,
+    home: Option<&Path>,
+    moved: Option<&Path>,
+    root: &Path,
+) -> bool {
+    credential_places(prelude, home, moved)
+        .iter()
+        .any(|location| overlaps(root, location) || overlaps(root, &canonical(location)))
 }
 
 fn canonical(path: &Path) -> PathBuf {
