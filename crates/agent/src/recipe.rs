@@ -736,6 +736,10 @@ mod tests {
             r#"{"inputs": {"a": {"type": "prompt"}}, "steps": []}"#,
             r#"{"inputs": {"a": {}}, "steps": []}"#,
             "```json\n{\"steps\": []}\n```",
+            r#"{"steps": [{"parallel": {"join": "all", "branches": []}, "atOnce": 1}]}"#,
+            r#"{"steps": [{"parallel": {"join": "all", "branches": [], "atonce": 1}}]}"#,
+            r#"{"steps": [{"repeat": {"max": 1, "steps": []}, "max": 1}]}"#,
+            r#"{"steps": [{"repeat": {"max": 1, "steps": [], "untill": {"fileExists": "a"}}}]}"#,
         ] {
             assert!(
                 matches!(refusal(document, &[]), RecipeError::Malformed(_)),
