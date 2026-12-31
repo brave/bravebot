@@ -2491,6 +2491,21 @@ mod tests {
     use super::*;
     use crate::capability::ServerAlias;
 
+    /// DELEGATE-74. A validation is one command line.
+    ///
+    /// Rejects: a second line accepted, so more than the line a person read is run. A definition
+    /// file's front matter holds one line for each key, so only this constructor can be asked.
+    #[test]
+    fn a_command_of_more_than_one_line_is_not_a_validation() {
+        assert!(Validation::new("test -f done.txt", 2).is_some());
+        for command in [
+            "test -f done.txt\nrm done.txt",
+            "test -f done.txt\rrm done.txt",
+        ] {
+            assert_eq!(Validation::new(command, 2), None, "{command:?}");
+        }
+    }
+
     /// A place in a tree of its own, for a spec a test builds by hand.
     fn a_place() -> Place {
         Tree::default().claim().expect("a new tree has room")

@@ -4024,6 +4024,7 @@ later definition leaves a validation unable to apply, the person is told.
 
 `verified-by: bravebot_agent::agents::repairs_beyond_the_bound_are_not_a_validation`
 `verified-by: bravebot_agent::agents::a_validation_that_cannot_be_read_skips_the_file`
+`verified-by: bravebot_core::delegate::a_command_of_more_than_one_line_is_not_a_validation`
 `verified-by: bravebot_agent::agents::a_builder_definition_reads_its_validation`
 `verified-by: bravebot_agent::agents::a_validation_is_dropped_where_the_file_may_not_declare_one`
 `verified-by: bravebot_agent::agents::a_validation_a_later_definition_leaves_unable_to_apply_is_said`
