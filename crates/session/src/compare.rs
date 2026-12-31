@@ -65,7 +65,9 @@ pub struct Run {
     /// The number of entries `usage` needs to cover the run, where it is not `workers`. A file's
     /// run never has it, so a file's `usage` has one entry for each of its `workers`. A run built
     /// from a swarm record ([`crate::recorded`]) has `workers` as the most delegates running at
-    /// once and this as the count of every delegate that ran, which can be more.
+    /// once and this as the count of every delegate that ran, which can be more. A run held to an
+    /// organization counts its own entry here as well as its delegates', so this is `Some(1)` where
+    /// it started no delegate, and its `workers` is at least 1.
     #[serde(skip)]
     pub delegates: Option<u64>,
     /// The organization the run was held to (DELEGATE-82), from its swarm record. A file's run
