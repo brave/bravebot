@@ -41,7 +41,7 @@ case "$prompt" in
   *ROLE-OF-THE-HELPER*THE-TASK-GIVEN*) got=whole ;;
   *) got=part ;;
 esac
-printf '%s\n' '{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"title":"TITLE-FROM-WORKER"},"options":[{"optionId":"no","name":"Refuse it"},{"optionId":"yes","name":"Allow it"}]}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"title":"TITLE-FROM-WORKER","rawInput":{"command":"ARGUMENT-FROM-WORKER"}},"options":[{"optionId":"no","name":"Refuse it"},{"optionId":"yes","name":"Allow it"}]}}'
 read -r reply
 case "$reply" in
   *'"optionId":"yes"'*) chose=yes ;;
@@ -366,7 +366,9 @@ fn an_approved_worker_answers_by_reference() {
         panic!("put {} forms; {:?}", ran.person.forms.len(), ran.notices);
     };
     assert_eq!(form.prompts.len(), 1, "the pick is asked about again");
-    assert_eq!(form.prompts[0].question, "TITLE-FROM-WORKER");
+    let question = &form.prompts[0].question;
+    assert!(question.starts_with("TITLE-FROM-WORKER\n"), "{question}");
+    assert!(question.contains("ARGUMENT-FROM-WORKER"), "{question}");
     let labels: Vec<&str> = form.prompts[0]
         .rows
         .iter()
