@@ -11,6 +11,12 @@ use std::path::PathBuf;
 
 #[path = "../test-support/mock_model.rs"]
 mod mock_model;
+#[cfg(unix)]
+#[allow(
+    dead_code,
+    reason = "repository/mod.rs is shared with other tests, which use what this one does not"
+)]
+mod repository;
 
 const BODY: &str = "Regenerate the schema first.";
 const HEADING: &str = "The check failed. The user wrote and approved this procedure record for it.";
@@ -82,6 +88,17 @@ impl Place {
         workspace: &Workspace,
         on: bool,
         task: &Task,
+        served: &(String, std::sync::mpsc::Receiver<String>),
+    ) -> (Vec<String>, String) {
+        let trust = bravebot_agent::workspace::trust_store(workspace.root());
+        Self::turn_trusting(trust, workspace, on, task, served)
+    }
+
+    fn turn_trusting(
+        trust: bravebot_core::trust::TrustStore,
+        workspace: &Workspace,
+        on: bool,
+        task: &Task,
         (endpoint, received): &(String, std::sync::mpsc::Receiver<String>),
     ) -> (Vec<String>, String) {
         let mut config = mock_model::config_for(endpoint);
@@ -96,7 +113,7 @@ impl Place {
             &mut bravebot_agent::confirm::ApproveRuns,
             &mut reporter,
             &mut RecordingSink::new(),
-            bravebot_agent::workspace::trust_store(workspace.root()),
+            trust,
             bravebot_core::programs::TrustedPrograms::new(),
             None,
             &bravebot_core::cancel::Cancel::new(),
@@ -441,6 +458,64 @@ fn a_change_made_by_a_job_stopped_with_the_turn_counts_toward_a_repair() {
     assert!(built.exists(), "the job never wrote");
     let (_, notices) = place.turn(&workspace, true, &[check()]);
     assert!(notices.contains("passed after a change"), "{notices}");
+}
+
+/// PROCMEM-3. A delegate's write and run in its own checkout change nothing the check here runs
+/// against, so the check passing afterwards is not a repair.
+#[cfg(unix)]
+#[test]
+fn a_change_a_delegate_made_in_its_checkout_does_not_count_toward_a_repair() {
+    let place = Place::new("checkout");
+    repository::commit_files(
+        &place.root.join("work"),
+        &[("README", "committed\n")],
+        "first",
+    );
+    let workspace = place.workspace();
+    place.turn(&workspace, true, &[check()]);
+    let spawn = serde_json::json!(
+        {"kind": "worker", "task": "build it apart", "isolation": "checkout"}
+    )
+    .to_string();
+    // A checkout is made only of a repository the session trusts in full.
+    let mut trust = bravebot_agent::workspace::trust_store(workspace.root());
+    trust.trust(".");
+    Place::turn_trusting(
+        trust,
+        &workspace,
+        true,
+        &place.task(),
+        &mock_model::serve_by_marker(vec![
+            (
+                "make the check pass",
+                vec![
+                    mock_model::tool_request("spawn_agent", &spawn),
+                    mock_model::reply_with("waiting"),
+                    mock_model::reply_with("done"),
+                ],
+            ),
+            (
+                "build it apart",
+                vec![
+                    request(repair()),
+                    request(("run", serde_json::json!({"command": "touch ran.txt"}))),
+                    mock_model::reply_with("done"),
+                ],
+            ),
+        ]),
+    );
+    let checkouts: Vec<PathBuf> = std::fs::read_dir(place.home.join("checkouts"))
+        .expect("checkouts")
+        .flat_map(|project| std::fs::read_dir(project.expect("project").path()).expect("project"))
+        .map(|checkout| checkout.expect("checkout").path())
+        .collect();
+    assert_eq!(checkouts.len(), 1, "{checkouts:?}");
+    for file in ["built.txt", "ran.txt"] {
+        assert!(checkouts[0].join(file).exists(), "no {file}");
+    }
+    std::fs::write(place.root.join("work/built.txt"), "built\n").expect("built");
+    let (_, notices) = place.turn(&workspace, true, &[check()]);
+    assert!(!notices.contains("passed after a change"), "{notices}");
 }
 
 /// PROCMEM-3. A repair is noted within one session: `/clear` and `/resume` forget which checks

@@ -58,6 +58,7 @@ A check is a foreground `run` line in the directory it ran in. It is repaired wh
 `verified-by: bravebot_agent::procedure_memory::a_change_made_by_a_job_that_job_output_reports_counts_toward_a_repair`
 `verified-by: bravebot_agent::procedure_memory::a_change_made_by_a_job_that_ends_between_rounds_counts_toward_a_repair`
 `verified-by: bravebot_agent::procedure_memory::a_change_made_by_a_job_stopped_with_the_turn_counts_toward_a_repair`
+`verified-by: bravebot_agent::procedure_memory::a_change_a_delegate_made_in_its_checkout_does_not_count_toward_a_repair`
 `verified-by: bravebot_agent::procedure_memory::a_failure_is_forgotten_when_the_session_ends`
 `verified-by: bravebot_agent::procedures::signal::a_directory_that_is_not_utf8_is_not_its_lossy_lookalike`
 
@@ -81,6 +82,7 @@ The terminal client's `/procedures` lists the records, and `show`, `approve`, `r
 `verified-by: bravebot_agent::procedures::a_session_that_writes_nothing_decides_nothing`
 `verified-by: bravebot_agent::procedures::a_decision_keeps_the_lines_it_cannot_read`
 `verified-by: bravebot_tui::procedures_command::the_command_decides_only_with_the_setting_on`
+`verified-by: bravebot_tui::app::tests::instructions::the_procedures_command_is_dispatched_with_its_words`
 
 ## Known costs
 
