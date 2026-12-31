@@ -777,6 +777,7 @@ were installed in.
 `verified-by: bravebot_agent::plugin_sources::a_plugin_definition_is_listed_as_a_home_definition_is`
 `verified-by: bravebot_tui::render::tests::a_plugin_skill_row_says_it_came_from_a_plugin`
 `verified-by: bravebot_ui_bridge::plugins::the_window_marks_what_a_named_shared_skill_directory_shadows`
+`verified-by: bravebot_ui_bridge::plugin_answers_tests::the_plugins_page_questions_follow_the_settings_file_the_bridge_was_started_with`
 
 <a id="PLUGIN-13"></a>
 ### PLUGIN-13: a part may name its own directory with one variable

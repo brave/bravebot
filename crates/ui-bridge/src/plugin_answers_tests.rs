@@ -215,6 +215,89 @@ fn the_plugins_page_drops_every_open_sessions_answers_on_an_add_and_on_a_replaci
     }
 }
 
+/// PLUGIN-12, INSTR-18: the settings file the bridge was started with reaches the install and the
+/// update question, which mark a plugin skill that a shared directory it names would shadow.
+///
+/// Rejects: an add arm or an update arm of `Bridge::dispatch`, or a job, that drops the settings
+/// file.
+#[test]
+fn the_plugins_page_questions_follow_the_settings_file_the_bridge_was_started_with() {
+    if !profile::in_isolated_profile() {
+        return;
+    }
+    let person = bravebot_agent::home::profile().expect("a profile directory");
+    let shared = person.join(".agents/skills/borrowed");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(
+        shared.join("SKILL.md"),
+        "---\nname: borrowed\ndescription: Theirs.\n---\n\nBody.\n",
+    )
+    .unwrap();
+    let settings = person.join("named-settings.json");
+    std::fs::write(
+        &settings,
+        r#"{"sharedSkillDirectories": ["~/.agents/skills"]}"#,
+    )
+    .unwrap();
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let source = scratch.path().join("source");
+    std::fs::create_dir_all(source.join("skills/borrowed")).unwrap();
+    std::fs::write(
+        source.join("plugin.toml"),
+        "name = \"demo\"\nversion = \"1.0.0\"\ndescription = \"A demo\"\nskills = \"skills\"\n",
+    )
+    .unwrap();
+    let skill = |description: &str| {
+        std::fs::write(
+            source.join("skills/borrowed/SKILL.md"),
+            format!("---\nname: borrowed\ndescription: {description}\n---\n\nBody.\n"),
+        )
+        .expect("the plugin's skill");
+    };
+    skill("Ours.");
+    let (sender, events) = mpsc::channel();
+    let mut bridge = Bridge::new(Box::new(move |event| {
+        sender.send(event).ok();
+    }))
+    .with_settings(Some(settings));
+    let mut question = |method: &str, params: Value| {
+        dispatch(&mut bridge, method, params);
+        let asked = loop {
+            let event = events
+                .recv_timeout(Duration::from_secs(60))
+                .expect("a question");
+            if event.name == "plugins.question" {
+                break event.data;
+            }
+        };
+        dispatch(
+            &mut bridge,
+            "plugins.reply",
+            json!({"job": asked["job"], "question": asked["question"], "yes": true}),
+        );
+        while events
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the job's end")
+            .name
+            != "plugins.ended"
+        {}
+        asked["listing"].clone()
+    };
+
+    let added = question(
+        "plugins.add",
+        json!({"source": source.display().to_string()}),
+    );
+    assert!(added["skills"][0]["shadowedBy"].is_string(), "{added}");
+
+    skill("Ours, changed.");
+    let updated = question("plugins.update", json!({"name": "demo"}));
+    assert!(
+        updated["skills"][0]["now"]["shadowedBy"].is_string(),
+        "{updated}"
+    );
+}
+
 pub(super) fn dispatch(bridge: &mut Bridge, method: &str, params: Value) -> Value {
     let line = json!({"id": 1, "method": method, "params": params}).to_string();
     bridge
