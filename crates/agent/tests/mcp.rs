@@ -7400,16 +7400,17 @@ fn a_fixers_first_request(
 
 /// ADDRESS-15, DELEGATE-35, SERVERS-16. A delegate is sent its parent's list and weighs its own
 /// servers with no `read` argument, which the parent's tools carry. Where only the parent's offer
-/// passes `deferMcpToolsAbove`, the delegate is sent no server tool and loads none, so the preview
-/// lists neither it nor the loader, until the session has loaded it.
+/// passes `deferMcpToolsAbove`, the delegate is sent no server tool, and its offer is deferred
+/// because the list lacks one, so it loads it and the preview lists it with the loader. Once the
+/// session has loaded it, the delegate is sent it and has nothing to load.
 ///
-/// Rejects: a delegated list holding every tool of the servers the delegate holds, and a delegate's
-/// offer weighed as the parent's is.
+/// Rejects: a delegate's offer deferred by its weight alone, and a loader listed where the list
+/// the delegate is sent holds every tool of its servers.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
-fn the_preview_lists_no_server_tool_a_delegate_is_neither_sent_nor_can_load() {
-    let scratch = Scratch::new("preview-servers-unreached");
-    let home = Scratch::new("preview-servers-unreached-home");
+fn the_preview_lists_a_server_tool_a_delegate_loads_because_its_list_lacks_it() {
+    let scratch = Scratch::new("preview-servers-lacking");
+    let home = Scratch::new("preview-servers-lacking-home");
     let (url, _server) = serve_weather();
     let session = session(&url, &scratch, true);
     let workspace = Workspace::new(scratch.project()).expect("workspace");
@@ -7433,13 +7434,23 @@ fn the_preview_lists_no_server_tool_a_delegate_is_neither_sent_nor_can_load() {
     let threshold = (bytes as u64).div_ceil(4) - 1;
 
     let mut config = config_for("http://127.0.0.1:1");
-    config.defer_mcp_tools_above = Some(threshold);
-    for (loaded, reached) in [(&[][..], false), (&[FORECAST][..], true)] {
+    // At a threshold of one the delegate's own offer is deferred by weight too, and has nothing
+    // left to load once the list it is sent holds every tool of its servers.
+    for (threshold, loaded, on_the_list) in [
+        (threshold, &[][..], false),
+        (threshold, &[FORECAST][..], true),
+        (1, &[FORECAST][..], true),
+    ] {
+        config.defer_mcp_tools_above = Some(threshold);
         let sent = a_fixers_first_request(&session, &scratch, &home, threshold, loaded);
         assert_eq!(
             offered_names(&sent).contains(&FORECAST.to_string()),
-            reached,
+            on_the_list,
             "control: with {loaded:?} loaded the delegate was sent: {sent}"
+        );
+        assert!(
+            offered_names(&sent).contains(&"load_tool".to_string()),
+            "control: the list the delegate was sent holds no loader: {sent}"
         );
         let task = Task::new("")
             .with_home(Some(home.path.clone()))
@@ -7454,23 +7465,17 @@ fn the_preview_lists_no_server_tool_a_delegate_is_neither_sent_nor_can_load() {
             "control: the direct run does not list it: {:?}",
             details.direct.tools
         );
-        assert_eq!(
+        assert!(
             delegated.tools.iter().any(|tool| tool == FORECAST),
-            reached,
             "with {loaded:?} loaded: {:?}",
             delegated.tools
         );
-        assert!(
-            !delegated.tools.iter().any(|tool| tool == "load_tool"),
-            "a loader the delegate is refused is listed: {:?}",
+        assert_eq!(
+            delegated.tools.iter().any(|tool| tool == "load_tool"),
+            !on_the_list,
+            "with {loaded:?} loaded: {:?}",
             delegated.tools
         );
-        let why = details
-            .differences
-            .iter()
-            .find(|difference| difference.tool == FORECAST)
-            .and_then(|difference| difference.why.clone());
-        assert_eq!(why, (!reached).then_some(Why::HeldBack));
     }
 }
 

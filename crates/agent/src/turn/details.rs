@@ -334,7 +334,7 @@ fn delegated_tools(
     {
         return None;
     }
-    let mut held_back = as_the_planner_sends(
+    let held_back = as_the_planner_sends(
         config,
         session,
         &delegates,
@@ -382,8 +382,16 @@ fn delegated_tools(
         )
     };
     // A delegate is never offered `vet_content`, so its offer is weighed with no `read` argument.
-    let own = server_offer(config, session, &spec_held, &policy, false);
-    let loads = own.as_ref().is_some_and(crate::mcp::Offer::is_deferred);
+    // It is deferred by its own weight, and also where the list it is sent lacks one of its tools.
+    let own = server_offer(config, session, &spec_held, &policy, false).map(|offer| {
+        match config.defer_mcp_tools_above {
+            Some(_) => offer.sent_with(&parent),
+            None => offer,
+        }
+    });
+    let loads = own
+        .as_ref()
+        .is_some_and(|offer| offer.is_deferred() && !offer.unloaded().is_empty());
     // Whether `tool` is one of the delegate's servers', and if so whether that server asks about
     // every call, which refuses a delegate's (SERVERS-21).
     let asks = |tool: &str| {
@@ -393,7 +401,6 @@ fn delegated_tools(
                 .map(|(alias, _)| offer.asks_every_call(alias))
         })
     };
-    let loader_listed = parent.iter().any(|tool| tool.function.name == "load_tool");
     let mut names: Vec<String> = names_of(&parent)
         .into_iter()
         .filter(|tool| match tool.as_str() {
@@ -409,13 +416,9 @@ fn delegated_tools(
         if asks(&tool) == Some(true) {
             asked_every_call.push(tool);
         } else if !names.contains(&tool) {
-            // Not on the list it is sent: it loads the tool for itself where its own offer is
-            // deferred and the list holds the loader, and otherwise has no way to it.
-            if loads && loader_listed {
-                names.push(tool);
-            } else {
-                held_back.push(tool);
-            }
+            // A list lacking it defers the delegate's own offer, and holds the loader, so the
+            // delegate loads the tool for itself (SERVERS-16).
+            names.push(tool);
         }
     }
     Some(DelegatedRun {

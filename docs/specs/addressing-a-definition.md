@@ -773,11 +773,11 @@ turn adds them, for each server whose list the session has already settled, less
 capability class the run is held to does not cover
 ([SERVERS-34](mcp-servers.md#SERVERS-34)); a server held by a run
 whose list nobody has been asked about is named as unsettled, and its tools are not listed. A
-delegate appends no server tool to the list it is sent. It loads one of its own servers' tools only
-where those tools, weighed with no `read` argument, pass `deferMcpToolsAbove` and that list holds
-`load_tool`. A server tool the delegate is neither sent nor can load is in the direct
-list only, and its difference line says that the delegate cannot load it. So is each tool of a server
-declared to ask about every call, and its line says that. Each list holds `load_tool`
+delegate appends no server tool to the list it is sent. Where `deferMcpToolsAbove` is set and that
+list lacks one of its own servers' tools, it loads the tool for itself
+([SERVERS-16](mcp-servers.md#SERVERS-16)), so the delegated list holds it. Each tool of a server
+declared to ask about every call is in the direct
+list only, and its line says that. Each list holds `load_tool`
 where its run can load something with it, and where only the direct list holds `load_tool`, its
 line says that the delegate has nothing it can load with it. An answer shape declared on the command line counts as the
 definition's own ([DELEGATE-65](delegation.md#DELEGATE-65)). A name the standing definition's
@@ -825,7 +825,7 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_definition_with_an_answer_shape_is_given_no_tools`
 `verified-by: bravebot_agent::turn::agent_details::a_name_the_standing_definition_may_not_spawn_is_previewed_with_no_delegated_run`
 `verified-by: bravebot_agent::turn::agent_details::a_shape_declared_on_the_command_line_previews_a_delegate_with_no_tools`
-`verified-by: bravebot_agent::mcp::the_preview_lists_no_server_tool_a_delegate_is_neither_sent_nor_can_load`
+`verified-by: bravebot_agent::mcp::the_preview_lists_a_server_tool_a_delegate_loads_because_its_list_lacks_it`
 `verified-by: bravebot_agent::mcp::the_preview_lists_no_server_tool_outside_the_definitions_class`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_holds_a_definition_to_the_class_the_session_declares`
 `verified-by: bravebot_agent::mcp::the_preview_leaves_a_delegate_the_tools_of_no_server_that_asks_every_call`

@@ -1013,9 +1013,8 @@ pub enum Why {
     /// tools at all (DELEGATE-66).
     AnswerShape,
     /// The delegate is neither sent the tool nor can load it: the planner holds it back for
-    /// `load_tool` and has not loaded it, or it is a server tool the planner's list leaves out. A
-    /// delegate is sent its parent's list and cannot load what only its parent holds back
-    /// (DELEGATE-35).
+    /// `load_tool` and has not loaded it. A delegate is sent its parent's list and cannot load
+    /// what only its parent holds back (DELEGATE-35).
     HeldBack,
     /// The tool is `load_tool`, and the delegate has nothing it can load with it (DELEGATE-35).
     NothingToLoad,
