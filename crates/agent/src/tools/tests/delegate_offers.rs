@@ -607,6 +607,46 @@ fn a_server_list_that_is_not_a_list_of_names_is_refused() {
     }
 }
 
+/// DELEGATE-74, AGENT-3. A call with a waiting entry says when the planner is asked again from
+/// its count and all its delegates, the waiting ones included, and that an end which only starts
+/// an entry does not count.
+///
+/// Rejects: a sentence that is the same whatever the count, one that counts only the delegates
+/// started with the call, and one that drops the line from the user.
+#[test]
+fn a_call_with_a_waiting_entry_says_when_the_planner_is_asked_again_from_its_count() {
+    let caveat = "An end that only starts a waiting entry does not count towards that and does \
+                  not ask you.";
+    for (wake_after, when) in [
+        (
+            1,
+            "the turn asks you again when the first report is in, while the others keep working, \
+             and again as each of the rest reports.",
+        ),
+        (
+            2,
+            "the turn asks you again when 2 of them have reported, while the others keep \
+             working, and again as each of the rest reports.",
+        ),
+        (
+            3,
+            "the turn asks you again when all 3 have reported, and not before unless a line from \
+             the user arrives or another call's delegates wake it.",
+        ),
+    ] {
+        let ran = fan_out(&json!({
+            "kind": "reader", "task": "t", "wake_after": wake_after,
+            "each": [{"task": "a"}, {"task": "b", "after": 1}, {"task": "c"}]
+        }));
+        assert!(!ran.failed, "{}", ran.told);
+        assert!(
+            ran.told.contains(&format!("{when} {caveat}")),
+            "{wake_after}: {}",
+            ran.told
+        );
+    }
+}
+
 /// DELEGATE-17 and AGENT-3. The result of a call says when the planner is asked again from the
 /// call's own count, so a planner that asked to be woken after all of a batch is not told it
 /// will be asked as each report arrives.
@@ -3580,8 +3620,9 @@ fn each_entry_kind_enum_follows_the_offered_kinds() {
     }
 }
 
-/// AGENT-5, CHECKOUT-15, DELEGATE-7. Every checkout an `each` call needs is made before any
-/// delegate starts, so where the turn may run one delegate at a time the second entry's checkout is
+/// AGENT-5, CHECKOUT-15, DELEGATE-7. Every checkout needed by an entry that starts with an `each`
+/// call is made before any delegate starts, so where the turn may run one delegate at a time the
+/// second entry's checkout is
 /// made, its delegate is refused at the ceiling, and its checkout is removed, while the first's
 /// stays for the delegate working in it. Rejects: a call that keeps the checkout of a delegate that
 /// did not start, which the trail shows as made and never removed.

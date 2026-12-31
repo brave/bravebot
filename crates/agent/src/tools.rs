@@ -17433,16 +17433,19 @@ fn spawn_entries<S: Sink, R: Reporter>(
     // answered could only ever have one working.
     let named = started.join(", ");
     let kind_name = delegates_named(&kind_names);
-    let asked_again = when_asked_again(started.len(), produced.wake_after, !tools.delegated);
-    // Set where this call starts entries later, which the planner is told in place of the counts
-    // above (DELEGATE-74).
-    let asked_again = if waiting.is_empty() {
-        asked_again
-    } else {
-        "the turn asks you again as reports come in, by your wake_after, and not for a delegate \
-         whose finishing only starts a waiting entry."
-            .to_string()
-    };
+    // A waiting entry counts among the call's delegates, and an end that only starts one counts
+    // towards no figure (DELEGATE-74).
+    let mut asked_again = when_asked_again(
+        started.len() + waiting.len(),
+        produced.wake_after,
+        !tools.delegated,
+    );
+    if !waiting.is_empty() {
+        asked_again.push_str(
+            " An end that only starts a waiting entry does not count towards that and does not \
+             ask you.",
+        );
+    }
     let body = if let Some(late) = late {
         // The call's own answer covered the entries that started with it. This is the answer for
         // one the driver starts later, which the turn gives the planner as a notice
