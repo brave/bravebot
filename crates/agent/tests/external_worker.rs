@@ -530,6 +530,29 @@ fn a_running_worker_takes_no_message_and_a_stop_returns_no_answer() {
     );
 }
 
+/// Fails on bypass mode starting a worker unasked, or answering its permission form for the person.
+#[test]
+fn a_bypassing_turn_asks_to_start_a_worker_and_puts_its_permission_form() {
+    if !confines_a_worker() {
+        return;
+    }
+    let ran = a_turn(
+        "external-worker-bypass",
+        AGENT,
+        true,
+        PermissionMode::Bypass,
+        &[],
+    );
+    assert_eq!(ran.person.calls.len(), 1, "{:?}", ran.notices);
+    assert_eq!(ran.person.forms.len(), 1, "{:?}", ran.notices);
+    assert_eq!(
+        ran.written.as_deref(),
+        Some("WORKER-SAID-whole-yes"),
+        "{:?}",
+        ran.notices
+    );
+}
+
 /// Fails on a form that selects an option the person did not pick: one they skipped or closed.
 #[test]
 fn a_form_the_person_picks_nothing_in_is_answered_cancelled() {

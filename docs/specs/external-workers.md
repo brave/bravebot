@@ -213,5 +213,6 @@ time limit does not end it ([CLI-38](cli.md#CLI-38)).
 `verified-by: bravebot_tui::ask::a_workers_form_takes_no_pick_until_every_row_has_been_drawn`
 `verified-by: bravebot_agent::external_worker::a_running_worker_takes_no_message_and_a_stop_returns_no_answer`
 `verified-by: bravebot_agent::external_worker::an_approved_worker_answers_by_reference`
+`verified-by: bravebot_agent::external_worker::a_bypassing_turn_asks_to_start_a_worker_and_puts_its_permission_form`
 `verified-by: bravebot_agent::external_worker::a_worker_that_fails_is_a_delegate_that_did_not_finish`
 `verified-by: bravebot_agent::external_worker::a_runs_time_limit_does_not_end_a_running_worker`
