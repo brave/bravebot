@@ -14225,9 +14225,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// Hold a slot this run's parent handed over, under a name minted here, and describe it for
     /// the opening of the run (DELEGATE-79).
     ///
-    /// The description is fixed words, the new name, the slot's place in the call's list, the counts
-    /// and the label. It never says where the slot came from: its origin and path may be a file's name out of a listing nobody
-    /// vouched for.
+    /// The description is fixed words, the new name, the slot's place in the call's list, the counts,
+    /// the label, and whether the reference is a file or a picture, with a picture's media type. It
+    /// never says where the slot came from: its origin and path may be a file's name out of a
+    /// listing nobody vouched for.
     pub fn receive_reference(
         &mut self,
         slot: SlotId,
