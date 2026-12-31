@@ -731,15 +731,21 @@ mod tests {
             held("base", "steady", 30, 9_000),
             held("b", "steady", 40, 9_000),
             held("c", "quick", 1, 10),
-            failed("d", "quick"),
+            held("d", "quick", 2, 10),
+            held("e", "quick", 3, 10),
+            failed("f", "quick"),
+            failed("g", "quick"),
+            failed("h", "quick"),
         ];
         assert_eq!(recommended(&runs).as_deref(), Some("steady"));
 
         let runs = [
             held("base", "slow", 30, 10),
-            held("b", "fast", 20, 9_000),
-            held("c", "fast", 25, 9_000),
-            held("d", "fast", 90, 9_000),
+            held("b", "slow", 10, 10),
+            held("c", "slow", 40, 10),
+            held("d", "fast", 20, 9_000),
+            held("e", "fast", 25, 9_000),
+            held("f", "fast", 90, 9_000),
         ];
         assert_eq!(recommended(&runs).as_deref(), Some("fast"));
     }
