@@ -121,7 +121,7 @@ guards:
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5
       - crates/agent/src/styles.rs: 1
-      - crates/agent/src/tools.rs: 22
+      - crates/agent/src/tools.rs: 23
       - crates/agent/src/tools/tests/activity.rs: 3
       - crates/agent/src/tools/tests/arguments.rs: 3
       - crates/agent/src/tools/tests/editing.rs: 9
