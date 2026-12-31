@@ -2617,6 +2617,8 @@ delegate-check-unusable =
     delegateChecks for { $definition } cannot be used, so it did not run. An entry is a list holding a program and its arguments
 delegate-check-not-for-an-answer =
     delegateChecks does not apply to { $definition }, which answers in a declared shape and runs nothing a check could follow
+delegate-check-not-for-a-worker =
+    delegateChecks does not apply to { $definition }, whose task another program's agent runs
 delegate-check-not-recorded =
     what the check said about { $definition } could not be recorded
 delegate-check-passed = its check passed on { $model }

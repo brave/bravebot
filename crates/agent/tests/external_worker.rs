@@ -219,6 +219,8 @@ struct Setup {
     /// Whether the person vouched for the workspace. A file in one nobody did reaches the planner
     /// as a reference.
     vouched: bool,
+    /// The person's `delegateChecks` entry for `helper`, where they wrote one.
+    check: Option<Option<Vec<String>>>,
 }
 
 /// [`turn_of`] after `set_up`, which is given the scratch root.
@@ -263,6 +265,7 @@ fn turn_set_up(
         workspace: work.clone(),
         must_answer: true,
         vouched: true,
+        check: None,
     };
     set_up(&scratch.path, &mut setup);
 
@@ -275,6 +278,11 @@ fn turn_set_up(
 
     let mut config = config_for(&endpoint);
     config.swarm = swarm;
+    config.delegate_checks = setup
+        .check
+        .into_iter()
+        .map(|entry| ("helper".to_string(), entry))
+        .collect();
     setup.worker.command = vec![text(&program)];
     config.acp_workers = BTreeMap::from([("stand-in".to_string(), setup.worker)]);
     let workspace = Workspace::new(&setup.workspace).expect("workspace");
@@ -453,6 +461,40 @@ fn a_worker_cannot_be_handed_references() {
         "{}",
         ran.bodies[2]
     );
+}
+
+/// Fails on a worker started under a `delegateChecks` entry that cannot be used, and on a usable
+/// entry dropped without the person being told that nothing is checked.
+#[test]
+fn a_workers_delegate_check_refuses_it_or_is_said_not_to_apply() {
+    if !confines_a_worker() {
+        return;
+    }
+    let turn = |name: &str, check: Option<Vec<String>>| {
+        turn_set_up(
+            name,
+            AGENT,
+            Person::who(true),
+            PermissionMode::Ask,
+            &[],
+            false,
+            a_spawn_and_a_write(),
+            |_, setup| setup.check = Some(check),
+        )
+    };
+    let said = |ran: &Ran, words: &str| ran.notices.iter().any(|notice| notice.contains(words));
+
+    let unusable = turn("worker-check-unusable", None);
+    assert!(said(&unusable, "cannot be used"), "{:?}", unusable.notices);
+    assert!(unusable.person.calls.is_empty(), "a worker was asked about");
+
+    let usable = turn("worker-check-usable", Some(vec!["true".to_string()]));
+    assert!(
+        said(&usable, "does not apply to helper"),
+        "{:?}",
+        usable.notices
+    );
+    assert_eq!(usable.person.calls.len(), 1);
 }
 
 /// Fails on a delegate of the planner's delegate reaching the question that starts a worker.

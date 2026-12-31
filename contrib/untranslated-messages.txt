@@ -200,6 +200,7 @@ fr:ctr-remembered
 fr:delegate-answered-stopped-by-planner
 fr:delegate-check-failed
 fr:delegate-check-no-result
+fr:delegate-check-not-for-a-worker
 fr:delegate-check-not-for-an-answer
 fr:delegate-check-not-recorded
 fr:delegate-check-passed

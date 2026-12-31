@@ -4271,7 +4271,8 @@ When a delegate whose definition has a check ends, the driver runs the check as 
 delegate at its workspace root: the same rules, confinement and confirmer, so a delegate that holds
 no `run` and a check the person refuses give no result. Every argument is quoted. A delegate the
 person or the planner stopped is not checked, and where it still reports, the check is reported as
-giving no result. One whose turn was stopped is not checked either. A delegate that ends with
+giving no result. One whose turn was stopped is not checked either. A definition that names another
+program's agent ([WORKER-8](external-workers.md#WORKER-8)) is not checked, and the person is told. A delegate that ends with
 an error instead of a report, such as a model request the service refused, is not checked either:
 nothing is run, and no sentence, event or line is written for it. A definition that declares an
 answer shape is not checked, and the person is told. The check is accounted for as any call of the delegate
@@ -4316,6 +4317,7 @@ check passes is therefore not built. Nothing reads the record back.
 `verified-by: bravebot_agent::delegate_checks::a_delegate_the_planner_stopped_is_not_checked`
 `verified-by: bravebot_agent::delegate_checks::a_delegate_that_ends_in_an_error_is_not_checked`
 `verified-by: bravebot_agent::delegate_checks::the_check_runs_at_the_root_after_the_delegate_ran_elsewhere`
+`verified-by: bravebot_agent::external_worker::a_workers_delegate_check_refuses_it_or_is_said_not_to_apply`
 `verified-by: bravebot_agent::delegate_checks::what_a_check_prints_is_shown_to_the_person`
 `verified-by: bravebot_agent::delegate_checks::a_note_typed_at_the_check_reaches_the_planner`
 `verified-by: bravebot_agent::delegate_checks::a_check_a_rule_allows_runs_with_no_prompt`

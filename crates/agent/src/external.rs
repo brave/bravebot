@@ -274,6 +274,7 @@ pub(crate) fn run(
         had_goal: false,
         goal: None,
         validation: None,
+        checked: None,
     })
 }
 
