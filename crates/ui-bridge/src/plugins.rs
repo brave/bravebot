@@ -575,7 +575,8 @@ mod tests {
     }
 
     /// PLUGIN-12, INSTR-18: the window's install and update question marks a plugin skill that a
-    /// shared directory the settings name would shadow. Rejects marks checked without the setting.
+    /// shared directory the settings name, or a kept yes allows, would shadow. Rejects marks checked
+    /// without the setting, or without the kept answers.
     #[test]
     fn the_window_marks_what_a_named_shared_skill_directory_shadows() {
         if !crate::bridge::test_profile::in_isolated_profile() {
@@ -610,6 +611,18 @@ mod tests {
 
         assert!(!offered(None));
         assert!(offered(Some(settings)));
+
+        let mut answering = bravebot_agent::workspace::Workspace::new(&state)
+            .unwrap()
+            .with_shared_skills(None, Some(&state));
+        let kept = bravebot_agent::opening::answer_shared_skills(
+            &mut answering,
+            "~/.agents/skills",
+            true,
+            Some(&state),
+        );
+        assert_eq!(kept, Some(true));
+        assert!(offered(None));
     }
 
     fn yes(question: u64) -> Option<Reply> {
