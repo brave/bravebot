@@ -1463,6 +1463,7 @@ fn the_memory_command_shows_the_records_holding_on_a_date() {
 /// point that would put the file back as it was, and a backup that `/undo` of the next turn
 /// would restore.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_memory_command_deletes_a_record_only_on_a_yes() {
     use crate::confirm::Answer;
     // A deletion appends to the session's audit trail, which is in the person's home.
@@ -1501,7 +1502,21 @@ fn the_memory_command_deletes_a_record_only_on_a_yes() {
     }
 
     let (said, open, backups) = records.run(true, |held, state| {
+        // The record a resume would read, written with the point still open.
+        held.save("first");
+        let saved_points = |held: &Held<'_>| {
+            bravebot_session::sessions::load(held.workspace.root(), held.stored.id())
+                .expect("the session record")
+                .rewind_points(held.workspace.root())
+                .len()
+        };
+        assert_eq!(saved_points(held), 1);
         held.delete_memory_record_in(Some(state), "keeper", 1, |_| Answer::Approve);
+        assert_eq!(
+            saved_points(held),
+            0,
+            "a resumed session would rewind the record back"
+        );
     });
     assert_eq!(
         records.memory("keeper"),

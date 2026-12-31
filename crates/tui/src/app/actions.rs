@@ -697,6 +697,12 @@ impl Held<'_> {
                 // A point taken before this holds the file without the line, so rewinding to
                 // it would undo the deletion.
                 self.session.rewind.close();
+                // Written now, for the record holds the points too and a resumed session
+                // would be handed them back.
+                if self.session.turns > 0 || self.stored.resumable().is_some() {
+                    let title = self.stored.title().to_string();
+                    self.save(&title);
+                }
                 let path = bravebot_agent::confirm::shown_path(&listed.path);
                 self.session.note_done(t!(
                     memory_delete_done,
