@@ -1243,6 +1243,9 @@ pub fn run(
             took: began.elapsed(),
             worked: crate::turn::Worked::default(),
             ran_on: None,
+            // A worker's definition is a reader's, which carries no validation, so no checker
+            // follows it (WORKER-8, DELEGATE-77).
+            reviewed: None,
         };
     }
     let definition_model = seeded

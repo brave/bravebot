@@ -273,6 +273,7 @@ pub(crate) fn run(
         requests: 0,
         had_goal: false,
         goal: None,
+        validation: None,
     })
 }
 
