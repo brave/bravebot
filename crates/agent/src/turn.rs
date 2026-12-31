@@ -1479,6 +1479,16 @@ pub(crate) struct Worked {
     changed_at: Option<usize>,
     /// Whether a program has been run there since the run began.
     ran_a_program: bool,
+    /// What the check of a delegate said, where it ran to its end (DELEGATE-81). Read by the
+    /// thread of that delegate and not taken into a parent's record by `adopt`.
+    pub(crate) checked: Option<bool>,
+    /// What the person typed beside their answer to the check's prompt (PROMPT-12), for the planner
+    /// that started the delegate. Not taken into a parent's record by `adopt`.
+    pub(crate) check_note: Option<Labelled<String>>,
+    /// The model a skill moved a delegate onto, where one did (SKILL-15). Read by the thread of that
+    /// delegate, for what is said and recorded about its check (DELEGATE-81), and not taken into a
+    /// parent's record by `adopt`.
+    pub(crate) moved_to: Option<String>,
     /// Whether a `run` line has been asked for there that nothing establishes leaves every file as
     /// it found it, which TURN-3 counts as a write having been tried. Not a change: it feeds neither
     /// `changed_at` nor the work record.
@@ -2376,6 +2386,57 @@ fn told_and_drawn_report<S: Sink>(
     }
 }
 
+/// What the person typed beside an answer, in the form a planner is given it (PROMPT-12).
+fn the_persons_note<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    told: &Labelled<String>,
+    quarantine: &mut bravebot_core::slot::SlotStore,
+) -> Option<String> {
+    match policy.present(
+        "tool_result",
+        bravebot_core::SlotId::new("note"),
+        "the user's note",
+        told,
+        quarantine,
+    ) {
+        Ok(presented) if presented.is_visible() => Some(presented.for_context().clone()),
+        _ => None,
+    }
+}
+
+/// Send what a command printed to the person, where the call ran one.
+fn report_printed<S: Sink, R: Reporter>(
+    policy: &mut Policy<'_, S>,
+    reporter: &mut R,
+    output: &tools::Output,
+    read_by_the_planner: bool,
+) {
+    let Some(command) = &output.printed_by else {
+        return;
+    };
+    // Released once, by dispatch, for the finished call; the same lines are reported here. A
+    // result that did not come through dispatch's release is released now.
+    let (lines, total) = match output.printed.clone() {
+        Some(printed) => (printed.lines, printed.total),
+        None => released_lines(
+            policy,
+            &output.tool,
+            &output.text,
+            KEPT_LINES,
+            KEPT_WIDTH,
+            false,
+        ),
+    };
+    reporter.printed(crate::report::Printed {
+        command: command.line.clone(),
+        lines,
+        total,
+        read_by_the_planner,
+        outcome: command.outcome.clone(),
+        job: command.job.clone(),
+    });
+}
+
 /// Take back every delegate that has finished, or wait for one where `wait` is set.
 ///
 /// A report reaches the planner as a message of its own rather than as the result of the call
@@ -2557,6 +2618,17 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     }
                     None => (note, bound),
                 };
+                // What the check of the delegate said, beside the report for the same reason.
+                let (note, bound) = match delegated.checked.as_ref() {
+                    Some(checked) => {
+                        let (said, told) = delegate_end::check_sentences(checked);
+                        (
+                            delegate_end::joined_by_semicolon(note, &said),
+                            format!("{bound}{told}"),
+                        )
+                    }
+                    None => (note, bound),
+                };
                 // After what limited or stopped it and before the report, so the planner reads it
                 // whether it is given the words or a reference to them (GROUND-2).
                 let (note, bound) = match work {
@@ -2635,6 +2707,19 @@ fn collect_delegates<S: Sink, R: Reporter>(
                     ),
                 );
                 let from = provenance_of(&presented, "delegate report");
+                // What the person typed at the check's prompt, which was asked inside the
+                // delegate, goes to the planner that started it (DELEGATE-81, PROMPT-12).
+                let typed = delegated
+                    .checked
+                    .as_ref()
+                    .and_then(|checked| checked.note.as_ref())
+                    .and_then(|told| the_persons_note(policy, told, conversation.quarantine()));
+                let body = match typed {
+                    Some(typed) => {
+                        format!("{body}\n\nAbout the check the person set for it: {typed}")
+                    }
+                    None => body,
+                };
                 let incomplete = delegate_validation::not_passed(delegated.validation);
                 (note, body, incomplete, Some(reported), from)
             }
@@ -7023,30 +7108,12 @@ where
                 // whichever way the label went: what the planner may read decides what enters
                 // a model's context, and a screen is not a context. It is their directory,
                 // and a line saying "12 lines, quarantined" does not tell them what ran.
-                if let Some(command) = &output.printed_by {
-                    // Released once, by dispatch, for the finished call; the same lines are
-                    // reported here. A result that did not come through dispatch's release is
-                    // released now.
-                    let (lines, total) = match output.printed.clone() {
-                        Some(printed) => (printed.lines, printed.total),
-                        None => released_lines(
-                            policy,
-                            &output.tool,
-                            &output.text,
-                            KEPT_LINES,
-                            KEPT_WIDTH,
-                            false,
-                        ),
-                    };
-                    reporter.printed(crate::report::Printed {
-                        command: command.line.clone(),
-                        lines,
-                        total,
-                        read_by_the_planner: matches!(presented, Presentation::Visible(_)),
-                        outcome: command.outcome.clone(),
-                        job: command.job.clone(),
-                    });
-                }
+                report_printed(
+                    policy,
+                    reporter,
+                    &output,
+                    matches!(presented, Presentation::Visible(_)),
+                );
 
                 // How a run ended, for the caller, and in front of what it printed so that a
                 // long log does not bury the verdict. Said from the exit codes and the clock,
@@ -7392,23 +7459,12 @@ where
             // What the person typed beside their answer to the question this call asked, after the
             // result and in their own words (PROMPT-12). Trusted, so it is shown whatever the
             // result was: a result held back as a reference is still followed by the note.
-            let note = match &output.told {
-                Some(told) => match policy.present(
-                    "tool_result",
-                    bravebot_core::SlotId::new("note"),
-                    "the user's note",
-                    told,
-                    conversation.quarantine(),
-                ) {
-                    Ok(presented) if presented.is_visible() => {
-                        Some(format!("\n\n{}", presented.for_context()))
-                    }
-                    _ => None,
-                },
-                None => None,
-            };
+            let note = output
+                .told
+                .as_ref()
+                .and_then(|told| the_persons_note(policy, told, conversation.quarantine()));
             let body = match note {
-                Some(note) => format!("{body}{note}"),
+                Some(note) => format!("{body}\n\n{note}"),
                 None => body,
             };
 
@@ -7525,6 +7581,111 @@ where
             &mut state.reminded,
         );
     };
+    // Here, whether or not the check below runs: only this loop knows that a skill moved it.
+    state.worked.moved_to = state
+        .switched_by
+        .as_ref()
+        .and_then(|_| state.turn_model.clone());
+    let stopped =
+        cancel.is_cancelled() || task.stop.as_ref().is_some_and(|stop| stop.is_requested());
+    if let Some(line) = task.check.as_ref().filter(|_| !stopped) {
+        // An ordinary `run` call of this delegate that the driver makes: the same compile, rules,
+        // sandbox and confirmer. At the workspace root, whatever directory the delegate's last
+        // line was in. What it prints goes to the person and nowhere else. Of its result only how
+        // it ended is kept (DELEGATE-81), with what the person typed at its prompt (PROMPT-12).
+        state.run_directory = tools::RunDirectory::at(inputs.workspace.root());
+        let call = bravebot_aichat::protocol::ToolCall {
+            id: None,
+            function: bravebot_aichat::protocol::ToolCallFunction {
+                name: "run".to_string(),
+                arguments: Some(serde_json::json!({ "command": line }).to_string()),
+            },
+            extra_content: None,
+        };
+        let typed = match task.permission_mode.get() == crate::PermissionMode::Auto {
+            true => conversation.typed_by_the_person(),
+            false => Vec::new(),
+        };
+        let board = conversation.board().has_running() || conversation.board().held_work();
+        let reserved = round_steps::reserved_by(delegates);
+        let running = round_steps::running_of(delegates);
+        let (quarantine, reads) = conversation.for_a_tool();
+        // What surrounds a call the loop makes surrounds this one, so the command it runs is
+        // counted and timed, and a checkout it ran in is kept (CHECKOUT-15, GROUND-1).
+        policy.call_began();
+        let mut asking = crate::confirm::Timed::new(confirmer);
+        let ran_at = Instant::now();
+        let wait_mark = policy.file_authority().wait_mark();
+        let untagged = tools::file_wait_tag("run")
+            .map(|tag| policy.exchange_file_authority(policy.file_authority().tagged(tag)));
+        if let Some(stop) = &task.stop {
+            stop.note_tool(Some("run"));
+        }
+        let mut output = tools::dispatch_with(
+            policy,
+            &mut round_steps::tools_for_a_call(
+                inputs,
+                plan,
+                &mut *state,
+                quarantine,
+                reads,
+                &[],
+                &typed,
+                &arrival,
+                false,
+                board,
+                None,
+                reserved,
+                running,
+            ),
+            &mut asking,
+            reporter,
+            &call,
+            None,
+        );
+        policy.call_ended("run");
+        if let Some(stop) = &task.stop {
+            stop.note_tool(None);
+        }
+        if let Some(untagged) = untagged {
+            policy.exchange_file_authority(untagged);
+        }
+        let took = ran_at.elapsed();
+        let waits = policy.file_authority().waits_after(wait_mark);
+        let file_wait = crate::timing::blocked_since(waits.clone(), ran_at);
+        let file_wait_by_tool = crate::timing::share_by_tool(
+            &waits,
+            &[],
+            crate::timing::Interval::since(ran_at),
+            file_wait,
+        );
+        round_steps::after_a_call(
+            scope,
+            inputs,
+            plan,
+            state,
+            match &grown {
+                Some((system, _)) => system,
+                None => &plan.system,
+            },
+            reporter,
+            delegates,
+            confirming,
+            reporting,
+            recording,
+            // A `run` call attaches no picture, and no request follows to carry one.
+            &mut Vec::new(),
+            &call,
+            took,
+            asking.waited(),
+            file_wait,
+            file_wait_by_tool,
+            &mut output,
+        );
+        report_printed(policy, reporter, &output, false);
+        state.worked.checked = output.verdict;
+        state.worked.check_note = output.told.take();
+    }
     Ok(completion)
 }
 
@@ -9068,6 +9229,7 @@ mod tests {
                         had_goal: goal.is_some(),
                         goal,
                         validation: None,
+                        checked: None,
                     }),
                 };
                 (
@@ -9666,6 +9828,7 @@ mod tests {
                             had_goal: false,
                             goal: None,
                             validation: None,
+                            checked: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -9791,6 +9954,7 @@ mod tests {
                                     had_goal: false,
                                     goal: None,
                                     validation: None,
+                                    checked: None,
                                 }),
                             },
                             vouched: handed,
@@ -9920,6 +10084,7 @@ mod tests {
                                 had_goal,
                                 goal,
                                 validation,
+                                checked: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -10203,6 +10368,7 @@ mod tests {
                                 had_goal: false,
                                 goal: None,
                                 validation: None,
+                                checked: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -10343,6 +10509,7 @@ mod tests {
                             had_goal: false,
                             goal: None,
                             validation: None,
+                            checked: None,
                         }),
                         false => Err(TurnError::Cancelled { attempts: None }),
                     };
@@ -10629,6 +10796,7 @@ mod tests {
                             had_goal: false,
                             goal: None,
                             validation: None,
+                            checked: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),
@@ -10740,6 +10908,7 @@ mod tests {
                                     had_goal: false,
                                     goal: None,
                                     validation: None,
+                                    checked: None,
                                 }),
                                 vouched: handed,
                                 notices: Vec::new(),
@@ -10870,6 +11039,7 @@ mod tests {
                                         had_goal: false,
                                         goal: None,
                                         validation: None,
+                                        checked: None,
                                     }),
                                     vouched: handed,
                                     notices: Vec::new(),
@@ -11046,6 +11216,7 @@ mod tests {
                                 had_goal: false,
                                 goal: None,
                                 validation: None,
+                                checked: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -11225,6 +11396,7 @@ mod tests {
                                 had_goal: false,
                                 goal: None,
                                 validation: None,
+                                checked: None,
                             }),
                             vouched: handed,
                             notices: Vec::new(),
@@ -11388,6 +11560,7 @@ mod tests {
                             had_goal: false,
                             goal: None,
                             validation: None,
+                            checked: None,
                         }),
                         vouched: handed,
                         notices: Vec::new(),

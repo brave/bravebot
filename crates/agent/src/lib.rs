@@ -32,6 +32,7 @@ pub mod confirm;
 pub mod connectors;
 pub mod conversation;
 pub mod delegate;
+mod delegate_checks;
 pub mod diff;
 pub mod dropped_keys;
 pub mod exec;

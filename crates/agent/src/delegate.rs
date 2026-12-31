@@ -687,6 +687,8 @@ pub struct Delegated {
     /// (DELEGATE-75). `Some` for every such delegate that came back with a report, so a run that
     /// never reached the command is recorded as not validated and not as having no validation.
     pub validation: Option<Validated>,
+    /// How the check of the delegate went (DELEGATE-81). `None` for one that had no check.
+    pub checked: Option<Checked>,
 }
 
 /// How a delegate's fixed validation ended: the driver's own record, from the command's exit
@@ -696,6 +698,18 @@ pub struct Validated {
     pub ended: bravebot_core::delegate::ValidationEnded,
     /// The repair rounds that were started.
     pub repairs: u8,
+}
+
+/// What the planner is told about the check of a delegate.
+#[derive(Debug, Clone)]
+pub struct Checked {
+    /// The model the delegate finished on, as it was asked for: the one it started on, or the one
+    /// a skill moved it to.
+    pub model: String,
+    /// Whether the check exited zero, where it ran to its end.
+    pub passed: Option<bool>,
+    /// What the person typed beside their answer to the check's prompt (PROMPT-12).
+    pub note: Option<Labelled<String>>,
 }
 
 /// Everything about a delegate that was settled before it existed.
@@ -1288,6 +1302,37 @@ pub fn run(
         .as_ref()
         .map(|(_, resolved)| resolved.clone())
         .or_else(|| model.map(str::to_string));
+    // The person's check for this definition (DELEGATE-80).
+    let definition = seeded.spec.definition();
+    let entry = config.delegate_checks.get(definition);
+    if matches!(entry, Some(None)) {
+        let said = t!(delegate_check_unusable, definition = definition);
+        reporter.notice(said.clone());
+        return Ended {
+            delegated: Err(TurnError::Precommit(
+                "the delegateChecks entry for this definition cannot be used".to_string(),
+            )),
+            vouched: seeded.vouched.clone(),
+            notices: vec![said],
+            rounds: 0,
+            took: began.elapsed(),
+            worked: crate::turn::Worked::default(),
+            ran_on: None,
+            reviewed: None,
+        };
+    }
+    let mut check = entry
+        .and_then(Option::as_deref)
+        .map(crate::delegate_checks::line);
+    // A declared answer shape is one request with no tools, so there is nothing to check.
+    let mut said_first = Vec::new();
+    if check.is_some() && seeded.spec.answer().is_some() {
+        let said = t!(delegate_check_not_for_an_answer, definition = definition);
+        reporter.notice(said.clone());
+        said_first.push(said);
+        check = None;
+    }
+
     // The definition's level where its file named one, and the spawning turn's where it named
     // none, so `/effort` reaches delegates (DELEGATE-27). The word was settled against the five
     // levels when the file was read, so one naming no level is already absent here.
@@ -1307,7 +1352,7 @@ pub fn run(
     // and its answer reaches the caller only through the shape gate (DELEGATE-66, DELEGATE-65).
     // Decided from the person's own definition file, never from anything the delegate read.
     if let Some(shape) = seeded.spec.answer() {
-        let mut notices = Vec::new();
+        let mut notices = said_first;
         let delegated = answer_once(
             seeded,
             shape,
@@ -1384,6 +1429,7 @@ pub fn run(
         .clone()
         .map(|team| team.stoppable_by(seeded.stop.clone()));
     task.spawn_deadline = seeded.deadline;
+    task.check.clone_from(&check);
 
     // Its own, and it dies here. A reference minted inside a delegate names nothing once it has
     // gone, which is what makes "nothing but the report crosses back" a fact about the data rather
@@ -1465,6 +1511,55 @@ pub fn run(
         }
     }
 
+    // How the check ended is the one thing about it that is read. The delegate's loop counted it as
+    // it does any command, and here it goes into a fixed sentence, the trail and the record.
+    // Nothing chooses what runs by it (DELEGATE-81).
+    let checked = check.map(|_| {
+        let moved = worked.moved_to.is_some();
+        let model = worked
+            .moved_to
+            .clone()
+            .or_else(|| ran_on.model.clone())
+            .unwrap_or_else(|| config.default_model.clone());
+        let passed = worked.checked;
+        let said = match passed {
+            Some(true) => "the check passed",
+            Some(false) => "the check failed",
+            None => "no check result",
+        };
+        ending.sink.emit(bravebot_core::event::Event::GatePassed {
+            gate: "delegate_check",
+            detail: format!("{}: on {model}: {said}", seeded.spec.id()),
+        });
+        // A delegate a skill moved ran on two models, and a reply from a model other than the one
+        // asked for is no outcome of that one, whoever named it (DELEGATE-22). Neither is recorded.
+        let another_answered =
+            crate::backend::Backend::reports_the_model_it_was_asked_for(config, &model)
+                && crate::backend::Backend::name_as_asked(config, &model) != outcome.model;
+        if let (Some(passed), Some(home), false) = (passed, home, moved || another_answered)
+            && crate::delegate_checks::record(
+                home,
+                workspace.sources().root(),
+                seeded.spec.definition(),
+                &model,
+                passed,
+            )
+            .is_err()
+        {
+            let said = t!(
+                delegate_check_not_recorded,
+                definition = seeded.spec.definition()
+            );
+            reporter.notice(said.clone());
+            notices.push(said);
+        }
+        Checked {
+            model,
+            passed,
+            note: worked.check_note.clone(),
+        }
+    });
+
     Ended {
         delegated: Ok(Delegated {
             report: outcome.answer,
@@ -1490,6 +1585,7 @@ pub fn run(
             had_goal: outcome.had_goal,
             goal: outcome.goal,
             validation: outcome.validation,
+            checked,
         }),
         vouched,
         notices,
@@ -1744,6 +1840,7 @@ fn answer_once(
         had_goal: false,
         goal: None,
         validation: None,
+        checked: None,
     })
 }
 

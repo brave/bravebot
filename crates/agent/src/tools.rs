@@ -278,6 +278,10 @@ pub struct Output {
     /// The procedure record the person approved for the check this call newly failed, which the
     /// turn appends to the result (PROCMEM-4). The person's own words, never the program's.
     pub advice: Option<Labelled<String>>,
+    /// Whether the line this call ran exited zero, where it ran to its end. `None` where no program
+    /// ran, or one was stopped, ended by a signal or left running, so no exit status says how it
+    /// went (DELEGATE-81).
+    pub(crate) verdict: Option<bool>,
     /// Whether the program this call ran was left running in the background, so the call ended
     /// without an exit status. False for a line that ran to its end.
     pub left_running: bool,
@@ -2233,6 +2237,8 @@ struct Produced {
     command_failed: bool,
     /// See [`Output::advice`].
     advice: Option<Labelled<String>>,
+    /// As [`Output::verdict`].
+    verdict: Option<bool>,
     /// Whether the program it ran was left running in the background.
     left_running: bool,
     /// Whether a program was started, including a call that was then refused or failed.
@@ -2400,6 +2406,7 @@ impl Produced {
             ran_a_program: false,
             command_failed: false,
             advice: None,
+            verdict: None,
             left_running: false,
             started_a_program: false,
             run_may_change_files: false,
@@ -4564,6 +4571,7 @@ fn output_of(
         ran_a_program: produced.ran_a_program,
         command_failed: produced.command_failed,
         advice: produced.advice,
+        verdict: produced.verdict,
         left_running: produced.left_running,
         started_a_program: produced.started_a_program,
         run_may_change_files: produced.run_may_change_files,
@@ -15255,6 +15263,11 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                 // A delegate's run or a stopped one changes files all the same.
                 tools.workspace.procedure_checks().changed();
             }
+            // Read off how the processes ended and never off what they printed (RUN-13).
+            let exited = ran.stopped.is_none()
+                && ran.stopped_by_signal.is_none()
+                && ran.codes.iter().all(Option::is_some);
+            produced.verdict = exited.then(|| ran.succeeded());
             // What the line created, from its own words and only where it ran and exited cleanly
             // (PANEL-18). The line is the one the planner wrote, which the gate above released.
             if ran.succeeded() && tools.keeping_links && !tools.delegated {

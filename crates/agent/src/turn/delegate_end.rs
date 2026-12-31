@@ -217,6 +217,24 @@ pub(super) fn budget_sentences(
     }
 }
 
+/// How the check of a delegate went, for the person's line and the planner's sentence
+/// (DELEGATE-81): the model's name, from trusted configuration, and one fixed word.
+pub(super) fn check_sentences(checked: &crate::delegate::Checked) -> (String, String) {
+    let model = checked.model.as_str();
+    let (said, how) = match checked.passed {
+        Some(true) => (t!(delegate_check_passed, model = model), "passed"),
+        Some(false) => (t!(delegate_check_failed, model = model), "failed"),
+        None => (
+            t!(delegate_check_no_result, model = model),
+            "gave no result",
+        ),
+    };
+    (
+        said,
+        format!(" The check the person set for it {how}, with the delegate run on {model}."),
+    )
+}
+
 /// How a delegate's goal ended, for the person's note and for the planner (DELEGATE-70): one of
 /// seven sentences, chosen from the outcome the driver decided (six outcomes, where gave up has a
 /// sentence for a judge that gave no reason and one for a judge that gave one), and the count of

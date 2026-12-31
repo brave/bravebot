@@ -4241,6 +4241,92 @@ the delegate has to hold them as files.
 `verified-by: bravebot_agent::turn::an_answer_shaped_definition_cannot_be_handed_references`
 `verified-by: bravebot_agent::turn::a_hand_over_that_fails_partway_names_the_files_it_had_read`
 
+## A check after a delegate
+
+<a id="DELEGATE-80"></a>
+### DELEGATE-80: the person may give a definition a check to run after its delegates
+
+The `delegateChecks` setting maps a definition's name to a program and its arguments, such as
+`{"fixer": ["make", "test"]}`. It is read from `~/.bravebot/settings.json` and the file
+`--settings` names only. A project or local file's is ignored and reported. An entry that is not a
+list of strings with a non-blank first word refuses the delegate, and the person is told. A
+definition with no entry has no check: nothing is run after its delegates and nothing is recorded.
+
+**Why.** The entry names a program the driver runs, so a checkout's file would be choosing it.
+
+`verified-by: bravebot_config::settings::delegate_checks_are_the_persons_and_an_unusable_entry_is_kept_as_unusable`
+`verified-by: bravebot_config::lib::delegate_checks_reach_the_configuration`
+`verified-by: bravebot_agent::delegate_checks::an_entry_that_cannot_be_used_starts_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_definition_with_no_entry_is_not_checked`
+
+<a id="DELEGATE-81"></a>
+### DELEGATE-81: the check is run and its result is told and recorded, and nothing is chosen by it
+
+When a delegate whose definition has a check ends, the driver runs the check as a `run` call of that
+delegate at its workspace root: the same rules, confinement and confirmer, so a delegate that holds
+no `run` and a check the person refuses give no result. Every argument is quoted. A delegate the
+person or the planner stopped is not checked, and where it still reports, the check is reported as
+giving no result. One whose turn was stopped is not checked either. A delegate that ends with
+an error instead of a report, such as a model request the service refused, is not checked either:
+nothing is run, and no sentence, event or line is written for it. A definition that declares an
+answer shape is not checked, and the person is told. The check is accounted for as any call of the delegate
+is: it is counted among the commands it ran ([GROUND-1](grounding.md#GROUND-1)), a checkout it ran in
+is kept ([CHECKOUT-15](checkouts.md#CHECKOUT-15)), and as the last command that ran it is what the
+failed-command loop reads ([OPEN-1](open-loops.md#OPEN-1)).
+
+Only how the check ended is read ([RUN-13](tools/run.md#RUN-13)). Besides that accounting it goes
+three places: a fixed sentence before the delegate's report, for the planner and the person; a
+`delegate_check` event in the trail; and, where the check ran to its end, one line holding the
+definition's name, the model and `pass`, appended to `delegate-outcomes/` under the person's state
+directory for the working directory. No incognito session writes the line. What the check prints
+is shown to the person as any command's output is, and reaches no planner and no record.
+
+What the person types beside their answer to the check's prompt
+([PROMPT-12](prompting.md#PROMPT-12)) is given to the planner that started the delegate, after its
+report.
+
+The record holds one model, so two runs write no line. One is a delegate that a skill moved to
+another model ([SKILL-15](skills.md#SKILL-15)), which ran on two; the sentence and the event name the
+model it finished on. The other is a delegate answered by a model other than the one it was asked to
+run on, whether a call, a definition or the spawning turn named it
+([DELEGATE-22](#DELEGATE-22)).
+
+**It starts no other attempt and picks no model.** The check runs code the delegate and the checkout
+may have written, so whether it exits zero is something a file nobody vouched for can set.
+[RUN-13](tools/run.md#RUN-13) lets that be said in the driver's words. It does not let it decide
+what the driver does next, which is what [HOOK-6](hooks.md#HOOK-6) refuses a hook for the same
+reason and [LABEL-5](labels.md#LABEL-5) refuses in general. A list of models tried in turn until the
+check passes is therefore not built. Nothing reads the record back.
+
+`verified-by: bravebot_agent::delegate_checks::a_failed_check_is_told_and_recorded_and_starts_nothing_else`
+`verified-by: bravebot_agent::delegate_checks::a_check_that_exits_zero_is_recorded_as_passed`
+`verified-by: bravebot_agent::delegate_checks::what_a_check_prints_changes_no_verdict_and_reaches_no_model`
+`verified-by: bravebot_agent::delegate_checks::the_record_names_the_model_the_delegate_ran_on`
+`verified-by: bravebot_agent::delegate_checks::a_check_the_person_refuses_records_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_record_that_cannot_be_written_is_told_and_keeps_the_report`
+`verified-by: bravebot_agent::delegate_checks::a_check_that_does_not_run_to_its_end_records_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_checkout_only_the_check_ran_in_is_kept_and_the_check_is_counted`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_that_may_not_run_programs_has_no_check_result`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_the_person_stopped_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_the_planner_stopped_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_that_ends_in_an_error_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::the_check_runs_at_the_root_after_the_delegate_ran_elsewhere`
+`verified-by: bravebot_agent::delegate_checks::what_a_check_prints_is_shown_to_the_person`
+`verified-by: bravebot_agent::delegate_checks::a_note_typed_at_the_check_reaches_the_planner`
+`verified-by: bravebot_agent::delegate_checks::a_check_a_rule_allows_runs_with_no_prompt`
+`verified-by: bravebot_agent::delegate_checks::a_cancelled_turn_checks_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_pass_from_a_substituted_model_is_not_recorded`
+`verified-by: bravebot_agent::delegate_checks::a_substitute_for_an_inherited_model_is_not_recorded`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_a_skill_moved_to_another_model_is_not_recorded`
+`verified-by: bravebot_agent::delegate_checks::a_definition_with_a_declared_answer_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_in_a_checkout_is_checked_there_and_recorded_for_the_repository`
+`verified-by: bravebot_agent::delegate_checks_incognito::an_incognito_session_checks_a_delegate_and_records_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_check_is_written_as_a_line_of_quoted_words`
+`verified-by: bravebot_agent::delegate_checks::outcomes_recorded_at_once_are_all_kept`
+`verified-by: bravebot_agent::delegate_checks::roots_whose_readable_names_collide_have_separate_records`
+`verified-by: bravebot_agent::delegate_checks::a_root_that_is_not_utf8_has_a_record_apart_from_its_lossy_lookalike`
+`verified-by: bravebot_agent::delegate_checks::the_record_is_readable_by_its_owner_only`
+
 ## Known costs
 
 - **An entry that waits for an isolated worker does not see the worker's files.** Each checkout is

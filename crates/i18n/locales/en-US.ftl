@@ -1111,6 +1111,10 @@ doctor-settings-swarm-message-characters-ignored =
 # --settings names can.
 doctor-settings-resource-pools-ignored =
     resourcePools in { $path } is not obeyed: the pools that limit how many tasks run at once are declared only by ~/.bravebot/settings.json and the file --settings names
+# Said by doctor when a checkout's settings file names delegateChecks, which names a program run
+# after a delegate; only the person's own settings and the file --settings names can.
+doctor-settings-delegate-checks-ignored =
+    delegateChecks in { $path } is not obeyed: the check run after a delegate definition is set only by ~/.bravebot/settings.json and the file --settings names
 # Said by doctor when a checkout's settings file names modelNames, which maps the names a
 # spawn_agent call may give a delegate's model; only the person's own settings and the file
 # --settings names can.
@@ -2604,6 +2608,18 @@ delegate-answered = { $rounds ->
 # tokens.
 delegate-budget-answered = it spent its budget of { $budget } tokens, so it may not be finished
 delegate-budget-spent = having spent its budget of { $budget } tokens
+
+# About the check `delegateChecks` gives a definition: why none ran or was recorded, and how one
+# ended on the model the delegate ran on.
+delegate-check-unusable =
+    delegateChecks for { $definition } cannot be used, so it did not run. An entry is a list holding a program and its arguments
+delegate-check-not-for-an-answer =
+    delegateChecks does not apply to { $definition }, which answers in a declared shape and runs nothing a check could follow
+delegate-check-not-recorded =
+    what the check said about { $definition } could not be recorded
+delegate-check-passed = its check passed on { $model }
+delegate-check-failed = its check failed on { $model }
+delegate-check-no-result = its check gave no result on { $model }
 
 # Added to the note where the delegate had a goal, one for each way the goal ended. `rounds` is how
 # many times the work was sent back, a count. The judge's own words are not in any of them: they go
