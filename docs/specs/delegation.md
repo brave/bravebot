@@ -3314,6 +3314,8 @@ lines can be subtracted and a figure can be cut at a time. The one exception is 
 `at_ms` can be lower than that of lines above it, and `at_ms` does not rise from one line to the
 next across the whole file. The kinds are:
 
+- `organization`: `organization`, the name the person typed, once, as the first line of the record
+  of a run held to an organization ([DELEGATE-77](#DELEGATE-77)).
 - `workers`: `workers`, the most delegates the driver has seen running at once so far, counted from
   the start of a delegate's thread to its end, nested delegates included. A line is written when
   that number has risen since the last such line, at the time it rose, so the run's worker count

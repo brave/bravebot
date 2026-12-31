@@ -17,6 +17,7 @@
 //! before the request, so a request sent again after a failure carries the same round.
 //!
 //! ```text
+//! {"v":1,"kind":"organization","at_ms":N,"organization":"name"}
 //! {"v":1,"kind":"workers","at_ms":N,"workers":N}
 //! {"v":1,"kind":"delegate","at_ms":N,"delegate":"d1","definition":"reader","model":"m"|null,"effort":"high"|null}
 //! {"v":1,"kind":"context","at_ms":N,"delegate":"d1","round":0,"label":"(T,pub)","messages":3}
