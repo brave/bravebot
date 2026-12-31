@@ -1357,7 +1357,13 @@ pub(super) fn answer(
             match code.as_str() {
                 // A conflict is left for the person.
                 "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => out.listing_partial = true,
-                _ if code.contains('D') => listing.removed.push(path.clone()),
+                // Comparing with a commit, a path it does not hold was never there to delete, as
+                // one added to the index and deleted again (CHECKOUT-14).
+                _ if code.contains('D') => {
+                    if repo.base.is_none() || head.contains_key(path.as_bytes()) {
+                        listing.removed.push(path.clone());
+                    }
+                }
                 _ => listing.changed.push(path.clone()),
             }
         }

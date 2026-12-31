@@ -84649,6 +84649,86 @@ fn a_removed_file_comes_back_with_its_permission_bits() {
     }
 }
 
+/// CHECKOUT-14. A file the delegate added to the checkout's index and deleted again was never in
+/// the commit the checkout was made at, so the person's own file of that name is left. Rejects an
+/// apply that removes on the status's `D` alone.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_file_the_checkout_never_started_with_is_not_removed() {
+    let scratch = Scratch::new("checkout-never-held");
+    let home = Scratch::new("checkout-never-held-home");
+    let committed = [("README", "committed\n")];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-A-PASSING-FILE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"STAGE-AND-DELETE","isolation":"checkout"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "STAGE-AND-DELETE",
+            vec![
+                tool_request(
+                    "run",
+                    r#"{"command":"cp README added && cp README intended && git add added && git add -N intended && rm added intended"}"#,
+                ),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let task = Task::new("PARENT-OF-A-PASSING-FILE").with_home(Some(home.path.clone()));
+    let outcome = turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes(),
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .expect("turn runs");
+    for name in ["added", "intended"] {
+        std::fs::write(scratch.path.join(name), "the person's own\n").expect("their file");
+    }
+
+    let mut confirmer = RecordingConfirmer::approving();
+    let done = turn::apply_checkout_asked_for(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        "c1",
+        &[],
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        outcome.trust.clone(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .map(|done| done.text)
+    .unwrap_or_else(|refused| refused.to_string());
+
+    assert!(confirmer.seen.is_empty(), "{done}");
+    for name in ["added", "intended"] {
+        assert_eq!(
+            std::fs::read_to_string(scratch.path.join(name)).ok(),
+            Some("the person's own\n".to_string()),
+            "{name}: {done}"
+        );
+    }
+}
+
 /// CHECKOUT-14. A path the status lists as deleted while something is still there in the checkout,
 /// as after `git rm --cached`, is named and left, and naming it in `paths` is refused. Rejects an
 /// apply that removes the file from the working directory on the status alone.

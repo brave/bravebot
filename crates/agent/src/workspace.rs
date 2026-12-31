@@ -5299,7 +5299,15 @@ impl Workspace {
         policy: &mut Policy<'_, S>,
         id: &str,
     ) -> Result<crate::git::Listing, crate::git::Declined> {
-        self.checkout_listing(policy, id, false)
+        let mut listing = self.checkout_listing(policy, id, false)?;
+        // A removal also has to be a file the commit the checkout was made at holds, which the
+        // comparison with its `HEAD` and index cannot say (CHECKOUT-14).
+        if !listing.removed.is_empty() {
+            let since = self.checkout_listing(policy, id, true)?;
+            listing.removed.retain(|path| since.removed.contains(path));
+            listing.complete &= since.complete;
+        }
+        Ok(listing)
     }
 
     /// [`Workspace::checkout_status`] compared with the commit the checkout was made at rather

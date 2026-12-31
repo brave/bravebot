@@ -992,7 +992,7 @@ answers every write, one that empties a file included
 backup has, so a rewind and `/undo` put it back with the permission bits it had, and its path is
 distrusted afterwards. A file the checkout turned into a directory, or a directory it turned into
 a file, is removed before what replaces it is written, and a rewind puts it back in the same
-order. A link in
+order. Only a path that the commit the checkout was made at holds is removed. A link in
 the file's place or on the way to it, a directory, a file over 16 MiB and a path that already holds
 nothing are named and nothing is asked. In a one-shot run a removal is not put to the program that
 approves writes, since that program is told a path and contents and a removal would read to it as
@@ -1033,6 +1033,7 @@ that is not text, is named and left.
 `verified-by: bravebot_agent::turn::a_removed_file_comes_back_with_its_permission_bits`
 `verified-by: bravebot_session::sessions::a_backups_permission_bits_survive_a_resume`
 `verified-by: bravebot_agent::turn::a_listed_deletion_still_in_the_checkout_is_left_and_refused_by_name`
+`verified-by: bravebot_agent::turn::a_file_the_checkout_never_started_with_is_not_removed`
 `verified-by: bravebot_agent::turn::a_file_saved_while_its_removal_is_asked_about_is_not_removed`
 `verified-by: bravebot_tui::confirm::write::a_removal_is_asked_in_the_words_of_a_deletion`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/removal-card.test.mjs holds the approval card to the buttons and the answered line of a removal; make check-ui runs it)`
@@ -1433,6 +1434,7 @@ showing a checkout sends file bytes and applying one writes them ([HOST-3](local
 `verified-by: bravebot_ui_bridge::checkouts::a_declined_file_of_an_apply_from_the_window_is_not_written`
 `verified-by: bravebot_ui_bridge::checkouts::a_stopped_apply_from_the_window_asks_about_no_further_file`
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_of_a_checkout_the_session_does_not_keep_is_refused`
+`verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_is_limited_to_the_paths_it_names`
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_asks_once_settings_have_made_bypass_unreachable`
 `verified-by: bravebot_ui_bridge::checkouts::a_session_reopened_after_an_apply_from_the_window_can_rewind_it`
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_with_no_rewind_point_is_not_rewindable`
