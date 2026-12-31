@@ -84717,7 +84717,7 @@ fn a_file_the_checkout_never_started_with_is_not_removed() {
         &bravebot_core::cancel::Cancel::new(),
     )
     .map(|done| done.text)
-    .unwrap_or_else(|refused| refused.to_string());
+    .unwrap_or_else(|refused| refused);
 
     assert!(confirmer.seen.is_empty(), "{done}");
     for name in ["added", "intended"] {

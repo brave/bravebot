@@ -940,8 +940,7 @@ fn an_apply_from_the_window_is_limited_to_the_paths_it_names() {
                 );
             }
             "checkouts.done" => break,
-            "checkouts.error" => panic!("{:?}", event.data),
-            _ => {}
+            name => assert_ne!(name, "checkouts.error", "{:?}", event.data),
         }
     }
     assert!(!project.join("out.txt").exists(), "an unnamed file");
