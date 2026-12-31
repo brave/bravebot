@@ -1620,7 +1620,8 @@ pub(super) fn running_of(
 /// Start the delegates a call asked for, each on a thread of the turn's scope.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the turn's scope, the delegates to start and each collaborator a delegate thread borrows are each a separate borrow of a separate owner"
+    clippy::too_many_lines,
+    reason = "the arguments are the turn's scope, the delegates to start and each collaborator a delegate thread borrows, and the body is one pass that seeds each thread and records it as working"
 )]
 pub(super) fn start_delegates<'scope, 'env, S, C, R>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
