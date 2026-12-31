@@ -54,7 +54,7 @@ const WORKSPACE_AGENTS: &str = ".bravebot/agents";
 
 /// Every key [`read_definition`] reads. Any other key a file declares is carried out on the
 /// definition as unread (DELEGATE-19).
-const READ: [&str; 21] = [
+const READ: [&str; 22] = [
     "name",
     "description",
     "kind",
