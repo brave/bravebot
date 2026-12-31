@@ -4303,6 +4303,7 @@ check passes is therefore not built. Nothing reads the record back.
 `verified-by: bravebot_agent::delegate_checks::what_a_check_prints_changes_no_verdict_and_reaches_no_model`
 `verified-by: bravebot_agent::delegate_checks::the_record_names_the_model_the_delegate_ran_on`
 `verified-by: bravebot_agent::delegate_checks::a_check_the_person_refuses_records_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_record_that_cannot_be_written_is_told_and_keeps_the_report`
 `verified-by: bravebot_agent::delegate_checks::a_check_that_does_not_run_to_its_end_records_nothing`
 `verified-by: bravebot_agent::delegate_checks::a_checkout_only_the_check_ran_in_is_kept_and_the_check_is_counted`
 `verified-by: bravebot_agent::delegate_checks::a_delegate_that_may_not_run_programs_has_no_check_result`

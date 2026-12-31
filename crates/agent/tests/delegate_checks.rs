@@ -128,6 +128,30 @@ fn an_entry_that_cannot_be_used_starts_nothing() {
     );
 }
 
+/// DELEGATE-81: a record that cannot be written is told to the person, and the delegate still ends
+/// with its report and the check's result.
+///
+/// Rejects: a write failure that loses the report, or one the person is not told of.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_record_that_cannot_be_written_is_told_and_keeps_the_report() {
+    let fixture = Fixture::new("checks-unwritable");
+    std::fs::write(fixture.home.path.join("delegate-outcomes"), "").expect("a file in the way");
+
+    let ran = fixture.turn(|_| say(reply_with("finished")));
+    assert!(
+        ran.planner_read("The check the person set for it failed, with the delegate run on small.")
+    );
+    assert!(ran.planner_read("finished"));
+    assert!(
+        ran.notices
+            .iter()
+            .any(|notice| notice.contains("could not be recorded")),
+        "the person was not told: {:?}",
+        ran.notices
+    );
+}
+
 /// DELEGATE-81: a check that gave no result, here one the person refused, is neither a pass nor a
 /// failure.
 ///
