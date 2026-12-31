@@ -215,6 +215,7 @@ fn arming_waits_for_the_settings_question() {
         },
         rest: Default::default(),
         settings: Box::default(),
+        skills: Default::default(),
     };
     let failure = typed(&mut bridge, &handle, "notes.md").unwrap_err();
     assert_eq!(failure.code, ErrorCode::BadRequest);
