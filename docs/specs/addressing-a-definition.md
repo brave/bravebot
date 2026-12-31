@@ -805,6 +805,7 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 `verified-by: bravebot_tui::app::tests::details_line::details_of_a_name_that_matches_nothing_say_so_and_list_the_names`
 `verified-by: bravebot_tui::app::tests::details_line::a_line_that_is_not_a_details_request_falls_through_to_the_address`
 `verified-by: bravebot_agent::turn::agent_details::the_preview_carries_the_settings_a_session_turn_begins_with`
+`verified-by: bravebot_agent::turn::agent_details::the_preview_lists_no_condition_record_tool_for_either_run`
 `verified-by: bravebot_agent::turn::agent_details::a_definition_for_a_person_has_no_delegated_run_and_one_for_a_planner_has_no_details`
 `verified-by: bravebot_agent::turn::agent_details::a_definition_with_an_answer_shape_is_previewed_as_given_no_tools`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_where_each_run_writes`

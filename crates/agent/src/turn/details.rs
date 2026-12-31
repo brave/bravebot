@@ -20,8 +20,8 @@ use bravebot_core::policy::{Policy, ReleasePlan};
 use bravebot_core::value::Labelled;
 
 use super::setup::{
-    arming_for, delegate_may_delegate, inherit_need_input, named_in_full, offer_retained_loads,
-    offered_tools, precommit_routing, scheduling_for,
+    arming_for, delegate_may_delegate, inherit_need_input, keeps_ctr, named_in_full,
+    offer_retained_loads, offered_tools, precommit_routing, scheduling_for,
 };
 use super::{Inherited, Task, held};
 use crate::tools;
@@ -190,6 +190,7 @@ fn direct_tools(
         arming_for(&task),
         &mut policy,
         config.offers_web_search(),
+        keeps_ctr(config.ctr_memory, &task),
     )
     .ok()?;
     let held = addressed
@@ -324,6 +325,7 @@ fn delegated_tools(
         arming_for(session),
         &mut policy,
         config.offers_web_search(),
+        keeps_ctr(config.ctr_memory, session),
     )
     .ok()?;
     // A planner whose list lacks `spawn_agent`, as under a standing definition whose `tools:` line

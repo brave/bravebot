@@ -689,6 +689,38 @@ fn a_name_the_standing_definition_may_not_spawn_is_previewed_with_no_delegated_r
     assert!(details.delegated.is_none(), "{:?}", details.delegated);
 }
 
+/// ADDRESS-15, CTR-2. With condition records turned on, a turn addressed to a definition is still
+/// offered no `remember_ctr`, so neither of the preview's lists holds it.
+///
+/// Rejects: a preview that offers the table from the setting alone, which lists `remember_ctr` for
+/// the addressed run, or that leaves it on the list a delegate is sent and may call.
+#[test]
+fn the_preview_lists_no_condition_record_tool_for_either_run() {
+    let scratch = Scratch::new("details-ctr");
+    let home = Scratch::new("details-ctr-home");
+    define(&home, "builder", "kind: worker\n", "DEFINITION-BODY");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let definitions = resolved_under(&workspace, &home, trust);
+    let task = Task::new("")
+        .offering_every_tool_in_full()
+        .with_home(Some(home.path.clone()));
+    let mut config = config_for("http://127.0.0.1:1");
+    config.ctr_memory = true;
+
+    let details =
+        bravebot_agent::turn::agent_details(&config, &workspace, &definitions, &task, "builder")
+            .expect("a person may address it");
+    let delegated = details.delegated.expect("a planner may start it");
+    for tools in [&details.direct.tools, &delegated.tools] {
+        assert!(
+            !tools.iter().any(|tool| tool == "remember_ctr"),
+            "{tools:?}"
+        );
+    }
+}
+
 /// ADDRESS-15, CLI-45. A shape declared on the command line replaces the definition's own for the
 /// delegates a turn starts, so the preview gives that delegate no tools either.
 ///
