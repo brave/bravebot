@@ -26,6 +26,20 @@ export function markersOf(staged: Staged[]): { files: { marker: string; name: st
 }
 
 /**
+ * What a `/watch` line sends beside its argument (FSWATCH-13).
+ *
+ * A dropped file is the file to watch, and its name alone does not say where it is. The window
+ * holds no path (DROP-12), so it sends the grant behind each marker and the main process fills in
+ * the path.
+ */
+export function watchMarkersOf(staged: Staged[]): { drops: { marker: string; id: string }[]; pictures: string[] } {
+  return {
+    drops: staged.flatMap((item) => (item.via === 'drop' ? [{ marker: item.marker, id: item.file.id }] : [])),
+    pictures: markersOf(staged).pictures,
+  }
+}
+
+/**
  * Where Enter sends a line while a turn runs (INPUT-46).
  *
  * A file chosen with the paperclip is a grant the running turn cannot be handed, and the bot's

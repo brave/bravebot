@@ -1,4 +1,4 @@
-import { withDrops } from './drops'
+import { droppedPaths, withDrops } from './drops'
 import { attachmentPaths } from './files'
 import { withPastes } from './pastes'
 
@@ -145,13 +145,19 @@ export function sanitised(method: string, params: unknown): Record<string, unkno
   // (DROP-4): a name is only text, never a path it opens, and no drop or paste grant crosses.
   // A `/loop` line is the same: the driver keeps the line and sends it as each tick's prompt, so a
   // file on it goes as its name and a picture as the sentence that it cannot join (DROP-4). A
-  // `/after` line is kept and sent once in the same way (LOOP-18). A `/watch` line names its file in
-  // words, so a file dropped on it goes as its name and no grant crosses (FSWATCH-13).
-  if (method === 'schedule.command' || method === 'watch.command' || method === 'loop.command' || method === 'after.command') {
+  // `/after` line is kept and sent once in the same way (LOOP-18).
+  if (method === 'schedule.command' || method === 'loop.command' || method === 'after.command') {
     const files = Array.isArray(held.files)
       ? held.files.map((file: { marker?: unknown; name?: unknown }) => ({ marker: file?.marker, name: file?.name }))
       : undefined
     return { session: held.session, argument: held.argument, files, pictures: held.pictures }
+  }
+  // A `/watch` line is carried out by the driver too, but a file dropped on it is the file to
+  // watch, which its basename does not say. The window names the grant behind each marker and the
+  // path is filled in here from the grant (FSWATCH-13), so a name the window sent is not forwarded.
+  if (method === 'watch.command') {
+    const session = typeof held.session === 'string' ? held.session : ''
+    return { session: held.session, argument: held.argument, files: droppedPaths(session, held.drops), pictures: held.pictures }
   }
   // Structured schedule management from the Settings > Schedules page: only the entry id crosses.
   if (method === 'schedule.list') return {}

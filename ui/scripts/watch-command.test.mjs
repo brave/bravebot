@@ -8,9 +8,11 @@
 // waiting add, and an answer drawn without its refusal mark.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { buildSync } from 'esbuild'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 
 const require = createRequire(import.meta.url)
 const load = (contents) => {
@@ -22,7 +24,8 @@ const load = (contents) => {
 }
 
 const shared = load("export * from './src/shared/watch'")
-const main = load("export { sanitised } from './src/main/sanitise'")
+const main = load("export { sanitised } from './src/main/sanitise'; export * from './src/main/drops'; export { noteRoot } from './src/main/files'")
+const interjecting = load("export { watchMarkersOf } from './src/renderer/interjecting'")
 const staging = load("export { exitOf } from './src/renderer/staging'")
 const transcript = load("export * from './src/renderer/transcript'")
 const composer = load("export { queuedRow, queueNote } from './src/renderer/components/Composer'")
@@ -80,18 +83,74 @@ test('a /watch answer row draws its commands as code, the File watches icon, and
   assert.match(styles, /\.narration code \{ font: var\(--type-code\);/)
 })
 
-test('the main process passes watch.command the session, the line, the markers and the names only', () => {
+const outside = realpathSync(mkdtempSync(join(tmpdir(), 'bravebot-watch-')))
+const project = join(outside, 'project')
+mkdirSync(project)
+// `s1` was opened through a link, so its root is not spelled as the resolved path of a drop is.
+symlinkSync(project, join(outside, 'linked'))
+main.noteRoot('s1', join(outside, 'linked'))
+main.noteRoot('s2', project)
+test.after(() => rmSync(outside, { recursive: true, force: true }))
+
+/** Make a file at `path`, drop it on `session`, and give back what the page is told of it. */
+const drop = async (session, path) => {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, 'x')
+  const [outcome] = await main.stageDrops(session, [path], async (files) => ({ files: files.map(() => ({ kind: 'text', noun: 'File' })) }))
+  assert.equal(outcome.kind, 'staged', path)
+  assert.equal(outcome.file.name, basename(path))
+  return outcome.file
+}
+const forwarded = (session, drops) => main.sanitised('watch.command', { session, argument: '[File #1]', drops })
+
+test('a file dropped on a /watch line is sent as its path in the project, not as its basename (FSWATCH-13)', async () => {
+  const file = await drop('s1', join(project, 'src', 'notes.md'))
+  const { drops, pictures } = interjecting.watchMarkersOf([{ marker: '[File #1]', via: 'drop', file }, { marker: '[Image #2]', via: 'paste', picture: {} }])
+  assert.deepEqual(drops, [{ marker: '[File #1]', id: file.id }], 'the page names the grant and no path')
+  assert.deepEqual(pictures, ['[Image #2]'])
+  assert.deepEqual(forwarded('s1', drops).files, [{ marker: '[File #1]', name: join('src', 'notes.md') }])
+  // A name that starts with two dots is still inside the project.
+  const dotted = await drop('s1', join(project, '..notes.md'))
+  assert.equal(forwarded('s1', [{ marker: '[File #1]', id: dotted.id }]).files[0].name, '..notes.md')
+})
+
+test('a file dropped on a /watch line from outside the project is sent as its absolute path', async () => {
+  const path = join(outside, 'project-two', 'notes.md')
+  const file = await drop('s1', path)
+  assert.deepEqual(forwarded('s1', [{ marker: '[File #1]', id: file.id }]).files, [{ marker: '[File #1]', name: path }])
+})
+
+test('a dropped path the /watch parser would read as something else is written from ./', async () => {
+  for (const name of ['@types/notes.md', '~/notes.md', 'stop it/notes.md', ' lead.md']) {
+    const file = await drop('s1', join(project, name))
+    assert.equal(forwarded('s1', [{ marker: '[File #1]', id: file.id }]).files[0].name, `./${name}`)
+  }
+})
+
+test('a dropped file that is gone, a path where a grant id goes, or another session’s grant refuses the /watch line', async () => {
+  const path = join(project, 'gone.md')
+  const file = await drop('s1', path)
+  const theirs = await drop('s2', join(project, 'theirs.md'))
+  for (const drops of [[{ marker: '[File #1]', id: theirs.id }], [{ marker: '[File #1]', id: path }], [{ id: file.id }], [null], 'nope']) {
+    assert.throws(() => forwarded('s1', drops), main.SendRefused, JSON.stringify(drops))
+  }
+  rmSync(path)
+  assert.throws(() => forwarded('s1', [{ marker: '[File #1]', id: file.id }]), /gone\.md is no longer there/)
+})
+
+test('the main process passes watch.command the session, the line, the markers and the granted paths only', async () => {
+  const { id } = await drop('s1', join(project, 'docs', 'notes.md'))
   const held = main.sanitised('watch.command', {
     session: 's1',
     argument: '[File #1]',
-    files: [{ marker: '[File #1]', name: 'notes.md', path: '/secret/notes.md' }],
+    files: [{ marker: '[File #1]', name: '/secret/notes.md', path: '/secret/notes.md' }],
     pictures: ['[Image #2]'],
-    drops: ['d1'],
+    drops: [{ marker: '[File #1]', id, name: '/secret/notes.md' }],
     pastes: ['p1'],
     attachments: ['/secret'],
     images: [],
   })
-  assert.deepEqual(held, { session: 's1', argument: '[File #1]', files: [{ marker: '[File #1]', name: 'notes.md' }], pictures: ['[Image #2]'] })
+  assert.deepEqual(held, { session: 's1', argument: '[File #1]', files: [{ marker: '[File #1]', name: join('docs', 'notes.md') }], pictures: ['[Image #2]'] })
 })
 
 test('each of the three places the box sends a line from hands a /watch exit to watchCommand, never to send', () => {
@@ -109,7 +168,7 @@ test('each of the three places the box sends a line from hands a /watch exit to 
 test('watchCommand calls watch.command, queues on the bridge refusal, and waits behind a waiting /watch line (CMD-8)', () => {
   const turn = readFileSync('src/renderer/use-turn.ts', 'utf8')
   const body = turn.slice(turn.indexOf('const watchCommand = '), turn.indexOf('const loopCommand = '))
-  assert.match(body, /call<WatchAnswer>\('watch\.command', \{ session: handle, argument, \.\.\.markersOf\(staged\) \}\)/)
+  assert.match(body, /call<WatchAnswer>\('watch\.command', \{ session: handle, argument, \.\.\.watchMarkersOf\(staged\) \}\)/)
   assert.match(body, /entries: t\.watchAnswered\(old\.entries, answer\)/)
   // The window queues on the bridge's refusal, never on a reading of the line.
   assert.match(body, /error instanceof RequestFailed && error\.code === 'turn_in_flight' && !queuedAlready\) \{\s*updateSession\(handle, \(old\) => old \? \{ \.\.\.old, queued: \[\.\.\.\(old\.queued \?\? \[\]\), \{ prompt: line, attachments: \[\], staged, watch: argument \}\] \} : old\)\s*return/)
@@ -123,11 +182,9 @@ test('watchCommand calls watch.command, queues on the bridge refusal, and waits 
   assert.match(turn, /message\.watch !== undefined\s*\?\s*watchCommand\(handle, message\.watch, message\.prompt, message\.staged, true\)/)
 })
 
-test('the window lets watch.command through with the argument, markers and names only', () => {
+test('the window lets watch.command through', () => {
   const index = readFileSync('src/main/index.ts', 'utf8')
   assert.match(index, /'watch\.command',/)
-  const sanitiser = readFileSync('src/main/sanitise.ts', 'utf8')
-  assert.match(sanitiser, /\|\| method === 'watch\.command' \|\|/)
 })
 
 test('a waiting /watch line is a command in the queue, so the queue does not call it a turn', () => {

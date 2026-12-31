@@ -6,7 +6,7 @@ import type { AskAnswer, ProjectQuestionsReport } from '../shared/protocol'
 type TrustReplied = ProjectQuestionsReport & { trusted: boolean; kept: boolean | null }
 import { askingFirst, canSend } from './can-send'
 import { type Answering, replyFolder, replyRules, replySharedSkills, reported } from './project-questions'
-import { declined, markersOf, mayGo, route, sentInto } from './interjecting'
+import { declined, markersOf, mayGo, route, sentInto, watchMarkersOf } from './interjecting'
 import { type Interjection, type Live, liveKey, titledBy } from './live'
 import { conversationPreferences, setConversation } from './experience'
 import { Unconfigurable, METHOD, call, callAddress, callBot, callSession, callSummon } from './rpc'
@@ -285,8 +285,9 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
    * again when the turn ends (CMD-8). A line typed while a `/watch` line already waits waits behind
    * it, whatever it is, so a stop does not reach the bridge before the watch typed first is added.
    *
-   * `staged` is what the line names. Only its markers and file names are sent, and the bridge puts
-   * each back as the file's name (DROP-4).
+   * `staged` is what the line names. A dropped file is sent as its marker and grant, and the main
+   * process fills in the path the bridge puts back into the line. A line that waits is checked
+   * against the grant when it is asked again, so a file gone by then is refused.
    */
   const watchCommand = useCallback(async (handle: string, argument: string, line: string, staged: Staged[], queuedAlready = false) => {
     const waiting = !queuedAlready && openedLives.current.get(handle)?.queued?.some((item) => item.watch !== undefined)
@@ -295,7 +296,7 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
       return
     }
     try {
-      const answer = await call<WatchAnswer>('watch.command', { session: handle, argument, ...markersOf(staged) })
+      const answer = await call<WatchAnswer>('watch.command', { session: handle, argument, ...watchMarkersOf(staged) })
       updateSession(handle, (old) => old ? { ...old, entries: t.watchAnswered(old.entries, answer) } : old)
     } catch (error) {
       if (error instanceof RequestFailed && error.code === 'turn_in_flight' && !queuedAlready) {

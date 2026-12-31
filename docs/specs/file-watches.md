@@ -471,7 +471,9 @@ one write.
 the rest of the line, taken whole so a path with spaces works, with one leading `@` removed. A bare
 number is not read as a path, since it is almost always `/watch stop <n>` mistyped, and a path with
 a control character is not read at all. A path starting with `~` is armed as the absolute path it
-stands for, as a turn's is ([FSWATCH-7](#FSWATCH-7)).
+stands for, as a turn's is ([FSWATCH-7](#FSWATCH-7)). A file dropped onto the line stands for its
+own path, relative to the working directory where the file is inside it and absolute otherwise, in
+the terminal and in the desktop window ([DROP-12](dropping.md#DROP-12)).
 
 The gate is the first look every later pass takes ([FSWATCH-7](#FSWATCH-7)), asked the same way: a
 path inside the working directory is reached, a path outside it is reached only under bypass in a
