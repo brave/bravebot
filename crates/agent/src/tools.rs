@@ -17352,13 +17352,7 @@ fn spawn_agent<S: Sink, R: Reporter>(
     // meantime the planner has its round back: a turn that had to sit still until a delegate
     // answered could only ever have one working.
     let named = started.join(", ");
-    // Two kinds read "a and b", more read "a, b and c".
-    let kind_name = match kind_names.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, [one])) => format!("{one} and {last}"),
-        Some((last, first)) => format!("{} and {last}", first.join(", ")),
-        None => String::new(),
-    };
+    let kind_name = delegates_named(&kind_names);
     let asked_again = when_asked_again(started.len(), produced.wake_after, !tools.delegated);
     let body = if started.len() == 1 {
         format!(
