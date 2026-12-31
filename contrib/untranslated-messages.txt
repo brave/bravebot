@@ -131,6 +131,9 @@ fr:cli-usage-trigger-serve
 fr:command-event
 fr:command-layout
 fr:command-lsp
+fr:command-output-incomplete-both
+fr:command-output-incomplete-stderr
+fr:command-output-incomplete-stdout
 fr:command-outputs
 fr:command-plugin
 fr:command-procedures
