@@ -3047,10 +3047,6 @@ mod tests {
         assert_eq!(read("answer:\n").answer(), None);
     }
 
-    /// DELEGATE-65. An `answer:` line the grammar cannot read keeps no shape and the definition
-    /// still loads, as it did while `answer` was a key nothing read, with a notice naming the file.
-    /// Rejects a reader that drops the definition, one that keeps the written text as a shape, and
-    /// one that loads it without saying so.
     /// A definition with an `acp:` line is taken from the person's own directory alone, and only
     /// where a worker can be started from it (WORKER-8). Rejects a reader that loads either one as
     /// a delegate of this program, so a task meant for the worker runs here, and one that obeys a
@@ -3075,9 +3071,17 @@ mod tests {
             "kind: reader\nacp: stand-in\nmode: primary",
             "kind: reader\nacp: stand-in\ntools: read_file",
             "kind: reader\nacp: stand-in\nmodel: haiku",
+            "kind: reader\nacp: stand-in\nskills: commit",
+            "kind: reader\nacp: stand-in\neffort: low",
+            "kind: reader\nacp: stand-in\nwrites: docs",
             "kind: reader\nacp: stand-in\nmcpServers: docs",
-            "kind: reader\nacp: stand-in\nisolation: checkout",
+            "kind: reader\nacp: stand-in\nspawns: reader",
+            "kind: reader\nacp: stand-in\nrounds: 3",
             "kind: reader\nacp: stand-in\nbudget: 2m",
+            "kind: reader\nacp: stand-in\ngoal: done",
+            "kind: reader\nacp: stand-in\nanswer: {}",
+            "kind: reader\nacp: stand-in\nmemory: user",
+            "kind: reader\nacp: stand-in\nisolation: checkout",
         ] {
             let text = format!("---\nname: helper\ndescription: d\n{broken}\n---\n");
             assert!(
@@ -3120,6 +3124,10 @@ mod tests {
         );
     }
 
+    /// DELEGATE-65. An `answer:` line the grammar cannot read keeps no shape and the definition
+    /// still loads, as it did while `answer` was a key nothing read, with a notice naming the file.
+    /// Rejects a reader that drops the definition, one that keeps the written text as a shape, and
+    /// one that loads it without saying so.
     #[expect(
         clippy::expect_used,
         clippy::panic,
