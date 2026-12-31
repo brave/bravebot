@@ -749,6 +749,93 @@ uses meet as the kind does.
 `verified-by: bravebot_ui_bridge::addressing::the_at_list_leaves_out_a_definition_kept_for_a_planner`
 `verified-by: bravebot_cli::running::a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_person_may_use`
 
+<a id="ADDRESS-15"></a>
+### ADDRESS-15: `/agent <name> details` shows what each run of a definition is offered, and starts nothing
+
+`/agent <name> details` answers in the transcript with the definition's name, kind and origin, then
+the tools a turn the person addresses to it is offered and the tools a delegate a planner starts
+under its name is offered, side by side. For each tool present in one list and absent from the other
+it says why, except that a tool only the delegate is offered, such as `need_input`
+([DELEGATE-72](delegation.md#DELEGATE-72)), is named with no further reason. For each run it says
+where the run would write: nowhere, the working directory, or a checkout of its own where the
+definition asks for one. Where the definition has a `writes:` line, the delegated run's line says it
+writes only the files that line covers, and, where the delegate holds `run` or the definition carries
+a `validate:` command, that the limit does not cover what programs write
+([DELEGATE-28](delegation.md#DELEGATE-28)). A definition no planner may start
+([ADDRESS-14](#ADDRESS-14)) shows the direct run only and says so. A definition with an `answer:`
+shape is asked once with no tools and no servers ([DELEGATE-66](delegation.md#DELEGATE-66)), so its
+delegated run lists no tools, writes nowhere, and the difference lines give the shape as the reason.
+
+Both lists come from the functions a turn builds its own list with, run under the session's own
+restrictions. A delegate is sent its parent's list
+([DELEGATE-35](delegation.md#DELEGATE-35)), so the delegated list is the list the session's planner
+sends, after the built-ins it holds back for `load_tool`, less each tool the delegate is refused at
+dispatch. A built-in the session holds back and has not loaded is in the direct list only, and its
+difference line says that the delegate cannot load it. The tools of an MCP server are added as a
+turn adds them, for each server whose list the session has already settled, less each tool a
+capability class the run is held to does not cover
+([SERVERS-34](mcp-servers.md#SERVERS-34)); a server held by a run
+whose list nobody has been asked about is named as unsettled, and its tools are not listed. A
+delegate appends no server tool to the list it is sent. Where `deferMcpToolsAbove` is set and that
+list lacks one of its own servers' tools, it loads the tool for itself
+([SERVERS-16](mcp-servers.md#SERVERS-16)), so the delegated list holds it. Each tool of a server
+declared to ask about every call is in the direct
+list only, and its line says that. Each list holds `load_tool`
+where its run can load something with it, and where only the direct list holds `load_tool`, its
+line says that the delegate has nothing it can load with it. An answer shape declared on the command line counts as the
+definition's own ([DELEGATE-65](delegation.md#DELEGATE-65)). A name the standing definition's
+`spawns:` line leaves out has no delegated run ([DELEGATE-30](delegation.md#DELEGATE-30)).
+
+The delegated run shown is one the session's planner starts with `spawn_agent` and no `answer`,
+`isolation` or `mcp_servers` argument, before that turn loads a tool. A call that passes one of those
+arguments, a delegate started after the turn loaded a tool, a task of a team board
+([DELEGATE-42](delegation.md#DELEGATE-42)) and a delegate started by another delegate can be given a
+different list or write somewhere else, and none of them is shown.
+
+The line is read-only: no turn is sent, no
+tool or server is reached, no checkout is made and nothing is granted. It is not a dispatch, so
+[ADDRESS-6](#ADDRESS-6) and [ADDRESS-8](#ADDRESS-8) are unchanged, and a later `/agent <name> <task>`
+resolves the definition again. A name outside the set this session resolved, which includes every
+definition in a directory nobody vouched for, matches nothing and says so as an address does
+([ADDRESS-5](#ADDRESS-5)), so such a directory contributes no names.
+
+`verified-by: bravebot_agent::turn::agent_details::the_preview_lists_what_a_real_addressed_run_and_a_real_delegate_were_offered`
+`verified-by: bravebot_agent::turn::agent_details::the_preview_lists_what_a_delegate_is_sent_when_the_planner_holds_tools_back`
+`verified-by: bravebot_agent::turn::agent_details::a_worker_naming_ask_user_with_a_checkout_is_asked_about_only_when_addressed`
+`verified-by: bravebot_agent::turn::agent_details::an_untrusted_agents_directory_contributes_no_names_to_the_preview`
+`verified-by: bravebot_tui::app::tests::details_line::only_a_name_followed_by_the_word_details_is_a_request`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_is_answered_in_the_transcript_and_starts_no_turn`
+`verified-by: bravebot_tui::app::tests::details_line::details_of_a_name_that_matches_nothing_say_so_and_list_the_names`
+`verified-by: bravebot_tui::app::tests::details_line::a_line_that_is_not_a_details_request_falls_through_to_the_address`
+`verified-by: bravebot_agent::turn::agent_details::the_preview_carries_the_settings_a_session_turn_begins_with`
+`verified-by: bravebot_agent::turn::agent_details::the_preview_lists_no_condition_record_tool_for_either_run`
+`verified-by: bravebot_agent::turn::agent_details::a_definition_for_a_person_has_no_delegated_run_and_one_for_a_planner_has_no_details`
+`verified-by: bravebot_agent::turn::agent_details::a_definition_with_an_answer_shape_is_previewed_as_given_no_tools`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_where_each_run_writes`
+`verified-by: bravebot_agent::mcp::the_preview_of_a_worker_lists_a_settled_servers_tools_and_names_an_unsettled_server`
+`verified-by: bravebot_agent::mcp::the_preview_lists_a_settled_servers_tools_past_the_deferral_threshold`
+`verified-by: bravebot_agent::mcp::the_preview_leaves_out_the_tools_of_a_plugin_a_turn_would_stop`
+`verified-by: bravebot_agent::mcp::the_preview_of_a_reader_lists_no_server_tools_and_names_no_unsettled_server`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_follows_the_sessions_links_plan_mode_and_quarantine`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_delegate_writes_only_what_its_writes_lines_cover`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_names_programs_only_where_one_can_run_for_the_delegate`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_why_a_delegate_is_not_offered_a_server_that_asks_every_call`
+`verified-by: bravebot_tui::app::tests::details_line::a_definition_no_planner_starts_says_so_and_shows_no_delegated_run`
+`verified-by: bravebot_tui::app::tests::details_line::a_definition_kept_for_a_planner_has_no_details_for_a_person`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_why_a_tool_is_not_offered_to_a_delegate`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_delegate_cannot_load_what_the_session_holds_back`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_names_a_tool_only_the_delegate_is_offered`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_delegate_has_nothing_to_load_with_the_loader`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_lists_a_tool_the_session_has_loaded_for_the_delegate`
+`verified-by: bravebot_agent::turn::agent_details::the_preview_lists_a_loaded_tool_for_the_delegate_that_is_sent_it`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_definition_with_an_answer_shape_is_given_no_tools`
+`verified-by: bravebot_agent::turn::agent_details::a_name_the_standing_definition_may_not_spawn_is_previewed_with_no_delegated_run`
+`verified-by: bravebot_agent::turn::agent_details::a_shape_declared_on_the_command_line_previews_a_delegate_with_no_tools`
+`verified-by: bravebot_agent::mcp::the_preview_lists_a_server_tool_a_delegate_loads_because_its_list_lacks_it`
+`verified-by: bravebot_agent::mcp::the_preview_lists_no_server_tool_outside_the_definitions_class`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_holds_a_definition_to_the_class_the_session_declares`
+`verified-by: bravebot_agent::mcp::the_preview_leaves_a_delegate_the_tools_of_no_server_that_asks_every_call`
+
 ## Known costs
 
 - **The name is typed in full, every time.** No completion and no history of names, so a person

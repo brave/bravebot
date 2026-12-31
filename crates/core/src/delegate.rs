@@ -964,6 +964,227 @@ impl Definition {
             .map(String::as_str)
             .collect()
     }
+
+    /// The tools of `offered` that a run holding `held` keeps when this definition names its
+    /// tools: the ones whose gating capability is held, that the definition wrote (all of them
+    /// where it wrote none), and `spawn_agent` only where `may_delegate`.
+    ///
+    /// The one place this filter is written. [`crate::policy::Policy::address`] applies it to a
+    /// turn a person addressed, and the preview of a definition's tools reads it too, so what the
+    /// preview says is what the run keeps.
+    pub fn kept_of(
+        &self,
+        held: &CapabilitySet,
+        offered: &[&str],
+        may_delegate: bool,
+    ) -> Vec<String> {
+        offered
+            .iter()
+            .filter(|tool| {
+                gating_capability(tool).is_none_or(|needs| held.contains(&needs))
+                    && self
+                        .tools
+                        .as_deref()
+                        .is_none_or(|named| named.iter().any(|written| written == *tool))
+                    && (may_delegate || **tool != "spawn_agent")
+            })
+            .map(|tool| (*tool).to_string())
+            .collect()
+    }
+}
+
+/// Where a run under a definition writes (ADDRESS-15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WritesTo {
+    /// It holds no capability to write.
+    Nowhere,
+    /// The person's working directory.
+    WorkingDirectory,
+    /// A checkout of its own, which only a delegate is given.
+    OwnCheckout,
+}
+
+/// What one of the two runs of a definition is offered, and where it writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunPreview {
+    /// The tool names the run is offered, or can load and then call.
+    pub tools: Vec<String>,
+    pub writes: WritesTo,
+    /// Whether the run may write only the files its definition's `writes:` lines cover.
+    pub write_limited: bool,
+    /// Whether a run so limited can also have a program run, whose writes the limit does not
+    /// cover (DELEGATE-28): it holds `run`, or its definition declares a validation.
+    pub programs_unlimited: bool,
+}
+
+/// Tools a delegate cannot call, beyond [`NEVER_DELEGATED`]: they act on the person's session,
+/// not on the sub-task.
+pub const NOT_FOR_A_DELEGATE: [&str; 3] = ["advisor", "message_session", "propose_plan"];
+
+/// Why a tool is offered to one run of a definition and not to the other (ADDRESS-15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// The tool acts on the person's session, so no delegate is given it ([`NEVER_DELEGATED`],
+    /// [`NOT_FOR_A_DELEGATE`]).
+    SessionOnly,
+    /// The delegate works in a checkout of its own, where a language server is not called
+    /// (CHECKOUT-20).
+    OwnCheckout,
+    /// The definition declares an `answer:` shape, so its delegate is asked once and is given no
+    /// tools at all (DELEGATE-66).
+    AnswerShape,
+    /// The delegate is neither sent the tool nor can load it: the planner holds it back for
+    /// `load_tool` and has not loaded it. A delegate is sent its parent's list and cannot load
+    /// what only its parent holds back (DELEGATE-35).
+    HeldBack,
+    /// The tool is `load_tool`, and the delegate has nothing it can load with it (DELEGATE-35).
+    NothingToLoad,
+    /// The tool is of an MCP server declared to ask the person about every call, which a delegate
+    /// cannot do, so its call is refused (SERVERS-21).
+    AskedEveryCall,
+    /// Some other rule of the delegate's tool list leaves it out, such as a standing definition
+    /// narrowing the planner's list the delegate is sent.
+    NotOfferedToADelegate,
+}
+
+/// A tool one run is offered and the other is not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Difference {
+    pub tool: String,
+    /// Whether the person's direct run is offered it, which the delegated run is not. A tool only
+    /// the delegated run is offered has no reason and is `false`.
+    pub direct_only: bool,
+    pub why: Option<Why>,
+}
+
+/// What `/agent <name> details` says: the two runs of one definition side by side (ADDRESS-15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Details {
+    pub name: String,
+    pub kind: Kind,
+    pub origin: String,
+    pub direct: RunPreview,
+    /// `None` where the definition is for a person alone, so a planner cannot start it, and where
+    /// the kernel would refuse to start it now, such as under a standing definition whose
+    /// `spawns:` line does not name it.
+    pub delegated: Option<RunPreview>,
+    pub differences: Vec<Difference>,
+    /// The aliases of servers a run holds whose tool list nobody has been asked about yet, so the
+    /// lists above leave their tools out. Set by the caller, which reads the session's servers.
+    pub unsettled_servers: Vec<String>,
+}
+
+impl Definitions {
+    /// What a definition's direct and delegated runs are offered, and what each holds.
+    ///
+    /// The two name lists and the two held sets are the ones the runs themselves are given,
+    /// computed by the caller from the same functions a run uses, so this holds no copy of what a
+    /// run is offered. What it adds is the reason for each difference, read from
+    /// [`NEVER_DELEGATED`], [`NOT_FOR_A_DELEGATE`], the definition's answer shape, its checkout,
+    /// `held_back`, the tools the planner holds back for `load_tool` and has not loaded, and
+    /// `asked_every_call`, the tools of servers that ask about every call; and where each run
+    /// writes. A run that may write files or run programs writes: in a
+    /// checkout of its own where it is given one, else in the working directory.
+    ///
+    /// Reads names and sets only. It starts nothing, contacts nothing and grants nothing
+    /// (ADDRESS-6, ADDRESS-15). `None` where no definition a person may address goes by `name`.
+    pub fn details(
+        &self,
+        name: &str,
+        direct_tools: Vec<String>,
+        direct_held: &CapabilitySet,
+        delegated: Option<(Vec<String>, CapabilitySet)>,
+        held_back: &[String],
+        asked_every_call: &[String],
+    ) -> Option<Details> {
+        let definition = self
+            .get(name)
+            .filter(|definition| definition.startable_by_person())?;
+        let writes_of = |capabilities: &CapabilitySet, own_checkout: bool| match (
+            capabilities.contains(&Capability::FileWrite)
+                || capabilities.contains(&Capability::ShellExec),
+            own_checkout,
+        ) {
+            (false, _) => WritesTo::Nowhere,
+            (true, true) => WritesTo::OwnCheckout,
+            (true, false) => WritesTo::WorkingDirectory,
+        };
+        let direct = RunPreview {
+            tools: direct_tools,
+            // The person's own turn takes no checkout and no `writes:` limit (ADDRESS-8).
+            writes: writes_of(direct_held, false),
+            write_limited: false,
+            programs_unlimited: false,
+        };
+        let answers_once = definition.answer().is_some();
+        let in_checkout = definition.asks_for_checkout();
+        let delegated = delegated.map(|(tools, held)| {
+            let write_limited = !answers_once && !definition.write_limits().is_empty();
+            RunPreview {
+                tools,
+                // A delegate with an answer shape is asked once and cannot write (DELEGATE-66).
+                writes: if answers_once {
+                    WritesTo::Nowhere
+                } else {
+                    writes_of(&held, in_checkout)
+                },
+                write_limited,
+                programs_unlimited: write_limited
+                    && (held.contains(&Capability::ShellExec) || definition.validation().is_some()),
+            }
+        });
+        let reason = |tool: &str| {
+            if answers_once {
+                Why::AnswerShape
+            } else if NEVER_DELEGATED.contains(&tool) || NOT_FOR_A_DELEGATE.contains(&tool) {
+                Why::SessionOnly
+            } else if tool == "lsp" && in_checkout {
+                Why::OwnCheckout
+            } else if asked_every_call.iter().any(|asked| asked == tool) {
+                Why::AskedEveryCall
+            } else if held_back.iter().any(|held| held == tool) {
+                Why::HeldBack
+            } else if tool == "load_tool" {
+                Why::NothingToLoad
+            } else {
+                Why::NotOfferedToADelegate
+            }
+        };
+        let mut differences = Vec::new();
+        if let Some(delegated) = &delegated {
+            for tool in direct
+                .tools
+                .iter()
+                .filter(|tool| !delegated.tools.contains(tool))
+            {
+                differences.push(Difference {
+                    tool: tool.clone(),
+                    direct_only: true,
+                    why: Some(reason(tool)),
+                });
+            }
+            for tool in delegated
+                .tools
+                .iter()
+                .filter(|tool| !direct.tools.contains(tool))
+            {
+                differences.push(Difference {
+                    tool: tool.clone(),
+                    direct_only: false,
+                    why: None,
+                });
+            }
+        }
+        Some(Details {
+            name: definition.name().to_string(),
+            kind: definition.kind(),
+            origin: definition.origin().to_string(),
+            direct,
+            delegated,
+            differences,
+            unsettled_servers: Vec::new(),
+        })
+    }
 }
 
 /// What [`Definitions::insert`] did with a definition.

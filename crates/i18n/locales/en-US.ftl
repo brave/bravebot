@@ -6549,6 +6549,33 @@ changelog-none = No release notes are carried in this build
 # as a completion.
 agent-needs-a-task = /agent { $name } takes the task to do, as in /agent { $name } review the diff
 agent-resolved = this session resolved { $names }; address one with /agent <name> <task>
+# What `/agent <name> details` says about one definition: the two runs side by side. It starts no run
+# and sends nothing. The tool names are the program's own, and a server's tools are named as a turn
+# offers them (mcp__<server>__<tool>), from a list the session settled; the definition's name and
+# origin are the ones the driver matched.
+agent-details-heading = { $name } ({ $kind }, from { $origin })
+agent-details-direct = addressed by you, it is offered: { $tools }
+agent-details-delegated = started by a planner, it is offered: { $tools }
+agent-details-no-delegated-run = a planner does not start it, so there is no delegated run to compare
+agent-details-no-tools = no tools
+agent-details-writes-nowhere = it writes nowhere
+agent-details-writes-working-directory = it writes in your working directory
+agent-details-writes-working-directory-limited = it writes in your working directory, only the files its writes lines cover
+agent-details-writes-working-directory-limited-programs = it writes in your working directory, only the files its writes lines cover, a limit that does not cover what programs write
+agent-details-writes-own-checkout = it writes in a checkout of its own
+agent-details-writes-own-checkout-limited = it writes in a checkout of its own, only the files its writes lines cover
+agent-details-writes-own-checkout-limited-programs = it writes in a checkout of its own, only the files its writes lines cover, a limit that does not cover what programs write
+agent-details-difference-direct = { $tool } is offered when you address it and not to a delegate: { $why }
+agent-details-difference-delegated = { $tool } is offered to a delegate and not when you address it
+agent-details-why-session-only = it acts on your session, so no delegate is given it
+agent-details-why-own-checkout = a delegate given a checkout of its own does not call a language server
+agent-details-why-answer-shape = its definition declares an answer shape, so a delegate of it is asked once and is given no tools
+agent-details-why-held-back = your session has not loaded it, and a delegate is sent your session's tool list and cannot load it itself
+agent-details-why-asked-every-call = its server is declared to ask you about every call, and a delegate cannot ask you
+agent-details-why-nothing-to-load = a delegate of it has nothing it can load with it
+agent-details-why-other = a delegate's tool list leaves it out
+agent-details-servers-unsettled = the tools of { $servers } are not listed, since nobody has been asked about that server's tools yet
+agent-details-unavailable = { $name } cannot be shown: nothing could be worked out about what it would be offered
 agent-no-such-definition = there is no definition called { $name }; this session resolved { $names }
 # Drawn above a reply from an addressed turn. The name is the one the driver matched, never
 # anything the reply says about itself.

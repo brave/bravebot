@@ -247,6 +247,12 @@ fn every_task_and_every_backend_the_code_builds_is_in_a_session_or_listed_as_not
             BeginsOwn,
             1,
         ),
+        (
+            "crates/tui/src/app/agent_details.rs",
+            "Task::new",
+            BeginsOwn,
+            1,
+        ),
         // A one-shot run is one session, begun with its first request. Every round of a goal run is
         // made from a clone of that task, which is in the same session.
         ("crates/cli/src/main.rs", "Task::new", BeginsOwn, 1),

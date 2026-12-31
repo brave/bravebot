@@ -39,6 +39,7 @@ mod cutting;
 mod delegate_end;
 mod delegate_goal;
 mod delegate_validation;
+mod details;
 mod hooked;
 mod prompts;
 mod result;
@@ -47,6 +48,7 @@ mod sentences;
 mod setup;
 mod task;
 
+pub use details::agent_details;
 pub use hooked::Hooked;
 pub(crate) use hooked::trouble_sentences;
 use hooked::{
@@ -4312,40 +4314,8 @@ where
 
     // Every built-in outside the fixed core list is held back and offered by name under
     // `load_tool` (TOOL-8). Decided here, before anything is written from the list, so the
-    // descriptions, the refusals and the results below are written from the core list. A name a
-    // definition's `tools:` line or `--tools` named is offered in full, since a person wrote it.
-    // Which tools are held back is decided by the constant list and those lines and by nothing a
-    // file, a result or a server holds.
-    let named_in_full: Vec<String> = match (&task.delegate, &addressed) {
-        (Some(spec), _) => spec.tools().map(<[String]>::to_vec),
-        (None, Some(addressed)) => delegates
-            .get(addressed.name())
-            .and_then(bravebot_core::delegate::Definition::tools)
-            .map(<[String]>::to_vec),
-        (None, None) => None,
-    }
-    .into_iter()
-    .flatten()
-    .chain(
-        bravebot_core::tool_set::settled()
-            .only
-            .into_iter()
-            .flatten(),
-    )
-    // A tick of a self-paced loop is asked by its preamble and by the `loop` skill to call
-    // `schedule_next` on every tick, so that tick is offered it in full. Decided by the turn's
-    // scheduling mode alone.
-    .chain(
-        matches!(scheduling, tools::Scheduling::PacingALoop).then(|| "schedule_next".to_string()),
-    )
-    // A turn in plan mode is asked by its preamble to call `propose_plan` once the plan is
-    // settled (MODE-14), so that turn is offered it in full. Decided by the permission mode
-    // alone, read as the list above read it.
-    .chain(
-        (task.permission_mode.get() == crate::PermissionMode::Plan)
-            .then(|| "propose_plan".to_string()),
-    )
-    .collect();
+    // descriptions, the refusals and the results below are written from the core list.
+    let named_in_full = setup::named_in_full(task, &delegates, addressed.as_ref(), scheduling);
     let mut deferred = match task.every_tool_in_full || task.inherited.is_some() {
         true => tools::Deferred::default(),
         false => tools::Deferred::split(&mut offered, &named_in_full),

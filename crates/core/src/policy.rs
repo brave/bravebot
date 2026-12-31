@@ -9826,16 +9826,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         // enumeration (DELEGATE-30).
         let may_delegate = !self.delegates.for_a_planner().is_empty();
         let named = selected.tools();
-        let kept: Vec<String> = offered
-            .iter()
-            .filter(|tool| {
-                crate::delegate::gating_capability(tool)
-                    .is_none_or(|needs| self.capabilities.contains(&needs))
-                    && named.is_none_or(|named| named.iter().any(|written| written == *tool))
-                    && (may_delegate || **tool != "spawn_agent")
-            })
-            .map(|tool| tool.to_string())
-            .collect();
+        let kept = selected.kept_of(&self.capabilities, offered, may_delegate);
         let dropped: Vec<&str> = named
             .unwrap_or_default()
             .iter()

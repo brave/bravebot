@@ -60,6 +60,7 @@ use bravebot_session::audit::{Stamped, Trail};
 pub use crate::command_table::*;
 
 mod actions;
+mod agent_details;
 mod sessions_screen;
 use actions::Held;
 mod copying;
@@ -3792,15 +3793,26 @@ fn event_loop(
                     answers.rules.permissions.clone(),
                     &mut Trail::new(),
                 );
-                address(
+                match agent_details::show(
                     &mut session,
                     config,
+                    &workspace,
                     &definitions,
+                    &stored,
+                    &answers.rules.permissions,
                     &argument,
-                    pasted,
-                    attached,
-                    names,
-                )
+                ) {
+                    Some(shown) => shown,
+                    None => address(
+                        &mut session,
+                        config,
+                        &definitions,
+                        &argument,
+                        pasted,
+                        attached,
+                        names,
+                    ),
+                }
             }
             other => other,
         };

@@ -192,21 +192,7 @@ pub(super) fn offered_tools<S: Sink>(
     };
     if let Some(inherited) = &task.inherited {
         let mut offered = inherited.tools.clone();
-        // The inherited list is the parent's own, so it may hold `need_input` where the parent was
-        // offered it. It is taken out, and given back only to a definition that names it and whose
-        // parent can answer with `job_output` (DELEGATE-72).
-        let names_need_input = spec
-            .tools()
-            .is_some_and(|named| named.iter().any(|tool| tool == "need_input"));
-        offered.retain(|tool| tool.function.name != "need_input");
-        // A command line's `--tools` that leaves `need_input` out takes it away here as it does on
-        // every other list (DELEGATE-35), so the delegate is not offered a tool dispatch refuses.
-        if names_need_input
-            && inherited.parent_may_answer
-            && bravebot_core::tool_set::allows("need_input")
-        {
-            tools::offer_need_input(&mut offered);
-        }
+        inherit_need_input(&mut offered, spec, inherited.parent_may_answer);
         return Ok((None, offered));
     }
     let mut offered = tools::for_delegate(
@@ -313,6 +299,64 @@ const QUARANTINE_TOOLS: [&str; 3] = ["vet_content", "read_output", "spawn_proces
 fn without_processor_tools(task: &Task, offered: &mut Vec<Tool>) {
     if task.quarantine_off {
         offered.retain(|tool| !QUARANTINE_TOOLS.contains(&tool.function.name.as_str()));
+    }
+}
+
+/// The built-ins outside the core list that a turn offers in full rather than holding back for
+/// `load_tool` (TOOL-8). A name a definition's `tools:` line or `--tools` named is offered in full,
+/// since a person wrote it. A tick of a self-paced loop is asked by its preamble and by the `loop`
+/// skill to call `schedule_next` on every tick, so that tick is offered it in full. A turn in plan
+/// mode is asked by its preamble to call `propose_plan` once the plan is settled (MODE-14), so that
+/// turn is offered it in full. Decided by those lines, the scheduling mode and the permission mode,
+/// and by nothing a file, a result or a server holds.
+pub(super) fn named_in_full(
+    task: &Task,
+    delegates: &Definitions,
+    addressed: Option<&Addressed>,
+    scheduling: tools::Scheduling,
+) -> Vec<String> {
+    match (&task.delegate, addressed) {
+        (Some(spec), _) => spec.tools().map(<[String]>::to_vec),
+        (None, Some(addressed)) => delegates
+            .get(addressed.name())
+            .and_then(bravebot_core::delegate::Definition::tools)
+            .map(<[String]>::to_vec),
+        (None, None) => None,
+    }
+    .into_iter()
+    .flatten()
+    .chain(
+        bravebot_core::tool_set::settled()
+            .only
+            .into_iter()
+            .flatten(),
+    )
+    .chain(
+        matches!(scheduling, tools::Scheduling::PacingALoop).then(|| "schedule_next".to_string()),
+    )
+    .chain(
+        (task.permission_mode.get() == crate::PermissionMode::Plan)
+            .then(|| "propose_plan".to_string()),
+    )
+    .collect()
+}
+
+/// `need_input` on a list a delegate inherited, which is its parent's own and so may hold it where
+/// the parent was offered it. It is taken out, and given back only to a definition that names it and
+/// whose parent can answer with `job_output` (DELEGATE-72).
+pub(super) fn inherit_need_input(
+    offered: &mut Vec<Tool>,
+    spec: &bravebot_core::delegate::DelegateSpec,
+    parent_may_answer: bool,
+) {
+    let names_need_input = spec
+        .tools()
+        .is_some_and(|named| named.iter().any(|tool| tool == "need_input"));
+    offered.retain(|tool| tool.function.name != "need_input");
+    // A command line's `--tools` that leaves `need_input` out takes it away here as it does on
+    // every other list (DELEGATE-35), so the delegate is not offered a tool dispatch refuses.
+    if names_need_input && parent_may_answer && bravebot_core::tool_set::allows("need_input") {
+        tools::offer_need_input(offered);
     }
 }
 

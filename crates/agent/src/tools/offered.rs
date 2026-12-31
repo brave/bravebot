@@ -2316,11 +2316,6 @@ fn ask_why(tool: &mut Tool) {
     }
 }
 
-/// Tools a delegate cannot call, beyond
-/// [`NEVER_DELEGATED`](bravebot_core::delegate::NEVER_DELEGATED): they act on the person's session,
-/// not on the sub-task.
-const NOT_FOR_A_DELEGATE: [&str; 3] = ["advisor", "message_session", "propose_plan"];
-
 /// Whether a delegate holding `capabilities` may call the tool `name`.
 ///
 /// The one rule behind both the list a delegate is shown ([`for_delegate`]) and the refusal the
@@ -2338,7 +2333,7 @@ pub fn delegate_may_call(
     may_delegate: bool,
     in_checkout: bool,
 ) -> bool {
-    use bravebot_core::delegate::{NEVER_DELEGATED, gating_capability};
+    use bravebot_core::delegate::{NEVER_DELEGATED, NOT_FOR_A_DELEGATE, gating_capability};
 
     if NEVER_DELEGATED.contains(&name)
         || NOT_FOR_A_DELEGATE.contains(&name)

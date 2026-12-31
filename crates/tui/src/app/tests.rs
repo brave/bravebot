@@ -2212,6 +2212,7 @@ mod commands_mid_turn;
 mod commands_other;
 mod commands_words;
 mod completions;
+mod details_line;
 mod dropping;
 mod handover;
 mod hangup;
