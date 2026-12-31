@@ -886,7 +886,8 @@ the checkout each time they are used, as `Workspace::checkout_status`, on the te
 [CHECKOUT-12](#CHECKOUT-12) with the map's trust over the whole checkout asked of the checkout's own
 path: one distrusted path in it, or a deny rule over a file the status reads, declines it, and the
 apply says the status could not be read. A listed path is a candidate for that call, with the names
-the driver recorded, less any it lists as deleted. It lists each untracked file, whatever
+the driver recorded. One it lists as deleted is a removal, a candidate on the terms of
+[CHECKOUT-14](#CHECKOUT-14). It lists each untracked file, whatever
 `status.showUntrackedFiles` says, so a directory of new files names the files in it. A status that
 left something out, whether a path a rule withholds, a file git would convert on the way in, a
 conflict or a cut or late answer, says so beside the result, and nothing that was left out is a
@@ -975,7 +976,10 @@ nothing at it or a directory, is a removal. It is a candidate, may be named in `
 applied to the working directory before any file is written, so the files under a directory that
 took a file's place can be written. A rewind puts such a file back after it removes them, and drops
 the directories that leaves empty. A file the checkout was made without, which a deny rule or a
-sparse layout leaves out, is not a deletion and is never removed. Where a file is still at the path
+sparse layout leaves out, is not a deletion and is never removed, and nor is a file whose deletion
+was carried into the checkout ([CHECKOUT-23](#CHECKOUT-23)). The session records both as the
+checkout is made, so neither a rule lifted later nor a change to the checkout's index makes one a
+removal. Where a file is still at the path
 in the checkout, as `git rm --cached` leaves it, or a link stands there or on the way, the path is
 named and left, and asking for it by `paths` is refused.
 
@@ -1025,6 +1029,8 @@ that is not text, is named and left.
 `verified-by: bravebot_ui_bridge::checkouts::a_later_turn_is_told_the_working_directory_was_written_since_the_checkout`
 `verified-by: bravebot_agent::turn::a_removal_is_not_asked_about_for_a_link_a_directory_or_an_absent_file`
 `verified-by: bravebot_agent::turn::a_file_left_out_of_a_checkout_is_never_removed`
+`verified-by: bravebot_agent::turn::a_deletion_carried_into_a_checkout_is_not_a_removal`
+`verified-by: bravebot_sandbox::beneath::a_mode_gives_only_permission_bits_and_only_to_a_new_file`
 `verified-by: bravebot_agent::turn::an_edit_deny_rule_refuses_a_checkouts_removal`
 `verified-by: bravebot_agent::permission_mode::a_removal_is_not_answered_by_a_mode_that_answers_writes`
 `verified-by: bravebot_agent::turn::a_removal_of_a_file_that_is_not_text_says_its_contents_are_not_shown`
@@ -1170,7 +1176,9 @@ leftover.
 Partly built. `/cd` is refused while the session lists a checkout, and the refusal names each one
 by its number and says to remove it with `/checkouts remove`. The session record holds each kept
 checkout ([SESSION-3](sessions.md#SESSION-3)), a resume in the terminal takes them back, and a fork
-drops them and the rules copied for them, keeping a rule that distrusts a path.
+drops them and the rules copied for them, keeping a rule that distrusts a path. The record of a
+checkout holds the paths it was never given, which are not offered as removals
+([CHECKOUT-14](#CHECKOUT-14)).
 
 A record is read as a claim. A checkout comes back only where its directory is the one the session
 would have made for that number, under this working directory's key in the state directory, is a
@@ -1436,6 +1444,8 @@ showing a checkout sends file bytes and applying one writes them ([HOST-3](local
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_of_a_checkout_the_session_does_not_keep_is_refused`
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_is_limited_to_the_paths_it_names`
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_asks_once_settings_have_made_bypass_unreachable`
+`verified-by: bravebot_ui_bridge::checkouts::the_checkout_methods_are_refused_before_the_trust_answer`
+`verified-by: bravebot_ui_bridge::checkouts::a_removal_from_the_window_leaves_the_path_distrusted`
 `verified-by: bravebot_ui_bridge::checkouts::a_session_reopened_after_an_apply_from_the_window_can_rewind_it`
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_with_no_rewind_point_is_not_rewindable`
 
@@ -1545,11 +1555,9 @@ showing a checkout sends file bytes and applying one writes them ([HOST-3](local
 - **A carried file is a candidate again.** `apply_checkout` without `paths` and `/checkouts apply`
   ask about each file carried into a checkout ([CHECKOUT-23](#CHECKOUT-23)) as well, whether or not
   the delegate changed it, since the checkout's status lists it and the driver compares no bytes.
-- **The status does not list everything.** A file in a directory that took the place of a tracked
-  file is not listed, and the status says it is complete, so that file is carried only where the
-  planner wrote it by a name it typed. A file a program changed where the status is not answered, or
-  left something out, is not carried ([CHECKOUT-23](#CHECKOUT-23)). The delegate and the planner are
-  told how the status answered.
+- **The status does not list everything.** A file a program changed where the status is not answered,
+  or left something out, is not carried ([CHECKOUT-23](#CHECKOUT-23)). The delegate and the planner
+  are told how the status answered.
 - **A run in a checkout counts for the whole turn.** A program a delegate runs in a checkout that was
   given at least one change counts as run against the turn's changes ([TURN-4](turns.md#TURN-4)),
   including a change the checkout was not given or the planner wrote after it was made

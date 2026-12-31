@@ -39,6 +39,13 @@ struct Window {
 impl Window {
     /// A bridge whose model is the scripted endpoint, on a project the person trusted.
     fn on(project: &Path, endpoint: &str) -> (Self, String) {
+        let (mut window, session) = Self::unanswered(project, endpoint);
+        window.call("trust.reply", json!({"session": session, "trusted": true}));
+        (window, session)
+    }
+
+    /// [`Window::on`] before the person has answered about trust.
+    fn unanswered(project: &Path, endpoint: &str) -> (Self, String) {
         // Beside the project and not in it, so the file grants on every host (PERM-14).
         let settings = project.with_file_name(format!(
             "{}-test-settings.json",
@@ -58,7 +65,6 @@ impl Window {
         let mut window = Self::with_settings(settings);
         let made = window.call("session.new", json!({"directory": project}));
         let session = made["session"].as_str().unwrap().to_string();
-        window.call("trust.reply", json!({"session": session, "trusted": true}));
         (window, session)
     }
 
@@ -647,8 +653,37 @@ fn with_a_kept_checkout(name: &str, files: &[&str]) -> (PathBuf, Window, String)
     (project, window, session)
 }
 
+/// The releases of bytes in checkout `c1` that the audit records under the state directory hold.
+fn releases_on_record() -> Vec<String> {
+    let mut found = Vec::new();
+    let store = bravebot_agent::home::directory().unwrap().join("sessions");
+    for project in std::fs::read_dir(store).unwrap().flatten() {
+        for file in std::fs::read_dir(project.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if !file.file_name().to_string_lossy().ends_with(".audit.jsonl") {
+                continue;
+            }
+            for line in std::fs::read_to_string(file.path()).unwrap().lines() {
+                let line: Value = serde_json::from_str(line).unwrap();
+                let event = &line["event"];
+                if event["gate"] == "declassify"
+                    && let Some(detail) = event["detail"].as_str()
+                    && detail.starts_with("c1/")
+                {
+                    found.push(detail.to_string());
+                }
+            }
+        }
+    }
+    found
+}
+
 /// CHECKOUT-24: the window is told what the session keeps and what bringing it back would ask,
-/// and neither writes to the working directory or puts a question.
+/// and neither writes to the working directory or puts a question. The bytes released for the
+/// person's screen are in the audit record.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_window_lists_a_kept_checkout_and_shows_its_diff_without_writing() {
@@ -658,8 +693,16 @@ fn the_window_lists_a_kept_checkout_and_shows_its_diff_without_writing() {
     let (project, mut window, session) = with_a_kept_checkout("checkout-window-diff", &["out.txt"]);
 
     let listed = window.call("checkouts.list", json!({"session": session}));
+    assert_eq!(releases_on_record(), Vec::<String>::new());
     let looked = window.call("checkouts.diff", json!({"session": session, "id": "c1"}));
 
+    let released = releases_on_record();
+    assert!(
+        released
+            .iter()
+            .any(|detail| detail.starts_with("c1/out.txt")),
+        "the look's release is not on record: {released:?}"
+    );
     let row = &listed["checkouts"][0];
     assert_eq!(row["id"], "c1", "{listed}");
     assert_eq!(row["written"], json!(["out.txt"]), "{listed}");
@@ -945,6 +988,78 @@ fn an_apply_from_the_window_is_limited_to_the_paths_it_names() {
     }
     assert!(!project.join("out.txt").exists(), "an unnamed file");
     std::fs::read_to_string(project.join("other.txt")).expect("the named file");
+}
+
+/// CHECKOUT-24: all three checkout methods are refused before the person has answered about trust.
+#[test]
+fn the_checkout_methods_are_refused_before_the_trust_answer() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = repository("checkout-window-unanswered");
+    let (mut window, session) = Window::unanswered(&project, &serve(Vec::new()));
+
+    for (method, params) in [
+        ("checkouts.list", json!({"session": session})),
+        ("checkouts.diff", json!({"session": session, "id": "c1"})),
+        ("checkouts.apply", json!({"session": session, "id": "c1"})),
+    ] {
+        let refused = window.dispatch(method, params);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|failure| failure.message.contains("trust.reply")),
+            "{method}: {refused:?}"
+        );
+    }
+}
+
+/// CHECKOUT-24, CHECKOUT-14: a removal approved from the window leaves the path distrusted, in
+/// the map the window is sent and in the one the reopened session holds.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_removal_from_the_window_leaves_the_path_distrusted() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = repository("checkout-window-removal");
+    let endpoint = serve(a_worker_writing(
+        "ASK-TO-REMOVE",
+        "WORKER-REMOVES",
+        "out.txt",
+    ));
+    let (mut window, session) = Window::on(&project, &endpoint);
+    let id = session_id(&window.turn(&session, "ASK-TO-REMOVE"));
+    let listed = window.call("checkouts.list", json!({"session": session}));
+    let checkout = listed["checkouts"][0]["path"]
+        .as_str()
+        .expect("the checkout's path");
+    // As a program run in the checkout would.
+    std::fs::remove_file(Path::new(checkout).join("README")).expect("delete in the checkout");
+
+    let (asked, done) = apply(&mut window, &session, |_| "approve");
+
+    assert_eq!(asked.len(), 2, "{asked:?} {:?}", done.data);
+    assert_eq!(done.data["applied"], true, "{:?}", done.data);
+    assert!(!project.join("README").exists(), "{:?}", done.data);
+    let distrusts = |sent: &Value| {
+        sent["trust"]["rules"]
+            .as_array()
+            .expect("the rules")
+            .iter()
+            .any(|rule| rule["path"] == "README" && rule["integrity"] == "untrusted")
+    };
+    assert!(distrusts(&done.data), "{:?}", done.data);
+
+    let settings = window.settings.clone();
+    assert!(
+        window.bridge.shut_down(std::time::Duration::from_secs(10)),
+        "the first window's work did not end"
+    );
+    drop(window);
+    let mut reopened = Window::with_settings(settings);
+    let opened = reopened.call("session.open", json!({"directory": project, "id": id}));
+    assert!(distrusts(&opened), "{opened}");
 }
 
 /// CHECKOUT-24: an id the session does not keep is refused before anything starts.

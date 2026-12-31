@@ -1345,6 +1345,7 @@ fn a_handle_for_test(workspace: &Workspace) -> bravebot_session::sessions::Handl
 fn kept_checkout(worked_in: bool) -> bravebot_agent::workspace::SessionCheckout {
     bravebot_agent::workspace::SessionCheckout {
         applied: false,
+        never_held: Default::default(),
         id: "c2".into(),
         path: "/state/checkouts/work/c2".into(),
         repository: "/work/.git".into(),

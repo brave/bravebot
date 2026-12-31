@@ -820,6 +820,7 @@ mod tests {
     -> bravebot_agent::workspace::SessionCheckout {
         bravebot_agent::workspace::SessionCheckout {
             applied: false,
+            never_held: Default::default(),
             id: "c2".into(),
             path: "/state/checkouts/work/c2".into(),
             repository: "/work/.git".into(),

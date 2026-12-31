@@ -8830,9 +8830,10 @@ fn offered<S: Sink>(
                 }
             }
             for path in listing.removed {
-                // A path a deny rule covers was left out of the checkout (CHECKOUT-4), so its
-                // absence there is not a deletion, whatever the checkout's index says now.
-                if workspace.rule_denies_reading(policy, &path) {
+                // A path the checkout never held is not a deletion made there, whatever its
+                // index says now or the rules say since. One a deny rule covers now is not
+                // offered either (CHECKOUT-4).
+                if kept.never_held.contains(&path) || workspace.rule_denies_reading(policy, &path) {
                     paths.remove(&path);
                 } else if workspace.gone_from_checkout(&kept.id, &path) {
                     paths.insert(path.clone());

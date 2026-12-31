@@ -85001,8 +85001,9 @@ fn a_removal_is_not_asked_about_for_a_link_a_directory_or_an_absent_file() {
 
 /// CHECKOUT-4, CHECKOUT-14. A file the checkout left out under a deny rule is not there, and is
 /// not a deletion: a bare apply neither names nor removes it, under the rule that left it out and
-/// after that rule is gone. Rejects an apply that takes every committed file missing from the
-/// checkout as deleted.
+/// after that rule is gone and the checkout's index no longer says it was left out. Rejects an
+/// apply that takes every committed file missing from the checkout as deleted, and one that asks
+/// only the rules in force now.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_file_left_out_of_a_checkout_is_never_removed() {
@@ -85050,6 +85051,13 @@ fn a_file_left_out_of_a_checkout_is_never_removed() {
         trust,
     )
     .expect("turn runs");
+    // As a program run in the checkout can: without the flag the left-out file reads as deleted.
+    let cleared = std::process::Command::new("git")
+        .args(["update-index", "--no-skip-worktree", ".env"])
+        .current_dir(&checkouts_under(&home.path)[0])
+        .status()
+        .unwrap();
+    assert!(cleared.success(), "git did not clear the flag");
 
     for (task, round) in [(&denying, "with the rule"), (&task, "without it")] {
         let mut confirmer = RecordingConfirmer::approving();
@@ -85080,6 +85088,88 @@ fn a_file_left_out_of_a_checkout_is_never_removed() {
             Some("KEPT\n".to_string()),
             "{round}"
         );
+    }
+}
+
+/// CHECKOUT-14, CHECKOUT-23. A deletion the person had made before the delegate started is carried
+/// into its checkout, which therefore never held the file, so an apply neither names it nor asks
+/// to remove it, whether the file is still gone or the person has put it back. Rejects an apply
+/// that takes a carried deletion as the delegate's.
+#[test]
+fn a_deletion_carried_into_a_checkout_is_not_a_removal() {
+    let scratch = Scratch::new("checkout-carried-deletion");
+    let home = Scratch::new("checkout-carried-deletion-home");
+    let committed = [("README", "committed\n"), ("gone.txt", "bye\n")];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    std::fs::remove_file(scratch.path.join("gone.txt")).unwrap();
+    let workspace = Workspace::new(&scratch.path).unwrap();
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-A-CARRIED-DELETION",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"WRITE-AFTER-THE-CARRY","isolation":"checkout_with_changes"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "WRITE-AFTER-THE-CARRY",
+            vec![
+                tool_request("write_file", r#"{"path":"new.txt","contents":"new"}"#),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let task = Task::new("PARENT-OF-A-CARRIED-DELETION").with_home(Some(home.path.clone()));
+    let outcome = turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut RecordingConfirmer::approving(),
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .unwrap();
+    let gone = scratch.path.join("gone.txt");
+    assert!(!checkouts_under(&home.path)[0].join("gone.txt").exists());
+
+    for restored in [false, true] {
+        if restored {
+            std::fs::write(&gone, "bye\n").unwrap();
+        }
+        let mut confirmer = RecordingConfirmer::approving();
+        let done = turn::apply_checkout_asked_for(
+            &config,
+            &egress,
+            &workspace,
+            &task,
+            "c1",
+            &[],
+            &mut confirmer,
+            &mut RecordingSink::new(),
+            outcome.trust.clone(),
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .unwrap();
+        assert!(
+            confirmer
+                .seen
+                .iter()
+                .all(|request| request.path == "new.txt"),
+            "restored {restored}: {:?}",
+            confirmer.seen
+        );
+        assert!(!done.text.contains("gone.txt"), "{}", done.text);
+        assert_eq!(gone.exists(), restored, "{}", done.text);
     }
 }
 

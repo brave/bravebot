@@ -723,6 +723,23 @@ mod tests {
         symlink(target, place).expect("link");
     }
 
+    /// CHECKOUT-14. A mode from a saved record gives a file it creates its permission bits and no
+    /// set-id or sticky bit, and is not applied to a file already there. Rejects a write that takes
+    /// the mode unmasked, and one that sets it on an existing file.
+    #[test]
+    fn a_mode_gives_only_permission_bits_and_only_to_a_new_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let made = trees("made-as");
+        let file = made.0.join("made.sh");
+        let mode = |path: &Path| std::fs::metadata(path).map(|found| found.permissions().mode());
+
+        write_file_made_as(&file, b"first", 1, Some(0o7755)).expect("a new file");
+        assert_eq!(mode(&file).expect("made") & 0o7777, 0o755);
+        write_file_made_as(&file, b"second", 1, Some(0o600)).expect("an existing file");
+        assert_eq!(mode(&file).expect("kept") & 0o7777, 0o755);
+        remove(&made);
+    }
+
     /// CHECKOUT-23. A directory on the way that is replaced with a link to a directory outside the
     /// root, after the directory it is in was opened, is not followed: the open is refused as a
     /// link, and nothing outside is read. A directory replaced after it was itself opened is read

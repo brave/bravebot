@@ -5823,7 +5823,10 @@ impl Workspace {
             commit: made.commit.to_string(),
             delegate: made_for,
             git_dir: self.root.join(".git"),
-            record: Arc::default(),
+            record: Arc::new(checkouts::Record {
+                never_held: Mutex::new(made.left_out.iter().cloned().collect()),
+                ..Default::default()
+            }),
             after: locked(&self.kept.working_writes).count,
             _claim: made.claim.clone(),
         };

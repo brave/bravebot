@@ -369,6 +369,7 @@ fn a_kept_checkout_taken_back_on_resume_is_told_to_the_planner() {
                 whole: true,
             }),
             applied: false,
+            never_held: Vec::new(),
         });
 
     let mut resumed = State::resumed(&project, &record, TrustStore::new(&project)).unwrap();

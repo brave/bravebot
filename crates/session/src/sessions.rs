@@ -996,6 +996,9 @@ pub struct StoredCheckout {
     /// record that does not say.
     #[serde(default)]
     pub applied: bool,
+    /// The paths the checkout was never given, which are not offered as removals (CHECKOUT-14).
+    #[serde(default)]
+    pub never_held: Vec<String>,
 }
 
 /// [`bravebot_agent::git::checkout::Size`] as it is written down.
@@ -1020,6 +1023,7 @@ impl StoredCheckout {
                 whole: size.whole,
             }),
             applied: checkout.applied,
+            never_held: checkout.never_held.iter().cloned().collect(),
         }
     }
 
@@ -1041,6 +1045,7 @@ impl StoredCheckout {
                 whole: size.whole,
             }),
             applied: self.applied,
+            never_held: self.never_held.iter().cloned().collect(),
         })
     }
 }
@@ -10106,18 +10111,21 @@ mod tests {
         }
     }
 
-    /// CHECKOUT-14. The permission bits a backup kept survive a resume, and a record from before
-    /// they were written reads as holding none.
+    /// CHECKOUT-14. The permission bits a backup kept are written with its point and survive a
+    /// resume, and a record from before they were written reads as holding none.
     #[test]
     fn a_backups_permission_bits_survive_a_resume() {
-        let stored = a_stored_point(vec![StoredBackup {
+        let mut point = a_stored_point(vec![])
+            .into_point_with_state(Path::new("/work"), Some(Path::new("/state")));
+        point.backups = vec![bravebot_agent::workspace::Backup {
             mode: Some(0o755),
-            kept: false,
+            captured_trust: Integrity::Trusted,
             path: "/work/run.sh".into(),
-            before: BYTES.into(),
-            bytes: Some("b3JpZ2luYWw=".into()),
-            captured_trust: Some(TRUSTED.into()),
-        }]);
+            was: bravebot_agent::workspace::Before::Bytes(b"original".to_vec()),
+            kept: false,
+        }];
+        let stored =
+            StoredRewind::of_with_state(&point, Path::new("/work"), Some(Path::new("/state")));
         let mut encoded = serde_json::to_value(&stored).unwrap();
         let read: StoredRewind = serde_json::from_value(encoded.clone()).unwrap();
         let point = read.into_point_with_state(Path::new("/work"), Some(Path::new("/state")));

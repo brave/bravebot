@@ -3537,6 +3537,7 @@ fn resuming_ends_the_loop_the_goal_the_watches_and_the_checkouts_the_session_kep
         std::fs::create_dir_all(workspace.root().join(".git/worktrees/c1")).expect("create");
         let kept = SessionCheckout {
             applied: false,
+            never_held: Default::default(),
             id: "c1".into(),
             path: kept_at,
             repository: workspace.root().join(".git"),
@@ -4560,6 +4561,7 @@ fn a_typed_checkouts_apply_is_undone_by_undo() {
     std::fs::write(&target, "the person's own\n").expect("the person's file");
     let mut kept = SessionCheckout {
         applied: false,
+        never_held: Default::default(),
         id: "c1".into(),
         path: kept_at,
         repository: workspace.root().join(".git"),
