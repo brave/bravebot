@@ -15127,6 +15127,9 @@ mod tests {
     /// the command line may declare one, and an entry with anything wrong in it is left out whole.
     /// Rejects: a checkout or a managed file declaring a program, a relative program looked up on a
     /// `PATH`, and a misspelled key read as a worker with no limit on it.
+    ///
+    /// Gated to Unix because a rooted path with no drive is not absolute on Windows.
+    #[cfg(unix)]
     #[test]
     fn only_the_persons_files_declare_a_worker_and_only_a_whole_one() {
         let declared = r#"{"acpWorkers": {
