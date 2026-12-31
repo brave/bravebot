@@ -58,9 +58,10 @@ const TICK: Duration = Duration::from_millis(50);
 /// stdout and stderr the shell was given. The shell returns at once, but the pipe's write end
 /// stays open in the backgrounded process until it exits on its own, so waiting for the pipe to
 /// close waits for that process rather than for the command the user typed. This bounds that wait:
-/// once it elapses, what each pipe had delivered so far is kept, the same as for a pipe that
-/// failed outright. The backgrounded process is not reached by this or by cancellation, which
-/// matches a shell's own `&`: it is independent of the line once started.
+/// once it elapses, what each pipe had delivered so far is kept. Unlike a pipe whose read fails
+/// outright, this is not marked incomplete: the grace period running out is the expected way a
+/// backgrounded pipe ends, not a failure. The backgrounded process is not reached by this or by
+/// cancellation, which matches a shell's own `&`: it is independent of the line once started.
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
 
 /// What running a command produced.
@@ -79,12 +80,28 @@ pub struct Ran {
     pub stderr: String,
     /// The exit status, or `None` where the shell was killed by a signal.
     pub code: Option<i32>,
+    /// Whether a read on the standard output pipe failed before the pipe reached its own end, so
+    /// `stdout` holds only what arrived before that read failed and not the whole of what the
+    /// command printed.
+    ///
+    /// Distinct from the pipe simply reaching the end of its output (`Ok(0)`), and distinct from
+    /// the grace period a backgrounded process's still-open pipe is given: neither of those is a
+    /// failure, and neither sets this.
+    pub stdout_incomplete: bool,
+    /// The same as `stdout_incomplete`, for standard error.
+    pub stderr_incomplete: bool,
 }
 
 impl Ran {
     /// Whether the command reported success.
     pub fn succeeded(&self) -> bool {
         self.code == Some(0)
+    }
+
+    /// Whether either stream could not be read to its own end, so what this holds is less than
+    /// what the command actually printed.
+    pub fn incomplete(&self) -> bool {
+        self.stdout_incomplete || self.stderr_incomplete
     }
 }
 
@@ -268,12 +285,25 @@ fn run_sending(
 
     // What each pipe had delivered by then, whether or not it had reached its end. A pipe still
     // held open by a backgrounded process contributes only what arrived before the grace ran out,
-    // the same as a pipe that failed outright.
-    Ok(Ran {
+    // which is not a failure and is not marked as one. A pipe whose read itself failed is marked,
+    // in `ran_from`, below.
+    Ok(ran_from(out, err, code))
+}
+
+/// Build the result from what each pipe delivered and whether its read ended in a failure.
+///
+/// Separate from [`run_sending`] so a test can hand it drains built over a pipe that fails on
+/// command, without starting a real process.
+fn ran_from(out: Option<Drain>, err: Option<Drain>, code: Option<i32>) -> Ran {
+    let stdout_incomplete = out.as_ref().is_some_and(Drain::failed);
+    let stderr_incomplete = err.as_ref().is_some_and(Drain::failed);
+    Ran {
         stdout: out.map(|drain| drain.text()).unwrap_or_default(),
         stderr: err.map(|drain| drain.text()).unwrap_or_default(),
         code,
-    })
+        stdout_incomplete,
+        stderr_incomplete,
+    }
 }
 
 /// What a command the user ran left behind.
@@ -282,6 +312,20 @@ pub struct Recorded {
     pub text: String,
     /// Whether it succeeded, for saying so when it did not.
     pub succeeded: bool,
+    /// Whether it was standard output's read that failed before the pipe reached its own end,
+    /// so `text` holds less than the command actually printed. The exit code `succeeded` is read
+    /// from is unaffected. Named apart from `stderr_incomplete` so a note can say which stream is
+    /// short rather than only that one is.
+    pub stdout_incomplete: bool,
+    /// Whether it was standard error's read that failed, for the same reason.
+    pub stderr_incomplete: bool,
+}
+
+impl Recorded {
+    /// Whether a read on either pipe failed before it reached its own end.
+    pub fn incomplete(&self) -> bool {
+        self.stdout_incomplete || self.stderr_incomplete
+    }
 }
 
 /// Put a command the user ran, and what it printed, into the conversation.
@@ -319,11 +363,16 @@ pub fn record<S: Sink>(
 
     // Said in the driver's own words, from the exit code, which is structure rather than content.
     let outcome = outcome(ran);
+    // Said from `Ran::stdout_incomplete` and `Ran::stderr_incomplete`, bools the driver computed
+    // from whether each read failed, and nothing a byte of either stream decides.
+    let incomplete = incomplete_note(ran);
 
     let said = if released.trim().is_empty() {
-        format!("I ran `{line}` in the shell myself{outcome}. It printed nothing.")
+        format!("I ran `{line}` in the shell myself{outcome}. It printed nothing.{incomplete}")
     } else {
-        format!("I ran `{line}` in the shell myself{outcome}. It printed:\n\n{released}")
+        format!(
+            "I ran `{line}` in the shell myself{outcome}. It printed:\n\n{released}{incomplete}"
+        )
     };
     conversation.push_composed_from(
         Message::user(said),
@@ -334,6 +383,8 @@ pub fn record<S: Sink>(
     Ok(Recorded {
         text: released,
         succeeded: ran.succeeded(),
+        stdout_incomplete: ran.stdout_incomplete,
+        stderr_incomplete: ran.stderr_incomplete,
     })
 }
 
@@ -349,6 +400,8 @@ pub fn show<S: Sink>(line: &str, ran: &Ran, sink: &mut S) -> Result<Recorded, Sh
     Ok(Recorded {
         text: released(line, ran, sink)?,
         succeeded: ran.succeeded(),
+        stdout_incomplete: ran.stdout_incomplete,
+        stderr_incomplete: ran.stderr_incomplete,
     })
 }
 
@@ -396,6 +449,24 @@ fn outcome(ran: &Ran) -> String {
     }
 }
 
+/// A sentence saying a stream's read failed partway, from `Ran::stdout_incomplete` and
+/// `Ran::stderr_incomplete`, empty where neither did. Named which stream, since what is missing
+/// from one is not missing from the other.
+fn incomplete_note(ran: &Ran) -> &'static str {
+    match (ran.stdout_incomplete, ran.stderr_incomplete) {
+        (false, false) => "",
+        (true, false) => {
+            " Reading what it printed to standard output failed partway through, so this is not all of it."
+        }
+        (false, true) => {
+            " Reading what it printed to standard error failed partway through, so this is not all of it."
+        }
+        (true, true) => {
+            " Reading what it printed failed partway through on both standard output and standard error, so this is not all of it."
+        }
+    }
+}
+
 /// Read a pipe on a thread, lossily, so output that is not UTF-8 does not fail the run.
 ///
 /// Where `live` is given, what each read returned is also sent on as text as it is read.
@@ -412,8 +483,10 @@ fn drain<R: Read + Send + 'static>(
     let mut pipe = pipe?;
     let read = Arc::new(Mutex::new(Vec::new()));
     let done = Arc::new(AtomicBool::new(false));
+    let failed = Arc::new(AtomicBool::new(false));
     let into = Arc::clone(&read);
     let ended = Arc::clone(&done);
+    let errored = Arc::clone(&failed);
     std::thread::spawn(move || {
         let mut decoder = Utf8Pieces::default();
         let mut buffer = [0u8; READ];
@@ -429,7 +502,13 @@ fn drain<R: Read + Send + 'static>(
                     }
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(_) => break,
+                // Distinct from `Ok(0)`: the pipe did not reach its own end, a read on it failed.
+                // What was read up to here is kept, and the failure is recorded rather than
+                // treated as if the command's output had simply ended.
+                Err(_) => {
+                    errored.store(true, Ordering::Release);
+                    break;
+                }
             }
         }
         if live.is_some() {
@@ -437,7 +516,7 @@ fn drain<R: Read + Send + 'static>(
         }
         ended.store(true, Ordering::Release);
     });
-    Some(Drain { read, done })
+    Some(Drain { read, done, failed })
 }
 
 const READ: usize = 8192;
@@ -450,12 +529,19 @@ const READ: usize = 8192;
 struct Drain {
     read: Arc<Mutex<Vec<u8>>>,
     done: Arc<AtomicBool>,
+    failed: Arc<AtomicBool>,
 }
 
 impl Drain {
     /// Whether the pipe has reached its end, so there is nothing further to wait for.
     fn finished(&self) -> bool {
         self.done.load(Ordering::Acquire)
+    }
+
+    /// Whether a read on the pipe failed before the pipe reached its own end, so [`Drain::text`]
+    /// holds less than the command actually printed on this stream.
+    fn failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
     }
 
     /// What has been read so far, decoded lossily so bytes that are not UTF-8 do not fail the run.
@@ -543,6 +629,16 @@ fn stop(child: &mut Child) {
 mod tests {
     use super::*;
 
+    /// Poll `done` until it is true, panicking with `what` instead of hanging forever if a
+    /// `Drain`'s reader thread never sets it within 10 seconds.
+    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// A pipe that delivers some bytes and then fails.
     struct FailsAfter(Option<&'static [u8]>);
 
@@ -567,14 +663,87 @@ mod tests {
 
         let out =
             drain(Some(FailsAfter(Some(b"before the failure\n"))), Some(live)).expect("a reader");
-        while !out.finished() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for("the stdout drain to finish", || out.finished());
 
         assert_eq!(out.text(), "before the failure\n");
         assert_eq!(
             pieces.try_iter().collect::<String>(),
             "before the failure\n"
+        );
+    }
+
+    /// A pipe that ends normally, for the half of a result a fault-injection test leaves alone.
+    struct EndsAtOnce;
+
+    impl Read for EndsAtOnce {
+        fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+            Ok(0)
+        }
+    }
+
+    /// A read that fails outright, distinct from a pipe simply reaching the end of its output, is
+    /// recorded as a failure once the thread reading it has stopped.
+    ///
+    /// Rejects treating `Err` the same as `Ok(0)`: a `Drain` that did not distinguish them would
+    /// report `failed() == false` here, the same as the ordinary end of a stream.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_failed_read_is_recorded_as_failed_once_the_drain_ends() {
+        let out = drain(Some(FailsAfter(Some(b"partial\n"))), None).expect("a reader");
+        wait_for("the stdout drain to finish", || out.finished());
+
+        assert!(out.failed(), "a read that returned Err was not recorded");
+    }
+
+    /// A pipe that reaches its own end is not recorded as failed.
+    ///
+    /// Rejects a `Drain` that reports every stream as failed regardless of how it ended, which
+    /// would make every command's output look incomplete.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_pipe_that_ends_normally_is_not_recorded_as_failed() {
+        let out = drain(Some(EndsAtOnce), None).expect("a reader");
+        wait_for("the stdout drain to finish", || out.finished());
+
+        assert!(
+            !out.failed(),
+            "a pipe that read Ok(0) was marked incomplete"
+        );
+    }
+
+    /// A pipe that fails partway through reading marks its stream incomplete in the built
+    /// [`Ran`], the bytes read before the failure are kept rather than dropped, and the
+    /// command's real exit code is carried through unchanged. The other stream, which ended
+    /// normally, is not marked.
+    ///
+    /// Rejects a `drain`/`ran_from` pair that reports a failed read the same as a normal end of
+    /// file (`Ran` built with no sign that `stdout` is short), and rejects one that lets a read
+    /// failure anywhere touch the exit code.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_pipes_read_failure_marks_its_stream_incomplete_and_keeps_the_exit_code() {
+        let out = drain(Some(FailsAfter(Some(b"before the failure\n"))), None).expect("a reader");
+        let err = drain(Some(EndsAtOnce), None).expect("a reader");
+        wait_for("the stdout and stderr drains to finish", || {
+            out.finished() && err.finished()
+        });
+
+        let ran = ran_from(Some(out), Some(err), Some(0));
+
+        assert!(ran.stdout_incomplete, "the failed stream was not marked");
+        assert!(
+            !ran.stderr_incomplete,
+            "the stream that ended normally was marked incomplete"
+        );
+        assert!(ran.incomplete());
+        assert_eq!(
+            ran.stdout, "before the failure\n",
+            "bytes read before the failure were dropped"
+        );
+        assert_eq!(
+            ran.code,
+            Some(0),
+            "a read failure on one pipe changed the exit code"
         );
     }
 
