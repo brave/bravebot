@@ -10144,7 +10144,7 @@ mod tests {
         assert!(super::in_the_stores(Path::new("/state"), path));
     }
 
-    /// PROCMEM-2. Nothing in bravebot writes a procedure record or a decision on one, so no kept
+    /// PROCMEM-2. No file tool or turn writes a procedure record or a decision on one, so no kept
     /// backup read from a session record may name either.
     #[test]
     fn a_session_record_cannot_put_back_a_procedure_record() {
