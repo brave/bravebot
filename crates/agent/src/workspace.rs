@@ -388,8 +388,8 @@ pub struct Workspace {
     ///
     /// [MEMORY-5]: ../../../docs/specs/definition-memory.md
     memories: Option<PathBuf>,
-    /// Where the person's facts, rules and condition records are kept, each as the file system
-    /// resolves it (RECALL-8).
+    /// Where the person's facts, rules, condition records and procedure records are kept, each as
+    /// the file system resolves it (RECALL-8).
     ///
     /// Refused to every file tool whatever else reaches them: a workspace rooted at the home
     /// directory or above holds the state directory inside its root, and the tools may not write

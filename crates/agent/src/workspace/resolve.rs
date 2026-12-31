@@ -469,9 +469,9 @@ impl Workspace {
         Ok(resolved)
     }
 
-    /// The remedy for a path in the person's facts, rules, condition records or home rules file, or
-    /// in the session records specifically, which get their own wording since a program a `run` starts still
-    /// reads them (RECALL-8, SANDBOX-12). Chosen only to word a refusal [`Workspace::in_the_stores`]
+    /// The remedy for a path in the person's facts, rules, condition records, procedure records or
+    /// home rules file, or in the session records specifically, which get their own wording since a
+    /// program a `run` starts still reads them (RECALL-8, SANDBOX-12). Chosen only to word a refusal [`Workspace::in_the_stores`]
     /// already decided; it never widens or narrows what is refused.
     pub(super) fn state_directory_remedy(&self, resolved: &Path) -> Remedy {
         match self.in_the_sessions_store(resolved) {

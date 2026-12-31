@@ -1007,12 +1007,12 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
         }
         return Action::Redraw;
     }
-    // The word alone lists. `withdraw <name>` and `restore <name>` change which memory a run is
-    // told of, and each is recorded as typed (MEMORY-15). Nothing a
-    // file holds reaches this line, and the name is checked against the listing by the loop.
     if let Some(argument) = argument_to(line, PROCEDURES_COMMAND) {
         return Action::Procedures(argument.to_string());
     }
+    // The word alone lists. `withdraw <name>` and `restore <name>` change which memory a run is
+    // told of, and each is recorded as typed (MEMORY-15). Nothing a
+    // file holds reaches this line, and the name is checked against the listing by the loop.
     if let Some(argument) = argument_to(line, MEMORY_COMMAND) {
         return match crate::memory_command::parse(argument) {
             crate::memory_command::Asked::List => Action::ListMemories,
