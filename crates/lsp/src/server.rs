@@ -125,6 +125,21 @@ pub enum Language {
     Go,
 }
 
+const RUST_SERVERS: &[(&str, &[&str])] = &[("rust-analyzer", &[])];
+
+const TYPESCRIPT_SERVERS: &[(&str, &[&str])] = &[("typescript-language-server", &["--stdio"])];
+
+/// Python's fixed order: Pyright first, `ty server` where Pyright is not on `PATH`.
+///
+/// [LSP-5](../../../docs/specs/tools/lsp.md#LSP-5)'s Pyright-first order: pyright's startup is
+/// measured, the `python3` on `PATH` and that interpreter's `.pth` files, and `ty`'s is not, so a
+/// person with both keeps the server whose startup this repository can describe, and a person with
+/// only `ty` gets an ordinary approval naming it rather than a missing-server report.
+const PYTHON_SERVERS: &[(&str, &[&str])] =
+    &[("pyright-langserver", &["--stdio"]), ("ty", &["server"])];
+
+const GO_SERVERS: &[(&str, &[&str])] = &[("gopls", &[])];
+
 impl Language {
     /// The language a file extension belongs to, or `None` where we have no server for it.
     ///
@@ -143,14 +158,23 @@ impl Language {
         }
     }
 
-    /// The binary to launch, and the arguments it needs to speak the protocol on stdio.
-    pub fn server(self) -> (&'static str, &'static [&'static str]) {
+    /// Every binary that answers this language, in the fixed order they are tried until one is
+    /// found on `PATH`. Every language but Python has exactly one.
+    pub fn server_candidates(self) -> &'static [(&'static str, &'static [&'static str])] {
         match self {
-            Self::Rust => ("rust-analyzer", &[]),
-            Self::TypeScript => ("typescript-language-server", &["--stdio"]),
-            Self::Python => ("pyright-langserver", &["--stdio"]),
-            Self::Go => ("gopls", &[]),
+            Self::Rust => RUST_SERVERS,
+            Self::TypeScript => TYPESCRIPT_SERVERS,
+            Self::Python => PYTHON_SERVERS,
+            Self::Go => GO_SERVERS,
         }
+    }
+
+    /// The binary this language's table starts by default: the first of
+    /// [`Language::server_candidates`]. A caller that already knows which binary it wants, rather
+    /// than resolving one, uses this; production resolution goes through
+    /// [`Language::server_candidates`] instead ([`Servers::ask`]'s `resolve_builtin`).
+    pub fn server(self) -> (&'static str, &'static [&'static str]) {
+        self.server_candidates()[0]
     }
 
     /// Whether starting this server runs code the project or its dependencies carry.
@@ -164,6 +188,8 @@ impl Language {
     /// then each directory above it, before its own copy. pyright runs the `python3` on `PATH`
     /// without `-S`, so the `.pth` files of that interpreter's environment run when it starts, and
     /// with the project's virtual environment active those come from the project's dependencies.
+    /// `ty`'s own startup access is not established here; it is asked about in the same terms as
+    /// pyright because it answers the same language, not because its behaviour is known to match.
     pub fn runs_build_tooling(self) -> bool {
         match self {
             Self::Rust | Self::Go | Self::TypeScript | Self::Python => true,
@@ -752,6 +778,10 @@ struct Spec {
 /// One running server.
 pub struct Server {
     served: Served,
+    /// The program that was actually launched: a declared server's own command, or whichever of a
+    /// builtin language's candidates resolved ([`Language::server_candidates`]). What the roster
+    /// shows, so a Python session running `ty` is never reported as running pyright-langserver.
+    program: String,
     /// The language ids a declared server's extensions map to. Empty for one from the table.
     language_ids: BTreeMap<String, String>,
     /// Sent with `initialize`, for a declared server that has any.
@@ -811,6 +841,7 @@ impl std::fmt::Debug for Server {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Server")
             .field("language", &self.served.as_str())
+            .field("program", &self.program)
             .field("pid", &self.child.id())
             .field("indexed", &self.indexed)
             .finish_non_exhaustive()
@@ -851,7 +882,8 @@ impl Drop for Server {
 }
 
 impl Server {
-    /// Start a server for this language.
+    /// Start a server for this language, using its table's default candidate
+    /// ([`Language::server`], the first of [`Language::server_candidates`]).
     ///
     /// `resolved` is the absolute path to the binary, so what runs is what a person was shown:
     /// RUN-8's reason, that `$PATH` and aliases decide what a name means and an approval must not
@@ -864,6 +896,11 @@ impl Server {
     /// type is what rules that out rather than a comment asking the caller not to.
     ///
     /// LSP-6: a missing binary is reported as missing rather than as an empty answer.
+    ///
+    /// For Python, where a language has more than one candidate, production code resolves which one
+    /// answers first and calls [`Server::launch_candidate`] with that choice; this always starts the
+    /// first, which is what a caller that has not resolved anything, such as most of this module's
+    /// own tests, gets.
     pub fn launch(
         language: Language,
         resolved: &Path,
@@ -872,10 +909,29 @@ impl Server {
         withheld: &[String],
     ) -> LspResult<Self> {
         let (program, args) = language.server();
+        let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+        Self::launch_candidate(language, program, &args, resolved, root, cache, withheld)
+    }
+
+    /// Start a server for this language, using the program and arguments a caller already chose
+    /// from [`Language::server_candidates`] rather than deriving them again from the table: the
+    /// caller resolved which one answered on `PATH`, and the launch must run that one and not
+    /// silently fall back to the table's first entry.
+    ///
+    /// Everything else [`Server::launch`] says holds.
+    pub fn launch_candidate(
+        language: Language,
+        program: &str,
+        args: &[String],
+        resolved: &Path,
+        root: &Path,
+        cache: &Path,
+        withheld: &[String],
+    ) -> LspResult<Self> {
         let spec = Spec {
             served: language.into(),
             program: program.to_string(),
-            args: args.iter().map(|a| (*a).to_string()).collect(),
+            args: args.to_vec(),
             env: Vec::new(),
             initialization_options: None,
             language_ids: BTreeMap::new(),
@@ -935,6 +991,11 @@ impl Server {
         launched
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one sequential launch: resolve the spec, point the ecosystem's index variable, \
+                  spawn the process and build the server from it"
+    )]
     fn start(
         spec: Spec,
         resolved: &Path,
@@ -1057,6 +1118,7 @@ impl Server {
 
         let mut server = Self {
             served,
+            program,
             language_ids,
             initialization_options,
             child,
@@ -1748,6 +1810,18 @@ pub struct Servers {
     withheld: fn() -> Vec<String>,
     /// What the running servers are, for a screen that may not take this set's lock.
     roster: Roster,
+    /// The program and arguments [`Servers::resolve_builtin`] chose for a builtin language, kept
+    /// past a refusal or a launch that failed so a later question in the same session is put to the
+    /// same program rather than resolving again and reaching a different one. Set once per language
+    /// per session and never cleared: a running server already answers from `running` without
+    /// consulting this, and a language with no server running still owes every later question the
+    /// candidate the person was first asked about.
+    ///
+    /// Holds the program's name, not a resolved path: a resolved path is looked up again on every
+    /// attempt (`(self.resolve)(program)` in [`Servers::ask`]), so a directory SANDBOX-30 left out
+    /// becoming writable later, or the program moving elsewhere on `PATH`, is read by that lookup
+    /// each time rather than by a path cached when the directory was not yet writable.
+    resolved_builtins: HashMap<Language, (String, Vec<String>)>,
 }
 
 impl std::fmt::Debug for Servers {
@@ -1777,6 +1851,7 @@ impl Servers {
             session_place: None,
             withheld,
             roster: Roster::default(),
+            resolved_builtins: HashMap::new(),
         }
     }
 
@@ -1798,18 +1873,14 @@ impl Servers {
         self.publish();
     }
 
+    /// Read from each running server's own `program` rather than from the table, so a Python
+    /// session running `ty` is reported as running `ty` and not as running the table's default of
+    /// pyright-langserver.
     fn publish(&self) {
         let mut programs: Vec<String> = self
             .running
-            .keys()
-            .filter_map(|key| match key {
-                Key::Builtin(language) => Some(language.server().0.to_string()),
-                Key::Declared(digest) => self
-                    .declared
-                    .iter()
-                    .find(|declared| &declared.digest == digest)
-                    .map(|declared| declared.command.clone()),
-            })
+            .values()
+            .map(|server| server.program.clone())
             .collect();
         programs.sort_unstable();
         self.roster.set(programs);
@@ -1905,24 +1976,17 @@ impl Servers {
             .map_err(LspError::Denied)?;
 
         let target = self.target(question)?;
-        let (key, served, program, args, build_tooling) = match &target {
-            Target::Builtin(language) => {
-                let (program, args) = language.server();
-                (
-                    Key::Builtin(*language),
-                    Served::Builtin(*language),
-                    program.to_string(),
-                    args.iter().map(|a| (*a).to_string()).collect::<Vec<_>>(),
-                    BuildTooling::Runs,
-                )
-            }
+        let (key, served, build_tooling) = match &target {
+            Target::Builtin(language) => (
+                Key::Builtin(*language),
+                Served::Builtin(*language),
+                BuildTooling::Runs,
+            ),
             Target::Declared(index) => {
                 let declared = &self.declared[*index];
                 (
                     Key::Declared(declared.digest.clone()),
                     Served::Declared(declared.name.as_str().into()),
-                    declared.command.clone(),
-                    declared.args.clone(),
                     BuildTooling::Unknown,
                 )
             }
@@ -1931,14 +1995,41 @@ impl Servers {
         if !self.running.contains_key(&key) {
             // LSP-6: a binary that is not installed is said to be missing here, before anything is
             // launched, rather than surfacing as a process that exited. The two are different facts
-            // and must not render alike.
-            let resolved = (self.resolve)(&program).ok_or_else(|| LspError::NoBinary {
-                language: served.clone(),
-                program: program.clone(),
-            })?;
+            // and must not render alike. A builtin language tries its candidates in the fixed order
+            // LSP-5 gives them (Pyright before `ty`, for Python); a declared server has exactly the
+            // one command its declaration names.
+            let (program, args, resolved) = match &target {
+                Target::Builtin(language) => match self.resolved_builtins.get(language) {
+                    Some((program, args)) => {
+                        let resolved =
+                            (self.resolve)(program).ok_or_else(|| LspError::NoBinary {
+                                language: served.clone(),
+                                program: program.clone(),
+                            })?;
+                        (program.clone(), args.clone(), resolved)
+                    }
+                    None => {
+                        let (program, args, resolved) = self.resolve_builtin(*language)?;
+                        self.resolved_builtins
+                            .insert(*language, (program.clone(), args.clone()));
+                        (program, args, resolved)
+                    }
+                },
+                Target::Declared(index) => {
+                    let declared = &self.declared[*index];
+                    let resolved =
+                        (self.resolve)(&declared.command).ok_or_else(|| LspError::NoBinary {
+                            language: served.clone(),
+                            program: declared.command.clone(),
+                        })?;
+                    (declared.command.clone(), declared.args.clone(), resolved)
+                }
+            };
 
             // LSP-5: asked before anything starts, and a refusal is not a failure of the tool. The
             // planner is told it was refused, which is what it needs to know: retrying will not help.
+            // The command shown is the one just resolved, so a person approving a Python server with
+            // no Pyright sees `ty` and its arguments rather than the table's default.
             let starting = Starting {
                 language: served.as_str(),
                 resolved: &resolved,
@@ -1954,9 +2045,9 @@ impl Servers {
             let cache = self.index_dir(&served)?;
             let withheld = (self.withheld)();
             let server = match &target {
-                Target::Builtin(language) => {
-                    Server::launch(*language, &resolved, &self.root, &cache, &withheld)?
-                }
+                Target::Builtin(language) => Server::launch_candidate(
+                    *language, &program, &args, &resolved, &self.root, &cache, &withheld,
+                )?,
                 Target::Declared(index) => Server::launch_declared(
                     &self.declared[*index],
                     &resolved,
@@ -1971,6 +2062,42 @@ impl Servers {
 
         let server = self.running.get_mut(&key).expect("just inserted if absent");
         server.ask(question)
+    }
+
+    /// Resolve which of `language`'s candidates answers on `PATH`, in the fixed order
+    /// [`Language::server_candidates`] gives them, stopping at the first that does.
+    ///
+    /// LSP-5's Pyright-first order for Python: pyright's startup is measured and `ty`'s is not, so
+    /// a person with both keeps the server whose startup this repository can describe, and a person
+    /// with only `ty` gets an ordinary approval naming it. Every other language has exactly one
+    /// candidate, so this resolves exactly as [`Servers::ask`] always did for it.
+    ///
+    /// Called only when no server is running for this language yet and nothing was resolved for it
+    /// earlier in the session: a server already running answers from the process that was
+    /// approved, and [`Servers::resolved_builtins`] keeps the candidate named even where the launch
+    /// that followed failed, so neither a candidate disappearing after it was chosen nor a launch
+    /// failure from the ordinary gap between a lookup and a spawn ever swaps which binary a
+    /// session's later questions are put to. LSP-6: naming every candidate that was tried, rather
+    /// than just the first, is what lets the person asking install either one.
+    fn resolve_builtin(&self, language: Language) -> LspResult<(String, Vec<String>, PathBuf)> {
+        let candidates = language.server_candidates();
+        for &(program, args) in candidates {
+            if let Some(resolved) = (self.resolve)(program) {
+                return Ok((
+                    program.to_string(),
+                    args.iter().map(|a| (*a).to_string()).collect(),
+                    resolved,
+                ));
+            }
+        }
+        Err(LspError::NoBinary {
+            language: Served::Builtin(language),
+            program: candidates
+                .iter()
+                .map(|&(program, _)| program)
+                .collect::<Vec<_>>()
+                .join(" or "),
+        })
     }
 
     /// Whether a server is running for this file, whether from the table or declared.
@@ -3192,6 +3319,418 @@ done
         for sentence in &said {
             assert!(!sentence.contains("no references"), "{sentence}");
         }
+    }
+
+    #[cfg(unix)]
+    const TY_FALLBACK_SESSION: &str = "bravebot-lsp-ty-fallback-session";
+
+    #[cfg(unix)]
+    fn resolve_from_ty_fallback_session(program: &str) -> Option<PathBuf> {
+        let candidate = crate::testutil::scratch_dir(TY_FALLBACK_SESSION).join(program);
+        candidate.is_file().then_some(candidate)
+    }
+
+    /// LSP-5 and LSP-8: with Pyright absent, `ty` is approved and named by its own resolved command,
+    /// and the server that answers afterwards stays the one approved. `ty` disappearing from disk,
+    /// with Pyright appearing in its place, neither asks again nor swaps which process answers: the
+    /// session keeps the server it started, and only a new one would pick differently.
+    ///
+    /// Rejects: a resolver consulted again on every question, which would have this quietly start
+    /// answering from pyright-langserver once it appears, with nobody having approved that.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn ty_is_approved_and_kept_for_the_session_when_pyright_is_absent() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _launching = LAUNCHING.lock().unwrap_or_else(|held| held.into_inner());
+        let scratch = crate::testutil::Scratch::new(TY_FALLBACK_SESSION);
+        let workspace = scratch.join("workspace");
+        std::fs::create_dir_all(&workspace).expect("create the workspace");
+        let file = workspace.join("a.py");
+        std::fs::write(&file, "x = 1\n").expect("write the file");
+        let path = file.to_str().expect("a utf-8 path").to_string();
+
+        let ty = scratch.join("ty");
+        std::fs::write(&ty, REPORTING_SERVER).expect("write ty");
+        std::fs::set_permissions(&ty, std::fs::Permissions::from_mode(0o755)).expect("chmod ty");
+
+        let mut servers = Servers::new(
+            workspace.clone(),
+            None,
+            resolve_from_ty_fallback_session,
+            false,
+            Vec::new,
+        )
+        .session_indexes_in(Some(a_place_for_session_indexes()));
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut policy = a_policy_that_holds_the_capability(&mut sink);
+
+        let approvals: std::cell::RefCell<Vec<(String, PathBuf, Vec<String>)>> =
+            std::cell::RefCell::new(Vec::new());
+        let mut approve = |_: &mut Policy<'_, bravebot_core::event::RecordingSink>,
+                           starting: &Starting<'_>| {
+            approvals.borrow_mut().push((
+                starting.language.to_string(),
+                starting.resolved.to_path_buf(),
+                starting.args.to_vec(),
+            ));
+            true
+        };
+
+        servers
+            .ask(&mut policy, &definition_in(&path), &mut approve)
+            .expect("ty answers since pyright is absent");
+        assert_eq!(
+            approvals.borrow().len(),
+            1,
+            "exactly one approval was asked for"
+        );
+        assert_eq!(approvals.borrow()[0].0, "Python");
+        assert_eq!(
+            approvals.borrow()[0].1,
+            ty,
+            "the command named at the prompt is ty, not pyright-langserver"
+        );
+        assert_eq!(approvals.borrow()[0].2, vec!["server".to_string()]);
+        assert_eq!(servers.programs(), vec!["ty".to_string()]);
+
+        // ty disappears, and pyright-langserver appears: a session that re-resolved on every
+        // question would now prefer it.
+        std::fs::remove_file(&ty).expect("remove ty");
+        let pyright = scratch.join("pyright-langserver");
+        std::fs::write(&pyright, REPORTING_SERVER).expect("write pyright-langserver");
+        std::fs::set_permissions(&pyright, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod pyright-langserver");
+
+        servers
+            .ask(&mut policy, &definition_in(&path), &mut approve)
+            .expect("the already-running server answers the next question");
+        assert_eq!(
+            approvals.borrow().len(),
+            1,
+            "the approved server answers again without a second approval"
+        );
+        assert_eq!(
+            servers.programs(),
+            vec!["ty".to_string()],
+            "the session keeps answering from the server it approved, not from pyright appearing \
+             later"
+        );
+    }
+
+    #[cfg(unix)]
+    const PYRIGHT_DISAPPEARS_BEFORE_SPAWN: &str = "bravebot-lsp-pyright-disappears-before-spawn";
+
+    /// Resolves both candidates, as `PATH` genuinely holds both: `pyright-langserver` to a name
+    /// nothing backs (it is never written to the scratch directory, standing in for one removed
+    /// between the lookup and the spawn), and `ty` to the real script the test writes there. A
+    /// resolver that fell through to the next candidate after a launch failure would reach `ty`,
+    /// since looking it up here genuinely succeeds.
+    #[cfg(unix)]
+    fn resolve_pyright_that_is_not_actually_there(program: &str) -> Option<PathBuf> {
+        matches!(program, "pyright-langserver" | "ty")
+            .then(|| crate::testutil::scratch_dir(PYRIGHT_DISAPPEARS_BEFORE_SPAWN).join(program))
+    }
+
+    #[cfg(unix)]
+    fn resolve_ty_once_pyright_is_no_longer_offered(program: &str) -> Option<PathBuf> {
+        (program == "ty")
+            .then(|| crate::testutil::scratch_dir(PYRIGHT_DISAPPEARS_BEFORE_SPAWN).join(program))
+    }
+
+    /// LSP-5 and LSP-6: Pyright resolving and then not being there to launch, the ordinary gap
+    /// between a lookup and a spawn, is reported as the usual missing-binary failure, and `ty` is
+    /// never tried in its place within that question: the person was asked about pyright-langserver
+    /// and approved it, and substituting a different program for what was approved is not this
+    /// clause's to do. A later question, a new start, is what reaches `ty`.
+    ///
+    /// Rejects: falling through to the next candidate inside one `ask` when the chosen one fails to
+    /// launch, which would run a program nobody was asked about.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_candidate_that_vanishes_before_it_can_be_launched_fails_rather_than_trying_the_next_one() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _launching = LAUNCHING.lock().unwrap_or_else(|held| held.into_inner());
+        let scratch = crate::testutil::Scratch::new(PYRIGHT_DISAPPEARS_BEFORE_SPAWN);
+        let workspace = scratch.join("workspace");
+        std::fs::create_dir_all(&workspace).expect("create the workspace");
+        let file = workspace.join("a.py");
+        std::fs::write(&file, "x = 1\n").expect("write the file");
+        let path = file.to_str().expect("a utf-8 path").to_string();
+
+        // `ty` is genuinely there, so a resolver that fell through on a launch failure would reach
+        // it; `pyright-langserver` is never written, standing in for one removed between the lookup
+        // this resolver stands in for and the spawn.
+        let ty = scratch.join("ty");
+        std::fs::write(&ty, REPORTING_SERVER).expect("write ty");
+        std::fs::set_permissions(&ty, std::fs::Permissions::from_mode(0o755)).expect("chmod ty");
+
+        let mut servers = Servers::new(
+            workspace.clone(),
+            None,
+            resolve_pyright_that_is_not_actually_there,
+            false,
+            Vec::new,
+        )
+        .session_indexes_in(Some(a_place_for_session_indexes()));
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut policy = a_policy_that_holds_the_capability(&mut sink);
+
+        let mut asked = false;
+        let result = servers.ask(&mut policy, &definition_in(&path), &mut |_, _| {
+            asked = true;
+            true
+        });
+
+        let error =
+            result.expect_err("a program that resolved but is not there to run is a failure");
+        assert!(
+            matches!(&error, LspError::NoBinary { program, .. } if program == "pyright-langserver"),
+            "{error:?}"
+        );
+        assert!(asked, "the person was asked before the launch was tried");
+        assert_eq!(
+            servers.programs(),
+            Vec::<String>::new(),
+            "nothing answers: ty was never tried in pyright's place"
+        );
+
+        // A new start: a fresh session whose resolver no longer offers pyright-langserver reaches
+        // ty, which is the ordinary case this clause's fallback is for.
+        let mut retried = Servers::new(
+            workspace,
+            None,
+            resolve_ty_once_pyright_is_no_longer_offered,
+            false,
+            Vec::new,
+        )
+        .session_indexes_in(Some(a_place_for_session_indexes()));
+        retried
+            .ask(&mut policy, &definition_in(&path), &mut |_, _| true)
+            .expect("a new start resolves ty since pyright is no longer offered");
+        assert_eq!(retried.programs(), vec!["ty".to_string()]);
+    }
+
+    #[cfg(unix)]
+    const PYRIGHT_GONE_AFTER_THE_FIRST_LOOKUP: &str =
+        "bravebot-lsp-pyright-gone-after-the-first-lookup";
+
+    /// `pyright-langserver` resolves only the first time it is looked up, standing in for it
+    /// leaving `PATH` between two questions in the same session; `ty` resolves every time it is
+    /// looked up, genuinely present. [`Servers::resolve_builtin`] called a second time with nothing
+    /// remembering the first candidate would reach `ty` here.
+    #[cfg(unix)]
+    fn resolve_pyright_once_then_gone_with_ty_always_there(program: &str) -> Option<PathBuf> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+        match program {
+            "pyright-langserver" => (LOOKUPS.fetch_add(1, Ordering::SeqCst) == 0).then(|| {
+                crate::testutil::scratch_dir(PYRIGHT_GONE_AFTER_THE_FIRST_LOOKUP).join(program)
+            }),
+            "ty" => Some(
+                crate::testutil::scratch_dir(PYRIGHT_GONE_AFTER_THE_FIRST_LOOKUP).join(program),
+            ),
+            _ => None,
+        }
+    }
+
+    /// LSP-5: a candidate that resolved and then failed to launch stays the candidate for the rest
+    /// of the session. A second question for the same language does not call
+    /// [`Servers::resolve_builtin`] from scratch and reach `ty` just because `pyright-langserver`
+    /// has since left `PATH`; only a fresh session, a new `Servers`, resolves again and may choose
+    /// differently.
+    ///
+    /// Rejects: forgetting which candidate a failed launch was for, which would let a later
+    /// question in the same session start a program nobody was asked about.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_candidate_that_failed_to_launch_is_still_the_one_a_later_question_in_the_session_meets() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _launching = LAUNCHING.lock().unwrap_or_else(|held| held.into_inner());
+        let scratch = crate::testutil::Scratch::new(PYRIGHT_GONE_AFTER_THE_FIRST_LOOKUP);
+        let workspace = scratch.join("workspace");
+        std::fs::create_dir_all(&workspace).expect("create the workspace");
+        let file = workspace.join("a.py");
+        std::fs::write(&file, "x = 1\n").expect("write the file");
+        let path = file.to_str().expect("a utf-8 path").to_string();
+
+        // `ty` is genuinely there throughout, so a session that re-resolved on the second question
+        // would reach it.
+        let ty = scratch.join("ty");
+        std::fs::write(&ty, REPORTING_SERVER).expect("write ty");
+        std::fs::set_permissions(&ty, std::fs::Permissions::from_mode(0o755)).expect("chmod ty");
+
+        let mut servers = Servers::new(
+            workspace,
+            None,
+            resolve_pyright_once_then_gone_with_ty_always_there,
+            false,
+            Vec::new,
+        )
+        .session_indexes_in(Some(a_place_for_session_indexes()));
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut policy = a_policy_that_holds_the_capability(&mut sink);
+
+        let first = servers.ask(&mut policy, &definition_in(&path), &mut |_, _| true);
+        assert!(
+            matches!(&first, Err(LspError::NoBinary { program, .. }) if program == "pyright-langserver"),
+            "{first:?}"
+        );
+
+        let second = servers.ask(&mut policy, &definition_in(&path), &mut |_, _| true);
+        assert!(
+            matches!(&second, Err(LspError::NoBinary { program, .. }) if program == "pyright-langserver"),
+            "a later question in the same session is still put to pyright-langserver, the \
+             candidate already named, even though PATH now resolves only ty: {second:?}"
+        );
+        assert_eq!(
+            servers.programs(),
+            Vec::<String>::new(),
+            "ty never starts: it was never the candidate this session asked about"
+        );
+    }
+
+    #[cfg(unix)]
+    const PYRIGHT_REFUSED_THEN_GONE_THEN_BACK: &str =
+        "bravebot-lsp-pyright-refused-then-gone-then-back";
+
+    /// `pyright-langserver` resolves differently on each of three lookups: found under the scratch
+    /// root the first time, gone the second (standing in for it leaving `PATH` between two
+    /// questions), and found again under a `moved` directory the third (standing in for it
+    /// reappearing elsewhere, or a directory `SANDBOX-30` left out becoming writable with a file
+    /// planted under the same name). `ty` resolves every time, genuinely present throughout, so a
+    /// session that forgot the candidate on the second or third lookup would reach it.
+    #[cfg(unix)]
+    fn resolve_pyright_refused_then_gone_then_back(program: &str) -> Option<PathBuf> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+        let root = crate::testutil::scratch_dir(PYRIGHT_REFUSED_THEN_GONE_THEN_BACK);
+        match program {
+            "pyright-langserver" => match LOOKUPS.fetch_add(1, Ordering::SeqCst) {
+                0 => Some(root.join("pyright-langserver")),
+                1 => None,
+                _ => Some(root.join("moved").join("pyright-langserver")),
+            },
+            "ty" => Some(root.join("ty")),
+            _ => None,
+        }
+    }
+
+    /// LSP-5: a refusal does not forget which candidate the person was asked about, so a later
+    /// question in the same session is put to Pyright again rather than falling through to `ty`,
+    /// whether Pyright still resolves, has stopped resolving, or resolves again at a different path:
+    /// caching the program's name and not a resolved path is what makes a directory SANDBOX-30 left
+    /// out becoming writable in between, or the binary simply moving, read by a fresh lookup each
+    /// time instead of by a path cached before either happened.
+    ///
+    /// Rejects: forgetting the refused candidate (which would let a later question reach `ty` once
+    /// Pyright stops resolving), and caching the resolved path across attempts (which would show the
+    /// first path again once Pyright resolves a third time, rather than the one just resolved).
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_refused_candidate_is_still_the_one_offered_and_is_resolved_again_each_time() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _launching = LAUNCHING.lock().unwrap_or_else(|held| held.into_inner());
+        let scratch = crate::testutil::Scratch::new(PYRIGHT_REFUSED_THEN_GONE_THEN_BACK);
+        let workspace = scratch.join("workspace");
+        std::fs::create_dir_all(&workspace).expect("create the workspace");
+        let file = workspace.join("a.py");
+        std::fs::write(&file, "x = 1\n").expect("write the file");
+        let path = file.to_str().expect("a utf-8 path").to_string();
+
+        for at in [
+            scratch.join("pyright-langserver"),
+            scratch.join("moved").join("pyright-langserver"),
+        ] {
+            std::fs::create_dir_all(at.parent().expect("a parent")).expect("create the directory");
+            std::fs::write(&at, REPORTING_SERVER).expect("write pyright-langserver");
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod pyright-langserver");
+        }
+        let ty = scratch.join("ty");
+        std::fs::write(&ty, REPORTING_SERVER).expect("write ty");
+        std::fs::set_permissions(&ty, std::fs::Permissions::from_mode(0o755)).expect("chmod ty");
+
+        let mut servers = Servers::new(
+            workspace,
+            None,
+            resolve_pyright_refused_then_gone_then_back,
+            false,
+            Vec::new,
+        )
+        .session_indexes_in(Some(a_place_for_session_indexes()));
+        let mut sink = bravebot_core::event::RecordingSink::new();
+        let mut policy = a_policy_that_holds_the_capability(&mut sink);
+
+        let seen: std::cell::RefCell<Vec<PathBuf>> = std::cell::RefCell::new(Vec::new());
+        let mut record = |_: &mut Policy<'_, bravebot_core::event::RecordingSink>,
+                          starting: &Starting<'_>| {
+            seen.borrow_mut().push(starting.resolved.to_path_buf());
+            false
+        };
+
+        // First lookup: Pyright resolves and is declined. Nothing starts.
+        let first = servers.ask(&mut policy, &definition_in(&path), &mut record);
+        assert!(matches!(&first, Err(LspError::Refused { .. })), "{first:?}");
+        assert_eq!(
+            servers.programs(),
+            Vec::<String>::new(),
+            "a decline must not start anything"
+        );
+        assert_eq!(
+            seen.borrow()[0],
+            scratch.join("pyright-langserver"),
+            "the first prompt named the path resolved the first time"
+        );
+
+        // Second lookup: Pyright no longer resolves. The report must still name it, not fall
+        // through to the ty that is genuinely on PATH throughout.
+        let second = servers.ask(&mut policy, &definition_in(&path), &mut record);
+        assert!(
+            matches!(&second, Err(LspError::NoBinary { program, .. }) if program == "pyright-langserver"),
+            "ty must not have been offered in the refused candidate's place: {second:?}"
+        );
+        assert_eq!(
+            seen.borrow().len(),
+            1,
+            "a candidate that cannot be resolved is never put to a person"
+        );
+
+        // Third lookup: Pyright resolves again, at a different path. The approval must be put to
+        // that fresh path rather than the one shown at the first prompt, and approving it starts
+        // Pyright, never ty.
+        let third = servers.ask(
+            &mut policy,
+            &definition_in(&path),
+            &mut |policy, starting| {
+                record(policy, starting);
+                true
+            },
+        );
+        third.expect("the third ask approves the path resolved the third time");
+        assert_eq!(
+            seen.borrow().len(),
+            2,
+            "a candidate that cannot be resolved is not put to a person a second time"
+        );
+        assert_eq!(
+            seen.borrow()[1],
+            scratch.join("moved").join("pyright-langserver"),
+            "the third prompt must resolve pyright-langserver again rather than reuse the path \
+             shown at the first prompt"
+        );
+        assert_eq!(
+            servers.programs(),
+            vec!["pyright-langserver".to_string()],
+            "pyright-langserver started, never ty"
+        );
     }
 
     /// A server starts under the spawn gate, so it cannot overlap the creation of a control channel.
@@ -5283,6 +5822,81 @@ done
         }
     }
 
+    fn resolves_only_pyright(program: &str) -> Option<PathBuf> {
+        (program == "pyright-langserver").then(|| PathBuf::from("/usr/bin").join(program))
+    }
+
+    fn resolves_only_ty(program: &str) -> Option<PathBuf> {
+        (program == "ty").then(|| PathBuf::from("/usr/bin").join(program))
+    }
+
+    fn resolves_pyright_and_ty(program: &str) -> Option<PathBuf> {
+        matches!(program, "pyright-langserver" | "ty")
+            .then(|| PathBuf::from("/usr/bin").join(program))
+    }
+
+    fn resolves_neither_pyright_nor_ty(_: &str) -> Option<PathBuf> {
+        None
+    }
+
+    /// LSP-5: Python's fixed table tries Pyright before `ty`, stopping at the first that answers on
+    /// `PATH`. Table-driven over the four combinations a person's machine can be in: only Pyright,
+    /// only `ty`, both (Pyright wins), and neither, which names both candidates so either is enough
+    /// to fix it.
+    ///
+    /// Every other language still has exactly one candidate, so it is left out: this clause only
+    /// changes Python's resolution.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn python_resolution_is_pyright_first_then_ty() {
+        let pyright = (
+            "pyright-langserver",
+            vec!["--stdio".to_string()],
+            PathBuf::from("/usr/bin/pyright-langserver"),
+        );
+        let ty = (
+            "ty",
+            vec!["server".to_string()],
+            PathBuf::from("/usr/bin/ty"),
+        );
+        for (resolve, expected) in [
+            (
+                resolves_only_pyright as fn(&str) -> Option<PathBuf>,
+                Some(pyright.clone()),
+            ),
+            (resolves_only_ty as fn(&str) -> Option<PathBuf>, Some(ty)),
+            (
+                resolves_pyright_and_ty as fn(&str) -> Option<PathBuf>,
+                Some(pyright),
+            ),
+            (
+                resolves_neither_pyright_nor_ty as fn(&str) -> Option<PathBuf>,
+                None,
+            ),
+        ] {
+            let servers = Servers::new(root(), None, resolve, false, Vec::new);
+            let resolved = servers.resolve_builtin(Language::Python);
+            match expected {
+                Some((program, args, path)) => {
+                    let (got_program, got_args, got_path) =
+                        resolved.unwrap_or_else(|e| panic!("{program} should resolve: {e}"));
+                    assert_eq!(got_program, program);
+                    assert_eq!(got_args, args);
+                    assert_eq!(got_path, path);
+                }
+                None => {
+                    let error = resolved.expect_err("neither candidate is on PATH");
+                    assert!(matches!(&error, LspError::NoBinary { .. }), "{error:?}");
+                    let said = error.to_string();
+                    assert!(said.contains("pyright-langserver"), "{said}");
+                    assert!(said.contains("ty"), "{said}");
+                    assert!(said.contains("is not installed"), "{said}");
+                }
+            }
+        }
+    }
+
     /// A server a person declared, which records how it was started and what it was told.
     ///
     /// The log is named by a variable the declaration sets, so that a line in it is also evidence of
@@ -5940,6 +6554,50 @@ done
             asking.elapsed() < MAX_INDEX_WAIT / 2,
             "a question after the one wait does not wait the bound again"
         );
+        assert!(answer.partial, "a server that never settled says so");
+    }
+
+    /// LSP-7: the generic settlement rule applies the same way to a server started through
+    /// [`Server::launch_candidate`] as to one started through [`Server::launch`]'s table default.
+    ///
+    /// `ty`, which Python now resolves as a fallback, reports its own indexing under a token
+    /// generated per request (`ty-0`, `ty-1`, ...) rather than one fixed in advance, so nothing is
+    /// added to [`says_indexing_finished`]'s list for it: there is no single name to add. What
+    /// settles a server whose completion this crate does not recognise is already general, so this
+    /// pins that launching through the new path does not lose it.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_server_launched_as_a_chosen_candidate_settles_by_the_same_generic_rule() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _launching = LAUNCHING.lock().unwrap_or_else(|held| held.into_inner());
+        let scratch = crate::testutil::Scratch::new("bravebot-lsp-candidate-unrecognised-progress");
+        std::fs::create_dir_all(&*scratch).expect("create the scratch directory");
+        let program = scratch.join("server");
+        std::fs::write(&program, UNSETTLED_BUILTIN_SERVER).expect("write the server");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let file = scratch.join("a.py");
+        std::fs::write(&file, "x = 1\n").expect("write the file");
+
+        let mut server = Server::launch_candidate(
+            Language::Python,
+            "ty",
+            &["server".to_string()],
+            &program,
+            &scratch,
+            &scratch.join("cache"),
+            &[],
+        )
+        .expect("the server starts");
+
+        let bound = Duration::from_millis(500);
+        server.settle_for(bound);
+        assert!(!server.is_indexed(), "no completion was ever reported");
+
+        let answer = server
+            .ask(&definition_in(file.to_str().expect("a utf-8 path")))
+            .expect("the server answers");
         assert!(answer.partial, "a server that never settled says so");
     }
 

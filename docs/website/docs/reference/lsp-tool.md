@@ -72,7 +72,7 @@ that was not just written or edited, and it starts the server after you agree to
 |---|---|
 | Rust | `rust-analyzer` |
 | TypeScript and JavaScript | `typescript-language-server` |
-| Python | `pyright-langserver` |
+| Python | `pyright-langserver`, or `ty server` where Pyright is not installed |
 | Go | `gopls` |
 
 The binary has to be installed and on your `PATH`, in a directory that a program the agent runs cannot
@@ -81,6 +81,14 @@ or a `node_modules/.bin` entry, is reported as not installed. A command written 
 your own choice and is not looked up. A language not in the table has no server until
 you declare one, [below](#declaring-a-server-of-your-own).
 
+**Python tries Pyright first and falls back to `ty`.** If you have `pyright-langserver`, that is what
+starts, exactly as before. If you do not but do have [`ty`](https://github.com/astral-sh/ty), its
+`ty server` command starts instead, and the prompt names it rather than reporting Python as having no
+server. With neither installed, the report says so and names both. Once a server has started for a
+session, it is the one that answers for the rest of it: `ty` disappearing from your `PATH`, with
+Pyright appearing in its place, does not make the running session switch. Starting fresh is what
+would pick Pyright next time.
+
 **A server runs with the access your own shell would give it, and is not confined.** The prompt says
 so in those words: it reads the whole tree and the dependency sources, and starting it runs code
 from your project and its dependencies with your own access. For Rust that means `build.rs` and proc
@@ -88,9 +96,11 @@ macros out of `Cargo.lock` execute, which is code from your dependency tree runn
 tooling builds to answer too. The TypeScript server runs the TypeScript your project carries: it
 looks for `typescript/lib/tsserver.js` under `node_modules`, `.yarn/sdks`, `.pnpm/sdks` or
 `.vscode/pnpify` in the workspace and then in each directory above it, and runs the nearest one
-before its own copy. The Python server runs the `python3` on your `PATH`, which runs the `.pth` files
-of its environment as it starts: with your project's virtual environment active, those come from the
-project's dependencies.
+before its own copy. Pyright runs the `python3` on your `PATH`, which runs the `.pth` files of its
+environment as it starts: with your project's virtual environment active, those come from the
+project's dependencies. `ty`'s own startup access is not documented here in the same detail; it is
+asked about in the same terms as Pyright because it answers the same question, not because the two
+are known to behave alike.
 
 Confinement is not an option withheld here. A server indexes *by* running that build tooling, so a
 profile denying it a subprocess and somewhere to write gives you a server whose index never settles,
