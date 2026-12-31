@@ -2503,6 +2503,14 @@ delegate-stopped-by-planner-narration = the planner stopped this delegate, so it
 # set: it loses its tools and answers with what it has. The figure is a count of tokens.
 delegate-budget-narration = this delegate has spent its budget of { $budget } tokens, so it has to finish with what it has
 
+# Said among a turn's own lines when delegates that were waiting for another one to finish are
+# dropped before they start: the turn has no more tool calls, a person stopped them, the run has
+# reached a limit, or the turn ended with an error. The figure is how many.
+delegation-entries-not-started = { $count ->
+    [one] { $count } delegate that was waiting for another was not started
+   *[other] { $count } delegates that were waiting for another were not started
+    }
+
 # Said among a turn's own lines when the service refused a request that held pictures or PDFs and the
 # turn sends it again with the older ones left out. A fixed sentence: it names no file and no count,
 # and says nothing the service wrote.

@@ -1427,7 +1427,7 @@ struct Working<'scope> {
 /// Both are the driver's: the call is named by the number of its first delegate, and the count is
 /// the planner's own `wake_after` argument, or 1 where it gave none. Nothing a delegate reports
 /// sets or changes either.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct Batch {
     /// The first delegate the call started, which no other call's delegates share.
     pub(crate) lead: DelegateId,
@@ -1436,6 +1436,9 @@ pub(crate) struct Batch {
     /// How many of the call's delegates have to end before the planner is woken, between 1 and
     /// `size`: a figure above `size` is all of them.
     pub(crate) wake_after: usize,
+    /// The call's entries that wait for another, where it has any (DELEGATE-78). `size` counts
+    /// them from the start.
+    pub(crate) chain: Option<crate::chain::Shared>,
 }
 
 impl Batch {
@@ -1447,6 +1450,16 @@ impl Batch {
             lead,
             size,
             wake_after: wake_after.clamp(1, size),
+            chain: None,
+        }
+    }
+
+    /// The batch of a call with entries that wait, which counts them with those started.
+    pub(crate) fn chained(lead: DelegateId, call: crate::chain::Call) -> Self {
+        let (size, wake_after) = (call.size(), call.wake_after());
+        Self {
+            chain: Some(std::rc::Rc::new(std::cell::RefCell::new(call))),
+            ..Self::of_call(lead, size, wake_after)
         }
     }
 
@@ -2053,16 +2066,83 @@ fn a_typed_line_wakes(task: &Task, arrival: &crate::interjections::Arrival, seen
 /// report is read, whatever its label.
 fn a_call_has_enough_ended(delegates: &[Working<'_>]) -> bool {
     delegates.iter().any(|working| {
-        let batch = working.batch;
-        let (left, finished) = delegates
+        let batch = &working.batch;
+        let chain = batch.chain.as_ref().map(|chain| chain.borrow());
+        // `held` counts the finished delegates another entry still waits for: collecting one
+        // starts that entry, so it is not yet an end the planner is asked about (DELEGATE-78).
+        let (left, finished, held) = delegates
             .iter()
             .filter(|other| other.batch.lead == batch.lead)
-            .fold((0usize, 0usize), |(left, finished), other| {
-                (left + 1, finished + usize::from(other.handle.is_finished()))
+            .fold((0usize, 0usize, 0usize), |(left, finished, held), other| {
+                let done = other.handle.is_finished();
+                let waited_for = done
+                    && chain
+                        .as_ref()
+                        .is_some_and(|chain| chain.has_dependents(other.id));
+                (
+                    left + 1,
+                    finished + usize::from(done),
+                    held + usize::from(waited_for),
+                )
             });
-        let ended = batch.size.saturating_sub(left) + finished;
-        finished > 0 && ended >= batch.wake_after
+        let unstarted = chain.as_ref().map_or(0, |chain| chain.unstarted());
+        let dropped = chain.as_ref().map_or(0, |chain| chain.dropped());
+        let released = chain.as_ref().map_or(0, |chain| chain.released());
+        let ended = batch.size.saturating_sub(left + unstarted + dropped) + finished;
+        let counted = ended.saturating_sub(released + held);
+        // With nothing left to start or finish, a count the released ends keep it below is met.
+        let none_left = unstarted == 0 && left == finished;
+        finished > held && (counted >= batch.wake_after || none_left)
     })
+}
+
+/// Whether a delegate another entry waits for has finished, so that collecting it may start that
+/// entry without asking the planner (DELEGATE-78). Which delegate is waited for is the call's own
+/// `after`, and whether its thread has finished is the driver's.
+fn an_entry_can_start(delegates: &[Working<'_>]) -> bool {
+    delegates.iter().any(|working| {
+        working.handle.is_finished()
+            && working
+                .batch
+                .chain
+                .as_ref()
+                .is_some_and(|chain| chain.borrow().has_dependents(working.id))
+    })
+}
+
+/// Each delegate not yet taken back, with the call that started it.
+fn calls_of(delegates: &[Working<'_>]) -> Vec<(bravebot_core::delegate::DelegateId, Batch)> {
+    delegates
+        .iter()
+        .map(|working| (working.id, working.batch.clone()))
+        .collect()
+}
+
+/// Whether a delegate of `before` that has since been taken back is something to ask the planner
+/// about: its end released no waiting entry, and its own call has had as many such ends as its
+/// `wake_after`, or has nothing left to start or finish (DELEGATE-17, DELEGATE-78).
+fn an_end_is_news(
+    before: &[(bravebot_core::delegate::DelegateId, Batch)],
+    delegates: &[Working<'_>],
+) -> bool {
+    before
+        .iter()
+        .filter(|(id, _)| delegates.iter().all(|working| working.id != *id))
+        .any(|(id, batch)| {
+            let chain = batch.chain.as_ref().map(|chain| chain.borrow());
+            if chain.as_ref().is_some_and(|chain| chain.released_by(*id)) {
+                return false;
+            }
+            let left = delegates
+                .iter()
+                .filter(|working| working.batch.lead == batch.lead)
+                .count();
+            let unstarted = chain.as_ref().map_or(0, |chain| chain.unstarted());
+            let dropped = chain.as_ref().map_or(0, |chain| chain.dropped());
+            let released = chain.as_ref().map_or(0, |chain| chain.released());
+            let ended = batch.size.saturating_sub(left + unstarted + dropped);
+            ended.saturating_sub(released) >= batch.wake_after || left + unstarted == 0
+        })
 }
 
 /// Block until the turn has a reason to ask the planner again while its delegates work (DELEGATE-17).
@@ -2096,6 +2176,8 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
     // driver's own tickets.
     pool_waits: bool,
     pool_woke: &dyn Fn() -> bool,
+    // Whether an entry whose dependency finished is waiting for a free place (DELEGATE-78).
+    entry_wants_a_place: bool,
 ) -> bool {
     if delegates.is_empty() && !pool_waits {
         return false;
@@ -2116,6 +2198,12 @@ fn wait_for_a_wake<C: Confirmer, R: Reporter>(
         && !pool_woke()
     {
         if board.is_some_and(|(board, scheduled)| board.target() != scheduled) {
+            waits.end_wait();
+            return true;
+        }
+        if an_entry_can_start(delegates)
+            || (entry_wants_a_place && delegates.iter().any(|working| working.handle.is_finished()))
+        {
             waits.end_wait();
             return true;
         }
@@ -2175,6 +2263,7 @@ fn wait_in_a_run_with_no_reply<C: Confirmer, R: Reporter>(
     scheduled_target: Option<usize>,
     pool_waits: bool,
     pool_woke: &dyn Fn() -> bool,
+    entry_ready: bool,
     beside: tools::Beside,
 ) {
     decline_seen_questions(delegates);
@@ -2188,6 +2277,7 @@ fn wait_in_a_run_with_no_reply<C: Confirmer, R: Reporter>(
         scheduled_target.map(|n| (conversation.board(), n)),
         pool_waits,
         pool_woke,
+        entry_ready,
     );
     settle_questions_without_a_reply(delegates, conversation, reporter, beside);
 }
@@ -2334,6 +2424,10 @@ fn collect_delegates<S: Sink, R: Reporter>(
     {
         let working = delegates.remove(at);
         let lent = working.reviewer.and_then(|(_, budget)| budget);
+        // The entries of its call that wait for another, told below how this one ended.
+        let chain = working.batch.chain.clone();
+        // Its report, kept only where the driver's own record says it finished (DELEGATE-37).
+        let mut finished = None;
         let delegate_end::Joined {
             id,
             limit,
@@ -2411,6 +2505,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                             .board_mut()
                             .finished(id, delegated.report.clone());
                         policy.record_dependency_progress(settled);
+                        finished = Some(delegated.report.clone());
                     }
                 }
                 if policy.swarm() && !conversation.board().is_empty() {
@@ -2637,6 +2732,15 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 reporter,
                 account,
             )?;
+        }
+        if let Some(chain) = chain {
+            for said in chain.borrow_mut().ended(id, finished.as_ref()) {
+                conversation.push_composed_from(
+                    Message::user(said),
+                    Composed::Notice,
+                    Provenance::Driver,
+                );
+            }
         }
         collected += 1;
     }
@@ -3550,6 +3654,9 @@ struct State<'s> {
     /// The place each ready task of the board that names a pool holds in that pool's queue
     /// (DELEGATE-63).
     team_pools: crate::pools::TeamPools,
+    /// The batch of each `spawn_agent` call of this turn that has entries waiting for another
+    /// (DELEGATE-78). Never saved.
+    chains: Vec<Batch>,
     /// The tasks that wait for a slot of a pool, each with the pool and how many of its slots are in
     /// use, until the planner is told.
     pool_waits: Vec<(String, String, usize)>,
@@ -4507,6 +4614,23 @@ where
     {
         said.push_str(crate::delegate::checkout_notice(checkout).trim_end());
     }
+    // What a delegate was handed by reference is said with its task, as its checkout is, so a
+    // compaction that sends the task again sends it too (DELEGATE-79). Each description is the
+    // kernel's: fixed words, a name minted here, the counts and the label.
+    for (place, handed) in (1..).zip(&task.handed) {
+        let slot = conversation.next_reference();
+        let reference = policy
+            .receive_reference(
+                slot,
+                handed,
+                place,
+                task.handed.len(),
+                conversation.quarantine(),
+            )
+            .map_err(|d| TurnError::Precommit(d.to_string()))?;
+        said.push_str("\n\n");
+        said.push_str(&reference.describe());
+    }
     // Nothing was typed, attached or pasted: a provider that requires content in every user
     // message would refuse the request this would otherwise add an empty one to, and the turn
     // already has something to say from the piped input or the context files above. A command
@@ -4623,21 +4747,16 @@ where
     if task.delegate.is_some() {
         conversation.task_given();
     }
-    // The reports of the tasks this task depends on, each in a message of its own and each
-    // through the gate with the label its delegate's context gave it (DELEGATE-40). A report that
-    // read nothing untrusted is shown with the task id and its label named; any other is
-    // quarantined and the delegate is given a reference. Nothing here reads a report.
-    for (id, report) in &task.dependency_reports {
+    // The reports of the tasks this task depends on, or of the delegate this one waited for,
+    // each in a message of its own and each through the gate with the label its delegate's
+    // context gave it (DELEGATE-40, DELEGATE-78). A report that read nothing untrusted is shown
+    // with where it is from and its label named; any other is quarantined and the delegate is
+    // given a reference. Nothing here reads a report.
+    for (from, tool, report) in &task.dependency_reports {
         let slot = conversation.next_reference();
-        let origin = format!("the report of task {id}");
+        let origin = format!("the report of {from}");
         let presented = policy
-            .present(
-                "team_board",
-                slot,
-                &origin,
-                report,
-                conversation.quarantine(),
-            )
+            .present(tool, slot, &origin, report, conversation.quarantine())
             .map_err(|d| TurnError::Precommit(d.to_string()))?;
         // A report the delegate is given in words puts what it held into this context, as a
         // report put into a parent's does.
@@ -4648,13 +4767,10 @@ where
         conversation.push_composed_from(
             Message::user(match &presented {
                 Presentation::Visible(body) => {
-                    format!(
-                        "The report of task {id} (label {}):\n\n{body}",
-                        report.label()
-                    )
+                    format!("The report of {from} (label {}):\n\n{body}", report.label())
                 }
                 Presentation::Quarantined(reference) => format!(
-                    "The report of task {id} (label {}) could not be shown to you.\n\n{}",
+                    "The report of {from} (label {}) could not be shown to you.\n\n{}",
                     report.label(),
                     reference.describe()
                 ),
@@ -5074,6 +5190,7 @@ where
         retry_scope: None,
         scheduled_target: None,
         team_pools: crate::pools::TeamPools::new(crate::pools::Pools::shared()),
+        chains: Vec::new(),
         pool_waits: Vec::new(),
         swarm_record: task.swarm_record.clone(),
         swarm_record_tried: false,
@@ -5114,6 +5231,21 @@ where
                 &mut state.worked,
                 state.steps,
                 state.beside,
+            );
+        }
+        // A turn that ends this way reaches no further start, so an entry whose dependency has
+        // finished is dropped here and said to be (DELEGATE-78).
+        if let Err(error) = &result {
+            let why = match error {
+                TurnError::Cancelled { .. } => "the turn was stopped.",
+                TurnError::LimitReached(_) => "the run has reached its limit.",
+                _ => "the turn ended with an error.",
+            };
+            round_steps::drop_waiting_entries(
+                &mut state,
+                &mut *channels.conversation,
+                &mut channels.reporter,
+                why,
             );
         }
         result
@@ -5404,7 +5536,7 @@ where
     });
     let mut reschedule = false;
     let completion = loop {
-        let outstanding = delegates.len();
+        let outstanding = calls_of(delegates);
         round_steps::before_a_request(
             inputs,
             plan,
@@ -5417,7 +5549,6 @@ where
             waits,
             &mut grown,
         )?;
-        let collected = delegates.len() != outstanding;
         // Whatever finished was recorded by the collection above. A person is asked about a
         // producer and reviewer that have both finished, so the tasks that answer holds back start
         // before this request goes out or stay waiting (DELEGATE-38, DELEGATE-50).
@@ -5458,9 +5589,29 @@ where
         );
         // Said once, here, where the conversation holds no tool call that has not been answered.
         round_steps::tell_of_refused_tasks(state, conversation);
+        // An entry whose dependency the collection above recorded as finished starts here, before
+        // any request, so the planner is not asked between the two (DELEGATE-78).
+        let entry_refused = round_steps::start_waiting_entries(
+            scope,
+            inputs,
+            plan,
+            state,
+            match &grown {
+                Some((system, _)) => system,
+                None => &plan.system,
+            },
+            policy,
+            conversation,
+            reporter,
+            delegates,
+            confirming,
+            reporting,
+            recording,
+        );
+        let news = entry_refused || an_end_is_news(&outstanding, delegates);
         // A target edit alone gives the scheduler work, not the planner. Resume the
         // interrupted wait unless a delegate also finished while we were scheduling.
-        if resumes_the_wait(reschedule, collected, delegates) {
+        if resumes_the_wait(reschedule, news, delegates) {
             reschedule = wait_for_a_wake(
                 delegates,
                 task,
@@ -5471,6 +5622,7 @@ where
                 state.scheduled_target.map(|n| (conversation.board(), n)),
                 state.team_pools.has_tickets(),
                 &|| state.team_pools.granted_since_start_pass(),
+                round_steps::an_entry_is_ready(state),
             );
             if !reschedule {
                 waits.end_wait();
@@ -5498,6 +5650,7 @@ where
                     state.scheduled_target,
                     state.team_pools.has_tickets(),
                     &|| state.team_pools.granted_since_start_pass(),
+                    round_steps::an_entry_is_ready(state),
                     state.beside,
                 );
                 continue;
@@ -7538,6 +7691,7 @@ mod tests {
                 None,
                 false,
                 &|| false,
+                false,
             );
             assert!(!rescheduled, "a question is not a board change");
 
@@ -7603,6 +7757,7 @@ mod tests {
                 None,
                 false,
                 &|| false,
+                false,
                 tools::Beside::every(),
             );
             assert!(
@@ -7614,6 +7769,165 @@ mod tests {
                 "the wait ended with the asker still parked"
             );
             assert_eq!(conversation.messages().len(), 1, "told once");
+        });
+    }
+
+    /// A delegate of `batch` whose thread ends once its sender is dropped.
+    fn a_delegate_of<'scope>(
+        scope: &'scope std::thread::Scope<'scope, '_>,
+        id: u32,
+        batch: &super::Batch,
+    ) -> (Working<'scope>, mpsc::Sender<()>) {
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let seeded = a_seed();
+        let seeded_for_worker = seeded.clone();
+        let handle = scope.spawn(move || {
+            go_rx.recv_timeout(Duration::from_secs(10)).ok();
+            (
+                crate::delegate::Ended {
+                    delegated: Err(TurnError::Cancelled { attempts: None }),
+                    vouched: seeded_for_worker,
+                    notices: Vec::new(),
+                    rounds: 0,
+                    took: Duration::ZERO,
+                    worked: Default::default(),
+                    ran_on: None,
+                    reviewed: None,
+                },
+                crate::outcome::Spent::default(),
+                Vec::new(),
+                Vec::new(),
+            )
+        });
+        let working = Working {
+            join_started: None,
+            kind: "reader".to_string(),
+            id: DelegateId::nth(id),
+            reviewer: None,
+            validated: false,
+            seeded,
+            checkout: None,
+            rounds: 60,
+            budget: None,
+            stop: Default::default(),
+            batch: batch.clone(),
+            handle,
+        };
+        (working, go_tx)
+    }
+
+    /// DELEGATE-78, DELEGATE-17. A call of `[A, B after 1, C, D]` with `wake_after` 2: A's end
+    /// releases B and is not counted, so C's end alone neither wakes the turn nor is news, though
+    /// both are taken back in one pass. D's end is the second counted one.
+    ///
+    /// Rejects: counting the releasing end towards `wake_after`, and deciding news from how many
+    /// delegates one pass took back.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn an_end_that_released_an_entry_does_not_count_towards_wake_after() {
+        std::thread::scope(|scope| {
+            let ids = [1, 3, 4].map(DelegateId::nth);
+            let call = crate::chain::Call::new(
+                serde_json::Value::Null,
+                None,
+                2,
+                4,
+                &[(0, ids[0]), (2, ids[1]), (3, ids[2])],
+                &[(1, 0)],
+            );
+            let batch = super::Batch::chained(ids[0], call);
+            let chain = batch.chain.clone().expect("a chained call");
+            let (a, a_go) = a_delegate_of(scope, 1, &batch);
+            let (c, c_go) = a_delegate_of(scope, 3, &batch);
+            let (d, d_go) = a_delegate_of(scope, 4, &batch);
+            let mut delegates = vec![a, c, d];
+            let before = calls_of(&delegates);
+
+            drop((a_go, c_go));
+            while !(delegates[0].handle.is_finished() && delegates[1].handle.is_finished()) {
+                std::thread::yield_now();
+            }
+            let taken: Vec<_> = delegates.drain(..2).collect();
+            chain.borrow_mut().ended(
+                ids[0],
+                Some(&bravebot_core::Labelled::trusted(String::new())),
+            );
+            chain.borrow_mut().started(1, DelegateId::nth(2));
+            let (b, b_go) = a_delegate_of(scope, 2, &batch);
+            delegates.push(b);
+            assert!(
+                !an_end_is_news(&before, &delegates),
+                "the planner is asked with one counted end of two"
+            );
+            assert!(!a_call_has_enough_ended(&delegates));
+
+            let before = calls_of(&delegates);
+            drop(d_go);
+            while !delegates[0].handle.is_finished() {
+                std::thread::yield_now();
+            }
+            assert!(a_call_has_enough_ended(&delegates));
+            let last = delegates.remove(0);
+            assert!(an_end_is_news(&before, &delegates));
+
+            drop(b_go);
+            for working in taken.into_iter().chain(delegates).chain([last]) {
+                working.handle.join().expect("the delegate ends");
+            }
+        });
+    }
+
+    /// DELEGATE-78, DELEGATE-17. A call of `[A, B after 1, C, D]` with `wake_after` 2 whose A
+    /// does not finish: B is dropped and is not an ended delegate, so A's end alone neither wakes
+    /// the turn nor is news, and C's end is the second.
+    ///
+    /// Rejects: counting an entry that was dropped as a delegate that ended.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_dropped_entry_does_not_count_towards_wake_after() {
+        std::thread::scope(|scope| {
+            let ids = [1, 3, 4].map(DelegateId::nth);
+            let call = crate::chain::Call::new(
+                serde_json::Value::Null,
+                None,
+                2,
+                4,
+                &[(0, ids[0]), (2, ids[1]), (3, ids[2])],
+                &[(1, 0)],
+            );
+            let batch = super::Batch::chained(ids[0], call);
+            let chain = batch.chain.clone().expect("a chained call");
+            let (a, a_go) = a_delegate_of(scope, 1, &batch);
+            let (c, c_go) = a_delegate_of(scope, 3, &batch);
+            let (d, d_go) = a_delegate_of(scope, 4, &batch);
+            let mut delegates = vec![a, c, d];
+            let before = calls_of(&delegates);
+
+            drop(a_go);
+            while !delegates[0].handle.is_finished() {
+                std::thread::yield_now();
+            }
+            let first = delegates.remove(0);
+            chain.borrow_mut().ended(ids[0], None);
+            assert!(
+                !an_end_is_news(&before, &delegates),
+                "the planner is asked with one end of two"
+            );
+            assert!(!a_call_has_enough_ended(&delegates));
+
+            let before = calls_of(&delegates);
+            drop(c_go);
+            while !delegates[0].handle.is_finished() {
+                std::thread::yield_now();
+            }
+            assert!(a_call_has_enough_ended(&delegates));
+            let second = delegates.remove(0);
+            assert!(an_end_is_news(&before, &delegates));
+
+            drop(d_go);
+            for working in [first, second].into_iter().chain(delegates) {
+                working.handle.join().expect("the delegate ends");
+            }
         });
     }
 
@@ -7685,6 +7999,7 @@ mod tests {
                 None,
                 false,
                 &|| false,
+                false,
             );
             assert!(
                 began.elapsed() < Duration::from_secs(5),
@@ -10573,6 +10888,7 @@ mod tests {
                     None,
                     false,
                     &|| false,
+                    false,
                 );
                 collected = collect_delegates(
                     &mut delegates,
@@ -10677,7 +10993,7 @@ mod tests {
             let call = Batch::of_call(DelegateId::nth(1), 2, 2);
             let lone = Batch::of_call(DelegateId::nth(3), 1, 1);
             let mut delegates: Vec<Working<'_>> = [
-                (1, quarantined, call, one_rx),
+                (1, quarantined, call.clone(), one_rx),
                 (2, visible, call, two_rx),
                 (
                     3,

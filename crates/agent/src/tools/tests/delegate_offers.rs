@@ -607,6 +607,46 @@ fn a_server_list_that_is_not_a_list_of_names_is_refused() {
     }
 }
 
+/// DELEGATE-78, AGENT-3. A call with a waiting entry says when the planner is asked again from
+/// its count and all its delegates, the waiting ones included, and that an end which only starts
+/// an entry does not count.
+///
+/// Rejects: a sentence that is the same whatever the count, one that counts only the delegates
+/// started with the call, and one that drops the line from the user.
+#[test]
+fn a_call_with_a_waiting_entry_says_when_the_planner_is_asked_again_from_its_count() {
+    let caveat = "An end that only starts a waiting entry does not count towards that and does \
+                  not ask you.";
+    for (wake_after, when) in [
+        (
+            1,
+            "the turn asks you again when the first report is in, while the others keep working, \
+             and again as each of the rest reports.",
+        ),
+        (
+            2,
+            "the turn asks you again when 2 of them have reported, while the others keep \
+             working, and again as each of the rest reports.",
+        ),
+        (
+            3,
+            "the turn asks you again when all 3 have reported, and not before unless a line from \
+             the user arrives or another call's delegates wake it.",
+        ),
+    ] {
+        let ran = fan_out(&json!({
+            "kind": "reader", "task": "t", "wake_after": wake_after,
+            "each": [{"task": "a"}, {"task": "b", "after": 1}, {"task": "c"}]
+        }));
+        assert!(!ran.failed, "{}", ran.told);
+        assert!(
+            ran.told.contains(&format!("{when} {caveat}")),
+            "{wake_after}: {}",
+            ran.told
+        );
+    }
+}
+
 /// DELEGATE-17 and AGENT-3. The result of a call says when the planner is asked again from the
 /// call's own count, so a planner that asked to be woken after all of a batch is not told it
 /// will be asked as each report arrives.
@@ -1202,7 +1242,7 @@ fn a_delegate_a_board_task_starts_is_reported_with_no_spawning_call() {
     let started = with_tools(&workspace, |tools| {
         start_task(&mut policy, tools, &mut reporter, "reader", None, "x", &[])
     });
-    assert!(matches!(started, TaskStart::Started(_)));
+    assert!(matches!(started, TaskStart::Started(..)));
     assert_eq!(reporter.delegated.len(), 1);
     assert_eq!(reporter.delegated[0].spawned_by, None);
 }
@@ -1824,8 +1864,9 @@ fn a_goal_that_is_not_a_condition_is_refused_and_starts_nothing() {
 
 /// DELEGATE-66, DELEGATE-70. A goal named for a definition that gives its answer a shape is
 /// refused in words that name the accepted form, and the same call without the goal starts.
-/// Rejects: a handler that carries the goal onto a one-request delegate, and one that refuses the
-/// definition whatever the call says.
+/// Rejects: a handler that carries the goal onto a one-request delegate, one that refuses the
+/// definition whatever the call says, and one that hands the gate the call as an entry of `each`,
+/// which names an entry the call did not write.
 #[test]
 fn a_goal_for_an_answer_shaped_definition_is_refused_in_the_call() {
     let (goals, told, failed) =
@@ -1834,6 +1875,10 @@ fn a_goal_for_an_answer_shaped_definition_is_refused_in_the_call() {
     assert!(
         told.contains("shaper") && told.contains("leave goal out"),
         "{told}"
+    );
+    assert!(
+        !told.contains("each"),
+        "the call wrote no each, so the refusal names no entry: {told}"
     );
     let (goals, told, failed) = goals_of(&json!({"kind": "shaper", "task": "x"}));
     assert!(!failed && goals == [None], "{told}");
@@ -2147,7 +2192,7 @@ fn each_delegate_is_told_the_shared_task_followed_by_its_own_entry() {
     let proof = policy.authorise_display_release("what a delegate was asked to do");
     let told: Vec<String> = tasks
         .into_iter()
-        .map(|task| task.declassify(&proof))
+        .map(|entry| entry.task.declassify(&proof))
         .collect();
     assert_eq!(
         told,
@@ -2433,12 +2478,1172 @@ fn the_names_a_delegate_is_told_it_cannot_call_are_the_names_dispatch_refuses() 
 fn a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them() {
     let bounded = [Some(2_000_000), Some(2_000_000)];
     let one_unbounded = [Some(2_000_000), None];
-    assert_eq!(budget_sentence(None, 2, &[], &bounded, true), None);
-    assert_eq!(budget_sentence(None, 2, &[], &one_unbounded, true), None);
-    let said = budget_sentence(None, 2, &[], &bounded, false)
+    assert_eq!(budget_sentence(None, 2, true, &[], &bounded, true), None);
+    assert_eq!(
+        budget_sentence(None, 2, true, &[], &one_unbounded, true),
+        None
+    );
+    let said = budget_sentence(None, 2, true, &[], &bounded, false)
         .expect("no budget of its own is told the sum");
     assert!(said.contains("may spend at most 4000000 tokens"), "{said}");
-    let said = budget_sentence(None, 2, &[], &one_unbounded, false)
+    let said = budget_sentence(None, 2, true, &[], &one_unbounded, false)
         .expect("no budget of its own is told it is unbounded");
     assert!(said.contains("is not bounded"), "{said}");
+}
+
+/// One delegate a fan-out started, as the spec it was seeded with says.
+#[derive(Debug, PartialEq)]
+struct Started {
+    definition: String,
+    task: String,
+    model: Option<String>,
+    effort: Option<String>,
+    budget: Option<u64>,
+}
+
+/// What one `spawn_agent` call did, from a fresh policy that may delegate to a `migrator`
+/// definition budgeted at a million tokens.
+struct FannedOut {
+    failed: bool,
+    told: String,
+    started: Vec<Started>,
+    shown: usize,
+    /// The checkouts the call made and the ones it removed, as the trail records them
+    /// (CHECKOUT-19), each the path after "made " or "removed ".
+    made: Vec<String>,
+    removed: Vec<String>,
+}
+
+fn fan_out(arguments: &Value) -> FannedOut {
+    fan_out_in(arguments, false)
+}
+
+fn fan_out_in(arguments: &Value, repository: bool) -> FannedOut {
+    fan_out_bounded(arguments, repository, None)
+}
+
+/// [`fan_out`], in a git repository with one commit when `repository` is set, and with a `builder`
+/// definition beside `migrator` that asks for a checkout of its own (CHECKOUT-2), which a call
+/// outside a repository cannot be given. `bound` is the turn's `max_running_delegates`
+/// (DELEGATE-7), where one is set.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture builds the repository, the policy, the definitions and the trail it reads back"
+)]
+fn fan_out_bounded(arguments: &Value, repository: bool, bound: Option<u32>) -> FannedOut {
+    use super::arguments::{Scratch, with_tools};
+    use bravebot_core::capability::{Capability, CapabilitySet};
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+    use bravebot_core::policy::{ReleasePlan, Routing};
+
+    let scratch = Scratch::new("delegate-each-entries");
+    if repository {
+        std::fs::write(scratch.path.join("a.txt"), "a\n").expect("a file to commit");
+        for line in [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "a.txt"],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "one",
+            ],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(line)
+                .current_dir(&scratch.path)
+                .status()
+                .expect("git runs");
+            assert!(status.success(), "git {line:?}");
+        }
+    }
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", "fan a task out");
+    let mut sink = RecordingSink::new();
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead, Capability::ShellExec]),
+        &mut sink,
+    )
+    .expect("policy")
+    .with_delegate_bound(bound);
+    let mut definitions = Definitions::default();
+    definitions.insert(
+        Definition::from_file(
+            "migrator",
+            "a staged refactor",
+            Kind::Reader,
+            None,
+            "",
+            ".bravebot/agents/migrator.md",
+        )
+        .with_budget(1_000_000),
+    );
+    if repository {
+        // A checkout is made only of a repository whose .git this session trusts (CHECKOUT-4).
+        let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+        trust.trust(".");
+        policy = policy.with_trust(trust);
+    }
+    definitions.insert(
+        Definition::from_file(
+            "builder",
+            "builds in a checkout",
+            Kind::Checker,
+            None,
+            "",
+            ".bravebot/agents/builder.md",
+        )
+        .with_checkout(),
+    );
+    policy.install_delegates(definitions);
+    policy.install_model_names(tier_words());
+    let mut reporter = crate::report::RecordingReporter::default();
+    let produced = with_tools(&workspace, |tools| {
+        spawn_agent(&mut policy, tools, &mut reporter, arguments, None)
+    });
+    let proof = policy.authorise_display_release("test inspects the tool result");
+    let told = produced.text.clone().declassify(&proof);
+    drop(policy);
+    let checkouts = |did: &str| -> Vec<String> {
+        sink.events()
+            .iter()
+            .filter_map(|event| match event {
+                bravebot_core::event::Event::GatePassed {
+                    gate: "checkout",
+                    detail,
+                } => detail.strip_prefix(did).map(str::to_string),
+                _ => None,
+            })
+            .collect()
+    };
+    FannedOut {
+        failed: produced.failed,
+        told,
+        started: produced
+            .delegate
+            .iter()
+            .map(|(_, seeded)| Started {
+                definition: seeded.spec.definition().to_string(),
+                task: seeded.spec.task().to_string(),
+                model: seeded.spec.model().map(str::to_string),
+                effort: seeded.spec.effort().map(str::to_string),
+                budget: seeded.spec.budget(),
+            })
+            .collect(),
+        shown: reporter.delegated.len(),
+        made: checkouts("made "),
+        removed: checkouts("removed "),
+    }
+}
+
+/// The call was refused with this sentence at its start and no delegate was started or shown.
+fn assert_refused_starting_none(arguments: &Value, refusal: &str) {
+    let ran = fan_out(arguments);
+    assert!(ran.failed, "{arguments}: {}", ran.told);
+    assert!(
+        ran.told.starts_with(refusal),
+        "{arguments}: wanted {refusal:?}, was told {:?}",
+        ran.told
+    );
+    assert!(
+        ran.started.is_empty(),
+        "{arguments}: a delegate was started: {:?}",
+        ran.started
+    );
+    assert_eq!(ran.shown, 0, "{arguments}: a delegate was shown");
+}
+
+/// AGENT-5. An entry of `each` that is an object names its own `kind` and `task`, so one call starts
+/// delegates of different kinds on different tasks, each told the shared task and then its own.
+/// Rejects: an implementation that reads only the string form of an entry, one that starts every
+/// delegate as the call's kind whatever its entry names, and one that gives every delegate the
+/// first entry's task.
+#[test]
+fn each_entry_object_starts_delegates_of_different_kinds() {
+    let ran = fan_out(&json!({
+        "kind": "reader",
+        "task": "SHARED",
+        "each": [
+            {"kind": "reader", "task": "look at the code"},
+            {"kind": "checker", "task": "run the tests"}
+        ]
+    }));
+    assert!(!ran.failed, "{}", ran.told);
+    assert_eq!(
+        ran.started
+            .iter()
+            .map(|started| (started.definition.as_str(), started.task.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("reader", "SHARED\n\nlook at the code"),
+            ("checker", "SHARED\n\nrun the tests"),
+        ]
+    );
+    assert_eq!(ran.shown, 2, "both delegates were put on the screen");
+}
+
+/// AGENT-5. A field an entry leaves out is the call's: an entry naming only a kind runs on the
+/// call's model, effort and budget, and an entry naming nothing but a task runs as the call's
+/// kind. Rejects: an implementation that gives an object entry no model, effort or budget of the
+/// call's, and one that takes an omitted `kind` for no kind.
+#[test]
+fn each_entry_omitted_fields_take_the_calls_values() {
+    let ran = fan_out(&json!({
+        "kind": "checker",
+        "task": "SHARED",
+        "each": [{"task": "one"}, {"kind": "reader"}],
+        "model": "opus",
+        "effort": "high",
+        "budget": "500k"
+    }));
+    assert!(!ran.failed, "{}", ran.told);
+    let call = (
+        Some("opus".to_string()),
+        Some("high".to_string()),
+        Some(500_000),
+    );
+    assert_eq!(
+        ran.started
+            .iter()
+            .map(|started| (
+                started.model.clone(),
+                started.effort.clone(),
+                started.budget
+            ))
+            .collect::<Vec<_>>(),
+        [call.clone(), call]
+    );
+    assert_eq!(
+        ran.started
+            .iter()
+            .map(|started| (started.definition.as_str(), started.task.as_str()))
+            .collect::<Vec<_>>(),
+        [("checker", "SHARED\n\none"), ("reader", "SHARED")],
+        "an entry naming no task is told the shared task alone, and one naming no kind is the call's"
+    );
+}
+
+/// AGENT-5. An entry that is a string is added to the shared task, as the `task` of an object
+/// entry is, so an object whose only field is the same text is told the same thing. Rejects: an
+/// implementation that does not add a string entry to the task, or that tells it instead of the
+/// shared task, and one that gives a string entry another kind than the call's.
+#[test]
+fn each_entry_string_is_added_to_the_task() {
+    let ran = fan_out(&json!({
+        "kind": "reader", "task": "SHARED", "each": ["first", {"task": "second"}, "third"]
+    }));
+    assert!(!ran.failed, "{}", ran.told);
+    assert_eq!(
+        ran.started
+            .iter()
+            .map(|started| (started.definition.as_str(), started.task.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("reader", "SHARED\n\nfirst"),
+            ("reader", "SHARED\n\nsecond"),
+            ("reader", "SHARED\n\nthird"),
+        ]
+    );
+}
+
+/// AGENT-5. An entry naming a key an entry may not set is refused with the key and the entry's
+/// position, 1-based, and no delegate starts, though an entry before it is well formed. Rejects:
+/// an implementation that ignores a key it does not know, one that refuses only after starting
+/// the entries before it, and a refusal that does not say which entry or which key.
+#[test]
+fn each_entry_with_unknown_key_is_refused_naming_it_and_starts_none() {
+    assert_refused_starting_none(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"task": "a"}, {"task": "b", "colour": "red"}]
+        }),
+        "error: entry 2 of 'each' names 'colour', which an entry may not set; \
+         an entry may set task, kind, model, effort, budget, after",
+    );
+    assert_refused_starting_none(
+        &json!({"kind": "reader", "task": "t", "each": [{"kind": "reader", "colour": 1}, "b"]}),
+        "error: entry 1 of 'each' names 'colour'",
+    );
+}
+
+/// DELEGATE-78, AGENT-5. `after` names an earlier entry of the same list by its place, so a name
+/// that is the entry itself, a later one, 0, outside the list or no whole number refuses the
+/// whole call naming the entry, and nothing starts. No cycle can then be written.
+///
+/// Rejects: accepting any entry of the list, which lets two wait for each other, and one that
+/// starts the earlier entries before refusing the later one.
+#[test]
+fn an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none() {
+    for named in [
+        json!(2),
+        json!(3),
+        json!(0),
+        json!(9),
+        json!(-1),
+        json!(1.5),
+        json!("1"),
+        json!([1]),
+    ] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "reader", "task": "t",
+                "each": ["a", {"task": "b", "after": named}, "c"]
+            }),
+            "error: entry 2 of 'each' must give 'after' as the position in 'each', counting \
+             from 1, of an earlier entry",
+        );
+    }
+    assert_refused_starting_none(
+        &json!({"kind": "reader", "task": "t", "each": [{"after": 1}, "b"]}),
+        "error: entry 1 of 'each' must give 'after'",
+    );
+}
+
+/// DELEGATE-78, DELEGATE-7. A waiting entry may follow a refused one, so the refused entries are
+/// named by number, and an entry waiting on a refused one is counted with them.
+///
+/// Rejects: "the last one" beside an entry that starts later, and telling the planner an entry
+/// will start when the one it waits for never did.
+#[test]
+fn entries_refused_beside_waiting_ones_are_named_by_number() {
+    let ran = fan_out_bounded(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"task": "a"}, {"task": "b"}, {"task": "c", "after": 1}]
+        }),
+        false,
+        Some(1),
+    );
+    assert_eq!(ran.started.len(), 1, "{}", ran.told);
+    assert!(
+        ran.told
+            .contains("Entry 2 of 'each' was not started, refused:"),
+        "{}",
+        ran.told
+    );
+    assert!(!ran.told.contains("The last one"), "{}", ran.told);
+    assert!(ran.told.contains("Entry 3 has not started"), "{}", ran.told);
+
+    let ran = fan_out_bounded(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"task": "a"}, {"task": "b"}, {"task": "c", "after": 2}]
+        }),
+        false,
+        Some(1),
+    );
+    assert_eq!(ran.started.len(), 1, "{}", ran.told);
+    assert!(
+        ran.told.contains("The other 2 were not started"),
+        "{}",
+        ran.told
+    );
+    assert!(!ran.told.contains("has not started"), "{}", ran.told);
+}
+
+/// DELEGATE-78, DELEGATE-79, DELEGATE-66. A definition with an answer shape holds no references
+/// and is given no earlier report, so a call that would give it either starts no delegate.
+///
+/// Rejects: starting it and dropping what it was handed, and refusing the definition where it is
+/// given neither.
+#[test]
+fn an_answer_shaped_definition_that_waits_for_an_entry_is_refused_and_starts_none() {
+    let (goals, told, failed) = goals_of(&json!({
+        "kind": "reader", "task": "x",
+        "each": [{"task": "a"}, {"kind": "shaper", "task": "b", "after": 1}]
+    }));
+    assert!(failed && goals.is_empty(), "{told}");
+    assert!(
+        told.contains("shaper") && told.contains("entry 2 of 'each'"),
+        "{told}"
+    );
+    let (goals, told, failed) = goals_of(&json!({
+        "kind": "reader", "task": "x",
+        "each": [{"task": "a"}, {"kind": "shaper", "task": "b"}]
+    }));
+    assert!(!failed && goals.len() == 2, "{told}");
+}
+
+/// DELEGATE-78, AGENT-11. A call with a waiting entry still says what its delegates may spend: the
+/// sum for those started now, and which of them the total lowered.
+///
+/// Rejects: saying nothing of either because one entry has not been gated.
+#[test]
+fn a_call_with_a_waiting_entry_is_told_the_budgets_of_the_entries_started_now() {
+    let ran = fan_out(&json!({
+        "kind": "migrator", "task": "t",
+        "each": [{"task": "a"}, {"task": "b", "after": 1}]
+    }));
+    assert!(
+        ran.told
+            .contains("the delegates started now may spend at most 1000000 tokens"),
+        "{}",
+        ran.told
+    );
+    let ran = fan_out(&json!({
+        "kind": "migrator", "task": "t", "total_budget": "100k",
+        "each": [{"task": "a"}, {"task": "b", "after": 1}]
+    }));
+    assert!(
+        ran.told.contains("it lowered the bound of entry 1."),
+        "{}",
+        ran.told
+    );
+}
+
+/// DELEGATE-78, AGENT-11. A waiting entry is not started by the call, holds no checkout yet, and
+/// its share of `total_budget` was set aside when the call was made.
+///
+/// Rejects: starting it at once, making its checkout with the others, so it would not hold what
+/// was written while it waited, and dividing the total over the started entries alone.
+#[test]
+fn a_waiting_entry_is_not_started_or_checked_out_and_keeps_its_share() {
+    let ran = fan_out_in(
+        &json!({
+            "kind": "checker", "task": "t", "isolation": "checkout", "total_budget": "100k",
+            "each": [{"task": "a"}, {"task": "b", "after": 1}]
+        }),
+        true,
+    );
+    assert!(!ran.failed, "{}", ran.told);
+    let budgets: Vec<Option<u64>> = ran.started.iter().map(|one| one.budget).collect();
+    assert_eq!(budgets, [Some(50_000)], "{}", ran.told);
+    assert_eq!(ran.made.len(), 1, "{:?}", ran.made);
+    assert!(ran.removed.is_empty(), "{:?}", ran.removed);
+    assert!(
+        ran.told
+            .contains("Entry 2 has not started: the driver starts it when entry 1, delegate d1,"),
+        "{}",
+        ran.told
+    );
+}
+
+/// AGENT-5. An entry naming a kind that is not offered is refused naming the entry, the kind and
+/// the kinds there are, and none starts, though the entry before it names a good kind. Rejects: an
+/// implementation that checks an entry's kind only when it reaches that entry's delegate, which
+/// starts the first and refuses the rest, and one that falls back to the call's kind.
+#[test]
+fn each_entry_with_unknown_kind_is_refused_naming_it_and_starts_none() {
+    assert_refused_starting_none(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"task": "a", "kind": "checker"}, {"task": "b", "kind": "nonesuch"}]
+        }),
+        "refused: entry 2 of 'each' names no kind of delegate called 'nonesuch'; the kinds are",
+    );
+    assert_refused_starting_none(
+        &json!({"kind": "reader", "task": "t", "each": [{"task": "a"}, {"kind": 7}]}),
+        "error: entry 2 of 'each' must give 'kind' as the name of a kind",
+    );
+}
+
+/// DELEGATE-3, AGENT-5. A plain `spawn_agent` call, with no `each`, naming a kind that is not
+/// offered is refused with the line that a definition written during the turn is offered from the
+/// next one, though the call's kind is compared before the delegate asked about. Rejects: a
+/// pre-check of the call's kind whose refusal drops that line.
+#[test]
+fn a_plain_call_naming_an_unknown_kind_is_told_a_new_definition_is_offered_next_turn() {
+    let ran = fan_out(&json!({"kind": "nonesuch", "task": "t"}));
+    assert!(ran.failed, "{}", ran.told);
+    assert!(
+        ran.told.contains(bravebot_core::policy::NEXT_TURN),
+        "{}",
+        ran.told
+    );
+    assert!(ran.started.is_empty(), "{:?}", ran.started);
+}
+
+/// AGENT-5. The kind of the call is what an entry without a kind of its own starts as, so a call
+/// whose kind is not offered is refused before any delegate starts when an entry inherits it,
+/// though the first entry names a good kind of its own. Rejects: a gate that is given only the
+/// kind of the entry it gates, which starts the first delegate and refuses the second.
+#[test]
+fn a_call_kind_that_is_not_offered_and_is_inherited_by_an_entry_starts_none() {
+    assert_refused_starting_none(
+        &json!({"kind": "nonesuch", "task": "t", "each": [{"kind": "reader"}, "b"]}),
+        "refused: there is no kind of delegate called 'nonesuch'; the kinds are",
+    );
+    assert_refused_starting_none(
+        &json!({"kind": "nonesuch", "task": "t", "each": [{"kind": "reader"}, {"task": "b"}]}),
+        "refused: there is no kind of delegate called 'nonesuch'; the kinds are",
+    );
+    // Every entry names a kind, so nothing inherits the call's, and both delegates start.
+    let ran = fan_out(&json!({
+        "kind": "nonesuch", "task": "t",
+        "each": [{"kind": "reader"}, {"kind": "checker"}]
+    }));
+    assert!(!ran.failed, "{}", ran.told);
+    assert_eq!(ran.started.len(), 2);
+}
+
+/// AGENT-5, AGENT-9. An entry naming a model outside the set a call may name is refused naming the
+/// entry and the model, and none starts, though the entry before it names a good one. Rejects: an
+/// implementation that checks an entry's model only when it reaches that entry's delegate, and one
+/// that lets an entry name any model the call could not.
+#[test]
+fn each_entry_with_model_outside_the_set_is_refused_and_starts_none() {
+    assert_refused_starting_none(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"task": "a", "model": "opus"}, {"task": "b", "model": "gpt-9"}]
+        }),
+        "refused: entry 2 of 'each' names no model that a call may name, 'gpt-9'; the names are",
+    );
+}
+
+/// AGENT-5, DELEGATE-29. An entry's budget replaces the call's for that delegate and can only lower
+/// the definition's figure, as a call's can. Rejects: an entry's figure that raises a definition's,
+/// an entry that ignores its own figure for the call's, and one that lets the call's figure win
+/// over the entry's.
+#[test]
+fn each_entry_budget_above_the_definition_only_lowers() {
+    let ran = fan_out(&json!({
+        "kind": "migrator", "task": "t", "budget": "400k",
+        "each": [
+            {"budget": "9m"},
+            {"budget": "250k"},
+            {"task": "no figure of its own"},
+            {"kind": "reader", "budget": 300000}
+        ]
+    }));
+    assert!(!ran.failed, "{}", ran.told);
+    assert_eq!(
+        ran.started
+            .iter()
+            .map(|started| started.budget)
+            .collect::<Vec<_>>(),
+        [Some(1_000_000), Some(250_000), Some(400_000), Some(300_000)],
+        "above the definition's figure it is the definition's, below it the entry's, none the \
+         call's, and a kind with no figure takes the entry's"
+    );
+}
+
+/// DELEGATE-69. A call with no `each` whose `total_budget` lowers its delegate's bound is told so
+/// without an entry. Rejects: a sentence that numbers the one delegate as an entry of an `each`
+/// the call did not write, and one that says no bound was lowered.
+#[test]
+fn a_lowered_bound_of_a_call_without_each_names_no_entry() {
+    let ran = fan_out(&json!({"kind": "migrator", "task": "t", "total_budget": "100k"}));
+    assert!(!ran.failed, "{}", ran.told);
+    assert!(
+        ran.told.contains("It lowered the delegate's bound.") && !ran.told.contains("'each'"),
+        "{}",
+        ran.told
+    );
+}
+
+/// AGENT-5, DELEGATE-29. An entry whose budget is not a count of tokens is refused naming the entry
+/// and the field, and none starts, though the entry before it is well formed. Rejects: an
+/// implementation that reads a bad figure as no budget, one that refuses it at its own delegate
+/// after starting the first, and one that takes the entry's figure from the call's text.
+#[test]
+fn each_entry_with_bad_budget_is_refused_and_starts_none() {
+    for malformed in [json!(0), json!("lots"), json!(true), json!(1.5)] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "reader", "task": "t",
+                "each": [{"task": "a", "budget": "100k"}, {"task": "b", "budget": malformed}]
+            }),
+            "error: entry 2 of 'each' has a bad 'budget': ",
+        );
+    }
+}
+
+/// AGENT-5, AGENT-9. An entry's model replaces the call's at that position only, and `inherit`
+/// leaves the definition's, so the delegates before and after it keep the call's. Rejects: an
+/// implementation that ignores an entry's model, one that applies it to every delegate or to the
+/// wrong position, and one that sends `inherit` as a model.
+#[test]
+fn each_entry_model_replaces_the_calls_model_at_its_position() {
+    assert_eq!(
+        delegates_ran_on(&json!({
+            "kind": "migrator", "task": "x", "model": "opus",
+            "each": [{"task": "a"}, {"model": "sonnet"}, "c", {"model": "inherit"}]
+        })),
+        ran(&[
+            (Some("opus"), Some("low")),
+            (Some("sonnet"), Some("low")),
+            (Some("opus"), Some("low")),
+            (Some("haiku"), Some("low")),
+        ])
+    );
+    let ran_on = fan_out(&json!({
+        "kind": "reader", "task": "x", "each": [{"model": "haiku"}, "b"]
+    }));
+    assert_eq!(
+        ran_on
+            .started
+            .iter()
+            .map(|started| started.model.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("haiku"), None],
+        "a call naming no model leaves an entry that names none on the turn's"
+    );
+}
+
+/// AGENT-5, AGENT-9. An entry's effort replaces the call's at that position only, and an effort
+/// naming no level is refused with the entry's position and starts none. Rejects: an
+/// implementation that ignores an entry's effort, one that applies it to the wrong position, and
+/// one that takes an unknown level for the definition's.
+#[test]
+fn each_entry_effort_replaces_the_calls_effort_at_its_position() {
+    assert_eq!(
+        delegates_ran_on(&json!({
+            "kind": "migrator", "task": "x", "effort": "xhigh",
+            "each": [{"task": "a"}, {"effort": "max"}, "c", {"effort": "inherit"}]
+        })),
+        ran(&[
+            (Some("haiku"), Some("xhigh")),
+            (Some("haiku"), Some("max")),
+            (Some("haiku"), Some("xhigh")),
+            (Some("haiku"), Some("low")),
+        ])
+    );
+    assert_refused_starting_none(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"effort": "high"}, {"effort": "bogus"}]
+        }),
+        "error: entry 2 of 'each' must give 'effort' as one of",
+    );
+}
+
+/// AGENT-5. An entry cannot set a `goal` or a `stop`, which belong to the call as a whole; one that
+/// does is refused with its position and none starts. Rejects: an implementation that reads them
+/// from an entry, and one that drops them silently so the planner thinks they took effect.
+#[test]
+fn each_entry_goal_and_stop_are_refused() {
+    for key in ["goal", "stop"] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "reader", "task": "t",
+                "each": [{"task": "a"}, {"task": "b", key: "until it is done"}]
+            }),
+            &format!("error: entry 2 of 'each' names '{key}', which an entry may not set"),
+        );
+    }
+}
+
+/// AGENT-5, AGENT-6, CHECKOUT-1. An entry cannot name the tools or servers its delegate keeps or
+/// ask for a checkout, so it cannot widen what the call settled; one that does is refused with its
+/// position and none starts. Rejects: an implementation that lets an entry name `tools`,
+/// `mcp_servers`, `servers`, `isolation` or `checkout`, and one that drops the key silently.
+#[test]
+fn each_entry_cannot_name_tools_servers_or_checkout() {
+    for key in ["tools", "mcp_servers", "servers", "isolation", "checkout"] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "reader", "task": "t",
+                "each": [{"task": "a"}, {"task": "b", key: ["x"]}]
+            }),
+            &format!("error: entry 2 of 'each' names '{key}', which an entry may not set"),
+        );
+    }
+}
+
+/// AGENT-5. One call starts at most the fan-out limit, whatever the form of the entries: eight
+/// object entries start eight delegates and nine are refused, starting none. Rejects: a limit that
+/// counts only string entries, one that is lifted for objects, and one that starts the first eight
+/// of nine.
+#[test]
+fn each_still_holds_at_most_the_fan_out_limit_with_objects() {
+    let objects = |count: usize| -> Value {
+        let entries: Vec<Value> = (0..count)
+            .map(|at| {
+                let kind = ["reader", "checker"][at % 2];
+                json!({"task": format!("entry {at}"), "kind": kind})
+            })
+            .collect();
+        json!({"kind": "reader", "task": "t", "each": entries})
+    };
+    assert_refused_starting_none(
+        &objects(MAX_FANOUT + 1),
+        "error: 'each' named 9 delegates and at most 8 may be started by one call",
+    );
+    let eight = fan_out(&objects(MAX_FANOUT));
+    assert!(!eight.failed, "{}", eight.told);
+    assert_eq!(eight.started.len(), MAX_FANOUT, "{}", eight.told);
+}
+
+/// AGENT-5. The text that tells the planner what started names each kind when the entries differ,
+/// in the order they started, and names that one kind when they agree. Rejects: a text that
+/// names only the call's kind though entries started others, one that repeats a kind once per
+/// delegate, and one that changes when the entries agree.
+#[test]
+fn the_result_names_each_kind_when_entries_differ() {
+    let differing = fan_out(&json!({
+        "kind": "reader", "task": "t",
+        "each": [{"kind": "checker"}, {"kind": "reader"}, {"kind": "checker"}]
+    }));
+    assert!(!differing.failed, "{}", differing.told);
+    assert!(
+        differing
+            .told
+            .starts_with("3 checker and reader delegates have started: "),
+        "{}",
+        differing.told
+    );
+
+    let same = fan_out(&json!({
+        "kind": "reader", "task": "t", "each": [{"kind": "reader"}, "b"]
+    }));
+    assert!(
+        same.told.starts_with("2 reader delegates have started: "),
+        "{}",
+        same.told
+    );
+    let one = fan_out(&json!({"kind": "reader", "task": "t"}));
+    assert!(one.told.starts_with("the reader delegate "), "{}", one.told);
+}
+
+/// AGENT-5. Three or more kinds read as a comma list with `and` before the last, as two read
+/// `a and b`. Rejects: the kinds joined by `and` throughout, and a list that drops the comma or
+/// the `and`.
+#[test]
+fn the_result_lists_three_kinds_with_commas() {
+    let three = fan_out(&json!({
+        "kind": "reader", "task": "t",
+        "each": [{"kind": "checker"}, {"kind": "reader"}, {"kind": "migrator"}]
+    }));
+    assert!(!three.failed, "{}", three.told);
+    assert!(
+        three
+            .told
+            .starts_with("3 checker, reader and migrator delegates have started: "),
+        "{}",
+        three.told
+    );
+}
+
+/// DELEGATE-33 and AGENT-5. A call whose entries name a reader and a worker, from a run that cannot
+/// write, tells the planner that the worker was started without writing files and does not say the
+/// reader was, since the reader never asked for it. Rejects: the intersection across delegates,
+/// which leaves out what only the worker lacked, and a sentence worded for every delegate ("Each
+/// was started without ...") that is false for the reader.
+#[test]
+fn a_reader_and_a_worker_from_a_run_that_cannot_write_say_only_the_worker_lacked_writing() {
+    let ran = fan_out(&json!({
+        "kind": "reader", "task": "t",
+        "each": [{"kind": "reader"}, {"kind": "worker"}]
+    }));
+    assert!(!ran.failed, "{}", ran.told);
+    assert!(
+        ran.told
+            .contains("The worker delegate was started without writing files"),
+        "the worker was not said to lack writing: {}",
+        ran.told
+    );
+    let reader = ran
+        .told
+        .split(". ")
+        .find(|said| said.starts_with("The reader delegate was started without"))
+        .map_or("", |said| said);
+    assert!(
+        !reader.contains("writing files"),
+        "the reader was said to lack writing: {}",
+        ran.told
+    );
+    assert!(
+        !ran.told.contains("Each was started without"),
+        "one sentence was worded for every delegate: {}",
+        ran.told
+    );
+}
+
+/// DELEGATE-33. Kinds that lacked the same capabilities are said once for the call, and
+/// kinds that lacked different ones are named one sentence each, in the order they started, with a
+/// kind that lacked nothing left out. Rejects: a sentence per kind where the sets agree, a kind
+/// that lacked nothing named, and a count of delegates taken from the wrong kind.
+#[test]
+fn the_start_message_names_each_kind_only_where_what_they_lacked_differs() {
+    use bravebot_core::capability::Capability;
+
+    let lacked = |definition: &str, delegates, without: &[Capability]| StartedWithout {
+        definition: definition.to_string(),
+        delegates,
+        without: without.to_vec(),
+    };
+
+    assert_eq!(started_without_sentences(&[]), None);
+    assert_eq!(
+        started_without_sentences(&[lacked("reader", 2, &[]), lacked("checker", 1, &[])]),
+        None
+    );
+    assert_eq!(
+        started_without_sentences(&[
+            lacked("worker", 1, &[Capability::FileWrite]),
+            lacked("migrator", 1, &[Capability::FileWrite]),
+        ])
+        .as_deref(),
+        Some(
+            "Each was started without writing files, because the run that started it does \
+             not hold it."
+        ),
+        "the same set for two kinds is said once for the call"
+    );
+    assert_eq!(
+        started_without_sentences(&[lacked("worker", 1, &[Capability::FileWrite])]).as_deref(),
+        Some(
+            "It was started without writing files, because the run that started it does \
+             not hold it."
+        ),
+        "one kind is said with the sentence for a single delegate"
+    );
+    assert_eq!(
+        started_without_sentences(&[
+            lacked("reader", 1, &[]),
+            lacked("worker", 2, &[Capability::FileWrite]),
+            lacked(
+                "checker",
+                1,
+                &[Capability::FileWrite, Capability::ShellExec]
+            ),
+        ])
+        .as_deref(),
+        Some(
+            "The worker delegates were started without writing files, because the run that \
+             started them does not hold it. The checker delegate was started without writing \
+             files, running programs, because the run that started it does not hold them."
+        )
+    );
+}
+
+/// AGENT-5, CHECKOUT-1. Every entry is read, the checkout rule included, before the first delegate
+/// starts: a reader named by entry 2 under `isolation` is refused naming the entry, and the checker
+/// of entry 1 is neither started nor shown. Rejects: an implementation that starts the entries
+/// before the refused one and then reports the rest as not started.
+#[test]
+fn a_reader_entry_refused_for_isolation_starts_no_delegate() {
+    for isolation in ["checkout", "checkout_with_changes"] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "checker", "task": "t", "isolation": isolation,
+                "each": [{"kind": "checker"}, {"kind": "reader"}]
+            }),
+            "refused: a reader writes nothing, so a checkout separates it from nobody",
+        );
+    }
+    let told = fan_out(&json!({
+        "kind": "checker", "task": "t", "isolation": "checkout",
+        "each": [{"kind": "checker"}, {"kind": "reader"}]
+    }))
+    .told;
+    assert!(told.ends_with("this is entry 2 of 'each'"), "{told}");
+}
+
+/// AGENT-5, CHECKOUT-1. An entry that takes the call's kind, as a string does, is refused for the
+/// checkout rule naming its position, as an entry that names its own kind is, and no delegate
+/// starts. Rejects: a refusal that names the entry only where the entry names a kind.
+#[test]
+fn an_entry_taking_the_calls_kind_refused_for_isolation_is_named() {
+    for each in [
+        json!([{"kind": "checker"}, "b"]),
+        json!([{"kind": "checker"}, {"task": "b"}]),
+    ] {
+        let arguments =
+            json!({"kind": "reader", "task": "t", "isolation": "checkout", "each": each});
+        let ran = fan_out(&arguments);
+        assert!(ran.failed, "{arguments}: {}", ran.told);
+        assert!(
+            ran.told.starts_with("refused: a reader writes nothing"),
+            "{arguments}: {}",
+            ran.told
+        );
+        assert!(
+            ran.told.ends_with("this is entry 2 of 'each'"),
+            "{arguments}: {}",
+            ran.told
+        );
+        assert!(ran.started.is_empty(), "{arguments}: {:?}", ran.started);
+        assert_eq!(ran.shown, 0, "{arguments}: a delegate was shown");
+    }
+}
+
+/// AGENT-5. An entry that is neither a string nor an object is refused with its position, and none
+/// starts, though the entry before it is well formed. Rejects: an implementation that reads a
+/// number, a boolean, `null` or an array as an entry with no fields and starts a delegate for it.
+#[test]
+fn each_entry_of_another_type_is_refused_naming_it_and_starts_none() {
+    for entry in [json!(7), json!(true), json!(null), json!(["a"]), json!(1.5)] {
+        assert_refused_starting_none(
+            &json!({"kind": "reader", "task": "t", "each": ["a", entry]}),
+            "error: entry 2 of 'each' must be a string saying what that one delegate is \
+             additionally told, or an object with",
+        );
+    }
+}
+
+/// AGENT-5. An entry whose `task` is not a string is refused with its position, and none starts,
+/// though the entry before it is well formed. Rejects: an implementation that reads a `task` it
+/// cannot take as no task and starts the delegate on the shared one.
+#[test]
+fn each_entry_with_a_task_that_is_not_text_is_refused_and_starts_none() {
+    for task in [json!(7), json!(true), json!(["a"]), json!({"a": 1})] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "reader", "task": "t",
+                "each": [{"task": "a"}, {"task": task}]
+            }),
+            "error: entry 2 of 'each' must give 'task' as a string",
+        );
+    }
+}
+
+/// AGENT-5, AGENT-9. An entry whose `model` is not the name of a model (a number, an empty string,
+/// a blank one, a list) is refused with its position, and none starts, though the entry before it
+/// names a good one. Rejects: an implementation that reads such a value as no model and starts the
+/// delegate on the call's.
+#[test]
+fn each_entry_with_a_model_that_is_not_a_name_is_refused_and_starts_none() {
+    for model in [
+        json!(7),
+        json!(""),
+        json!("  "),
+        json!(["opus"]),
+        json!(true),
+    ] {
+        assert_refused_starting_none(
+            &json!({
+                "kind": "reader", "task": "t",
+                "each": [{"task": "a", "model": "opus"}, {"task": "b", "model": model}]
+            }),
+            "error: entry 2 of 'each' must give 'model' as the name of a model",
+        );
+    }
+}
+
+/// CHECKOUT-1, AGENT-5. A call whose entries name a definition that asks for a checkout beside a
+/// reader, with no `isolation` of the call's, gives only the first a checkout. The result names
+/// the delegate that works in one and the one that works in the working directory, and does not
+/// say that each works in a checkout of its own. Rejects: a result that speaks of every delegate
+/// of the call as isolated when only some are.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_call_where_only_some_delegates_have_a_checkout_names_which() {
+    let ran = fan_out_in(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"kind": "builder"}, {"kind": "reader"}]
+        }),
+        true,
+    );
+    assert!(!ran.failed, "{}", ran.told);
+    assert_eq!(ran.started.len(), 2, "{}", ran.told);
+    let told = ran.told;
+    assert!(!told.contains("Each works in a checkout"), "{told}");
+    assert!(!told.contains("None keeps memory"), "{told}");
+    let builder = told
+        .find("the builder delegate ")
+        .expect("the builder is named");
+    let in_one = told
+        .find(" works in a checkout of commit ")
+        .expect("its checkout");
+    let reader = told
+        .get(in_one..)
+        .and_then(|rest| rest.find("the reader delegate "))
+        .map(|at| at + in_one)
+        .expect("the reader is named after it");
+    let working = told
+        .find(" works in your working directory")
+        .expect("where it works");
+    assert!(
+        in_one > builder && reader > in_one && working > reader,
+        "the builder is the one in a checkout and the reader the one in the working directory: {told}"
+    );
+}
+
+/// CHECKOUT-1, AGENT-5. Where several delegates have a checkout beside one that works in the
+/// working directory, the result says the several "work" in a checkout and "are" not the working
+/// directory, and the one "works" in the working directory. Rejects: a result that uses the
+/// singular for the checkout delegates because one of the others is single.
+#[test]
+fn a_call_where_several_delegates_have_a_checkout_says_so_in_the_plural() {
+    let ran = fan_out_in(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"kind": "builder"}, {"kind": "builder"}, {"kind": "reader"}]
+        }),
+        true,
+    );
+    assert!(!ran.failed, "{}", ran.told);
+    assert_eq!(ran.started.len(), 3, "{}", ran.told);
+    let told = ran.told;
+    assert!(told.contains(" work in a checkout of commit "), "{told}");
+    assert!(told.contains(" are not your working directory"), "{told}");
+    assert!(told.contains(" works in your working directory"), "{told}");
+    assert!(!told.contains(" works in a checkout of commit "), "{told}");
+}
+
+/// CHECKOUT-2, CHECKOUT-4, AGENT-5. A reader beside a definition that asks for a checkout, in a
+/// directory that is not a repository, starts neither: the checkout the second entry needs is made
+/// before the first delegate starts, so its refusal leaves the reader unstarted and unshown.
+/// Rejects: an implementation that starts the entries before the one whose checkout cannot be made.
+#[test]
+fn a_checkout_that_cannot_be_made_for_a_later_entry_starts_no_delegate() {
+    let arguments = json!({
+        "kind": "reader", "task": "t",
+        "each": [{"kind": "reader"}, {"kind": "builder"}]
+    });
+    let ran = fan_out_in(&arguments, false);
+    assert!(ran.failed, "{}", ran.told);
+    assert!(
+        ran.told
+            .contains("The builder definition asks for a checkout of its own."),
+        "{}",
+        ran.told
+    );
+    assert!(
+        ran.told.contains("This is entry 2 of 'each'."),
+        "{}",
+        ran.told
+    );
+    assert!(
+        ran.started.is_empty(),
+        "a delegate was started: {:?}",
+        ran.started
+    );
+    assert_eq!(ran.shown, 0, "a delegate was shown");
+}
+
+/// AGENT-5. An entry cannot set a `temperature`, which belongs to the call; one that does is
+/// refused with its position and none starts. Rejects: an implementation that reads it from an
+/// entry, and one that drops it silently.
+#[test]
+fn each_entry_temperature_is_refused() {
+    assert_refused_starting_none(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"task": "a"}, {"task": "b", "temperature": 0.5}]
+        }),
+        "error: entry 2 of 'each' names 'temperature', which an entry may not set",
+    );
+}
+
+/// AGENT-5, AGENT-9. The `effort` an entry may name is the same enum the call's takes, so the
+/// planner is not told any string will do. Rejects: an entry schema with a plain string.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn each_entry_effort_schema_matches_the_calls() {
+    let tools = for_planner(
+        Scheduling::ArrangingALook,
+        crate::watch::Arming::Unavailable,
+        &bravebot_core::delegate::Definitions::default(),
+        Deadlines::BUILT_IN,
+        Running::Offered,
+    );
+    let spawn = tools
+        .iter()
+        .find(|tool| tool.function.name == "spawn_agent")
+        .expect("a planner is offered a way to delegate");
+    let properties = &spawn.function.parameters["properties"];
+    let entry = &properties["each"]["items"]["anyOf"][1]["properties"];
+    assert_eq!(
+        entry["effort"]["enum"],
+        properties["effort"]["anyOf"][0]["enum"]
+    );
+    assert_eq!(entry["effort"]["type"], "string");
+    assert_eq!(entry["budget"]["type"], properties["budget"]["type"]);
+}
+
+/// AGENT-5. The kinds an entry may name in the schema are the kinds this turn offers, as the call's
+/// own `kind` is, and an entry may be text or an object setting only the fields an entry may set.
+/// Rejects: an entry enum written out by hand that drifts from the offered kinds, an entry schema
+/// that offers a field the parser refuses, and one that offers no object form.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn each_entry_kind_enum_follows_the_offered_kinds() {
+    use bravebot_core::delegate::{Definition, Definitions, Kind};
+
+    let mut delegates = Definitions::default();
+    delegates.insert(Definition::from_file(
+        "rule-reviewer",
+        "Checks a diff against the rule.",
+        Kind::Reader,
+        None,
+        "",
+        ".bravebot/agents/rule-reviewer.md",
+    ));
+    for (with, kinds) in [
+        (
+            Definitions::default(),
+            json!(["reader", "checker", "worker"]),
+        ),
+        (
+            delegates,
+            json!(["reader", "checker", "worker", "rule-reviewer"]),
+        ),
+    ] {
+        let tools = for_planner(
+            Scheduling::ArrangingALook,
+            crate::watch::Arming::Unavailable,
+            &with,
+            Deadlines::BUILT_IN,
+            Running::Offered,
+        );
+        let spawn = tools
+            .iter()
+            .find(|tool| tool.function.name == "spawn_agent")
+            .expect("a planner is offered a way to delegate");
+        let properties = &spawn.function.parameters["properties"];
+        let entry = &properties["each"]["items"]["anyOf"][1];
+        assert_eq!(properties["each"]["items"]["anyOf"][0]["type"], "string");
+        assert_eq!(entry["type"], "object");
+        assert_eq!(entry["additionalProperties"], json!(false));
+        assert_eq!(entry["properties"]["kind"]["enum"], kinds);
+        assert_eq!(
+            entry["properties"]["kind"]["enum"], properties["kind"]["enum"],
+            "an entry may name a kind the call may not, or the reverse"
+        );
+        let mut offered: Vec<&str> = entry["properties"]
+            .as_object()
+            .expect("fields")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        offered.sort_unstable();
+        let mut parsed = ENTRY_FIELDS.to_vec();
+        parsed.sort_unstable();
+        assert_eq!(
+            offered, parsed,
+            "the schema and the parser name other fields"
+        );
+    }
+}
+
+/// AGENT-5, CHECKOUT-15, DELEGATE-7. Every checkout needed by an entry that starts with an `each`
+/// call is made before any delegate starts, so where the turn may run one delegate at a time the
+/// second entry's checkout is
+/// made, its delegate is refused at the ceiling, and its checkout is removed, while the first's
+/// stays for the delegate working in it. Rejects: a call that keeps the checkout of a delegate that
+/// did not start, which the trail shows as made and never removed.
+#[test]
+fn a_checkout_made_for_an_entry_whose_delegate_did_not_start_is_removed() {
+    let ran = fan_out_bounded(
+        &json!({"kind": "builder", "task": "t", "each": ["a", "b"]}),
+        true,
+        Some(1),
+    );
+    assert_eq!(ran.started.len(), 1, "{}", ran.told);
+    assert_eq!(
+        ran.made.len(),
+        2,
+        "both checkouts are made first: {}",
+        ran.told
+    );
+    assert_eq!(
+        ran.removed,
+        vec![ran.made[1].clone()],
+        "the second entry's checkout is removed and the first's kept: {}",
+        ran.told
+    );
 }

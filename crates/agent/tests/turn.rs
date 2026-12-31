@@ -2424,6 +2424,124 @@ fn a_planner_reply_that_leaves_a_shown_question_unanswered_declines_it_so_the_de
     );
 }
 
+/// DELEGATE-72, AGENT-5: an entry of `each` that names a definition of its own may ask where that
+/// definition names `need_input`, whatever kind the call names. Its question wakes the planner
+/// before the call's `wake_after` of two is reached, names the entry's kind, and the answer goes to
+/// that delegate alone while its sibling goes on.
+///
+/// Rejects: offering `need_input` by the call's kind, which would leave the entry unable to ask, or
+/// to the sibling too; and holding the question back until the call's count of delegates has ended,
+/// which the parked delegate would never let happen.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "one scripted exchange")]
+fn an_each_entry_of_its_own_kind_asks_and_is_answered_before_the_calls_count_is_reached() {
+    let scratch = Scratch::new("each-entry-asks");
+    let home = Scratch::new("each-entry-asks-home");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    define(
+        &home,
+        "asker",
+        "kind: worker\ntools: read_file, need_input\n",
+        "ASKER-DEFINITION-BODY",
+    );
+    let (endpoint, received, kept) = serve_by_marker_in(
+        vec![
+            (
+                "PROMPT-OF-THE-TURN",
+                vec![
+                    tool_request_with_usage(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"SHARED","each":[{"task":"ENTRY-THAT-ASKS","kind":"asker"},"ENTRY-PLAIN"],"wake_after":2}"#,
+                        1_000,
+                        5,
+                    ),
+                    reply_with_usage("waiting", 1_001, 5),
+                    tool_request_with_usage(
+                        "job_output",
+                        r#"{"job":"d1","answer":"THE-ANSWER-GIVEN"}"#,
+                        1_002,
+                        5,
+                    ),
+                    reply_with_usage("noted", 1_003, 5),
+                    reply_with_usage("done", 1_004, 5),
+                    reply_with_usage("done", 1_005, 5),
+                ],
+            ),
+            (
+                "ENTRY-THAT-ASKS",
+                vec![
+                    tool_request_with_usage(
+                        "need_input",
+                        r#"{"question":"Which file is meant?"}"#,
+                        2_000,
+                        5,
+                    ),
+                    reply_with_usage("reported", 2_001, 5),
+                ],
+            ),
+            ("ENTRY-PLAIN", vec![reply_with_usage("plain", 3_000, 5)]),
+        ],
+        // The asker asks only once the planner has made its second request, and its sibling
+        // answers only once the planner has made the third, the one that holds the question.
+        Order::StagedAll(&[
+            ("ENTRY-THAT-ASKS", "PROMPT-OF-THE-TURN", 2),
+            ("ENTRY-PLAIN", "PROMPT-OF-THE-TURN", 3),
+        ]),
+    );
+    turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("PROMPT-OF-THE-TURN").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::Conversation::new(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+    let sent = every_request(&received);
+    assert!(
+        kept.load(Ordering::SeqCst),
+        "the order was not kept: {sent:#?}"
+    );
+    let of = |entry: &str| -> Vec<&String> {
+        sent.iter()
+            .filter(|body| body.contains(entry) && !body.contains("PROMPT-OF-THE-TURN"))
+            .collect()
+    };
+    let asker = of("ENTRY-THAT-ASKS");
+    let plain = of("ENTRY-PLAIN");
+    assert!(
+        asker[0].contains(r#""name":"need_input""#),
+        "the entry naming the definition was not offered need_input: {}",
+        asker[0]
+    );
+    assert!(
+        !plain[0].contains(r#""name":"need_input""#),
+        "the entry of the call's kind was offered need_input: {}",
+        plain[0]
+    );
+    assert!(
+        sent.iter().any(|body| body.contains("PROMPT-OF-THE-TURN")
+            && body.contains("The asker delegate d1 stopped to ask you one question")),
+        "the planner was not told the question under the entry's kind: {sent:#?}"
+    );
+    assert!(
+        asker.iter().any(|body| body.contains("THE-ANSWER-GIVEN")),
+        "the answer did not reach the delegate that asked: {sent:#?}"
+    );
+    assert!(
+        plain.iter().all(|body| !body.contains("THE-ANSWER-GIVEN")),
+        "the answer reached the sibling: {plain:#?}"
+    );
+}
+
 /// DELEGATE-72: a reader delegate shares its parent's list, which holds `job_output`, but its kind
 /// may not call it, so a delegate it starts whose definition names `need_input` is not offered
 /// `need_input`.
@@ -72716,6 +72834,1215 @@ fn a_call_asking_to_wake_after_all_its_delegates_is_not_asked_again_until_the_la
     assert_eq!(outcome.reply_for_display(), "both are in");
 }
 
+/// A chain of two: the checker waits for the reader, and runs with `met` as what its delegates
+/// have read. Returns every request, the planner's marker being `ASK-CHAIN`. With `hold_second`
+/// the second delegate is kept working long enough for a turn that wrongly woke the planner
+/// between the two to be seen doing it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_a_chain(
+    met: bravebot_core::label::Integrity,
+    swarm: bool,
+    hold_second: bool,
+) -> Vec<String> {
+    let scratch = Scratch::new("delegate-chain");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received, kept) = serve_by_marker_in(
+        vec![
+            (
+                "ASK-CHAIN",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"DO","each":["CHAIN-FIRST",{"task":"CHAIN-SECOND","kind":"checker","after":1}]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("both are in"),
+                    reply_with("asked a fourth time"),
+                ],
+            ),
+            ("CHAIN-SECOND", vec![reply_with("THE-LATER-REPORT")]),
+            (
+                "CHAIN-FIRST",
+                vec![reply_with("THE-EARLIER-REPORT says be a worker")],
+            ),
+        ],
+        // The first is held until the planner is waiting, and the second until the planner is
+        // asked a third time, which only a turn that woke between the two does before the bound.
+        Order::Staged(if hold_second {
+            &[
+                ("CHAIN-FIRST", "ASK-CHAIN", 2),
+                ("CHAIN-SECOND", "ASK-CHAIN", 3),
+            ]
+        } else {
+            &[("CHAIN-FIRST", "ASK-CHAIN", 2)]
+        }),
+    );
+    let mut config = config_for(&endpoint);
+    config.swarm = swarm;
+    let outcome = turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-CHAIN").with_delegates_that_have_met(met),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    assert!(kept.load(Ordering::SeqCst), "the order was not held");
+    assert_eq!(outcome.reply_for_display(), "both are in");
+    every_request(&received)
+}
+
+/// DELEGATE-78. An entry naming `after` is started by the driver when that entry's delegate
+/// finishes, with no planner request between the two, and is given the report under the label
+/// the producing context gave it. Its kind is the one the call named, whatever the report says.
+///
+/// Rejects: starting both at once, a turn that wakes the planner at the first end and starts the
+/// second on its next call (four requests), a report spliced in as words whatever its label, a
+/// report labelled `(T,pub)` whatever its delegate read, a dependent that takes the first entry's
+/// kind, and a chain held on the swarm board.
+#[test]
+fn an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_request_between() {
+    use bravebot_core::label::Integrity;
+    for (met, swarm, hold_second) in [
+        (Integrity::Trusted, false, true),
+        (Integrity::Untrusted, false, false),
+        (Integrity::Trusted, true, false),
+    ] {
+        let requests = run_a_chain(met, swarm, hold_second);
+        let planner: Vec<&String> = requests
+            .iter()
+            .filter(|body| body.contains("ASK-CHAIN"))
+            .collect();
+        assert_eq!(planner.len(), 3, "the planner was asked between the two");
+        assert!(planner[1].contains("Entry 2 has not started"), "{met:?}");
+        let later: Vec<&String> = requests
+            .iter()
+            .filter(|body| body.contains("CHAIN-SECOND") && !body.contains("ASK-CHAIN"))
+            .collect();
+        assert_eq!(later.len(), 1, "the second ran {} requests", later.len());
+        let later = later[0];
+        assert!(later.contains("You cannot write a file"), "not a checker");
+        assert!(
+            later.contains("and run programs"),
+            "a reader, not a checker"
+        );
+        let shown = met == Integrity::Trusted;
+        let header = if shown {
+            "The report of delegate d1 (label (T,pub))"
+        } else {
+            "The report of delegate d1 (label (U,pub)) could not be shown to you."
+        };
+        assert!(later.contains(header), "{met:?} {swarm}: {later}");
+        assert_eq!(later.contains("THE-EARLIER-REPORT"), shown, "{met:?}");
+    }
+}
+
+/// One turn in `workspace` with nothing vouched for. Returns every request and what the person
+/// was shown.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_turn_handing_references(
+    workspace: &Workspace,
+    rules: Vec<(&'static str, Vec<String>)>,
+) -> (Vec<String>, bravebot_agent::report::RecordingReporter) {
+    let (endpoint, received) = serve_by_marker(rules);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        workspace,
+        &Task::new("ASK-HANDED"),
+        &mut bravebot_agent::Conversation::new(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new("/work"),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+    (every_request(&received), reporter)
+}
+
+/// DELEGATE-79. A reference named in `references` is held by the delegate under its own id, so a
+/// processor there reads the file the parent found. Nothing the delegate is told says where it
+/// came from, and the person is told the file was read to hand it over.
+///
+/// Rejects: a delegate that starts with nothing and has to find the file again, a description or
+/// a task that carries the file's name or bytes into the delegate's planner, a name that resolves
+/// to other bytes in the delegate, and a file read with no line saying so.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_reads_the_reference_it_was_handed_and_is_not_told_the_files_name() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-reference");
+    std::fs::write(scratch.path.join(HOSTILE_NAME), "HANDED-BYTES\n").expect("written");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (requests, reporter) = a_turn_handing_references(
+        &workspace,
+        vec![
+            (
+                "ASK-HANDED",
+                vec![
+                    tool_request("list_files", r#"{"directory":"."}"#),
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"HANDED-TASK","references":["ref:1"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "HANDED-TASK",
+                vec![
+                    tool_request(
+                        "spawn_processor",
+                        r#"{"instruction":"PROCESS-HANDED","reads":["ref:0"]}"#,
+                    ),
+                    reply_with("REPORTED"),
+                ],
+            ),
+            ("PROCESS-HANDED", vec![reply_with("an answer")]),
+        ],
+    );
+
+    let delegate: Vec<&String> = requests
+        .iter()
+        .filter(|body| body.contains("HANDED-TASK") && !body.contains("ASK-HANDED"))
+        .collect();
+    assert_eq!(delegate.len(), 2, "{requests:#?}");
+    assert!(
+        delegate[0].contains("[ref:0] reference 1 of 1 that your parent handed you"),
+        "{}",
+        delegate[0]
+    );
+    for body in requests
+        .iter()
+        .filter(|body| !body.contains("PROCESS-HANDED") || body.contains("HANDED-TASK"))
+    {
+        assert!(!body.contains("HOSTILE"), "a planner read the name: {body}");
+        assert!(
+            !body.contains("HANDED-BYTES"),
+            "a planner read the file: {body}"
+        );
+    }
+    assert!(
+        requests.iter().any(|body| !body.contains("HANDED-TASK")
+            && body.contains("PROCESS-HANDED")
+            && body.contains("HANDED-BYTES")),
+        "the processor was not given the file"
+    );
+    assert!(
+        reporter.finished.iter().any(|activity| activity
+            .note
+            .as_deref()
+            .is_some_and(|note| note.contains("after reading") && note.contains(HOSTILE_NAME))),
+        "{:?}",
+        reporter.finished
+    );
+}
+
+/// DELEGATE-79, DELEGATE-78. An entry the driver starts later is handed the same references as the
+/// one that started with the call.
+///
+/// Rejects: handing over at the call only, or to the first entry only.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_entry_that_waits_is_handed_the_references_of_its_call() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-to-a-chain");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (requests, _) = a_turn_handing_references(
+        &workspace,
+        vec![
+            (
+                "ASK-HANDED",
+                vec![
+                    tool_request("list_files", r#"{"directory":"."}"#),
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"DO","references":["ref:1"],"each":["HANDED-FIRST",{"task":"HANDED-LATER","after":1}]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            ("HANDED-LATER", vec![reply_with("LATER-REPORT")]),
+            ("HANDED-FIRST", vec![reply_with("FIRST-REPORT")]),
+        ],
+    );
+
+    for marker in ["HANDED-FIRST", "HANDED-LATER"] {
+        assert!(
+            requests.iter().any(|body| !body.contains("ASK-HANDED")
+                && body.contains(marker)
+                && body.contains("reference 1 of 1 that your parent handed you")),
+            "{marker} was handed nothing: {requests:#?}"
+        );
+    }
+}
+
+/// DELEGATE-79. A call naming a reference the planner does not hold, or handing references to a
+/// delegate that would work in a checkout, starts no delegate.
+///
+/// Rejects: dropping the bad id and starting anyway, and an address out of the working directory
+/// held by a delegate whose files are another tree's.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_call_that_cannot_hand_its_references_starts_no_delegate() {
+    for (call, said, read) in [
+        (
+            r#"{"kind":"reader","task":"NEVER-STARTED","references":["ref:1","ref:9"]}"#,
+            "reference 2 names no content you hold",
+            false,
+        ),
+        (
+            r#"{"kind":"reader","task":"NEVER-STARTED","references":"ref:1"}"#,
+            "must be a list of reference ids",
+            false,
+        ),
+        (
+            r#"{"kind":"worker","task":"NEVER-STARTED","references":["ref:1"],"isolation":"checkout"}"#,
+            "cannot be given to a delegate that works in a checkout",
+            true,
+        ),
+        (
+            r#"{"kind":"nobody","task":"NEVER-STARTED","references":["ref:1"]}"#,
+            "refused: ",
+            true,
+        ),
+    ] {
+        let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-refused");
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let (requests, reporter) = a_turn_handing_references(
+            &workspace,
+            vec![(
+                "ASK-HANDED",
+                vec![
+                    tool_request("list_files", r#"{"directory":"."}"#),
+                    tool_request("spawn_agent", call),
+                    reply_with("done"),
+                ],
+            )],
+        );
+        assert_eq!(requests.len(), 3, "a delegate was started: {requests:#?}");
+        assert!(requests[2].contains(said), "{said}: {}", requests[2]);
+        // A file opened to be handed over is reported even though nothing started.
+        let told = format!("{:?}", reporter.finished);
+        assert_eq!(told.contains("after reading"), read, "{call}: {told}");
+    }
+}
+
+/// DELEGATE-79. A definition that asks for a checkout of its own is refused the references as a
+/// call's `isolation` is, on a later entry too, and no entry of the call starts.
+///
+/// Rejects: a gate that reads only the call's `isolation`, or only the first entry's kind.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_definition_asking_for_a_checkout_cannot_be_handed_references() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-to-a-builder");
+    repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+    let home = Scratch::new("handed-to-a-builder-home");
+    define(
+        &home,
+        "builder",
+        "kind: checker\nisolation: checkout\n",
+        "BUILD",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![(
+        "ASK-HANDED",
+        vec![
+            tool_request("list_files", r#"{"directory":"."}"#),
+            tool_request(
+                "spawn_agent",
+                r#"{"kind":"reader","task":"NEVER-STARTED","references":["ref:1"],"each":["one",{"kind":"builder","task":"two"}]}"#,
+            ),
+            reply_with("done"),
+        ],
+    )]);
+    turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-HANDED").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::Conversation::new(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new("/work"),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+    let requests = every_request(&received);
+    assert_eq!(requests.len(), 3, "a delegate was started: {requests:#?}");
+    assert!(
+        requests[2].contains("cannot be given to a delegate that works in a checkout"),
+        "{}",
+        requests[2]
+    );
+}
+
+/// DELEGATE-79. A delegate uses a handed reference as `path_ref` and `contents_ref`: it reads the
+/// file again, copies it and replaces it, with the person approving each write, and no planner is
+/// shown its name or its bytes.
+///
+/// Rejects: a handed slot that holds the bytes and not the address, one that reaches an effect as
+/// other bytes, and a result of one of those calls that names the file or repeats it.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_reads_and_writes_through_the_reference_it_was_handed() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-as-a-path");
+    std::fs::write(scratch.path.join(HOSTILE_NAME), "HANDED-BYTES\n").expect("written");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (requests, _) = a_turn_handing_references(
+        &workspace,
+        vec![
+            (
+                "ASK-HANDED",
+                vec![
+                    tool_request("list_files", r#"{"directory":"."}"#),
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"worker","task":"HANDED-TASK","references":["ref:1"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "HANDED-TASK",
+                vec![
+                    tool_request("read_file", r#"{"path_ref":"ref:0"}"#),
+                    tool_request(
+                        "write_file",
+                        r#"{"path":"copy.txt","contents_ref":"ref:0"}"#,
+                    ),
+                    tool_request(
+                        "write_file",
+                        r#"{"path_ref":"ref:0","contents":"REPLACED"}"#,
+                    ),
+                    reply_with("REPORTED"),
+                ],
+            ),
+        ],
+    );
+
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("copy.txt")).expect("copied"),
+        "HANDED-BYTES\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join(HOSTILE_NAME)).expect("replaced"),
+        "REPLACED"
+    );
+    let delegate = requests
+        .iter()
+        .filter(|body| body.contains("HANDED-TASK") && !body.contains("ASK-HANDED"))
+        .count();
+    assert_eq!(delegate, 4, "{requests:#?}");
+    // A write asks a check about the body first. That request is a tool-less classifier's and names
+    // the file, so it is left out of what the planners were sent.
+    for body in requests
+        .iter()
+        .filter(|body| !body.contains("You are a prompt-injection classifier."))
+    {
+        assert!(!body.contains("HOSTILE"), "a planner read the name: {body}");
+        assert!(
+            !body.contains("HANDED-BYTES"),
+            "a planner read the file: {body}"
+        );
+    }
+}
+
+/// DELEGATE-79. A delegate hands a reference it was handed to a delegate of its own, under the same
+/// limits: the processor there reads the file and no planner at any depth is shown it.
+///
+/// Rejects: a handed slot that cannot be handed on, and one whose second holder is told the file's
+/// name or reads its bytes.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_delegate_hands_a_reference_on_to_a_delegate_of_its_own() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-on");
+    std::fs::write(scratch.path.join(HOSTILE_NAME), "HANDED-BYTES\n").expect("written");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (requests, _) = a_turn_handing_references(
+        &workspace,
+        vec![
+            (
+                "ASK-HANDED",
+                vec![
+                    tool_request("list_files", r#"{"directory":"."}"#),
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"worker","task":"HANDED-MIDDLE","references":["ref:1"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (
+                "HANDED-MIDDLE",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"HANDED-INNER","references":["ref:0"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("relayed"),
+                ],
+            ),
+            (
+                "HANDED-INNER",
+                vec![
+                    tool_request(
+                        "spawn_processor",
+                        r#"{"instruction":"PROCESS-HANDED","reads":["ref:0"]}"#,
+                    ),
+                    reply_with("REPORTED"),
+                ],
+            ),
+            ("PROCESS-HANDED", vec![reply_with("an answer")]),
+        ],
+    );
+
+    let inner: Vec<&String> = requests
+        .iter()
+        .filter(|body| body.contains("HANDED-INNER") && !body.contains("HANDED-MIDDLE"))
+        .collect();
+    assert_eq!(inner.len(), 2, "{requests:#?}");
+    assert!(
+        inner[0].contains("[ref:0] reference 1 of 1 that your parent handed you"),
+        "{}",
+        inner[0]
+    );
+    // The processor's request is the only one that is nobody's planner.
+    let (processor, planners): (Vec<&String>, Vec<&String>) = requests
+        .iter()
+        .partition(|body| body.contains("PROCESS-HANDED") && !body.contains("HANDED-INNER"));
+    assert!(
+        processor.iter().any(|body| body.contains("HANDED-BYTES")),
+        "the processor was not given the file: {requests:#?}"
+    );
+    for body in planners {
+        assert!(!body.contains("HOSTILE"), "a planner read the name: {body}");
+        assert!(
+            !body.contains("HANDED-BYTES"),
+            "a planner read the file: {body}"
+        );
+    }
+}
+
+/// DELEGATE-79. A hand-over that fails on a later reference still tells the person which files were
+/// read for the earlier ones.
+///
+/// Rejects: a refusal that drops the names of the files already opened.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_hand_over_that_fails_partway_names_the_files_it_had_read() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-partway");
+    std::fs::write(scratch.path.join("z.dat"), [0u8, 159, 146, 150]).expect("written");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (requests, reporter) = a_turn_handing_references(
+        &workspace,
+        vec![(
+            "ASK-HANDED",
+            vec![
+                tool_request("list_files", r#"{"directory":"."}"#),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"NEVER-STARTED","references":["ref:1","ref:2"]}"#,
+                ),
+                reply_with("done"),
+            ],
+        )],
+    );
+    assert_eq!(requests.len(), 3, "a delegate was started: {requests:#?}");
+    assert!(requests[2].contains("refused:"), "{}", requests[2]);
+    let told = format!("{:?}", reporter.finished);
+    assert!(
+        told.contains("after reading") && told.contains(HOSTILE_NAME),
+        "{told}"
+    );
+}
+
+/// DELEGATE-79, DELEGATE-66. A definition that gives its answer a shape is one request that holds
+/// no references, so a call handing it some starts no delegate.
+///
+/// Rejects: starting it and dropping what it was handed.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answer_shaped_definition_cannot_be_handed_references() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-to-a-shape");
+    let home = Scratch::new("handed-to-a-shape-home");
+    define(
+        &home,
+        "shaper",
+        "kind: reader\nanswer: {\"ok\": {\"type\": \"boolean\"}}\n",
+        "SHAPE",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![(
+        "ASK-HANDED",
+        vec![
+            tool_request("list_files", r#"{"directory":"."}"#),
+            tool_request(
+                "spawn_agent",
+                r#"{"kind":"shaper","task":"NEVER-STARTED","references":["ref:1"]}"#,
+            ),
+            reply_with("done"),
+        ],
+    )]);
+    turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-HANDED").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::Conversation::new(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new("/work"),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+    let requests = every_request(&received);
+    assert_eq!(requests.len(), 3, "a delegate was started: {requests:#?}");
+    assert!(
+        requests[2].contains("gives its answer a shape"),
+        "{}",
+        requests[2]
+    );
+}
+
+/// DELEGATE-78, DELEGATE-37. A delegate that answered after spending its whole bound
+/// did not finish, so the entry after it is not started.
+///
+/// Rejects: starting a dependent on any dependency that handed back a report.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_entry_after_a_delegate_that_answered_having_spent_its_bound_is_not_started() {
+    let scratch = Scratch::new("delegate-chain-spent");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-SPENT-CHAIN",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"DO","each":[{"task":"SPENDS-ALL","budget":1000},{"task":"NEVER-SECOND","after":1}]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("given up"),
+            ],
+        ),
+        ("SPENDS-ALL", vec![reply_with_usage("HALF-DONE", 900, 200)]),
+    ]);
+    let mut reporter = Watched::default();
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-SPENT-CHAIN"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    let requests = every_request(&received);
+    assert!(
+        requests.iter().any(|body| body.contains(
+            "Entry 2 of 'each' of your spawn_agent call was not started: it waits for entry 1, \
+             the delegate d1, which did not finish."
+        )),
+        "the planner was not told: {requests:?}"
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|body| body.contains("NEVER-SECOND") && !body.contains("ASK-SPENT-CHAIN")),
+        "the dependent ran: {requests:?}"
+    );
+}
+
+/// DELEGATE-78, AGENT-11. The notice of an entry started later says what it may spend and whether
+/// the call's total lowered that.
+///
+/// Rejects: a late start that says nothing of the budget the planner could not be told at the call.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_entry_started_later_tells_the_planner_its_budget() {
+    let scratch = Scratch::new("delegate-chain-budget");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "LATE-BUDGET",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"SHARED","total_budget":"100k","each":["ENTRY-ONE",{"task":"ENTRY-TWO","after":1}]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("one is back"),
+                reply_with("delegates finished"),
+            ],
+        ),
+        ("ENTRY-TWO", vec![reply_with("two")]),
+        ("ENTRY-ONE", vec![reply_with("one")]),
+    ]);
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("LATE-BUDGET"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    let requests = every_request(&received);
+    assert!(
+        requests.iter().any(|body| body.contains(
+            "The call's total_budget lowered its bound. It may spend at most 50000 tokens."
+        )),
+        "the late start did not say what it may spend: {requests:?}"
+    );
+}
+
+/// DELEGATE-78, DELEGATE-37. An entry whose dependency did not finish is not started, neither is
+/// one waiting for that entry, and the planner is told which.
+///
+/// Rejects: starting a dependent whatever became of its dependency, dropping it without telling
+/// the planner, and leaving the entry after it waiting for ever.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_entry_after_a_delegate_that_did_not_finish_is_not_started_and_the_planner_is_told() {
+    let scratch = Scratch::new("delegate-chain-fails");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    // Nothing answers the first delegate, so its own first request fails and its run ends.
+    let (endpoint, received) = serve_by_marker(vec![(
+        "ASK-BROKEN-CHAIN",
+        vec![
+            tool_request(
+                "spawn_agent",
+                r#"{"kind":"reader","task":"DO","each":["UNANSWERED",{"task":"NEVER-SECOND","after":1},{"task":"NEVER-THIRD","after":2}]}"#,
+            ),
+            reply_with("waiting"),
+            reply_with("given up"),
+        ],
+    )]);
+    let config = config_for(&endpoint).with_patience(three_requests_and_no_more());
+    let mut reporter = Watched::default();
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-BROKEN-CHAIN"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    let requests = every_request(&received);
+    assert!(
+        requests.iter().any(|body| body.contains(
+            "Entry 2 of 'each' of your spawn_agent call was not started: it waits for entry 1, \
+             the delegate d1, which did not finish. Entry 3, which waits for it, was not started \
+             either."
+        )),
+        "the planner was not told: {requests:?}"
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|body| body.contains("NEVER-SECOND") && !body.contains("ASK-BROKEN-CHAIN")),
+        "a dependent of a delegate that failed was started"
+    );
+    assert!(
+        reporter.position("delegate d2 ").is_none(),
+        "{:?}",
+        reporter.lines()
+    );
+}
+
+/// DELEGATE-78, TURN-14. The report that takes a run past the limit on tokens a person gave it
+/// starts nothing that waited for it.
+///
+/// Rejects: a late start that does not read the run's limits, which runs one more delegate after
+/// the run has spent what it was given.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_waiting_entry_is_not_started_once_the_run_has_reached_its_limit() {
+    let scratch = Scratch::new("delegate-chain-limit");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-LIMITED-CHAIN",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"DO","each":["COSTLY-FIRST",{"task":"NEVER-SECOND","after":1}]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("not reached"),
+            ],
+        ),
+        ("NEVER-SECOND", vec![reply_with("THE-LATER-REPORT")]),
+        (
+            "COSTLY-FIRST",
+            vec![reply_with_usage("THE-EARLIER-REPORT", 15_000, 5_000)],
+        ),
+    ]);
+    let mut conversation = bravebot_agent::Conversation::new();
+    let ended = turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-LIMITED-CHAIN").with_run_limits(bravebot_agent::turn::RunLimits {
+            rounds: None,
+            tokens: Some(10_000),
+            seconds: None,
+        }),
+        &mut conversation,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome;
+    assert!(
+        matches!(
+            ended,
+            Err(bravebot_agent::TurnError::LimitReached(
+                bravebot_agent::turn::LimitReached::Tokens { .. }
+            ))
+        ),
+        "the run did not end at its limit on tokens"
+    );
+    let requests = every_request(&received);
+    assert!(
+        !requests
+            .iter()
+            .any(|body| body.contains("NEVER-SECOND") && !body.contains("ASK-LIMITED-CHAIN")),
+        "an entry was started after the run reached its limit"
+    );
+    assert!(
+        was_said(
+            &conversation,
+            "Entry 2 of 'each' of your spawn_agent call was not started: the run has reached \
+             its limit."
+        ),
+        "the conversation does not say the second entry was not started"
+    );
+}
+
+/// Whether some message of the conversation holds `said`.
+fn was_said(conversation: &bravebot_agent::Conversation, said: &str) -> bool {
+    conversation
+        .messages()
+        .iter()
+        .any(|stored| stored.message.content.text().contains(said))
+}
+
+/// A run of two entries, the second after the first, and the requests each run sent. The first
+/// entry's delegate is answered once `gate` is opened.
+fn a_gated_chain_of_two(gate: &Gate) -> (String, MockRequests) {
+    serve_by_marker_gated(
+        vec![
+            (
+                "ASK-BOUNDED-CHAIN",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"DO","each":["GATED-FIRST",{"task":"NEVER-SECOND","after":1}]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                    reply_with("done"),
+                ],
+            ),
+            ("NEVER-SECOND", vec![reply_with("THE-LATER-REPORT")]),
+            ("GATED-FIRST", vec![reply_with("THE-EARLIER-REPORT")]),
+        ],
+        "GATED-FIRST",
+        gate,
+    )
+}
+
+/// Whether any run other than the planner was sent the second entry's task.
+fn the_second_entry_asked(requests: &[String]) -> bool {
+    requests
+        .iter()
+        .any(|body| body.contains("NEVER-SECOND") && !body.contains("ASK-BOUNDED-CHAIN"))
+}
+
+/// DELEGATE-78, DELEGATE-29. An entry whose dependency ends with too little of the run's time
+/// limit left to start a delegate is not started, and the planner is told why.
+///
+/// Rejects: a late start that is not asked how much time is left, which starts a delegate the
+/// call itself would have been refused.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_waiting_entry_is_not_started_with_too_little_of_the_time_limit_left() {
+    let scratch = Scratch::new("delegate-chain-time");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let gate = Gate::default();
+    let (endpoint, received) = a_gated_chain_of_two(&gate);
+    // 36 seconds against a reserve of 30: the call starts the first entry, and at 7 seconds too
+    // little is left to start the second.
+    let opening = gate.clone();
+    let opener = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(7));
+        opening.open();
+    });
+    let ended = turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-BOUNDED-CHAIN").with_run_limits(bravebot_agent::turn::RunLimits {
+            rounds: None,
+            tokens: None,
+            seconds: Some(36),
+        }),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    opener.join().expect("the gate was opened");
+    assert!(ended.is_ok(), "the run did not end with an answer");
+    let requests = every_request(&received);
+    assert!(
+        !the_second_entry_asked(&requests),
+        "an entry was started inside the time kept for integrating"
+    );
+    assert!(
+        requests.iter().any(|body| {
+            body.contains("Entry 2 of 'each'") && body.contains("too little of its time limit left")
+        }),
+        "the planner was not told why the second entry was not started"
+    );
+}
+
+/// DELEGATE-78. An entry whose dependency ends after the run has used its rounds of tool calls is
+/// not started.
+///
+/// Rejects: a late start that does not read whether the run may still call tools, which spends a
+/// delegate on a run that can do nothing with its report.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_waiting_entry_is_not_started_once_the_run_has_no_tool_calls_left() {
+    let scratch = Scratch::new("delegate-chain-rounds");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let gate = Gate::default();
+    gate.open();
+    let (endpoint, received) = a_gated_chain_of_two(&gate);
+    let mut reporter = Watched::default();
+    let ended = turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-BOUNDED-CHAIN").with_rounds(Some(1)),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    );
+    assert!(ended.is_ok(), "the run did not end with an answer");
+    assert!(
+        !the_second_entry_asked(&every_request(&received)),
+        "an entry was started after the run used its last round"
+    );
+    assert!(
+        reporter
+            .narrated
+            .iter()
+            .any(|line| line.contains("waiting for another was not started")),
+        "the person was not told that an entry will not start: {:?}",
+        reporter.narrated
+    );
+}
+
+/// Cancels the turn as the first delegate ends, and counts the delegates started.
+struct CancelsAsOneEnds {
+    cancel: bravebot_core::cancel::Cancel,
+    started: usize,
+}
+
+impl bravebot_agent::report::Reporter for CancelsAsOneEnds {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn delegate_started(&mut self, _delegation: bravebot_agent::report::Delegation) {
+        self.started += 1;
+    }
+
+    fn delegate_finished(
+        &mut self,
+        _delegate: bravebot_agent::report::DelegateId,
+        _note: String,
+        _failed: bool,
+        _reported: Option<bravebot_agent::report::Reported>,
+    ) {
+        self.cancel.cancel();
+    }
+}
+
+/// DELEGATE-78. A turn a person stops as a delegate ends starts nothing that waited for it, though
+/// the delegate finished and its report is in.
+///
+/// Rejects: a late start that does not read the stop before it starts an entry.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_stop_as_a_delegate_ends_starts_nothing_that_waited_for_it() {
+    let scratch = Scratch::new("delegate-chain-stop");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let gate = Gate::default();
+    gate.open();
+    let (endpoint, received) = a_gated_chain_of_two(&gate);
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let mut reporter = CancelsAsOneEnds {
+        cancel: cancel.clone(),
+        started: 0,
+    };
+    let mut conversation = bravebot_agent::Conversation::new();
+    let ended = turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-BOUNDED-CHAIN"),
+        &mut conversation,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &cancel,
+    )
+    .outcome;
+    assert!(
+        matches!(ended, Err(bravebot_agent::TurnError::Cancelled { .. })),
+        "the turn did not end as stopped"
+    );
+    assert_eq!(reporter.started, 1, "an entry was started after the stop");
+    assert!(
+        !the_second_entry_asked(&every_request(&received)),
+        "a stopped turn sent the second entry's task"
+    );
+    assert!(
+        was_said(
+            &conversation,
+            "Entry 2 of 'each' of your spawn_agent call was not started: the turn was stopped."
+        ),
+        "the conversation does not say the second entry was not started"
+    );
+}
+
+/// DELEGATE-78, DELEGATE-7. A waiting entry the delegate ceiling refuses when its dependency
+/// ends waits for a place and starts when one frees, rather than being dropped.
+///
+/// Rejects: a late start that skips the ceiling, and one that drops the entry the ceiling
+/// refused.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_waiting_entry_the_ceiling_refuses_starts_when_a_place_frees() {
+    let scratch = Scratch::new("delegate-chain-ceiling");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-TWO-AFTER-ONE",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"DO","each":["ROOT-TASK",{"task":"LEFT-TASK","after":1},{"task":"RIGHT-TASK","after":1}]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("waiting more"),
+                reply_with("all in"),
+            ],
+        ),
+        ("LEFT-TASK", vec![reply_with("left done")]),
+        ("RIGHT-TASK", vec![reply_with("right done")]),
+        ("ROOT-TASK", vec![reply_with("root done")]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.max_running_delegates = Some(1);
+    let mut sink = RecordingSink::new();
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-TWO-AFTER-ONE"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut sink,
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    let requests = every_request(&received);
+    for task in ["LEFT-TASK", "RIGHT-TASK"] {
+        assert!(
+            requests
+                .iter()
+                .any(|body| body.contains(task) && !body.contains("ASK-TWO-AFTER-ONE")),
+            "{task} was never started"
+        );
+    }
+    assert!(
+        sink.events().iter().any(|event| matches!(
+            event,
+            Event::GateBlocked { gate: "delegate", reason, .. }
+                if reason.contains("already has 1 delegates running")
+        )),
+        "the ceiling was not asked about a late start"
+    );
+}
+
+/// DELEGATE-78, DELEGATE-7. A waiting entry the delegate ceiling refuses while no delegate of the
+/// run that made the call is working is not started, neither is one waiting for that entry, and
+/// that run is told.
+///
+/// The ceiling is 3. The turn starts two delegates. The first calls `spawn_agent` with a chain,
+/// which takes the third place for its first entry. The second asks for a delegate over and over,
+/// each refused while the places are full, until that entry's delegate has ended and its place is
+/// free. The first run is answered only once the second run's delegate holds that place, so it
+/// finds the ceiling full when it starts the next entry. The server holds each reply until the
+/// request it follows has arrived.
+///
+/// Rejects: leaving the entry waiting when the run has no delegate whose end would start it, which
+/// drops it without telling the run.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_waiting_entry_the_ceiling_refuses_with_none_working_is_not_started_and_its_run_is_told() {
+    // The attempts the second run may make before the first entry's delegate has ended. It needs a
+    // few, and a worker is held to 120 rounds.
+    const ATTEMPTS: usize = 100;
+    let scratch = Scratch::new("delegate-chain-ceiling-none");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let attempts = (0..ATTEMPTS)
+        .map(|n| {
+            tool_request(
+                "spawn_agent",
+                &format!(r#"{{"kind":"reader","task":"TAKE-THE-PLACE attempt {n}"}}"#),
+            )
+        })
+        .collect();
+    let (endpoint, received, kept) = serve_by_marker_in(
+        vec![
+            (
+                "ASK-NESTED-CEILING",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"worker","task":"DO","each":["CHAIN-RUN","TAKER-RUN"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("waiting"),
+                    reply_with("both are in"),
+                ],
+            ),
+            (
+                "none of yours is working",
+                vec![reply_with("the chain was cut short")],
+            ),
+            (
+                "the reader delegate d1.1 has started",
+                vec![reply_with("waiting on the chain")],
+            ),
+            (
+                "CHAIN-RUN",
+                vec![tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"DO","each":["CHAIN-ROOT",{"task":"NEVER-SECOND","after":1},{"task":"NEVER-THIRD","after":2}]}"#,
+                )],
+            ),
+            (
+                "the reader delegate d2.1 has started",
+                vec![reply_with("waiting on it"), reply_with("it is in")],
+            ),
+            ("TAKER-RUN", attempts),
+            ("CHAIN-ROOT", vec![reply_with("root done")]),
+            ("TAKE-THE-PLACE", vec![reply_with("place held")]),
+        ],
+        Order::StagedAll(&[
+            ("TAKER-RUN", "the reader delegate d1.1 has started", 1),
+            ("CHAIN-ROOT", "the reader delegate d1.1 has started", 1),
+            ("the reader delegate d1.1 has started", "TAKE-THE-PLACE", 1),
+            ("TAKE-THE-PLACE", "none of yours is working", 1),
+        ]),
+    );
+    let mut config = config_for(&endpoint);
+    config.max_running_delegates = Some(3);
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-NESTED-CEILING"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    let requests = every_request(&received);
+    assert!(
+        requests.iter().any(|body| {
+            body.contains("CHAIN-RUN")
+                && !body.contains("ASK-NESTED-CEILING")
+                && body.contains(
+                    "Entry 2 of 'each' of your spawn_agent call was not started: there is no free \
+                     place for a delegate and none of yours is working. Entry 3, which waits for \
+                     it, was not started either.",
+                )
+        }),
+        "the run that made the call was not told: {requests:?}"
+    );
+    assert!(
+        kept.load(Ordering::SeqCst),
+        "the runs did not reach the order this test is about"
+    );
+    for task in ["NEVER-SECOND", "NEVER-THIRD"] {
+        assert!(
+            !requests
+                .iter()
+                .any(|body| body.contains(task) && !body.contains("CHAIN-RUN")),
+            "{task} was started"
+        );
+    }
+}
+
 /// DELEGATE-17 and AGENT-3: the planner's requests for a batch whose call asked to be woken after
 /// all of it are exact. Three delegates of one call end at different moments, and the planner is
 /// asked three times: the call, the one line it ends the round with, and once with every report.
@@ -104324,6 +105651,85 @@ fn a_fan_out_into_checkouts_fires_the_hook_once_for_each_checkout_and_in_that_on
     );
 }
 
+/// HOOK-2, CHECKOUT-1, DELEGATE-77. A call starting two validated builders numbers the first
+/// builder's reviewer between them, so the second builder is d3. Each checkout is recorded for the
+/// delegate that works in it, and the hook fires once for each.
+///
+/// Rejects: recording a later entry's checkout for the number it would have had with no reviewer
+/// before it, which fires no hook for that checkout.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_fan_out_of_validated_builders_fires_the_checkout_hook_for_each_checkout() {
+    let scratch = Scratch::new("hooks-checkout-validated");
+    let home = Scratch::new("hooks-checkout-validated-home");
+    repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    define(
+        &home,
+        "builder",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        "BUILD-TO-THE-LINE",
+    );
+    let log = home.path.join("setup.log");
+    hooks_in_the_state_directory(
+        &home.path,
+        &a_shell_hook(
+            "checkout-made",
+            "pwd -P >> \"$1\"",
+            &[log.to_str().expect("a path")],
+        ),
+    );
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "HAVE-TWO-BUILT",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"builder","task":"SHARED","each":["BUILD-ONE","BUILD-TWO"]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("one is in"),
+                reply_with("both are in"),
+            ],
+        ),
+        ("BUILD-ONE", vec![reply_with("built one")]),
+        ("BUILD-TWO", vec![reply_with("built two")]),
+    ]);
+
+    // The validation's run is declined, which finishes each builder with no repair.
+    let (asked, _) = run_in_a_repository(
+        &workspace,
+        &home.path,
+        &endpoint,
+        &received,
+        "HAVE-TWO-BUILT",
+    );
+
+    assert!(
+        asked
+            .iter()
+            .any(|body| body.contains("reviews the work of d1 by d2, d3 by d4")),
+        "no reviewer was numbered between the builders, so this says nothing about one"
+    );
+    let made: Vec<PathBuf> = checkouts_under(&home.path)
+        .iter()
+        .map(|path| path.canonicalize().expect("a checkout"))
+        .collect();
+    let written = std::fs::read_to_string(&log).expect("the hook ran");
+    let mut ran_in: Vec<PathBuf> = written.lines().map(PathBuf::from).collect();
+    ran_in.sort();
+    assert_eq!(
+        ran_in.len(),
+        2,
+        "the hook did not fire once for each builder: {written:?}"
+    );
+    assert_eq!(
+        ran_in, made,
+        "the hook did not fire exactly once in each checkout: {written:?}"
+    );
+}
+
 /// HOOK-2. A delegate a delegate in a checkout starts works in the checkout it was given and does
 /// not make one, so the moment is not fired for it: it is fired once for each checkout.
 #[cfg(unix)]
@@ -130642,6 +132048,66 @@ fn a_fan_out_from_a_run_that_cannot_write_says_once_that_each_was_started_withou
         told.matches("started without").count(),
         1,
         "the sentence was not said once for the call"
+    );
+}
+
+/// DELEGATE-78, DELEGATE-33. An entry the driver starts later is told of as one the call starts:
+/// the planner is given its number and what it was started without.
+///
+/// Rejects: a late start whose message is dropped, and one that says it of the whole call.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_entry_started_later_tells_the_planner_its_number_and_what_it_was_started_without() {
+    let scratch = Scratch::new("reach-late-entry");
+    let home = Scratch::new("reach-late-entry-home");
+    define(&home, "checker-lead", "kind: checker\n", "LEAD-BODY");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "LATE-TASK",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"SHARED-HALF","each":["ENTRY-ONE",{"task":"ENTRY-TWO","after":1}]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("one is back"),
+                reply_with("delegates finished"),
+            ],
+        ),
+        ("ENTRY-TWO", vec![reply_with("two")]),
+        ("ENTRY-ONE", vec![reply_with("one")]),
+    ]);
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &addressed("LATE-TASK", &home, "checker-lead"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    assert_eq!(reporter.delegated.len(), 2, "both delegates should start");
+    let requests: Vec<String> = received.try_iter().collect();
+    let told = requests
+        .iter()
+        .rfind(|body| body.contains("LATE-TASK"))
+        .expect("the planner asked");
+    let number = reporter.delegated[1].id;
+    assert!(
+        told.contains(&format!(
+            "Entry 2 of 'each' of your spawn_agent call has started: the worker delegate \
+             {number}. Its report will reach you when it is ready. It has no token budget, so what \
+             the call's delegates may spend between them is not bounded. It was started without \
+             writing files, because the run that started it does not hold it."
+        )),
+        "the planner was not told of the late start: {told}"
     );
 }
 

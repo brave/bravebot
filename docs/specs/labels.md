@@ -23,7 +23,7 @@ guards:
       - crates/agent/src/server_events.rs: 1
       - crates/agent/src/skills.rs: 1
       - crates/agent/src/swarm_record.rs: 1
-      - crates/agent/src/tools.rs: 38
+      - crates/agent/src/tools.rs: 40
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/need_input.rs: 1
       - crates/agent/src/tools/team_board.rs: 2
@@ -47,7 +47,7 @@ guards:
       - crates/bedrock/src/lib.rs: 6
       - crates/connector/src/lib.rs: 2
       - crates/core/src/board.rs: 5
-      - crates/core/src/policy.rs: 193
+      - crates/core/src/policy.rs: 209
       - crates/core/src/slot.rs: 14
       - crates/core/src/value.rs: 9
       - crates/core/tests/adaptive_adversarial.rs: 6
@@ -73,7 +73,7 @@ guards:
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/recall.rs: 1
       - crates/agent/src/tools/tests/arguments.rs: 1
-      - crates/agent/src/tools/tests/delegate_offers.rs: 4
+      - crates/agent/src/tools/tests/delegate_offers.rs: 5
       - crates/agent/src/tools/tests/editing.rs: 5
       - crates/agent/src/tools/tests/questions.rs: 1
       - crates/agent/src/tools/tests/scheduling.rs: 3
@@ -90,7 +90,7 @@ guards:
       - crates/core/tests/adaptive_adversarial.rs: 5
       - crates/bedrock/src/lib.rs: 4
       - crates/connector/src/lib.rs: 1
-      - crates/core/src/policy.rs: 100
+      - crates/core/src/policy.rs: 103
       - crates/core/src/value.rs: 1
       - crates/mcp/tests/elicitation.rs: 1
       - crates/mcp/tests/http.rs: 8
@@ -122,7 +122,7 @@ guards:
       - crates/agent/src/tools/tests/todos.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
       - crates/session/src/audit.rs: 2
-      - crates/agent/src/turn.rs: 19
+      - crates/agent/src/turn.rs: 20
       - crates/agent/src/workspace.rs: 51
       - crates/core/src/board.rs: 8
       - crates/tui/src/app/tests/board.rs: 1
@@ -148,7 +148,7 @@ guards:
       - crates/core/src/policy.rs: 93
   - symbol: SlotStore::path_of
     sites:
-      - crates/core/src/policy.rs: 5
+      - crates/core/src/policy.rs: 6
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::verbatim_of
     sites:
@@ -156,7 +156,7 @@ guards:
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::home_of
     sites:
-      - crates/core/src/policy.rs: 2
+      - crates/core/src/policy.rs: 4
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::origin_of
     sites:
@@ -326,7 +326,7 @@ guards:
   - symbol: Policy::accept_reference
     sites:
       - crates/agent/src/tools.rs: 1
-      - crates/core/src/policy.rs: 4
+      - crates/core/src/policy.rs: 5
   - symbol: Policy::accept_reference_for_message
     sites:
       - crates/agent/src/delegate.rs: 1
@@ -822,6 +822,9 @@ file or holding a decoding, since the copy keeps only the label. It does not
 refuse a context that has met something untrusted, because the copy is only written into the
 receiver's quarantine under the slot's own label, so a caller that passed it another delegate's
 store or used a copy as a destination, a `path_ref` or a release would change what it decides.
+`Policy::accept_references_for_delegate` asks `accept_reference` of each id a `spawn_agent` call
+lists in `references` ([DELEGATE-79](delegation.md#DELEGATE-79)), so the same two refusals hold for
+the slots a delegate is handed.
 
 `verified-by: bravebot_agent::tools::tests::activity::a_call_line_names_its_reference_inside_the_kernel`
 `verified-by: bravebot_agent::tools::tests::todos::a_task_list_is_named_inside_the_reshape_that_builds_it`

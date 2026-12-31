@@ -215,6 +215,7 @@ fr:delegate-validation-passed
 fr:delegate-validation-run-ended
 fr:delegate-validation-why
 fr:delegate-validation-with-answer
+fr:delegation-entries-not-started
 fr:desktop-accounts-gateway-key-file-unusable
 fr:desktop-after-active
 fr:desktop-after-delay-capped

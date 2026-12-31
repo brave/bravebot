@@ -23,8 +23,9 @@
 use crate::label::Label;
 use crate::policy::PathAuthority;
 use crate::value::Labelled;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -447,6 +448,27 @@ impl From<String> for Fill {
     }
 }
 
+/// A filled slot on its way to a delegate, which holds the same bytes as the store it came from.
+///
+/// Opaque: it has no accessor, so only [`SlotStore::receive`] makes anything of it. It owns its
+/// share of the slot, so it may outlive the store it was taken from and cross to another thread.
+#[cfg_attr(verus_keep_ghost, verus_verify, verifier::external_body)]
+pub struct HandedSlot(Arc<Entry>);
+
+// Written out for the reason `SlotId`'s is.
+impl Clone for HandedSlot {
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl fmt::Debug for HandedSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HandedSlot(..)")
+    }
+}
+
 /// Quarantined storage for one run.
 ///
 /// Holds `Labelled<String>` because slot content is always opaque text as far as the
@@ -454,7 +476,11 @@ impl From<String> for Fill {
 #[derive(Default)]
 #[cfg_attr(verus_keep_ghost, verus_verify, verifier::external_body)]
 pub struct SlotStore {
-    slots: HashMap<SlotId, Entry>,
+    /// Each behind an [`Arc`], so that a delegate handed a reference holds this same slot under a
+    /// name of its own rather than a copy of it ([`SlotStore::hand`]).
+    slots: HashMap<SlotId, Arc<Entry>>,
+    /// The names here that were handed in by the run that started this one.
+    handed: HashSet<SlotId>,
     /// The numbers processors chose, each under a name of its own.
     ///
     /// Not an [`Entry`]: a choice is no text, so it is in none of the places text is. The accessors
@@ -493,7 +519,7 @@ impl fmt::Debug for SlotStore {
         let slots = self
             .text_names()
             .into_iter()
-            .filter_map(|id| self.slots.get(&id).map(|entry| (id, entry)))
+            .filter_map(|id| self.slots.get(&id).map(|entry| (id, &**entry)))
             .collect();
         let choices = self
             .choice_names()
@@ -563,7 +589,7 @@ impl SlotStore {
     }
 
     pub fn label_of(&self, id: &SlotId) -> Option<Label> {
-        self.slots.get(id).map(Entry::label)
+        self.slots.get(id).map(|entry| entry.label())
     }
 
     /// The file a slot names, whether or not it has been read.
@@ -577,7 +603,7 @@ impl SlotStore {
     /// [`crate::policy::PathAuthority`] is minted inside the policy module and nowhere else, so
     /// a decision relocated into another module of this crate cannot reach these bytes at all.
     pub(crate) fn path_of(&self, id: &SlotId, _authority: &PathAuthority) -> Option<&str> {
-        self.slots.get(id).and_then(Entry::path)
+        self.slots.get(id).and_then(|entry| entry.path())
     }
 
     /// The file a slot's bytes are a copy of, where they are one.
@@ -591,22 +617,39 @@ impl SlotStore {
         id: &SlotId,
         _authority: &PathAuthority,
     ) -> Option<(&str, crate::file_authority::Stamp)> {
-        self.slots.get(id).and_then(Entry::verbatim)
+        self.slots.get(id).and_then(|entry| entry.verbatim())
     }
 
     /// Where the contents of a slot may be written.
     ///
     /// Carries the same filename through [`Home::Only`], so it takes the same witness.
     pub(crate) fn home_of(&self, id: &SlotId, _authority: &PathAuthority) -> Home {
-        self.slots
+        let home = self
+            .slots
             .get(id)
-            .map(Entry::home)
-            .unwrap_or(Home::Anywhere)
+            .map(|entry| entry.home())
+            .unwrap_or(Home::Anywhere);
+        if !self.handed.contains(id) {
+            return home;
+        }
+        // The name the parent gave the document names nothing here, so a refusal is not to say it.
+        let elsewhere = || SlotId::new("a file your parent named");
+        match home {
+            Home::Only { path, .. } => Home::Only {
+                path,
+                named_by: elsewhere(),
+            },
+            Home::Decoded { path, .. } => Home::Decoded {
+                path,
+                named_by: elsewhere(),
+            },
+            other => other,
+        }
     }
 
     /// Say where an answer may be written.
     pub(crate) fn set_home(&mut self, id: &SlotId, home: Home) {
-        if let Some(Entry::Read { home: slot, .. }) = self.slots.get_mut(id) {
+        if let Some(Entry::Read { home: slot, .. }) = self.slots.get_mut(id).map(Arc::make_mut) {
             *slot = home;
         }
     }
@@ -614,7 +657,7 @@ impl SlotStore {
     /// Record that a slot is the copy of one another delegate handed over, so that only a
     /// processor may read it (DELEGATE-45).
     pub(crate) fn mark_carried(&mut self, id: &SlotId) {
-        if let Some(Entry::Read { carried, .. }) = self.slots.get_mut(id) {
+        if let Some(Entry::Read { carried, .. }) = self.slots.get_mut(id).map(Arc::make_mut) {
             *carried = true;
         }
     }
@@ -623,12 +666,15 @@ impl SlotStore {
     ///
     /// Metadata, and the driver's own: a yes or a no, and no part of the text.
     pub fn is_carried(&self, id: &SlotId) -> bool {
-        matches!(self.slots.get(id), Some(Entry::Read { carried: true, .. }))
+        matches!(
+            self.slots.get(id).map(Arc::as_ref),
+            Some(Entry::Read { carried: true, .. })
+        )
     }
 
     /// Record that a slot holds a body `fetch_url` returned.
     pub(crate) fn mark_fetched(&mut self, id: &SlotId) {
-        if let Some(Entry::Read { fetched, .. }) = self.slots.get_mut(id) {
+        if let Some(Entry::Read { fetched, .. }) = self.slots.get_mut(id).map(Arc::make_mut) {
             *fetched = true;
         }
     }
@@ -637,12 +683,15 @@ impl SlotStore {
     ///
     /// Metadata, and the driver's own: a yes or a no, and no part of the text.
     pub fn is_fetched(&self, id: &SlotId) -> bool {
-        matches!(self.slots.get(id), Some(Entry::Read { fetched: true, .. }))
+        matches!(
+            self.slots.get(id).map(Arc::as_ref),
+            Some(Entry::Read { fetched: true, .. })
+        )
     }
 
     /// Record where a slot's bytes came from, in the driver's own words.
     pub(crate) fn set_origin(&mut self, id: &SlotId, origin: &str) {
-        if let Some(Entry::Read { origin: slot, .. }) = self.slots.get_mut(id) {
+        if let Some(Entry::Read { origin: slot, .. }) = self.slots.get_mut(id).map(Arc::make_mut) {
             *slot = Some(origin.to_string());
         }
     }
@@ -654,12 +703,12 @@ impl SlotStore {
     /// content [`SlotStore::path_of`] returns. So it takes the same witness, and what it is for
     /// is putting a line in front of a person, which is a release either way.
     pub(crate) fn origin_of(&self, id: &SlotId, _authority: &PathAuthority) -> Option<&str> {
-        self.slots.get(id).and_then(Entry::origin)
+        self.slots.get(id).and_then(|entry| entry.origin())
     }
 
     /// Record that a slot holds what this command printed.
     pub(crate) fn mark_from_command(&mut self, id: &SlotId, command: &str) {
-        if let Some(Entry::Read { from_command, .. }) = self.slots.get_mut(id) {
+        if let Some(Entry::Read { from_command, .. }) = self.slots.get_mut(id).map(Arc::make_mut) {
             *from_command = Some(command.to_string());
         }
     }
@@ -675,7 +724,7 @@ impl SlotStore {
             incomplete,
             from_command: Some(_),
             ..
-        }) = self.slots.get_mut(id)
+        }) = self.slots.get_mut(id).map(Arc::make_mut)
         {
             *incomplete = true;
         }
@@ -685,7 +734,7 @@ impl SlotStore {
     /// failed. `false` for every slot that is not command output.
     pub fn is_incomplete(&self, id: &SlotId) -> bool {
         matches!(
-            self.slots.get(id),
+            self.slots.get(id).map(Arc::as_ref),
             Some(Entry::Read {
                 incomplete: true,
                 ..
@@ -698,12 +747,17 @@ impl SlotStore {
     /// Metadata, like everything else a caller may ask a slot store: this is the driver's own
     /// rendering of an argv a person endorsed, never a byte of what the program printed.
     pub fn command_of(&self, id: &SlotId) -> Option<&str> {
-        self.slots.get(id).and_then(Entry::printed_by)
+        // A handed slot is for processors and effects. Releasing what a program printed to the
+        // planner is left to the run that ran it (DELEGATE-79).
+        self.slots
+            .get(id)
+            .and_then(|entry| entry.printed_by())
+            .filter(|_| a_slot_may_be_offered_as_output(self.handed.contains(id)))
     }
 
     /// Record that a slot holds a picture of this media type.
     pub(crate) fn mark_picture(&mut self, id: &SlotId, media: &str) {
-        if let Some(Entry::Read { picture, .. }) = self.slots.get_mut(id) {
+        if let Some(Entry::Read { picture, .. }) = self.slots.get_mut(id).map(Arc::make_mut) {
             *picture = Some(media.to_string());
         }
     }
@@ -714,7 +768,7 @@ impl SlotStore {
     /// the file, so asking this tells a caller nothing about the bytes beyond what kind of thing
     /// the driver decided to read them as.
     pub fn picture_of(&self, id: &SlotId) -> Option<&str> {
-        self.slots.get(id).and_then(Entry::picture)
+        self.slots.get(id).and_then(|entry| entry.picture())
     }
 
     /// Whether this slot holds a picture rather than text.
@@ -724,7 +778,7 @@ impl SlotStore {
 
     /// Record what the processor that produced this document said about it.
     pub(crate) fn mark_remark(&mut self, id: &SlotId, said: Labelled<String>) {
-        if let Some(Entry::Read { remark, .. }) = self.slots.get_mut(id) {
+        if let Some(Entry::Read { remark, .. }) = self.slots.get_mut(id).map(Arc::make_mut) {
             *remark = Some(said);
         }
     }
@@ -734,7 +788,7 @@ impl SlotStore {
     /// Only the policy layer may ask, and it comes back wrapped: this is a model's words about
     /// bytes nobody vouched for, so nothing outside the gates gets to read it.
     pub(crate) fn remark_of(&self, id: &SlotId) -> Option<&Labelled<String>> {
-        self.slots.get(id).and_then(Entry::remark)
+        self.slots.get(id).and_then(|entry| entry.remark())
     }
 
     /// Whether this slot is waiting on a file it has not read.
@@ -743,7 +797,7 @@ impl SlotStore {
     /// caller outside the kernel gets, since the only thing one has ever wanted to know is
     /// whether asking for the bytes will open a file.
     pub fn is_unread(&self, id: &SlotId) -> bool {
-        matches!(self.slots.get(id), Some(Entry::Unread(_)))
+        matches!(self.slots.get(id).map(Arc::as_ref), Some(Entry::Unread(_)))
     }
 
     /// Whether this slot is neither a file's contents nor an answer about one: what a fetch gave,
@@ -754,7 +808,7 @@ impl SlotStore {
     /// home, so neither is one. It decides where an answer about this slot may be written
     /// ([`Home::Scratch`]).
     pub fn is_no_file(&self, id: &SlotId) -> bool {
-        match self.slots.get(id) {
+        match self.slots.get(id).map(Arc::as_ref) {
             Some(Entry::Read { path, home, .. }) => {
                 path.is_none() && matches!(home, Home::Anywhere | Home::Scratch)
             }
@@ -769,7 +823,7 @@ impl SlotStore {
     /// never told that name, so this takes the same witness. Outside the kernel only
     /// [`SlotStore::is_unread`] is offered, which names nothing.
     pub(crate) fn deferred(&self, id: &SlotId, _authority: &PathAuthority) -> Option<&Deferred> {
-        match self.slots.get(id) {
+        match self.slots.get(id).map(Arc::as_ref) {
             Some(Entry::Unread(deferred)) => Some(deferred),
             _ => None,
         }
@@ -800,7 +854,7 @@ impl SlotStore {
     /// effect writes the text to a file or hands it to a program as the file. A consumer that only
     /// reads the text asks [`SlotStore::take_for_reading`].
     pub fn take_for_effect(&self, id: &SlotId) -> Result<Labelled<String>, SlotError> {
-        match self.slots.get(id) {
+        match self.slots.get(id).map(Arc::as_ref) {
             Some(Entry::Read {
                 value,
                 decoded,
@@ -825,7 +879,7 @@ impl SlotStore {
     /// The same as [`SlotStore::take_for_effect`], except that a slot whose text is a decoding is
     /// returned. For a processor's input, which is read and never written back as the file.
     pub fn take_for_reading(&self, id: &SlotId) -> Result<Labelled<String>, SlotError> {
-        match self.slots.get(id) {
+        match self.slots.get(id).map(Arc::as_ref) {
             Some(Entry::Read { value, .. }) => Ok(value.clone()),
             Some(Entry::Unread(_)) => Err(SlotError::Unread(id.clone())),
             None => Err(SlotError::NotWritten(id.clone())),
@@ -841,7 +895,7 @@ impl SlotStore {
     /// empty.
     pub fn holds_no_bytes(&self, id: &SlotId) -> bool {
         matches!(
-            self.slots.get(id),
+            self.slots.get(id).map(Arc::as_ref),
             Some(Entry::Read { value, .. }) if value.shape().bytes == 0
         )
     }
@@ -851,7 +905,7 @@ impl SlotStore {
     /// Metadata: the figure the planner is shown beside the reference, and no part of the text. A
     /// slot still waiting on its file, and a name that holds nothing, state no size.
     pub fn stated_bytes(&self, id: &SlotId) -> Option<usize> {
-        match self.slots.get(id) {
+        match self.slots.get(id).map(Arc::as_ref) {
             Some(Entry::Read { value, .. }) => Some(value.shape().bytes),
             _ => None,
         }
@@ -861,7 +915,7 @@ impl SlotStore {
     ///
     /// Metadata, and the driver's own: a yes or a no, and no part of the text.
     pub fn is_decoded(&self, id: &SlotId) -> bool {
-        self.slots.get(id).is_some_and(Entry::decoded)
+        self.slots.get(id).is_some_and(|entry| entry.decoded())
     }
 
     /// Record that a slot will hold `path`, without reading it.
@@ -904,11 +958,11 @@ impl SlotStore {
         }
         self.slots.insert(
             id,
-            Entry::Unread(Deferred {
+            Arc::new(Entry::Unread(Deferred {
                 path: path.into(),
                 label,
                 directory,
-            }),
+            })),
         );
         Ok(())
     }
@@ -919,7 +973,10 @@ impl SlotStore {
     /// either way: neither is a directory, and what each of those is instead is refused by
     /// whoever asked for a path.
     pub(crate) fn names_a_directory(&self, id: &SlotId) -> bool {
-        matches!(self.slots.get(id), Some(Entry::Unread(deferred)) if deferred.is_a_directory())
+        matches!(
+            self.slots.get(id).map(Arc::as_ref),
+            Some(Entry::Unread(deferred)) if deferred.is_a_directory()
+        )
     }
 
     /// Put the bytes into a slot that was waiting for them.
@@ -934,7 +991,7 @@ impl SlotStore {
         revision: crate::file_authority::Stamp,
         decoded: bool,
     ) -> Result<Measured, SlotError> {
-        let deferred = match self.slots.get(id) {
+        let deferred = match self.slots.get(id).map(Arc::as_ref) {
             Some(Entry::Unread(deferred)) => deferred.clone(),
             Some(Entry::Read { .. }) => return Err(SlotError::AlreadyWritten(id.clone())),
             None => return Err(SlotError::NotWritten(id.clone())),
@@ -958,7 +1015,7 @@ impl SlotStore {
         // person being asked about it.
         self.slots.insert(
             id.clone(),
-            Entry::Read {
+            Arc::new(Entry::Read {
                 value: taint(content, label),
                 // A decoding is not a copy of the file, so a write of it back is not a write of
                 // the file as it is.
@@ -973,7 +1030,7 @@ impl SlotStore {
                 decoded,
                 carried: false,
                 fetched: false,
-            },
+            }),
         );
         Ok(measured)
     }
@@ -1030,6 +1087,41 @@ impl SlotStore {
         }
     }
 
+    /// The slot `id` names, to be held by the store of a delegate under a name of its own
+    /// (DELEGATE-79). The bytes are not copied. `None` for a name that holds no text and for a
+    /// slot still waiting on its file, which the two stores could each fill with different bytes.
+    ///
+    /// Only the policy layer hands a slot over, after the gate that accepts the name.
+    pub(crate) fn hand(&self, id: &SlotId) -> Option<HandedSlot> {
+        self.slots
+            .get(id)
+            .filter(|entry| matches!(***entry, Entry::Read { .. }))
+            .map(|entry| HandedSlot(Arc::clone(entry)))
+    }
+
+    /// Hold a slot another store handed over, under `id`.
+    ///
+    /// The slot keeps its label, its address, where an answer may go and whether it may be an
+    /// effect's input. It is not offered as command output, and it names no other slot of the
+    /// store it came from.
+    pub(crate) fn receive(
+        &mut self,
+        id: SlotId,
+        handed: &HandedSlot,
+    ) -> Result<Measured, SlotError> {
+        if self.is_written(&id) {
+            return Err(SlotError::AlreadyWritten(id));
+        }
+        // `hand` gives out filled slots only.
+        let Entry::Read { value, .. } = &*handed.0 else {
+            return Err(SlotError::Unread(id));
+        };
+        let measured = Measured::of(value);
+        self.handed.insert(id.clone());
+        self.slots.insert(id, Arc::clone(&handed.0));
+        Ok(measured)
+    }
+
     /// Mint a single-use write capability with a fixed label.
     ///
     /// The label is supplied by the caller minting the writer, the policy layer,
@@ -1070,7 +1162,7 @@ impl SlotWriter<'_> {
         }
         self.store.slots.insert(
             self.id,
-            Entry::Read {
+            Arc::new(Entry::Read {
                 value: Labelled::new(content.into(), self.label),
                 path: None,
                 verbatim: None,
@@ -1083,7 +1175,7 @@ impl SlotWriter<'_> {
                 decoded: false,
                 carried: false,
                 fetched: false,
-            },
+            }),
         );
         Ok(())
     }
@@ -1109,7 +1201,7 @@ impl SlotWriter<'_> {
 
         self.store.slots.insert(
             self.id,
-            Entry::Read {
+            Arc::new(Entry::Read {
                 value: taint(content, label),
                 path: None,
                 verbatim: None,
@@ -1122,7 +1214,7 @@ impl SlotWriter<'_> {
                 decoded: false,
                 carried: false,
                 fetched: false,
-            },
+            }),
         );
         Ok(measured)
     }
@@ -1144,6 +1236,18 @@ impl SlotWriter<'_> {
 fn a_slot_may_be_an_effects_input(decoded: bool, carried: bool) -> bool {
     // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
     !decoded && !carried
+}
+
+/// Whether a slot may be offered as command output, which is what lets `read_output` ask to show
+/// it to the planner: not where it was handed to this delegate by the one that started it
+/// (DELEGATE-79).
+///
+/// [`SlotStore::command_of`] asks this of the store's own record of what it was handed, and no
+/// byte of the slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == !handed))]
+fn a_slot_may_be_offered_as_output(handed: bool) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    !handed
 }
 
 /// The shape of quarantined content: everything anyone outside the slot store may know.
@@ -1494,6 +1598,66 @@ mod tests {
             store.take_for_effect(&sid("ref:8")).unwrap().label(),
             Label::untrusted_public()
         );
+    }
+
+    /// A handed slot is the same slot under another name: the bytes are shared, the label, the
+    /// address and the effect restriction come with it, and the sender's name for it does not.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_handed_slot_is_the_same_bytes_with_the_same_restrictions_under_a_new_name() {
+        let mut parent = SlotStore::new();
+        parent
+            .writer_for(sid("ref:3"), Label::untrusted_private())
+            .unwrap()
+            .write("text")
+            .unwrap();
+        parent.mark_carried(&sid("ref:3"));
+
+        let handed = parent.hand(&sid("ref:3")).expect("a filled slot");
+        let mut child = SlotStore::new();
+        child.receive(sid("ref:0"), &handed).unwrap();
+
+        assert!(Arc::ptr_eq(
+            &parent.slots[&sid("ref:3")],
+            &child.slots[&sid("ref:0")]
+        ));
+        assert_eq!(
+            child.label_of(&sid("ref:0")),
+            Some(Label::untrusted_private())
+        );
+        assert!(child.is_carried(&sid("ref:0")));
+        assert!(child.take_for_effect(&sid("ref:0")).is_err());
+        assert!(!child.is_written(&sid("ref:3")));
+        assert_eq!(
+            child.receive(sid("ref:0"), &handed),
+            Err(SlotError::AlreadyWritten(sid("ref:0")))
+        );
+    }
+
+    /// Releasing command output to the planner stays with the run that ran the command, and a slot
+    /// with no bytes yet cannot be handed, since each store would read the file for itself.
+    #[test]
+    fn a_handed_slot_is_not_command_output_and_an_unread_one_is_not_handed() {
+        let mut parent = SlotStore::new();
+        parent
+            .writer_for(sid("ref:0"), Label::untrusted_private())
+            .unwrap()
+            .write("printed")
+            .unwrap();
+        parent.mark_from_command(&sid("ref:0"), "ls");
+        parent
+            .defer(sid("ref:1"), "other.md", Label::untrusted_private())
+            .unwrap();
+
+        assert!(parent.hand(&sid("ref:1")).is_none());
+        assert!(parent.hand(&sid("ref:9")).is_none());
+
+        let mut child = SlotStore::new();
+        child
+            .receive(sid("ref:0"), &parent.hand(&sid("ref:0")).unwrap())
+            .unwrap();
+        assert!(parent.is_from_command(&sid("ref:0")));
+        assert!(!child.is_from_command(&sid("ref:0")));
     }
 
     #[test]

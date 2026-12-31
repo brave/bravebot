@@ -1554,6 +1554,14 @@ mutation: a_reference_may_be_carried carries an id whose name is private
 file: crates/core/src/policy.rs
 replace: held && name.confidentiality == Confidentiality::Public => held
 
+mutation: a_slot_may_be_handed hands a name that holds no text
+file: crates/core/src/policy.rs
+replace: text && !directory => !directory
+
+mutation: a_slot_may_be_handed hands a directory
+file: crates/core/src/policy.rs
+replace: text && !directory => text
+
 mutation: a_reference_list_fits lets a list one reference over the cap through
 file: crates/core/src/policy.rs
 replace: count <= most => count <= most + 1
@@ -1561,6 +1569,14 @@ replace: count <= most => count <= most + 1
 mutation: a_reference_list_fits refuses a list of exactly the cap
 file: crates/core/src/policy.rs
 replace: count <= most => count < most
+
+mutation: names_an_earlier_entry lets an entry wait for itself, which never starts it
+file: crates/core/src/policy.rs
+replace: 1 <= after && after <= at => 1 <= after && after <= at + 1
+
+mutation: names_an_earlier_entry accepts position zero, which names no entry
+file: crates/core/src/policy.rs
+replace: 1 <= after && after <= at => after <= at
 
 mutation: a_reference_is_new accepts an id that repeats an earlier one
 file: crates/core/src/policy.rs
@@ -1669,6 +1685,10 @@ replace: goal_named && validates => false
 mutation: a_goal_meets_a_validation refuses a goal for a delegate that validates nothing
 file: crates/core/src/policy.rs
 replace: goal_named && validates => goal_named
+
+mutation: a_slot_may_be_offered_as_output offers a handed slot as command output, which read_output may release
+file: crates/core/src/slot.rs
+replace: !handed => true
 
 mutation: share_of_total gives each delegate of a call the whole total, so the delegates carry the total once each
 file: crates/core/src/policy.rs

@@ -707,11 +707,15 @@ pub struct Task {
     /// the prompt in front of it, and its round bound. Nothing widens it, because the kernel
     /// built it before this turn existed and there is no method here that could.
     pub delegate: Option<bravebot_core::delegate::DelegateSpec>,
-    /// The reports of the tasks a board says this delegate's task depends on, each with its task's
-    /// id and the label its delegate's context gave it (DELEGATE-40). Presented to the delegate by
-    /// the kernel's gate after its task, so a report that read untrusted content reaches it as a
-    /// reference. Empty for every turn that is not a board task's delegate.
-    pub dependency_reports: Vec<(String, bravebot_core::value::Labelled<String>)>,
+    /// The reports of the tasks a board says this delegate's task depends on, or of the delegate
+    /// it waited for (DELEGATE-78): where each is from, the tool it is presented as and the
+    /// report with the label its delegate's context gave it (DELEGATE-40). Presented to the
+    /// delegate by the kernel's gate after its task, so a report that read untrusted content
+    /// reaches it as a reference. Empty for every other turn.
+    pub dependency_reports: Vec<(String, &'static str, bravebot_core::value::Labelled<String>)>,
+    /// The slots the call that started this delegate named in `references` (DELEGATE-79). Each is
+    /// held under a name minted here and described after the task. Empty for every other turn.
+    pub(crate) handed: Vec<bravebot_core::HandedSlot>,
     /// What a delegate that is a task of a team holds to send and receive messages with
     /// (DELEGATE-42, DELEGATE-44). Set by the driver when it starts the task and `None` for every
     /// other turn.
@@ -858,6 +862,7 @@ impl Task {
             images: Vec::new(),
             piped: None,
             dependency_reports: Vec::new(),
+            handed: Vec::new(),
             team: None,
             mcp_prompt: None,
             event_read: None,

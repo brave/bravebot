@@ -11,9 +11,11 @@ documented-by: docs/website/docs/reference/tools.md
 ## Scope
 
 The call that starts a delegated agent. `kind`, `mcp_servers`, `budget`, `model` and `effort` are
-routing; `task`, `each` and `goal` are content. `model` selects from names a person wrote before the turn
-([AGENT-9](#AGENT-9)). The call answers as soon as the kernel has approved it, and the report
-follows later. What a delegate is, what it may do and how long it may live is
+routing; `task`, the text of `each` and `goal` are content, and the `kind`, `model`, `effort` and
+`budget` of an `each` object are routing as the call's are. `references` is routing
+([AGENT-13](#AGENT-13)). `model` selects from names a person
+wrote before the turn ([AGENT-9](#AGENT-9)). The call answers as soon as the kernel has approved
+it, and the report follows later. What a delegate is, what it may do and how long it may live is
 [delegation.md](../delegation.md); this spec is the call surface.
 
 [CHECKOUT-1](../checkouts.md#CHECKOUT-1) adds a routing field, `isolation`, whose value `checkout`
@@ -35,6 +37,8 @@ the list is refused and reaches no capability set.
 The list offered to a run is narrowed by the capabilities that run holds: a run that cannot write
 is not offered the kind that writes ([DELEGATE-32](../delegation.md#DELEGATE-32)). The offer is
 advisory, and a name outside the resolved set is refused ([DELEGATE-3](../delegation.md#DELEGATE-3)).
+An `each` entry that is an object may name its own `kind` ([AGENT-5](#AGENT-5)). It is looked up in
+the same list and refused the same way, naming the entry's position, and nothing starts.
 
 A delegate's first request starts with the same bytes as its parent's: the parent's exact tool list
 and system message as at spawn time, without the kept-facts block, since a delegate gets no kept
@@ -81,14 +85,18 @@ quarantine, but the delegate is handed the same reference ([RUN-14](run.md#RUN-1
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_planner_is_told_a_delegate_cannot_call_vet_content_ask_the_user_or_fetch`
 `verified-by: bravebot_agent::tools::tests::tool_descriptions::the_planner_is_told_a_delegate_cannot_read_output_it_may_not_read_either`
 `verified-by: bravebot_agent::turn::a_delegate_is_not_told_to_use_a_tool_it_is_not_offered`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_unknown_kind_is_refused_naming_it_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_plain_call_naming_an_unknown_kind_is_told_a_new_definition_is_offered_next_turn`
+`verified-by: bravebot_core::policy::a_kind_kept_for_a_person_in_an_entry_or_the_call_is_refused_before_any_starts`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_kind_enum_follows_the_offered_kinds`
 
 <a id="AGENT-2"></a>
 ### AGENT-2: `task` is the spawning planner's instruction, and it may not be private
 
 The task comes from a context holding nothing an attacker wrote. The delegate cannot see the
 conversation it came from. A person can later type guidance for that delegate
-([DELEGATE-52](../delegation.md#DELEGATE-52)). The spawning planner's only further input to the
-delegate is advice sent with `job_output` and `send`, which the delegate reads as the planner's and
+([DELEGATE-52](../delegation.md#DELEGATE-52)). Besides the references the call hands
+([AGENT-13](#AGENT-13)), the spawning planner's only further input to the delegate is advice sent with `job_output` and `send`, which the delegate reads as the planner's and
 not the person's ([DELEGATE-71](../delegation.md#DELEGATE-71)). A compaction of the delegate's conversation sends the task
 again after the summary ([COMPACT-19](../compaction.md#COMPACT-19)).
 
@@ -105,7 +113,8 @@ planner is next asked what to do.
 Where the kernel started the delegate without a capability its definition asked for, because the
 run that started it does not hold the capability, the result names what it was started without in
 one sentence of the driver's ([DELEGATE-33](../delegation.md#DELEGATE-33)). In a fan-out the
-sentence is said once for the call.
+sentence is said once for the call where every delegate lacked the same, and names each kind with
+what it lacked where the entries name kinds that lacked different things.
 
 Not as the result of this call. A result answers a call once, and by the time a delegate has
 anything to say the call it came from was answered rounds earlier. A call that waited for the
@@ -163,7 +172,41 @@ ends ([delegation.md](../delegation.md)), and shares the one live file authority
 and siblings ([trust-map.md](../trust-map.md)). A call naming more than eight, or naming
 none, is refused and starts nothing. The text of `each` says that one call starts at most that
 many and that a further call with the same `task` starts more, and takes the figure from the one
-the refusal enforces. A call that meets the turn's ceiling on delegates
+the refusal enforces.
+
+An entry is a string, which is added to the shared `task` as above, or an object with only the keys
+`task`, `kind`, `model`, `effort`, `budget` and `after`. An object's `task` is added to the shared `task` as a
+string entry is. `after` is the position, counting from 1, of an earlier entry of the same list,
+and makes the entry wait for that entry's delegate to finish
+([DELEGATE-78](../delegation.md#DELEGATE-78)). A string entry waits for nothing.
+A key an object leaves out takes the call's value: the call's `kind`, and the
+call's `model`, `effort` and `budget` where the call names any. An entry's `model` and `effort`
+replace, for that delegate, the call's string or the call's list element at the entry's position
+([AGENT-9](#AGENT-9)), and its `budget` and `kind` are read as the call's are
+([AGENT-7](#AGENT-7), [AGENT-1](#AGENT-1)). An object holds no other key: `goal`, `stop`, `temperature`,
+`tools`, `mcp_servers` and `isolation` are refused like any unknown key, so an entry cannot add a
+tool, a server, a checkout, a goal or a stop to what the call and the delegate's kind allow. Each
+delegate an object starts passes the same gate as one started by a separate call, so nothing an
+entry names is read more loosely than the call's own field would be. A refusal about an entry
+(an entry that is neither a string nor an object, an unknown key, an unknown kind, a model outside
+the set a call may name, a malformed or private budget, an `after` that is not the position of an
+earlier entry) names the entry's position, counting from 1,
+and is made before any delegate starts, so a call with one bad entry starts none. The checkout rule
+is read for every entry before the first delegate starts, and every checkout needed by an entry
+that starts with the call is made before any does.
+The checkouts of the entries that start with the call are made then in the order of the entries,
+and a waiting entry's checkout is made when it starts, so it holds what was written while the
+entry waited. The reader, already-in-a-checkout and read-only-sandbox rules are read for every
+entry before the first delegate starts, so a reader entry under the call's `isolation`, or an entry
+whose definition asks for a checkout where the planner already works in one or the sandbox is
+read-only, is refused naming the entry and starts none, however many entries came before it.
+Whether a checkout can be made of the repository is only tried when an entry starts: an entry that
+starts with the call is refused the same way, the checkouts already made for the call being
+removed, and a waiting entry can be refused then. The limit of
+eight delegates is the same whatever the entries are. Where the entries name different kinds, the
+result lists the kinds, as a comma list with `and` before the last when there are three or more.
+
+A call that meets the turn's ceiling on delegates
 ([DELEGATE-7](../delegation.md#DELEGATE-7)), or the time a person's limit in seconds leaves
 ([DELEGATE-29](../delegation.md#DELEGATE-29)), part-way starts the ones that fit and says how many
 did not start, and why.
@@ -187,6 +230,25 @@ field turning one sentence into an unbounded number of runs at once is worth a b
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_each_field_says_one_call_starts_at_most_the_fan_out_limit`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::an_empty_each_is_refused_with_a_sentence_saying_it_was_empty`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_delegate_is_told_the_shared_task_followed_by_its_own_entry`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_object_starts_delegates_of_different_kinds`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_omitted_fields_take_the_calls_values`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_string_is_added_to_the_task`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_unknown_key_is_refused_naming_it_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_goal_and_stop_are_refused`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_cannot_name_tools_servers_or_checkout`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_still_holds_at_most_the_fan_out_limit_with_objects`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_result_names_each_kind_when_entries_differ`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_result_lists_three_kinds_with_commas`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_reader_entry_refused_for_isolation_starts_no_delegate`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_checkout_that_cannot_be_made_for_a_later_entry_starts_no_delegate`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_checkout_made_for_an_entry_whose_delegate_did_not_start_is_removed`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_temperature_is_refused`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_of_another_type_is_refused_naming_it_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_a_task_that_is_not_text_is_refused_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_a_model_that_is_not_a_name_is_refused_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_effort_schema_matches_the_calls`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_waiting_entry_is_not_started_or_checked_out_and_keeps_its_share`
 `verified-by: bravebot_agent::turn::a_command_approved_always_in_one_delegate_stays_out_of_a_sibling`
 `verified-by: bravebot_core::policy::what_a_person_vouched_for_running_inside_a_delegate_is_kept`
 `verified-by: bravebot_core::policy::a_delegate_that_answered_nothing_takes_nothing_away`
@@ -258,6 +320,12 @@ starts. The figure must be public and is read only after the integrity gate has 
 is ([AGENT-1](#AGENT-1)); a private figure is refused, as a private `mcp_servers` list is
 ([AGENT-6](#AGENT-6)). Credits are not accepted, since they cannot be attributed to one delegate.
 
+An `each` entry that is an object may carry its own `budget` ([AGENT-5](#AGENT-5)), which replaces
+the call's figure for that delegate and is bound the same way: it is the least of the entry's figure
+and the definition's, so a figure above the definition's is not refused and only lowers, as in a
+separate call. A malformed or private figure in an entry is refused naming the entry's position, and
+nothing starts.
+
 **Why the call may set it.** A figure that only lowers a bound leaves what the delegate may do as
 it was, so there is nothing for it to widen. [DELEGATE-6](../delegation.md#DELEGATE-6) keeps the
 round bound out of the call because a larger figure would be authority; a smaller one is not.
@@ -269,6 +337,8 @@ round bound out of the call because a larger figure would be authority; a smalle
 `verified-by: bravebot_core::policy::each_delegate_of_a_fan_out_carries_the_figure`
 `verified-by: bravebot_agent::turn::a_call_budget_stops_a_delegate_and_cannot_raise_the_definitions`
 `verified-by: bravebot_agent::turn::a_delegate_that_fans_out_keeps_its_tools_after_its_children_spend_what_they_carry`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_budget_above_the_definition_only_lowers`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_bad_budget_is_refused_and_starts_none`
 
 <a id="AGENT-8"></a>
 ### AGENT-8: the text of `kind` names the round limit of each kind it lists
@@ -287,7 +357,8 @@ way through.
 **Why only the parameter text.** The tool's description names neither of the bounds on the tree
 ([DELEGATE-7](../delegation.md#DELEGATE-7)), and a delegate's own rounds are not one of them. The
 most one call starts ([AGENT-5](#AGENT-5)) is a limit on a call and not a bound on the tree, and is
-stated in the text of `each`.
+stated in the text of `each`. The lines of `kind` serve an entry's own `kind` as they serve the
+call's ([AGENT-5](#AGENT-5)).
 
 `verified-by: bravebot_agent::tools::tests::delegate_offers::each_kind_the_planner_may_pick_names_the_rounds_it_allows`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_way_to_delegate_is_described_without_the_numbers_that_bound_it`
@@ -319,6 +390,12 @@ is the planner's own argument, so the check reads no content. A definition's suc
 and its file still loads ([DELEGATE-27](../delegation.md#DELEGATE-27)), because a person wrote the
 file before the turn and is told about it, and the planner that wrote a call's word is told at once
 and can call again.
+
+An `each` entry that is an object may carry its own `model` and `effort` ([AGENT-5](#AGENT-5)). Its
+value replaces, for that delegate, the call's string or the call's list element at the entry's
+position, and `inherit` keeps its meaning. A key the entry leaves out takes the call's value there.
+The entry's value is labelled, checked and gated as the call's is, so a model outside the set a
+person wrote is refused naming the entry's position, and nothing starts.
 
 The driver does not choose a model or a level for a delegate. Each delegate runs on what the
 call, its definition or the turn names, in that order, and nothing in the driver picks one from
@@ -380,6 +457,9 @@ carries it.
 `verified-by: bravebot_config::settings::only_the_persons_files_map_model_names_and_only_to_words`
 `verified-by: bravebot_agent::turn::a_calls_model_resolves_through_the_persons_names_and_passes_a_definitions_checks`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_list_with_one_name_a_call_may_not_give_starts_no_delegate`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_with_model_outside_the_set_is_refused_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_model_replaces_the_calls_model_at_its_position`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::each_entry_effort_replaces_the_calls_effort_at_its_position`
 `verified-by: bravebot_agent::turn::a_list_with_one_model_or_effort_a_call_may_not_name_starts_no_delegate`
 `verified-by: bravebot_core::policy::a_calls_other_models_are_checked_with_its_first_delegate`
 `verified-by: bravebot_config::lib::the_default_model_is_checked_as_it_is_sent_and_not_as_model_names_maps_it`
@@ -430,7 +510,10 @@ A total below the number of delegates leaves a share of zero and is refused, and
 The call's result names the cap, the share each delegate carries and which entries of `each`, from
 one, had their bound lowered by the share. A call with no `total_budget`, from a run holding no
 budget of its own, is told in the same place the sum of the budgets its delegates were left with,
-or that at least one has none and the sum is not bounded.
+or that at least one has none and the sum is not bounded. Where an entry waits
+([DELEGATE-78](../delegation.md#DELEGATE-78)), the result says this of the delegates started now,
+and the notice of each entry started later says what that one may spend and whether the share
+lowered it.
 
 A value that is not a count of tokens above zero is refused naming `total_budget`, and nothing
 starts. The figure must be public and is read only after the integrity gate has passed, as `budget`
@@ -449,6 +532,8 @@ can spend sixteen million.
 `verified-by: bravebot_agent::turn::a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so`
 `verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_call_with_a_waiting_entry_is_told_the_budgets_of_the_entries_started_now`
+`verified-by: bravebot_agent::turn::an_entry_started_later_tells_the_planner_its_budget`
 
 <a id="AGENT-12"></a>
 ### AGENT-12: `goal` sets the condition each delegate is judged against, and is read only after the integrity gate
@@ -491,3 +576,19 @@ The rounds and tokens it costs come inside the delegate's own bounds
 `verified-by: bravebot_core::policy::a_private_goal_or_one_after_untrusted_content_is_refused`
 `verified-by: bravebot_core::policy::a_goal_for_a_delegate_that_cannot_be_started_is_refused_and_changes_nothing`
 `verified-by: bravebot_core::policy::a_delegates_goal_is_its_parents_and_its_own_call_sets_only_its_childs`
+
+<a id="AGENT-13"></a>
+### AGENT-13: `references` names the planner's own references for each delegate of the call to hold
+
+`references` is optional: a list of reference ids, as in `["ref:0", "ref:3"]`. It selects which
+quarantined content another planner holds, which makes it routing. It applies to the call, so every
+delegate the call starts is handed all of them, and an entry of `each` cannot name its own. A value
+that is not a list of strings is refused, as are the lists
+[DELEGATE-79](../delegation.md#DELEGATE-79) says the kernel does not accept, and nothing starts.
+
+The ids are accepted, and any unread file among them is read, before the delegate gate is asked. A
+call the gate then refuses has still read the file, and the person is told so.
+
+`verified-by: bravebot_agent::turn::a_delegate_reads_the_reference_it_was_handed_and_is_not_told_the_files_name`
+`verified-by: bravebot_agent::turn::an_entry_that_waits_is_handed_the_references_of_its_call`
+`verified-by: bravebot_agent::turn::a_call_that_cannot_hand_its_references_starts_no_delegate`

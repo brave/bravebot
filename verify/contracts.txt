@@ -218,7 +218,9 @@ crates/core/src/policy.rs::a_replacement_keeps_a_use: r => ensures r ==> earlier
 crates/core/src/policy.rs::a_definition_may_be_started: r => ensures r ==> (by_a_person ==> for_a_person), r ==> (!by_a_person ==> for_a_planner), (by_a_person && for_a_person) ==> r, (!by_a_person && for_a_planner) ==> r,
 crates/core/src/policy.rs::a_team_send_is_allowed: r => ensures r ==> swarm, r ==> fields_fit, (r && integrity != Integrity::Trusted) ==> !worded, (fields_fit && swarm && (integrity == Integrity::Trusted || !worded)) ==> r,
 crates/core/src/policy.rs::a_team_message_fits: r => ensures r ==> text <= most, r ==> fields <= most, r ==> text + fields <= most, (text + fields <= most) ==> r,
+crates/core/src/policy.rs::names_an_earlier_entry: r => ensures r ==> 1 <= after && after <= at, (1 <= after && after <= at) ==> r,
 crates/core/src/policy.rs::a_reference_list_fits: r => ensures r ==> count <= most, (count <= most) ==> r,
+crates/core/src/policy.rs::a_slot_may_be_handed: r => ensures r ==> text, r ==> !directory, (text && !directory) ==> r,
 crates/core/src/policy.rs::a_reference_is_new: r => ensures r ==> !repeated, (!repeated) ==> r,
 crates/core/src/policy.rs::a_slot_may_be_carried: r => ensures r ==> text, r ==> !picture, r ==> !unread, r ==> !decoded, r ==> anywhere, (text && !picture && !unread && !decoded && anywhere) ==> r,
 crates/core/src/policy.rs::a_reference_may_be_carried: r => ensures r ==> held, r ==> name.confidentiality == Confidentiality::Public, (held && name.confidentiality == Confidentiality::Public) ==> r,
@@ -304,6 +306,7 @@ crates/core/src/scope.rs::flagged: r => ensures (r@.len() == 0) == (!flags.proje
 crates/core/src/scope.rs::covers: r => ensures (r is Covered) == crate::spec::scope_covered(*self, *current),
 crates/core/src/slot.rs::as_str: r => ensures r@ == crate::policy::spec_slot_name(*self),
 crates/core/src/slot.rs::a_slot_may_be_an_effects_input: r => ensures r ==> !decoded, r ==> !carried, (!decoded && !carried) ==> r,
+crates/core/src/slot.rs::a_slot_may_be_offered_as_output: r => ensures r == !handed
 crates/core/src/swarm_record.rs::kept_of: r => ensures r.0 == (label.integrity == Integrity::Trusted), r.1 == (label.integrity != Integrity::Trusted), r.2 == (label.integrity == Integrity::Trusted),
 crates/core/src/trust.rs::weakest_decision: r => ensures r is None <==> matching@.len() == 0, r is Some ==> exists|i: int| 0 <= i < matching@.len() && #[trigger] matching@[i] == r->Some_0, r is Some ==> forall|i: int| 0 <= i < matching@.len() ==> crate::spec::grants_no_more(r->Some_0, #[trigger] matching@[i]),
 crates/core/src/trust.rs::weakest_decision/loop: invariant 1 <= at <= matching.len(), exists|i: int| 0 <= i < at && #[trigger] matching@[i] == weakest, forall|i: int| 0 <= i < at ==> crate::spec::grants_no_more(weakest, #[trigger] matching@[i]), decreases matching.len() - at,
@@ -508,6 +511,8 @@ crates/core/src/remembered.rs::every_required_used: assumes requires
 crates/core/src/slot.rs::SlotId: assumes external_body
 crates/core/src/slot.rs::clone: assumes external
 crates/core/src/slot.rs::as_str: assumes external_body
+crates/core/src/slot.rs::HandedSlot: assumes external_body
+crates/core/src/slot.rs::clone: assumes external
 crates/core/src/slot.rs::SlotStore: assumes external_body
 crates/core/src/spec.rs::ExPathBuf: assumes external_type_specification
 crates/core/src/spec.rs::ExPathBuf: assumes external_body

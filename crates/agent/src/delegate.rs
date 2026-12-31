@@ -768,11 +768,16 @@ pub struct Seeded {
     /// sets them so the delegate's request begins with the bytes its parent's did (DELEGATE-35).
     /// Copied from the parent's own lists, never from anything read.
     pub inherited: Option<crate::turn::Inherited>,
-    /// The reports of the tasks the board says this delegate's task depends on, each with its
-    /// task's id and the label its delegate's own context gave it. Empty for a delegate that is
-    /// not a task of a board. Told to the delegate with the label, so a report that read untrusted
-    /// content reaches it as a reference and not as words (DELEGATE-40). Never read by the driver.
-    pub reports: Vec<(String, bravebot_core::value::Labelled<String>)>,
+    /// The reports of the tasks the board says this delegate's task depends on, or of the
+    /// delegate its `spawn_agent` entry waited for (DELEGATE-78). Each is where it is from, the
+    /// tool it is presented as, and the report with the label its delegate's own context gave it.
+    /// Empty for a delegate that waited for nothing. Told to the delegate with the label, so a
+    /// report that read untrusted content reaches it as a reference and not as words
+    /// (DELEGATE-40). Never read by the driver.
+    pub reports: Vec<(String, &'static str, bravebot_core::value::Labelled<String>)>,
+    /// The slots its parent's call named in `references`, each held under a name this delegate
+    /// mints for itself (DELEGATE-79). Never read by the driver.
+    pub handed: Vec<bravebot_core::HandedSlot>,
     /// What it sends and receives messages with where it is a task of a team (DELEGATE-42). Set by
     /// the driver as it starts the task, and `None` for every other delegate.
     pub team: Option<crate::messages::Team>,
@@ -1106,6 +1111,7 @@ pub fn seed<S: Sink>(
         swarm_record: None,
         inherited: None,
         reports: Vec::new(),
+        handed: Vec::new(),
         team: None,
         deadline: None,
         pool_ticket: None,
@@ -1372,6 +1378,7 @@ pub fn run(
     task.swarm_record = seeded.swarm_record.clone();
     task.inherited = seeded.inherited.clone();
     task.dependency_reports = seeded.reports.clone();
+    task.handed = seeded.handed.clone();
     task.team = seeded
         .team
         .clone()
