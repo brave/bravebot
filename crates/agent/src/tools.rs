@@ -8378,8 +8378,8 @@ fn put_in_the_workspace<S: Sink, C: Confirmer>(
 }
 
 /// Delete the working directory's file that a kept checkout deleted, after a person approves it
-/// (CHECKOUT-14). The question shows every line the file holds now as removed. No rule, standing
-/// answer or mode that answers writes unasked answers it (MODE-2).
+/// (CHECKOUT-14). The question shows every line the file holds now as removed. No rule or standing
+/// answer answers it, and of the permission modes only planning and bypassing do (MODE-2).
 #[expect(
     clippy::too_many_lines,
     reason = "one removal from its question to the effect that makes it, as the writes here are"

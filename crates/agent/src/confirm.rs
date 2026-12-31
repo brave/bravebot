@@ -40,8 +40,8 @@ pub enum Intent {
     /// A targeted replacement of matched text.
     Edit,
     /// The file is deleted, which an apply of a checkout does for a file deleted there
-    /// (CHECKOUT-14). No tool a model calls directly raises it, and the permission modes that
-    /// answer writes unasked do not answer it (MODE-2).
+    /// (CHECKOUT-14). No tool a model calls directly raises it, and of the permission modes only
+    /// planning, which refuses it, and bypassing, which approves it, answer it (MODE-2).
     Remove,
 }
 
