@@ -300,9 +300,11 @@ fn a_change_made_by_a_stopped_line_counts_toward_a_repair() {
     assert!(notices.contains("passed after a change"), "{notices}");
 }
 
+#[cfg(unix)]
 const JOB_FINISHED: &str = "The background job you started as job:1 has finished";
 
 /// A background line that makes `built.txt` once `gate`, outside the workspace, exists.
+#[cfg(unix)]
 fn job_that_repairs(place: &Place) -> ((&'static str, serde_json::Value), PathBuf) {
     let gate = place.root.join("open");
     std::fs::write(
@@ -318,6 +320,7 @@ fn job_that_repairs(place: &Place) -> ((&'static str, serde_json::Value), PathBu
     (("run", call), gate)
 }
 
+#[cfg(unix)]
 fn request((tool, arguments): (&str, serde_json::Value)) -> String {
     mock_model::tool_request(tool, &arguments.to_string())
 }
