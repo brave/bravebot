@@ -194,8 +194,9 @@ program, and the program's own sign-in may be kept in one.
 The delegate's report is the worker's answer, labelled as WORKER-2 says. A permission request is
 drawn as a form of one question, the request and its options, every word of them the worker's and
 drawn as such. Picking an option answers the worker with it; skipping or closing the form refuses
-the request. The terminal client starts such a form with no option under the cursor, so an Enter
-pressed before the person has moved to an option picks none. A worker that fails
+the request. The terminal client starts such a form with no option under the cursor, and only an
+arrow key puts it on one, so text typed as the form appears picks none. It takes no pick until every
+row of the request has been drawn, and the option picked has room to be drawn whole. A worker that fails
 is a delegate that did not finish: the person is told which failure it was, and the planner is given
 none of the worker's words.
 
@@ -207,6 +208,7 @@ time limit does not end it ([CLI-38](cli.md#CLI-38)).
 
 `verified-by: bravebot_peer::client::the_handshake_and_the_prompt_share_one_time_limit`
 `verified-by: bravebot_tui::ask::a_workers_form_picks_nothing_until_the_person_moves_to_an_option`
+`verified-by: bravebot_tui::ask::a_workers_form_takes_no_pick_until_every_row_has_been_drawn`
 `verified-by: bravebot_agent::external_worker::a_running_worker_takes_no_message_and_a_stop_returns_no_answer`
 `verified-by: bravebot_agent::external_worker::an_approved_worker_answers_by_reference`
 `verified-by: bravebot_agent::external_worker::a_worker_that_fails_is_a_delegate_that_did_not_finish`

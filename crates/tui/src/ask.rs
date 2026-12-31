@@ -422,6 +422,14 @@ struct State {
     /// (WORKER-11): the worker lists its options, and an Enter the person typed before the form
     /// was drawn must not pick the first of them.
     unplaced: bool,
+    /// Rows of the question drawn so far, counted from its top with none skipped, at the width in
+    /// `read_width`.
+    read_to: usize,
+    read_width: u16,
+    /// Whether the last frame came after every row of the question had been drawn, and had room
+    /// for each option Enter would pick. A form whose answer takes effect as it is given takes no
+    /// pick until it has (WORKER-11).
+    whole: bool,
     /// Toggled options, in the order the user picked them, so the planner reads them back in the
     /// order they were chosen rather than in the order the model wrote them.
     chosen: Vec<usize>,
@@ -450,6 +458,9 @@ impl State {
         Self {
             cursor: 0,
             unplaced: false,
+            read_to: 0,
+            read_width: 0,
+            whole: false,
             chosen: Vec::new(),
             prefilled: field && prefill.as_ref().is_some_and(|text| !text.is_empty()),
             limit,
@@ -505,6 +516,14 @@ impl<'a> Picker<'a> {
         let mut state = State::starting(&asking.prompts[at], prefill(asking, at));
         state.unplaced = asking.server.as_ref().is_some_and(|form| !form.confirms);
         state
+    }
+
+    /// Whether picking an option of this form answers at once, with no send question after it.
+    fn answers_at_once(&self) -> bool {
+        self.asking
+            .server
+            .as_ref()
+            .is_some_and(|form| !form.confirms)
     }
 
     fn prompt(&self) -> &Prompt {
@@ -673,14 +692,16 @@ impl<'a> Picker<'a> {
         match &self.here.typed {
             Some(_) => self.press_in_field(key),
             None => match key {
-                // The first of these puts the cursor on the first option.
-                KeyCode::Up | KeyCode::Char('k') | KeyCode::Down | KeyCode::Char('j')
-                    if self.here.unplaced =>
-                {
+                // The first arrow puts the cursor on the first option. `j` and `k` are letters of
+                // text a person may be typing when the form appears, so they wait for it.
+                KeyCode::Up | KeyCode::Down if self.here.unplaced => {
                     self.here.unplaced = false;
                     Step::Waiting
                 }
-                KeyCode::Char(' ') | KeyCode::Enter if self.here.unplaced => Step::Waiting,
+                KeyCode::Char(' ' | 'j' | 'k') | KeyCode::Enter if self.here.unplaced => {
+                    Step::Waiting
+                }
+                KeyCode::Enter if self.answers_at_once() && !self.here.whole => Step::Waiting,
                 KeyCode::Up | KeyCode::Char('k') => {
                     self.here.cursor = self.here.cursor.saturating_sub(1);
                     Step::Waiting
@@ -1278,6 +1299,31 @@ impl<'a> Picker<'a> {
         if let Some(chip) = chip {
             frame.render_widget(Paragraph::new(chip).wrap(Wrap { trim: false }), parts[0]);
         }
+        // What this frame shows of the question and of the options Enter would pick. A new width
+        // wraps the question into other rows, so what was read at the old one does not count.
+        if self.here.read_width != inside {
+            self.here.read_width = inside;
+            self.here.read_to = 0;
+        }
+        if self.here.scrolled <= self.here.read_to {
+            let reached = self.here.scrolled + usize::from(parts[1].height);
+            self.here.read_to = self.here.read_to.max(reached);
+        }
+        // The row saying the question is cut and the blank one are above the options.
+        let above = 1 + if fitted.cut { said_rows } else { 0 };
+        let room = usize::from(parts[2].height).saturating_sub(above);
+        let cursor = [self.here.cursor];
+        let picking = match self.here.chosen.is_empty() {
+            true => &cursor[..],
+            false => &self.here.chosen[..],
+        };
+        self.here.whole = self.here.read_to >= wanted
+            && picking.iter().all(|&at| {
+                self.prompt()
+                    .rows
+                    .get(at)
+                    .is_some_and(|row| height(row, true) <= room)
+            });
         frame.render_widget(
             Paragraph::new(asked)
                 .wrap(Wrap { trim: false })
@@ -4462,25 +4508,54 @@ mod tests {
         assert!(!plain.contains("w00"), "{plain}");
     }
 
-    /// WORKER-11: on a form whose answer takes effect at once, no option is under the cursor until
-    /// the person moves, so an Enter typed before the form was drawn picks nothing. Rejects: the
-    /// cursor starting on the worker's first option, Space marking an option nobody moved to, and
-    /// a first move that skips past the first option.
-    #[test]
-    fn a_workers_form_picks_nothing_until_the_person_moves_to_an_option() {
+    /// A worker's permission request: one question whose pick answers at once.
+    fn a_workers_form() -> Asking {
         let mut form = a_servers_list(false);
         form.prompts.truncate(1);
         if let Some(server) = form.server.as_mut() {
             server.confirms = false;
         }
-        let mut picker = Picker::new(&form);
-        for key in [KeyCode::Enter, KeyCode::Char(' '), KeyCode::Enter] {
-            assert!(
-                matches!(picker.press(key), Step::Waiting),
-                "{key:?} answered"
-            );
+        form
+    }
+
+    /// One key taken as [`converse`] takes it: after a frame of the given size is drawn.
+    fn pressed_on(picker: &mut Picker<'_>, key: KeyCode, width: u16, height: u16) -> Step {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+        terminal.draw(|frame| picker.draw(frame)).expect("drawn");
+        picker.press(key)
+    }
+
+    fn answers_on(
+        picker: &mut Picker<'_>,
+        keys: &[KeyCode],
+        width: u16,
+        height: u16,
+    ) -> Option<Vec<Answer>> {
+        keys.iter()
+            .find_map(|key| match pressed_on(picker, *key, width, height) {
+                Step::Answered(given) => Some(given),
+                Step::Waiting => None,
+            })
+    }
+
+    /// WORKER-11: on a form whose answer takes effect at once, no option is under the cursor until
+    /// the person presses an arrow, so text typed as the form appears picks nothing. Rejects: the
+    /// cursor starting on the worker's first option, Space marking an option nobody moved to, `j`
+    /// or `k` placing the cursor so that "ok" and Enter allows, and a first arrow that skips past
+    /// the first option.
+    #[test]
+    fn a_workers_form_picks_nothing_until_the_person_moves_to_an_option() {
+        let form = a_workers_form();
+        let given = |keys: &[KeyCode]| answers_on(&mut Picker::new(&form), keys, 60, 24);
+        let (o, k, j) = (KeyCode::Char('o'), KeyCode::Char('k'), KeyCode::Char('j'));
+        for keys in [
+            &[KeyCode::Enter, KeyCode::Char(' '), KeyCode::Enter][..],
+            &[o, k, KeyCode::Enter],
+            &[k, KeyCode::Enter],
+            &[j, KeyCode::Enter],
+        ] {
+            assert_eq!(given(keys), None, "{keys:?} answered");
         }
-        assert!(picker.here.chosen.is_empty() && picker.answers.is_empty());
         let marked = |keys: &[KeyCode]| {
             rows_after(&form, keys, 60, 24)
                 .iter()
@@ -4489,21 +4564,65 @@ mod tests {
         };
         assert_eq!(marked(&[]), 0);
         assert_eq!(marked(&[KeyCode::Down]), 1);
-        for key in [
-            KeyCode::Down,
-            KeyCode::Up,
-            KeyCode::Char('j'),
-            KeyCode::Char('k'),
-        ] {
+        for key in [KeyCode::Down, KeyCode::Up] {
             assert_eq!(
-                answers(&form, &[key, KeyCode::Enter]),
+                given(&[key, KeyCode::Enter]),
                 Some(vec![Answer::Chosen(vec![0])]),
                 "{key:?}"
             );
         }
         assert_eq!(
-            answers(&form, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]),
+            given(&[KeyCode::Down, j, KeyCode::Enter]),
             Some(vec![Answer::Chosen(vec![1])])
+        );
+        assert_eq!(
+            given(&[KeyCode::Down, j, k, KeyCode::Enter]),
+            Some(vec![Answer::Chosen(vec![0])])
+        );
+    }
+
+    /// WORKER-11: a pick answers the worker at once, so none is taken while part of the request
+    /// or of the option picked has never been drawn. Rejects: Enter allowing a long request whose
+    /// tail was never on screen, what was read at a wider terminal counting at a narrower one, and
+    /// an option taller than the box being picked.
+    #[test]
+    fn a_workers_form_takes_no_pick_until_every_row_has_been_drawn() {
+        let mut form = a_workers_form();
+        form.prompts[0].question = (0..60)
+            .map(|n| format!("argument {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut picker = Picker::new(&form);
+        let early = [
+            KeyCode::Down,
+            KeyCode::Enter,
+            KeyCode::PageDown,
+            KeyCode::Enter,
+        ];
+        assert_eq!(answers_on(&mut picker, &early, 80, 24), None);
+        let rest = [KeyCode::PageDown; 20];
+        assert_eq!(answers_on(&mut picker, &rest, 80, 24), None);
+        assert_eq!(answers_on(&mut picker, &[KeyCode::Enter], 40, 24), None);
+        assert_eq!(
+            answers_on(&mut picker, &[KeyCode::Enter], 80, 24),
+            None,
+            "the question was read at this width before it was narrowed, not since"
+        );
+        let mut again = vec![KeyCode::PageUp; 20];
+        again.extend([KeyCode::PageDown; 20]);
+        again.push(KeyCode::Enter);
+        assert_eq!(
+            answers_on(&mut picker, &again, 80, 24),
+            Some(vec![Answer::Chosen(vec![0])])
+        );
+
+        let mut form = a_workers_form();
+        form.prompts[0].rows[0].label = "word ".repeat(200);
+        let keys = [KeyCode::Down, KeyCode::Enter];
+        assert_eq!(answers_on(&mut Picker::new(&form), &keys, 80, 16), None);
+        assert_eq!(
+            answers_on(&mut Picker::new(&form), &keys, 80, 60),
+            Some(vec![Answer::Chosen(vec![0])])
         );
     }
 
