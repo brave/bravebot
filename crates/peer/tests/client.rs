@@ -496,7 +496,11 @@ fn a_permission_request_past_the_most_of_one_prompt_is_cancelled_unasked() {
         for id in 0..=MAX_PERMISSION_ASKS {
             worker.write(json!({
                 "jsonrpc": "2.0", "id": id, "method": "session/request_permission",
-                "params": {"sessionId": "s-1", "options": [{"optionId": "a", "name": "Allow"}]},
+                "params": {
+                    "sessionId": "s-1",
+                    "toolCall": {"title": "t"},
+                    "options": [{"optionId": "a", "name": "Allow"}],
+                },
             }));
             worker.next();
         }
