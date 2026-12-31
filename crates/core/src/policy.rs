@@ -14795,14 +14795,14 @@ pub(crate) fn a_replacement_keeps_a_use(earlier: bool, later: bool) -> bool {
 /// Whether a call starting a definition that names an external worker chose something only a
 /// delegate of this program takes (WORKER-9). Each argument after the first says whether the call
 /// named that choice, for this delegate or for another of the same call.
-#[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    ensures
-        r == (worker && (model || effort || temperature || budget || goal || mcp_servers)),
-))]
 #[expect(
     clippy::fn_params_excessive_bools,
     reason = "each flag says whether the call names one argument a worker cannot take"
 )]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (worker && (model || effort || temperature || budget || goal || mcp_servers)),
+))]
 pub(crate) fn a_worker_is_asked_for_what_it_cannot_take(
     worker: bool,
     model: bool,
