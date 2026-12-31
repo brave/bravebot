@@ -229,7 +229,7 @@ fn a_plugin_definition_is_shadowed_by_every_other_source_of_its_name() {
     );
 }
 
-/// ADDRESS-15: an entry of `--agents` is narrowed by the files of its name, and a plugin's
+/// ADDRESS-16: an entry of `--agents` is narrowed by the files of its name, and a plugin's
 /// definition is not one of them, so installing a plugin cannot take a kind from what the person
 /// typed.
 #[test]

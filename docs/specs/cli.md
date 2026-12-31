@@ -1750,7 +1750,7 @@ its first question could not reach.
 the person's hooks, skills, delegate definitions, MCP server requests or `AGENTS.md`, in the
 person's own directory or in the project. The program's own skills and delegate kinds stay. What
 the command line itself names stays too: the model, `--system-prompt`, `--append-system-prompt`,
-`--settings` and the definitions of `--agents` (CLI-49). Sign-in, the model, permission rules, the trust map and credential protection apply
+`--settings` and the definitions of `--agents` (CLI-50). Sign-in, the model, permission rules, the trust map and credential protection apply
 as they do without the flag, so the flag only removes. Once, before the first turn, it says what was
 not loaded.
 
@@ -3843,8 +3843,8 @@ status or a model's report would let content nobody vouched for decide the answe
 [recipes.md](recipes.md) says what it refuses, who approves the plan, and that it asks for no
 missing input.
 
-<a id="CLI-49"></a>
-### CLI-49: `--agents` gives definitions to a session or a run, and is refused where `--agent` is
+<a id="CLI-50"></a>
+### CLI-50: `--agents` gives definitions to a session or a run, and is refused where `--agent` is
 
 `--agents <json|path>` applies to a session, a resumed session, a session in lines and a one-shot
 run. What an entry may hold, what it outranks and how its file is held are

@@ -442,7 +442,7 @@ same file. A `~` that a shell did not expand is joined the same way: settings lo
 `~`, so `~/x` names a file called `~` in that directory, and it is not printed as typed. An
 `--agents` value naming a file is joined the same way, and one that is the entries themselves is
 printed as typed. Where the joined path of that file is not text, the line leaves `--agents` off and
-says so ([CLI-49](cli.md#CLI-49)).
+says so ([CLI-50](cli.md#CLI-50)).
 
 The line is read and run by the person who typed the flags, so it carries the ones that loosen the
 session as well as the ones that narrow it. [HERDR-10](herdr.md#HERDR-10) differs because herdr

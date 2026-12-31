@@ -213,7 +213,7 @@ be kept in herdr's own state. `--dangerously-skip-permissions`,
 `--sandbox`, `--sandbox-allow-read`, `--sandbox-allow-write` and `--add-dir` each let the session
 reach or ask less, and are not carried.
 
-A session given `--agents` ([CLI-49](cli.md#CLI-49)) is sent no command at all: its record keeps the
+A session given `--agents` ([CLI-50](cli.md#CLI-50)) is sent no command at all: its record keeps the
 definition's name and not the entry, so the reopened session would lose the entry's narrowing.
 
 **Why.** herdr types the command with nobody asking for it. A mode that narrows the session must
