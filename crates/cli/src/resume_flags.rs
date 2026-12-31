@@ -144,7 +144,9 @@ impl Typed {
     /// A sandbox entry that [`sandbox_path_from`] cannot write out is not in the lists of the flags
     /// returned and is in [`Moved::left_off`], with the flag it was typed after, for the line to say
     /// so. `--settings` is a file the operating system opens, so a `*` or `?` in the name of a
-    /// directory does not change what its joined path names, and it is always carried.
+    /// directory does not change what its joined path names, and it is carried unless the directory
+    /// it was read from is not text, in which case it is in [`Moved::settings_left_off`] instead
+    /// (CLI-50, PATH-001): a lossy join would name another file.
     pub(crate) fn with_paths_made_absolute(&self, session_directory: &Path) -> Moved {
         let mut left_off = Vec::new();
         let mut from_the_session = |flag: &'static str, paths: &[String]| -> Vec<String> {
@@ -175,24 +177,30 @@ impl Typed {
             }
             _ => self.agents.clone(),
         };
+        let mut settings_left_off = None;
+        let settings = match (&self.settings, &self.read_in) {
+            (Some(path), Some(directory)) => {
+                let written = settings_path_from(&path.to_string_lossy(), directory);
+                if written.is_none() {
+                    settings_left_off = Some(path.to_string_lossy().into_owned());
+                }
+                written.map(PathBuf::from)
+            }
+            _ => self.settings.clone(),
+        };
         Moved {
             flags: Typed {
                 allow_read,
                 deny_read,
                 allow_write,
                 deny_write,
-                settings: match (&self.settings, &self.read_in) {
-                    (Some(path), Some(directory)) => Some(PathBuf::from(settings_path_from(
-                        &path.to_string_lossy(),
-                        directory,
-                    ))),
-                    _ => self.settings.clone(),
-                },
+                settings,
                 agents,
                 ..self.clone()
             },
             left_off,
             agents_left_off,
+            settings_left_off,
         }
     }
 
@@ -230,6 +238,9 @@ pub(crate) struct Moved {
     pub(crate) left_off: Vec<LeftOff>,
     /// The `--agents` file as typed, where its absolute path is not text and so is not on the line.
     pub(crate) agents_left_off: Option<String>,
+    /// The `--settings` file as typed, where its absolute path is not text and so is not on the
+    /// line.
+    pub(crate) settings_left_off: Option<String>,
 }
 
 impl Moved {
@@ -249,6 +260,11 @@ impl Moved {
                 self.agents_left_off
                     .iter()
                     .map(|value| t!(cli_resume_agents_not_carried, value = drawn(value))),
+            )
+            .chain(
+                self.settings_left_off
+                    .iter()
+                    .map(|value| t!(cli_resume_settings_not_carried, value = drawn(value))),
             )
             .collect()
     }
@@ -326,18 +342,19 @@ pub(crate) fn sandbox_path_from(value: &str, directory: &Path) -> Option<String>
 }
 
 /// The `--settings` file `value` as the absolute path it names when read from `directory`, or as
-/// typed where it is absolute.
+/// typed where it is absolute, or `None` where `directory` is not text: a lossy join would name
+/// another file (CLI-50, PATH-001).
 ///
 /// Settings loading expands no `~`, so `~/x` that a shell did not expand is a relative file named
 /// `~` in `directory`, and is joined to it as any other relative value is. The `..` of a joined
 /// value is left in place: the operating system resolves a settings path against the directory
 /// physically, and the joined path names the same file. A pure function of its arguments.
-pub(crate) fn settings_path_from(value: &str, directory: &Path) -> String {
+pub(crate) fn settings_path_from(value: &str, directory: &Path) -> Option<String> {
     let spelled = value.trim();
     if spelled.is_empty() || Path::new(spelled).is_absolute() {
-        return value.to_string();
+        return Some(value.to_string());
     }
-    directory.join(spelled).to_string_lossy().into_owned()
+    directory.join(spelled).to_str().map(str::to_string)
 }
 
 /// The `--agents` file `value` as [`settings_path_from`] names it, or `None` where that path is
@@ -934,8 +951,43 @@ mod tests {
             ("/abs/p", "/abs/p"),
             ("/abs/../p", "/abs/../p"),
         ] {
-            assert_eq!(settings_path_from(typed, from), expected, "{typed:?}");
+            assert_eq!(
+                settings_path_from(typed, from),
+                Some(expected.to_string()),
+                "{typed:?}"
+            );
         }
+    }
+
+    /// CLI-50, PATH-001: where the directory the file was read from is not text, the line leaves
+    /// `--settings` off and says so. The regression it rejects is a lossy join, which names a
+    /// different file in the directory spelled with U+FFFD.
+    #[cfg(unix)]
+    #[test]
+    fn a_settings_file_in_a_directory_that_is_not_text_is_left_off() {
+        use std::os::unix::ffi::OsStrExt;
+        let moved = |directory: &[u8]| {
+            Typed {
+                settings: Some(PathBuf::from("s.json")),
+                read_in: Some(PathBuf::from(std::ffi::OsStr::from_bytes(directory))),
+                ..Typed::default()
+            }
+            .with_paths_made_absolute(Path::new("/session"))
+        };
+
+        let not_text = moved(b"/p\xff");
+        assert!(not_text.flags.settings.is_none());
+        assert_eq!(
+            not_text.notes(),
+            vec![t!(cli_resume_settings_not_carried, value = "s.json")]
+        );
+
+        let lookalike = moved("/p\u{fffd}".as_bytes());
+        assert_eq!(
+            lookalike.flags.settings,
+            Some(PathBuf::from("/p\u{fffd}/s.json"))
+        );
+        assert!(lookalike.notes().is_empty());
     }
 
     /// The line a session that moved prints is run from the directory it moved to, so each relative

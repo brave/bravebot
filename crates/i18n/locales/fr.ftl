@@ -505,6 +505,7 @@ cli-resume-moved = Cette session s'est déplacée vers { $directory }. Reprenez-
 # ne peut empêcher.
 cli-resume-entry-not-carried = Non reprise : { $flag } { $value }, car le répertoire où cette session a commencé contient un * ou un ? dans son nom, et aucune écriture de l'entrée ne désigne le même endroit depuis un autre répertoire.
 cli-resume-agents-not-carried = Non reprise : --agents { $value }, car le nom du répertoire où cette session a commencé n'est pas du texte, et le chemin complet du fichier ne peut donc pas être écrit ici.
+cli-resume-settings-not-carried = Non reprise : --settings { $value }, car le nom du répertoire où cette session a commencé n'est pas du texte, et le chemin complet du fichier ne peut donc pas être écrit ici.
 
 
 ## L'état de la configuration et du confinement

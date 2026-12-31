@@ -441,8 +441,9 @@ read. Where the session moved it is joined to that directory with any `..` in pl
 same file. A `~` that a shell did not expand is joined the same way: settings loading expands no
 `~`, so `~/x` names a file called `~` in that directory, and it is not printed as typed. An
 `--agents` value naming a file is joined the same way, and one that is the entries themselves is
-printed as typed. Where the joined path of that file is not text, the line leaves `--agents` off and
-says so ([CLI-50](cli.md#CLI-50)).
+printed as typed. Where the joined path of that file is not text, the line leaves the flag off and
+says so, for `--settings` ([PATH-001](../best-practices/paths.md#PATH-001)) as for `--agents`
+([CLI-50](cli.md#CLI-50)).
 
 The line is read and run by the person who typed the flags, so it carries the ones that loosen the
 session as well as the ones that narrow it. [HERDR-10](herdr.md#HERDR-10) differs because herdr
@@ -479,6 +480,7 @@ keeps no mode ([MODE-10](permission-modes.md#MODE-10)), so the line says the fla
 `verified-by: bravebot_cli::resume_flags::a_relative_sandbox_entry_is_left_off_where_a_name_of_the_directory_holds_a_wildcard`
 `verified-by: bravebot_cli::resume_flags::a_moved_session_names_each_entry_it_leaves_off_with_the_flag_it_was_typed_after`
 `verified-by: bravebot_cli::resume_flags::a_settings_path_is_joined_to_the_directory_it_was_read_from`
+`verified-by: bravebot_cli::resume_flags::a_settings_file_in_a_directory_that_is_not_text_is_left_off`
 `verified-by: bravebot_cli::resume_flags::a_moved_session_names_each_relative_path_as_it_was_read_when_it_started`
 `verified-by: bravebot_cli::resume_flags::a_session_started_with_no_flag_repeats_none`
 `verified-by: bravebot_cli::resume_flags::a_hostile_value_is_one_shell_word_and_is_drawn_without_a_control_character`
