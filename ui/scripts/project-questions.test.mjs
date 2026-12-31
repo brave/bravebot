@@ -152,10 +152,41 @@ test('the shared skills question names the directory, where the answer is kept, 
   assert.ok(!unkept.includes('data-test="skills-remaining"'), unkept)
 })
 
-test('a double-click on one skills card does not answer the card that replaces it', () => {
-  assert.equal(questions.separateAnswer(1000, 1080), false, 'the second click of a double-click')
-  assert.equal(questions.separateAnswer(1000, 1499), false)
-  assert.equal(questions.separateAnswer(1000, 1500), true, 'a later click is an answer')
+test('a double-click on one skills card does not answer the card that replaces it', async (t) => {
+  // A server render keeps no handlers, so the two buttons are stubs that hand theirs out.
+  const pressable = {
+    name: 'pressable',
+    setup(build) {
+      build.onResolve({ filter: /\/(nala|Approval)$/ }, () => ({ path: 'buttons', namespace: 'press' }))
+      build.onLoad({ filter: /.*/, namespace: 'press' }, () => ({
+        contents: `const take = (props) => { globalThis.presses[props['data-test']] = props.onClick; return null }
+          export const Button = take
+          export const Approve = take
+          export const Answers = ({ children }) => children
+          export const Icon = () => null`,
+        loader: 'js',
+      }))
+    },
+  }
+  const { SharedSkillsPrompt: Card } = evaluate((await build({ ...options('src/renderer/components/ProjectQuestions.tsx'), plugins: [withoutModal, pressable] })).outputFiles[0].text)
+  let clock = 1000
+  t.mock.method(performance, 'now', () => clock)
+  t.after(() => { delete globalThis.presses })
+  globalThis.presses = {}
+  const answers = []
+  render(Card, { question: sharedSkillsQuestion(), onAnswer: (read) => answers.push(read) })
+
+  for (const at of [1080, 1499]) {
+    clock = at
+    globalThis.presses['skills-read']()
+    globalThis.presses['skills-decline']()
+  }
+  assert.deepEqual(answers, [], 'the second click of a double-click, on either button')
+
+  clock = 1500
+  globalThis.presses['skills-read']()
+  globalThis.presses['skills-decline']()
+  assert.deepEqual(answers, [true, false], 'a later click is an answer')
 })
 
 test('the yes to reading skills waits for what it reads and where the answer is kept, and the no never does', () => {
