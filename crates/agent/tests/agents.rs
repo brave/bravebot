@@ -1758,6 +1758,7 @@ fn a_bad_entry_of_agents_is_refused() {
     }
     assert!(agents::check_given(r#"{"reader": {"description": "d", "kind": "reader"}}"#).is_err());
     assert!(agents::check_given(r#"{" x": {"description": "d", "kind": "reader"}}"#).is_err());
+    assert!(agents::check_given(r#"{"a\nb": {"description": "d", "kind": "reader"}}"#).is_err());
     assert!(agents::check_given(r#"{"x": "reader"}"#).is_err());
     assert!(agents::check_given("[]").is_err());
     assert!(agents::check_given("{").is_err());
