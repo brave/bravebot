@@ -210,6 +210,7 @@ cli-option-input-format = Read turns from stdin as JSON lines when given lines (
 cli-option-trust-input-lines = Treat the lines on stdin as your own words and not a program's (needs --input-format lines)
 cli-option-approve-input-lines = Let the program sending the lines approve or decline each write, run or fetch after it is shown the call (needs --input-format lines)
 cli-option-output-schema = Require the reply to match the JSON Schema in this file; with --json the value is in "structured"
+cli-option-output-repair = With --output-schema, 1 allows one request with no tools to rewrite a reply that does not match it (default 0)
 # The usage line for --answer-shape. "name=path" is typed and stays as it is.
 cli-option-answer-shape = Give the delegate definition called name the answer shape in the file at path, so it answers once with no tools and only what fits the shape reaches the planner
 cli-option-goal = Work towards this condition: after each turn a judge says whether it holds, and the work goes back until it does; exits with status 7 if it never does
@@ -391,6 +392,9 @@ cli-goal-stalled =
     the goal has sent the work back without a turn making a tool call, and has stopped sending it
 cli-goal-failed = the goal could not be checked: { $problem }
 cli-output-schema-needs-a-path = --output-schema requires the path of a JSON Schema file
+# "--output-repair" and "--output-schema" are typed and stay as they are.
+cli-output-repair-needs-a-count = --output-repair requires 0 or 1
+cli-output-repair-needs-a-schema = --output-repair requires --output-schema, which says what a reply has to match
 # --answer-shape takes a definition's name, then "=", then the path of a file holding the shape.
 # "--answer-shape" is typed and stays as it is.
 cli-answer-shape-needs-a-value = --answer-shape requires a definition's name and the path of a shape file, as name=path

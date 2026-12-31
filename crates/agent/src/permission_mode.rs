@@ -656,6 +656,11 @@ pub struct Confining<'a, C: Confirmer> {
 }
 
 impl<'a, C: Confirmer> Confining<'a, C> {
+    /// The confirmer behind the mode, for what it kept of the questions it was asked.
+    pub fn inner(&self) -> &C {
+        self.inner
+    }
+
     /// The inner confirmer, for a question the mode did not answer: a person is about to be asked,
     /// so whoever asked to be told is, first.
     fn asking(&mut self) -> &mut C {

@@ -2128,9 +2128,14 @@ row that states none is not refused, and the check after the turn is what holds 
 the service for the shape lowers how often the reply is wrong, and checking it is what makes a wrong
 one a status a caller can branch on rather than a parse error three steps later.
 
+`--output-repair 1` allows one request to rewrite a reply that does not match ([CLI-48](#CLI-48)).
+
 The check is made on the finished text the driver already holds, and its answer reaches only an exit
-status and one field, so a reply written by an untrusted page cannot choose anything by being
-shaped one way or another. Its message is built from the schema's positions for the same reason.
+status, one field and, with `--output-repair 1`, whether the one repair request of
+[CLI-48](#CLI-48) is made and so which `reply` is written. A reply written by an untrusted page cannot
+choose anything by being shaped one way or another: the first two hold nothing it wrote, and the repair
+checks only a reply the planner could be shown ([LABEL-5](labels.md#LABEL-5)). Its message is built from
+the schema's positions for the same reason.
 
 A subset checked in full beats a larger one checked partly. No JSON Schema crate is a dependency, and
 a regular-expression `pattern` would need one the dependency policy bans.
@@ -3751,3 +3756,49 @@ again can repeat what it did to the workspace.
 `verified-by: bravebot_schedule::schedule::the_stored_prompt_is_the_one_word_after_dash_p_unchanged`
 `verified-by: bravebot_session::idempotency::a_record_that_cannot_be_read_is_an_error_and_not_an_unused_key`
 `verified-by: bravebot_session::idempotency::a_sweep_removes_ended_records_past_the_cutoff_and_leaves_held_ones`
+
+<a id="CLI-48"></a>
+### CLI-48: `--output-repair 1` allows one request, with no tools, to rewrite a reply that is off the output schema
+
+`--output-repair <0|1>` says how many repair requests the finished reply of a turn may get, and is
+read before anything is sent. The default is `0`. Any other count, and `1` without
+`--output-schema`, are refused with the status for an argument.
+
+With `1`, a turn that would otherwise end as a success, and whose reply does not match the schema
+([CLI-28](#CLI-28)), is followed by exactly one request. The request holds a fixed instruction, the
+schema and the reply, with no tools, no conversation and nothing else of the run. It is asked of the
+processor model where one is named ([PROC-13](processors.md#PROC-13)) and of the run's model
+otherwise, and only the latter is also sent the schema as `response_format`. The planner is not
+asked again, and the conversation and the session record keep the reply the turn gave. What the
+request cost is added to the run's tokens.
+
+A repair asked of the run's model, or of a definition's, and answered by another is reported,
+whatever the turn's own requests were compared with. Where its answer is the run's `reply`, it fails a
+`--model` run as the turn's own reply would ([CLI-10](#CLI-10)).
+
+Where the answer matches, it is the run's `reply`, on one line as CLI-28 writes a value, and
+`structured` holds it. Where it does not, or the request fails, or no request is made, the run ends
+as it does with `0`, another model's answer being reported as above. For an off-schema reply on an
+otherwise successful turn that is status 6, `structured` null, the turn's own reply, and a message
+naming where that reply broke the schema.
+
+No request is made when the reply is empty, when the turn did not otherwise succeed, when a limit
+the run was given (`--max-tokens`, `--max-seconds` or a spend limit) is used up, or when the reply is
+one the planner could not be shown ([LABEL-5](labels.md#LABEL-5)). The kernel decides the last from
+the reply's label, so whether a request is made is never decided by untrusted text.
+
+**Why.** A reply that says the right thing in the wrong shape otherwise costs the caller a whole
+second run. Rewriting it is a transformation of one finished text, which needs no tool and no
+history, and a count the person fixed before the run is one nothing the run reads can raise.
+
+`verified-by: bravebot_cli::running::one_repair_request_makes_a_reply_match_the_output_schema`
+`verified-by: bravebot_cli::running::a_repair_that_does_not_match_keeps_the_reply_and_the_schema_status`
+`verified-by: bravebot_cli::running::a_repair_request_is_made_only_when_asked_for_and_needed`
+`verified-by: bravebot_cli::running::a_repaired_reply_is_not_given_to_the_planner`
+`verified-by: bravebot_cli::running::a_repair_is_asked_of_the_named_processor_model`
+`verified-by: bravebot_cli::running::a_repair_answered_by_another_model_says_so_and_fails_a_named_one`
+`verified-by: bravebot_cli::running::a_turn_that_did_not_succeed_gets_no_repair_request`
+`verified-by: bravebot_agent::output_repair::each_limit_used_up_stops_the_repair`
+`verified-by: bravebot_cli::running::an_output_repair_count_other_than_none_or_one_is_refused`
+`verified-by: bravebot_agent::output_repair::only_a_reply_the_planner_may_read_is_given_to_the_repair`
+`verified-by: bravebot_agent::output_repair::an_unusable_processor_model_sends_no_repair_and_says_so`

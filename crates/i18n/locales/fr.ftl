@@ -196,6 +196,7 @@ cli-option-input-format = Lire des tours sur stdin en lignes JSON avec lines (im
 cli-option-trust-input-lines = Tenir les lignes de stdin pour vos propres mots et non ceux d'un programme (demande --input-format lines)
 cli-option-approve-input-lines = Laisser le programme qui envoie les lignes approuver ou refuser chaque écriture, exécution ou récupération une fois l'appel montré (demande --input-format lines)
 cli-option-output-schema = Exiger que la réponse respecte le schéma JSON de ce fichier ; avec --json, la valeur est dans « structured »
+cli-option-output-repair = Avec --output-schema, 1 permet une requête sans outils pour réécrire une réponse qui ne le respecte pas (0 par défaut)
 cli-option-answer-shape = Donner à la définition de délégué appelée nom la forme de réponse du fichier au chemin donné : elle répond une fois, sans outils, et seul ce qui respecte la forme parvient au planificateur
 cli-option-goal = Travailler vers cette condition : après chaque tour, un juge dit si elle est remplie, et le travail est renvoyé jusqu'à ce qu'elle le soit ; termine avec le statut 7 si elle ne l'est jamais
 cli-option-max-rounds = Arrêter l'exécution quand l'agent demande plus de cycles d'appels d'outils que ce nombre, avec le statut 8
@@ -332,6 +333,8 @@ cli-goal-stalled =
     l'objectif a renvoyé le travail sans qu'un tour fasse d'appel d'outil, et a cessé de le renvoyer
 cli-goal-failed = l'objectif n'a pas pu être vérifié : { $problem }
 cli-output-schema-needs-a-path = --output-schema demande le chemin d'un fichier de schéma JSON
+cli-output-repair-needs-a-count = --output-repair demande 0 ou 1
+cli-output-repair-needs-a-schema = --output-repair demande --output-schema, qui dit ce qu'une réponse doit respecter
 cli-answer-shape-needs-a-value = --answer-shape demande le nom d'une définition et le chemin d'un fichier de forme, sous la forme nom=chemin
 cli-answer-shape-unreadable = --answer-shape n'a pas pu lire { $path } : { $problem }
 cli-answer-shape-not-a-shape = { $path } n'est pas une forme de réponse : ce doit être un objet JSON de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci

@@ -35,6 +35,7 @@ guards:
       - crates/agent/src/workspace/durability_tests.rs: 2
       - crates/voice/src/session.rs: 1
       - crates/agent/tests/incognito.rs: 1
+      - crates/agent/tests/output_repair.rs: 1
       - crates/agent/tests/workspace.rs: 48
       - crates/aichat/src/anthropic.rs: 6
       - crates/aichat/src/call.rs: 1
@@ -196,6 +197,7 @@ guards:
       - crates/agent/src/classifier.rs: 1
       - crates/agent/src/goal.rs: 1
       - crates/agent/src/lsp.rs: 4
+      - crates/agent/src/output_repair.rs: 1
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/turn.rs: 18
       - crates/agent/src/turn/delegate_validation.rs: 1
@@ -240,6 +242,7 @@ guards:
       - crates/agent/src/delegate.rs: 1
       - crates/agent/src/goal.rs: 1
       - crates/agent/src/manifest.rs: 1
+      - crates/agent/src/output_repair.rs: 1
       - crates/agent/src/tools.rs: 2
       - crates/agent/src/turn.rs: 3
       - crates/core/src/policy.rs: 4

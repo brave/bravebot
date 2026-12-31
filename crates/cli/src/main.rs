@@ -998,6 +998,7 @@ fn background_start(
         "--json",
         "--json-stream",
         "--output-schema",
+        "--output-repair",
         "--answer-shape",
         "--max-rounds",
         "--max-tokens",
@@ -1157,6 +1158,8 @@ struct Prepared {
     config: Config,
     under: Option<String>,
     model: String,
+    /// Whether a reply off the output schema gets the one repair request of CLI-48.
+    output_repair: bool,
     mode: Mode,
     trace: bool,
     as_json: bool,
@@ -1247,6 +1250,7 @@ fn prepare_the_run(
         stream: as_stream,
         resume,
         output_schema,
+        output_repair,
         answer_shapes,
         goal,
         input_lines,
@@ -1328,6 +1332,14 @@ fn prepare_the_run(
         .or_else(|| limit_not_with_a_goal(goal.is_some(), limits))
     {
         return Err(stopped_before_the_turn(as_json, Ending::Argument, conflict));
+    }
+    // A repair is of a reply off a schema, so without one the flag would be taken and do nothing.
+    if output_repair && output_schema.is_none() {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_output_repair_needs_a_schema),
+        ));
     }
     // Claimed before any file the command line names is read and before anything is sent, so a
     // replay does neither. A run refused from here on leaves the key unused, since the claim is
@@ -1707,6 +1719,7 @@ fn prepare_the_run(
         config,
         under,
         model,
+        output_repair,
         mode,
         trace,
         as_json,
@@ -1949,6 +1962,7 @@ fn run_and_report(
         config,
         under,
         model,
+        output_repair,
         mode,
         trace,
         as_json,
@@ -2056,9 +2070,11 @@ fn run_and_report(
     // difference is inside: one asks the model what to do next after every result, the other
     // asked once, before there were any.
     let mut unmet: Option<goal_run::Unmet> = None;
+    // The repair request's reply, which stands in for the run's where it matches (CLI-48).
+    let mut repaired = Rewrite::default();
     let mut outcome = match mode {
         Mode::Turn => {
-            let (outcome, kept, why) = run_turn(
+            let (outcome, kept, why, rewrite) = run_turn(
                 TurnRun {
                     config,
                     egress,
@@ -2071,9 +2087,14 @@ fn run_and_report(
                     model,
                     cancel,
                     carry,
+                    repair: output_repair.then(|| Repair {
+                        under: under.as_deref(),
+                        named_on_the_command_line,
+                    }),
                 },
                 continued,
                 &mut confirmer,
+                |confirmer| !confirmer.inner().declined().is_empty(),
                 &mut reporter,
                 &mut sink,
             );
@@ -2081,6 +2102,7 @@ fn run_and_report(
             // Kept out of `outcome`: it decides the ending only where the turns ended well, but is
             // said wherever it is set, even under a refusal that outranks it (CLI-35).
             unmet = why;
+            repaired = rewrite;
             outcome
         }
         Mode::Manifest => bravebot_agent::manifest::run(
@@ -2173,16 +2195,16 @@ fn run_and_report(
             // settings file is the one a repository commits beside its scripts, so a substitution
             // of that is the case the reporting is for, and a session is told about it whatever
             // named the model.
-            let asked = bravebot_agent::backend::Backend::name_as_asked(config, model);
-            let comparable =
-                bravebot_agent::backend::Backend::reports_the_model_it_was_asked_for(config, model);
-            // Skipped where the definition's model was asked for, because the turn compared that
-            // model itself and reported the substitution in the definition's words. The same for a
-            // turn a skill moved onto its own model (SKILL-15): the command line did not name that
-            // model, so it does not fail the run.
-            let not_served = (under.is_none() && outcome.ran_on_the_sessions_model())
-                .then(|| model_not_served(&asked, comparable, &outcome.model))
-                .flatten();
+            let of_the_turn = not_served_in(config, model, under.as_deref(), &outcome);
+            // A rewrite that was not used did not write the reply, so another model answering it
+            // is said and does not decide how the run ends (CLI-48).
+            let another_wrote_it = of_the_turn.is_some()
+                || (repaired.reply.is_some() && repaired.not_served.is_some());
+            let not_served = of_the_turn.or(repaired.not_served);
+            let reply = repaired
+                .reply
+                .as_deref()
+                .unwrap_or_else(|| outcome.reply_for_display());
 
             // An effect nobody could approve was refused as surely as one a rule refused. The
             // policy records some of them, and a delegate's stay in its own policy, so the status
@@ -2190,7 +2212,7 @@ fn run_and_report(
             let ending = ending_of_a_turn(
                 outcome.clean && declined.is_empty(),
                 named_on_the_command_line,
-                not_served.is_some(),
+                another_wrote_it,
             );
             let ending = ending_with_the_goal(ending, unmet.as_ref());
             // A run that answered at a limit its person gave it ends on the status of that limit,
@@ -2212,7 +2234,7 @@ fn run_and_report(
             // another reason keeps that reason, and a reply that was not asked for in this shape
             // has nothing to be held to (CLI-28).
             let (ending, structured, off_schema) = match (&task.output_schema, ending) {
-                (Some(schema), Ending::Done) => match schema.check(outcome.reply_for_display()) {
+                (Some(schema), Ending::Done) => match schema.check(reply) {
                     Ok(value) => (ending, Some(value), None),
                     Err(broke) => (Ending::Schema, None, Some(off_schema_message(&broke))),
                 },
@@ -2232,7 +2254,7 @@ fn run_and_report(
                         unmet.as_ref(),
                     )
                     .as_deref(),
-                    reply: outcome.reply_for_display(),
+                    reply,
                     silent: ending == Ending::Done && outcome.silent,
                     model: &outcome.model,
                     agent: outcome.addressed.as_ref().map(|addressed| addressed.name()),
@@ -2258,10 +2280,7 @@ fn run_and_report(
                 keyed::keep(claim, ending, true, result);
             }
             let finished = Finished {
-                reply: rendered
-                    .as_deref()
-                    .filter(|_| as_json)
-                    .unwrap_or(outcome.reply_for_display()),
+                reply: rendered.as_deref().filter(|_| as_json).unwrap_or(reply),
                 notices: &outcome.notices,
                 attempt: attempt.as_deref(),
                 model: trace.then_some(outcome.model.as_str()),
@@ -2448,6 +2467,47 @@ struct TurnRun<'a> {
     /// Where an incognito run reading lines holds what the next turn carries on from, and where it
     /// finds what the turn before left (CLI-36).
     carry: Option<&'a mut Option<continued::Carried>>,
+    /// What the repair request of CLI-48 needs to know, where the run was given `--output-repair 1`.
+    repair: Option<Repair<'a>>,
+}
+
+/// What says whether a turn ended as a success, which is the only turn whose reply is repaired.
+struct Repair<'a> {
+    under: Option<&'a str>,
+    named_on_the_command_line: bool,
+}
+
+/// What the repair request of CLI-48 gave the run.
+#[derive(Default)]
+struct Rewrite {
+    /// The reply that stands in for the turn's, where the answer matched the schema.
+    reply: Option<String>,
+    /// That another model than the one in force answered it.
+    not_served: Option<String>,
+}
+
+/// The model the turn's last round was served by instead of the one in force, where it was not.
+///
+/// Skipped where the definition's model was asked for, because the turn compared that model itself
+/// and reported the substitution in the definition's words. The same for a turn a skill moved onto
+/// its own model (SKILL-15): the command line did not name that model, so it does not fail the run.
+fn not_served_in(
+    config: &Config,
+    model: &str,
+    under: Option<&str>,
+    outcome: &turn::Outcome,
+) -> Option<String> {
+    (under.is_none() && outcome.ran_on_the_sessions_model())
+        .then(|| served_instead(config, model, &outcome.model))
+        .flatten()
+}
+
+/// The complaint where a request for `model` was answered by `served`, another one.
+fn served_instead(config: &Config, model: &str, served: &str) -> Option<String> {
+    let asked = bravebot_agent::backend::Backend::name_as_asked(config, model);
+    let comparable =
+        bravebot_agent::backend::Backend::reports_the_model_it_was_asked_for(config, model);
+    model_not_served(&asked, comparable, served)
 }
 
 /// The `Mode::Turn` arm of a one-shot run: the turn, continued from `continued` where there is one,
@@ -2457,12 +2517,14 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
     run: TurnRun<'_>,
     mut continued: Option<continued::Continuing>,
     confirmer: &mut C,
+    declined: impl Fn(&C) -> bool,
     reporter: &mut progress::Progress<std::io::Stderr>,
     sink: &mut json::Streaming,
 ) -> (
     Result<turn::Outcome, bravebot_agent::TurnError>,
     Option<String>,
     Option<goal_run::Unmet>,
+    Rewrite,
 ) {
     let TurnRun {
         config,
@@ -2476,6 +2538,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
         model,
         cancel,
         carry,
+        repair,
     } = run;
     let mut session: Option<String> = None;
     // Taken before the task is given to the turn, which is where a mode that was bypass ends up
@@ -2583,6 +2646,49 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
         // Nor an item to wait for.
         awaited_link: _,
     } = completed.decisions;
+    // Before the record is written, so what the request cost is in it (CLI-48).
+    let mut repaired = Rewrite::default();
+    if let Some(repair) = repair
+        && let Some(schema) = &task.output_schema
+        && unmet.is_none()
+        && let Ok(last) = &mut completed.outcome
+        && last.limit_reached.is_none()
+        && ending_of_a_turn(
+            last.clean && !declined(confirmer),
+            repair.named_on_the_command_line,
+            not_served_in(config, model, repair.under, last).is_some(),
+        ) == Ending::Done
+    {
+        let made = bravebot_agent::output_repair::repair(
+            config,
+            egress,
+            task,
+            schema,
+            last,
+            model,
+            trust.clone(),
+            sink,
+            cancel,
+        );
+        reporter.charge(made.spent);
+        last.tokens = last.tokens.saturating_add(made.spent.tokens);
+        last.budgeted_tokens = last
+            .budgeted_tokens
+            .saturating_add(made.spent.budgeted_tokens);
+        last.output_tokens = last.output_tokens.saturating_add(made.spent.output_tokens);
+        last.cached.add(made.spent.cached);
+        last.cache_misses.add(made.spent.cache_misses);
+        last.purposes.merge(&made.spent.purposes);
+        last.cost.add(made.spent.cost);
+        last.timing.add(made.spent.timing);
+        last.notices.extend(made.notice);
+        repaired.reply = made.reply;
+        // Compared whatever the turn compared for itself: a definition's model, a skill's or the
+        // fallback was never held against this request (CLI-10).
+        if let Some(served) = &made.served {
+            repaired.not_served = served_instead(config, model, served);
+        }
+    }
     if let Ok(finished) = &completed.outcome {
         // Only a turn that answered leaves anything for the next, as one that wrote a record does:
         // a failed turn leaves the conversation as the turn before left it.
@@ -2615,7 +2721,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
             },
         );
     }
-    (completed.outcome, session, unmet)
+    (completed.outcome, session, unmet, repaired)
 }
 
 /// What a turn that stopped says: the notices, then what it produced and the trail, then the result
