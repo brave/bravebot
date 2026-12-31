@@ -672,6 +672,7 @@ fr:recipe-bad-input-name
 fr:recipe-bad-name
 fr:recipe-input-given-twice
 fr:recipe-input-not-a-file
+fr:recipe-input-quote
 fr:recipe-input-undeclared
 fr:recipe-inputs-missing
 fr:recipe-malformed
