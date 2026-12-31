@@ -1211,9 +1211,12 @@ Runs one of your [recipes](../using/recipes.md): a plan you wrote and kept in yo
 /workflow run tidy note=notes.md
 ```
 
-No planner is asked. Inputs are `name=value` words, split on spaces. The session asks you for any
-the line leaves out, so type a value that holds a space there. You approve the whole plan before the
-first step, and each write is still put to you. A line with a picture or file on it is refused.
+No planner is asked. Inputs are `name=value` words, split on spaces. A value that holds a space
+goes in double quotes, as in `note="my notes.md"`. The session asks you for any input the line leaves
+out. You approve the whole plan before the first step, except under
+[bypass](../security/permission-modes.md#bypassing), which approves it without showing it to you.
+Writes are asked about as your permission mode directs. A line with a picture or file on it is
+refused.
 
 ## `/memory`
 

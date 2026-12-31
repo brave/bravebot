@@ -6449,6 +6449,7 @@ bots-layout-refuses-workflow = /workflow is not available in the bots layout.
 recipe-bad-name = "{ $name }" is not a recipe name. A name is lowercase letters, digits and hyphens, and does not start with a hyphen.
 recipe-not-an-input-word = a recipe takes its inputs as name=value, and "{ $word }" is not one
 recipe-input-given-twice = the input { $input } was given twice
+recipe-input-quote = the value of the input { $input } has a double quote that does not end it: close the quote and leave a space after it
 recipe-no-state-directory = recipes are read from the state directory, and this run keeps none
 recipe-not-found = there is no recipe named { $name } in { $directory }
 recipe-reached-through-the-workspace = { $path } is not run: it is reached through the workspace, where the file tools can write it. A recipe is a file in the state directory, outside the workspace and not a link into it.

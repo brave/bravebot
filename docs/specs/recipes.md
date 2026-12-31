@@ -151,6 +151,7 @@ that writes or sends it is refused.
 `verified-by: bravebot_agent::manifest::a_failed_branch_stops_a_parallel_block_that_joins_all`
 `verified-by: bravebot_agent::manifest::no_branch_starts_after_one_has_failed_in_a_block_that_joins_all`
 `verified-by: bravebot_agent::manifest::a_failed_branch_leaves_its_siblings_running_under_all_settled`
+`verified-by: bravebot_agent::manifest::a_branch_whose_processor_fails_is_marked_under_all_settled`
 `verified-by: bravebot_agent::manifest::what_the_branches_of_a_parallel_block_record_is_in_the_trail_in_branch_order`
 `verified-by: bravebot_agent::manifest::a_stop_while_parallel_branches_are_asking_ends_the_run_as_cancelled`
 
@@ -188,15 +189,19 @@ link takes out of the workspace, fails the run.
 ### RECIPE-14: `/workflow run` asks for the inputs its line leaves out
 
 `/workflow run <name> [name=value ...]` in the terminal client runs a recipe as a manifest run of
-the session. Its words are split on spaces. For each declared input the line gave no value, the
+the session. Its words are split on spaces. A value that starts with a double quote runs to the
+closing quote and may hold spaces, with `\"` and `\\` standing for a quote and a backslash. A quote
+that does not close, or has text straight after it, refuses the line. For each declared input the line gave no value, the
 person is asked before the plan is made, and what they type is that input's value. A question left
 unanswered leaves the input missing, and the run stops with nothing run. The line is refused with a
 picture or file on it, and in the bots layout. `--recipe` asks for nothing and refuses a missing
 input.
 
 `verified-by: bravebot_agent::manifest::a_recipe_run_from_a_session_asks_for_the_inputs_it_was_not_given`
+`verified-by: bravebot_agent::manifest::a_stop_while_an_input_is_asked_for_ends_the_run_before_the_plan_is_put`
 `verified-by: bravebot_tui::app::actions::a_workflow_line_builds_a_run_that_asks_for_what_it_left_out`
 `verified-by: bravebot_tui::app::actions::a_workflow_line_that_is_not_a_run_is_refused`
+`verified-by: bravebot_agent::recipe::a_quoted_value_on_a_line_holds_spaces`
 `verified-by: bravebot_tui::app::tests::pasting::a_workflow_line_is_carried_out_and_not_sent`
 `verified-by: bravebot_tui::app::tests::pasting::a_picture_pasted_onto_a_workflow_line_is_refused`
 `verified-by: bravebot_tui::app::tests::dropping::a_file_dropped_onto_a_workflow_line_is_refused`

@@ -1343,15 +1343,18 @@ impl Held<'_> {
 }
 
 /// The recipe run the words after `/workflow` ask for, or what to tell the person about them
-/// (RECIPE-14). The words are split on spaces, so a value holding one is left out and typed when
-/// the run asks for it.
+/// (RECIPE-14).
 fn workflow_request(rest: &str) -> Result<bravebot_agent::recipe::Request, String> {
-    let mut words = rest.split_whitespace().map(str::to_string);
-    let (Some("run"), Some(name)) = (words.next().as_deref(), words.next()) else {
-        return Err(t!(workflow_usage).to_string());
+    let usage = || t!(workflow_usage).to_string();
+    let Some(("run", rest)) = rest.trim_start().split_once(char::is_whitespace) else {
+        return Err(usage());
     };
-    let words: Vec<String> = words.collect();
-    bravebot_agent::recipe::Request::parse(&name, &words)
+    let rest = rest.trim_start();
+    let (name, words) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    if name.is_empty() {
+        return Err(usage());
+    }
+    bravebot_agent::recipe::Request::parse_line(name, words)
         .map(bravebot_agent::recipe::Request::asking_for_missing)
         .map_err(|refused| refused.to_string())
 }
@@ -2559,6 +2562,10 @@ mod tests {
 
         let built = workflow_request("run tidy  target=notes.md").expect("a run");
         let expected = Request::parse("tidy", &["target=notes.md".to_string()]).expect("parses");
+        assert_eq!(built, expected.asking_for_missing());
+
+        let built = workflow_request(r#"run tidy target="my notes.md""#).expect("a run");
+        let expected = Request::parse("tidy", &["target=my notes.md".to_string()]).expect("parses");
         assert_eq!(built, expected.asking_for_missing());
     }
 

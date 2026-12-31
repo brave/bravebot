@@ -71,6 +71,41 @@ impl Request {
         })
     }
 
+    /// A run of `name` with the `name=value` words of a line typed in a session (RECIPE-14). A
+    /// value is the characters up to the next space, or what is between double quotes, read as a
+    /// prompt line's is.
+    ///
+    /// As for [`Request::parse`], the line must be the person's own.
+    pub fn parse_line(name: &str, typed: &str) -> Result<Self, RecipeError> {
+        let mut words = Vec::new();
+        let mut rest = typed.trim_start();
+        while !rest.is_empty() {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            let quoted = rest[..end]
+                .split_once('=')
+                .filter(|(_, value)| value.starts_with('"'))
+                .map(|(input, _)| input);
+            let tail = match quoted {
+                Some(input) => {
+                    let unended = || RecipeError::BadQuote(input.to_string());
+                    let (value, tail) =
+                        crate::mcp::quoted_value(&rest[input.len() + 2..]).ok_or_else(unended)?;
+                    if !tail.is_empty() && !tail.starts_with(char::is_whitespace) {
+                        return Err(unended());
+                    }
+                    words.push(format!("{input}={value}"));
+                    tail
+                }
+                None => {
+                    words.push(rest[..end].to_string());
+                    &rest[end..]
+                }
+            };
+            rest = tail.trim_start();
+        }
+        Self::parse(name, &words)
+    }
+
     /// The same run, asking the person for each input the words did not give. Only a client with a
     /// person at it says this; without it a missing input is refused.
     pub fn asking_for_missing(mut self) -> Self {
@@ -107,6 +142,8 @@ impl Request {
 pub enum RecipeError {
     BadName(String),
     NotAnInputWord(String),
+    /// A quoted value on a session's line that does not end, or goes on past its closing quote.
+    BadQuote(String),
     GivenTwice(String),
     NoStateDirectory,
     NotFound {
@@ -137,6 +174,7 @@ impl std::fmt::Display for RecipeError {
         let said = match self {
             Self::BadName(name) => t!(recipe_bad_name, name = name),
             Self::NotAnInputWord(word) => t!(recipe_not_an_input_word, word = word),
+            Self::BadQuote(input) => t!(recipe_input_quote, input = input),
             Self::GivenTwice(input) => t!(recipe_input_given_twice, input = input),
             Self::NoStateDirectory => t!(recipe_no_state_directory).to_string(),
             Self::NotFound { name, directory } => t!(
@@ -661,6 +699,28 @@ mod tests {
             Request::parse("tidy", &words(&["a=1", "a=2"])),
             Err(RecipeError::GivenTwice("a".to_string()))
         );
+    }
+
+    /// RECIPE-14. Double quotes keep a value that holds a space together. The regressions it rejects
+    /// are a quoted value cut at the space, the quotes kept in the value, and an unended quote or
+    /// text after one taken as a value.
+    #[test]
+    fn a_quoted_value_on_a_line_holds_spaces() {
+        let request = Request::parse_line("tidy", r#" a="my \"old\" \\ notes"  b=x"y  c="" "#)
+            .expect("parses");
+
+        assert_eq!(
+            request,
+            Request::parse("tidy", &words(&[r#"a=my "old" \ notes"#, r#"b=x"y"#, "c="]))
+                .expect("parses")
+        );
+        for typed in [r#"a="my notes"#, r#"a="my"notes"#] {
+            assert_eq!(
+                Request::parse_line("tidy", typed),
+                Err(RecipeError::BadQuote("a".to_string())),
+                "{typed}"
+            );
+        }
     }
 
     /// RECIPE-4. A misspelled key at any level is refused. The regression it rejects is a parser
