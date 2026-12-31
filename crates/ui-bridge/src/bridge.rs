@@ -2878,7 +2878,7 @@ impl Bridge {
         // was summoned for (ADDRESS-12).
         let addressing_standing = summoned.is_none() || summoned.as_deref() == standing.name();
         let addressing = summoned.or_else(|| standing.name().map(str::to_string));
-        // Past every refusal of the turn, and before anything reads its mode (PERM-17).
+        // Before anything reads the turn's mode (PERM-17).
         self.hold_to_bypass_settings(&handle, &settings, &bravebot_config::Managed::load());
         let open = ready_session(&self.open, &handle)?;
         // Read afresh for every turn, so a level or a mode picked between turns applies to the
@@ -3726,7 +3726,7 @@ impl Bridge {
             mcp_requested,
         } = RunSettings::read(Some(&open.project), &settings, open.sandbox);
         let workspace = session_workspace(open, &settings)?;
-        // Past every refusal of the run, and before anything reads its mode (PERM-17).
+        // Before anything reads the run's mode (PERM-17).
         self.hold_to_bypass_settings(&handle, &settings, &bravebot_config::Managed::load());
         let open = ready_session(&self.open, &handle)?;
         // The session's own handle, as a turn holds it (MODE-8).
@@ -3890,7 +3890,7 @@ impl Bridge {
         let open = ready_session(&self.open, &handle)?;
         let (_, config) = chosen_for_session(None, open, self.settings.as_deref())?;
         let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
-        // Past every refusal of the apply, and before anything reads its mode (PERM-17).
+        // Before anything reads the apply's mode (PERM-17).
         self.hold_to_bypass_settings(&handle, &settings, &bravebot_config::Managed::load());
         let (open, settings, workspace) = self.checkouts_of(&handle)?;
         if !workspace
