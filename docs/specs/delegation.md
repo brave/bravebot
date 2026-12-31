@@ -4013,7 +4013,8 @@ delegate is lost if the session ends, which is not a resume: a delegate that exi
 ### DELEGATE-74: a person's own definition may name one command that validates its delegate's work
 
 A `validate:` line holds one command line, and `repairs:` the most times a failure sends the
-delegate back: 0 to 5, 2 where the line is absent. A file whose lines are not those is skipped. The
+delegate back: 0 to 5, 2 where the line is absent. A file whose lines are not those is skipped,
+including one with a `repairs:` line that cannot stand and no `validate:` beside it. The
 lines are read only from a definition in the person's own directory: a project's or a plugin's
 loads without them and says so. They apply only to a `worker` with `isolation: checkout` and no
 answer shape; any other definition loads without them and says so. A later definition of the same
@@ -4022,6 +4023,7 @@ delegate with a validation is given no goal, and a call that names one for it is
 later definition leaves a validation unable to apply, the person is told.
 
 `verified-by: bravebot_agent::agents::repairs_beyond_the_bound_are_not_a_validation`
+`verified-by: bravebot_agent::agents::a_validation_that_cannot_be_read_skips_the_file`
 `verified-by: bravebot_agent::agents::a_builder_definition_reads_its_validation`
 `verified-by: bravebot_agent::agents::a_validation_is_dropped_where_the_file_may_not_declare_one`
 `verified-by: bravebot_agent::agents::a_validation_a_later_definition_leaves_unable_to_apply_is_said`

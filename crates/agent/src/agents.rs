@@ -381,20 +381,25 @@ fn read_definition(text: &str, origin: &str) -> Read {
     // read, in `owned_only`.
     let mut no_validation = None;
     let mut goal_with_validation = false;
+    // Read whether or not there is a `validate:` line, so a bound that cannot stand is never
+    // passed over (DELEGATE-74).
+    let repairs = match declared
+        .get("repairs")
+        .map(|r| r.trim())
+        .filter(|r| !r.is_empty())
+    {
+        None => bravebot_core::delegate::DEFAULT_REPAIRS,
+        Some(written) => match written.parse::<u8>() {
+            Ok(repairs) if repairs <= bravebot_core::delegate::MOST_REPAIRS => repairs,
+            _ => return Read::NotAValidation,
+        },
+    };
     if let Some(command) = declared
         .get("validate")
         .map(|v| v.trim())
         .filter(|v| !v.is_empty())
     {
-        let repairs = match declared
-            .get("repairs")
-            .map(|r| r.trim())
-            .filter(|r| !r.is_empty())
-        {
-            None => Some(bravebot_core::delegate::DEFAULT_REPAIRS),
-            Some(written) => written.parse::<u8>().ok(),
-        };
-        let Some(validation) = repairs.and_then(|repairs| Validation::new(command, repairs)) else {
+        let Some(validation) = Validation::new(command, repairs) else {
             return Read::NotAValidation;
         };
         definition = definition.with_validation(validation);
@@ -1909,6 +1914,36 @@ mod tests {
             read_definition(&text(6), "test"),
             Read::NotAValidation
         ));
+    }
+
+    /// DELEGATE-74. A `repairs:` line is checked with no `validate:` line beside it, and a command
+    /// over the length a command may be or a bound that is no number skips the file.
+    ///
+    /// Rejects: a bound read only where there is a command, one that is no number replaced by the
+    /// default, and the length check dropped.
+    #[test]
+    fn a_validation_that_cannot_be_read_skips_the_file() {
+        let read = |lines: &str| {
+            read_definition(
+                &format!(
+                    "---\nname: builder\ndescription: Builds.\nkind: worker\n\
+                     isolation: checkout\n{lines}---\nBuild it.\n"
+                ),
+                "test",
+            )
+        };
+        let command = |length: usize| format!("validate: {}\n", "a".repeat(length));
+        let most = bravebot_core::delegate::MOST_GOAL_CHARS;
+        assert!(matches!(read(&command(most)), Read::Definition { .. }));
+        for lines in [
+            command(most + 1),
+            "repairs: 9\n".to_string(),
+            "repairs: two\n".to_string(),
+            "validate: test -f done.txt\nrepairs: two\n".to_string(),
+            "validate: test -f done.txt\nrepairs: -1\n".to_string(),
+        ] {
+            assert!(matches!(read(&lines), Read::NotAValidation), "{lines}");
+        }
     }
 
     /// DELEGATE-74. A builder's definition keeps its command and repair bound, two repairs where it
