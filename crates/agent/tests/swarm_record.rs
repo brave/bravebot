@@ -2177,3 +2177,59 @@ fn a_delegate_holding_a_server_that_checked_nothing_writes_no_server_line() {
         "a delegate has a line with no counts: {lines:?}"
     );
 }
+
+/// DELEGATE-83: what a held run spends checking the list of a server it holds is in its record
+/// under `planner`. The held run makes its record itself and is handed none by its task.
+///
+/// Rejects: the check recorded in the record the task was handed, which a held run has none of.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_held_runs_check_of_a_server_list_is_a_request_line_under_planner() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-organization-server");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project directory");
+    let workspace = Workspace::new(&project).expect("workspace");
+    let session = a_session_holding(&serve_a_server(), &project, &state);
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "Get the forecast for a city.",
+            vec![answer_with_usage("safe", (300, 30))],
+        ),
+        (SOLO, vec![reply_with("done")]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.organization = Some(bravebot_config::Organization {
+        name: "readers".to_string(),
+        agents: vec!["reader".to_string()],
+        max_running: None,
+    });
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut task = Task::new(SOLO).with_mcp(Some(session));
+    task.home = Some(scratch.path.clone());
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &task,
+        &mut Conversation::new(),
+        &mut asked,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+
+    let found = records(&state);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let lines = lines_of(&found[0]);
+    let checked = requests_for(&lines, "server");
+    assert_eq!(checked.len(), 1, "{lines:?}");
+    assert_eq!(checked[0]["delegate"], "planner", "{lines:?}");
+    assert_eq!(checked[0]["tokens"], 330, "{lines:?}");
+}

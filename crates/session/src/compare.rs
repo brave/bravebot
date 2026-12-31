@@ -260,10 +260,10 @@ impl Comparison<'_> {
             if elapsed.is_empty() {
                 continue;
             }
-            ranked.push((tally, median(&mut elapsed)));
+            ranked.push((tally, twice_the_median(&mut elapsed)));
         }
         // Shares compared by cross-multiplying, so no figure is divided or rounded.
-        let order = |a: &(&Tally<'_>, u64), b: &(&Tally<'_>, u64)| {
+        let order = |a: &(&Tally<'_>, u128), b: &(&Tally<'_>, u128)| {
             (u128::from(b.0.met) * u128::from(a.0.runs))
                 .cmp(&(u128::from(a.0.met) * u128::from(b.0.runs)))
                 .then(a.1.cmp(&b.1))
@@ -277,10 +277,11 @@ impl Comparison<'_> {
     }
 }
 
-/// The middle of `values`, the lower of the two where there is an even number. `values` is not empty.
-fn median(values: &mut [u64]) -> u64 {
+/// The sum of the two middle values of `values`, or the middle one twice where there is an odd
+/// number, so two medians compare with nothing divided. `values` is not empty.
+fn twice_the_median(values: &mut [u64]) -> u128 {
     values.sort_unstable();
-    values[(values.len() - 1) / 2]
+    u128::from(values[(values.len() - 1) / 2]) + u128::from(values[values.len() / 2])
 }
 
 /// What stands in the way of a run being compared, apart from what it differs in.
@@ -726,7 +727,8 @@ mod tests {
     /// both met it. At equal shares the lower median time wins, and tokens take no part.
     ///
     /// Rejects: ranking by the fastest run (names quick), by the number of runs that met it,
-    /// counting only the rows (both shares read as 1), and breaking a tie on tokens.
+    /// counting only the rows (both shares read as 1), breaking a tie on tokens, and taking the
+    /// lower middle time of an even number of runs (names wide).
     #[test]
     fn the_recommendation_is_the_share_that_met_the_milestone_then_the_median_time() {
         let runs = [
@@ -750,6 +752,14 @@ mod tests {
             held("f", "fast", 90, 9_000),
         ];
         assert_eq!(recommended(&runs).as_deref(), Some("fast"));
+
+        let runs = [
+            held("base", "wide", 10, 10),
+            held("b", "wide", 100, 10),
+            held("c", "tight", 30, 10),
+            held("d", "tight", 30, 10),
+        ];
+        assert_eq!(recommended(&runs).as_deref(), Some("tight"));
     }
 
     /// CLI-49: nothing is recommended where the person's confirmations do not separate two

@@ -4356,8 +4356,9 @@ another is refused as a call naming no definition is. `maxRunning` lowers the nu
 that may run at once and never raises it. A name that is not defined, an entry that is not of the
 shape above, a name that a record cannot hold (more characters than a word of
 [CLI-49](cli.md#CLI-49) may have, or a control or invisible character), and a listed name that
-matches no definition or kind of the run are refused before any
-request is made. The last is not read as a shorter list, since the run would be recorded as an
+matches no definition or kind the run's planner may start (a
+`mode: primary` definition is one it may not, [ADDRESS-14](addressing-a-definition.md#ADDRESS-14))
+are refused before any request is made. The last is not read as a shorter list, since the run would be recorded as an
 organization it was not.
 
 **Why.** A person comparing two arrangements of delegates needs each run to have used the one it is
@@ -4389,6 +4390,7 @@ wrote, and [HOOK-6](hooks.md#HOOK-6), [LABEL-5](labels.md#LABEL-5) and
 [LOOP-19](loop.md#LOOP-19) refuse deciding what the driver does next from it
 ([DELEGATE-81](#DELEGATE-81)).
 
+`verified-by: bravebot_agent::swarm_record::a_held_runs_check_of_a_server_list_is_a_request_line_under_planner`
 `verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
 `verified-by: bravebot_agent::swarm_record::a_held_runs_own_processor_call_is_a_request_line_under_planner`
 `verified-by: bravebot_agent::swarm_record::a_held_run_with_swarm_off_takes_no_replay`

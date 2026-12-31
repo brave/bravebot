@@ -62,12 +62,19 @@ impl Scratch {
                     "pair": {{"agents": ["reader", "checker"], "maxRunning": 1}},
                     "misspelt": {{"agents": ["reeder"]}},
                     "empty": {{"agents": []}},
+                    "primary": {{"agents": ["lead"]}},
                     "{LONG_NAME}": {{"agents": ["reader"]}}
                 }}
             }}"#,
             gateway.port
         );
         std::fs::write(self.path.join(".bravebot/settings.json"), settings).expect("settings");
+        std::fs::create_dir_all(self.path.join(".bravebot/agents")).expect("create agents");
+        std::fs::write(
+            self.path.join(".bravebot/agents/lead.md"),
+            "---\nname: lead\ndescription: Leads.\nmode: primary\n---\nLead.\n",
+        )
+        .expect("definition");
     }
 
     /// The records of the runs made under this home, oldest first.
@@ -300,7 +307,8 @@ fn two_organizations_are_recorded_and_compared_with_a_recommendation() {
 /// DELEGATE-82, CLI-49: a run that cannot be held to the organization it names is refused before
 /// any request and leaves no record, and `--organization` is refused beside what it cannot cover.
 ///
-/// Rejects: an unknown or misspelt name falling back to every delegate, a name the record would
+/// Rejects: an unknown or misspelt name falling back to every delegate, a definition only a person
+/// may start accepted as one of the run's delegates, a name the record would
 /// drop when read back, a following flag taken as the name, and a record left by a run that never
 /// ran.
 #[test]
@@ -321,6 +329,7 @@ fn a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request()
             "is not a list of delegate names under agents",
         ),
         (&["--organization", "misspelt"], "lists reeder"),
+        (&["--organization", "primary"], "lists lead"),
         (
             &["--organization", LONG_NAME],
             "a name is at most 60 characters",

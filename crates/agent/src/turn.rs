@@ -4126,11 +4126,13 @@ where
     let delegates = match &config.organization {
         None => delegates,
         Some(organization) => {
+            // Only a definition the planner may select counts, so a `mode: primary` one is refused
+            // like a name nothing goes by (ADDRESS-14).
             if task.delegate.is_none()
                 && let Some(missing) = organization
                     .agents
                     .iter()
-                    .find(|name| delegates.get(name).is_none())
+                    .find(|name| delegates.for_a_planner().get(name).is_none())
             {
                 return Err(TurnError::Precommit(
                     t!(
