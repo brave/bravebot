@@ -85,6 +85,7 @@ fn a_stop_key_ends_the_sign_in() {
 /// A sign-in holds a turn, so what is typed during it does what it does during the turn: a command
 /// is carried out, and Ctrl-Enter queues the line and stops the turn.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_command_and_a_send_now_typed_during_the_sign_in_are_carried_out() {
     if !crate::test_profile::in_isolated_profile() {
         return;
