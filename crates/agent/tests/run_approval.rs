@@ -985,8 +985,16 @@ fn a_script(path: &Path, body: &str) {
 /// 0755 and refuses to start the file with a permission error, which a turn would report as a
 /// failed line and not as a fixture that cannot run. Only that error means the directory cannot
 /// run a script. Any other failure to start the probe, a probe that exits unsuccessfully and a
-/// probe that does not exit within 10 seconds each fail the test with their cause, so a fixture
+/// probe that does not exit within the deadline each fail the test with their cause, so a fixture
 /// problem is not reported as a skip. The probe is ended and collected before the test fails.
+///
+/// The deadline is not a measure of anything this check is about: it only has to be longer than a
+/// machine ever takes to run `exit 0`. A freshly written script's first start can cost several
+/// seconds of wall time with no CPU time on a loaded host, apparently in the kernel or the
+/// filesystem rather than in the script, and a second start of the same file is close to instant.
+/// On one loaded host, three such first starts took 15.9s, 12.1s and 25.9s, each past a 10 second
+/// deadline, so the deadline here is 60 seconds: generous enough that reaching it means the probe
+/// is stuck rather than slow.
 fn cannot_start_a_script_in(dir: &Path) -> bool {
     let probe = dir.join("probe-exec");
     a_script(&probe, "exit 0");
@@ -1004,7 +1012,7 @@ fn cannot_start_a_script_in(dir: &Path) -> bool {
     };
     let verdict: Result<bool, String> = match spawned {
         Ok(mut child) => {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             loop {
                 match child.try_wait() {
                     Ok(Some(status)) if status.success() => break Ok(false),
@@ -1021,10 +1029,11 @@ fn cannot_start_a_script_in(dir: &Path) -> bool {
                         let _ = child.kill();
                         let _ = child.wait();
                         break Err(format!(
-                            "the probe script in {} did not exit within 10s",
+                            "the probe script in {} did not exit within 60s",
                             dir.display()
                         ));
                     }
+
                     Err(error) => {
                         let _ = child.kill();
                         let _ = child.wait();
