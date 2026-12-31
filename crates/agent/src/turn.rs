@@ -2330,6 +2330,8 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 .map(|budget| budget.saturating_add(lent.unwrap_or(0))),
             tokens.saturating_add(checked),
         );
+        // The checker of its work ran where it did.
+        let in_checkout = work.as_ref().is_some_and(|work| work.2);
         let (mut note, mut body, failed, reported, from) = match delegated {
             Ok(delegated) => {
                 // The whole of what the delegate cost is the turn's spend. Only what its own budget
@@ -2572,7 +2574,15 @@ fn collect_delegates<S: Sink, R: Reporter>(
         conversation.push_composed_from(Message::user(body), Composed::Notice, from);
         conversation.observed(policy.context_label());
         if let Some(review) = review {
-            delegate_validation::present_review(review, policy, conversation, reporter, account)?;
+            delegate_validation::present_review(
+                review,
+                in_checkout,
+                waits,
+                policy,
+                conversation,
+                reporter,
+                account,
+            )?;
         }
         collected += 1;
     }

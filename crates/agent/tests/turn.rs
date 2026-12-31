@@ -69714,6 +69714,43 @@ fn a_checker_takes_half_of_the_builders_token_budget() {
     assert!(ended_on("d2:", "token budget of 500"), "{ends:?}");
 }
 
+/// DELEGATE-29, DELEGATE-77, GROUND-2. A checker that spent its share of the budget is said to have,
+/// beside what it ran, so its review is not taken for a finished one.
+///
+/// Rejects: a checker's notice with no sentence about its budget or about what it did.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_checker_that_spent_its_budget_is_said_to_have() {
+    let run = run_a_builder(
+        "validated-checker-budget",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE","budget":1001}"#,
+        vec![
+            tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+            reply_with_usage("done", 600, 0),
+            reply_with_usage("reviewed", 600, 0),
+        ],
+        bravebot_agent::RunDecision::approve(),
+        bravebot_agent::report::RecordingReporter::default(),
+        None,
+    );
+
+    let planner = run.planner();
+    let last = planner.last().expect("the planner was asked");
+    let at = last
+        .find("which reviewed the work of d1")
+        .expect("the planner was told of the checker");
+    let notice = &last[at..];
+    for sentence in [
+        "It spent its budget of 500 tokens and may not be finished.",
+        "It ran 0 commands and made 0 writes in its own checkout.",
+        "It made no writes, so no program could run after one.",
+        "The turn has run for",
+    ] {
+        assert!(notice.contains(sentence), "{sentence}: {notice}");
+    }
+}
+
 /// DELEGATE-77. A board task's budget covers its builder and the checker: both spends are charged to
 /// it, and on a later attempt each is held to half of what is left.
 ///

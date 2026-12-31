@@ -453,9 +453,13 @@ pub(super) fn take_back_review<S: Sink>(
 /// Put a reviewer's report in the conversation, as its own notice.
 ///
 /// The report is held as a reference whatever its label, and no branch here or after reads it:
-/// it chooses no repair, no destination and no completion (DELEGATE-77).
+/// it chooses no repair, no destination and no completion (DELEGATE-77). Beside it are the driver's
+/// sentences any collected delegate gets: its budget where it spent it (DELEGATE-29), and what it
+/// did and how long it took (GROUND-2, DELEGATE-9).
 pub(super) fn present_review<S: Sink, R: Reporter>(
     review: Review,
+    in_checkout: bool,
+    waits: &crate::timing::DelegateWait,
     policy: &mut Policy<'_, S>,
     conversation: &mut Conversation,
     reporter: &mut R,
@@ -468,12 +472,34 @@ pub(super) fn present_review<S: Sink, R: Reporter>(
         id,
         of,
         rounds: limit,
+        budget,
         stop,
         spent,
         ended,
         ..
     } = *reviewed;
     let ran = Some((ended.took, ended.rounds));
+    let worked = ended.worked;
+    // What it did, then the directory that went with it, then the time, after whatever the notice
+    // already says of how it ended.
+    let did = |note: String, told: String| {
+        let (said, work) =
+            delegate_end::work_sentences(worked.work, worked.session_writes, in_checkout);
+        let mut note = delegate_end::joined_by_semicolon(note, &said);
+        let mut told = format!(
+            "{told}{work}{}",
+            delegate_end::written_sentences(worked.work, &worked.written)
+        );
+        if let Some((said, removed)) = delegate_end::scratch_sentences(worked.own_scratch) {
+            note = delegate_end::joined_by_semicolon(note, &said);
+            told.push_str(&removed);
+        }
+        told.push_str(&delegate_end::time_sentences(
+            ran.map(|(took, _)| waits.delegate_ran(took)),
+            waits.turn_elapsed(),
+        ));
+        (note, told)
+    };
     let finish = delegate_end::finish_of(&ended.delegated, ran);
     let (note, body, failed, reported, from) = match ended.delegated {
         Ok(delegated) => {
@@ -487,7 +513,7 @@ pub(super) fn present_review<S: Sink, R: Reporter>(
                 .saturating_add(delegated.budgeted_tokens);
             account.requests = account.requests.saturating_add(delegated.requests);
             let kind = delegated.kind;
-            let (note, stopped, bound) = delegate_end::answered_sentences(
+            let (mut note, stopped, mut bound) = delegate_end::answered_sentences(
                 &kind,
                 id,
                 ended.rounds,
@@ -495,6 +521,15 @@ pub(super) fn present_review<S: Sink, R: Reporter>(
                 stop.was_honoured(),
                 stop.was_asked_by_planner(),
             );
+            if !stop.was_honoured() {
+                let (said, told) =
+                    delegate_end::budget_sentences(budget, delegated.budgeted_tokens, true);
+                if !said.is_empty() {
+                    note = delegate_end::joined_by_semicolon(note, &said);
+                }
+                bound.push_str(&told);
+            }
+            let (note, bound) = did(note, bound);
             let slot = conversation.next_reference();
             let presented = match policy.quarantine(
                 "delegate",
@@ -519,14 +554,21 @@ pub(super) fn present_review<S: Sink, R: Reporter>(
             (note, body, false, Some(reported), from)
         }
         Err(_) => {
+            let tokens = spent.budgeted_tokens;
             account.add_spent(&spent.under(crate::outcome::Purpose::Delegate));
-            let (note, body) = delegate_end::unfinished_account(
+            let (mut note, body) = delegate_end::unfinished_account(
                 &finish,
                 ran,
                 limit,
                 id,
                 delegate_end::StoppedBy::of(stop.was_honoured(), stop.was_asked_by_planner()),
             );
+            let (said, told) = delegate_end::budget_sentences(budget, tokens, false);
+            if !said.is_empty() {
+                note = delegate_end::joined_by_comma(note, &said);
+            }
+            let (note, told) = did(note, told);
+            let body = format!("{body}{told}");
             (note, body, true, None, Provenance::Driver)
         }
     };

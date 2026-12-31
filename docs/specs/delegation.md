@@ -4080,6 +4080,7 @@ the two share stops without handing anything back, the trail records that no rev
 `verified-by: bravebot_agent::turn::a_repair_that_passes_the_validation_finishes_the_work`
 `verified-by: bravebot_agent::turn::a_failing_validation_is_repaired_the_bounded_times_and_left_incomplete`
 `verified-by: bravebot_agent::turn::a_checker_takes_half_of_the_builders_token_budget`
+`verified-by: bravebot_agent::turn::a_checker_that_spent_its_budget_is_said_to_have`
 `verified-by: bravebot_agent::turn::a_board_task_and_its_checker_share_one_token_budget`
 `verified-by: bravebot_agent::turn::a_builder_stopped_before_its_checker_starts_has_none`
 `verified-by: bravebot_agent::turn::stopping_the_builder_stops_its_checker`
