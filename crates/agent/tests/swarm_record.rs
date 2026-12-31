@@ -1056,6 +1056,135 @@ fn a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded() {
     assert_eq!(delegates, ["reader"], "{lines:?}");
 }
 
+/// DELEGATE-77: a held run records what it spends outside its round replies under `planner`, so an
+/// organization's total includes a processor the run itself started.
+///
+/// Rejects: a held run that records only its round requests, and takes a processor, a compaction or
+/// a check only from a delegate.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_held_runs_own_processor_call_is_a_request_line_under_planner() {
+    let _environment = own_the_environment();
+    let scratch = Scratch::new("swarm-record-organization-processor");
+    let state = state_in(&scratch);
+    set_environment(&state, None);
+    let project = Scratch::new("swarm-record-organization-processor-run");
+    std::fs::write(project.path.join("notes.txt"), "some notes").expect("a file to list");
+    let workspace = Workspace::new(&project.path).expect("workspace");
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            A_PROCESSOR_ASKING,
+            vec![answer_with_usage("the files", (300, 30))],
+        ),
+        (
+            SOLO,
+            vec![
+                tool_request("list_files", r#"{"directory":"."}"#),
+                tool_request(
+                    "spawn_processor",
+                    r#"{"reads":["ref:1"],"instruction":"PROCESSOR-ASKING"}"#,
+                ),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.organization = Some(bravebot_config::Organization {
+        name: "readers".to_string(),
+        agents: vec!["reader".to_string()],
+        max_running: None,
+    });
+    let mut asked = answers::Answers::new(RunDecision::reject());
+    let mut task = Task::new(SOLO);
+    task.home = Some(scratch.path.clone());
+    let completed = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &task,
+        &mut Conversation::new(),
+        &mut asked,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_agent::workspace::trust_store(workspace.root()),
+        TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+
+    let found = records(&state);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let lines = lines_of(&found[0]);
+    let processed = requests_for(&lines, "processor");
+    assert_eq!(processed.len(), 1, "{lines:?}");
+    assert_eq!(processed[0]["delegate"], "planner", "{lines:?}");
+    assert_eq!(processed[0]["tokens"], 330, "{lines:?}");
+}
+
+/// DELEGATE-64: a replay is not applied where `swarm` is off. A held run makes a record with swarm
+/// mode off, and its delegate's request still reaches the model while the environment names a
+/// replay. The same run in swarm mode takes the replay, which holds no answer, and sends none.
+///
+/// Rejects: a held run that takes the replay the environment names whatever `swarm` says.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_held_run_with_swarm_off_takes_no_replay() {
+    let _environment = own_the_environment();
+    for (swarm, sent) in [(false, 1), (true, 0)] {
+        let scratch = Scratch::new(&format!("swarm-record-organization-replay-{swarm}"));
+        let state = state_in(&scratch);
+        let replay = state.join("swarm-runs").join("replay.jsonl");
+        std::fs::create_dir_all(state.join("swarm-runs")).expect("a directory for records");
+        std::fs::write(&replay, "").expect("a record with no answers");
+        set_environment(&state, Some(&replay));
+        let workspace = Workspace::new(&scratch.path).expect("workspace");
+        let arguments = format!(r#"{{"kind":"reader","task":"{SOLO_TASK}"}}"#);
+        let (endpoint, received) = serve_by_marker(vec![
+            (
+                SOLO,
+                vec![
+                    tool_request("spawn_agent", &arguments),
+                    reply_with("waiting"),
+                    reply_with("done"),
+                ],
+            ),
+            (SOLO_TASK, vec![reply_with(WORDS)]),
+        ]);
+        let mut config = config_for(&endpoint);
+        config.swarm = swarm;
+        config.organization = Some(bravebot_config::Organization {
+            name: "readers".to_string(),
+            agents: vec!["reader".to_string()],
+            max_running: None,
+        });
+        let mut asked = answers::Answers::new(RunDecision::reject());
+        let mut task = Task::new(SOLO);
+        task.home = Some(scratch.path.clone());
+        let completed = turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &task,
+            &mut Conversation::new(),
+            &mut asked,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut RecordingSink::new(),
+            bravebot_agent::workspace::trust_store(workspace.root()),
+            TrustedPrograms::new(),
+            None,
+            &Cancel::new(),
+        );
+        completed.outcome.expect("the turn runs");
+
+        let delegate_requests = received
+            .try_iter()
+            .filter(|body| body.contains(SOLO_TASK) && !body.contains(SOLO))
+            .count();
+        assert_eq!(delegate_requests, sent, "swarm = {swarm}");
+    }
+}
+
 /// DELEGATE-76: a delegate of a held run is held to the organization too. A listed `worker` that
 /// asks for a `reader`, a kind it could otherwise start, is refused.
 ///

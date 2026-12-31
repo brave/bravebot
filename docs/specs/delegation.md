@@ -3379,8 +3379,9 @@ directory, a pipe or a file that cannot be read is refused: each delegate ends w
 says the record named by `BRAVEBOT_SWARM_REPLAY` could not be used, and no model request is sent.
 The file is opened without waiting, so a pipe with no writer is refused and not waited on.
 The replay is taken together with the run's own record, so it is not applied where that record is
-not made: in an incognito session, where `swarm` is off, and where the state directory cannot hold
-the file. The delegates of such a run call their model as they do without the variable.
+not made: in an incognito session, where `swarm` is off and the run is held to no organization,
+and where the state directory cannot hold the file. A held run with `swarm` off writes its record
+and takes no replay. The delegates of such a run call their model as they do without the variable.
 The trust assumption is that whoever can write the state directory is the person, so a
 file there is state a run wrote. The replayed text takes the label the kernel computes from the
 delegate's own context, bounded above by the stored label. The file is read as data and is never
@@ -3410,6 +3411,7 @@ reach no record the planner or the trail reads as content.
 `verified-by: bravebot_agent::swarm_record::an_untrusted_answer_replays_empty_with_its_label`
 `verified-by: bravebot_agent::swarm_record::a_replay_with_no_recorded_answer_for_a_delegate_is_refused`
 `verified-by: bravebot_agent::swarm_record::a_replay_record_outside_the_state_directory_is_refused`
+`verified-by: bravebot_agent::swarm_record::a_held_run_with_swarm_off_takes_no_replay`
 `verified-by: bravebot_agent::turn::a_replay_with_no_answer_left_is_refused_with_the_replay_exhausted_message`
 `verified-by: bravebot_agent::turn::a_replay_with_an_unusable_record_is_refused_with_the_unusable_message`
 `verified-by: bravebot_agent::swarm_record::only_a_regular_file_under_the_swarm_runs_directory_is_a_usable_record`
@@ -4386,6 +4388,8 @@ wrote, and [HOOK-6](hooks.md#HOOK-6), [LABEL-5](labels.md#LABEL-5) and
 ([DELEGATE-75](#DELEGATE-75)).
 
 `verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
+`verified-by: bravebot_agent::swarm_record::a_held_runs_own_processor_call_is_a_request_line_under_planner`
+`verified-by: bravebot_agent::swarm_record::a_held_run_with_swarm_off_takes_no_replay`
 `verified-by: bravebot_agent::organization_incognito::an_incognito_run_held_to_an_organization_writes_no_record`
 `verified-by: bravebot_cli::organizations::two_organizations_are_recorded_and_compared_with_a_recommendation`
 
