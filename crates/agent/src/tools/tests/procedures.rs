@@ -10,6 +10,7 @@ use bravebot_core::policy::{ReleasePlan, Routing};
 /// PROCMEM-4. A given record makes the context private unless it says `label: public`. Rejects
 /// labelling every record public, or every record private.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_given_record_labels_the_context_with_its_confidentiality() {
     for (name, front, held) in [
         ("private", "", Confidentiality::Private),
