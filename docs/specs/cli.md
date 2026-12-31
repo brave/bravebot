@@ -1750,7 +1750,7 @@ its first question could not reach.
 the person's hooks, skills, delegate definitions, MCP server requests or `AGENTS.md`, in the
 person's own directory or in the project. The program's own skills and delegate kinds stay. What
 the command line itself names stays too: the model, `--system-prompt`, `--append-system-prompt`,
-`--settings` and the definitions of `--agents` (CLI-48). Sign-in, the model, permission rules, the trust map and credential protection apply
+`--settings` and the definitions of `--agents` (CLI-49). Sign-in, the model, permission rules, the trust map and credential protection apply
 as they do without the flag, so the flag only removes. Once, before the first turn, it says what was
 not loaded.
 

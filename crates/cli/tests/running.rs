@@ -17896,7 +17896,7 @@ fn a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_pers
     }
 }
 
-/// ADDRESS-16 and CLI-48 in a script. In a checkout nobody vouched for, an entry of `--agents`
+/// ADDRESS-16 and CLI-49 in a script. In a checkout nobody vouched for, an entry of `--agents`
 /// is what `--agent` addresses: the run is told its prompt and is offered what its kind holds. A
 /// `worker` entry holds no more than the session, so where `--tools` leaves the session one tool,
 /// that is what the run is offered. `--safe` keeps what the command line names.
@@ -17945,7 +17945,7 @@ fn a_run_addresses_a_definition_given_on_the_command_line() {
     }
 }
 
-/// CLI-48. An entry that cannot be used ends the run before the first turn, with the sentence on
+/// CLI-49. An entry that cannot be used ends the run before the first turn, with the sentence on
 /// the result, and the flag is refused beside a command that starts neither a session nor a task.
 #[test]
 fn a_run_given_a_bad_entry_exits_before_the_first_turn() {
@@ -17990,7 +17990,7 @@ fn a_run_given_a_bad_entry_exits_before_the_first_turn() {
     );
 }
 
-/// CLI-48: a manifest run addresses and spawns no definition, so one that took `--agents` would
+/// CLI-49: a manifest run addresses and spawns no definition, so one that took `--agents` would
 /// drop what the person gave without saying so.
 #[test]
 fn a_manifest_run_given_agents_is_refused() {

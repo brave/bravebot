@@ -1,5 +1,5 @@
 //! `--agents <json-or-path>`: definitions for one invocation
-//! ([CLI-48](../../../docs/specs/cli.md#CLI-48),
+//! ([CLI-49](../../../docs/specs/cli.md#CLI-49),
 //! [ADDRESS-16](../../../docs/specs/addressing-a-definition.md#ADDRESS-16)).
 //!
 //! The value is the person's own command line, read once before anything starts. It is checked

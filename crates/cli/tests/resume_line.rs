@@ -558,7 +558,7 @@ fn a_settings_file_typed_is_carried_and_the_sandbox_paths_a_settings_file_holds_
     );
 }
 
-/// CLI-48: the line repeats `--agents`, since a session addressed to one of its definitions is not
+/// CLI-49: the line repeats `--agents`, since a session addressed to one of its definitions is not
 /// found without it.
 #[test]
 fn a_session_started_with_agents_prints_the_flag_on_the_line() {
@@ -850,7 +850,7 @@ fn told_herdr(name: &str, arguments: &[&str]) -> (Vec<String>, String) {
     (told.try_iter().collect(), shown)
 }
 
-/// HERDR-10, CLI-48. A session given `--agents` sends herdr no command to reopen it, and `/bg` is
+/// HERDR-10, CLI-49. A session given `--agents` sends herdr no command to reopen it, and `/bg` is
 /// refused in it, since neither would have the definitions. The session without the flag is what
 /// shows that herdr was listening.
 #[test]

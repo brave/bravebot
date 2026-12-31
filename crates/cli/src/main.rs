@@ -414,7 +414,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
     }
 
     // Read and checked here, after `--agent` and before anything starts, so a bad entry ends the
-    // run before a turn exists (CLI-48).
+    // run before a turn exists (CLI-49).
     let agents = given_agents::take(args)
         .map_err(|complaint| stopped_before_the_turn(as_json, Ending::Argument, complaint))?;
     if let Some(value) = agents {
