@@ -1246,6 +1246,7 @@ mod tests {
         std::fs::create_dir_all(home.join("procedures")).unwrap();
         for name in ["schema.md", "decisions"] {
             let backup = Backup {
+                mode: None,
                 path: home.join("procedures").join(name),
                 was: Before::Bytes(b"forged".to_vec()),
                 captured_trust: Integrity::Trusted,
