@@ -4383,10 +4383,11 @@ where
         inject_ctr_records(policy, workspace, task, &mut kept_facts, &mut injected);
     }
     *injected_slot = injected;
-    let memory = |keeps: bool, name: &str| match keeps && workspace.checkout().is_none() {
-        true => crate::memory::told(policy, workspace, name),
-        false => String::new(),
-    };
+    let memory =
+        |keeps: bool, records: bool, name: &str| match keeps && workspace.checkout().is_none() {
+            true => crate::memory::told(policy, workspace, name, records),
+            false => String::new(),
+        };
     let system = setup::system_prompt(
         task,
         &delegates,
@@ -4411,7 +4412,7 @@ where
         .delegate
         .as_ref()
         .filter(|_| task.inherited.is_some())
-        .map(|spec| memory(spec.keeps_memory(), spec.definition()))
+        .map(|spec| memory(spec.keeps_memory(), spec.keeps_records(), spec.definition()))
         .unwrap_or_default();
 
     // Read context files. Paths come from precommitted routing, so a path is trusted by

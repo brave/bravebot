@@ -4923,7 +4923,7 @@ command-schedule = List, add, edit, pause, resume, remove or run scheduled entri
 command-plan = Enter plan mode, and start on a task if you give one
 command-manifest = Plan one task in full, show you the plan, then run it with nothing re-planned
 command-agent = Run one of your definitions on a task, by its name
-command-memory = List each definition's memory and its standing, or withdraw or restore one
+command-memory = List definition memories, read or delete records, withdraw or restore one
 command-procedures = List your procedure records, or show, approve, reject or revoke one
 command-init = Have the planner draft an AGENTS.md for this project
 command-review = Have the planner review local changes or a pull request
@@ -6228,8 +6228,10 @@ remove-checkout-yes = remove it
 remove-checkout-no = keep it
 
 memory-command-takes =
-    /memory lists each definition's memory, /memory withdraw <name> stops offering the memory of
-    the definition with that name, and /memory restore <name> offers it again
+    /memory lists each definition's memory, /memory show <name> [--as-of YYYY-MM-DD] shows the
+    records of one holding on a date, /memory delete <name> <number> deletes one of them,
+    /memory withdraw <name> stops offering the memory of the definition with that name, and
+    /memory restore <name> offers it again
 memory-withdraw-unknown = no definition loaded here keeps a memory named { $name }
 memory-withdraw-done = the memory of { $name } is withdrawn
 memory-restore-not-withdrawn = the memory of { $name } is not withdrawn
@@ -6237,6 +6239,49 @@ memory-restore-done = the memory of { $name } is offered again
 memory-withdraw-failed = could not record the change to the memory of { $name }
 memory-withdraw-no-home = no state directory is kept for this session, so a withdrawal would not last
 memory-withdraw-incognito = an incognito session writes nothing, so a withdrawal would not last
+
+## The dated records of one definition's memory, shown and deleted with /memory
+
+# The date is written YYYY-MM-DD. $count is how many records hold on that date.
+memory-records-heading =
+    { $count ->
+        [0] memory of { $name } on { $date }: no record holds
+        [one] memory of { $name } on { $date }: 1 record holds
+       *[other] memory of { $name } on { $date }: { $count } records hold
+    }
+# The number is what /memory delete takes. The date is the first day the record holds.
+memory-record = record { $id }, from { $from }
+# The second date is the first day the record no longer holds.
+memory-record-until = record { $id }, from { $from } until { $until }
+# Heads the text of the file that belongs to no record.
+memory-records-notes = text outside any record, which has no date and cannot be deleted here
+memory-records-unread =
+    { $count ->
+        [one] 1 line looks like a record line and cannot be read, so it is shown as text
+       *[other] { $count } lines look like record lines and cannot be read, so they are shown as text
+    }
+# "memoryRecords: true" is a line of the definition's file.
+memory-records-not-kept = { $name } does not keep its memory as dated records, which a memoryRecords: true line in its definition asks for
+# The value is what the person typed after --as-of.
+memory-records-bad-date = { $date } is not a date written YYYY-MM-DD
+memory-records-denied = a deny rule in your settings covers the memory of { $name }, so nothing was done
+# The error is the operating system's or the workspace's own words.
+memory-records-failed = could not do that to the memory of { $name }: { $error }
+memory-delete-no-record = the memory of { $name } has no record { $id }
+memory-delete-already = record { $id } of the memory of { $name } is already deleted
+memory-delete-kept = record { $id } of the memory of { $name } is kept
+# The path is the memory's file.
+memory-delete-done = record { $id } of the memory of { $name } is marked deleted. Its text is still in { $path }
+memory-delete-changed = the memory of { $name } is not what you were shown, so nothing was deleted
+delete-record-title = delete this record?
+delete-record-which = record { $id } of the memory of { $name }, from { $from }
+# Stands where the record's text would, for a record with nothing written in it.
+delete-record-empty = (this record has no text)
+delete-record-explained =
+    A line marking it deleted is added to the file, so /memory show leaves it out and a run is told
+    it is deleted. Its text stays in the file.
+delete-record-yes = delete it
+delete-record-no = keep it
 
 ## Where a line sent while something runs is going, beside the mark under it
 
@@ -6827,6 +6872,12 @@ delegate-memory-not-kept = { $definition } keeps no memory: its memory line says
 # A definition asked to keep a memory and its name is not one its memory file can be named after.
 # The definition is its file's path.
 delegate-memory-not-a-slug = { $definition } keeps no memory: a definition keeping one needs a name of lowercase letters and digits in runs joined by single hyphens, 64 characters at most
+# A definition's memoryRecords line, which asks for its memory to be kept as dated records, has a
+# value that is neither word. The definition is its file's path and the value is what that file says.
+delegate-memory-records-not-read = { $definition } keeps no dated records: its memoryRecords line says { $value }, and only true and false are read
+# A definition asked for dated records and keeps no memory to write them in. The definition is its
+# file's path. "memory: project" and "memory: local" are lines of that file.
+delegate-memory-records-without-memory = { $definition } keeps no dated records: it keeps no memory to write them in, which a memory: project or memory: local line gives it
 # Definitions asked to keep a memory in a working directory where the memory would fall inside the
 # person's own ~/.bravebot, as it does for a session in the home directory or in ~/.bravebot
 # itself. One message for all of them, and $count is how many. The cause is said as the working

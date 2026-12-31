@@ -11716,7 +11716,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.allow(
             "declassify",
             format!(
-                "{tool}: what the planner wrote, {from}, released into {path}, which is inside \
+                "{tool}: the text to be written, {from}, released into {path}, which is inside \
                  the workspace, as {to}"
             ),
         );
@@ -11788,13 +11788,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         ))
     }
 
-    /// [`Policy::declassify_into_workspace`], for what the planner wrote rather than a slot.
+    /// [`Policy::declassify_into_workspace`], for text the caller holds rather than a slot.
     ///
     /// A planner shown private content writes private text ([`Policy::label_model_output`]), and a
     /// file it writes is that text going into the workspace, the one move that lowers
     /// confidentiality. Integrity is untouched, so the write is decided exactly as it was before
     /// the planner was shown anything. A public value comes back as it went in and records
     /// nothing.
+    ///
+    /// `/memory delete` (MEMORY-17) is the caller the planner has no part in: a definition's
+    /// memory goes back into the file it was read from with one line added, on a person's yes.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             crate::value::spec_label_of(&r) == crate::spec::released(

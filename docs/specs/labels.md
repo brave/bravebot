@@ -103,6 +103,7 @@ guards:
       - crates/agent/src/attached.rs: 1
       - crates/agent/src/commit_message.rs: 3
       - crates/agent/src/connectors.rs: 1
+      - crates/agent/src/memory/records.rs: 2
       - crates/agent/src/saturation.rs: 1
       - crates/agent/src/tools/message.rs: 4
       - crates/agent/src/tools/team_board.rs: 2
@@ -210,6 +211,7 @@ guards:
       - crates/agent/src/images.rs: 1
       - crates/agent/src/manifest.rs: 8
       - crates/agent/src/mcp.rs: 3
+      - crates/agent/src/memory/records.rs: 1
       - crates/agent/src/servers.rs: 1
       - crates/agent/src/skills.rs: 2
       - crates/agent/src/tools.rs: 45
@@ -254,6 +256,7 @@ guards:
       - crates/core/src/policy.rs: 2
   - symbol: Policy::declassify_written_into_workspace
     sites:
+      - crates/agent/src/memory/records.rs: 1
       - crates/agent/src/tools.rs: 2
       - crates/core/src/policy.rs: 2
   - symbol: Policy::declassify_checkout_into_workspace

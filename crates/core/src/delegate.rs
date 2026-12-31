@@ -409,6 +409,11 @@ pub struct Definition {
     /// Taken over with the body by a later definition of the same name, since a memory changes
     /// what a run knows and never what it may do.
     memory: bool,
+    /// Whether it keeps that memory as dated records (MEMORY-16), which a run under it is told.
+    ///
+    /// Set only beside `memory`, and taken over with the body as it is, since it chooses the
+    /// shape of a file and nothing a run may reach.
+    records: bool,
     /// Whether it asked for a delegate of it to be given a checkout of its own.
     ///
     /// Met with the one it replaced, as the kind is, so a later definition can add one and cannot
@@ -472,6 +477,7 @@ impl Definition {
             validation: None,
             answer: None,
             memory: false,
+            records: false,
             checkout: false,
             by_person: true,
             by_planner: true,
@@ -508,6 +514,7 @@ impl Definition {
             validation: None,
             answer: None,
             memory: false,
+            records: false,
             checkout: false,
             by_person: true,
             by_planner: true,
@@ -716,6 +723,17 @@ impl Definition {
     /// Keep a memory for runs under it. The caller has held the name to a slug.
     pub fn with_memory(mut self) -> Self {
         self.memory = true;
+        self
+    }
+
+    /// Whether the memory it keeps is one of dated records.
+    pub fn keeps_records(&self) -> bool {
+        self.records
+    }
+
+    /// Keep that memory as dated records. The caller has given it a memory.
+    pub fn with_records(mut self) -> Self {
+        self.records = true;
         self
     }
 
@@ -1329,6 +1347,7 @@ impl Definitions {
                 cleared.push(entry.name.clone());
             }
             entry.memory = false;
+            entry.records = false;
         }
         cleared
     }
@@ -1882,6 +1901,8 @@ pub struct DelegateSpec {
     prompt: String,
     /// Whether the definition that selected it keeps a memory.
     memory: bool,
+    /// Whether that memory is one of dated records.
+    records: bool,
     /// Whether the definition that selected it gives it a checkout of its own, whatever the call
     /// asked.
     checkout: bool,
@@ -1961,6 +1982,7 @@ impl DelegateSpec {
             spawns: definition.spawns().map(<[String]>::to_vec),
             prompt: definition.prompt().to_string(),
             memory: definition.keeps_memory(),
+            records: definition.keeps_records(),
             checkout: definition.asks_for_checkout(),
             answer: definition.answer().map(str::to_string),
             writes: Vec::new(),
@@ -2231,6 +2253,11 @@ impl DelegateSpec {
         self.memory
     }
 
+    /// Whether that memory is one of dated records.
+    pub fn keeps_records(&self) -> bool {
+        self.records
+    }
+
     /// Whether its definition gives it a checkout of its own, so the planner cannot start it
     /// without one.
     pub fn asks_for_checkout(&self) -> bool {
@@ -2428,6 +2455,7 @@ pub struct Addressed {
     prompt: String,
     skills: Option<Vec<String>>,
     memory: bool,
+    records: bool,
     checkout: bool,
     held: CapabilitySet,
     tools: Vec<String>,
@@ -2442,6 +2470,7 @@ impl Addressed {
             prompt: definition.prompt().to_string(),
             skills: definition.skills().map(<[String]>::to_vec),
             memory: definition.keeps_memory(),
+            records: definition.keeps_records(),
             checkout: definition.asks_for_checkout(),
             held,
             tools,
@@ -2481,6 +2510,11 @@ impl Addressed {
     /// Whether the definition keeps a memory, which the file of [`Self::name`]'s name is.
     pub fn keeps_memory(&self) -> bool {
         self.memory
+    }
+
+    /// Whether that memory is one of dated records.
+    pub fn keeps_records(&self) -> bool {
+        self.records
     }
 
     /// Whether the definition asks for a checkout, which this turn does not apply: it is the

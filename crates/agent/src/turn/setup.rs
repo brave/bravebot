@@ -524,7 +524,7 @@ pub(super) fn system_prompt(
     processors: crate::delegate::Processors,
     beside: crate::tools::Beside,
     may_ask: bool,
-    memory: impl Fn(bool, &str) -> String,
+    memory: impl Fn(bool, bool, &str) -> String,
 ) -> Prompt {
     let mode = started_in.instruction().unwrap_or_default();
     if let (Some(_), Some(inherited)) = (&task.delegate, &task.inherited) {
@@ -538,7 +538,7 @@ pub(super) fn system_prompt(
                 crate::delegate::prompt_for_asking(
                     spec.capabilities(),
                     spec.prompt(),
-                    &memory(spec.keeps_memory(), spec.definition()),
+                    &memory(spec.keeps_memory(), spec.keeps_records(), spec.definition()),
                     delegate_may_delegate(spec, delegates),
                     processors,
                     spec.budget().is_some(),
@@ -598,7 +598,11 @@ pub(super) fn system_prompt(
                     Provenance::Trusted("agent definition"),
                     crate::delegate::addressed_prompt(
                         addressed,
-                        &memory(addressed.keeps_memory(), addressed.name()),
+                        &memory(
+                            addressed.keeps_memory(),
+                            addressed.keeps_records(),
+                            addressed.name(),
+                        ),
                         processors,
                     ),
                 );

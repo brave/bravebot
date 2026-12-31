@@ -588,15 +588,7 @@ impl Held<'_> {
         name: &str,
         withdrawing: bool,
     ) {
-        let (memories, _) = bravebot_agent::agents::memories_with_left(
-            self.workspace,
-            home,
-            &self.answers.trust,
-            self.answers.rules.permissions.clone(),
-            &mut Trail::new(),
-        );
-        if !memories.iter().any(|listed| listed.name == name) {
-            self.session.note(t!(memory_withdraw_unknown, name = name));
+        if self.listed_memory(home, name).is_none() {
             return;
         }
         let Some(writable) = writable else {
@@ -621,6 +613,133 @@ impl Held<'_> {
             (true, true) => t!(memory_withdraw_done, name = name),
             (true, false) => t!(memory_restore_done, name = name),
         });
+    }
+
+    /// `/memory show <name>` (MEMORY-17): the records of that memory holding on `as_of`, today
+    /// where none is given, written to the transcript for the person.
+    pub(super) fn show_memory_command(&mut self, name: &str, as_of: Option<&str>) {
+        self.show_memory_in(bravebot_agent::home::directory().as_deref(), name, as_of);
+    }
+
+    /// The body of [`Self::show_memory_command`] for a state directory `home`.
+    pub(super) fn show_memory_in(
+        &mut self,
+        home: Option<&std::path::Path>,
+        name: &str,
+        as_of: Option<&str>,
+    ) {
+        let Some(listed) = self.listed_memory(home, name) else {
+            return;
+        };
+        let person = bravebot_agent::memory::records::Person {
+            workspace: self.workspace,
+            home,
+            permissions: self.answers.rules.permissions.clone(),
+        };
+        match person.show(&self.answers.trust, &listed) {
+            Ok(parsed) => {
+                let date =
+                    as_of.map_or_else(bravebot_agent::memory::records::today, str::to_string);
+                self.session.report_memory_records(name, &date, &parsed);
+            }
+            Err(refusal) => self.session.report_memory_refusal(&listed, None, refusal),
+        }
+    }
+
+    /// `/memory delete <name> <number>` (MEMORY-17): show the record, ask, and mark it deleted.
+    pub(super) fn delete_memory_record_command(
+        &mut self,
+        terminal: &mut Tty,
+        name: &str,
+        id: usize,
+    ) {
+        let home = bravebot_agent::home::directory();
+        let wheel_rows = self.session.wheel_rows();
+        self.delete_memory_record_in(home.as_deref(), name, id, |chosen| {
+            crate::confirm::ask_delete_record(terminal, wheel_rows, name, &chosen.record)
+        });
+    }
+
+    /// The body of [`Self::delete_memory_record_command`] for a state directory `home`, with the
+    /// question put by `ask`. The typed command names the record and only a yes to it writes.
+    pub(super) fn delete_memory_record_in(
+        &mut self,
+        home: Option<&std::path::Path>,
+        name: &str,
+        id: usize,
+        ask: impl FnOnce(&bravebot_agent::memory::records::Chosen) -> crate::confirm::Answer,
+    ) {
+        let Some(listed) = self.listed_memory(home, name) else {
+            return;
+        };
+        let person = bravebot_agent::memory::records::Person {
+            workspace: self.workspace,
+            home,
+            permissions: self.answers.rules.permissions.clone(),
+        };
+        let chosen = match person.choose(&self.answers.trust, &listed, id) {
+            Ok(chosen) => chosen,
+            Err(refusal) => {
+                self.session
+                    .report_memory_refusal(&listed, Some(id), refusal);
+                return;
+            }
+        };
+        if ask(&chosen) != crate::confirm::Answer::Approve {
+            self.session
+                .note_refused(t!(memory_delete_kept, id = id.to_string(), name = name));
+            return;
+        }
+        let mut trail = Trail::new();
+        match person.delete(&self.answers.trust, &listed, &chosen, &mut trail) {
+            Ok(trust) => {
+                self.answers.trust = trust;
+                // A point taken before this holds the file without the line, so rewinding to
+                // it would undo the deletion.
+                self.session.rewind.close();
+                // Written now, for the record holds the points too and a resumed session
+                // would be handed them back.
+                if self.session.turns > 0 || self.stored.resumable().is_some() {
+                    let title = self.stored.title().to_string();
+                    self.save(&title);
+                }
+                let path = bravebot_agent::confirm::shown_path(&listed.path);
+                self.session.note_done(t!(
+                    memory_delete_done,
+                    id = id.to_string(),
+                    name = name,
+                    path = path
+                ));
+            }
+            Err(refusal) => self
+                .session
+                .report_memory_refusal(&listed, Some(id), refusal),
+        }
+        // The write is the person's own. Left in the workspace, the next turn would take the
+        // backup as its own and `/undo` of that turn would revert the deletion.
+        let _ = self.workspace.take_backups();
+        self.stored.append_audit(self.session.turns, trail.events());
+    }
+
+    /// The memory `name` as the listing shows it, saying so where no definition loaded here keeps
+    /// one of that name.
+    fn listed_memory(
+        &mut self,
+        home: Option<&std::path::Path>,
+        name: &str,
+    ) -> Option<bravebot_agent::memory::Listed> {
+        let (memories, _) = bravebot_agent::agents::memories_with_left(
+            self.workspace,
+            home,
+            &self.answers.trust,
+            self.answers.rules.permissions.clone(),
+            &mut Trail::new(),
+        );
+        let listed = memories.into_iter().find(|listed| listed.name == name);
+        if listed.is_none() {
+            self.session.note(t!(memory_withdraw_unknown, name = name));
+        }
+        listed
     }
 
     /// `/memory` for a state directory `home`: each memory, the definitions left without one in
