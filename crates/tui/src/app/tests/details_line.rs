@@ -249,10 +249,14 @@ fn the_details_line_names_programs_only_where_one_can_run_for_the_delegate() {
         "programs are named for a delegate that runs none: {said}"
     );
 
+    #[expect(
+        clippy::expect_used,
+        reason = "a literal line this short is a validation"
+    )]
+    let validation =
+        bravebot_core::delegate::Validation::new("make test", 1).expect("one command line");
     let validated = said_for(
-        editor().with_checkout().with_validation(
-            bravebot_core::delegate::Validation::new("make test", 1).expect("one command line"),
-        ),
+        editor().with_checkout().with_validation(validation),
         "editor",
     );
     assert!(
