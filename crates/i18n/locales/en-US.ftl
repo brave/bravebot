@@ -8271,3 +8271,4 @@ delegate-validation-passed = validation passed after { $repairs } repair rounds
 delegate-validation-out-of-repairs = incomplete: the validation still failed after { $repairs } repair rounds
 delegate-validation-out-of-rounds = incomplete: the validation failed and no rounds or tokens were left for a repair
 delegate-validation-not-run = incomplete: the validation did not run to an exit status
+delegate-validation-run-ended = incomplete: the run ended before the validation passed

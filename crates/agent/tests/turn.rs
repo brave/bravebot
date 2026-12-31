@@ -69804,11 +69804,12 @@ fn a_checker_whose_run_fails_is_told_and_the_passed_work_stays_finished() {
     assert!(run.recorded("d1: validation attempt 1 passed"));
 }
 
-/// DELEGATE-76. A validated delegate whose run fails, here on a request the service refuses, is
-/// recorded as not validated and its task as stopped, and the planner is told it is incomplete.
+/// DELEGATE-76. A validated delegate whose run fails, here on a request the service refuses in a
+/// repair round, is recorded, shown and told as ended before its validation passed, and its task
+/// is recorded as stopped.
 ///
-/// Rejects: a failed run that leaves no validation record, a task recorded `failed`, and a notice
-/// that says nothing about the validation.
+/// Rejects: a failed run that leaves no validation record, a task recorded `failed`, one told as
+/// never having run the line, and a person told nothing about the validation.
 #[cfg(unix)]
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -69833,12 +69834,13 @@ fn a_validated_delegate_that_fails_is_recorded_incomplete() {
                 reply_with("the turn is over"),
             ],
         ),
-        ("MAKE-THE-MARKER-FILE", Vec::new()),
+        ("MAKE-THE-MARKER-FILE", vec![reply_with("done")]),
     ]);
     let mut config = config_for(&endpoint);
     config.swarm = true;
     let mut conversation = bravebot_agent::Conversation::new();
     let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
     let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
     trust.trust(".");
     turn::resume(
@@ -69850,7 +69852,7 @@ fn a_validated_delegate_that_fails_is_recorded_incomplete() {
             .offering_every_tool_in_full(),
         &mut conversation,
         &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()),
-        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut reporter,
         &mut sink,
         trust,
         bravebot_core::programs::TrustedPrograms::new(),
@@ -69860,11 +69862,30 @@ fn a_validated_delegate_that_fails_is_recorded_incomplete() {
     .outcome
     .expect("turn runs");
 
-    let recorded = sink.events().iter().any(|event| {
-        matches!(event, Event::GatePassed { gate: "delegate", detail }
-            if detail.contains("d1: incomplete: the validation command did not run"))
-    });
-    assert!(recorded, "{:?}", sink.events());
+    let recorded = |wanted: &str| {
+        sink.events().iter().any(|event| {
+            matches!(event, Event::GatePassed { gate: "delegate", detail }
+                if detail.contains(wanted))
+        })
+    };
+    assert!(
+        recorded("d1: validation attempt 1 failed"),
+        "{:?}",
+        sink.events()
+    );
+    assert!(
+        recorded("d1: incomplete: the run ended before the validation passed"),
+        "{:?}",
+        sink.events()
+    );
+    let finished = &reporter.delegates_finished;
+    assert!(
+        finished
+            .iter()
+            .any(|(_, note, _)| note
+                .contains("incomplete: the run ended before the validation passed")),
+        "the person was not told: {finished:?}"
+    );
     assert_eq!(
         conversation.board().tasks()[0].status(),
         bravebot_core::board::Status::Stopped
@@ -69935,10 +69956,34 @@ fn a_board_task_whose_checker_is_refused_says_so() {
     .expect("turn runs");
 
     let told = every_request(&received);
-    assert!(
-        told.iter()
-            .any(|body| body.contains("No checker could be started to review the work of d1")),
-        "the planner was not told the work goes unreviewed"
+    let messages = told
+        .iter()
+        .filter_map(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+        .filter_map(|body| body["messages"].as_array().cloned())
+        .find(|messages| {
+            messages.iter().any(|message| {
+                message
+                    .to_string()
+                    .contains("No checker could be started to review the work of d1")
+            })
+        })
+        .expect("the planner was told the work goes unreviewed");
+    let at = messages
+        .iter()
+        .position(|message| message.to_string().contains("No checker could be started"))
+        .expect("found above");
+    assert_eq!(
+        messages[at - 1]["role"],
+        "tool",
+        "the notice does not follow the board's result: {messages:?}"
+    );
+    let results = messages
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .count();
+    assert_eq!(
+        results, 1,
+        "the board call was answered twice: {messages:?}"
     );
 }
 

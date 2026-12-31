@@ -3147,16 +3147,9 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
             }
             first.spec.restrict_attempt(rounds, tokens);
             // `spawn_agent` says this in its result, which a board's start has no use for, so it
-            // is said here (DELEGATE-77).
+            // is queued to be said before the next request (DELEGATE-77).
             if first.spec.validation().is_some() && first.reviewer.is_none() {
-                conversation.push_composed_from(
-                    Message::user(format!(
-                        "No checker could be started to review the work of {id}, the task \
-                         '{task_id}' of your board."
-                    )),
-                    Composed::Notice,
-                    Provenance::Driver,
-                );
+                state.unchecked_tasks.push((task_id.clone(), *id));
             }
             conversation.board_mut().started(at, *id);
             reporter.save_board(conversation.stored_board());
@@ -3361,6 +3354,16 @@ pub(super) fn tell_of_refused_tasks(state: &mut State<'_>, conversation: &mut Co
                  {in_use} of its slots in use, across every board in this process. The driver \
                  starts it when a slot is free, in the order tasks became ready, and starts the \
                  tasks that need no slot meanwhile."
+            )),
+            Composed::Notice,
+            Provenance::Driver,
+        );
+    }
+    for (task_id, id) in state.unchecked_tasks.drain(..) {
+        conversation.push_composed_from(
+            Message::user(format!(
+                "No checker could be started to review the work of {id}, the task '{task_id}' of \
+                 your board."
             )),
             Composed::Notice,
             Provenance::Driver,

@@ -110,6 +110,7 @@ pub(super) fn sentences(validated: Validated) -> (String, String) {
         ValidationEnded::OutOfRepairs => t!(delegate_validation_out_of_repairs, repairs = repairs),
         ValidationEnded::OutOfRounds => t!(delegate_validation_out_of_rounds).to_string(),
         ValidationEnded::NotRun => t!(delegate_validation_not_run).to_string(),
+        ValidationEnded::RunEnded => t!(delegate_validation_run_ended).to_string(),
     };
     let rest = match validated.ended.passed() {
         true => "",
@@ -130,10 +131,10 @@ pub(super) fn ended_in_error<S: Sink>(
     id: bravebot_core::delegate::DelegateId,
     policy: &mut Policy<'_, S>,
 ) -> (String, String) {
-    let ended = ValidationEnded::NotRun;
+    let ended = ValidationEnded::RunEnded;
     policy.record_validation_ended(id, ended);
     (
-        t!(delegate_validation_not_run).to_string(),
+        t!(delegate_validation_run_ended).to_string(),
         format!(" {}.{INCOMPLETE}", ended.words()),
     )
 }
@@ -634,6 +635,7 @@ mod tests {
             ValidationEnded::OutOfRepairs,
             ValidationEnded::OutOfRounds,
             ValidationEnded::NotRun,
+            ValidationEnded::RunEnded,
         ] {
             assert!(not_passed(Some(Validated { ended, repairs: 0 })));
         }

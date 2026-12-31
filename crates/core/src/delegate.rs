@@ -1507,6 +1507,9 @@ pub enum ValidationEnded {
     /// The command did not run to an exit status: declined, refused, not started, past its
     /// deadline or cancelled.
     NotRun,
+    /// The delegate's run ended without handing back a result, so no pass was seen. The command
+    /// may have run and failed in an earlier round.
+    RunEnded,
 }
 
 impl ValidationEnded {
@@ -1522,6 +1525,7 @@ impl ValidationEnded {
             Self::OutOfRepairs => "incomplete: validation failed with no repair round left",
             Self::OutOfRounds => "incomplete: validation failed with no round or budget left",
             Self::NotRun => "incomplete: the validation command did not run to an exit status",
+            Self::RunEnded => "incomplete: the run ended before the validation passed",
         }
     }
 }

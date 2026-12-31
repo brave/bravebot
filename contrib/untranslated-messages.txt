@@ -211,6 +211,7 @@ fr:delegate-validation-not-run
 fr:delegate-validation-out-of-repairs
 fr:delegate-validation-out-of-rounds
 fr:delegate-validation-passed
+fr:delegate-validation-run-ended
 fr:delegate-validation-why
 fr:delegate-validation-with-answer
 fr:desktop-accounts-gateway-key-file-unusable

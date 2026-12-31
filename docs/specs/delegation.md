@@ -4058,7 +4058,8 @@ Nothing the command printed and nothing the delegate answered is read to decide 
 A delegate whose validation did not pass, including one that ended before the command ran, is
 recorded `stopped` on the board, so no dependent task starts, and the person and the planner are
 told its work is incomplete. A delegate with a validation whose run fails, or whose thread is
-lost, is one that ended before the command ran. The report of a delegate with a validation is held as a reference
+lost, is recorded and told as one whose run ended before the validation passed, since the command
+may have run and failed in an earlier round. The report of a delegate with a validation is held as a reference
 whatever its label. The trail records each attempt and how the validation ended.
 
 `verified-by: bravebot_agent::turn::a_validated_delegate_that_fails_is_recorded_incomplete`

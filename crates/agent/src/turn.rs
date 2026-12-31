@@ -3496,6 +3496,10 @@ struct State<'s> {
     /// not lift by itself, each with the sentence the driver wrote, until the planner is told
     /// (DELEGATE-38).
     refused_tasks: Vec<(String, String)>,
+    /// The validated tasks of the board that started with no checker, each with its delegate,
+    /// until the planner is told. A board starts tasks inside its call, where a message would land
+    /// between the call and its result (DELEGATE-77).
+    unchecked_tasks: Vec<(String, bravebot_core::delegate::DelegateId)>,
     /// The ids and attempts of a board's producer and reviewer a person was last put the acceptance
     /// question about this turn, so an unanswered question is not put again every round. Cleared
     /// when a board is declared, so a new board's pair is asked about (DELEGATE-50).
@@ -5020,6 +5024,7 @@ where
         hook_notices,
         held_rules: preamble.held,
         refused_tasks: Vec::new(),
+        unchecked_tasks: Vec::new(),
         acceptance_asked: None,
         retry_scope: None,
         scheduled_target: None,
@@ -9661,6 +9666,7 @@ mod tests {
             ValidationEnded::OutOfRepairs,
             ValidationEnded::OutOfRounds,
             ValidationEnded::NotRun,
+            ValidationEnded::RunEnded,
         ] {
             assert_eq!(status_after(ended), (Status::Stopped, None), "{ended:?}");
         }
