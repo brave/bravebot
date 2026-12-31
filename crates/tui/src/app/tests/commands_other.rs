@@ -4605,11 +4605,39 @@ fn a_typed_checkouts_apply_is_undone_by_undo() {
         std::fs::read_to_string(&target).expect("brought back"),
         "from the delegate\n"
     );
+    let record = bravebot_session::sessions::load(&root, held.stored.id()).expect("the record");
+    assert!(
+        record.checkouts.iter().any(|one| one.applied),
+        "the record does not mark the checkout applied"
+    );
+    assert!(
+        record
+            .rewind
+            .last()
+            .is_some_and(|point| !point.wrote_over.is_empty()),
+        "the saved point does not hold what the apply replaced"
+    );
 
     held.rewind_steps(&mut bravebot_agent::confirm::Unattended, 1);
     assert_eq!(
         std::fs::read_to_string(&target).expect("put back"),
         "the person's own\n",
         "/undo did not put back the file the apply replaced"
+    );
+
+    // `/undo` took the only point, so nothing can put this second apply back.
+    assert!(held.session.rewind.points().is_empty());
+    {
+        let _script = crate::input::script::hold([TermEvent::Key(key(KeyCode::Char('y')))]);
+        held.apply_checkout(&mut terminal, &config, "c1", &["a.txt".to_string()]);
+    }
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("brought back again"),
+        "from the delegate\n"
+    );
+    assert!(
+        noted(held.session, t!(checkouts_applied_not_rewound)),
+        "nothing said the apply cannot be undone: {:?}",
+        held.session.transcript
     );
 }

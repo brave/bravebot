@@ -794,6 +794,104 @@ fn a_stopped_apply_from_the_window_asks_about_no_further_file() {
     assert!(!project.join("two.txt").exists());
 }
 
+/// PERM-17, CHECKOUT-24: a setting that forbids bypass, written after the session entered it, is
+/// read before an apply, so the file is asked about. Rejects an apply that runs under bypass.
+#[test]
+fn an_apply_from_the_window_asks_once_settings_have_made_bypass_unreachable() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (project, mut window, session) =
+        with_a_kept_checkout("checkout-window-bypass", &["out.txt"]);
+    let entered = window.call(
+        "session.mode",
+        json!({"session": session, "mode": "bypass"}),
+    );
+    assert_eq!(entered["permissionMode"], "bypass", "{entered}");
+    std::fs::write(
+        bravebot_agent::home::directory()
+            .expect("a state directory")
+            .join("settings.json"),
+        r#"{"permissions": {"bypassUnreachable": true}}"#,
+    )
+    .unwrap();
+
+    let (asked, done) = apply(&mut window, &session, |_| "reject");
+
+    assert_eq!(
+        asked.len(),
+        1,
+        "the apply ran under bypass: {:?}",
+        done.data
+    );
+    assert!(!project.join("out.txt").exists());
+}
+
+/// CHECKOUT-16, CHECKOUT-24: the record saved after an apply holds its applied mark and its rewind
+/// point, so a session opened again lists the checkout as applied and takes the file away.
+#[test]
+fn a_session_reopened_after_an_apply_from_the_window_can_rewind_it() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = repository("checkout-window-reopened");
+    let endpoint = serve(a_worker_writing(
+        "ASK-FOR-OUT",
+        "WORKER-WRITES-OUT",
+        "out.txt",
+    ));
+    let (mut window, session) = Window::on(&project, &endpoint);
+    let id = session_id(&window.turn(&session, "ASK-FOR-OUT"));
+    let (_, done) = apply(&mut window, &session, |_| "approve");
+    assert_eq!(done.data["applied"], true, "{:?}", done.data);
+
+    let settings = window.settings.clone();
+    assert!(
+        window.bridge.shut_down(std::time::Duration::from_secs(10)),
+        "the first window's work did not end"
+    );
+    drop(window);
+    let mut reopened = Window::with_settings(settings);
+    let opened = reopened.call("session.open", json!({"directory": project, "id": id}));
+    let session = opened["session"].as_str().unwrap().to_string();
+
+    let listed = reopened.call("checkouts.list", json!({"session": session}));
+    assert_eq!(listed["checkouts"][0]["applied"], true, "{listed}");
+    reopened.call("session.rewind", json!({"session": session, "steps": 1}));
+    assert!(
+        !project.join("out.txt").exists(),
+        "the saved point did not name the applied file"
+    );
+}
+
+/// CHECKOUT-17, CHECKOUT-24: an apply in a session with no rewind point, here one whose rename gave
+/// them up, is answered as one no rewind can take back.
+#[test]
+fn an_apply_from_the_window_with_no_rewind_point_is_not_rewindable() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (project, mut window, session) =
+        with_a_kept_checkout("checkout-window-no-point", &["out.txt"]);
+    // A turn can still hold the state just after it ends, and a rename then waits for it.
+    let until = std::time::Instant::now() + endpoint::LIMIT;
+    while window.call(
+        "session.rename",
+        json!({"session": session, "name": "renamed"}),
+    )["renamed"]
+        != "now"
+    {
+        assert!(std::time::Instant::now() < until, "the rename never landed");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    let (_, done) = apply(&mut window, &session, |_| "approve");
+
+    assert_eq!(done.data["applied"], true, "{:?}", done.data);
+    assert_eq!(done.data["rewindable"], false, "{:?}", done.data);
+    assert!(project.join("out.txt").exists());
+}
+
 /// CHECKOUT-24: an id the session does not keep is refused before anything starts.
 #[test]
 fn an_apply_of_a_checkout_the_session_does_not_keep_is_refused() {

@@ -1028,6 +1028,7 @@ that is not text, is named and left.
 `verified-by: bravebot_agent::turn::a_file_a_checkout_turned_into_a_directory_is_applied_and_rewound`
 `verified-by: bravebot_agent::turn::a_file_saved_while_its_removal_is_asked_about_is_not_removed`
 `verified-by: bravebot_tui::confirm::write::a_removal_is_asked_in_the_words_of_a_deletion`
+`verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/removal-card.test.mjs holds the approval card to the buttons and the answered line of a removal; make check-ui runs it)`
 `verified-by: bravebot_ui_bridge::phone_reads::a_removal_reads_on_the_phone_as_a_removal`
 `verified-by: bravebot_cli::one_shot::a_removal_is_not_put_to_a_program_that_approves_everything`
 `verified-by: bravebot_cli::plain::the_plain_question_for_a_removal_asks_to_delete`
@@ -1423,6 +1424,9 @@ showing a checkout sends file bytes and applying one writes them ([HOST-3](local
 `verified-by: bravebot_ui_bridge::checkouts::a_declined_file_of_an_apply_from_the_window_is_not_written`
 `verified-by: bravebot_ui_bridge::checkouts::a_stopped_apply_from_the_window_asks_about_no_further_file`
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_of_a_checkout_the_session_does_not_keep_is_refused`
+`verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_asks_once_settings_have_made_bypass_unreachable`
+`verified-by: bravebot_ui_bridge::checkouts::a_session_reopened_after_an_apply_from_the_window_can_rewind_it`
+`verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_with_no_rewind_point_is_not_rewindable`
 
 ## Roads not taken
 
