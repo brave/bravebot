@@ -3298,9 +3298,12 @@ A limit that lived in a board would be a limit per board, which the person did n
 <a id="DELEGATE-64"></a>
 ### DELEGATE-64: a swarm run writes a private record of each delegate's context labels, requests and answers, and a run can be replayed from it with no model call for a delegate
 
+A run held to an organization writes a record too ([DELEGATE-83](#DELEGATE-83)).
+
 **The record.** A swarm run ([DELEGATE-36](#DELEGATE-36)) writes one file,
 `<state directory>/swarm-runs/<unix seconds>-<16 hex>.jsonl`, as the run proceeds. A run that is
-not a swarm run writes none, and neither does an incognito session ([INCOG-3](incognito.md#INCOG-3)),
+neither a swarm run nor held to an organization writes none, and an incognito session writes none
+([INCOG-3](incognito.md#INCOG-3)),
 which does not make the directory either. The file is private: mode 0600 in a directory of mode 0700
 ([STATE-1](state-directory.md#STATE-1)). Every delegate of the run, at any depth, appends to the
 one file through one shared writer. Each line is one JSON object with `"v":1`. A key or a kind is
@@ -3311,6 +3314,8 @@ lines can be subtracted and a figure can be cut at a time. The one exception is 
 `at_ms` can be lower than that of lines above it, and `at_ms` does not rise from one line to the
 next across the whole file. The kinds are:
 
+- `organization`: `organization`, the name the person typed, once, as the first line of the record
+  of a run held to an organization ([DELEGATE-83](#DELEGATE-83)).
 - `workers`: `workers`, the most delegates the driver has seen running at once so far, counted from
   the start of a delegate's thread to its end, nested delegates included. A line is written when
   that number has risen since the last such line, at the time it rose, so the run's worker count
@@ -3332,7 +3337,8 @@ next across the whole file. The kinds are:
   `input_tokens` and `output_tokens`, so a line never holds a zero or an estimate in place of a
   count the service did not give. A sum of requests is stated only where every request in it was
   stated, so a retried attempt that stated usage added to a final reply that stated none is
-  unstated. The planner's requests are not in the file. `purpose` is a fixed
+  unstated. The planner's requests are in the file only for a run held to an organization
+  ([DELEGATE-83](#DELEGATE-83)). `purpose` is a fixed
   word: `planner` for a delegate's round reply, and for any other request the delegate's context
   paid for, `compaction`, `processor`, `check`, `server`, `advisor`, `image` or `goal` (the judge of a delegate's goal, DELEGATE-70). A line with no
   `purpose` is a round reply. A line is written when the request was counted, so for a delegate
@@ -3375,8 +3381,9 @@ directory, a pipe or a file that cannot be read is refused: each delegate ends w
 says the record named by `BRAVEBOT_SWARM_REPLAY` could not be used, and no model request is sent.
 The file is opened without waiting, so a pipe with no writer is refused and not waited on.
 The replay is taken together with the run's own record, so it is not applied where that record is
-not made: in an incognito session, where `swarm` is off, and where the state directory cannot hold
-the file. The delegates of such a run call their model as they do without the variable.
+not made: in an incognito session, where `swarm` is off and the run is held to no organization,
+and where the state directory cannot hold the file. A held run with `swarm` off writes its record
+and takes no replay. The delegates of such a run call their model as they do without the variable.
 The trust assumption is that whoever can write the state directory is the person, so a
 file there is state a run wrote. The replayed text takes the label the kernel computes from the
 delegate's own context, bounded above by the stored label. The file is read as data and is never
@@ -3406,6 +3413,7 @@ reach no record the planner or the trail reads as content.
 `verified-by: bravebot_agent::swarm_record::an_untrusted_answer_replays_empty_with_its_label`
 `verified-by: bravebot_agent::swarm_record::a_replay_with_no_recorded_answer_for_a_delegate_is_refused`
 `verified-by: bravebot_agent::swarm_record::a_replay_record_outside_the_state_directory_is_refused`
+`verified-by: bravebot_agent::swarm_record::a_held_run_with_swarm_off_takes_no_replay`
 `verified-by: bravebot_agent::turn::a_replay_with_no_answer_left_is_refused_with_the_replay_exhausted_message`
 `verified-by: bravebot_agent::turn::a_replay_with_an_unusable_record_is_refused_with_the_unusable_message`
 `verified-by: bravebot_agent::swarm_record::only_a_regular_file_under_the_swarm_runs_directory_is_a_usable_record`
@@ -4333,6 +4341,61 @@ check passes is therefore not built. Nothing reads the record back.
 `verified-by: bravebot_agent::delegate_checks::roots_whose_readable_names_collide_have_separate_records`
 `verified-by: bravebot_agent::delegate_checks::a_root_that_is_not_utf8_has_a_record_apart_from_its_lossy_lookalike`
 `verified-by: bravebot_agent::delegate_checks::the_record_is_readable_by_its_owner_only`
+
+<a id="DELEGATE-82"></a>
+### DELEGATE-82: the person may name an organization of delegates, and a run held to it starts no others
+
+The `organizations` setting maps a name to `agents`, a list of delegate definitions and built-in
+kinds, and an optional `maxRunning`, a whole number above zero. It is read from
+`~/.bravebot/settings.json` and the file `--settings` names only. A project or local file's is
+ignored and reported. `--organization <name>` holds a one-shot run to an entry
+([CLI-49](cli.md#CLI-49)).
+
+A held run, and every delegate of it, has only the listed definitions and kinds. A call naming
+another is refused as a call naming no definition is. `maxRunning` lowers the number of delegates
+that may run at once and never raises it. A name that is not defined, an entry that is not of the
+shape above, a name that a record cannot hold (more characters than a word of
+[CLI-49](cli.md#CLI-49) may have, or a control or invisible character), and a listed name that
+matches no definition or kind the run's planner may start (a
+`mode: primary` definition is one it may not, [ADDRESS-14](addressing-a-definition.md#ADDRESS-14))
+are refused before any request is made. The last is not read as a shorter list, since the run would be recorded as an
+organization it was not.
+
+**Why.** A person comparing two arrangements of delegates needs each run to have used the one it is
+labelled with. The list comes from the person's own files and narrows what the run already had, so
+it grants nothing.
+
+`verified-by: bravebot_config::settings::organizations_are_the_persons_and_an_unusable_entry_is_kept_as_unusable`
+`verified-by: bravebot_agent::turn::an_organization_only_lowers_the_running_bound`
+`verified-by: bravebot_agent::swarm_record::a_run_held_to_one_running_delegate_refuses_a_second_beside_it`
+`verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
+`verified-by: bravebot_agent::swarm_record::a_delegate_of_a_held_run_is_refused_a_delegate_outside_the_organization`
+`verified-by: bravebot_cli::organizations::a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request`
+
+<a id="DELEGATE-83"></a>
+### DELEGATE-83: a run held to an organization is recorded from its start
+
+A held run writes a swarm run record ([DELEGATE-64](#DELEGATE-64)) whether or not swarm mode is on
+and whether or not it starts a delegate. The record is made before the first request and holds an
+`organization` line with the name the person typed, and a `request` or `spend` line under the
+delegate `planner` for what the run itself spends. The run says the record's id, or that no record
+could be written. An incognito session writes none.
+
+Nothing reads the record while the run goes on, and no run selects an organization from a record.
+[CLI-49](cli.md#CLI-49) prints a recommendation from what the person confirmed.
+
+**Not built.** Running two organizations on one task at once, and choosing or retrying one by a
+check's result, are not built. A check's exit status can be set by code a delegate or the checkout
+wrote, and [HOOK-6](hooks.md#HOOK-6), [LABEL-5](labels.md#LABEL-5) and
+[LOOP-19](loop.md#LOOP-19) refuse deciding what the driver does next from it
+([DELEGATE-81](#DELEGATE-81)).
+
+`verified-by: bravebot_agent::swarm_record::a_held_runs_check_of_a_server_list_is_a_request_line_under_planner`
+`verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
+`verified-by: bravebot_agent::swarm_record::a_held_runs_own_processor_call_is_a_request_line_under_planner`
+`verified-by: bravebot_agent::swarm_record::a_held_run_with_swarm_off_takes_no_replay`
+`verified-by: bravebot_agent::organization_incognito::an_incognito_run_held_to_an_organization_writes_no_record`
+`verified-by: bravebot_cli::organizations::two_organizations_are_recorded_and_compared_with_a_recommendation`
 
 ## Known costs
 

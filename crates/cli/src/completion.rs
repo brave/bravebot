@@ -114,6 +114,7 @@ const FLAGS: &[Flag] = &[
     flag("output-schema", None, true),
     flag("output-repair", None, true),
     flag("answer-shape", None, true),
+    flag("organization", None, true),
     flag("goal", None, true),
     flag("max-rounds", None, true),
     flag("recipe", None, true),

@@ -48,7 +48,14 @@ struct Running {
 pub struct SwarmRecord {
     shared: Arc<Shared>,
     replay: Option<Arc<Replay>>,
+    /// Whether the run's own requests are written too, and not its delegates' alone (DELEGATE-83).
+    whole_run: bool,
 }
+
+/// What a request or spend line of the run itself, not of a delegate, names under `delegate`
+/// (DELEGATE-83). A delegate's id is `d` and digits, with dots between levels, so no delegate has
+/// it.
+pub const PLANNER: &str = "planner";
 
 impl std::fmt::Debug for SwarmRecord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -98,6 +105,7 @@ impl SwarmRecord {
                 running: Mutex::new(Running::default()),
             }),
             replay: None,
+            whole_run: false,
         })
     }
 
@@ -131,6 +139,37 @@ impl SwarmRecord {
             .lock()
             .map(|mut running| std::mem::take(&mut running.unwritten))
             .unwrap_or_default()
+    }
+
+    /// The record of a run held to the organization the person named (DELEGATE-83): made before the
+    /// turn starts, so a run that starts no delegate has one, and holding the run's own requests as
+    /// well as its delegates', so what two organizations spent can be compared.
+    ///
+    /// `swarm` says whether a replay the person's environment names applies, as it does to the
+    /// record a swarm run makes.
+    ///
+    /// Fails as [`SwarmRecord::begin`] does, or where the organization's line cannot be written.
+    pub fn for_organization(
+        state: &Path,
+        began: std::time::Instant,
+        organization: &str,
+        swarm: bool,
+    ) -> std::io::Result<Self> {
+        let mut record = Self::begin_at(state, began)?;
+        record.whole_run = true;
+        if record.append(&bravebot_core::swarm_record::organization_line(
+            record.at_ms(),
+            organization,
+        )) {
+            return Err(std::io::Error::other(
+                "the organization line was not written",
+            ));
+        }
+        let replay = swarm
+            .then(crate::home::replay_record)
+            .flatten()
+            .map(|path| Replay::read(&path, state).unwrap_or_else(Replay::unusable));
+        Ok(record.with_replay(replay))
     }
 
     /// This record, with `replay` as the source of its delegates' answers.
@@ -244,6 +283,19 @@ pub(crate) fn of_a_delegate<'a, S: bravebot_core::event::Sink>(
     policy.delegate_id().and(record)
 }
 
+/// The record a request or spend line of this run goes to, and the name it is written under: a
+/// delegate's own id, or [`PLANNER`] for the run itself where the record holds the whole run.
+fn counted<'a, S: bravebot_core::event::Sink>(
+    record: Option<&'a SwarmRecord>,
+    policy: &bravebot_core::policy::Policy<'_, S>,
+) -> Option<(&'a SwarmRecord, String)> {
+    let record = record?;
+    match policy.delegate_id() {
+        Some(id) => Some((record, id.to_string())),
+        None => record.whole_run.then(|| (record, PLANNER.to_string())),
+    }
+}
+
 /// Append `line` to `record`, and tell the trail once if it could not be written.
 pub(crate) fn write_line<S: bravebot_core::event::Sink>(
     record: &SwarmRecord,
@@ -309,13 +361,9 @@ pub(crate) fn note_request<S: bravebot_core::event::Sink>(
     stated: bool,
     failed: bool,
 ) {
-    let Some(record) = of_a_delegate(record, policy) else {
+    let Some((record, delegate)) = counted(record, policy) else {
         return;
     };
-    let delegate = policy
-        .delegate_id()
-        .map(|id| id.to_string())
-        .unwrap_or_default();
     let line = bravebot_core::swarm_record::request_line(
         record.at_ms(),
         &delegate,
@@ -368,7 +416,7 @@ pub(crate) fn note_spend<S: bravebot_core::event::Sink>(
     usage: bravebot_aichat::protocol::Usage,
     completed: bool,
 ) {
-    let Some(record) = of_a_delegate(record, policy) else {
+    let Some((record, delegate)) = counted(record, policy) else {
         return;
     };
     let Some(spending) = spending_of(purpose) else {
@@ -377,10 +425,6 @@ pub(crate) fn note_spend<S: bravebot_core::event::Sink>(
     if !completed && usage.total() == 0 {
         return;
     }
-    let delegate = policy
-        .delegate_id()
-        .map(|id| id.to_string())
-        .unwrap_or_default();
     let line = bravebot_core::swarm_record::spend_line(
         record.at_ms(),
         &delegate,

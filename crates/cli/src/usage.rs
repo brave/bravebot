@@ -208,6 +208,7 @@ pub(crate) fn print_help() {
         ("--output-schema <path>", t!(cli_option_output_schema)),
         ("--output-repair <0|1>", t!(cli_option_output_repair)),
         ("--answer-shape <name=path>", t!(cli_option_answer_shape)),
+        ("--organization <name>", t!(cli_option_organization)),
         ("--goal <condition>", t!(cli_option_goal)),
         ("--max-rounds <n>", t!(cli_option_max_rounds)),
         ("--max-tokens <n>", t!(cli_option_max_tokens)),
