@@ -3871,7 +3871,7 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
     }
     // After the place above, which a delegate's run keeps whatever the settings say: the bound is
     // the turn's own and the kernel gives it to no run that is a delegate (DELEGATE-7).
-    // An organization's own bound only ever lowers it (DELEGATE-80).
+    // An organization's own bound only ever lowers it (DELEGATE-82).
     policy = policy.with_delegate_bound(running_delegates_bound(inputs.config));
     // Swarm mode is read here, as the bound is, from the person's own settings and nowhere a
     // delegate can write (DELEGATE-36).
@@ -4027,7 +4027,7 @@ fn one_turn<S: Sink + ?Sized + Send, C: Confirmer + ?Sized + Send, R: Reporter +
 }
 
 /// The most delegates that may run at once: the person's `maxRunningDelegates`, lowered to the
-/// bound of the organization the run is held to where that is less (DELEGATE-80).
+/// bound of the organization the run is held to where that is less (DELEGATE-82).
 fn running_delegates_bound(config: &Config) -> Option<u32> {
     let held = config
         .organization
@@ -4119,7 +4119,7 @@ where
     let (delegates, delegate_notices, memories_left) =
         crate::agents::discover_naming_memories_left(policy, sources, task.home.as_deref());
     // A run the person held to an organization has only that organization's delegates to select
-    // from, in every context of it (DELEGATE-80). Both lists are the person's own settings and the
+    // from, in every context of it (DELEGATE-82). Both lists are the person's own settings and the
     // definitions already loaded. A name that matches none is refused before any request, since the
     // run would be recorded as an organization it was not. A delegate's turn is only narrowed: the
     // run it belongs to has been checked.
@@ -4170,7 +4170,7 @@ where
     notices.extend(crate::agents::spawns_not_found(&delegates));
     notices.extend(style_notice.take().map(crate::skills::Notice::from_message));
     // A run held to an organization has its record from here, ahead of every request, so what the
-    // run spends before its first delegate, or without one, is in it (DELEGATE-81).
+    // run spends before its first delegate, or without one, is in it (DELEGATE-83).
     let mut held_record = task.swarm_record.clone();
     let mut held_record_unopened = false;
     if let Some(organization) = &config.organization
@@ -19361,7 +19361,7 @@ mod tests {
         });
     }
 
-    /// DELEGATE-80: an organization's `maxRunning` only lowers the bound on delegates running at
+    /// DELEGATE-82: an organization's `maxRunning` only lowers the bound on delegates running at
     /// once.
     ///
     /// Rejects: taking the organization's number whenever it gives one, which would raise a bound

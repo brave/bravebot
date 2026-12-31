@@ -125,7 +125,7 @@ pub fn workers_line(at_ms: u64, workers: usize) -> String {
     format!("{{\"v\":{VERSION},\"kind\":\"workers\",\"at_ms\":{at_ms},\"workers\":{workers}}}")
 }
 
-/// The line that says which organization the run was held to (DELEGATE-81). `organization` is the
+/// The line that says which organization the run was held to (DELEGATE-83). `organization` is the
 /// name the person's own settings wrote.
 pub fn organization_line(at_ms: u64, organization: &str) -> String {
     format!(

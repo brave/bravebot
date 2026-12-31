@@ -68,7 +68,7 @@ pub struct Run {
     /// once and this as the count of every delegate that ran, which can be more.
     #[serde(skip)]
     pub delegates: Option<u64>,
-    /// The organization the run was held to (DELEGATE-80), from its swarm record. A file's run
+    /// The organization the run was held to (DELEGATE-82), from its swarm record. A file's run
     /// never has it.
     #[serde(skip)]
     pub organization: Option<String>,

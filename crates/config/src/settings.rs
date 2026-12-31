@@ -241,7 +241,7 @@ const RESOURCE_POOLS_KEY: &str = "resourcePools";
 /// Named as a constant for the reason [`RESOURCE_POOLS_KEY`] is.
 const DELEGATE_CHECKS_KEY: &str = "delegateChecks";
 
-/// The key naming the delegate organizations a run can be held to (DELEGATE-80).
+/// The key naming the delegate organizations a run can be held to (DELEGATE-82).
 ///
 /// Named as a constant for the reason [`RESOURCE_POOLS_KEY`] is.
 const ORGANIZATIONS_KEY: &str = "organizations";
@@ -447,7 +447,7 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // (DELEGATE-80).
     (DELEGATE_CHECKS_KEY, Entitled::OwnOrNamed),
     // An entry says which delegates a run held to it may start, and recorded runs are compared
-    // under its name, so a checkout's file would be choosing both (DELEGATE-80).
+    // under its name, so a checkout's file would be choosing both (DELEGATE-82).
     (ORGANIZATIONS_KEY, Entitled::OwnOrNamed),
     // A name here is one a planner's `spawn_agent` call may name, and the model it maps to is where
     // that delegate's requests go, so a checkout's file would be choosing what a call may route to
@@ -1007,7 +1007,7 @@ impl std::fmt::Debug for EnvMap {
 }
 
 /// One entry of `organizations`: the delegates a run held to it may start, and how many of them may
-/// run at once (DELEGATE-80).
+/// run at once (DELEGATE-82).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Organization {
     /// The key the entry was written under.
@@ -1239,7 +1239,7 @@ pub struct Settings {
     /// What the top-level `organizations` key named, by organization name. `None` is an entry that
     /// was written and cannot be used, which refuses the run that names it.
     ///
-    /// Read from the layers entitled to say it only: see [`HOME_ONLY`] (DELEGATE-80).
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`] (DELEGATE-82).
     organizations: BTreeMap<String, Option<Organization>>,
     /// The names the top-level `modelNames` key mapped to models, each to a non-blank string. An
     /// entry with any other value is left out.
@@ -4082,7 +4082,7 @@ impl Settings {
     }
 
     /// The entries of `organizations`, by name, which only the person's own file and the file
-    /// `--settings` names can say (DELEGATE-80). `None` is an entry that cannot be used.
+    /// `--settings` names can say (DELEGATE-82). `None` is an entry that cannot be used.
     pub fn organizations(&self) -> &BTreeMap<String, Option<Organization>> {
         &self.organizations
     }
@@ -15166,7 +15166,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-80: `organizations` is the person's to say, so a checkout's layers can name none,
+    /// DELEGATE-82: `organizations` is the person's to say, so a checkout's layers can name none,
     /// and an entry that cannot be used is kept as such.
     ///
     /// Rejects: a key read from a checkout's layer, and a malformed entry dropped so that the run

@@ -1419,7 +1419,7 @@ fn prepare_the_run(
     }
 
     // Named by the person's command line and defined by their own settings, so a run is held to it
-    // before anything is read or sent (DELEGATE-80).
+    // before anything is read or sent (DELEGATE-82).
     if let Some(name) = organization.as_deref() {
         match chosen_organization(&config.organizations, name) {
             Ok(chosen) => config.organization = Some(chosen),

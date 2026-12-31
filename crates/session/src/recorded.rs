@@ -175,7 +175,7 @@ struct Summary {
     delegates: BTreeMap<String, Option<String>>,
     /// Each delegate's requests.
     requests: BTreeMap<String, Vec<Spent>>,
-    /// The organization the run was held to, from the first `organization` line (DELEGATE-81).
+    /// The organization the run was held to, from the first `organization` line (DELEGATE-83).
     organization: Option<String>,
     /// The models the run's own requests went to, which only a run held to an organization writes.
     planner: std::collections::BTreeSet<String>,
@@ -934,7 +934,7 @@ mod tests {
         format!(r#"{{"v":1,"kind":"organization","at_ms":0,"organization":"{name}"}}"#)
     }
 
-    /// DELEGATE-81, CLI-49: a run held to an organization is a record though it started no
+    /// DELEGATE-83, CLI-49: a run held to an organization is a record though it started no
     /// delegate. It is one worker, its own requests are its usage, and its model is the one the run
     /// itself ran on, not the delegates'.
     ///

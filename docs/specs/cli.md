@@ -3807,8 +3807,8 @@ history, and a count the person fixed before the run is one nothing the run read
 ### CLI-49: `--organization <name>` holds a run to the person's organization, and `stats compare` recommends one from what the person confirmed
 
 `--organization <name>` holds a one-shot run to an entry of `organizations`
-([DELEGATE-80](delegation.md#DELEGATE-80)) and records it
-([DELEGATE-81](delegation.md#DELEGATE-81)). It is refused before anything is sent with a name the
+([DELEGATE-82](delegation.md#DELEGATE-82)) and records it
+([DELEGATE-83](delegation.md#DELEGATE-83)). It is refused before anything is sent with a name the
 setting does not define or a record cannot hold, or an unusable entry, with `--mode manifest`,
 `--goal`, `--output-repair 1` or `--input-format lines`, and for a run that works under a
 definition, since that run starts no delegate of its own choosing. The requests of `--goal`'s judge

@@ -1,5 +1,5 @@
 //! `bravebot -p --organization <name>` run as a process against a stand-in gateway, and the two runs
-//! it records set side by side with `stats confirm` and `stats compare` (DELEGATE-80, DELEGATE-81,
+//! it records set side by side with `stats confirm` and `stats compare` (DELEGATE-82, DELEGATE-83,
 //! CLI-49).
 //!
 //! The subject is what reaches the wire and what is left on disk: which delegate kinds the planner
@@ -209,7 +209,7 @@ fn offered_kinds(body: &str) -> Vec<String> {
         .collect()
 }
 
-/// DELEGATE-80, DELEGATE-81, CLI-49: a run held to an organization offers the planner only its
+/// DELEGATE-82, DELEGATE-83, CLI-49: a run held to an organization offers the planner only its
 /// delegates, is recorded with its own requests though it started none, and two such runs confirmed
 /// by the person are compared by organization with a recommendation from what they confirmed.
 ///
@@ -297,7 +297,7 @@ fn two_organizations_are_recorded_and_compared_with_a_recommendation() {
     assert!(out.contains("Recommended: pair,"), "{out}");
 }
 
-/// DELEGATE-80, CLI-49: a run that cannot be held to the organization it names is refused before
+/// DELEGATE-82, CLI-49: a run that cannot be held to the organization it names is refused before
 /// any request and leaves no record, and `--organization` is refused beside what it cannot cover.
 ///
 /// Rejects: an unknown or misspelt name falling back to every delegate, a name the record would

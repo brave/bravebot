@@ -597,7 +597,7 @@ pub(crate) fn chosen_organization(
     name: &str,
 ) -> Result<bravebot_config::Organization, String> {
     // The record is read back under the rule every word of a confirmation passes, and a name that
-    // rule refuses would be written and then read as no organization (DELEGATE-81).
+    // rule refuses would be written and then read as no organization (DELEGATE-83).
     if bravebot_session::recorded::word(name).is_none() {
         let most = bravebot_session::recorded::LONGEST_WORD;
         return Err(t!(cli_organization_name_unrecordable, most = most));

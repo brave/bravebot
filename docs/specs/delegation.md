@@ -3298,7 +3298,7 @@ A limit that lived in a board would be a limit per board, which the person did n
 <a id="DELEGATE-64"></a>
 ### DELEGATE-64: a swarm run writes a private record of each delegate's context labels, requests and answers, and a run can be replayed from it with no model call for a delegate
 
-A run held to an organization writes a record too ([DELEGATE-81](#DELEGATE-81)).
+A run held to an organization writes a record too ([DELEGATE-83](#DELEGATE-83)).
 
 **The record.** A swarm run ([DELEGATE-36](#DELEGATE-36)) writes one file,
 `<state directory>/swarm-runs/<unix seconds>-<16 hex>.jsonl`, as the run proceeds. A run that is
@@ -3315,7 +3315,7 @@ lines can be subtracted and a figure can be cut at a time. The one exception is 
 next across the whole file. The kinds are:
 
 - `organization`: `organization`, the name the person typed, once, as the first line of the record
-  of a run held to an organization ([DELEGATE-81](#DELEGATE-81)).
+  of a run held to an organization ([DELEGATE-83](#DELEGATE-83)).
 - `workers`: `workers`, the most delegates the driver has seen running at once so far, counted from
   the start of a delegate's thread to its end, nested delegates included. A line is written when
   that number has risen since the last such line, at the time it rose, so the run's worker count
@@ -3338,7 +3338,7 @@ next across the whole file. The kinds are:
   count the service did not give. A sum of requests is stated only where every request in it was
   stated, so a retried attempt that stated usage added to a final reply that stated none is
   unstated. The planner's requests are in the file only for a run held to an organization
-  ([DELEGATE-81](#DELEGATE-81)). `purpose` is a fixed
+  ([DELEGATE-83](#DELEGATE-83)). `purpose` is a fixed
   word: `planner` for a delegate's round reply, and for any other request the delegate's context
   paid for, `compaction`, `processor`, `check`, `server`, `advisor`, `image` or `goal` (the judge of a delegate's goal, DELEGATE-70). A line with no
   `purpose` is a round reply. A line is written when the request was counted, so for a delegate
@@ -4342,8 +4342,8 @@ check passes is therefore not built. Nothing reads the record back.
 `verified-by: bravebot_agent::delegate_checks::a_root_that_is_not_utf8_has_a_record_apart_from_its_lossy_lookalike`
 `verified-by: bravebot_agent::delegate_checks::the_record_is_readable_by_its_owner_only`
 
-<a id="DELEGATE-80"></a>
-### DELEGATE-80: the person may name an organization of delegates, and a run held to it starts no others
+<a id="DELEGATE-82"></a>
+### DELEGATE-82: the person may name an organization of delegates, and a run held to it starts no others
 
 The `organizations` setting maps a name to `agents`, a list of delegate definitions and built-in
 kinds, and an optional `maxRunning`, a whole number above zero. It is read from
@@ -4371,8 +4371,8 @@ it grants nothing.
 `verified-by: bravebot_agent::swarm_record::a_delegate_of_a_held_run_is_refused_a_delegate_outside_the_organization`
 `verified-by: bravebot_cli::organizations::a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request`
 
-<a id="DELEGATE-81"></a>
-### DELEGATE-81: a run held to an organization is recorded from its start
+<a id="DELEGATE-83"></a>
+### DELEGATE-83: a run held to an organization is recorded from its start
 
 A held run writes a swarm run record ([DELEGATE-64](#DELEGATE-64)) whether or not swarm mode is on
 and whether or not it starts a delegate. The record is made before the first request and holds an
@@ -4387,7 +4387,7 @@ Nothing reads the record while the run goes on, and no run selects an organizati
 check's result, are not built. A check's exit status can be set by code a delegate or the checkout
 wrote, and [HOOK-6](hooks.md#HOOK-6), [LABEL-5](labels.md#LABEL-5) and
 [LOOP-19](loop.md#LOOP-19) refuse deciding what the driver does next from it
-([DELEGATE-79](#DELEGATE-79)).
+([DELEGATE-81](#DELEGATE-81)).
 
 `verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
 `verified-by: bravebot_agent::swarm_record::a_held_runs_own_processor_call_is_a_request_line_under_planner`

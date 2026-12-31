@@ -48,12 +48,12 @@ struct Running {
 pub struct SwarmRecord {
     shared: Arc<Shared>,
     replay: Option<Arc<Replay>>,
-    /// Whether the run's own requests are written too, and not its delegates' alone (DELEGATE-81).
+    /// Whether the run's own requests are written too, and not its delegates' alone (DELEGATE-83).
     whole_run: bool,
 }
 
 /// What a request or spend line of the run itself, not of a delegate, names under `delegate`
-/// (DELEGATE-81). A delegate's id is digits and dots, so no delegate has it.
+/// (DELEGATE-83). A delegate's id is digits and dots, so no delegate has it.
 pub const PLANNER: &str = "planner";
 
 impl std::fmt::Debug for SwarmRecord {
@@ -140,7 +140,7 @@ impl SwarmRecord {
             .unwrap_or_default()
     }
 
-    /// The record of a run held to the organization the person named (DELEGATE-81): made before the
+    /// The record of a run held to the organization the person named (DELEGATE-83): made before the
     /// turn starts, so a run that starts no delegate has one, and holding the run's own requests as
     /// well as its delegates', so what two organizations spent can be compared.
     ///
