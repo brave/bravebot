@@ -7279,6 +7279,7 @@ fn what_the_branches_of_a_parallel_block_record_is_in_the_trail_in_branch_order(
 /// regression it rejects is the requests the stop cut short read as failed branches, and the run
 /// reported as one that failed.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 #[expect(
     clippy::let_underscore_must_use,
     reason = "a stub server: the test's own assertions see what did not arrive"
