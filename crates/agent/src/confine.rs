@@ -3775,6 +3775,9 @@ fn credential_places(prelude: Prelude, home: Option<&Path>, moved: Option<&Path>
 
 /// Whether `root` is, lies inside, or holds a credential location, for a policy that grants
 /// `root` with no row refusing a location within it.
+///
+/// The persistence locations are not tested: `root` is granted for reading only, and they are
+/// refused to writes. A caller that grants `root` for writing has to test them too.
 pub(crate) fn overlapping_credentials(
     prelude: Prelude,
     home: Option<&Path>,
