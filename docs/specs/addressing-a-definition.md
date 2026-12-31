@@ -842,7 +842,9 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 `--agents <json-or-path>` gives definitions that exist for the one invocation and are written
 nowhere. Its value is a JSON object of name to definition, or the path of a file holding one. A value
 whose first character after any space is `{` or `[` is the object itself. An entry takes the keys a
-definition file takes, with its body as `prompt`. `tools`, `skills`, `writes`, `spawns` and
+definition file takes, with its body as `prompt`, except `name`: the entry's name in the object is
+the definition's name. A `name` key, and an entry name that is empty, has a space at either end or
+holds a control character, refuse the value. `tools`, `skills`, `writes`, `spawns` and
 `mcpServers` may be a JSON array of names, `rounds` and `budget` a number, and a key no definition
 reads is reported and not read, as a file's is.
 

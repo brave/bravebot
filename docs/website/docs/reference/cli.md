@@ -517,8 +517,9 @@ bravebot --agents agents.json
 Gives [definitions](../customize/agents.md) for this invocation only, without writing a file. The
 value is a JSON object of name to definition, or the path of a file holding one. An entry takes the
 keys a definition file takes, with the file's body as `prompt`. `tools`, `skills`, `writes`,
-`spawns` and `mcpServers` may be arrays, and `rounds` and `budget` numbers. `memory`, `isolation` and
-`answer` are not accepted.
+`spawns` and `mcpServers` may be arrays, and `rounds` and `budget` numbers. `name`, `memory`,
+`isolation` and `answer` are not accepted: the entry's name in the object is the definition's name.
+A name that is empty, has a space at either end or holds a control character is refused.
 
 The entries work in a checkout you have not vouched for and under `--safe`. You and the planner can
 both select them. One with the name of a definition file replaces it, but is never wider than the

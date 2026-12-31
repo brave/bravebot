@@ -236,8 +236,9 @@ fn a_safe_session_asks_nothing_about_a_shared_skill_directory() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A safe session reads no definition file, whether the person's, the project's or an installed
-/// plugin's, and keeps the entry of `--agents` the command line named (CLI-22, ADDRESS-16).
+/// A person runs `--safe` to find out whether their own configuration is why a session misbehaves,
+/// so no definition file may load, whether theirs, the project's or an installed plugin's. An entry
+/// of `--agents` was typed for this run and stays (CLI-22, ADDRESS-16).
 #[test]
 fn a_safe_session_keeps_only_the_definitions_of_the_command_line() {
     bravebot_core::safe::engage();
