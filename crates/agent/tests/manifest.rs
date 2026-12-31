@@ -7101,6 +7101,10 @@ fn a_parallel_block_that_breaks_its_rules_is_refused_before_approval() {
         "nobody",
         &json!({"steps": [{"parallel": {"join": "all", "atOnce": 0, "branches": [branch(0)]}}]}),
     );
+    scratch.keep(
+        "crowd",
+        &json!({"steps": [{"parallel": {"join": "all", "atOnce": 9, "branches": [branch(0)]}}]}),
+    );
     // Beside a step, so the refusal is the block's and not an empty plan's.
     scratch.keep(
         "empty",
@@ -7114,6 +7118,7 @@ fn a_parallel_block_that_breaks_its_rules_is_refused_before_approval() {
         ("across", "a branch reads only"),
         ("wide", "1 to 8 branches"),
         ("nobody", "1 to 8 at once"),
+        ("crowd", "1 to 8 at once"),
         ("empty", "a block holds no steps"),
     ] {
         let why = refused(scratch.run(&config, name, &[], &mut asked));
