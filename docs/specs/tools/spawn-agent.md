@@ -553,7 +553,10 @@ takes, and nothing starts. The goal must be public and is read only after the in
 passed, as `kind` is ([AGENT-1](#AGENT-1)): a run that has met something untrusted is refused
 before it is read, and a private goal is refused, as a private `task` is
 ([AGENT-2](#AGENT-2)). A goal for a delegate whose definition declares an answer shape is refused,
-and a goal for a delegate that cannot be started is refused as the same call without it is. Every
+as is one for a delegate whose definition declares `validate:`
+([DELEGATE-74](../delegation.md#DELEGATE-74)). Under `each` every entry's definition is compared
+before any delegate starts.
+A goal for a delegate that cannot be started is refused as the same call without it is. Every
 refusal starts nothing and takes no number. No other tool takes a `goal` that sets the condition a
 delegate is judged against (`team_board`'s `goal` is the shared goal of a launch), and a delegate's
 own `goal` sets only the goal of the delegates it starts.
@@ -576,6 +579,7 @@ The rounds and tokens it costs come inside the delegate's own bounds
 `verified-by: bravebot_core::policy::a_private_goal_or_one_after_untrusted_content_is_refused`
 `verified-by: bravebot_core::policy::a_goal_for_a_delegate_that_cannot_be_started_is_refused_and_changes_nothing`
 `verified-by: bravebot_core::policy::a_delegates_goal_is_its_parents_and_its_own_call_sets_only_its_childs`
+`verified-by: bravebot_core::policy::a_goal_with_a_later_entry_whose_definition_validates_its_work_starts_none`
 
 <a id="AGENT-13"></a>
 ### AGENT-13: `references` names the planner's own references for each delegate of the call to hold
