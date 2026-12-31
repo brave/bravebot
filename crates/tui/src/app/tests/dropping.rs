@@ -200,7 +200,7 @@ fn a_file_dropped_onto_a_watch_line_is_watched_at_its_own_path() {
         handle_key(&mut session, key(KeyCode::Up));
         assert_eq!(session.input(), format!("/watch {watched}"));
 
-        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 }
 
