@@ -3660,13 +3660,23 @@ mod tests {
     use bravebot_core::policy::{ReleasePlan, Routing};
 
     /// BACKEND-83: a credential export refused before anything was sent is signed in for, and a
-    /// finished sign-in sends the same request again. A second refusal in a row, a sign-in that
-    /// did not finish, and a refusal that counted an attempt do not.
+    /// finished sign-in sends the same request again. Without the limit of one sign-in in a row,
+    /// credentials that stay refused would keep running `aws sso login` and never end the turn. A
+    /// sign-in that did not finish leaves nothing to send with, and a refusal that counted an
+    /// attempt is the service's, where the request was already sent.
     #[test]
     fn a_refused_aws_sign_in_before_sending_runs_one_sign_in_and_sends_again() {
         let config = with_an_opus_account(None);
         let after = |attempts: u32, finishes: bool, retries: &mut Retries| {
-            after_a_refused_export(&config, attempts, finishes, &Cancel::new(), false, retries)
+            after_a_refused_export(
+                &config,
+                refused_export(),
+                attempts,
+                finishes,
+                &Cancel::new(),
+                false,
+                retries,
+            )
         };
 
         let mut retries = Retries::default();
@@ -3693,6 +3703,7 @@ mod tests {
             assert_eq!(
                 after_a_refused_export(
                     &config,
+                    refused_export(),
                     0,
                     finishes,
                     &Cancel::new(),
@@ -3705,9 +3716,39 @@ mod tests {
 
         let stopped = Cancel::new();
         stopped.cancel();
-        let (_, sign_ins) =
-            after_a_refused_export(&config, 0, true, &stopped, false, &mut Retries::default());
+        let (_, sign_ins) = after_a_refused_export(
+            &config,
+            refused_export(),
+            0,
+            true,
+            &stopped,
+            false,
+            &mut Retries::default(),
+        );
         assert_eq!(sign_ins, 0);
+    }
+
+    /// BACKEND-83: a profile that does not exist is not mended by signing in, so a sign-in would
+    /// send a person to a browser and leave the request refused.
+    #[test]
+    fn a_refusal_a_sign_in_cannot_mend_runs_no_sign_in() {
+        let config = with_an_opus_account(None);
+        let missing = bravebot_bedrock::credentials::CredentialError::NoSuchProfile {
+            profile: "wrok".to_string(),
+            available: vec!["work".to_string()],
+        };
+        assert_eq!(
+            after_a_refused_export(
+                &config,
+                missing,
+                0,
+                true,
+                &Cancel::new(),
+                false,
+                &mut Retries::default()
+            ),
+            (Recovered::Ended, 0)
+        );
     }
 
     /// BACKEND-77, BACKEND-83: an account holding a Bedrock API key has no session to sign in to,
@@ -3719,6 +3760,7 @@ mod tests {
         assert_eq!(
             after_a_refused_export(
                 &config,
+                refused_export(),
                 0,
                 true,
                 &Cancel::new(),
@@ -3753,12 +3795,20 @@ mod tests {
         .expect("config")
     }
 
-    /// Recover from a credential export refused after `attempts`, where the sign-in finishes as
-    /// `finishes` says and `stops` has a stop key cancel `cancel` while it runs: what the turn
-    /// does, and how many sign-ins were run.
+    /// The export the AWS CLI refuses where its session has expired.
+    fn refused_export() -> bravebot_bedrock::credentials::CredentialError {
+        bravebot_bedrock::credentials::CredentialError::Refused {
+            detail: String::new(),
+        }
+    }
+
+    /// Recover from a credential export that failed with `failure` after `attempts`, where the
+    /// sign-in finishes as `finishes` says and `stops` has a stop key cancel `cancel` while it
+    /// runs: what the turn does, and how many sign-ins were run.
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn after_a_refused_export(
         config: &Config,
+        failure: bravebot_bedrock::credentials::CredentialError,
         attempts: u32,
         finishes: bool,
         cancel: &Cancel,
@@ -3781,12 +3831,8 @@ mod tests {
             let pressed = cancel.clone();
             confirmer = confirmer.before_answering(move || pressed.cancel());
         }
-        let error = BackendError::from(bravebot_bedrock::BedrockError::Credentials(
-            bravebot_bedrock::credentials::CredentialError::Refused {
-                detail: String::new(),
-            },
-        ))
-        .counted(attempts, None, None);
+        let error = BackendError::from(bravebot_bedrock::BedrockError::Credentials(failure))
+            .counted(attempts, None, None);
         let recovered = recover_from_failed_request(
             Err(error),
             &ChatRequest::new("opus-arn", vec![Message::user("hello")]),

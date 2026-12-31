@@ -417,6 +417,7 @@ kill what it forks. A terminal that closes during the sign-in therefore ends the
 `verified-by: bravebot_agent::turn::round_steps::a_refused_aws_sign_in_before_sending_runs_one_sign_in_and_sends_again`
 `verified-by: bravebot_agent::turn::round_steps::a_stop_during_or_before_the_aws_sign_in_sends_nothing_again`
 `verified-by: bravebot_agent::turn::round_steps::a_bedrock_api_key_account_is_not_signed_in`
+`verified-by: bravebot_agent::turn::round_steps::a_refusal_a_sign_in_cannot_mend_runs_no_sign_in`
 `verified-by: bravebot_agent::permission_mode::no_permission_mode_answers_for_the_sign_in`
 `verified-by: bravebot_agent::shared::a_lent_confirmer_passes_the_sign_in_on`
 `verified-by: bravebot_bedrock::credentials::an_unknown_profile_is_not_reported_as_a_refused_sign_in`
