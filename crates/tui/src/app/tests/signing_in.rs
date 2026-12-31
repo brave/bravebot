@@ -145,7 +145,7 @@ fn a_command_and_a_send_now_typed_during_the_sign_in_are_carried_out() {
     );
 }
 
-/// A sign-in that failed says why, and the request is not sent again.
+/// Without the reason a person cannot tell why the sign-in did not work or what to fix.
 #[test]
 fn a_failed_sign_in_says_why_and_does_not_finish() {
     let mut session = a_turn_running_on("first");
