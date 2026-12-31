@@ -217,6 +217,10 @@ fn each_open_session_gets_its_own_handle() {
 /// the interface has to ask.
 #[test]
 fn a_turn_is_refused_until_trust_has_been_answered() {
+    // A shared skill directory in the runner's home would leave a question pending (INSTR-18).
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let (mut bridge, _) = harness();
     let opened = call(
         &mut bridge,
@@ -264,6 +268,9 @@ fn a_turn_is_refused_until_trust_has_been_answered() {
 /// is answered, the send is refused the same way, and a lookup says it was refused.
 #[test]
 fn a_send_refused_under_an_id_is_refused_again_under_it() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let (mut bridge, _) = harness();
     let opened = call(
         &mut bridge,
@@ -564,6 +571,9 @@ fn forking_needs_a_numeric_prompt_and_the_words_that_go_with_it() {
 /// would attach a file to every turn in the app.
 #[test]
 fn a_turn_may_name_files_or_none_and_none_is_the_default() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let (mut bridge, _) = harness();
     let opened = call(
         &mut bridge,
@@ -629,6 +639,9 @@ fn a_turn_may_name_files_or_none_and_none_is_the_default() {
 /// file it was sent with reports success for work it could not do.
 #[test]
 fn a_dropped_path_that_names_no_file_is_refused() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let (mut bridge, _) = harness();
     let held = tempfile::tempdir().expect("a directory");
     let handle = a_trusting_session(&mut bridge);
@@ -674,6 +687,9 @@ fn a_dropped_path_that_names_no_file_is_refused() {
 /// reports a drop as an absolute path, so requiring one costs a front end nothing.
 #[test]
 fn a_relative_dropped_path_is_refused() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let (mut bridge, _) = harness();
     let handle = a_trusting_session(&mut bridge);
 
@@ -717,6 +733,9 @@ fn a_trusting_session(bridge: &mut Bridge) -> String {
 /// — which is a worse turn, not a refused one.
 #[test]
 fn a_malformed_dropped_list_costs_the_files_and_not_the_turn() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let (mut bridge, _) = harness();
     let opened = call(
         &mut bridge,
@@ -1008,6 +1027,9 @@ fn permission_review_can_only_remove_existing_grants() {
 
 #[test]
 fn watches_require_trust_are_bounded_and_are_not_inherited_by_new_sessions() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let mut builder = tempfile::Builder::new();
     builder.prefix("bravebot-ui-watch-test-");
     #[cfg(unix)]
