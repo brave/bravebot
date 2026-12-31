@@ -4569,6 +4569,11 @@ fn while_the_command_runs<T>(
 /// is never put in the conversation (SHELL-3). Where the gate refused the output or it could not be
 /// read, none of it stays.
 ///
+/// A command that ended but whose output could not be read to its own end on one or both pipes
+/// gets a note saying so, in addition to drawing and recording what was read before the failure:
+/// the released text and what reaches the conversation are a true but short prefix of what the
+/// command actually printed, and nothing else says that.
+///
 /// The labelling happens here, on the thread that owns the conversation, and its trail is returned
 /// so the decision reaches the audit file and Ctrl-T. Trusting a command's output is the most
 /// consequential thing this feature does, so it must not be the one thing left unrecorded.
@@ -4597,6 +4602,12 @@ fn settle_command(
                 match private {
                     true => session.printed_privately(&recorded.text),
                     false => session.printed(&recorded.text),
+                }
+                match (recorded.stdout_incomplete, recorded.stderr_incomplete) {
+                    (false, false) => {}
+                    (true, false) => session.note(t!(command_output_incomplete_stdout)),
+                    (false, true) => session.note(t!(command_output_incomplete_stderr)),
+                    (true, true) => session.note(t!(command_output_incomplete_both)),
                 }
                 if !recorded.succeeded {
                     session.note(t!(command_reported_a_failure));
