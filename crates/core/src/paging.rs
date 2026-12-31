@@ -27,7 +27,7 @@ pub fn within(used: usize, more: usize, most: usize) -> Option<usize> {
 /// Whether an answer collected in chunks keeps the next one: nothing was left out before it, and
 /// the `held` bytes with its `more` are at most `most`. Once a chunk is left out, so is every later
 /// one, so what is held is the start of the answer with no gap in it. `bravebot-peer` asks this of
-/// each chunk a worker writes (WORKER-6).
+/// each chunk a worker writes (WORKER-2).
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
         r <==> !cut && held + more <= most,
