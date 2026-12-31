@@ -28,14 +28,17 @@ overrides:
   "webpack-dev-middleware@<7.4.6": "^7.4.6"
   # Docusaurus's dev server and bundle analyzer reach ws, websocket-driver and http-proxy-middleware
   # versions with advisories: ws GHSA-37g9-w4hg-h9qr (unbounded memory use for automatic pong
-  # responses), websocket-driver GHSA-c4gv-fww2-jp3r, GHSA-v36f-rjg3-3v46, GHSA-9g4r-f5gq-qjrr,
-  # GHSA-7487-9gcw-9w8w, GHSA-v674-7268-hvqh, GHSA-mxfr-rg9v-vp3c (crash when a client sends
+  # responses), GHSA-rx28-c24h-x234 (memory exhaustion from retained buffers), GHSA-w7p6-25gg-jppr
+  # (uncaught TypeError), GHSA-8862-65x6-997w (unaborted decompression) and GHSA-25qv-j4h4-x525
+  # (event loop blocked while parsing frames), websocket-driver GHSA-c4gv-fww2-jp3r,
+  # GHSA-v36f-rjg3-3v46, GHSA-9g4r-f5gq-qjrr, GHSA-7487-9gcw-9w8w, GHSA-v674-7268-hvqh,
+  # GHSA-mxfr-rg9v-vp3c (crash when a client sends
   # message data in the same TCP chunk as the request headers) and GHSA-pgmr-8h6h-x8vv (memory
   # exhaustion when a client keeps sending data after the server sent a Close frame), and
   # http-proxy-middleware GHSA-hvp5-3mrg-q5hg.
   # Remove each once Docusaurus depends on the fixed release or later.
-  "ws@>=8.0.0 <8.23.0": "^8.23.0"
-  "ws@>=7.0.0 <7.5.14": "^7.5.14"
+  "ws@>=8.0.0 <8.23.4": "^8.23.4"
+  "ws@>=7.0.0 <7.5.16": "^7.5.16"
   "websocket-driver@<0.8.3": "^0.8.3"
   "http-proxy-middleware@<2.0.12": "^2.0.12"
   # css-select and htmlparser2 reach domutils 2.8.0 and 3.2.2, which carry GHSA-42h4-gpjh-8xhf
