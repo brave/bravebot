@@ -267,14 +267,16 @@ pub fn is_a_record(text: &str) -> bool {
 ///   run held to an organization has at least one, the run itself.
 /// * `setup_ms` is the least `at_ms` of a `delegate` line.
 /// * `confirmed_ms` is the person's time, and the outcome is the person's word.
-/// * There is one `usage` entry for each delegate: the input and output tokens of its `request`
-///   lines written no later than `confirmed_ms`, or no figure for a delegate that has no `request`
-///   line at all, or one that has a `request` line written no later than `confirmed_ms` without
-///   an `input_tokens` and an `output_tokens` count, which is a request whose service stated no
-///   usage. The comparison reads either as a delegate it did not measure. Where the person
-///   gave no time, every request is counted.
+/// * There is one `usage` entry for each delegate, and for a run held to an organization one more
+///   for the run's own requests, which `delegates` counts too: the input and output tokens of its
+///   `request` lines written no later than `confirmed_ms`, or no figure for an entry that has no
+///   `request` line at all, or one that has a `request` line written no later than `confirmed_ms`
+///   without an `input_tokens` and an `output_tokens` count, which is a request whose service
+///   stated no usage. The comparison reads either as a delegate it did not measure. Where the
+///   person gave no time, every request is counted.
 /// * `task`, `milestone` and `revision` are the person's, and `model` is the models the delegates
-///   ran on.
+///   ran on, or, for a run held to an organization, the models the run's own requests ran on where
+///   the record holds one.
 ///
 /// With no confirmation the run is `finished` with no time, which the comparison leaves out as
 /// unconfirmed and gives no ratio, and its words are [`UNCONFIRMED`] until [`borrow_words`].
