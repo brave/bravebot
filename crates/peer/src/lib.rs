@@ -5,9 +5,11 @@
 //! labelled values for a person's screen, and a [`Failure`] with no field, so no word of the
 //! worker's can ride on one. WORKER-3.
 //!
-//! This crate reads a line's `method` and `id`, whether a reply holds an `error`, and which parts of
-//! a `session/update` are the agent's text. It reads no stop reason and no option kind, and it
-//! advertises no file or terminal capability, so a worker has nothing here to ask for. WORKER-1.
+//! This crate reads a line's `method` and `id`, whether a reply holds an `error` or a `result`, the
+//! session id, which parts of a `session/update` are the agent's text, and of a permission request
+//! the number of options, the length of each string drawn and each option's id. WORKER-3 lists
+//! them. It reads no stop reason and no option kind, and it advertises no file or terminal
+//! capability, so a worker has nothing here to ask for. WORKER-1.
 //!
 //! It starts no program. The caller starts the worker under confinement and hands over its streams,
 //! and stops it: a [`Client`] that returns a failure leaves the process as it is.

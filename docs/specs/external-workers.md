@@ -49,9 +49,16 @@ says whether any of that was the person's.
 <a id="WORKER-3"></a>
 ### WORKER-3: the client reads the envelope and nothing else of what a worker says
 
-Of a line a worker writes, the client reads the `method` and `id` that say what kind of message it
-is, whether a reply holds an `error`, and in a `session/update` which parts are the agent's message
-text. It reads no stop reason and no error message. A failure is one of five the client names
+Of a line a worker writes, the client reads:
+
+- the `method` and `id` that say what kind of message it is;
+- whether a reply holds an `error` or a `result`;
+- the session id in the reply to `session/new`, which it sends back as it came;
+- in a `session/update`, which parts are the agent's message text;
+- in a permission request, how many options there are and how long its title, arguments and option
+  words are ([WORKER-4](#WORKER-4)), and each option's id, which it sends back as it came.
+
+It reads no stop reason, no error message and no option `kind`. A failure is one of five the client names
 (an error reply, the worker gone, the deadline passed, stopped by the caller, a line it cannot use)
 and none has a field, so no word of the worker's is in one.
 
