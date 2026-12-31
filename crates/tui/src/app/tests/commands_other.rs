@@ -4533,6 +4533,7 @@ fn clearing_a_pick_puts_the_context_budget_back_to_the_default_until_a_listing_s
 /// workspace's backups for the next turn to discard.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
 fn a_typed_checkouts_apply_is_undone_by_undo() {
     use bravebot_agent::workspace::SessionCheckout;
 

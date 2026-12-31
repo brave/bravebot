@@ -797,6 +797,7 @@ fn a_stopped_apply_from_the_window_asks_about_no_further_file() {
 /// PERM-17, CHECKOUT-24: a setting that forbids bypass, written after the session entered it, is
 /// read before an apply, so the file is asked about. Rejects an apply that runs under bypass.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn an_apply_from_the_window_asks_once_settings_have_made_bypass_unreachable() {
     if !test_profile::in_isolated_profile() {
         return;

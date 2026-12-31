@@ -3089,7 +3089,10 @@ impl Workspace {
                 if !directory.starts_with(path) || self.confine_put_back(directory, true).is_err() {
                     break;
                 }
-                // Refused for one with something in it and for one already gone.
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "refused for one with something in it and for one already gone"
+                )]
                 let _ = bravebot_sandbox::beneath::remove_empty_directory(directory);
             }
         }
