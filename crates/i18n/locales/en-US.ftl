@@ -6909,8 +6909,8 @@ delegate-worker-not-a-worker = { $definition } was skipped: a definition with an
 delegate-worker-not-declared = the { $definition } delegate did not run: no external agent called { $alias } is declared under acpWorkers in your settings
 delegate-worker-not-for-a-delegate = the { $definition } delegate did not run: only the turn itself can send a task to { $alias }
 delegate-worker-not-approved = the { $definition } delegate did not run: sending its task to { $alias } was not approved
-# The reason is a short sentence from this program or from the operating system.
 delegate-worker-cannot-ask = the { $definition } delegate did not run: this client cannot ask you about sending its task to { $alias }, so run it from the terminal client
+# The reason is a short sentence from this program or from the operating system.
 delegate-worker-not-started = the { $definition } delegate did not run: { $alias } was not started: { $reason }
 delegate-worker-not-confined-here = this machine cannot confine an external agent the way one has to be confined
 delegate-worker-directory-not-text = the working directory's name is not text the protocol can carry

@@ -4004,16 +4004,15 @@ impl Settings {
         &self.delegate_checks
     }
 
-    /// The names `modelNames` maps to models, trimmed, each to a non-blank string (AGENT-9).
-    ///
-    /// An entry whose value is not a non-blank string is left out. A checkout's file and the
-    /// managed file are never obeyed: see [`Settings::not_obeyed_all`].
     /// The declared external workers (WORKER-7).
     pub fn acp_workers(&self) -> &BTreeMap<String, crate::acp_workers::Worker> {
         &self.acp_workers
     }
 
-    /// The names the person gave their models.
+    /// The names `modelNames` maps to models, trimmed, each to a non-blank string (AGENT-9).
+    ///
+    /// An entry whose value is not a non-blank string is left out. A checkout's file and the
+    /// managed file are never obeyed: see [`Settings::not_obeyed_all`].
     pub fn model_names(&self) -> &BTreeMap<String, String> {
         &self.model_names
     }
