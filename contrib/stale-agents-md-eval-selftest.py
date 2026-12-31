@@ -187,6 +187,15 @@ class Running(unittest.TestCase):
                     evaluation.main(["--model", "asked", "--bin", str(self.binary)])
                 self.assertFalse((self.state / "calls").exists())
 
+    def test_unreadable_settings_stop_the_run_before_any_model_call(self):
+        """A file that does not parse may hold a key that would reach every variant."""
+        (self.state / "settings.json").write_text("{")
+        err = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):
+            evaluation.main(["--model", "asked", "--bin", str(self.binary)])
+        self.assertIn("an unreadable settings.json", err.getvalue())
+        self.assertFalse((self.state / "calls").exists())
+
     def test_a_relative_binary_path_is_the_callers_and_a_bare_name_is_searched_on_path(self):
         """A run starts in its own project, where `target/debug/bravebot` names nothing."""
         self.addCleanup(os.chdir, os.getcwd())
