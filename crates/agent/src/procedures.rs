@@ -458,7 +458,8 @@ mod tests {
         }
     }
 
-    /// PROCMEM-2.
+    /// PROCMEM-2. A record is private unless it says it is public, so one that leaves the label
+    /// out is never treated as something that may be shown or sent freely.
     #[test]
     fn a_record_states_a_check_and_a_body_and_is_private_unless_it_says() {
         let record = parse(RECORD).expect("record");

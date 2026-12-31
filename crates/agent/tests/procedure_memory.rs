@@ -391,6 +391,7 @@ fn a_change_made_by_a_job_that_ends_between_rounds_counts_toward_a_repair() {
     let mut waiting = vec![request(check()), request(job)];
     waiting.extend(std::iter::repeat_n(list, 40));
     let asked = std::sync::atomic::AtomicUsize::new(0);
+    let built = place.root.join("work/built.txt");
     let (sent, notices) = Place::turn_of(
         &place.workspace(),
         true,
@@ -406,6 +407,16 @@ fn a_change_made_by_a_job_that_ends_between_rounds_counts_toward_a_repair() {
             move |_| {
                 if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2 {
                     std::fs::write(&gate, "").expect("gate");
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                    while !built.exists() {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "the background job did not write built.txt"
+                        );
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    // The closure cannot observe the job exiting and being reported, so give
+                    // each later round time for that rather than using up the scripted replies.
                     std::thread::sleep(std::time::Duration::from_millis(250));
                 }
             },
