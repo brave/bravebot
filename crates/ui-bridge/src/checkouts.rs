@@ -124,8 +124,9 @@ pub(crate) fn apply(apply: Apply) {
         cancel.clone(),
     )
     .answerable_by(answerers);
-    let mut confirmer = Confining::new(&mut asking, permission_mode, task.auto_vetting);
     let turns = state.turns;
+    let mode = permission_mode.clone();
+    let mut confirmer = Confining::new(&mut asking, permission_mode, task.auto_vetting);
     let mut sink = BridgeSink::for_run(emitter.clone(), &session, turns);
     // A turn discards these before it opens its point, and the journal keeps only the first copy
     // of a path, so anything left over would stand in for what this apply replaces.
@@ -167,6 +168,10 @@ pub(crate) fn apply(apply: Apply) {
     data["trust"] = json!({ "rules": crate::bridge::rules_json(&state.answers.trust) });
     // The writes joined the newest point, so the points the window holds name too few files.
     data["rewind"] = json!(crate::bridge::rewind_json(&state, &project));
+
+    // The record says whether bypass was on at any point of the sitting, an apply included
+    // (MODE-4, MODE-10).
+    state.answered_by_mode |= mode.has_bypassed();
 
     // The record holds the map, the rewind point and the checkout's applied mark, each of which
     // this may have changed.

@@ -871,6 +871,36 @@ fn an_apply_from_the_window_asks_once_settings_have_made_bypass_unreachable() {
     assert!(!project.join("out.txt").exists());
 }
 
+/// CHECKOUT-24, MODE-4, MODE-10: a session that enters bypass after its last turn and applies a
+/// checkout is saved as one the mode answered in. Rejects a save that records only what the turns
+/// ran under.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_apply_under_bypass_is_recorded_as_answered_by_the_mode() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = repository("checkout-window-bypass-recorded");
+    let endpoint = serve(a_worker_writing(
+        "ASK-FOR-OUT",
+        "WORKER-WRITES-OUT",
+        "out.txt",
+    ));
+    let (mut window, session) = Window::on(&project, &endpoint);
+    let id = session_id(&window.turn(&session, "ASK-FOR-OUT"));
+    let entered = window.call(
+        "session.mode",
+        json!({"session": session, "mode": "bypass"}),
+    );
+    assert_eq!(entered["permissionMode"], "bypass", "{entered}");
+
+    let (_, done) = apply(&mut window, &session, |_| "reject");
+
+    assert_eq!(done.name, "checkouts.done", "{:?}", done.data);
+    let record = bravebot_ui_bridge::store::load(&project, &id).expect("the session's record");
+    assert!(record.trust_answered_by_mode);
+}
+
 /// CHECKOUT-16, CHECKOUT-24: the record saved after an apply holds its applied mark and its rewind
 /// point, so a session opened again lists the checkout as applied and takes the file away.
 #[test]
