@@ -428,6 +428,38 @@ fn a_permission_request_with_too_many_options_or_none_is_cancelled_unasked() {
     }
 }
 
+// Rejects a client that puts a request naming no action to a person, who could allow what they were
+// never shown, one that takes a title of blank or hidden characters for a name, and one that
+// refuses a request its arguments alone or its title alone name.
+#[test]
+fn a_permission_request_naming_no_action_is_cancelled_unasked() {
+    let options = json!([{"optionId": "a", "name": "Allow"}]);
+    for call in [
+        json!(null),
+        json!({}),
+        json!({"title": null, "rawInput": null}),
+        json!({"title": " \n\t\u{1b}\u{200b}\u{202e}"}),
+        json!({"content": [{"type": "content", "content": {"type": "text", "text": "rm -rf"}}]}),
+    ] {
+        let mut asker = Picks::new(Some(0));
+        let outcome = permission_for(call.clone(), options.clone(), &mut asker);
+        assert_eq!(outcome, json!({"outcome": "cancelled"}), "{call}");
+        assert!(asker.titles.is_empty(), "{call}");
+    }
+    for call in [
+        json!({"title": "t"}),
+        json!({"rawInput": {"command": "rm"}}),
+    ] {
+        let mut asker = Picks::new(Some(0));
+        let outcome = permission_for(call.clone(), options.clone(), &mut asker);
+        assert_eq!(
+            outcome,
+            json!({"outcome": "selected", "optionId": "a"}),
+            "{call}"
+        );
+    }
+}
+
 // Rejects a client that offers a choice about words it would draw cut, where what a person allows
 // runs past what they saw.
 #[test]

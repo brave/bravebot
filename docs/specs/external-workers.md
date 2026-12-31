@@ -75,14 +75,16 @@ with control and invisible characters made spaces, for a screen. The person pick
 place in the list and the client sends that option's id back as it came. The option's `kind` is not
 read, so what a worker calls an option decides nothing. With nobody to ask, with no pick, or with a
 pick that names no option, the worker is answered `cancelled`. So is a request with no option or
-more than 8, unasked; so is one whose title, arguments or option words are longer than 1024
-characters, since what a person allows would run past what they saw. So is every request after the
-sixteenth of one prompt.
+more than 8, unasked; so is one with no arguments and no title that holds a character other than
+whitespace, control and invisible ones, since the person would be shown no action; so is one whose
+title, arguments or option words are longer than 1024 characters, since what a person allows would
+run past what they saw. So is every request after the sixteenth of one prompt.
 
 `verified-by: bravebot_peer::client::a_permission_request_is_answered_with_the_option_the_person_picked`
 `verified-by: bravebot_peer::client::a_permission_request_nobody_picks_from_is_cancelled`
 `verified-by: bravebot_peer::client::a_permission_request_with_too_many_options_or_none_is_cancelled_unasked`
 `verified-by: bravebot_peer::client::a_permission_request_too_long_to_draw_whole_is_cancelled_unasked`
+`verified-by: bravebot_peer::client::a_permission_request_naming_no_action_is_cancelled_unasked`
 `verified-by: bravebot_peer::client::a_permission_request_past_the_most_of_one_prompt_is_cancelled_unasked`
 `verified-by: bravebot_agent::external_worker::a_form_the_person_picks_nothing_in_is_answered_cancelled`
 

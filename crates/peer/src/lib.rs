@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 use bravebot_core::capability::{Capability, ServerAlias};
+use bravebot_core::invisible::draws_as_nothing;
 use bravebot_core::label::Label;
 use bravebot_core::value::Labelled;
 use bravebot_mcp::protocol::{
@@ -427,6 +428,11 @@ fn permission_request(line: &str) -> Option<(PermissionRequest, Vec<String>)> {
     };
     let title = title.unwrap_or_default();
     let input = input.map(|input| input.to_string());
+    // With no arguments and no visible character in the title, the form would name no action.
+    let blank = |c: char| c.is_whitespace() || c.is_control() || draws_as_nothing(c);
+    if input.is_none() && title.chars().all(blank) {
+        return None;
+    }
     let names = || {
         options
             .iter()
