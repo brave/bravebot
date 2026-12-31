@@ -2086,8 +2086,9 @@ fn a_call_has_enough_ended(delegates: &[Working<'_>]) -> bool {
                 )
             });
         let unstarted = chain.as_ref().map_or(0, |chain| chain.unstarted());
+        let dropped = chain.as_ref().map_or(0, |chain| chain.dropped());
         let released = chain.as_ref().map_or(0, |chain| chain.released());
-        let ended = batch.size.saturating_sub(left + unstarted) + finished;
+        let ended = batch.size.saturating_sub(left + unstarted + dropped) + finished;
         let counted = ended.saturating_sub(released + held);
         // With nothing left to start or finish, a count the released ends keep it below is met.
         let none_left = unstarted == 0 && left == finished;
@@ -2137,8 +2138,9 @@ fn an_end_is_news(
                 .filter(|working| working.batch.lead == batch.lead)
                 .count();
             let unstarted = chain.as_ref().map_or(0, |chain| chain.unstarted());
+            let dropped = chain.as_ref().map_or(0, |chain| chain.dropped());
             let released = chain.as_ref().map_or(0, |chain| chain.released());
-            let ended = batch.size.saturating_sub(left + unstarted);
+            let ended = batch.size.saturating_sub(left + unstarted + dropped);
             ended.saturating_sub(released) >= batch.wake_after || left + unstarted == 0
         })
 }
@@ -7818,6 +7820,7 @@ mod tests {
     /// Rejects: counting the releasing end towards `wake_after`, and deciding news from how many
     /// delegates one pass took back.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn an_end_that_released_an_entry_does_not_count_towards_wake_after() {
         std::thread::scope(|scope| {
             let ids = [1, 3, 4].map(DelegateId::nth);
@@ -7866,7 +7869,61 @@ mod tests {
 
             drop(b_go);
             for working in taken.into_iter().chain(delegates).chain([last]) {
-                let _ = working.handle.join();
+                working.handle.join().expect("the delegate ends");
+            }
+        });
+    }
+
+    /// DELEGATE-74, DELEGATE-17. A call of `[A, B after 1, C, D]` with `wake_after` 2 whose A
+    /// does not finish: B is dropped and is not an ended delegate, so A's end alone neither wakes
+    /// the turn nor is news, and C's end is the second.
+    ///
+    /// Rejects: counting an entry that was dropped as a delegate that ended.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_dropped_entry_does_not_count_towards_wake_after() {
+        std::thread::scope(|scope| {
+            let ids = [1, 3, 4].map(DelegateId::nth);
+            let call = crate::chain::Call::new(
+                serde_json::Value::Null,
+                None,
+                2,
+                4,
+                &[(0, ids[0]), (2, ids[1]), (3, ids[2])],
+                &[(1, 0)],
+            );
+            let batch = super::Batch::chained(ids[0], call);
+            let chain = batch.chain.clone().expect("a chained call");
+            let (a, a_go) = a_delegate_of(scope, 1, &batch);
+            let (c, c_go) = a_delegate_of(scope, 3, &batch);
+            let (d, d_go) = a_delegate_of(scope, 4, &batch);
+            let mut delegates = vec![a, c, d];
+            let before = calls_of(&delegates);
+
+            drop(a_go);
+            while !delegates[0].handle.is_finished() {
+                std::thread::yield_now();
+            }
+            let first = delegates.remove(0);
+            chain.borrow_mut().ended(ids[0], None);
+            assert!(
+                !an_end_is_news(&before, &delegates),
+                "the planner is asked with one end of two"
+            );
+            assert!(!a_call_has_enough_ended(&delegates));
+
+            let before = calls_of(&delegates);
+            drop(c_go);
+            while !delegates[0].handle.is_finished() {
+                std::thread::yield_now();
+            }
+            assert!(a_call_has_enough_ended(&delegates));
+            let second = delegates.remove(0);
+            assert!(an_end_is_news(&before, &delegates));
+
+            drop(d_go);
+            for working in [first, second].into_iter().chain(delegates) {
+                working.handle.join().expect("the delegate ends");
             }
         });
     }

@@ -30,6 +30,8 @@ pub(crate) struct Call {
     waiting: Vec<Waiting>,
     /// The delegates whose finishing released another entry, which `wake_after` does not count.
     released: Vec<DelegateId>,
+    /// How many entries were taken out without starting.
+    dropped: usize,
 }
 
 /// An entry not yet started: its position, the position it waits for, and that entry's report
@@ -85,6 +87,7 @@ impl Call {
                 })
                 .collect(),
             released: Vec::new(),
+            dropped: 0,
         }
     }
 
@@ -100,6 +103,11 @@ impl Call {
     /// How many entries have not started.
     pub(crate) fn unstarted(&self) -> usize {
         self.waiting.len()
+    }
+
+    /// How many entries were taken out without starting. Each is in [`Self::size`] and never ends.
+    pub(crate) fn dropped(&self) -> usize {
+        self.dropped
     }
 
     /// How many delegates ended by releasing another entry.
@@ -136,7 +144,9 @@ impl Call {
                 gone.push(waiting.at);
             }
         }
+        let before = self.waiting.len();
         self.waiting.retain(|waiting| !gone.contains(&waiting.at));
+        self.dropped += before - self.waiting.len();
         gone.split_off(1)
     }
 

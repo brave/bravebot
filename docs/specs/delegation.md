@@ -4122,10 +4122,15 @@ waits for one other, and only for one of its own call.
 When the driver records the delegate it waits for as having finished, it starts the entry before
 asking the planner for anything. The end that starts an entry does not count toward `wake_after`
 ([DELEGATE-17](#DELEGATE-17)): the planner is asked when the call's ends that start nothing reach
-the number, and waiting entries count among the call's delegates that have not ended. The start is
-an ordinary one. The entry's kind, tools, model, effort, budget and checkout are read from the
-call's own arguments, it passes the delegate gate then, it takes its number then, and its share of
-`total_budget` ([AGENT-11](tools/spawn-agent.md#AGENT-11)) was set aside when the call was made.
+the number, and waiting entries count among the call's delegates that have not ended. An entry
+dropped unstarted is not an end, and does not count either. The call's result says when the planner
+is asked again as [AGENT-3](tools/spawn-agent.md#AGENT-3) has it, counting the waiting entries
+among the call's delegates, and adds that an end which only starts an entry does not count.
+
+The start is an ordinary one. The entry's kind, tools, model, effort, budget and checkout are read
+from the call's own arguments, it passes the delegate gate then, it takes its number then, and its
+share of `total_budget` ([AGENT-11](tools/spawn-agent.md#AGENT-11)) was set aside when the call was
+made.
 Where the ceiling on running delegates is full ([DELEGATE-7](#DELEGATE-7)) the entry waits for one
 of the turn's delegates to end.
 
@@ -4171,6 +4176,8 @@ read a report and make the next call, and copies the report into that call's wor
 `verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_once_the_run_has_no_tool_calls_left`
 `verified-by: bravebot_agent::turn::a_stop_as_a_delegate_ends_starts_nothing_that_waited_for_it`
 `verified-by: bravebot_agent::turn::an_end_that_released_an_entry_does_not_count_towards_wake_after`
+`verified-by: bravebot_agent::turn::a_dropped_entry_does_not_count_towards_wake_after`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_call_with_a_waiting_entry_says_when_the_planner_is_asked_again_from_its_count`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_waiting_entry_is_not_started_or_checked_out_and_keeps_its_share`
 
