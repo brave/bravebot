@@ -280,7 +280,7 @@ pub struct Output {
     pub advice: Option<Labelled<String>>,
     /// Whether the line this call ran exited zero, where it ran to its end. `None` where no program
     /// ran, or one was stopped, ended by a signal or left running, so no exit status says how it
-    /// went (DELEGATE-75).
+    /// went (DELEGATE-79).
     pub(crate) verdict: Option<bool>,
     /// Whether the program this call ran was left running in the background, so the call ended
     /// without an exit status. False for a line that ran to its end.

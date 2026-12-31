@@ -4243,8 +4243,8 @@ the delegate has to hold them as files.
 
 ## A check after a delegate
 
-<a id="DELEGATE-74"></a>
-### DELEGATE-74: the person may give a definition a check to run after its delegates
+<a id="DELEGATE-78"></a>
+### DELEGATE-78: the person may give a definition a check to run after its delegates
 
 The `delegateChecks` setting maps a definition's name to a program and its arguments, such as
 `{"fixer": ["make", "test"]}`. It is read from `~/.bravebot/settings.json` and the file
@@ -4259,8 +4259,8 @@ definition with no entry has no check: nothing is run after its delegates and no
 `verified-by: bravebot_agent::delegate_checks::an_entry_that_cannot_be_used_starts_nothing`
 `verified-by: bravebot_agent::delegate_checks::a_definition_with_no_entry_is_not_checked`
 
-<a id="DELEGATE-75"></a>
-### DELEGATE-75: the check is run and its result is told and recorded, and nothing is chosen by it
+<a id="DELEGATE-79"></a>
+### DELEGATE-79: the check is run and its result is told and recorded, and nothing is chosen by it
 
 When a delegate whose definition has a check ends, the driver runs the check as a `run` call of that
 delegate at its workspace root: the same rules, confinement and confirmer, so a delegate that holds

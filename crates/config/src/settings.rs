@@ -236,7 +236,7 @@ pub const MOST_SWARM_MESSAGE_CHARACTERS: u32 = 16000;
 /// build reads and the report of the file that carried it all spell it here.
 const RESOURCE_POOLS_KEY: &str = "resourcePools";
 
-/// The key that gives a delegate definition the check run after it (DELEGATE-74).
+/// The key that gives a delegate definition the check run after it (DELEGATE-78).
 ///
 /// Named as a constant for the reason [`RESOURCE_POOLS_KEY`] is.
 const DELEGATE_CHECKS_KEY: &str = "delegateChecks";
@@ -434,7 +434,7 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // clone, so it cannot choose how much of the machine a team may take (DELEGATE-63).
     (RESOURCE_POOLS_KEY, Entitled::OwnOrNamed),
     // The entry names a program the driver runs, so a checkout's file would be choosing it
-    // (DELEGATE-74).
+    // (DELEGATE-78).
     (DELEGATE_CHECKS_KEY, Entitled::OwnOrNamed),
     // A name here is one a planner's `spawn_agent` call may name, and the model it maps to is where
     // that delegate's requests go, so a checkout's file would be choosing what a call may route to
@@ -990,7 +990,7 @@ impl std::fmt::Debug for EnvMap {
     }
 }
 
-/// One definition's entry of `delegateChecks` (DELEGATE-74): a program and its arguments, run as
+/// One definition's entry of `delegateChecks` (DELEGATE-78): a program and its arguments, run as
 /// they are with no shell between them. `None` for anything but a list of strings whose first is
 /// not blank.
 fn check_words(entry: &serde_json::Value) -> Option<Vec<String>> {
@@ -1179,7 +1179,7 @@ pub struct Settings {
     /// What the top-level `delegateChecks` key named, by definition name. `None` is an entry that
     /// was written and cannot be used, which refuses the delegate rather than being dropped.
     ///
-    /// Read from the layers entitled to say it only: see [`HOME_ONLY`] (DELEGATE-74).
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`] (DELEGATE-78).
     delegate_checks: BTreeMap<String, Option<Vec<String>>>,
     /// The names the top-level `modelNames` key mapped to models, each to a non-blank string. An
     /// entry with any other value is left out.
@@ -3986,7 +3986,7 @@ impl Settings {
     }
 
     /// The entries of `delegateChecks`, by definition name, which only the person's own file and
-    /// the file `--settings` names can say (DELEGATE-74). `None` is an entry that cannot be used.
+    /// the file `--settings` names can say (DELEGATE-78). `None` is an entry that cannot be used.
     pub fn delegate_checks(&self) -> &BTreeMap<String, Option<Vec<String>>> {
         &self.delegate_checks
     }
@@ -15066,7 +15066,7 @@ mod tests {
         );
     }
 
-    /// DELEGATE-74: `delegateChecks` is the person's to say, so a checkout's layers can name no
+    /// DELEGATE-78: `delegateChecks` is the person's to say, so a checkout's layers can name no
     /// check, and an entry that cannot be used is kept as such.
     ///
     /// Rejects: a key read from a checkout's layer, and a malformed entry dropped so that its

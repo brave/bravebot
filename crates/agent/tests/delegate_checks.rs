@@ -1,4 +1,4 @@
-//! DELEGATE-74, DELEGATE-75: a delegate definition the person gave a check has it run when the
+//! DELEGATE-78, DELEGATE-79: a delegate definition the person gave a check has it run when the
 //! delegate ends, and what it says is told and recorded without choosing anything.
 #![cfg(unix)]
 
@@ -18,7 +18,7 @@ fn outcome(model: &str, pass: bool) -> (String, bool) {
     (model.to_string(), pass)
 }
 
-/// DELEGATE-75: a check that fails is told to the planner, the person's trail and the record, and
+/// DELEGATE-79: a check that fails is told to the planner, the person's trail and the record, and
 /// starts no other run of the delegate.
 ///
 /// Rejects: a second attempt, on this model or another, chosen from the exit status; a check that
@@ -37,7 +37,7 @@ fn a_failed_check_is_told_and_recorded_and_starts_nothing_else() {
     assert!(trail.contains("on small: the check failed"), "{trail}");
 }
 
-/// DELEGATE-75: a check that exits zero is told and recorded as passed.
+/// DELEGATE-79: a check that exits zero is told and recorded as passed.
 ///
 /// Rejects: every result read as a failure, and the check run before the delegate's work.
 #[test]
@@ -51,7 +51,7 @@ fn a_check_that_exits_zero_is_recorded_as_passed() {
     );
 }
 
-/// DELEGATE-75: only the exit status of the check is read, and what it prints reaches no model.
+/// DELEGATE-79: only the exit status of the check is read, and what it prints reaches no model.
 ///
 /// Rejects: a verdict or a model name taken from the output, which here says it passed and names a
 /// model; the output put in front of the planner or the delegate.
@@ -77,7 +77,7 @@ fn what_a_check_prints_changes_no_verdict_and_reaches_no_model() {
     );
 }
 
-/// DELEGATE-74: with no entry for a definition nothing is run after it and nothing is recorded.
+/// DELEGATE-78: with no entry for a definition nothing is run after it and nothing is recorded.
 ///
 /// Rejects: a check that another definition's entry turns on.
 #[test]
@@ -92,7 +92,7 @@ fn a_definition_with_no_entry_is_not_checked() {
     assert!(!fixture.home.path.join("delegate-outcomes").exists());
 }
 
-/// DELEGATE-75: the outcome is recorded under the model the delegate ran on, here the call's.
+/// DELEGATE-79: the outcome is recorded under the model the delegate ran on, here the call's.
 ///
 /// Rejects: the definition's `model:` recorded for a run that the call put on another.
 #[test]
@@ -108,7 +108,7 @@ fn the_record_names_the_model_the_delegate_ran_on() {
     assert_eq!(recorded, [outcome(models[0], false)]);
 }
 
-/// DELEGATE-74: an entry that cannot be used starts nothing.
+/// DELEGATE-78: an entry that cannot be used starts nothing.
 ///
 /// Rejects: an unusable entry dropped, so the delegate runs unchecked without the person knowing.
 #[test]
@@ -128,7 +128,7 @@ fn an_entry_that_cannot_be_used_starts_nothing() {
     );
 }
 
-/// DELEGATE-75: a check that gave no result, here one the person refused, is neither a pass nor a
+/// DELEGATE-79: a check that gave no result, here one the person refused, is neither a pass nor a
 /// failure.
 ///
 /// Rejects: a refused check recorded as a failure.
@@ -144,7 +144,7 @@ fn a_check_the_person_refuses_records_nothing() {
     assert!(ran.planner_read("The check the person set for it gave no result"));
 }
 
-/// DELEGATE-75: a reply from a model other than the one named is no outcome of the one named.
+/// DELEGATE-79: a reply from a model other than the one named is no outcome of the one named.
 ///
 /// Rejects: a substituted model's pass recorded for the model that never answered.
 #[test]
@@ -162,7 +162,7 @@ fn a_pass_from_a_substituted_model_is_not_recorded() {
     assert!(fixture.recorded().is_empty());
 }
 
-/// DELEGATE-75: a delegate neither its call nor its definition named a model for is recorded under
+/// DELEGATE-79: a delegate neither its call nor its definition named a model for is recorded under
 /// the spawning turn's, and a substitute for that one is not recorded under it.
 ///
 /// Rejects: the comparison made only for a definition's `model:`, and an inherited model never
@@ -185,7 +185,7 @@ fn a_substitute_for_an_inherited_model_is_not_recorded() {
     assert!(fixture.recorded().is_empty());
 }
 
-/// DELEGATE-75: a skill that names a model moves the delegate's later rounds to it (SKILL-15), so
+/// DELEGATE-79: a skill that names a model moves the delegate's later rounds to it (SKILL-15), so
 /// the run is an outcome of neither model, and what is told names the one it finished on.
 ///
 /// Rejects: the outcome recorded, or told, under the model the delegate started on.
@@ -213,7 +213,7 @@ fn a_delegate_a_skill_moved_to_another_model_is_not_recorded() {
     assert!(fixture.recorded().is_empty());
 }
 
-/// DELEGATE-75: a definition that answers in a declared shape runs no check, and the person is
+/// DELEGATE-79: a definition that answers in a declared shape runs no check, and the person is
 /// told.
 ///
 /// Rejects: a check run after an answer that had no tools, and the entry refusing the delegate.
@@ -237,7 +237,7 @@ fn a_definition_with_a_declared_answer_is_not_checked() {
     );
 }
 
-/// DELEGATE-75: a delegate in a checkout is checked there, and its outcome is filed under the
+/// DELEGATE-79: a delegate in a checkout is checked there, and its outcome is filed under the
 /// working directory.
 ///
 /// Rejects: the check run in the working directory, which holds no `done.txt`; and a record filed
@@ -259,7 +259,7 @@ fn a_delegate_in_a_checkout_is_checked_there_and_recorded_for_the_repository() {
     );
 }
 
-/// DELEGATE-75: the check is a command of the delegate, so it is counted, and a checkout only the
+/// DELEGATE-79: the check is a command of the delegate, so it is counted, and a checkout only the
 /// check ran in is kept (CHECKOUT-15).
 ///
 /// Rejects: a check run outside the accounting of a call, after which the checkout is removed with
@@ -278,7 +278,7 @@ fn a_checkout_only_the_check_ran_in_is_kept_and_the_check_is_counted() {
     assert!(ran.planner_read("It ran 1 command and made"));
 }
 
-/// DELEGATE-75: a check that started and did not run to its end, here one a signal ended, is
+/// DELEGATE-79: a check that started and did not run to its end, here one a signal ended, is
 /// neither a pass nor a failure.
 ///
 /// Rejects: a result read from whether the line succeeded, under which a killed or timed-out check
@@ -296,7 +296,7 @@ fn a_check_that_does_not_run_to_its_end_records_nothing() {
     assert!(fixture.recorded().is_empty());
 }
 
-/// DELEGATE-75: a delegate the person stopped is not checked.
+/// DELEGATE-79: a delegate the person stopped is not checked.
 ///
 /// Rejects: a stopped delegate whose check runs and records an outcome. The check is allowed by a
 /// rule here, because a stopped delegate's prompts are declined whether or not it is checked.
@@ -312,7 +312,7 @@ fn a_delegate_the_person_stopped_is_not_checked() {
     assert!(ran.planner_read("The check the person set for it gave no result"));
 }
 
-/// DELEGATE-75: an allow rule runs the check with no prompt, as it would any `run` line. It is the
+/// DELEGATE-79: an allow rule runs the check with no prompt, as it would any `run` line. It is the
 /// control for the stopped case above.
 ///
 /// Rejects: a check that asks whatever the rules say, and the stopped case passing because the rule
@@ -326,7 +326,7 @@ fn a_check_a_rule_allows_runs_with_no_prompt() {
     assert_eq!(fixture.recorded(), [outcome("small", false)]);
 }
 
-/// DELEGATE-75: a turn the person stopped checks nothing.
+/// DELEGATE-79: a turn the person stopped checks nothing.
 ///
 /// Rejects: a cancelled turn that goes on to ask about the check or records an outcome. It does not
 /// tell apart which part of the driver stops first.
@@ -342,7 +342,7 @@ fn a_cancelled_turn_checks_nothing() {
     assert!(fixture.recorded().is_empty());
 }
 
-/// DELEGATE-75: the check is a `run` line of the delegate, so one that holds no `run` has no
+/// DELEGATE-79: the check is a `run` line of the delegate, so one that holds no `run` has no
 /// result and nothing new is permitted to it.
 ///
 /// Rejects: a check run for a delegate whose definition may run no program.
@@ -357,7 +357,7 @@ fn a_delegate_that_may_not_run_programs_has_no_check_result() {
     assert!(ran.planner_read("The check the person set for it gave no result"));
 }
 
-/// DELEGATE-75, PROMPT-12: what the person types beside their answer to the check's prompt reaches
+/// DELEGATE-79, PROMPT-12: what the person types beside their answer to the check's prompt reaches
 /// the planner that started the delegate.
 ///
 /// Rejects: the note dropped with the check's result, or kept inside the delegate, whose run has
@@ -385,7 +385,7 @@ fn a_note_typed_at_the_check_reaches_the_planner() {
     }
 }
 
-/// DELEGATE-75: what the check prints is shown to the person as any command's output is.
+/// DELEGATE-79: what the check prints is shown to the person as any command's output is.
 ///
 /// Rejects: a check whose output reaches nobody, so the person cannot see why it failed.
 #[test]
@@ -402,7 +402,7 @@ fn what_a_check_prints_is_shown_to_the_person() {
     assert_eq!(shown, [(vec!["PRINTED-BY-THE-CHECK".to_string()], false)]);
 }
 
-/// DELEGATE-75: the check runs at the workspace root, whatever directory the delegate's last line
+/// DELEGATE-79: the check runs at the workspace root, whatever directory the delegate's last line
 /// was in.
 ///
 /// Rejects: the check run in `sub`, which holds no `done.txt`.
@@ -427,7 +427,7 @@ fn the_check_runs_at_the_root_after_the_delegate_ran_elsewhere() {
     assert_eq!(fixture.recorded(), [outcome("small", true)]);
 }
 
-/// DELEGATE-75: a delegate that ends with an error instead of a report is not checked.
+/// DELEGATE-79: a delegate that ends with an error instead of a report is not checked.
 ///
 /// Rejects: a check run over half-done work, or its failure recorded against the model for a
 /// request the service refused.
@@ -444,7 +444,7 @@ fn a_delegate_that_ends_in_an_error_is_not_checked() {
     assert!(!ran.planner_read("The check the person set for it"));
 }
 
-/// DELEGATE-75: a delegate the planner stopped is not checked, and is reported as giving no result.
+/// DELEGATE-79: a delegate the planner stopped is not checked, and is reported as giving no result.
 ///
 /// Rejects: only the person's stop skipping the check.
 #[test]

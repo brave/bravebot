@@ -218,7 +218,7 @@ pub(super) fn budget_sentences(
 }
 
 /// How the check of a delegate went, for the person's line and the planner's sentence
-/// (DELEGATE-75): the model's name, from trusted configuration, and one fixed word.
+/// (DELEGATE-79): the model's name, from trusted configuration, and one fixed word.
 pub(super) fn check_sentences(checked: &crate::delegate::Checked) -> (String, String) {
     let model = checked.model.as_str();
     let (said, how) = match checked.passed {
