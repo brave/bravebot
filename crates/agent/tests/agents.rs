@@ -1733,6 +1733,18 @@ fn a_bad_entry_of_agents_is_refused() {
             "--agents x was refused: writes ",
         ),
         (
+            r#""kind": "reader", "mcpServers": [1]"#,
+            "--agents x was refused: mcpServers ",
+        ),
+        (
+            r#""kind": "reader", "mcpServers": [null]"#,
+            "--agents x was refused: mcpServers ",
+        ),
+        (
+            r#""kind": "reader", "mcpServers": [["a"]]"#,
+            "--agents x was refused: mcpServers ",
+        ),
+        (
             r#""kind": "reader", "name": "y""#,
             "--agents x was refused: ",
         ),

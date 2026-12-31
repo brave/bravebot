@@ -1288,7 +1288,12 @@ fn given_entry(name: &str, entry: &serde_json::Value) -> Result<(String, Read), 
                     }
                     // A server declared inline, as other agents write one. It selects no
                     // server, and the colon is how a file's line says the same.
-                    Value::Array(_) | Value::Object(_) if read == "mcpServers" => ":".to_string(),
+                    Value::Object(_) if read == "mcpServers" => ":".to_string(),
+                    Value::Array(items)
+                        if read == "mcpServers" && items.iter().any(Value::is_object) =>
+                    {
+                        ":".to_string()
+                    }
                     _ => return Err(wrong_type()),
                 };
                 declared.insert(key.clone(), written);
