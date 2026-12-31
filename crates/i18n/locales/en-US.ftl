@@ -7085,7 +7085,7 @@ shared-skills-reached-through-the-workspace =
 # name in sharedSkillDirectories and has not allowed at the question, so nothing in it is read.
 doctor-skills-shared-not-read = { $directory } exists and is not read: name it in sharedSkillDirectories in ~/.bravebot/settings.json to load the skills in it
 # The same, where the person said no at the question.
-doctor-skills-shared-declined = { $directory } exists and is not read, as you answered: delete its line from { $path } to be asked again
+doctor-skills-shared-declined = { $directory } exists and is not read, as you answered: delete its lines from { $path } to be asked again
 # The person's own ~/.bravebot/AGENTS.md when it was not read, because the way to the file goes
 # through the working directory or a directory opened beside it, where a turn can write.
 home-agents-file-reached-through-the-workspace = ~/.bravebot/AGENTS.md was not read: the way to it goes through a directory this session can write to

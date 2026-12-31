@@ -1091,7 +1091,7 @@ the setting names it or the answer is yes.
 ([STATE-2](state-directory.md#STATE-2)) for each answer, yes and no alike, naming the directory by
 its absolute path. A later line about a directory replaces an earlier one. A line that does not
 parse, or holds a field this build does not know, says nothing, so the directory is not read and is
-asked about again. Removing a line asks again, and `doctor` names the file for a
+asked about again. Removing the directory's lines asks again, and `doctor` names the file for a
 directory that was declined. A session that may not add to the state directory ([INCOG-5](incognito.md#INCOG-5)), or
 has none, holds the answer for itself alone, as does one whose write fails, which says so. An answer
 that was not written ends with the session, so `/clear` asks again. The file
