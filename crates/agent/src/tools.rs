@@ -8828,7 +8828,7 @@ fn offered<S: Sink>(
         };
     }
     let mut withheld = false;
-    let gap = match workspace.checkout_status(policy, &kept.id) {
+    let gap = match workspace.checkout_status_since_made(policy, &kept.id) {
         Ok(listing) => {
             for path in listing.changed {
                 if paths.insert(path.clone()) {

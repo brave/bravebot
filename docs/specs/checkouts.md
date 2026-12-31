@@ -882,7 +882,10 @@ not recorded. A path a deny rule covered when it was written is never recorded, 
 was refused. One a rule added later covers stays recorded, and that rule would refuse bringing it
 back ([CHECKOUT-14](#CHECKOUT-14)). The report and
 `/checkouts` give only these names. `apply_checkout` and `/checkouts apply` also read a status over
-the checkout each time they are used, as `Workspace::checkout_status`, on the terms of
+the checkout each time they are used, as `Workspace::checkout_status_since_made`, compared with the
+commit the checkout was made at rather than its current `HEAD`, so a file a program later commits
+there is still found: `HEAD`, the index and the working tree agree on a committed file, and a
+status against `HEAD` would not list it. The comparison is on the terms of
 [CHECKOUT-12](#CHECKOUT-12) with the map's trust over the whole checkout asked of the checkout's own
 path: one distrusted path in it, or a deny rule over a file the status reads, declines it, and the
 apply says the status could not be read. A listed path is a candidate for that call, with the names
@@ -900,6 +903,8 @@ printed.
 `verified-by: bravebot_agent::turn::a_kept_checkouts_redirection_through_a_link_is_named_by_the_typed_spelling`
 `verified-by: bravebot_agent::workspace::a_checkouts_status_lists_what_changed_there_and_what_was_deleted`
 `verified-by: bravebot_agent::workspace::a_checkouts_status_is_declined_where_a_path_is_distrusted_and_says_what_it_left_out`
+`verified-by: bravebot_agent::turn::a_file_a_program_committed_in_a_checkout_is_offered_back`
+
 
 <a id="CHECKOUT-14"></a>
 ### CHECKOUT-14: a file comes back as a write through the gate, one path at a time
