@@ -241,14 +241,10 @@ fn a_safe_session_asks_nothing_about_a_shared_skill_directory() {
 #[test]
 fn a_safe_session_keeps_only_the_definitions_of_the_command_line() {
     bravebot_core::safe::engage();
-    let base = std::env::temp_dir().join(format!(
-        "bravebot-agent-safe-definitions-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&base);
-    let project = base.join("work");
-    let home = base.join("state");
-    let plugin = base.join("source/demo");
+    let scratch = Scratch::new("safe-definitions");
+    let project = scratch.path.join("work");
+    let home = scratch.path.join("state");
+    let plugin = scratch.path.join("source/demo");
     for (at, name) in [
         (home.join("agents"), "from-home"),
         (project.join(".bravebot/agents"), "from-project"),
@@ -267,12 +263,10 @@ fn a_safe_session_keeps_only_the_definitions_of_the_command_line() {
     )
     .unwrap();
     bravebot_agent::plugins::install(&plugin, &home).unwrap();
-    let workspace = Workspace::new(&project)
-        .expect("workspace")
-        .with_given_definitions(
-            r#"{"from-line": {"description": "d", "kind": "reader"}}"#,
-            None,
-        );
+    let workspace = Workspace::new(&project).unwrap().with_given_definitions(
+        r#"{"from-line": {"description": "d", "kind": "reader"}}"#,
+        None,
+    );
     let mut sink = RecordingSink::new();
     let mut policy = policy(&mut sink);
 
@@ -285,7 +279,6 @@ fn a_safe_session_keeps_only_the_definitions_of_the_command_line() {
             "a safe session discovered {name}"
         );
     }
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// The stale `AGENTS.md` evaluation of `tests/stale_agents_md.rs`, run in a safe session as a
