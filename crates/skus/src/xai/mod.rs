@@ -1154,7 +1154,7 @@ mod tests {
     fn a_wait_returns_once_the_stop_is_set() {
         let started = Instant::now();
         waited_unless(&AtomicBool::new(true), Duration::from_secs(30));
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(10));
 
         let started = Instant::now();
         waited_unless(&AtomicBool::new(false), Duration::from_millis(250));

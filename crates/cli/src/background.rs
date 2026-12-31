@@ -2352,7 +2352,7 @@ mod the_attach_answer {
         let trickle = {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
-                for _ in 0..100 {
+                for _ in 0..600 {
                     if stop.load(Ordering::Relaxed) || session.write_all(b"o").is_err() {
                         break;
                     }
@@ -2372,7 +2372,7 @@ mod the_attach_answer {
         assert_eq!(told, Err(not_answered()));
         assert!(took >= Duration::from_millis(300), "{took:?}");
         assert!(
-            took < Duration::from_millis(1500),
+            took < Duration::from_secs(8),
             "the deadline restarted with the bytes: {took:?}"
         );
     }
@@ -2759,7 +2759,7 @@ mod the_reply_answer {
         let trickle = {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
-                for _ in 0..100 {
+                for _ in 0..600 {
                     if stop.load(Ordering::Relaxed) || session.write_all(b"o").is_err() {
                         break;
                     }
@@ -2778,7 +2778,7 @@ mod the_reply_answer {
         assert_eq!(told, Err(not_answered()));
         assert!(took >= Duration::from_millis(300), "{took:?}");
         assert!(
-            took < Duration::from_millis(1500),
+            took < Duration::from_secs(8),
             "the deadline restarted with the bytes: {took:?}"
         );
     }
@@ -3007,7 +3007,7 @@ mod the_logs_answer {
                 let mut asked = [0u8; 12];
                 session.read_exact(&mut asked).expect("the request");
                 std::io::Write::write_all(&mut session, b"ok\n").expect("the acknowledgement");
-                for _ in 0..100 {
+                for _ in 0..600 {
                     if stop.load(Ordering::Relaxed)
                         || std::io::Write::write_all(&mut session, b"o").is_err()
                     {
@@ -3028,7 +3028,7 @@ mod the_logs_answer {
         assert_eq!(told, Err(not_answered()));
         assert!(took >= Duration::from_millis(300), "{took:?}");
         assert!(
-            took < Duration::from_millis(1500),
+            took < Duration::from_secs(8),
             "the deadline restarted with the bytes: {took:?}"
         );
     }

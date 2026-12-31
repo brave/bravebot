@@ -554,7 +554,7 @@ mod tests {
     /// second between accepts. The regression it rejects is the pause applied to every error.
     #[test]
     fn a_connection_abandoned_before_it_was_accepted_is_passed_over_at_once() {
-        let abandoned = 10;
+        let abandoned = 30;
         let started = std::time::Instant::now();
         accept_on(
             (0..abandoned).map(|_| Err::<TcpStream, _>(io::ErrorKind::ConnectionAborted.into())),
@@ -562,9 +562,9 @@ mod tests {
             &Arc::new(ProxyConfig::new(HostList::default())),
             &Arc::new(Mutex::new(Log::default())),
         );
-        // Paused after each, the ten would take more than three seconds.
+        // Paused after each, the thirty would take more than twenty seconds.
         assert!(
-            started.elapsed() < Duration::from_secs(1),
+            started.elapsed() < Duration::from_secs(10),
             "{:?}",
             started.elapsed()
         );

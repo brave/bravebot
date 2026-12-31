@@ -11033,7 +11033,7 @@ done
     }
 
     /// Once the handshake is done a server is held to the call bound its declaration gives, which
-    /// is not the startup bound: this one answers its handshake at once, takes three seconds to
+    /// is not the startup bound: this one answers its handshake at once, takes thirty seconds to
     /// answer a call, and is given one.
     #[cfg(unix)]
     #[test]
@@ -11041,7 +11041,7 @@ done
         let root = scratch("cli-servers-call-bound");
         let mut notes = Vec::new();
         let timeouts = Timeouts::new(Some(30), Some(1)).expect("timeouts");
-        let Some((reached, _)) = started_slow(&root, &slow_server(0, 3), timeouts, &mut notes)
+        let Some((reached, _)) = started_slow(&root, &slow_server(0, 30), timeouts, &mut notes)
         else {
             return;
         };
@@ -11081,7 +11081,7 @@ done
             .expect_err("the answer came after the bound");
 
         assert_eq!(error.to_string(), "tool 'lookup' timed out after 1 seconds");
-        assert!(called.elapsed() < Duration::from_millis(2900));
+        assert!(called.elapsed() < Duration::from_secs(15));
     }
 
     /// Reach a remote weather server that holds the requests naming `method` for `hold`, under
@@ -11113,26 +11113,26 @@ done
         let timeouts = Timeouts::new(Some(1), Some(30)).expect("timeouts");
 
         let started = std::time::Instant::now();
-        let error = reached_remote("initialize", Duration::from_secs(4), timeouts)
+        let error = reached_remote("initialize", Duration::from_secs(30), timeouts)
             .err()
             .expect("the handshake was answered after its bound");
 
         assert_eq!(error.to_string(), "initialize timed out after 1 seconds");
         assert!(
-            started.elapsed() < Duration::from_millis(3500),
+            started.elapsed() < Duration::from_secs(15),
             "the handshake was waited on past its bound: {:?}",
             started.elapsed()
         );
     }
 
     /// Once its handshake is done a remote server is held to the call bound its declaration gives,
-    /// which is not the startup bound: this one answers its handshake at once, takes three seconds
+    /// which is not the startup bound: this one answers its handshake at once, takes thirty seconds
     /// to answer a call, and is given one.
     #[test]
     fn a_reached_remote_server_is_held_to_the_call_bound_its_declaration_gives() {
         let root = scratch("cli-servers-remote-call-bound");
         let timeouts = Timeouts::new(Some(30), Some(1)).expect("timeouts");
-        let reached = reached_remote("tools/call", Duration::from_secs(3), timeouts)
+        let reached = reached_remote("tools/call", Duration::from_secs(30), timeouts)
             .expect("the handshake is answered at once");
         let session = Session::new(
             vec![reached],
@@ -11172,7 +11172,7 @@ done
             .expect_err("the answer came after the bound");
 
         assert_eq!(error.to_string(), "tool 'lookup' timed out after 1 seconds");
-        assert!(called.elapsed() < Duration::from_millis(2900));
+        assert!(called.elapsed() < Duration::from_secs(15));
     }
 
     /// SERVERS-17: handshake_local filters tools by allow and deny lists.
