@@ -4062,6 +4062,7 @@ lost, is one that ended before the command ran. The report of a delegate with a 
 whatever its label. The trail records each attempt and how the validation ended.
 
 `verified-by: bravebot_agent::turn::a_validated_delegate_that_fails_is_recorded_incomplete`
+`verified-by: bravebot_agent::turn::a_builder_stopped_before_it_answers_has_no_validation_run`
 `verified-by: bravebot_agent::turn::delegate_validation::only_a_pass_leaves_the_work_finished`
 `verified-by: bravebot_agent::turn::a_delegate_whose_validation_did_not_pass_leaves_its_task_stopped`
 
@@ -4085,6 +4086,7 @@ the two share stops without handing anything back, the trail records that no rev
 `verified-by: bravebot_agent::turn::a_failing_validation_is_repaired_the_bounded_times_and_left_incomplete`
 `verified-by: bravebot_agent::turn::a_checker_takes_half_of_the_builders_token_budget`
 `verified-by: bravebot_agent::turn::a_checker_that_spent_its_budget_is_said_to_have`
+`verified-by: bravebot_agent::turn::a_checker_whose_run_fails_is_told_and_the_passed_work_stays_finished`
 `verified-by: bravebot_agent::turn::a_board_task_and_its_checker_share_one_token_budget`
 `verified-by: bravebot_agent::turn::a_builder_stopped_before_its_checker_starts_has_none`
 `verified-by: bravebot_agent::turn::stopping_the_builder_stops_its_checker`

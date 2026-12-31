@@ -472,6 +472,10 @@ pub(super) fn take_back_review<S: Sink>(
 /// it chooses no repair, no destination and no completion (DELEGATE-77). Beside it are the driver's
 /// sentences any collected delegate gets: its budget where it spent it (DELEGATE-29), and what it
 /// did and how long it took (GROUND-2, DELEGATE-9).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one notice for each of the two ways a reviewer's run ends"
+)]
 pub(super) fn present_review<S: Sink, R: Reporter>(
     review: Review,
     in_checkout: bool,

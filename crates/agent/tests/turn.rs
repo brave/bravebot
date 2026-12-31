@@ -69737,10 +69737,9 @@ fn a_checker_that_spent_its_budget_is_said_to_have() {
 
     let planner = run.planner();
     let last = planner.last().expect("the planner was asked");
-    let at = last
-        .find("which reviewed the work of d1")
+    let (_, notice) = last
+        .split_once("which reviewed the work of d1")
         .expect("the planner was told of the checker");
-    let notice = &last[at..];
     for sentence in [
         "It spent its budget of 500 tokens and may not be finished.",
         "It ran 0 commands and made 0 writes in its own checkout.",
@@ -69749,6 +69748,60 @@ fn a_checker_that_spent_its_budget_is_said_to_have() {
     ] {
         assert!(notice.contains(sentence), "{sentence}: {notice}");
     }
+    let finished = &run.reported.delegates_finished;
+    assert!(
+        finished
+            .iter()
+            .any(|(_, note, _)| note.contains("it spent its budget of 500 tokens")),
+        "the person was not told of the budget: {finished:?}"
+    );
+}
+
+/// DELEGATE-29, DELEGATE-77. A checker whose run fails, here on a request the service refuses after
+/// it spent its share of the budget, is shown as failed and told as unfinished, and the work that
+/// passed the validation stays finished.
+///
+/// Rejects: a failed checker nobody is told of, one whose spend is dropped from its notice, and
+/// passed work marked incomplete because its review failed.
+#[test]
+fn a_checker_whose_run_fails_is_told_and_the_passed_work_stays_finished() {
+    let run = run_a_builder(
+        "validated-checker-fails",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE","budget":1001}"#,
+        vec![
+            tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+            reply_with_usage("done", 600, 0),
+            tool_request_with_usage("read_file", r#"{"path":"done.txt"}"#, 600, 0),
+        ],
+        bravebot_agent::RunDecision::approve(),
+        bravebot_agent::report::RecordingReporter::default(),
+        None,
+    );
+
+    let planner = run.planner();
+    for sentence in [
+        "The delegate d2 did not finish.",
+        "It had spent its budget of 500 tokens",
+    ] {
+        assert!(
+            planner.iter().any(|body| body.contains(sentence)),
+            "the planner was not told: {sentence}"
+        );
+    }
+    assert!(
+        planner
+            .iter()
+            .all(|body| !body.contains("Its work is incomplete")),
+        "work that passed was told as incomplete"
+    );
+    let finished = &run.reported.delegates_finished;
+    assert!(
+        matches!(finished.as_slice(), [(_, _, false), (_, note, true)]
+            if note.contains("having spent its budget of 500 tokens")),
+        "{finished:?}"
+    );
+    assert!(run.recorded("d1: validation attempt 1 passed"));
 }
 
 /// DELEGATE-76. A validated delegate whose run fails, here on a request the service refuses, is
@@ -70017,6 +70070,57 @@ impl bravebot_agent::report::Reporter for KeepsTheStop {
     fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
         self.0.lock().unwrap().get_or_insert(delegation.stop);
     }
+}
+
+/// Stops each delegate it is told of as it is told of it, which is before the delegate answers.
+#[derive(Default)]
+struct StopsAsItStarts;
+
+impl bravebot_agent::report::Reporter for StopsAsItStarts {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
+        delegation.stop.request();
+    }
+}
+
+/// DELEGATE-75, DELEGATE-76. A builder stopped before it answers has no validation line run for it,
+/// and its work is told as incomplete.
+///
+/// Rejects: a command run, or a question asked about one, for a delegate the person had stopped.
+#[test]
+fn a_builder_stopped_before_it_answers_has_no_validation_run() {
+    let run = run_a_builder(
+        "validated-stopped-before-answering",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE"}"#,
+        vec![reply_with("what the stopped builder had")],
+        bravebot_agent::RunDecision::approve(),
+        StopsAsItStarts,
+        None,
+    );
+
+    assert!(
+        run.lines.is_empty(),
+        "a line was asked about: {:?}",
+        run.lines
+    );
+    assert!(
+        !run.recorded("validation attempt"),
+        "the line was tried for a stopped delegate: {:?}",
+        run.trail.events()
+    );
+    assert!(
+        run.recorded("d1: incomplete: the validation command did not run"),
+        "{:?}",
+        run.trail.events()
+    );
+    assert!(
+        run.planner()
+            .iter()
+            .any(|body| body.contains("Its work is incomplete")),
+        "the planner was not told the work is incomplete"
+    );
 }
 
 /// DELEGATE-77. A stop that arrives while the validation line is being approved leaves the line to
