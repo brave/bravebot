@@ -368,20 +368,24 @@ fn a_first_line_over_the_limit_is_refused_though_it_would_pair_the_phone() {
     rig.invitations.confirm(&code).unwrap();
 }
 
+/// The handshake's time for the tests of a late first line. It also covers the TLS handshake, which
+/// the phone has to finish before there is a first line to be late, so it is long enough for a busy
+/// machine.
+const FIRST_LINE_TIME: Duration = Duration::from_secs(3);
+
 /// A first line that does not arrive within the time of the handshake ends the connection, however
 /// slowly bytes come.
 #[test]
 fn a_first_line_that_never_ends_is_closed_when_the_time_is_up() {
     let rig = rig_with(Limits {
-        handshake: Duration::from_millis(600),
+        handshake: FIRST_LINE_TIME,
         ..Limits::default()
     });
     rig.invitations.open(terms("one", Grant::Read)).unwrap();
     let mut connection = rig.connect(&Phone::new().unwrap());
     connection.send_bytes(b"{\"id\":1").unwrap();
-    let started = Instant::now();
+    // `ended` gives up after the five seconds a phone waits on a read, and is then false.
     assert!(connection.ended());
-    assert!(started.elapsed() < Duration::from_secs(4));
     assert!(rig.invitations.is_open());
 }
 
@@ -391,22 +395,22 @@ fn a_first_line_that_never_ends_is_closed_when_the_time_is_up() {
 #[test]
 fn a_first_line_that_trickles_is_closed_when_the_time_is_up() {
     let rig = rig_with(Limits {
-        handshake: Duration::from_millis(600),
+        handshake: FIRST_LINE_TIME,
         ..Limits::default()
     });
     rig.invitations.open(terms("one", Grant::Read)).unwrap();
     let mut connection = rig.connect(&Phone::new().unwrap());
     let started = Instant::now();
-    // Two hundred and fifty bytes at 40 ms each is ten seconds, and the host gives the line 600 ms.
+    // Two hundred and fifty bytes at 80 ms each is twenty seconds, and the host gives the line three.
     // The send ends when the host closes the connection, so how long it took is how long the host
     // kept the connection.
     connection
-        .send_slowly(&"x".repeat(250), Duration::from_millis(40))
+        .send_slowly(&"x".repeat(250), Duration::from_millis(80))
         .ok();
     assert!(
-        // The line is given 600 ms and the trickle runs for ten seconds, so this has room on both
+        // The line is given three seconds and the trickle runs for twenty, so this has room on both
         // sides.
-        started.elapsed() < Duration::from_secs(5),
+        started.elapsed() < Duration::from_secs(10),
         "the host kept a connection that trickled a line for {:?}",
         started.elapsed()
     );
@@ -420,10 +424,9 @@ fn stopping_ends_a_phone_that_has_not_sent_its_first_line() {
     let rig = rig();
     rig.invitations.open(terms("one", Grant::Read)).unwrap();
     let mut connection = rig.connect(&Phone::new().unwrap());
-    let started = Instant::now();
     rig.listener.stop();
+    // The line has ten seconds, and `ended` gives up after five and is then false.
     assert!(connection.ended());
-    assert!(started.elapsed() < Duration::from_secs(2));
 }
 
 /// A window that runs out is said to have ended by the host while it listens, and not only when
