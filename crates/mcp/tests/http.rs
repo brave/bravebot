@@ -471,6 +471,11 @@ fn a_reply_one_byte_over_the_cap_is_unusable() {
         .expect_err("a reply one byte over the cap must be reported as unusable");
 
     assert!(matches!(error, McpError::Unusable(_)), "got: {error}");
+    assert!(
+        error.to_string().contains("truncated"),
+        "the cap's own check must be what reported this, not a parse failure on the cut JSON \
+         that happens to be Unusable too: {error}"
+    );
 }
 
 /// The capped reply is reported as unusable without this process ever decoding its bytes: the
