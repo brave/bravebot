@@ -4358,6 +4358,43 @@ mod tests {
             assert_eq!(under.text, " D dir/d.txt\n");
         }
 
+        /// A submodule's directory is its own repository's to list, so a status that names every
+        /// untracked file names none of the files in it.
+        #[test]
+        fn status_listing_every_untracked_file_lists_none_in_a_submodule() {
+            let repo = Repo::new("status-submodule");
+            let one = repo.blob("one\n");
+            let pinned =
+                ObjectId::from_hex(b"1111111111111111111111111111111111111111").expect("id");
+            let tree = repo.tree(&[("100644", "f.txt", one), ("160000", "vendor", pinned)]);
+            repo.point("refs/heads/main", repo.commit(tree, &[], T1, "first"));
+            write(&repo, "f.txt", "one\n");
+            write(&repo, "vendor/.git", "gitdir: ../.git/modules/vendor\n");
+            write(&repo, "vendor/lib.rs", "pub fn f() {}\n");
+            write(&repo, "new.txt", "new\n");
+            index(
+                &repo,
+                &[
+                    ("f.txt", FILE, one, 0, false),
+                    ("vendor", 0o160000, pinned, 0, false),
+                ],
+            );
+
+            let mut asked = request(Query::Status, None, None);
+            asked.every_untracked = true;
+            let answer = repo
+                .opened()
+                .expect("opened")
+                .answer(&asked, &|_| false)
+                .expect("answered");
+            let untracked: Vec<&str> = answer
+                .text
+                .lines()
+                .filter(|line| line.starts_with("??"))
+                .collect();
+            assert_eq!(untracked, ["?? new.txt"], "{}", answer.text);
+        }
+
         /// What each question means is fixed by this reader. A configuration is part of the tree being
         /// read, so the programs it names are never run (`core.fsmonitor` on a status, a diff driver's
         /// `command` and `textconv` and a filter on a diff, `gpg.program` on a log that shows
