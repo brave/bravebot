@@ -366,6 +366,31 @@ fn private_delegate_choice(
     None
 }
 
+/// Whether the delegate gate refuses a call because it names a goal for a delegate whose definition
+/// validates its work with a command (DELEGATE-74). Such a delegate ends on the command's exit
+/// status, so no judge's word is taken beside it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (goal_named && validates),
+))]
+fn a_goal_meets_a_validation(goal_named: bool, validates: bool) -> bool {
+    goal_named && validates
+}
+
+/// Whether the delegate gate lends `run` to the driver's call of a delegate's validation line
+/// (DELEGATE-75): the definition validates its work, its delegate holds no `run` of its own, as
+/// one whose `tools:` line leaves out every tool that runs a program, and the run starting it
+/// holds it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (validates && !delegate_holds && starter_holds),
+))]
+fn a_validation_is_lent_a_run(validates: bool, delegate_holds: bool, starter_holds: bool) -> bool {
+    validates && !delegate_holds && starter_holds
+}
+
 /// What each delegate of a call gets of its `total_budget`: the total divided by the number of
 /// delegates the call asks for, rounded down, counting a call of none as one (DELEGATE-69).
 ///
@@ -2003,6 +2028,9 @@ pub struct Policy<'sink, S: Sink> {
     /// that started it did not hold them (DELEGATE-33). Taken from the spec and never from a word
     /// a delegate or a file wrote.
     started_without: Vec<Capability>,
+    /// Whether this run, a delegate with a validation that holds no `run` of its own, is lent it
+    /// for the driver's call of the validation line and for nothing else (DELEGATE-75).
+    lends_a_run: bool,
     /// Whether the run is offered `vet_content`, which a reference it is handed says to use.
     vetting_offered: bool,
     /// Whether the run is offered `spawn_processor`, which a reference it is handed says to use.
@@ -2204,6 +2232,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             at: None,
             named_out_delegating: false,
             started_without: Vec::new(),
+            lends_a_run: false,
             vetting_offered: true,
             spawning_offered: true,
             writing_offered: true,
@@ -2354,6 +2383,24 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// action somebody asked for and noise for one the driver was only considering.
     pub fn holds_capability(&self, capability: Capability) -> bool {
         self.capabilities.contains(&capability)
+    }
+
+    /// Make the driver's own call of this delegate's validation line, holding `run` for as long
+    /// as `call` takes where the delegate gate lent it (DELEGATE-75). The delegate holds it
+    /// neither before nor after, so none of its own calls and nothing it starts is given it.
+    pub fn during_the_validation_line<T>(&mut self, call: impl FnOnce(&mut Self) -> T) -> T {
+        if !self.lends_a_run {
+            return call(self);
+        }
+        let lent = self
+            .capabilities
+            .iter()
+            .chain(std::iter::once(Capability::ShellExec))
+            .collect();
+        let own = std::mem::replace(&mut self.capabilities, lent);
+        let done = call(self);
+        self.capabilities = own;
+        done
     }
 
     /// Check that a capability was granted before it is exercised.
@@ -3809,6 +3856,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             at: self.at,
             named_out_delegating: self.named_out_delegating,
             started_without: self.started_without.clone(),
+            lends_a_run: self.lends_a_run,
             vetting_offered: self.vetting_offered,
             spawning_offered: self.spawning_offered,
             writing_offered: self.writing_offered,
@@ -4283,6 +4331,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.at = Some(spec.id());
         self.named_out_delegating = spec.named_out_delegating();
         self.started_without = spec.without().to_vec();
+        self.lends_a_run = spec.lends_a_run();
         self.spawns = spec.spawns().map(<[String]>::to_vec);
         self.write_limits = spec.write_limits().to_vec();
         self.mcp_classes = spec.mcp_classes().to_vec();
@@ -8825,6 +8874,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             let proof = Declassification::authorise("the condition a delegate is judged against");
             named.clone().declassify(&proof).trim().to_string()
         });
+        if a_goal_meets_a_validation(goal.is_some(), selected.validation().is_some()) {
+            return Err(self.deny(
+                "delegate",
+                Principle::Capability,
+                format!(
+                    "{} validates its work with a command, so it takes no goal; leave goal out",
+                    selected.name()
+                ),
+            ));
+        }
         if goal.is_some() && selected.answer().is_some() {
             return Err(self.deny(
                 "delegate",
@@ -9106,7 +9165,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         let who = format!("{id}: {}", selected.name());
         let classes = self.classes_with(&selected, &who, "delegate");
 
+        let lends_a_run = a_validation_is_lent_a_run(
+            selected.validation().is_some(),
+            held.contains(&Capability::ShellExec),
+            self.capabilities.contains(&Capability::ShellExec),
+        );
+        if lends_a_run {
+            self.allow(
+                "delegate",
+                format!("{id}: holds run for its validation line alone"),
+            );
+        }
         let spec = crate::delegate::DelegateSpec::new(id, &selected, task, held, rounds, place)
+            .lending_a_run(lends_a_run)
             .holding(self.context.confidentiality())
             .limited_to(limits)
             .classed(classes)
@@ -9185,6 +9256,25 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 spec.id(),
                 cause.name()
             ),
+        );
+    }
+
+    /// Record that a reviewer the tree counts was never started (DELEGATE-77), so the trail
+    /// accounts for every delegate it approved.
+    pub fn record_reviewer_not_started(&mut self, id: crate::delegate::DelegateId) {
+        self.allow(
+            "delegate",
+            format!("{id}: not started, the work it was to review did not pass or was stopped"),
+        );
+    }
+
+    /// Record that nothing came back for a reviewer because the thread it shares with the
+    /// delegate it was to review died (DELEGATE-77). The driver does not know whether it had
+    /// started, so the entry says neither.
+    pub fn record_reviewer_lost(&mut self, id: crate::delegate::DelegateId) {
+        self.allow(
+            "delegate",
+            format!("{id}: no review came back, the thread of the delegate it reviews stopped"),
         );
     }
 
@@ -9274,6 +9364,35 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 took.as_secs_f64()
             ),
         );
+    }
+
+    /// Record one attempt of a delegate's fixed validation: the attempt's number and whether the
+    /// command passed, failed or did not run, all of them from the process status and a count
+    /// (DELEGATE-76). Nothing the command printed and nothing a model wrote is in it.
+    pub fn record_validation_attempt(
+        &mut self,
+        id: crate::delegate::DelegateId,
+        attempt: u32,
+        passed: Option<bool>,
+    ) {
+        let said = match passed {
+            Some(true) => "passed",
+            Some(false) => "failed",
+            None => "did not run to an exit status",
+        };
+        self.allow(
+            "delegate",
+            format!("{id}: validation attempt {attempt} {said}"),
+        );
+    }
+
+    /// Record how a delegate's validated work ended (DELEGATE-76).
+    pub fn record_validation_ended(
+        &mut self,
+        id: crate::delegate::DelegateId,
+        ended: crate::delegate::ValidationEnded,
+    ) {
+        self.allow("delegate", format!("{id}: {}", ended.words()));
     }
 
     /// Record how a delegate's goal ended, beside its end record: the fixed kind and the number of
@@ -33135,6 +33254,172 @@ five
             assert!(!said.contains("total_budget"), "{said}");
         }
 
+        /// DELEGATE-74. A delegate with a validation is given no goal: the one its definition
+        /// holds is left off, and a call that names one is refused with the form that is accepted.
+        ///
+        /// Rejects: a call's goal carried onto a validated delegate, which then ends on a judge's
+        /// word as well as the command's exit status, and a definition's goal carried the same way.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_validated_delegate_takes_no_goal() {
+            let definition = crate::delegate::Definition::from_file(
+                "builder",
+                "Builds.",
+                crate::delegate::Kind::Worker,
+                None,
+                "Build it.",
+                "",
+            )
+            .with_checkout()
+            .with_goal("the file exists")
+            .with_validation(
+                crate::delegate::Validation::new("test -f done.txt", 2).expect("a validation"),
+            );
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(definition);
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+
+            let goal = argument("the file exists");
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("builder"),
+                    &argument("build"),
+                    None,
+                    DelegateChoices {
+                        goal: Some(&goal),
+                        ..DelegateChoices::default()
+                    },
+                    None,
+                    None,
+                )
+                .expect_err("a validated delegate is judged by its command")
+                .denial;
+            assert_eq!(refused.principle, Principle::Capability);
+            assert!(format!("{refused}").contains("leave goal out"), "{refused}");
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refusal took a number"
+            );
+
+            let spec = policy
+                .before_delegate_or_wait(
+                    &argument("builder"),
+                    &argument("build"),
+                    None,
+                    DelegateChoices::default(),
+                    None,
+                    None,
+                )
+                .expect("started without a goal");
+            assert_eq!(spec.goal(), None);
+            assert!(spec.validation().is_some());
+        }
+
+        /// DELEGATE-75. A validated delegate whose `tools:` line runs no program is lent `run` for
+        /// the driver's call of its validation line and for nothing else: neither it nor a delegate
+        /// it starts holds it, and a delegate that validates nothing is lent nothing.
+        ///
+        /// Rejects: a validation line refused for a capability the definition's `tools:` line left
+        /// out, the capability given to the delegate and so to whatever it starts, one still held
+        /// after the call, and one lent by a run that holds none.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_validation_line_alone_is_lent_a_run_the_tools_line_left_out() {
+            let definition = || {
+                crate::delegate::Definition::from_file(
+                    "builder",
+                    "Builds.",
+                    crate::delegate::Kind::Worker,
+                    Some(vec!["read_file".to_string(), "edit_file".to_string()]),
+                    "Build it.",
+                    "",
+                )
+                .with_checkout()
+            };
+            let validated = definition().with_validation(
+                crate::delegate::Validation::new("test -f done.txt", 2).expect("a validation"),
+            );
+            let spawned = |policy: &mut Policy<'_, RecordingSink>| {
+                policy
+                    .before_delegate_or_wait(
+                        &argument("builder"),
+                        &argument("build"),
+                        None,
+                        DelegateChoices::default(),
+                        None,
+                        None,
+                    )
+                    .expect("started")
+            };
+            let held_during = |spec: &crate::delegate::DelegateSpec| {
+                let mut sink = RecordingSink::new();
+                let mut inner = Policy::begin(
+                    routing_with("task", "build it"),
+                    ReleasePlan::new(),
+                    spec.capabilities().clone(),
+                    &mut sink,
+                )
+                .expect("begins")
+                .within(spec);
+                assert!(!inner.holds_capability(Capability::ShellExec));
+                let during = inner.during_the_validation_line(|inner| {
+                    inner.holds_capability(Capability::ShellExec)
+                });
+                assert!(!inner.holds_capability(Capability::ShellExec));
+                during
+            };
+
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(validated.clone());
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+            let spec = spawned(&mut policy);
+            assert!(!spec.capabilities().contains(&Capability::ShellExec));
+            assert!(
+                spec.validation_call_holds()
+                    .contains(&Capability::ShellExec)
+            );
+            assert!(held_during(&spec));
+
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(definition());
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+            let spec = spawned(&mut policy);
+            assert!(
+                !spec
+                    .validation_call_holds()
+                    .contains(&Capability::ShellExec)
+            );
+            assert!(!held_during(&spec));
+
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(validated);
+            let mut sink = RecordingSink::new();
+            let mut policy = Policy::begin(
+                routing_with("task", "build it"),
+                ReleasePlan::new(),
+                crate::capability::CapabilitySet::from_iter([
+                    Capability::FileRead,
+                    Capability::FileWrite,
+                ]),
+                &mut sink,
+            )
+            .expect("begins");
+            policy.install_delegates(definitions);
+            let spec = spawned(&mut policy);
+            assert!(
+                !spec
+                    .validation_call_holds()
+                    .contains(&Capability::ShellExec)
+            );
+        }
+
         /// DELEGATE-66, DELEGATE-70. A goal for a definition that gives its answer a shape is
         /// refused with the form that is accepted and takes no number, and the same definition
         /// started without a goal still starts. Rejects: a gate that carries a goal onto a
@@ -33569,6 +33854,27 @@ five
                 )
                 .unwrap_err();
             assert_eq!(err.principle, Principle::IntegrityGate);
+        }
+
+        /// DELEGATE-2 and DELEGATE-77. The reviewer of validated work is approved by the gate any
+        /// delegate is, so a run that has met something untrusted gets none.
+        ///
+        /// Rejects a reviewer minted past the integrity gate because the driver chose its kind.
+        #[test]
+        fn an_untrusted_run_is_approved_no_reviewer() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink).resuming(Integrity::Untrusted);
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument(crate::delegate::Kind::Checker.as_str()),
+                    &argument("review it"),
+                    None,
+                    DelegateChoices::default(),
+                    None,
+                    None,
+                )
+                .unwrap_err();
+            assert_eq!(refused.denial.principle, Principle::IntegrityGate);
         }
 
         /// DELEGATE-29. The trail names which bound ended the run: the token budget, the round

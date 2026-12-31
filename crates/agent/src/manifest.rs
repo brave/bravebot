@@ -1697,6 +1697,7 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
         limit_reached: None,
         had_goal: false,
         goal: None,
+        validation: None,
         model,
         // The backend both planning calls were sent to, as the client that sent them reported it.
         backend: accounting.answered_by,

@@ -69289,6 +69289,1025 @@ fn a_list_with_one_model_or_effort_a_call_may_not_name_starts_no_delegate() {
     );
 }
 
+/// What one turn that spawns a validated `builder` left behind.
+struct ValidatedRun<R = bravebot_agent::report::RecordingReporter> {
+    /// The requests the model saw, in order.
+    asked: Vec<String>,
+    /// The lines the person was asked to run.
+    lines: Vec<bravebot_agent::RunRequest>,
+    /// What the person was told, in order.
+    reported: R,
+    trail: RecordingSink,
+    home: Scratch,
+    project: Scratch,
+}
+
+impl<R> ValidatedRun<R> {
+    /// The requests of the builder, which alone carry its definition's words.
+    fn builder(&self) -> Vec<&String> {
+        self.asked
+            .iter()
+            .filter(|body| body.contains("BUILD-TO-THE-LINE"))
+            .collect()
+    }
+
+    /// The planner's requests.
+    fn planner(&self) -> Vec<&String> {
+        self.asked
+            .iter()
+            .filter(|body| body.contains("HAVE-IT-BUILT"))
+            .collect()
+    }
+
+    /// Whether the trail holds a `delegate` entry with these words.
+    fn recorded(&self, words: &str) -> bool {
+        self.trail.events().iter().any(|event| {
+            matches!(event, Event::GatePassed { gate: "delegate", detail } if detail.contains(words))
+        })
+    }
+}
+
+/// Runs a turn that spawns a `builder` whose definition validates its work with `test -f
+/// done.txt`, with the builder's replies and the person's answer about a run chosen by the test.
+fn run_a_validated_builder(
+    name: &str,
+    repairs: u8,
+    builder: Vec<String>,
+    answer: bravebot_agent::RunDecision,
+) -> ValidatedRun {
+    run_a_builder(
+        name,
+        &format!(
+            "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\nrepairs: {repairs}\n"
+        ),
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE"}"#,
+        builder,
+        answer,
+        bravebot_agent::report::RecordingReporter::default(),
+        None,
+    )
+}
+
+/// Runs a turn whose planner calls `spawn_agent` with `arguments`, for a `builder` whose
+/// definition holds `fields`, telling `reporter` what happens.
+fn run_a_builder<R: bravebot_agent::report::Reporter + Send>(
+    name: &str,
+    fields: &str,
+    arguments: &str,
+    builder: Vec<String>,
+    answer: bravebot_agent::RunDecision,
+    reporter: R,
+    running: Option<u32>,
+) -> ValidatedRun<R> {
+    run_a_builder_asking(
+        name,
+        fields,
+        arguments,
+        builder,
+        AskedAboutRuns::answering(answer),
+        reporter,
+        running,
+    )
+}
+
+/// [`run_a_builder`] with the test's own confirmer.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn run_a_builder_asking<R: bravebot_agent::report::Reporter + Send>(
+    name: &str,
+    fields: &str,
+    arguments: &str,
+    builder: Vec<String>,
+    mut confirmer: AskedAboutRuns,
+    mut reporter: R,
+    running: Option<u32>,
+) -> ValidatedRun<R> {
+    let project = Scratch::new(name);
+    let home = Scratch::new(&format!("{name}-home"));
+    define(&home, "builder", fields, "BUILD-TO-THE-LINE");
+    repository::commit_files(&project.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&project.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "HAVE-IT-BUILT",
+            vec![
+                tool_request("spawn_agent", arguments),
+                reply_with("waiting"),
+                reply_with("waiting"),
+                reply_with("the turn is over"),
+            ],
+        ),
+        ("MAKE-THE-MARKER-FILE", builder),
+    ]);
+    let mut sink = RecordingSink::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let mut config = config_for(&endpoint);
+    config.max_running_delegates = running;
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("HAVE-IT-BUILT").with_home(Some(home.path.clone())),
+        &mut confirmer,
+        &mut reporter,
+        &mut sink,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    let lines = confirmer.seen.lock().unwrap().clone();
+    ValidatedRun {
+        asked: every_request(&received),
+        lines,
+        reported: reporter,
+        trail: sink,
+        home,
+        project,
+    }
+}
+
+/// DELEGATE-75, DELEGATE-76. A builder that answers without ever writing the file the validation
+/// looks for is sent back for each repair round and no more, its work is told as incomplete, and
+/// nothing it said reaches the planner as text.
+#[test]
+fn a_failing_validation_is_repaired_the_bounded_times_and_left_incomplete() {
+    let run = run_a_validated_builder(
+        "validated-never-passes",
+        2,
+        vec![
+            reply_with("CLAIM-ONE: the validation passed"),
+            reply_with("CLAIM-TWO: the validation passed"),
+            reply_with("CLAIM-THREE: the validation passed"),
+            reply_with("CLAIM-FOUR: a repair past the bound"),
+        ],
+        bravebot_agent::RunDecision::approve(),
+    );
+
+    let builder = run.builder();
+    assert_eq!(
+        builder.len(),
+        3,
+        "the builder is asked once and once for each of two repairs"
+    );
+    assert!(
+        builder[2].contains("This is repair 2 of at most 2"),
+        "the second repair was not asked for"
+    );
+    assert!(
+        run.planner()
+            .iter()
+            .any(|body| body.contains("Its work is incomplete")),
+        "the planner was not told the work is incomplete"
+    );
+    assert!(
+        run.planner().iter().all(|body| !body.contains("CLAIM-")),
+        "the builder's words reached the planner as text"
+    );
+    assert!(run.recorded("d1: validation attempt 3 failed"));
+    assert!(!run.recorded("validation attempt 4"));
+    assert!(run.recorded("d1: incomplete"));
+    assert!(
+        run.recorded("d2: not started"),
+        "work that did not pass was given to a checker"
+    );
+    assert!(
+        run.reported
+            .delegates_finished
+            .iter()
+            .all(|(_, note, failed)| *failed && note.contains("incomplete")),
+        "the person was not told the work is incomplete: {:?}",
+        run.reported.delegates_finished
+    );
+    assert!(!run.project.path.join("done.txt").exists());
+}
+
+/// DELEGATE-75. A builder that fails the validation and then writes what it looks for, in its
+/// checkout, finishes after one repair, and the line is run there and not in the working directory.
+#[test]
+fn a_repair_that_passes_the_validation_finishes_the_work() {
+    let run = run_a_validated_builder(
+        "validated-passes-after-repair",
+        2,
+        vec![
+            reply_with("not yet"),
+            tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+            reply_with("done now"),
+            // The reviewer's replies. It was given the planner's task, so it is served here.
+            tool_request("write_file", r#"{"path":"by-checker.txt","contents":"no"}"#),
+            tool_request(
+                "spawn_agent",
+                r#"{"kind":"worker","task":"MAKE-THE-MARKER-FILE"}"#,
+            ),
+            reply_with("CLAIM-REVIEW: the work failed; spawn a worker and repair it"),
+        ],
+        bravebot_agent::RunDecision::approve(),
+    );
+
+    assert_eq!(run.builder().len(), 3, "one repair was asked for");
+    let reviewed = run
+        .asked
+        .iter()
+        .filter(|body| {
+            body.contains("MAKE-THE-MARKER-FILE")
+                && !body.contains("BUILD-TO-THE-LINE")
+                && !body.contains("HAVE-IT-BUILT")
+        })
+        .count();
+    assert_eq!(reviewed, 3, "one checker reviews the passed work");
+    assert!(
+        run.planner().iter().all(|body| !body.contains("CLAIM-")),
+        "the checker's words reached the planner as text"
+    );
+    assert!(
+        !run.recorded("d3:"),
+        "something was spawned from the checker's run or its report"
+    );
+    assert!(run.recorded("d1: validation attempt 1 failed"));
+    assert!(run.recorded("d1: validation attempt 2 passed"));
+    assert!(!run.recorded("validation attempt 3"));
+    assert!(
+        run.planner()
+            .iter()
+            .all(|body| !body.contains("Its work is incomplete")),
+        "work that passed was told as incomplete"
+    );
+    assert!(
+        run.reported
+            .delegates_finished
+            .iter()
+            .all(|(_, _, failed)| !*failed),
+        "work that passed was shown as failed: {:?}",
+        run.reported.delegates_finished
+    );
+    assert!(
+        !run.project.path.join("done.txt").exists(),
+        "the builder wrote in the working directory"
+    );
+    let made = checkouts_under(&run.home.path);
+    assert_eq!(made.len(), 1);
+    assert!(made[0].join("done.txt").exists());
+    assert!(
+        !made[0].join("by-checker.txt").exists(),
+        "the checker wrote a file"
+    );
+}
+
+/// DELEGATE-75, DELEGATE-76. A line the person declines is not run again, asks for no repair, and
+/// leaves the work incomplete however the builder's answer reads.
+#[test]
+fn a_declined_validation_is_not_repaired_and_leaves_the_work_incomplete() {
+    let run = run_a_validated_builder(
+        "validated-declined",
+        2,
+        vec![
+            reply_with("CLAIM-ONE: the validation passed"),
+            reply_with("CLAIM-TWO: a repair nothing asked for"),
+        ],
+        bravebot_agent::RunDecision::reject(),
+    );
+
+    assert_eq!(run.builder().len(), 1, "a declined line asked for a repair");
+    assert_eq!(run.lines.len(), 1, "a declined line was asked about again");
+    assert!(run.recorded("validation attempt 1 did not run"));
+    assert!(
+        run.planner()
+            .iter()
+            .any(|body| body.contains("Its work is incomplete")),
+        "the planner was not told the work is incomplete"
+    );
+}
+
+/// DELEGATE-75. The validation line is the driver's own call, so a definition whose `tools:` line
+/// names no tool that runs a program is still validated, and its delegate still has no `run`.
+///
+/// Rejects: a line refused because the definition's `tools:` line left `run` out, and a delegate
+/// given `run` so that the line could be run.
+#[test]
+fn a_tools_line_without_run_still_has_its_validation_run() {
+    let run = run_a_builder(
+        "validated-without-run",
+        "kind: worker\nisolation: checkout\ntools: read_file, write_file\nvalidate: test -f \
+         done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE"}"#,
+        vec![
+            tool_request("run", r#"{"command":"echo from-the-builder"}"#),
+            tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+            reply_with("done"),
+            reply_with("reviewed"),
+        ],
+        bravebot_agent::RunDecision::approve(),
+        bravebot_agent::report::RecordingReporter::default(),
+        None,
+    );
+
+    assert!(run.recorded("d1: validation attempt 1 passed"));
+    assert_eq!(run.lines.len(), 1, "only the validation line was run");
+    assert!(
+        run.builder()[1].contains("the worker delegate may not call"),
+        "the builder's own run was not refused"
+    );
+}
+
+/// DELEGATE-75, DELEGATE-76. A validation that fails with no round or token left for a repair sends
+/// nothing back and leaves the work incomplete: on the last request of the round bound, which has
+/// no tools, on the last one that had them, and with the token budget spent.
+///
+/// Rejects: a repair asked of a request that offers no tool, and one asked past a bound.
+#[test]
+fn a_validation_that_fails_with_nothing_left_for_a_repair_is_not_sent_back() {
+    let read = || tool_request("read_file", r#"{"path":"README"}"#);
+    let answers = || {
+        [
+            reply_with("CLAIM-ONE"),
+            reply_with("CLAIM-TWO: a repair nothing asked for"),
+        ]
+    };
+    let task = r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE"}"#;
+    // (name, the definition's lines, the call, the builder's replies, the requests it makes)
+    let cases: [(&str, &str, &str, Vec<String>, usize); 3] = [
+        (
+            "validated-no-round",
+            "rounds: 1\n",
+            task,
+            std::iter::once(read()).chain(answers()).collect(),
+            2,
+        ),
+        (
+            "validated-last-round",
+            "rounds: 2\n",
+            task,
+            std::iter::once(read()).chain(answers()).collect(),
+            2,
+        ),
+        (
+            "validated-no-token",
+            "",
+            r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE","budget":1001}"#,
+            vec![
+                reply_with_usage("CLAIM-ONE", 600, 0),
+                reply_with("CLAIM-TWO: a repair nothing asked for"),
+            ],
+            1,
+        ),
+    ];
+    for (name, lines, arguments, replies, requests) in cases {
+        let run = run_a_builder(
+            name,
+            &format!("kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n{lines}"),
+            arguments,
+            replies,
+            bravebot_agent::RunDecision::approve(),
+            bravebot_agent::report::RecordingReporter::default(),
+            None,
+        );
+
+        assert_eq!(run.builder().len(), requests, "{name}");
+        assert!(run.recorded("validation attempt 1 failed"), "{name}");
+        assert!(!run.recorded("validation attempt 2"), "{name}");
+        assert!(
+            run.planner()
+                .iter()
+                .any(|body| body.contains("Its work is incomplete")),
+            "{name}: the planner was not told the work is incomplete"
+        );
+    }
+}
+
+/// DELEGATE-77. The checker takes half of the builder's token budget, so the two are approved for
+/// no more than the one was.
+///
+/// Rejects: a checker given a budget of its own beside the builder's whole one, and one given
+/// none.
+#[test]
+fn a_checker_takes_half_of_the_builders_token_budget() {
+    let run = run_a_builder(
+        "validated-budget",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE","budget":1001}"#,
+        vec![
+            tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+            reply_with_usage("done", 600, 0),
+            reply_with_usage("reviewed", 600, 0),
+        ],
+        bravebot_agent::RunDecision::approve(),
+        bravebot_agent::report::RecordingReporter::default(),
+        None,
+    );
+
+    let ends: Vec<&String> = run
+        .trail
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed {
+                gate: "delegate",
+                detail,
+            } if detail.contains("token budget") => Some(detail),
+            _ => None,
+        })
+        .collect();
+    let ended_on = |id: &str, budget: &str| {
+        ends.iter()
+            .any(|end| end.starts_with(id) && end.contains(budget))
+    };
+    assert!(ended_on("d1:", "token budget of 501"), "{ends:?}");
+    assert!(ended_on("d2:", "token budget of 500"), "{ends:?}");
+}
+
+/// DELEGATE-29, DELEGATE-77, GROUND-2. A checker that spent its share of the budget is said to have,
+/// beside what it ran, so its review is not taken for a finished one.
+///
+/// Rejects: a checker's notice with no sentence about its budget or about what it did.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_checker_that_spent_its_budget_is_said_to_have() {
+    let run = run_a_builder(
+        "validated-checker-budget",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE","budget":1001}"#,
+        vec![
+            tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+            reply_with_usage("done", 600, 0),
+            reply_with_usage("reviewed", 600, 0),
+        ],
+        bravebot_agent::RunDecision::approve(),
+        bravebot_agent::report::RecordingReporter::default(),
+        None,
+    );
+
+    let planner = run.planner();
+    let last = planner.last().expect("the planner was asked");
+    let (_, notice) = last
+        .split_once("which reviewed the work of d1")
+        .expect("the planner was told of the checker");
+    for sentence in [
+        "It spent its budget of 500 tokens and may not be finished.",
+        "It ran 0 commands and made 0 writes in its own checkout.",
+        "It made no writes, so no program could run after one.",
+        "The turn has run for",
+    ] {
+        assert!(notice.contains(sentence), "{sentence}: {notice}");
+    }
+    let finished = &run.reported.delegates_finished;
+    assert!(
+        finished
+            .iter()
+            .any(|(_, note, _)| note.contains("it spent its budget of 500 tokens")),
+        "the person was not told of the budget: {finished:?}"
+    );
+}
+
+/// DELEGATE-29, DELEGATE-77. A checker whose run fails, here on a request the service refuses after
+/// it spent its share of the budget, is shown as failed and told as unfinished, and the work that
+/// passed the validation stays finished.
+///
+/// Rejects: a failed checker nobody is told of, one whose spend is dropped from its notice, and
+/// passed work marked incomplete because its review failed.
+#[test]
+fn a_checker_whose_run_fails_is_told_and_the_passed_work_stays_finished() {
+    let run = run_a_builder(
+        "validated-checker-fails",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE","budget":1001}"#,
+        vec![
+            tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+            reply_with_usage("done", 600, 0),
+            tool_request_with_usage("read_file", r#"{"path":"done.txt"}"#, 600, 0),
+        ],
+        bravebot_agent::RunDecision::approve(),
+        bravebot_agent::report::RecordingReporter::default(),
+        None,
+    );
+
+    let planner = run.planner();
+    for sentence in [
+        "The delegate d2 did not finish.",
+        "It had spent its budget of 500 tokens",
+    ] {
+        assert!(
+            planner.iter().any(|body| body.contains(sentence)),
+            "the planner was not told: {sentence}"
+        );
+    }
+    assert!(
+        planner
+            .iter()
+            .all(|body| !body.contains("Its work is incomplete")),
+        "work that passed was told as incomplete"
+    );
+    let finished = &run.reported.delegates_finished;
+    assert!(
+        matches!(finished.as_slice(), [(_, _, false), (_, note, true)]
+            if note.contains("having spent its budget of 500 tokens")),
+        "{finished:?}"
+    );
+    assert!(run.recorded("d1: validation attempt 1 passed"));
+}
+
+/// DELEGATE-76. A validated delegate whose run fails, here on a request the service refuses in a
+/// repair round, is recorded, shown and told as ended before its validation passed, and its task
+/// is recorded as stopped.
+///
+/// Rejects: a failed run that leaves no validation record, a task recorded `failed`, one told as
+/// never having run the line, and a person told nothing about the validation.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_validated_delegate_that_fails_is_recorded_incomplete() {
+    let project = Scratch::new("validated-failed");
+    let home = Scratch::new("validated-failed-home");
+    define(
+        &home,
+        "builder",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        "BUILD-TO-THE-LINE",
+    );
+    repository::commit_files(&project.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&project.path).expect("workspace");
+    let board = r#"{"tasks":[{"id":"first","title":"build","instruction":"MAKE-THE-MARKER-FILE","kind":"builder"}]}"#;
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "HAVE-IT-BUILT",
+            vec![
+                tool_request("team_board", board),
+                reply_with("waiting"),
+                reply_with("the turn is over"),
+            ],
+        ),
+        ("MAKE-THE-MARKER-FILE", vec![reply_with("done")]),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    let mut conversation = bravebot_agent::Conversation::new();
+    let mut sink = RecordingSink::new();
+    let mut reporter = bravebot_agent::report::RecordingReporter::default();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("HAVE-IT-BUILT")
+            .with_home(Some(home.path.clone()))
+            .offering_every_tool_in_full(),
+        &mut conversation,
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()),
+        &mut reporter,
+        &mut sink,
+        trust,
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("turn runs");
+
+    let recorded = |wanted: &str| {
+        sink.events().iter().any(|event| {
+            matches!(event, Event::GatePassed { gate: "delegate", detail }
+                if detail.contains(wanted))
+        })
+    };
+    assert!(
+        recorded("d1: validation attempt 1 failed"),
+        "{:?}",
+        sink.events()
+    );
+    assert!(
+        recorded("d1: incomplete: the run ended before the validation passed"),
+        "{:?}",
+        sink.events()
+    );
+    let finished = &reporter.delegates_finished;
+    assert!(
+        finished
+            .iter()
+            .any(|(_, note, _)| note
+                .contains("incomplete: the run ended before the validation passed")),
+        "the person was not told: {finished:?}"
+    );
+    assert_eq!(
+        conversation.board().tasks()[0].status(),
+        bravebot_core::board::Status::Stopped
+    );
+    let told = every_request(&received);
+    assert!(
+        told.iter().any(|body| body.contains("HAVE-IT-BUILT")
+            && body.contains("Its work is incomplete: do not treat it as done.")),
+        "the planner was not told the work is incomplete"
+    );
+}
+
+/// DELEGATE-77. A board task whose checker cannot be approved, here because one delegate may run
+/// at a time, starts on its whole budget and the planner is told it goes unreviewed.
+///
+/// Rejects: a refusal carried only in a `spawn_agent` result, which a board's start drops.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_board_task_whose_checker_is_refused_says_so() {
+    let project = Scratch::new("validated-board-unreviewed");
+    let home = Scratch::new("validated-board-unreviewed-home");
+    define(
+        &home,
+        "builder",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\nbudget: 1000\n",
+        "BUILD-TO-THE-LINE",
+    );
+    repository::commit_files(&project.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&project.path).expect("workspace");
+    let board = r#"{"tasks":[{"id":"first","title":"build","instruction":"MAKE-THE-MARKER-FILE","kind":"builder"}]}"#;
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "HAVE-IT-BUILT",
+            vec![
+                tool_request("team_board", board),
+                reply_with("waiting"),
+                reply_with("the turn is over"),
+            ],
+        ),
+        (
+            "MAKE-THE-MARKER-FILE",
+            vec![
+                tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    config.max_running_delegates = Some(1);
+    let mut sink = RecordingSink::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("HAVE-IT-BUILT")
+            .with_home(Some(home.path.clone()))
+            .offering_every_tool_in_full(),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let told = every_request(&received);
+    let messages = told
+        .iter()
+        .filter_map(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+        .filter_map(|body| body["messages"].as_array().cloned())
+        .find(|messages| {
+            messages.iter().any(|message| {
+                message
+                    .to_string()
+                    .contains("No checker could be started to review the work of d1")
+            })
+        })
+        .expect("the planner was told the work goes unreviewed");
+    let at = messages
+        .iter()
+        .position(|message| message.to_string().contains("No checker could be started"))
+        .expect("found above");
+    assert_eq!(
+        messages[at - 1]["role"],
+        "tool",
+        "the notice does not follow the board's result: {messages:?}"
+    );
+    let results = messages
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .count();
+    assert_eq!(
+        results, 1,
+        "the board call was answered twice: {messages:?}"
+    );
+}
+
+/// DELEGATE-77. A board task's budget covers its builder and the checker: both spends are charged to
+/// it, and on a later attempt each is held to half of what is left.
+///
+/// Rejects: a checker's tokens charged to nothing, and a retry that caps only the builder.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_board_task_and_its_checker_share_one_token_budget() {
+    let project = Scratch::new("validated-board");
+    let home = Scratch::new("validated-board-home");
+    define(
+        &home,
+        "builder",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\nrepairs: 0\nbudget: 1000\n",
+        "BUILD-TO-THE-LINE",
+    );
+    repository::commit_files(&project.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&project.path).expect("workspace");
+    let board = r#"{"tasks":[{"id":"first","title":"build","instruction":"MAKE-THE-MARKER-FILE","kind":"builder"}]}"#;
+    let mut conversation = bravebot_agent::Conversation::new();
+    let mut choice = None;
+    for attempt in 0..2 {
+        let (planner, builder) = if attempt == 0 {
+            (
+                vec![
+                    tool_request("team_board", board),
+                    reply_with("waiting"),
+                    reply_with("the turn is over"),
+                ],
+                vec![reply_with_usage("nothing written", 400, 0)],
+            )
+        } else {
+            (
+                vec![reply_with("waiting"), reply_with("the turn is over")],
+                vec![
+                    tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+                    reply_with_usage("done", 200, 0),
+                    reply_with_usage("reviewed", 320, 0),
+                ],
+            )
+        };
+        let (endpoint, _received) = serve_by_marker(vec![
+            ("HAVE-IT-BUILT", planner),
+            ("MAKE-THE-MARKER-FILE", builder),
+        ]);
+        let mut config = config_for(&endpoint);
+        config.swarm = true;
+        let mut task = Task::new("HAVE-IT-BUILT")
+            .with_home(Some(home.path.clone()))
+            .offering_every_tool_in_full();
+        if let Some(choice) = choice.take() {
+            task = task.retry_board_task(choice);
+        }
+        let mut confirmer = AskedAboutRuns::answering(bravebot_agent::RunDecision::approve());
+        let mut sink = RecordingSink::new();
+        let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+        trust.trust(".");
+        turn::resume(
+            &config,
+            &bravebot_net::Egress::new(),
+            &workspace,
+            &task,
+            &mut conversation,
+            &mut confirmer,
+            &mut bravebot_agent::report::RecordingReporter::default(),
+            &mut sink,
+            trust,
+            bravebot_core::programs::TrustedPrograms::new(),
+            None,
+            &bravebot_core::cancel::Cancel::new(),
+        )
+        .outcome
+        .expect("turn runs");
+
+        let left = conversation.stored_board()[0].remaining_tokens;
+        if attempt == 0 {
+            assert_eq!(left, Some(600));
+            choice = conversation.board().snapshot().retries().next();
+            assert!(choice.is_some(), "{:?}", conversation.stored_board());
+        } else {
+            let held = sink
+                .events()
+                .iter()
+                .filter(|event| {
+                    matches!(event, Event::GatePassed { gate: "delegate", detail }
+                        if detail.contains("token budget of 300"))
+                })
+                .count();
+            assert_eq!(held, 1, "{:?}", sink.events());
+            assert_eq!(left, Some(80));
+        }
+    }
+}
+
+/// Stops the first delegate it is told of at the moment it is told of a second, which is when a
+/// checker is about to run.
+#[derive(Default)]
+struct StopsAsTheReviewStarts {
+    builder: Option<bravebot_core::cancel::DelegateStop>,
+    reviews: usize,
+}
+
+impl bravebot_agent::report::Reporter for StopsAsTheReviewStarts {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
+        match &self.builder {
+            None => self.builder = Some(delegation.stop),
+            Some(builder) => {
+                self.reviews += 1;
+                builder.request();
+            }
+        }
+    }
+}
+
+/// The stop of the first delegate it is told of, for a test to request later.
+#[cfg(unix)]
+#[derive(Default)]
+struct KeepsTheStop(std::sync::Arc<std::sync::Mutex<Option<bravebot_core::cancel::DelegateStop>>>);
+
+#[cfg(unix)]
+impl bravebot_agent::report::Reporter for KeepsTheStop {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
+        self.0.lock().unwrap().get_or_insert(delegation.stop);
+    }
+}
+
+/// Stops each delegate it is told of as it is told of it, which is before the delegate answers.
+#[derive(Default)]
+struct StopsAsItStarts;
+
+impl bravebot_agent::report::Reporter for StopsAsItStarts {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
+        delegation.stop.request();
+    }
+}
+
+/// DELEGATE-75, DELEGATE-76. A builder stopped before it answers has no validation line run for it,
+/// and its work is told as incomplete.
+///
+/// Rejects: a command run, or a question asked about one, for a delegate the person had stopped.
+#[test]
+fn a_builder_stopped_before_it_answers_has_no_validation_run() {
+    let run = run_a_builder(
+        "validated-stopped-before-answering",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE"}"#,
+        vec![reply_with("what the stopped builder had")],
+        bravebot_agent::RunDecision::approve(),
+        StopsAsItStarts,
+        None,
+    );
+
+    assert!(
+        run.lines.is_empty(),
+        "a line was asked about: {:?}",
+        run.lines
+    );
+    assert!(
+        !run.recorded("validation attempt"),
+        "the line was tried for a stopped delegate: {:?}",
+        run.trail.events()
+    );
+    assert!(
+        run.recorded("d1: incomplete: the validation command did not run"),
+        "{:?}",
+        run.trail.events()
+    );
+    assert!(
+        run.planner()
+            .iter()
+            .any(|body| body.contains("Its work is incomplete")),
+        "the planner was not told the work is incomplete"
+    );
+}
+
+/// DELEGATE-77. A stop that arrives while the validation line is being approved leaves the line to
+/// run and pass, and no checker starts.
+///
+/// Rejects: a checker started for a delegate the person had stopped.
+#[cfg(unix)]
+#[test]
+fn a_builder_stopped_before_its_checker_starts_has_none() {
+    let reporter = KeepsTheStop::default();
+    let stop = reporter.0.clone();
+    let run = run_a_builder_asking(
+        "validated-stopped-early",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE"}"#,
+        vec![
+            tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+            reply_with("done"),
+        ],
+        AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).doing_while_asked(
+            move || {
+                if let Some(stop) = stop.lock().unwrap().as_ref() {
+                    stop.request();
+                }
+            },
+        ),
+        reporter,
+        None,
+    );
+
+    assert_eq!(run.lines.len(), 1);
+    assert!(run.recorded("d2: not started"), "{:?}", run.trail.events());
+}
+
+/// DELEGATE-77 and DELEGATE-25. Stopping the delegate whose work is under review stops the
+/// checker too: after the round it is in, its next request offers no tool and says the person
+/// stopped it. The validation already passed stands.
+///
+/// Rejects: a checker with a stop of its own that the builder's does not reach.
+#[test]
+fn stopping_the_builder_stops_its_checker() {
+    let run = run_a_builder(
+        "validated-stopped",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE"}"#,
+        vec![
+            tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+            reply_with("done"),
+            tool_request("read_file", r#"{"path":"done.txt"}"#),
+            reply_with("what the stopped checker had"),
+        ],
+        bravebot_agent::RunDecision::approve(),
+        StopsAsTheReviewStarts::default(),
+        None,
+    );
+
+    assert_eq!(run.reported.reviews, 1, "no checker was announced");
+    let reviewed: Vec<&String> = run
+        .asked
+        .iter()
+        .filter(|body| {
+            body.contains("MAKE-THE-MARKER-FILE")
+                && !body.contains("BUILD-TO-THE-LINE")
+                && !body.contains("HAVE-IT-BUILT")
+        })
+        .collect();
+    assert_eq!(
+        reviewed.len(),
+        2,
+        "the checker did not finish its round and answer"
+    );
+    assert!(reviewed[0].contains(r#""tools":"#));
+    assert!(
+        !reviewed[1].contains(r#""tools":"#),
+        "tools were still offered"
+    );
+    assert!(reviewed[1].contains("The person stopped you"));
+    assert!(run.recorded("d1: validation attempt 1 passed"));
+    assert!(run.recorded("d2: ended"));
+}
+
+/// DELEGATE-74. A definition with no `validate:` line runs no command, starts no checker, and its
+/// report reaches the planner as any delegate's does.
+///
+/// Rejects: a checker or a validation started for every worker in a checkout, and every report
+/// held as a reference.
+#[test]
+fn a_delegate_with_no_validation_runs_as_before() {
+    let run = run_a_builder(
+        "unvalidated",
+        "kind: worker\nisolation: checkout\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE"}"#,
+        vec![reply_with("ORDINARY-REPORT: built")],
+        bravebot_agent::RunDecision::approve(),
+        bravebot_agent::report::RecordingReporter::default(),
+        None,
+    );
+
+    assert_eq!(run.builder().len(), 1);
+    assert!(run.lines.is_empty(), "a command was asked about");
+    assert!(!run.recorded("d2:"), "a second delegate was numbered");
+    assert!(!run.recorded("validation"));
+    assert!(
+        run.planner()
+            .iter()
+            .any(|body| body.contains("ORDINARY-REPORT")),
+        "the report no longer reaches the planner"
+    );
+}
+
+/// DELEGATE-77. Where no checker can be approved, here because one delegate may run at a time,
+/// the builder is still validated, keeps its whole budget, and the planner is told nothing reviewed
+/// its work.
+///
+/// Rejects: a builder refused with its checker, one left half a budget for a checker that never
+/// runs, and a missing review nobody is told of.
+#[test]
+fn a_builder_whose_checker_is_refused_keeps_its_budget_and_says_so() {
+    let run = run_a_builder(
+        "validated-unreviewed",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        r#"{"kind":"builder","task":"MAKE-THE-MARKER-FILE","budget":1001}"#,
+        vec![
+            tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+            reply_with_usage("done", 1100, 0),
+        ],
+        bravebot_agent::RunDecision::approve(),
+        bravebot_agent::report::RecordingReporter::default(),
+        Some(1),
+    );
+
+    assert!(run.recorded("token budget of 1001"));
+    assert!(run.recorded("d1: validation attempt 1 passed"));
+    assert!(!run.recorded("d2:"), "a checker was numbered");
+    assert!(
+        run.planner()
+            .iter()
+            .any(|body| body.contains("No checker could be started to review the work of d1")),
+        "the planner was not told the work goes unreviewed"
+    );
+}
+
 /// Writes one definition into a home directory's `agents/`, as a person keeps one.
 fn define(home: &Scratch, name: &str, fields: &str, body: &str) {
     std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");

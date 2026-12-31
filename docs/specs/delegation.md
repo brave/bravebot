@@ -2014,7 +2014,8 @@ A file with another name outside the limit is refused as the file is, and where 
 other names gave up while a limit is in force the write is refused, as is a write whose name lands
 on a name that is not UTF-8, which no limit can cover. A program the delegate runs is not, since
 what it opens is its own business, so a definition
-that must keep source out of reach leaves `run` out of its `tools:` line. A turn the person
+that must keep source out of reach leaves `run` out of its `tools:` line and names no `validate:`
+line, whose command the driver runs whatever that line says ([DELEGATE-75](#DELEGATE-75)). A turn the person
 addresses to a definition with `/agent` is their own and is not held to the line
 ([ADDRESS-7](addressing-a-definition.md#ADDRESS-7) narrows it by the tools the definition names). A delegate's
 memory notes are files like any other: a limit that does not name `.bravebot/memory/**` refuses
@@ -4005,6 +4006,96 @@ delegate is lost if the session ends, which is not a resume: a delegate that exi
 `verified-by: bravebot_agent::tools::tests::need_input::a_blank_long_or_late_question_is_refused_and_opens_nothing`
 `verified-by: bravebot_agent::turn::a_delegate_of_a_delegate_asks_only_its_direct_parent`
 `verified-by: bravebot_agent::turn::a_planner_reply_that_leaves_a_shown_question_unanswered_declines_it_so_the_delegate_goes_on`
+
+## A fixed validation
+
+<a id="DELEGATE-74"></a>
+### DELEGATE-74: a person's own definition may name one command that validates its delegate's work
+
+A `validate:` line holds one command line, and `repairs:` the most times a failure sends the
+delegate back: 0 to 5, 2 where the line is absent. A file whose lines are not those is skipped,
+including one with a `repairs:` line that cannot stand and no `validate:` beside it. The
+lines are read only from a definition in the person's own directory: a project's or a plugin's
+loads without them and says so. They apply only to a `worker` with `isolation: checkout` and no
+answer shape; any other definition loads without them and says so. A later definition of the same
+name that names none keeps the earlier one. No `spawn_agent` argument sets or changes them. A
+delegate with a validation is given no goal, and a call that names one for it is refused. Where a
+later definition leaves a validation unable to apply, the person is told.
+
+`verified-by: bravebot_agent::agents::repairs_beyond_the_bound_are_not_a_validation`
+`verified-by: bravebot_agent::agents::a_validation_that_cannot_be_read_skips_the_file`
+`verified-by: bravebot_core::delegate::a_command_of_more_than_one_line_is_not_a_validation`
+`verified-by: bravebot_agent::agents::a_builder_definition_reads_its_validation`
+`verified-by: bravebot_agent::agents::a_validation_is_dropped_where_the_file_may_not_declare_one`
+`verified-by: bravebot_agent::agents::a_validation_a_later_definition_leaves_unable_to_apply_is_said`
+`verified-by: bravebot_agent::turn::a_delegate_with_no_validation_runs_as_before`
+`verified-by: bravebot_core::policy::a_validated_delegate_takes_no_goal`
+
+<a id="DELEGATE-75"></a>
+### DELEGATE-75: the driver runs the command, and only its exit status and counts decide what follows
+
+When the delegate answers, the driver runs the line as a `run` call at the root of the delegate's
+checkout, under the permission rules, confinement and question of any `run` call. The line is the
+driver's call, not the delegate's, so the definition's `tools:` line does not apply to it: a
+definition that leaves `run` out has its line run all the same. Where leaving it out also leaves
+the delegate without the capability to run a program, the delegate gate lends it to that one call,
+if the run starting the delegate holds it. The delegate holds it at no other time, and nothing it
+starts is given it. It is not a hook
+([HOOK-6](hooks.md#HOOK-6)). A pass finishes the delegate. A failure sends it back with a fixed
+sentence and the output as a reference, until the repairs are used or no round with tools or no
+token is left. A
+line that reaches no exit status, because it was refused, declined or stopped, is not run again.
+Nothing the command printed and nothing the delegate answered is read to decide any of this.
+
+`verified-by: bravebot_agent::turn::delegate_validation::a_line_with_no_exit_status_is_not_a_pass`
+`verified-by: bravebot_agent::turn::delegate_validation::a_line_that_exited_non_zero_is_a_failure`
+`verified-by: bravebot_core::policy::a_validation_line_alone_is_lent_a_run_the_tools_line_left_out`
+`verified-by: bravebot_agent::turn::a_tools_line_without_run_still_has_its_validation_run`
+`verified-by: bravebot_agent::turn::a_validation_that_fails_with_nothing_left_for_a_repair_is_not_sent_back`
+
+<a id="DELEGATE-76"></a>
+### DELEGATE-76: work that did not pass is never recorded as finished
+
+A delegate whose validation did not pass, including one that ended before the command ran, is
+recorded `stopped` on the board, so no dependent task starts, and the person and the planner are
+told its work is incomplete. A delegate with a validation whose run fails, or whose thread is
+lost, is recorded and told as one whose run ended before the validation passed, since the command
+may have run and failed in an earlier round. The report of a delegate with a validation is held as a reference
+whatever its label. The trail records each attempt and how the validation ended.
+
+`verified-by: bravebot_agent::turn::a_validated_delegate_that_fails_is_recorded_incomplete`
+`verified-by: bravebot_agent::turn::a_builder_stopped_before_it_answers_has_no_validation_run`
+`verified-by: bravebot_agent::turn::delegate_validation::only_a_pass_leaves_the_work_finished`
+`verified-by: bravebot_agent::turn::a_delegate_whose_validation_did_not_pass_leaves_its_task_stopped`
+
+<a id="DELEGATE-77"></a>
+### DELEGATE-77: work that passed its validation is reviewed by one checker, whose report decides nothing
+
+When the planner spawns a delegate whose definition declares `validate:`, the driver approves one
+built-in `checker` for it in the same call, on the planner's task and half the delegate's token
+budget, and counts it with the tree's delegates. It starts only when the validation passed, by the
+command's exit status, and the delegate was not stopped or the turn cancelled. Otherwise the trail
+records it as not started. It works in the delegate's checkout under the same file labels, starts no
+delegate, is answered no question, and follows the driver's fixed review brief. Stopping the delegate
+stops it. Its report is held as a reference whatever its label, and nothing reads it: it starts no
+repair and no delegate, and changes neither the board nor where the work lands. Where no checker can
+be approved, the delegate still runs, on its whole budget, and the planner is told. A board
+task's remaining tokens cover the pair: both spends are charged to the task, and on a later attempt
+each is held to half of what remains. Where the thread
+the two share stops without handing anything back, the trail records that no review came back.
+
+`verified-by: bravebot_agent::turn::a_repair_that_passes_the_validation_finishes_the_work`
+`verified-by: bravebot_agent::turn::a_failing_validation_is_repaired_the_bounded_times_and_left_incomplete`
+`verified-by: bravebot_agent::turn::a_checker_takes_half_of_the_builders_token_budget`
+`verified-by: bravebot_agent::turn::a_checker_that_spent_its_budget_is_said_to_have`
+`verified-by: bravebot_agent::turn::a_checker_whose_run_fails_is_told_and_the_passed_work_stays_finished`
+`verified-by: bravebot_agent::turn::a_board_task_and_its_checker_share_one_token_budget`
+`verified-by: bravebot_agent::turn::a_builder_stopped_before_its_checker_starts_has_none`
+`verified-by: bravebot_agent::turn::stopping_the_builder_stops_its_checker`
+`verified-by: bravebot_agent::turn::a_builder_whose_checker_is_refused_keeps_its_budget_and_says_so`
+`verified-by: bravebot_agent::turn::a_board_task_whose_checker_is_refused_says_so`
+`verified-by: bravebot_agent::turn::a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were`
+`verified-by: bravebot_core::policy::an_untrusted_run_is_approved_no_reviewer`
 
 ## Known costs
 

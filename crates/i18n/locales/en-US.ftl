@@ -6751,6 +6751,23 @@ delegate-answer-not-owned = { $definition } was skipped: an answer shape is read
 # --answer-shape on the command line named a definition this run does not have, so the shape applies
 # to nothing. The definition is the name typed after the flag. "--answer-shape" is typed and stays.
 delegate-answer-names-no-definition = --answer-shape names { $definition }, which is not a definition this run has, so no answer shape was set for it
+# A definition wrote a validate line but is no worker working in a checkout, so it loaded with no
+# validation. The definition is its file's path. "validate", "kind: worker" and "isolation: checkout"
+# are typed and stay as they are.
+delegate-validation-not-a-builder = { $definition } loaded with no validation: validate needs kind: worker and isolation: checkout
+# A definition wrote a validate line and gave its answer a shape, so it loaded with no validation.
+# The definition is its file's path.
+delegate-validation-with-answer = { $definition } loaded with no validation: a definition that gives its answer a shape is one request with no rounds to repair in
+# A definition outside the person's own ~/.bravebot/agents (a plugin's or the project's) wrote a
+# validate line, so it loaded without it. The definition is its file's path. "validate" and the path
+# are typed and stay as they are.
+delegate-validation-not-owned = { $definition } loaded with no validation: a validate line is read only from a definition in ~/.bravebot/agents
+# A definition's validate or repairs line cannot be read, so the file did not load. The definition is
+# its file's path and the figure is a number. "validate" and "repairs" are typed and stay as they are.
+delegate-validation-not-read = { $definition } was skipped: validate must be one command line, and repairs a whole number from 0 to { $most }
+# A definition wrote both a goal and a validate line, so it loaded with the validation and no goal.
+# The definition is its file's path. "goal" and "validate" are typed and stay as they are.
+delegate-goal-with-validation = { $definition } loaded with no goal: a validated definition is judged by its validate command alone
 # A definition asked for more rounds than its kind may make. The kind is its key's value (reader,
 # checker or worker), left as written because it is typed.
 delegate-rounds-held = { $definition } asks for { $asked } rounds, more than the { $most } a { $kind } may make, so its delegate is given { $most }
@@ -8249,3 +8266,9 @@ layout-refused-form = /layout does not end a session while a form or a confirmat
 cli-layout-needs-a-name = --layout needs the name of a layout: { $names }
 cli-layout-unknown = there is no layout named { $name }; the layouts are { $names }
 cli-layout-not-with = --layout opens the interface with no session begun, so it does not go with { $other }
+delegate-validation-why = Running the definition's validation
+delegate-validation-passed = validation passed after { $repairs } repair rounds
+delegate-validation-out-of-repairs = incomplete: the validation still failed after { $repairs } repair rounds
+delegate-validation-out-of-rounds = incomplete: the validation failed and no rounds or tokens were left for a repair
+delegate-validation-not-run = incomplete: the validation did not run to an exit status
+delegate-validation-run-ended = incomplete: the run ended before the validation passed
