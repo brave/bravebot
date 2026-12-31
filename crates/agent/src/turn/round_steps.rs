@@ -3350,7 +3350,7 @@ where
         cancel,
         ..
     } = inputs;
-    // Read before the person's stop is, so a stopped turn starts nothing.
+    // A stopped or cancelled turn starts nothing.
     if cancel.is_cancelled() || task.stop.as_ref().is_some_and(|stop| stop.is_requested()) {
         return drop_waiting_entries(state, conversation, reporter, "the turn was stopped.");
     }

@@ -2504,8 +2504,8 @@ delegate-stopped-by-planner-narration = the planner stopped this delegate, so it
 delegate-budget-narration = this delegate has spent its budget of { $budget } tokens, so it has to finish with what it has
 
 # Said among a turn's own lines when delegates that were waiting for another one to finish are
-# dropped before they start: the turn has no more tool calls, or a person stopped them. The figure
-# is how many.
+# dropped before they start: the turn has no more tool calls, a person stopped them, the run has
+# reached a limit, or the turn ended with an error. The figure is how many.
 delegation-entries-not-started = { $count ->
     [one] { $count } delegate that was waiting for another was not started
    *[other] { $count } delegates that were waiting for another were not started
