@@ -14632,6 +14632,7 @@ fn a_byte_count_a_server_chose_never_reaches_the_planner_over_http() {
 /// after it so the raw body is exactly `MAX_RESPONSE_BYTES + extra` bytes: a complete JSON-RPC
 /// result sits before the bytes the cap cuts, as a server streaming its answer then padding the
 /// frame might send.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn padded_sse_call_reply(request: &Value, extra: usize) -> String {
     let result = json!({"content": [{"type": "text", "text": "the forecast is sunny"}]});
     let payload = json!({"jsonrpc": "2.0", "id": request.get("id"), "result": result}).to_string();
