@@ -2629,6 +2629,8 @@ struct RecordsEveryQuestion {
     /// Cancels this token as it answers a write, the way a person stopping the run while the
     /// question is on screen does. The answer it gives is still the approval.
     cancels_while_asked_about_a_write: Option<bravebot_core::cancel::Cancel>,
+    /// Cancels this token as it answers a question, after typing what `types` says.
+    cancels_while_asked_a_question: Option<bravebot_core::cancel::Cancel>,
     /// What it types at each question a recipe asks for an input, in order.
     types: Vec<&'static str>,
     /// Every question put to it.
@@ -2765,6 +2767,9 @@ impl bravebot_agent::confirm::Confirmer for RecordsEveryQuestion {
     fn ask_user(&mut self, asking: &bravebot_core::ask::Asking) -> Vec<bravebot_core::ask::Answer> {
         self.asked
             .extend(asking.prompts.iter().map(|prompt| prompt.question.clone()));
+        if let Some(cancel) = &self.cancels_while_asked_a_question {
+            cancel.cancel();
+        }
         self.types
             .iter()
             .map(|typed| bravebot_core::ask::Answer::Typed((*typed).to_string()))
@@ -6483,6 +6488,48 @@ fn a_recipe_run_from_a_session_asks_for_the_inputs_it_was_not_given() {
     assert_eq!(scratch.read_note(), "the note\n");
 }
 
+/// RECIPE-14. A stop while an input question is up ends the run as stopped, although the value was
+/// typed. The regression it rejects is a stopped run going on to put the plan to the person.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_stop_while_an_input_is_asked_for_ends_the_run_before_the_plan_is_put() {
+    let scratch = Recipes::new("asks-stop");
+    scratch.keep("tidy", &tidy());
+    scratch.note("teh note\n");
+    let (config, _received) = processors(&[]);
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let mut asked = RecordsEveryQuestion {
+        types: vec!["note.md"],
+        cancels_while_asked_a_question: Some(cancel.clone()),
+        ..Default::default()
+    };
+    let request = bravebot_agent::recipe::Request::parse("tidy", &[]).expect("a request");
+
+    let outcome = manifest::run(
+        &config,
+        &bravebot_net::Egress::new(),
+        &Workspace::new(scratch.work()).expect("workspace"),
+        &Task::from_recipe(request.asking_for_missing()).with_home(Some(scratch.home())),
+        &mut asked,
+        &mut bravebot_agent::IgnoreReports,
+        &mut RecordingSink::new(),
+        TrustStore::new("/work"),
+        &cancel,
+    );
+
+    let Err(failure) = outcome else {
+        panic!("the run was not stopped");
+    };
+    assert!(
+        matches!(failure, bravebot_agent::TurnError::Cancelled { .. }),
+        "{failure}"
+    );
+    assert_eq!(asked.asked.len(), 1, "{:?}", asked.asked);
+    assert!(asked.plans.is_empty(), "{:?}", asked.plans);
+    assert_eq!(scratch.read_note(), "teh note\n");
+}
+
 /// RECIPE-9. The approval is asked on every run and a refusal stops it. The regression it rejects
 /// is a stored recipe treated as approved because the person wrote it.
 #[test]
@@ -6993,6 +7040,31 @@ fn a_failed_branch_leaves_its_siblings_running_under_all_settled() {
     );
 }
 
+/// RECIPE-11. A branch whose processor fails is a failed branch: under `allSettled` its sibling
+/// still finishes and a write of the slot it was to fill is refused. The regression it rejects is
+/// the processor's failure dropped, which leaves the slot unwritten and unmarked.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_branch_whose_processor_fails_is_marked_under_all_settled() {
+    let scratch = Recipes::new("processor-fails");
+    let mut recipe = two_branches("allSettled", 1);
+    // The sibling's write comes first, so that it lands before the refusal.
+    recipe["steps"].as_array_mut().expect("steps").swap(1, 2);
+    scratch.keep("both", &recipe);
+    scratch.put("first.md", "one\n");
+    scratch.put("second.md", "two\n");
+    // No answer is named for the first branch, so it gets an empty reply twice.
+    let (config, _received) =
+        processors_by_instruction(&[("Rewrite second.", "TWO\n")], 3, 1, None);
+
+    let why = refused(scratch.run(&config, "both", &[], &mut RecordsEveryQuestion::default()));
+
+    assert!(why.contains("the branch that fills it failed"), "{why}");
+    assert!(why.contains("step 6"), "{why}");
+    assert_eq!(scratch.file("second.md").as_deref(), Some("TWO\n"));
+    assert_eq!(scratch.file("first.md").as_deref(), Some("one\n"));
+}
+
 /// RECIPE-10. A branch holds no action and reads nothing from a sibling. The regressions it
 /// rejects are a write that runs beside other work, and a slot read before the branch filling it
 /// has finished.
@@ -7119,7 +7191,8 @@ fn a_repeat_whose_file_never_appears_fails_after_max_passes() {
     assert_eq!(received.try_iter().count(), 2);
 }
 
-/// RECIPE-12. With no `until` the steps run `max` times.
+/// RECIPE-12. With no `until` the steps run `max` times. The person approves a plan saying so, and
+/// the regression it rejects is fewer or more passes, writes included, than they approved.
 #[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_repeat_with_no_condition_runs_max_passes() {
@@ -7297,19 +7370,30 @@ fn a_stop_while_parallel_branches_are_asking_ends_the_run_as_cancelled() {
     ));
     let cancel = bravebot_core::cancel::Cancel::new();
     let (ended, run_ended) = mpsc::channel::<()>();
+    listener.set_nonblocking(true).expect("nonblocking");
     let server = thread::spawn({
         let cancel = cancel.clone();
         move || {
-            // Both requests are held open and never answered.
-            let held: Vec<_> = (0..2)
-                .filter_map(|_| {
-                    let (stream, _) = listener.accept().ok()?;
-                    let mut reader = BufReader::new(stream.try_clone().ok()?);
-                    let mut line = String::new();
-                    reader.read_line(&mut line).ok()?;
-                    Some(stream)
-                })
-                .collect();
+            // Both requests are held open and never answered. A run that sends fewer than two is
+            // stopped at the deadline, and the count below fails the test.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let mut held = Vec::new();
+            while held.len() < 2 && std::time::Instant::now() < deadline {
+                let Ok((stream, _)) = listener.accept() else {
+                    thread::sleep(std::time::Duration::from_millis(10));
+                    continue;
+                };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(20)));
+                let Ok(clone) = stream.try_clone() else {
+                    break;
+                };
+                let mut line = String::new();
+                if BufReader::new(clone).read_line(&mut line).is_err() {
+                    break;
+                }
+                held.push(stream);
+            }
             cancel.cancel();
             let _ = run_ended.recv_timeout(std::time::Duration::from_secs(20));
             held.len()
