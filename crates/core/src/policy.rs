@@ -31547,6 +31547,7 @@ five
         /// anything of the slot, and a description built from where the slot came from.
         #[test]
         #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        #[expect(clippy::too_many_lines, reason = "one hand-over through every refusal")]
         fn a_reference_is_handed_to_a_delegate_without_saying_where_it_came_from() {
             let mut own = a_store_holding(Label::untrusted_public(), "THE-SENDERS-PAGE");
             own.defer(

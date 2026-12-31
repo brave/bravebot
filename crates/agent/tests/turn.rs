@@ -73347,7 +73347,7 @@ fn a_delegate_hands_a_reference_on_to_a_delegate_of_its_own() {
     }
 }
 
-/// DELEGATE-74. A hand-over that fails on a later reference still tells the person which files were
+/// DELEGATE-75. A hand-over that fails on a later reference still tells the person which files were
 /// read for the earlier ones.
 ///
 /// Rejects: a refusal that drops the names of the files already opened.
