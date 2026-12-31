@@ -336,9 +336,9 @@ keeps its display throughout.
 flow rather than a report of it: shown after the fact, or collected and printed at the end, they
 arrive once the code has stopped working. Giving the screen away instead puts them under a display
 that is about to redraw over them, and leaves somebody in a terminal that no longer resembles the
-program they were using. Doing it up front is what keeps it off the request path, where the work has
-begun and nobody is being asked anything. Asking by the model rather than by what is configured
-matters because otherwise a turn served entirely by one backend stops to authenticate against
+program they were using. Doing it up front keeps it off the request path, where the work has begun; a
+session that expires during a turn is [BACKEND-83](#BACKEND-83). Asking by the model rather than by what
+is configured matters because otherwise a turn served entirely by one backend stops to authenticate against
 another it will never call.
 
 **The ChatGPT account starts no sign-in.** A model named `chatgpt/<name>` needs no sign-in before work
@@ -375,6 +375,64 @@ no control character reaches the terminal ([BACKEND-74](#BACKEND-74)).
 `verified-by: bravebot_cli::running::a_turn_on_a_chatgpt_model_with_no_sign_in_ends_naming_the_command_and_stores_nothing`
 `verified-by: bravebot_cli::auth::each_line_the_google_cli_writes_is_shown_with_its_control_characters_drawn`
 `verified-by: bravebot_agent::gcloud::a_sign_in_asked_for_opens_no_browser_for_a_token_already_given_and_checks_one_after_the_login`
+
+<a id="BACKEND-83"></a>
+### BACKEND-83: a turn whose AWS sign-in is refused signs in again and sends the request
+
+Where the credential export for a turn's own request is refused before anything was sent, the terminal
+interface, a session in lines and a one-shot run say that the credentials were refused and name the
+command, run `aws sso login` with what it prints shown as it arrives, and then send the same request
+again. Nothing is asked first, in any permission mode. A one-shot run writes these lines to standard
+error. A sign-in that fails ends the turn with the refusal, which the terminal interface and a one-shot run
+word as [BACKEND-37](#BACKEND-37) does and a session in lines says in the error's own words. It is run once
+until a request is answered.
+
+Each of these three clients also signs in before it starts a turn, or before a line session opens, where a
+session is not good.
+
+In the terminal interface a stop key during the sign-in ends the turn, and the AWS CLI is killed with every
+process in its group. The lines it wrote are drawn on the screen and are not added to the conversation. In a
+session in lines and a one-shot run the AWS CLI stays in bravebot's process group, so Ctrl-C ends both. A
+`cancel` line ([CLI-36](cli.md#CLI-36)) ends the turn when the command returns.
+
+While the sign-in runs in the terminal interface, keys and clicks do what they do during the rest of the
+turn.
+
+A delegate's refused sign-in is not shown: its request path runs `aws sso login` itself and discards what
+the command prints, as the desktop window and ACP do.
+
+None of this happens for a refusal the service returned for a signed request, or for a Bedrock API key
+([BACKEND-77](#BACKEND-77)). The desktop window and ACP do not hold a turn for a sign-in.
+
+**Why.** A session can expire in the middle of a long turn, and ending the turn leaves the person to start it
+again. A sign-in the request path runs on its own discards the URL and code the command prints. Showing them
+needs no question: the sign-in before a turn asks none, and a stop key ends this one. A delegate keeps the
+request path's sign-in, so one whose session expires can still sign in where the session's own model is on
+another account.
+
+**Known cost.** In the terminal interface the AWS CLI leads a process group of its own, so that a stop can
+kill what it forks. A terminal that closes during the sign-in therefore ends the session and leaves
+`aws sso login` running, and so does any other signal that ends bravebot.
+
+`verified-by: bravebot_agent::turn::round_steps::a_refused_aws_sign_in_before_sending_runs_one_sign_in_and_sends_again`
+`verified-by: bravebot_agent::turn::round_steps::a_stop_during_or_before_the_aws_sign_in_sends_nothing_again`
+`verified-by: bravebot_agent::turn::round_steps::a_bedrock_api_key_account_is_not_signed_in`
+`verified-by: bravebot_agent::turn::round_steps::a_refusal_a_sign_in_cannot_mend_runs_no_sign_in`
+`verified-by: bravebot_agent::permission_mode::no_permission_mode_answers_for_the_sign_in`
+`verified-by: bravebot_agent::shared::a_lent_confirmer_passes_the_sign_in_on`
+`verified-by: bravebot_bedrock::credentials::an_unknown_profile_is_not_reported_as_a_refused_sign_in`
+`verified-by: bravebot_cli::running::a_session_in_lines_says_why_and_signs_in_to_aws_again`
+`verified-by: bravebot_cli::running::a_session_in_lines_says_a_failed_aws_sign_in_and_ends_the_turn_with_the_refusal`
+`verified-by: bravebot_cli::running::a_one_shot_run_signs_in_to_aws_again_on_standard_error`
+`verified-by: bravebot_cli::running::a_one_shot_run_ends_with_the_refusal_where_the_aws_sign_in_fails`
+`verified-by: bravebot_cli::running::a_delegates_refused_aws_sign_in_is_not_shown`
+`verified-by: bravebot_cli::acp::acp_runs_aws_sso_login_for_a_turn_it_cannot_show_a_sign_in_for`
+`verified-by: bravebot_tui::remote_confirm::the_sign_in_crosses_and_takes_only_its_own_answer`
+`verified-by: bravebot_tui::app::tests::signing_in::a_line_of_the_sign_in_is_shown_before_it_ends_under_why_it_runs`
+`verified-by: bravebot_tui::app::tests::signing_in::a_stop_key_ends_the_sign_in`
+`verified-by: bravebot_tui::app::tests::signing_in::a_command_and_a_send_now_typed_during_the_sign_in_are_carried_out`
+`verified-by: bravebot_tui::app::tests::signing_in::a_failed_sign_in_says_why_and_does_not_finish`
+`verified-by: bravebot_cli::layering::the_cancellable_aws_sign_in_is_started_by_the_window_and_the_terminal`
 
 <a id="BACKEND-10"></a>
 ### BACKEND-10: asking whether a session is good costs nothing once it is known to be
@@ -6811,7 +6869,7 @@ they stay with the main process, as ChatGPT's URL does ([CHATGPT-16](chatgpt-sig
 CLI left running after a cancel would hold the device authorization open for someone to approve, so a
 cancel kills it rather than asking it to stop.
 
-`verified-by: bravebot_cli::layering::the_cancellable_aws_sign_in_is_started_by_the_window_and_nothing_else`
+`verified-by: bravebot_cli::layering::the_cancellable_aws_sign_in_is_started_by_the_window_and_the_terminal`
 `verified-by: bravebot_bedrock::credentials::a_stop_while_the_cli_waits_kills_it_and_its_worker`
 `verified-by: bravebot_bedrock::credentials::a_stop_before_the_cli_starts_starts_nothing`
 `verified-by: bravebot_bedrock::credentials::a_cli_that_finishes_is_the_answer_whether_or_not_it_succeeded`

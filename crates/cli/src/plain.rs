@@ -2318,6 +2318,34 @@ fn program(request: &RunRequest) -> Vec<String> {
     })
 }
 
+/// Say why an AWS sign-in runs and which command it is, run it, and pass on what it prints as it
+/// arrives, for the clients that write lines (BACKEND-83). True where it finished.
+pub(crate) fn sign_in_saying(
+    request: &bravebot_agent::confirm::SignInRequest,
+    mut say: impl FnMut(String),
+) -> bool {
+    say(crate::progress::printable_lines(t!(
+        sign_in_again_explained
+    )));
+    say(format!(
+        "  {}",
+        crate::progress::printable_lines(&request.command())
+    ));
+    let signed_in = bravebot_agent::backend::Backend::sign_in_to(&request.account, |line| {
+        say(crate::progress::printable_lines(&line));
+    });
+    match signed_in {
+        Ok(()) => true,
+        Err(failure) => {
+            say(t!(
+                cli_notice,
+                notice = crate::progress::printable_lines(&failure.to_string())
+            ));
+            false
+        }
+    }
+}
+
 impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
     fn confirm_write(&mut self, request: &WriteRequest) -> WriteDecision {
         let lines = change(request);
@@ -2548,6 +2576,16 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
     /// input is a refusal, as at every question here.
     fn can_ask_about_a_hook(&self) -> bool {
         true
+    }
+
+    fn can_show_a_sign_in(&self) -> bool {
+        true
+    }
+
+    /// The sign-in runs in this process group, so Ctrl-C ends it as it does the one before the
+    /// first prompt (BACKEND-83).
+    fn sign_in(&mut self, request: &bravebot_agent::confirm::SignInRequest) -> bool {
+        sign_in_saying(request, |line| self.say(&line))
     }
 
     fn confirm_hook(&mut self, request: &bravebot_agent::confirm::HookRequest) -> Decision {

@@ -52,6 +52,9 @@ pub struct Lent<'a, T: ?Sized> {
     /// Whether the lent confirmer puts the question about a plugin's hook to a person, taken before
     /// it was lent for the reason `unasked` is: reading it never waits on another run's question.
     asks_about_hooks: bool,
+    /// Whether the lent confirmer shows a sign-in to a person, taken before it was lent
+    /// for the reason `asks_about_hooks` is (BACKEND-83).
+    shows_a_sign_in: bool,
     /// Whether the lent confirmer puts a MCP server's request for input to a person, and where it
     /// does not, why not, taken before it was lent for the reason `asks_about_hooks` is (SERVERS-28).
     puts_server_questions: Result<(), bravebot_core::policy::NobodyToAsk>,
@@ -112,6 +115,7 @@ impl<'a, T: ?Sized> Lent<'a, T> {
             inner: Mutex::new(inner),
             unasked: None,
             asks_about_hooks: false,
+            shows_a_sign_in: false,
             puts_server_questions: Err(bravebot_core::policy::NobodyToAsk::Headless),
             totals: Mutex::new(Totals::default()),
         }
@@ -125,10 +129,12 @@ impl<'a, T: ?Sized> Lent<'a, T> {
     {
         let unasked = inner.answering_unasked();
         let asks_about_hooks = inner.can_ask_about_a_hook();
+        let shows_a_sign_in = inner.can_show_a_sign_in();
         let puts_server_questions = inner.can_put_a_server_question();
         Self {
             unasked,
             asks_about_hooks,
+            shows_a_sign_in,
             puts_server_questions,
             ..Self::new(inner)
         }
@@ -674,6 +680,18 @@ impl<T: Confirmer + ?Sized> Confirmer for Borrowed<'_, '_, T> {
 
     fn can_ask_about_a_hook(&self) -> bool {
         self.lent.asks_about_hooks
+    }
+
+    fn can_show_a_sign_in(&self) -> bool {
+        self.lent.shows_a_sign_in
+    }
+
+    fn sign_in(&mut self, request: &crate::confirm::SignInRequest) -> bool {
+        self.asked(
+            |_| None,
+            |held| held.sign_in(request),
+            |refuse| refuse.sign_in(request),
+        )
     }
 
     /// What the lent confirmer said when it was lent. Without this a turn's handle would take the
@@ -1759,6 +1777,33 @@ mod tests {
                 "{mode:?} must answer unasked without reaching inner confirmer"
             );
         }
+    }
+
+    /// BACKEND-83: the handle a turn is given passes the sign-in to the confirmer behind it. A
+    /// handle that takes the trait's default says none can be shown, so a session with a person
+    /// at it would run `aws sso login` with the URL and code it prints discarded. A delegate's
+    /// handle passes it on too, and the turn loop is what withholds it from a delegate.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_lent_confirmer_passes_the_sign_in_on() {
+        let mut person = crate::confirm::AnswersHooks::new(crate::confirm::Decision::Reject);
+        person.signing_in = Some(true);
+        let request = crate::confirm::SignInRequest {
+            account: bravebot_config::bedrock::Bedrock::from_provider(
+                "us-east-1".into(),
+                None,
+                Vec::new(),
+            )
+            .expect("a region"),
+        };
+        {
+            let lent = Lent::confirming(&mut person);
+            for mut handle in [lent.turn(), lent.delegate(DelegateId::nth(1))] {
+                assert!(handle.can_show_a_sign_in());
+                assert!(handle.sign_in(&request));
+            }
+        }
+        assert_eq!(person.sign_ins, 2);
     }
 
     /// SERVERS-28, E13, E31: the handle a turn is given forwards what the lent confirmer says about

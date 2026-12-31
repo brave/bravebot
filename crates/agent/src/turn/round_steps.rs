@@ -1871,6 +1871,9 @@ pub(super) struct Retries {
     /// reply the service had already answered (TURN-19). Cleared by an answered request, so a long
     /// turn can come back from more than one, and a second refusal in a row is the turn's failure.
     pub(super) asked_after_a_reply_refused_it: bool,
+    /// Whether a sign-in has been run for the request now failing (BACKEND-83).
+    /// Cleared by an answered request, so a second refusal in a row is the turn's failure.
+    pub(super) signed_in: bool,
     /// Which kinds of ceiling stop the run of stops this request belongs to has asked about
     /// (TURN-7). Each kind is asked about once, so a run of stops costs at most two more requests.
     pub(super) asked_after_a_ceiling_stop: AskedAfterCeilingStops,
@@ -1905,6 +1908,51 @@ impl AskedAfterCeilingStops {
     }
 }
 
+/// Sign the person in to AWS again where this request's credentials were refused before anything
+/// was sent, and say whether the same request is to be sent again (BACKEND-83).
+///
+/// Decided from the closed values the driver put in the diagnosis and from the configuration, so
+/// nothing the CLI or a service wrote reaches it. A refusal the service sent back counts an attempt
+/// and runs no sign-in.
+fn sign_in_again<C: Confirmer + ?Sized>(
+    completion: &Result<Completion, BackendError>,
+    config: &Config,
+    model: &str,
+    retries: &mut Retries,
+    confirmer: Option<&mut C>,
+    cancel: &Cancel,
+    waited: &mut std::time::Duration,
+) -> Result<bool, TurnError> {
+    let Err(error) = completion else {
+        // The next refusal can be signed in for once a request has been answered, and a long
+        // turn can outlive more than one session.
+        retries.signed_in = false;
+        return Ok(false);
+    };
+    if !retries.signed_in
+        && !cancel.is_cancelled()
+        && let Some(confirmer) = confirmer
+        && confirmer.can_show_a_sign_in()
+        && let diagnosis = error.diagnosis()
+        && diagnosis.aws_sign_in
+        && diagnosis.attempts == Some(0)
+        && let Some(account) = crate::backend::Backend::aws_account_to_sign_in(config, model)
+    {
+        retries.signed_in = true;
+        let started = Instant::now();
+        let finished = confirmer.sign_in(&crate::confirm::SignInRequest {
+            account: account.clone(),
+        });
+        *waited += started.elapsed();
+        // A stop pressed during the sign-in is the person ending the turn.
+        if cancel.is_cancelled() {
+            return Err(TurnError::Cancelled { attempts: Some(0) });
+        }
+        return Ok(finished);
+    }
+    Ok(false)
+}
+
 /// Settle a request's result: retry it after a failure the turn may answer for, fail the turn, or
 /// hand back the completion.
 ///
@@ -1914,7 +1962,7 @@ impl AskedAfterCeilingStops {
     clippy::too_many_arguments,
     reason = "the arguments are the failed completion and request, the turn's collaborators and counters, and three flags"
 )]
-pub(super) fn recover_from_failed_request<S: Sink, R: Reporter>(
+pub(super) fn recover_from_failed_request<S: Sink, R: Reporter, C: Confirmer + ?Sized>(
     completion: Result<Completion, BackendError>,
     request: &ChatRequest,
     config: &Config,
@@ -1927,8 +1975,22 @@ pub(super) fn recover_from_failed_request<S: Sink, R: Reporter>(
     may_fall_back: bool,
     may_compact: bool,
     may_call_tools: bool,
+    confirmer: Option<&mut C>,
+    cancel: &Cancel,
+    waited: &mut std::time::Duration,
 ) -> Result<Recovery, TurnError> {
     let model = turn_model.as_deref().unwrap_or(&config.default_model);
+    if sign_in_again(
+        &completion,
+        config,
+        model,
+        retries,
+        confirmer,
+        cancel,
+        waited,
+    )? {
+        return Ok(Recovery::Retry);
+    }
     // A failure the person's fallback model may answer for: the same request goes to it
     // and the rest of the turn runs on it (BACKEND-53). Decided from the category the
     // driver derived from the status, which no reply wrote.
@@ -3678,6 +3740,205 @@ mod tests {
     use bravebot_core::event::RecordingSink;
     use bravebot_core::policy::{ReleasePlan, Routing};
 
+    /// BACKEND-83: a credential export refused before anything was sent is signed in for, and a
+    /// finished sign-in sends the same request again. Without the limit of one sign-in in a row,
+    /// credentials that stay refused would keep running `aws sso login` and never end the turn. A
+    /// sign-in that did not finish leaves nothing to send with, and a refusal that counted an
+    /// attempt is the service's, where the request was already sent.
+    #[test]
+    fn a_refused_aws_sign_in_before_sending_runs_one_sign_in_and_sends_again() {
+        let config = with_an_opus_account(None);
+        let after = |attempts: u32, finishes: bool, retries: &mut Retries| {
+            after_a_refused_export(
+                &config,
+                refused_export(),
+                attempts,
+                finishes,
+                &Cancel::new(),
+                false,
+                retries,
+            )
+        };
+
+        let mut retries = Retries::default();
+        assert_eq!(after(0, true, &mut retries), (Recovered::SentAgain, 1));
+        assert_eq!(after(0, true, &mut retries), (Recovered::Ended, 0));
+        assert_eq!(
+            after(0, false, &mut Retries::default()),
+            (Recovered::Ended, 1)
+        );
+        assert_eq!(
+            after(1, true, &mut Retries::default()),
+            (Recovered::Ended, 0)
+        );
+    }
+
+    /// BACKEND-83: a stop pressed during the sign-in cancels the turn, where reporting the refusal
+    /// would tell a person who stopped it that the turn failed. A turn already stopped runs no
+    /// sign-in, so no browser opens for it.
+    #[test]
+    fn a_stop_during_or_before_the_aws_sign_in_sends_nothing_again() {
+        let config = with_an_opus_account(None);
+        // A stopped sign-in does not finish, and one can finish as the stop lands.
+        for finishes in [false, true] {
+            assert_eq!(
+                after_a_refused_export(
+                    &config,
+                    refused_export(),
+                    0,
+                    finishes,
+                    &Cancel::new(),
+                    true,
+                    &mut Retries::default()
+                ),
+                (Recovered::Cancelled, 1)
+            );
+        }
+
+        let stopped = Cancel::new();
+        stopped.cancel();
+        let (_, sign_ins) = after_a_refused_export(
+            &config,
+            refused_export(),
+            0,
+            true,
+            &stopped,
+            false,
+            &mut Retries::default(),
+        );
+        assert_eq!(sign_ins, 0);
+    }
+
+    /// BACKEND-83: a profile that does not exist is not mended by signing in, so a sign-in would
+    /// send a person to a browser and leave the request refused.
+    #[test]
+    fn a_refusal_a_sign_in_cannot_mend_runs_no_sign_in() {
+        let config = with_an_opus_account(None);
+        let missing = bravebot_bedrock::credentials::CredentialError::NoSuchProfile {
+            profile: "wrok".to_string(),
+            available: vec!["work".to_string()],
+        };
+        assert_eq!(
+            after_a_refused_export(
+                &config,
+                missing,
+                0,
+                true,
+                &Cancel::new(),
+                false,
+                &mut Retries::default()
+            ),
+            (Recovered::Ended, 0)
+        );
+    }
+
+    /// BACKEND-77, BACKEND-83: an account holding a Bedrock API key has no session to sign in to,
+    /// so no sign-in is run even for a failure marked as one a sign-in mends. Its client runs no
+    /// export and marks no refusal of the key, so the failure is handed to the recovery here.
+    #[test]
+    fn a_bedrock_api_key_account_is_not_signed_in() {
+        let config = with_an_opus_account(Some("a-bedrock-key"));
+        assert_eq!(
+            after_a_refused_export(
+                &config,
+                refused_export(),
+                0,
+                true,
+                &Cancel::new(),
+                false,
+                &mut Retries::default()
+            ),
+            (Recovered::Ended, 0)
+        );
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Recovered {
+        SentAgain,
+        Cancelled,
+        Ended,
+    }
+
+    /// The Opus tier on Bedrock, holding `key` as its Bedrock API key where one is given.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn with_an_opus_account(key: Option<&str>) -> Config {
+        use bravebot_config::env_var;
+        Config::from_lookup(|name| match name {
+            env_var::USE_BEDROCK => Some("1".into()),
+            env_var::AWS_REGION => Some("us-west-2".into()),
+            env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+            env_var::BEDROCK_BEARER_TOKEN => key.map(str::to_string),
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9".into()),
+            _ => None,
+        })
+        .expect("config")
+    }
+
+    /// The export the AWS CLI refuses where its session has expired.
+    fn refused_export() -> bravebot_bedrock::credentials::CredentialError {
+        bravebot_bedrock::credentials::CredentialError::Refused {
+            detail: String::new(),
+        }
+    }
+
+    /// Recover from a credential export that failed with `failure` after `attempts`, where the
+    /// sign-in finishes as `finishes` says and `stops` has a stop key cancel `cancel` while it
+    /// runs: what the turn does, and how many sign-ins were run.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn after_a_refused_export(
+        config: &Config,
+        failure: bravebot_bedrock::credentials::CredentialError,
+        attempts: u32,
+        finishes: bool,
+        cancel: &Cancel,
+        stops: bool,
+        retries: &mut Retries,
+    ) -> (Recovered, u32) {
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "ask a model");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::WebFetch]),
+            &mut sink,
+        )
+        .expect("a policy");
+        let mut confirmer = crate::confirm::AnswersHooks::new(crate::confirm::Decision::Reject);
+        confirmer.signing_in = Some(finishes);
+        if stops {
+            let pressed = cancel.clone();
+            confirmer = confirmer.before_answering(move || pressed.cancel());
+        }
+        let error = BackendError::from(bravebot_bedrock::BedrockError::Credentials(failure))
+            .counted(attempts, None, None);
+        let recovered = recover_from_failed_request(
+            Err(error),
+            &ChatRequest::new("opus-arn", vec![Message::user("hello")]),
+            config,
+            &mut policy,
+            &mut Conversation::new(),
+            &mut RecordingReporter::default(),
+            0,
+            &mut Some("opus-arn".to_string()),
+            retries,
+            false,
+            false,
+            true,
+            Some(&mut confirmer),
+            cancel,
+            &mut std::time::Duration::default(),
+        );
+        let recovered = match recovered {
+            Ok(Recovery::Retry) => Recovered::SentAgain,
+            Err(TurnError::Cancelled { .. }) => Recovered::Cancelled,
+            _ => Recovered::Ended,
+        };
+        (recovered, confirmer.sign_ins)
+    }
+
     /// A reporter that keeps the closed value a move to the fallback model is handed, which is what a
     /// front end with words of its own for it is given.
     #[derive(Default)]
@@ -3731,6 +3992,9 @@ mod tests {
             true,
             false,
             true,
+            None::<&mut crate::confirm::Unattended>,
+            &Cancel::new(),
+            &mut std::time::Duration::default(),
         );
         (turn_model, matches!(recovered, Ok(Recovery::Retry)))
     }
@@ -3853,6 +4117,9 @@ mod tests {
                 false,
                 false,
                 true,
+                None::<&mut crate::confirm::Unattended>,
+                &Cancel::new(),
+                &mut std::time::Duration::default(),
             );
             matches!(recovered, Ok(Recovery::Retry))
         };

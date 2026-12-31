@@ -14204,6 +14204,282 @@ fn aws_stand_in(scratch: &Scratch) -> String {
     bin.to_str().expect("a UTF-8 path").to_string()
 }
 
+/// An AWS CLI whose profile gives credentials once, for the check a session makes before its first
+/// prompt, and refuses every export after that. No request is ever signed with them, so nothing
+/// reaches the network. Each command is recorded in `$HOME/aws-calls`.
+#[cfg(unix)]
+const AWS_THAT_EXPIRES_AFTER_ONE_EXPORT: &str = r#"#!/bin/sh
+echo "$1 $2" >> "$HOME/aws-calls"
+case "$1 $2" in
+  "configure list-profiles") printf 'work\n' ;;
+  "sso login") printf 'open the page and enter the code PLACEHOLDER\n' ;;
+  "configure export-credentials")
+    if [ -e "$HOME/aws-expired" ]; then exit 255; fi
+    : > "$HOME/aws-expired"
+    printf '{"Version":1,"AccessKeyId":"placeholder","SecretAccessKey":"placeholder"}\n' ;;
+  *) exit 2 ;;
+esac
+"#;
+
+/// A `PATH` on which `aws` is found first. The system directories follow it, since `script` is found
+/// on the same one.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn found_with_an_aws(scratch: &Scratch, aws: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = aws_stand_in(scratch);
+    let installed = Path::new(&path).join("aws");
+    std::fs::write(&installed, aws).expect("write the stand-in aws");
+    std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755))
+        .expect("make it executable");
+    format!("{path}:/usr/bin:/bin")
+}
+
+/// `configured`, with the Opus tier on Bedrock for a named AWS profile beside it.
+#[cfg(unix)]
+fn with_an_aws_account<'a>(
+    found_on: &'a str,
+    configured: &[(&'a str, &'a str)],
+) -> Vec<(&'a str, &'a str)> {
+    let mut environment = configured.to_vec();
+    environment.extend([
+        ("PATH", found_on),
+        ("BRAVEBOT_USE_BEDROCK", "1"),
+        ("AWS_REGION", "us-east-1"),
+        ("AWS_PROFILE", "work"),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"),
+    ]);
+    environment
+}
+
+/// Run a one-shot prompt with `aws` standing in for the AWS CLI and the Opus tier on Bedrock, and
+/// return both streams and the commands the stand-in was given.
+#[cfg(unix)]
+fn one_shot_with_an_aws_account(scratch: &Scratch, aws: &str) -> (String, String, String) {
+    let found_on = found_with_an_aws(scratch, aws);
+    let output = bravebot_started_in(
+        &scratch.path,
+        &checkout_in(scratch),
+        &with_an_aws_account(&found_on, NOTHING_CONFIGURED),
+        &["-p", "hello"],
+    );
+    let (stdout, stderr) = said(&output);
+    let calls = std::fs::read_to_string(scratch.path.join("aws-calls")).unwrap_or_default();
+    (stdout, stderr, calls)
+}
+
+/// Run `--plain` in a terminal with `aws` standing in for the AWS CLI and the Opus tier on Bedrock
+/// beside what `configured` names, type `answers`, and return the transcript and the commands the
+/// stand-in was given.
+#[cfg(unix)]
+fn in_lines_with_an_aws_account(
+    scratch: &Scratch,
+    aws: &str,
+    configured: &[(&str, &str)],
+    answers: &str,
+) -> (String, String) {
+    let found_on = found_with_an_aws(scratch, aws);
+    let environment = with_an_aws_account(&found_on, configured);
+    let output = in_a_terminal_answering_started_in(
+        &scratch.path,
+        Some(&checkout_in(scratch)),
+        &environment,
+        &["--plain"],
+        answers,
+    );
+    let (transcript, _) = said(&output);
+    let calls = std::fs::read_to_string(scratch.path.join("aws-calls")).unwrap_or_default();
+    (transcript, calls)
+}
+
+/// BACKEND-83: a turn whose AWS sign-in has expired says why, runs `aws sso login` with what it
+/// writes shown, and sends the request again, with nothing to answer. The input holds no answer for
+/// a question, so one that was put would read the end of the input and run no sign-in.
+#[cfg(unix)]
+#[test]
+fn a_session_in_lines_says_why_and_signs_in_to_aws_again() {
+    let scratch = Scratch::new("cli-running-aws-sign-in").with_settings(r#"{"model": "opus"}"#);
+    // Trusts the directory, says one thing and ends the input.
+    let (transcript, calls) = in_lines_with_an_aws_account(
+        &scratch,
+        AWS_THAT_EXPIRES_AFTER_ONE_EXPORT,
+        NOTHING_CONFIGURED,
+        "y\nhello\n\u{4}",
+    );
+
+    let why = transcript.find("the AWS credentials were refused");
+    let command = transcript.find("aws sso login --profile work");
+    let code = transcript.find("enter the code PLACEHOLDER");
+    assert!(
+        why.is_some() && why < command && command < code,
+        "the reason and the command were not said before the code: {transcript}\n{calls}"
+    );
+    assert_eq!(
+        calls.lines().filter(|call| *call == "sso login").count(),
+        1,
+        "{calls}\n{transcript}"
+    );
+    // An export after the sign-in is the held request being sent again. This stand-in refuses it
+    // too, and the second refusal ends the turn.
+    let after = calls.split_once("sso login\n").map(|(_, after)| after);
+    assert!(
+        after.is_some_and(|after| after.contains("configure export-credentials")),
+        "the held request was not sent again: {calls}\n{transcript}"
+    );
+}
+
+/// [`AWS_THAT_EXPIRES_AFTER_ONE_EXPORT`] with a `sso login` that exits without signing in.
+#[cfg(unix)]
+const AWS_THAT_EXPIRES_AND_CANNOT_SIGN_IN: &str = r#"#!/bin/sh
+echo "$1 $2" >> "$HOME/aws-calls"
+case "$1 $2" in
+  "configure list-profiles") printf 'work\n' ;;
+  "sso login") exit 1 ;;
+  "configure export-credentials")
+    if [ -e "$HOME/aws-expired" ]; then exit 255; fi
+    : > "$HOME/aws-expired"
+    printf '{"Version":1,"AccessKeyId":"placeholder","SecretAccessKey":"placeholder"}\n' ;;
+  *) exit 2 ;;
+esac
+"#;
+
+/// BACKEND-83: an `aws sso login` that exits non-zero is followed by what failed, and the turn
+/// ends with the refusal instead of sending the request again. A session that dropped the failure
+/// would leave the person with no reason the sign-in did nothing.
+#[cfg(unix)]
+#[test]
+fn a_session_in_lines_says_a_failed_aws_sign_in_and_ends_the_turn_with_the_refusal() {
+    let scratch =
+        Scratch::new("cli-running-aws-sign-in-fails").with_settings(r#"{"model": "opus"}"#);
+    let (transcript, calls) = in_lines_with_an_aws_account(
+        &scratch,
+        AWS_THAT_EXPIRES_AND_CANNOT_SIGN_IN,
+        NOTHING_CONFIGURED,
+        "y\nhello\n\u{4}",
+    );
+
+    let why = transcript.find("the AWS credentials were refused");
+    let failed = transcript.find("the sign-in did not complete");
+    let refused = transcript.find("BB1001: AWS credentials could not be resolved");
+    assert!(
+        why.is_some() && why < failed && failed < refused,
+        "the failure and then the refusal were not said: {transcript}\n{calls}"
+    );
+    // Nothing follows the sign-in: an export after it would be the request being sent again.
+    assert_eq!(
+        calls.lines().last(),
+        Some("sso login"),
+        "{calls}\n{transcript}"
+    );
+    assert_eq!(
+        calls.lines().filter(|call| *call == "sso login").count(),
+        1,
+        "{calls}\n{transcript}"
+    );
+}
+
+/// BACKEND-83: nothing is shown for a delegate's refused AWS sign-in, in a session whose own turn
+/// would show one. The delegate's model is on Bedrock and the session's is not, so the delegate's
+/// request is the only one AWS refuses. Its request path runs `aws sso login` itself, once.
+#[cfg(unix)]
+#[test]
+fn a_delegates_refused_aws_sign_in_is_not_shown() {
+    let gateway = a_gateway(r#"["tools"]"#, |body| {
+        let frame = match body.contains(r#""role":"tool""#) {
+            true => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","content":"all done"},
+                "finish_reason":"stop"}]}),
+            false => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","tool_calls":[{
+                    "index":0,"id":"call-1","type":"function","function":{
+                        "name":"spawn_agent",
+                        "arguments":serde_json::json!({
+                            "kind": "scout", "task": "say hello",
+                            "why": "hand it on"}).to_string()}}]},
+                "finish_reason":"tool_calls"}]}),
+        };
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    });
+    let scratch = Scratch::new("cli-running-aws-sign-in-delegate")
+        .with_settings(&settings_for(&gateway))
+        .with_state(
+            "agents/scout.md",
+            &a_definition("scout", "kind: reader\nmodel: opus\n"),
+        );
+    // The stand-in's one good export goes to the check made before the delegate starts, so its
+    // request is refused.
+    let (transcript, calls) = in_lines_with_an_aws_account(
+        &scratch,
+        AWS_THAT_EXPIRES_AFTER_ONE_EXPORT,
+        AT_A_GATEWAY,
+        "y\nhello\n\u{4}",
+    );
+
+    assert!(
+        !transcript.contains("the AWS credentials were refused"),
+        "a delegate's refusal was shown: {transcript}\n{calls}"
+    );
+    assert_eq!(
+        calls.lines().filter(|call| *call == "sso login").count(),
+        1,
+        "the delegate's request did not sign in on its own: {calls}\n{transcript}"
+    );
+    assert!(transcript.contains("all done"), "{transcript}\n{calls}");
+}
+
+/// BACKEND-83: a one-shot run, which signs in before its turn, signs in again for a session that
+/// expires during it, with what the command writes on standard error.
+#[cfg(unix)]
+#[test]
+fn a_one_shot_run_signs_in_to_aws_again_on_standard_error() {
+    let scratch =
+        Scratch::new("cli-running-aws-sign-in-one-shot").with_settings(r#"{"model": "opus"}"#);
+    let (stdout, stderr, calls) =
+        one_shot_with_an_aws_account(&scratch, AWS_THAT_EXPIRES_AFTER_ONE_EXPORT);
+
+    let why = stderr.find("the AWS credentials were refused");
+    let command = stderr.find("aws sso login --profile work");
+    let code = stderr.find("enter the code PLACEHOLDER");
+    assert!(
+        why.is_some() && why < command && command < code,
+        "the reason and the command were not said before the code: {stderr}\n{calls}"
+    );
+    assert!(!stdout.contains("PLACEHOLDER"), "{stdout}");
+    assert_eq!(
+        calls.lines().filter(|call| *call == "sso login").count(),
+        1,
+        "{calls}\n{stderr}"
+    );
+    let after = calls.split_once("sso login\n").map(|(_, after)| after);
+    assert!(
+        after.is_some_and(|after| after.contains("configure export-credentials")),
+        "the held request was not sent again: {calls}\n{stderr}"
+    );
+}
+
+/// BACKEND-83: a one-shot run whose sign-in exits non-zero says so and ends with the refusal
+/// instead of sending the request again.
+#[cfg(unix)]
+#[test]
+fn a_one_shot_run_ends_with_the_refusal_where_the_aws_sign_in_fails() {
+    let scratch = Scratch::new("cli-running-aws-sign-in-one-shot-fails")
+        .with_settings(r#"{"model": "opus"}"#);
+    let (_, stderr, calls) =
+        one_shot_with_an_aws_account(&scratch, AWS_THAT_EXPIRES_AND_CANNOT_SIGN_IN);
+
+    let failed = stderr.find("the sign-in did not complete");
+    let refused = stderr.find("BB1001: the service would not accept the credentials");
+    assert!(
+        failed.is_some() && failed < refused,
+        "the failure and then the refusal were not said: {stderr}\n{calls}"
+    );
+    assert_eq!(calls.lines().last(), Some("sso login"), "{calls}\n{stderr}");
+}
+
 /// CLI-18: picking Bedrock is the opt-in, so once the account the tier variables name signs in the
 /// switch is recorded in the person's own settings file, beside what it says already, and a session
 /// that does not export it uses the account. Recorded once: a second sign-in writes nothing.

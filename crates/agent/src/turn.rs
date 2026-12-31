@@ -5608,7 +5608,13 @@ where
         } else {
             let mut client = crate::backend::Backend::select(config, egress, model)
                 .with_cancel(request_cut.clone())
-                .in_session(task.account_session());
+                .in_session(task.account_session())
+                // Where the turn's own sign-in can be shown, the request path opens no browser
+                // of its own before the first attempt, since it would have nowhere to show the
+                // code. A delegate shows none, so its request path signs in (BACKEND-83).
+                .reporting_refused_sign_in(
+                    task.delegate.is_none() && confirmer.can_show_a_sign_in(),
+                );
             if let Some(subscription) = state.subscription.as_mut() {
                 client = client.with_subscription(subscription);
             }
@@ -5729,6 +5735,10 @@ where
             may_fall_back,
             state.may_compact,
             state.may_call_tools,
+            // No sign-in is shown for a delegate (BACKEND-83).
+            task.delegate.is_none().then_some(&mut *confirmer),
+            cancel,
+            &mut state.spent.stalled,
         )? {
             round_steps::Recovery::Retry => continue,
             round_steps::Recovery::Proceed(completion) => *completion,

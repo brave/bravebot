@@ -1148,8 +1148,10 @@ mod tests {
 
             // Exhaustive over the replies, so a question added there without a kind here does not
             // build, and a kind does not build without a row in [`oversized`].
-            const _: fn(&crate::remote_confirm::Reply) -> Kind = |reply| match reply {
-                $(crate::remote_confirm::Reply::$kind(_) => Kind::$kind),*
+            const _: fn(&crate::remote_confirm::Reply) -> Option<Kind> = |reply| match reply {
+                $(crate::remote_confirm::Reply::$kind(_) => Some(Kind::$kind),)*
+                // A sign-in draws no question (BACKEND-83).
+                crate::remote_confirm::Reply::SignIn(_) => None,
             };
         };
     }

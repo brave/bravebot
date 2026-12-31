@@ -491,6 +491,70 @@ fn acp_reads_the_named_settings_and_sends_a_slash_word_to_the_model_as_text() {
     assert!(status.success(), "{status}: {stderr}");
 }
 
+/// BACKEND-83: an editor shows no sign-in, so a turn whose AWS credentials are refused runs
+/// `aws sso login` from the request path instead of ending with no sign-in run. The stand-in refuses
+/// every export, so no request is signed or sent.
+#[cfg(unix)]
+#[test]
+fn acp_runs_aws_sso_login_for_a_turn_it_cannot_show_a_sign_in_for() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, project) = scratch("aws-sign-in");
+    // The lookup for `aws` leaves out the checkout the session is in (SANDBOX-30). Without this the
+    // checkout is this repository's, which holds the stand-in too.
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let aws = bin.join("aws");
+    std::fs::write(
+        &aws,
+        r#"#!/bin/sh
+echo "$1 $2" >> "$HOME/aws-calls"
+case "$1 $2" in
+  "configure list-profiles") printf 'work\n' ;;
+  "sso login") exit 0 ;;
+  "configure export-credentials") exit 255 ;;
+  *) exit 2 ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&aws, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = home.join("acp-settings.json");
+    std::fs::write(&settings, r#"{"model": "opus"}"#).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bravebot"));
+    // The environment of whoever runs the suite can name a model or a route of its own.
+    command
+        .env_clear()
+        .args(["acp", "--settings", settings.to_str().unwrap()]);
+    let mut command = in_home(command, &home, &project);
+    command
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.to_str().unwrap()))
+        .env("SERVICES_KEY_AICHAT", "a-services-key")
+        .env("BRAVE_SERVICES_KEY_ID", "a-key-id")
+        .env("BRAVE_AI_CHAT_ENDPOINT", "https://ai-chat.bsg.brave.com")
+        .env(
+            "BRAVE_AI_CHAT_PREMIUM_ENDPOINT",
+            "https://ai-chat-premium.bsg.brave.com",
+        )
+        .env("BRAVEBOT_USAGE_PING", "0")
+        .env("BRAVEBOT_USE_BEDROCK", "1")
+        .env("AWS_REGION", "us-east-1")
+        .env("AWS_PROFILE", "work")
+        .env("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn");
+    let mut editor = Editor::start(command);
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, "hello");
+    editor.answer_next("allow-once");
+    let done = editor.response(prompt);
+    let (status, _, stderr) = editor.finish();
+    assert!(status.success(), "{status}: {stderr}");
+    let calls = std::fs::read_to_string(home.join("aws-calls")).unwrap_or_default();
+    assert!(
+        calls.lines().any(|call| call == "sso login"),
+        "{calls}\n{done}\n{stderr}"
+    );
+}
+
 /// CLI-39 with ACP-3: an answer that selects an option the question never offered refuses it, for
 /// the trust question and for the write after it, so the file is not written and the prompt ends.
 #[test]
