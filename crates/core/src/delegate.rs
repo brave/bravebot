@@ -1117,6 +1117,10 @@ impl Definitions {
     /// claim one would be a file renaming the narrowest kind to the widest, and a planner
     /// choosing the narrowest thing that can do the job would be choosing from a list whose order
     /// had stopped being true.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one gate, with each of its refusals written in order"
+    )]
     pub fn insert(&mut self, mut definition: Definition) -> Admitted {
         if !Self::may_be_named(&definition.name) {
             return Admitted::Refused;
