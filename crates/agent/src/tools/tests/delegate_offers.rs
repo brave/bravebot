@@ -607,7 +607,7 @@ fn a_server_list_that_is_not_a_list_of_names_is_refused() {
     }
 }
 
-/// DELEGATE-74, AGENT-3. A call with a waiting entry says when the planner is asked again from
+/// DELEGATE-78, AGENT-3. A call with a waiting entry says when the planner is asked again from
 /// its count and all its delegates, the waiting ones included, and that an end which only starts
 /// an entry does not count.
 ///
@@ -2776,7 +2776,7 @@ fn each_entry_with_unknown_key_is_refused_naming_it_and_starts_none() {
     );
 }
 
-/// DELEGATE-74, AGENT-5. `after` names an earlier entry of the same list by its place, so a name
+/// DELEGATE-78, AGENT-5. `after` names an earlier entry of the same list by its place, so a name
 /// that is the entry itself, a later one, 0, outside the list or no whole number refuses the
 /// whole call naming the entry, and nothing starts. No cycle can then be written.
 ///
@@ -2809,7 +2809,7 @@ fn an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none() {
     );
 }
 
-/// DELEGATE-74, DELEGATE-7. A waiting entry may follow a refused one, so the refused entries are
+/// DELEGATE-78, DELEGATE-7. A waiting entry may follow a refused one, so the refused entries are
 /// named by number, and an entry waiting on a refused one is counted with them.
 ///
 /// Rejects: "the last one" beside an entry that starts later, and telling the planner an entry
@@ -2851,7 +2851,7 @@ fn entries_refused_beside_waiting_ones_are_named_by_number() {
     assert!(!ran.told.contains("has not started"), "{}", ran.told);
 }
 
-/// DELEGATE-74, DELEGATE-75, DELEGATE-66. A definition with an answer shape holds no references
+/// DELEGATE-78, DELEGATE-79, DELEGATE-66. A definition with an answer shape holds no references
 /// and is given no earlier report, so a call that would give it either starts no delegate.
 ///
 /// Rejects: starting it and dropping what it was handed, and refusing the definition where it is
@@ -2874,7 +2874,7 @@ fn an_answer_shaped_definition_that_waits_for_an_entry_is_refused_and_starts_non
     assert!(!failed && goals.len() == 2, "{told}");
 }
 
-/// DELEGATE-74, AGENT-11. A call with a waiting entry still says what its delegates may spend: the
+/// DELEGATE-78, AGENT-11. A call with a waiting entry still says what its delegates may spend: the
 /// sum for those started now, and which of them the total lowered.
 ///
 /// Rejects: saying nothing of either because one entry has not been gated.
@@ -2901,7 +2901,7 @@ fn a_call_with_a_waiting_entry_is_told_the_budgets_of_the_entries_started_now() 
     );
 }
 
-/// DELEGATE-74, AGENT-11. A waiting entry is not started by the call, holds no checkout yet, and
+/// DELEGATE-78, AGENT-11. A waiting entry is not started by the call, holds no checkout yet, and
 /// its share of `total_budget` was set aside when the call was made.
 ///
 /// Rejects: starting it at once, making its checkout with the others, so it would not hold what

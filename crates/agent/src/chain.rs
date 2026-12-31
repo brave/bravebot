@@ -1,5 +1,5 @@
 //! The entries of a `spawn_agent` call that wait for an earlier entry of the same call
-//! (DELEGATE-74).
+//! (DELEGATE-78).
 //!
 //! Every fact held here is the driver's own: the positions the call named, the numbers the kernel
 //! gave the delegates, and whether each dependency finished, taken from its end event. A report is

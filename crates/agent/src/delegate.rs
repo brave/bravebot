@@ -769,14 +769,14 @@ pub struct Seeded {
     /// Copied from the parent's own lists, never from anything read.
     pub inherited: Option<crate::turn::Inherited>,
     /// The reports of the tasks the board says this delegate's task depends on, or of the
-    /// delegate its `spawn_agent` entry waited for (DELEGATE-74). Each is where it is from, the
+    /// delegate its `spawn_agent` entry waited for (DELEGATE-78). Each is where it is from, the
     /// tool it is presented as, and the report with the label its delegate's own context gave it.
     /// Empty for a delegate that waited for nothing. Told to the delegate with the label, so a
     /// report that read untrusted content reaches it as a reference and not as words
     /// (DELEGATE-40). Never read by the driver.
     pub reports: Vec<(String, &'static str, bravebot_core::value::Labelled<String>)>,
     /// The slots its parent's call named in `references`, each held under a name this delegate
-    /// mints for itself (DELEGATE-75). Never read by the driver.
+    /// mints for itself (DELEGATE-79). Never read by the driver.
     pub handed: Vec<bravebot_core::HandedSlot>,
     /// What it sends and receives messages with where it is a task of a team (DELEGATE-42). Set by
     /// the driver as it starts the task, and `None` for every other delegate.

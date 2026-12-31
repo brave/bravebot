@@ -72896,7 +72896,7 @@ fn run_a_chain(
     every_request(&received)
 }
 
-/// DELEGATE-74. An entry naming `after` is started by the driver when that entry's delegate
+/// DELEGATE-78. An entry naming `after` is started by the driver when that entry's delegate
 /// finishes, with no planner request between the two, and is given the report under the label
 /// the producing context gave it. Its kind is the one the call named, whatever the report says.
 ///
@@ -72970,7 +72970,7 @@ fn a_turn_handing_references(
     (every_request(&received), reporter)
 }
 
-/// DELEGATE-75. A reference named in `references` is held by the delegate under its own id, so a
+/// DELEGATE-79. A reference named in `references` is held by the delegate under its own id, so a
 /// processor there reads the file the parent found. Nothing the delegate is told says where it
 /// came from, and the person is told the file was read to hand it over.
 ///
@@ -73049,7 +73049,7 @@ fn a_delegate_reads_the_reference_it_was_handed_and_is_not_told_the_files_name()
     );
 }
 
-/// DELEGATE-75, DELEGATE-74. An entry the driver starts later is handed the same references as the
+/// DELEGATE-79, DELEGATE-78. An entry the driver starts later is handed the same references as the
 /// one that started with the call.
 ///
 /// Rejects: handing over at the call only, or to the first entry only.
@@ -73089,7 +73089,7 @@ fn an_entry_that_waits_is_handed_the_references_of_its_call() {
     }
 }
 
-/// DELEGATE-75. A call naming a reference the planner does not hold, or handing references to a
+/// DELEGATE-79. A call naming a reference the planner does not hold, or handing references to a
 /// delegate that would work in a checkout, starts no delegate.
 ///
 /// Rejects: dropping the bad id and starting anyway, and an address out of the working directory
@@ -73141,7 +73141,7 @@ fn a_call_that_cannot_hand_its_references_starts_no_delegate() {
     }
 }
 
-/// DELEGATE-75. A definition that asks for a checkout of its own is refused the references as a
+/// DELEGATE-79. A definition that asks for a checkout of its own is refused the references as a
 /// call's `isolation` is, on a later entry too, and no entry of the call starts.
 ///
 /// Rejects: a gate that reads only the call's `isolation`, or only the first entry's kind.
@@ -73195,7 +73195,7 @@ fn a_definition_asking_for_a_checkout_cannot_be_handed_references() {
     );
 }
 
-/// DELEGATE-75. A delegate uses a handed reference as `path_ref` and `contents_ref`: it reads the
+/// DELEGATE-79. A delegate uses a handed reference as `path_ref` and `contents_ref`: it reads the
 /// file again, copies it and replaces it, with the person approving each write, and no planner is
 /// shown its name or its bytes.
 ///
@@ -73268,7 +73268,7 @@ fn a_delegate_reads_and_writes_through_the_reference_it_was_handed() {
     }
 }
 
-/// DELEGATE-75. A delegate hands a reference it was handed to a delegate of its own, under the same
+/// DELEGATE-79. A delegate hands a reference it was handed to a delegate of its own, under the same
 /// limits: the processor there reads the file and no planner at any depth is shown it.
 ///
 /// Rejects: a handed slot that cannot be handed on, and one whose second holder is told the file's
@@ -73347,7 +73347,7 @@ fn a_delegate_hands_a_reference_on_to_a_delegate_of_its_own() {
     }
 }
 
-/// DELEGATE-75. A hand-over that fails on a later reference still tells the person which files were
+/// DELEGATE-79. A hand-over that fails on a later reference still tells the person which files were
 /// read for the earlier ones.
 ///
 /// Rejects: a refusal that drops the names of the files already opened.
@@ -73381,7 +73381,7 @@ fn a_hand_over_that_fails_partway_names_the_files_it_had_read() {
     );
 }
 
-/// DELEGATE-75, DELEGATE-66. A definition that gives its answer a shape is one request that holds
+/// DELEGATE-79, DELEGATE-66. A definition that gives its answer a shape is one request that holds
 /// no references, so a call handing it some starts no delegate.
 ///
 /// Rejects: starting it and dropping what it was handed.
@@ -73434,7 +73434,7 @@ fn an_answer_shaped_definition_cannot_be_handed_references() {
     );
 }
 
-/// DELEGATE-73, DELEGATE-37, DELEGATE-74. A delegate that answered after spending its whole bound
+/// DELEGATE-78, DELEGATE-37. A delegate that answered after spending its whole bound
 /// did not finish, so the entry after it is not started.
 ///
 /// Rejects: starting a dependent on any dependency that handed back a report.
@@ -73486,7 +73486,7 @@ fn an_entry_after_a_delegate_that_answered_having_spent_its_bound_is_not_started
     );
 }
 
-/// DELEGATE-74, AGENT-11. The notice of an entry started later says what it may spend and whether
+/// DELEGATE-78, AGENT-11. The notice of an entry started later says what it may spend and whether
 /// the call's total lowered that.
 ///
 /// Rejects: a late start that says nothing of the budget the planner could not be told at the call.
@@ -73532,7 +73532,7 @@ fn an_entry_started_later_tells_the_planner_its_budget() {
     );
 }
 
-/// DELEGATE-74, DELEGATE-37. An entry whose dependency did not finish is not started, neither is
+/// DELEGATE-78, DELEGATE-37. An entry whose dependency did not finish is not started, neither is
 /// one waiting for that entry, and the planner is told which.
 ///
 /// Rejects: starting a dependent whatever became of its dependency, dropping it without telling
@@ -73590,7 +73590,7 @@ fn an_entry_after_a_delegate_that_did_not_finish_is_not_started_and_the_planner_
     );
 }
 
-/// DELEGATE-74, TURN-14. The report that takes a run past the limit on tokens a person gave it
+/// DELEGATE-78, TURN-14. The report that takes a run past the limit on tokens a person gave it
 /// starts nothing that waited for it.
 ///
 /// Rejects: a late start that does not read the run's limits, which runs one more delegate after
@@ -73704,7 +73704,7 @@ fn the_second_entry_asked(requests: &[String]) -> bool {
         .any(|body| body.contains("NEVER-SECOND") && !body.contains("ASK-BOUNDED-CHAIN"))
 }
 
-/// DELEGATE-74, DELEGATE-29. An entry whose dependency ends with too little of the run's time
+/// DELEGATE-78, DELEGATE-29. An entry whose dependency ends with too little of the run's time
 /// limit left to start a delegate is not started, and the planner is told why.
 ///
 /// Rejects: a late start that is not asked how much time is left, which starts a delegate the
@@ -73753,7 +73753,7 @@ fn a_waiting_entry_is_not_started_with_too_little_of_the_time_limit_left() {
     );
 }
 
-/// DELEGATE-74. An entry whose dependency ends after the run has used its rounds of tool calls is
+/// DELEGATE-78. An entry whose dependency ends after the run has used its rounds of tool calls is
 /// not started.
 ///
 /// Rejects: a late start that does not read whether the run may still call tools, which spends a
@@ -73817,7 +73817,7 @@ impl bravebot_agent::report::Reporter for CancelsAsOneEnds {
     }
 }
 
-/// DELEGATE-74. A turn a person stops as a delegate ends starts nothing that waited for it, though
+/// DELEGATE-78. A turn a person stops as a delegate ends starts nothing that waited for it, though
 /// the delegate finished and its report is in.
 ///
 /// Rejects: a late start that does not read the stop before it starts an entry.
@@ -73868,7 +73868,7 @@ fn a_stop_as_a_delegate_ends_starts_nothing_that_waited_for_it() {
     );
 }
 
-/// DELEGATE-74, DELEGATE-7. A waiting entry the delegate ceiling refuses when its dependency
+/// DELEGATE-78, DELEGATE-7. A waiting entry the delegate ceiling refuses when its dependency
 /// ends waits for a place and starts when one frees, rather than being dropped.
 ///
 /// Rejects: a late start that skips the ceiling, and one that drops the entry the ceiling
@@ -131858,7 +131858,7 @@ fn a_fan_out_from_a_run_that_cannot_write_says_once_that_each_was_started_withou
     );
 }
 
-/// DELEGATE-74, DELEGATE-33. An entry the driver starts later is told of as one the call starts:
+/// DELEGATE-78, DELEGATE-33. An entry the driver starts later is told of as one the call starts:
 /// the planner is given its number and what it was started without.
 ///
 /// Rejects: a late start whose message is dropped, and one that says it of the whole call.

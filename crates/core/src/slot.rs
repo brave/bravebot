@@ -748,7 +748,7 @@ impl SlotStore {
     /// rendering of an argv a person endorsed, never a byte of what the program printed.
     pub fn command_of(&self, id: &SlotId) -> Option<&str> {
         // A handed slot is for processors and effects. Releasing what a program printed to the
-        // planner is left to the run that ran it (DELEGATE-75).
+        // planner is left to the run that ran it (DELEGATE-79).
         self.slots
             .get(id)
             .and_then(|entry| entry.printed_by())
@@ -1088,7 +1088,7 @@ impl SlotStore {
     }
 
     /// The slot `id` names, to be held by the store of a delegate under a name of its own
-    /// (DELEGATE-75). The bytes are not copied. `None` for a name that holds no text and for a
+    /// (DELEGATE-79). The bytes are not copied. `None` for a name that holds no text and for a
     /// slot still waiting on its file, which the two stores could each fill with different bytes.
     ///
     /// Only the policy layer hands a slot over, after the gate that accepts the name.
@@ -1240,7 +1240,7 @@ fn a_slot_may_be_an_effects_input(decoded: bool, carried: bool) -> bool {
 
 /// Whether a slot may be offered as command output, which is what lets `read_output` ask to show
 /// it to the planner: not where it was handed to this delegate by the one that started it
-/// (DELEGATE-75).
+/// (DELEGATE-79).
 ///
 /// [`SlotStore::command_of`] asks this of the store's own record of what it was handed, and no
 /// byte of the slot.

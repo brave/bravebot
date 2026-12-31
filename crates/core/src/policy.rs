@@ -14144,7 +14144,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     }
 
     /// Accept the reference ids a `spawn_agent` call named in `references`, for the delegates it
-    /// starts to hold (DELEGATE-75).
+    /// starts to hold (DELEGATE-79).
     ///
     /// Each id passes [`Policy::accept_reference`], so the name is public and the context has met
     /// nothing untrusted. It must name text `own` holds: a processor's choice is not text, and a
@@ -14223,7 +14223,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     }
 
     /// Hold a slot this run's parent handed over, under a name minted here, and describe it for
-    /// the opening of the run (DELEGATE-75).
+    /// the opening of the run (DELEGATE-79).
     ///
     /// The description is fixed words, the new name, the slot's place in the call's list, the counts
     /// and the label. It never says where the slot came from: its origin and path may be a file's name out of a listing nobody
@@ -14821,7 +14821,7 @@ fn a_team_message_fits(text: usize, fields: usize, most: usize) -> bool {
 }
 
 /// Whether `after`, the position an entry of `each` names counting from one, is that of an entry
-/// before the one at `at`, counting from zero (DELEGATE-74). Both are positions in the planner's
+/// before the one at `at`, counting from zero (DELEGATE-78). Both are positions in the planner's
 /// own list. An entry that may only wait for an earlier one cannot be part of a cycle.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
@@ -14848,7 +14848,7 @@ fn a_reference_list_fits(count: usize, most: usize) -> bool {
 }
 
 /// Whether a slot may be handed to a delegate: it holds text, and it does not stand for a
-/// directory (DELEGATE-75).
+/// directory (DELEGATE-79).
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
         r ==> text,
@@ -31537,7 +31537,7 @@ five
             crate::message::CarriedReferences::new(named.to_vec())
         }
 
-        /// DELEGATE-75. A `spawn_agent` call's ids are accepted only for text the caller's own
+        /// DELEGATE-79. A `spawn_agent` call's ids are accepted only for text the caller's own
         /// store holds, at most a message's count of them and none twice, and only while the context
         /// has met nothing untrusted. What the receiver is told of one is its place, a name minted
         /// there, the counts and the label.

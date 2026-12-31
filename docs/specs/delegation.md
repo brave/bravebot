@@ -59,7 +59,7 @@ lands.
 | | |
 |---|---|
 | Tools | its parent's list, as built when the delegate was spawned ([DELEGATE-35](#DELEGATE-35)); what it may call is what its capabilities reach, and a way to delegate only above the bottom of the tree. A call outside that is refused at dispatch |
-| Memory | none of its parent's exchange: it begins with the task it was given and the references it was handed ([DELEGATE-75](#DELEGATE-75)), and, where its definition keeps a memory, with where that memory is, which it reads itself ([MEMORY-4](definition-memory.md#MEMORY-4)) |
+| Memory | none of its parent's exchange: it begins with the task it was given and the references it was handed ([DELEGATE-79](#DELEGATE-79)), and, where its definition keeps a memory, with where that memory is, which it reads itself ([MEMORY-4](definition-memory.md#MEMORY-4)) |
 | Conversation | a loop of its own, bounded; one request with no tools and no servers where its definition declares an answer shape ([DELEGATE-66](#DELEGATE-66)) |
 | Reads | whatever its capabilities and the paths a person vouched for allow |
 | Writes | files, each shown to a person first, and slots in a quarantine of its own |
@@ -4111,8 +4111,10 @@ the two share stops without handing anything back, the trail records that no rev
 `verified-by: bravebot_agent::turn::a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were`
 `verified-by: bravebot_core::policy::an_untrusted_run_is_approved_no_reviewer`
 
-<a id="DELEGATE-74"></a>
-### DELEGATE-74: an entry may wait for an earlier one of the same call, and the driver starts it
+## Waiting entries and handed references
+
+<a id="DELEGATE-78"></a>
+### DELEGATE-78: an entry may wait for an earlier one of the same call, and the driver starts it
 
 An entry of `each` with `after` ([AGENT-5](tools/spawn-agent.md#AGENT-5)) is not started by the
 call. The call names the entry it waits for by its position, which must be an earlier one, so no
@@ -4181,12 +4183,12 @@ read a report and make the next call, and copies the report into that call's wor
 `verified-by: bravebot_agent::tools::tests::delegate_offers::an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_waiting_entry_is_not_started_or_checked_out_and_keeps_its_share`
 
-<a id="DELEGATE-75"></a>
-### DELEGATE-75: a delegate holds the references its parent handed it, under names of its own, and is not told where they came from
+<a id="DELEGATE-79"></a>
+### DELEGATE-79: a delegate holds the references its parent handed it, under names of its own, and is not told where they came from
 
 Each delegate a `spawn_agent` call starts holds every reference the call names in `references`
 ([AGENT-13](tools/spawn-agent.md#AGENT-13)), a waiting entry's delegate
-([DELEGATE-74](#DELEGATE-74)) included. It holds the parent's slot itself under a name minted in its
+([DELEGATE-78](#DELEGATE-78)) included. It holds the parent's slot itself under a name minted in its
 own conversation, not a copy. The bytes, the label, the file the slot stands for, where an answer
 about it may be written and whether it may be an effect's input are the parent's. A handed slot is
 not command output for the delegate, so releasing what a command printed stays with the run that
@@ -4287,7 +4289,7 @@ the delegate has to hold them as files.
 
 - **A delegate tells handed references apart by their order.** A handed reference carries no name,
   since the name it had may be a file's, so a task that hands over more than one has to say what each
-  is for by its position ([DELEGATE-75](#DELEGATE-75)).
+  is for by its position ([DELEGATE-79](#DELEGATE-79)).
 
 - **A reference from a sender that met untrusted content is accepted by a gate that accepts a
   fallen context.** The gate that accepts a reference for a tool refuses such a context, because

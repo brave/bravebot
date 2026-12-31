@@ -856,7 +856,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
                 .narration("the tool budget was spent, so the last calls were not run".to_string());
         }
         // Nothing more is started, so what waits for another is dropped and said so
-        // (DELEGATE-74).
+        // (DELEGATE-78).
         drop_waiting_entries(
             state,
             conversation,
@@ -1659,7 +1659,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
     let spawning_model = turn_model.clone();
     let spawning_effort = effort;
     // One call's delegates are one batch, named by the first of them (DELEGATE-17). An entry
-    // that started late keeps the batch of its call (DELEGATE-74).
+    // that started late keeps the batch of its call (DELEGATE-78).
     // The first delegate's first request goes out at once and the others' wait for it, so they
     // read the prefix it wrote (DELEGATE-35). From how many start together alone.
     let orders = crate::delegate::FirstRequest::for_call(started.len());
@@ -3269,7 +3269,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     reporter.board_changed(conversation.board().snapshot());
 }
 
-/// Whether some entry's dependency has finished and the entry has not started (DELEGATE-74).
+/// Whether some entry's dependency has finished and the entry has not started (DELEGATE-78).
 pub(super) fn an_entry_is_ready(state: &State<'_>) -> bool {
     state.chains.iter().any(|batch| {
         batch
@@ -3307,7 +3307,7 @@ pub(super) fn drop_waiting_entries<R: Reporter>(
     dropped
 }
 
-/// Start each entry of a `spawn_agent` call whose dependency has finished (DELEGATE-74).
+/// Start each entry of a `spawn_agent` call whose dependency has finished (DELEGATE-78).
 ///
 /// The entry goes through the same gate as one started by the call, when it starts, with the
 /// call's own arguments. Where the delegate ceiling is full it waits for one of this run's own
@@ -3819,7 +3819,7 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     };
     let started = std::mem::take(&mut output.delegate);
     // A call with entries that wait counts them in its batch from the start, and the turn keeps
-    // that batch until it ends (DELEGATE-74).
+    // that batch until it ends (DELEGATE-78).
     let batch = started.first().map(|(lead, _)| {
         let lead = *lead;
         match output.chain.take() {
