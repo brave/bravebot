@@ -300,6 +300,146 @@ fn a_change_made_by_a_stopped_line_counts_toward_a_repair() {
     assert!(notices.contains("passed after a change"), "{notices}");
 }
 
+const JOB_FINISHED: &str = "The background job you started as job:1 has finished";
+
+/// A background line that makes `built.txt` once `gate`, outside the workspace, exists.
+fn job_that_repairs(place: &Place) -> ((&'static str, serde_json::Value), PathBuf) {
+    let gate = place.root.join("open");
+    std::fs::write(
+        place.root.join("work/slow"),
+        format!(
+            "i=0\nwhile [ ! -e '{gate}' ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done\n\
+             [ -e '{gate}' ] && touch built.txt\n",
+            gate = gate.display()
+        ),
+    )
+    .expect("script");
+    let call = serde_json::json!({"command": "sh ./slow", "background": true});
+    (("run", call), gate)
+}
+
+fn request((tool, arguments): (&str, serde_json::Value)) -> String {
+    mock_model::tool_request(tool, &arguments.to_string())
+}
+
+/// PROCMEM-3. A file a background job changed counts toward a repair where `job_output` reports
+/// the job's end. The job waits until the planner has been asked for that call.
+#[cfg(unix)]
+#[test]
+fn a_change_made_by_a_job_that_job_output_reports_counts_toward_a_repair() {
+    let place = Place::new("job-look");
+    let (job, gate) = job_that_repairs(&place);
+    let look = serde_json::json!({"job": "job:1", "wait_seconds": 30, "until_exit": true});
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let (sent, notices) = Place::turn_of(
+        &place.workspace(),
+        true,
+        &place.task(),
+        &mock_model::serve_by_marker_before_reply(
+            vec![(
+                "make the check pass",
+                vec![
+                    request(check()),
+                    request(job),
+                    request(("job_output", look)),
+                    request(check()),
+                    mock_model::reply_with("done"),
+                ],
+            )],
+            move |_| {
+                if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
+                    std::fs::write(&gate, "").expect("gate");
+                }
+            },
+        ),
+    );
+    assert!(
+        !sent.concat().contains(JOB_FINISHED),
+        "the end was reported between rounds"
+    );
+    assert!(notices.contains("passed after a change"), "{notices}");
+}
+
+/// PROCMEM-3. The same where the turn learns of the job's end between rounds. The planner lists
+/// files until it is told the job finished, then runs the check.
+#[cfg(unix)]
+#[test]
+fn a_change_made_by_a_job_that_ends_between_rounds_counts_toward_a_repair() {
+    let place = Place::new("job-between");
+    let (job, gate) = job_that_repairs(&place);
+    let list = request(("list_files", serde_json::json!({"directory": "."})));
+    let mut waiting = vec![request(check()), request(job)];
+    waiting.extend(std::iter::repeat_n(list, 40));
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let (sent, notices) = Place::turn_of(
+        &place.workspace(),
+        true,
+        &place.task(),
+        &mock_model::serve_by_marker_before_reply(
+            vec![
+                (
+                    JOB_FINISHED,
+                    vec![request(check()), mock_model::reply_with("done")],
+                ),
+                ("make the check pass", waiting),
+            ],
+            move |_| {
+                if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2 {
+                    std::fs::write(&gate, "").expect("gate");
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+            },
+        ),
+    );
+    assert!(
+        sent.concat().contains(JOB_FINISHED),
+        "the end was never reported"
+    );
+    assert!(notices.contains("passed after a change"), "{notices}");
+}
+
+/// PROCMEM-3. A change made by a job the turn stops as it ends counts toward a repair in the next
+/// turn. The turn is answered only once the job has written.
+#[cfg(unix)]
+#[test]
+fn a_change_made_by_a_job_stopped_with_the_turn_counts_toward_a_repair() {
+    let place = Place::new("job-stopped");
+    let workspace = place.workspace();
+    let built = place.root.join("work/built.txt");
+    std::fs::write(place.root.join("work/slow"), "touch built.txt\nsleep 30\n").expect("script");
+    let job = serde_json::json!({"command": "sh ./slow", "background": true});
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let written = built.clone();
+    Place::turn_of(
+        &workspace,
+        true,
+        &place.task(),
+        &mock_model::serve_by_marker_before_reply(
+            vec![(
+                "make the check pass",
+                vec![
+                    request(check()),
+                    request(("run", job)),
+                    mock_model::reply_with("done"),
+                ],
+            )],
+            move |_| {
+                if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
+                    for _ in 0..600 {
+                        if written.exists() {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                }
+            },
+        ),
+    );
+    assert!(built.exists(), "the job never wrote");
+    let (_, notices) = place.turn(&workspace, true, &[check()]);
+    assert!(notices.contains("passed after a change"), "{notices}");
+}
+
 /// PROCMEM-3. A repair is noted within one session: `/clear` and `/resume` forget which checks
 /// were failing.
 #[test]

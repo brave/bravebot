@@ -2697,6 +2697,7 @@ const LIVE_LINES: usize = 200;
     reason = "the jobs, the cap, the mode's answer, who answers a read and the list's tools are separate inputs, and the release is the turn's read_output path lent for a job whose look asked to read"
 )]
 fn collect_jobs<S: Sink, R: Reporter>(
+    changed: &dyn Fn(),
     jobs: &mut tools::Jobs,
     output_cap: usize,
     runs_asked: bool,
@@ -2717,6 +2718,7 @@ fn collect_jobs<S: Sink, R: Reporter>(
     for ended in &finished {
         if ended.changed_a_file {
             worked.count_job_write(round);
+            changed();
         }
         // Here with the count and before anything below can fail, for the same reason (TRACE-14).
         crate::tools::record_changed_paths(policy, ended.changed_paths.clone());
@@ -5127,6 +5129,7 @@ where
             .record_into(policy, task.quarantine_off);
     }
     round_steps::close_the_rounds(
+        workspace,
         policy,
         reporter,
         &mut state,
@@ -11195,6 +11198,7 @@ mod tests {
                 .write_measured(earlier)
                 .unwrap();
             collect_jobs(
+                &|| (),
                 &mut jobs,
                 tools::OUTPUT_CAP,
                 true,
@@ -11287,6 +11291,7 @@ mod tests {
             )
             .unwrap();
             collect_jobs(
+                &|| (),
                 &mut jobs,
                 tools::OUTPUT_CAP,
                 true,

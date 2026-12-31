@@ -54,6 +54,9 @@ A check is a foreground `run` line in the directory it ran in. It is repaired wh
 `verified-by: bravebot_agent::procedure_memory::a_check_that_passes_without_a_change_is_not_reported`
 `verified-by: bravebot_agent::procedure_memory::a_line_stopped_at_its_deadline_is_not_a_failed_check`
 `verified-by: bravebot_agent::procedure_memory::a_change_made_by_a_stopped_line_counts_toward_a_repair`
+`verified-by: bravebot_agent::procedure_memory::a_change_made_by_a_job_that_job_output_reports_counts_toward_a_repair`
+`verified-by: bravebot_agent::procedure_memory::a_change_made_by_a_job_that_ends_between_rounds_counts_toward_a_repair`
+`verified-by: bravebot_agent::procedure_memory::a_change_made_by_a_job_stopped_with_the_turn_counts_toward_a_repair`
 `verified-by: bravebot_agent::procedure_memory::a_failure_is_forgotten_when_the_session_ends`
 `verified-by: bravebot_agent::procedures::signal::a_directory_that_is_not_utf8_is_not_its_lossy_lookalike`
 
