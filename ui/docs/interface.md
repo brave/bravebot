@@ -1012,8 +1012,9 @@ nothing. It draws each file as a write's approval card does, with the same untru
 a removal as removed lines, and says which files would not be offered and why. **Apply** closes the
 dialog and brings the files into the project, asking the questions a write asks in the
 conversation. The conversation is busy until it ends: a message sent meanwhile waits, and **Stop**
-stops it. The result is written as a notice, or as an error. **Apply** waits for a running turn to
-finish, and the window has no way to remove a checkout.
+stops it. The result is written as a notice, or as an error. A dialog opened during a turn reads
+the list when the turn finishes, **Apply** waits for it too, and the window has no way to remove a
+checkout.
 
 **File watches…**, in the header's **More** menu, lists up to eight live file watches, with their
 remaining lifetime and Stop controls. Add a project file or ask the agent to watch one.
