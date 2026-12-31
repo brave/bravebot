@@ -72,6 +72,7 @@ kept_in:
   - Confirmer::alert_when_asking: nothing
   - Confirmer::asks_a_person: nothing
   - Confirmer::answering_unasked: nothing
+  - Confirmer::only_looks: nothing
   - Asker::anybody_there: nothing
   - Asker::can_put_a_form: nothing
   - Asker::ask_to_start: MCP servers approved; MCP projects answered for
