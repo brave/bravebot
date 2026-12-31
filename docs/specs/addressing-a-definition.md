@@ -815,6 +815,7 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 `verified-by: bravebot_agent::mcp::the_preview_of_a_reader_lists_no_server_tools_and_names_no_unsettled_server`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_follows_the_sessions_links_plan_mode_and_quarantine`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_a_delegate_writes_only_what_its_writes_lines_cover`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_why_a_delegate_is_not_offered_a_server_that_asks_every_call`
 `verified-by: bravebot_tui::app::tests::details_line::a_definition_no_planner_starts_says_so_and_shows_no_delegated_run`
 `verified-by: bravebot_tui::app::tests::details_line::a_definition_kept_for_a_planner_has_no_details_for_a_person`
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_says_why_a_tool_is_not_offered_to_a_delegate`

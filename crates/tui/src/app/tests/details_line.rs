@@ -197,6 +197,65 @@ fn the_details_line_says_a_delegate_writes_only_what_its_writes_lines_cover() {
         limited,
         "{said}"
     );
+
+    let isolated = said_for(
+        bravebot_core::delegate::Definition::from_file(
+            "drafter",
+            "Drafts docs.",
+            bravebot_core::delegate::Kind::Worker,
+            None,
+            "DRAFTER",
+            "~/.bravebot/agents",
+        )
+        .with_checkout()
+        .with_writes(vec!["docs/**".to_string()]),
+        "drafter",
+    );
+    assert!(
+        isolated.lines().any(|line| line
+            == "it writes in a checkout of its own, only the files its writes lines cover"),
+        "{isolated}"
+    );
+}
+
+/// Rejects: the reason for a server that asks about every call rendered as another reason's
+/// sentence, which a test of the `Why` value does not see.
+#[test]
+fn the_details_line_says_why_a_delegate_is_not_offered_a_server_that_asks_every_call() {
+    let mut definitions = bravebot_core::delegate::Definitions::default();
+    definitions.insert(bravebot_core::delegate::Definition::from_file(
+        "fixer",
+        "Fixes.",
+        bravebot_core::delegate::Kind::Worker,
+        None,
+        "FIX",
+        "~/.bravebot/agents",
+    ));
+    let mut session = crate::mcp_command::tests::holding_a_server_asking_every_call();
+    session.transcript.clear();
+
+    assert_eq!(
+        show(
+            &mut session,
+            &a_config_needing_no_sign_in(),
+            &a_workspace(),
+            &definitions,
+            &a_record(),
+            &Default::default(),
+            "fixer details",
+        ),
+        Some(Action::Redraw)
+    );
+
+    let said = said_in_the_transcript(&session).join("\n");
+    assert!(
+        said.lines().any(|line| line.starts_with("mcp__weather__")
+            && line.ends_with(
+                "is offered when you address it and not to a delegate: its server is declared to \
+                 ask you about every call, and a delegate cannot ask you"
+            )),
+        "{said}"
+    );
 }
 
 /// Rejects: the write-location arms swapped, or a details line that leaves out where each run
