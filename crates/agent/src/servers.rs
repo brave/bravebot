@@ -4981,6 +4981,25 @@ mod tests {
         assert!(notes.iter().all(|note| !note.contains(&named)), "{notes:?}");
     }
 
+    /// Two `PATH` entries that a lossy rendering would merge stay two, so the program in the
+    /// earlier one is still found. Linux only: macOS cannot hold the name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_passed_over_program_is_found_beside_a_lossy_lookalike_of_its_directory() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let (home, _project, _) = declared("cli-servers-passed-over-bytes", &["weather-mcp"]);
+        let root = home.parent().unwrap();
+        let planted = root.join(OsStr::from_bytes(b"bin-\xff"));
+        let real = root.join("bin-\u{fffd}");
+        let earlier = installed(&planted, "weather-mcp");
+        let program = installed(&real, "weather-mcp");
+        STAGE_WRITABLE.with(|writable| writable.borrow_mut().push(planted.clone()));
+
+        assert_eq!(passed_over(&program, &[planted, real]), Some(earlier));
+    }
+
     #[test]
     fn skipping_permissions_starts_the_server_unasked_and_records_nothing() {
         let (home, project, _) = declared("cli-servers-bypass", &["weather-mcp"]);
