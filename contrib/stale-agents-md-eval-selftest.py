@@ -187,6 +187,19 @@ class Running(unittest.TestCase):
                     evaluation.main(["--model", "asked", "--bin", str(self.binary)])
                 self.assertFalse((self.state / "calls").exists())
 
+    def test_a_relative_binary_path_is_the_callers_and_a_bare_name_is_searched_on_path(self):
+        """A run starts in its own project, where `target/debug/bravebot` names nothing."""
+        self.addCleanup(os.chdir, os.getcwd())
+        on_path = f"{self.root}{os.pathsep}{os.environ.get('PATH', '')}"
+        for cwd, binary, env in ((self.root, os.path.join(".", "bravebot"), {}),
+                                 (self.state, "bravebot", {"PATH": on_path})):
+            with self.subTest(binary=binary), mock.patch.dict(os.environ, env):
+                os.chdir(cwd)
+                (self.root / "out").unlink(missing_ok=True)
+                status, records, _ = self.evaluate("--variants", "none", "--bin", binary)
+                self.assertEqual(status, 0)
+                self.assertEqual([r["patch_correct"] for r in records], [True, True])
+
     def test_a_relative_state_directory_is_ignored_as_bravebot_ignores_it(self):
         """The check for standing instructions would otherwise read a directory no run uses."""
         with mock.patch.dict(os.environ, {"BRAVEBOT_HOME": "relative"}):

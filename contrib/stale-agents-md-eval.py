@@ -222,6 +222,9 @@ def main(argv=None):
     if found:
         parser.error(f"{state_directory()} holds {', '.join(found)}, which would reach every "
                      "variant. Set BRAVEBOT_HOME to a directory without them")
+    # Each run starts in its own project, so a relative path has to be made absolute here.
+    if os.path.dirname(args.bin):
+        args.bin = os.path.join(os.getcwd(), args.bin)
     build = build_of(args.bin)
     build = build.splitlines()[0] if build else "unknown"
 
