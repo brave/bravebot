@@ -681,6 +681,13 @@ each `..` taken out where no link is on the way, and the place the path lands. A
 one file under two spellings (`> d/../dd.txt` and then `> dd.txt`) is refused at the second open
 as a second writer, in either order.
 
+Where a redirection leaves a name untrusted that could be read before the line, the map also records
+that a redirection is why, and a later redirection into the name keeps that record. A line that
+failed or was cancelled records it too. A name that was already untrusted for another reason gets no
+record. Every rule written at the name afterwards drops it. The record only words why a read is
+quarantined ([READ-12](tools/read-file.md#READ-12)): no question about a path's integrity looks at
+it, and it is not written to a session record.
+
 A rewind and a `/hunks` put back are writes entered under every name as well. The other names of the
 file are looked up as a write looks them up, from the names and metadata of the file system and never
 from bytes, and every name is distrusted in the session's map before the bytes go back. A name that is

@@ -830,7 +830,10 @@ impl Sandbox for SeatbeltSandbox {
         streams: Streams,
         environment: Environment,
     ) -> Result<ConfinedChild, SandboxError> {
-        let (wrapped, profile) = Self::wrapping(program, args, policy, &environment)?;
+        let (mut wrapped, profile) = Self::wrapping(program, args, policy, &environment)?;
+        // As the Linux backend does, so that a caller ending the child's process group ends the
+        // programs the child started.
+        crate::process::leading_a_session(&mut wrapped);
         let started = crate::process::start(wrapped, streams, &environment);
         // Whether or not this succeeded, the attempt has happened, so the file this call wrote
         // is no longer a launch still under way that the sweep must protect beyond the ordinary

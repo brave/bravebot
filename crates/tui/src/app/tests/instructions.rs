@@ -1083,6 +1083,46 @@ fn the_memory_command_lists_and_takes_withdraw_and_restore() {
             .collect::<Vec<_>>(),
         [takes.clone(), takes]
     );
+    assert_eq!(
+        typed(&mut session, "/memory show keeper"),
+        Action::ShowMemory("keeper".to_string(), None)
+    );
+    assert_eq!(
+        typed(&mut session, "/memory show keeper --as-of 2026-02-01"),
+        Action::ShowMemory("keeper".to_string(), Some("2026-02-01".to_string()))
+    );
+    assert_eq!(
+        typed(&mut session, "/memory delete keeper 2"),
+        Action::DeleteMemoryRecord("keeper".to_string(), 2)
+    );
+    assert_eq!(
+        typed(&mut session, "/memory show keeper --as-of 2026-02-30"),
+        Action::Redraw
+    );
+    assert_eq!(
+        session
+            .transcript
+            .iter()
+            .last()
+            .map(|entry| entry.text.clone()),
+        Some(t!(memory_records_bad_date, date = "2026-02-30").to_string())
+    );
+}
+
+/// PROCMEM-5. `/procedures` with a change and a name asks for that change.
+///
+/// Rejects: `/procedures approve <name>` sent to the model as a prompt, or dispatched without its
+/// words.
+#[test]
+fn the_procedures_command_is_dispatched_with_its_words() {
+    let mut session = Session::new("none");
+    for c in "/procedures approve schema".chars() {
+        handle_key(&mut session, key(KeyCode::Char(c)));
+    }
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Procedures("approve schema".to_string())
+    );
 }
 
 /// MEMORY-15. A withdrawal is recorded as typed, only for a memory the listing shows, and only
@@ -1257,6 +1297,237 @@ impl Withdrawing {
     }
 }
 
+/// A project with a definition keeping its memory as records, one keeping it as text, and a
+/// memory for each, with a state directory beside it.
+struct Records {
+    root: std::path::PathBuf,
+    project: std::path::PathBuf,
+    state: std::path::PathBuf,
+}
+
+/// The port as first recorded, and the correction that replaces it from March.
+const PORTS: &str = "an older note\n\
+    <!-- record valid_from=2026-01-01 -->\n\
+    the port is 8000\n\
+    <!-- record valid_from=2026-03-01 supersedes=1 -->\n\
+    the port is \x1b[31m9000\n";
+
+impl Records {
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn new(name: &str) -> Self {
+        let root = crate::testutil::scratch_dir(name);
+        std::fs::remove_dir_all(&root).ok();
+        let project = root.join("project");
+        let agents = project.join(".bravebot/agents");
+        let memory = project.join(".bravebot/memory");
+        let state = root.join("state");
+        for directory in [&agents, &memory, &state] {
+            std::fs::create_dir_all(directory).expect("scratch");
+        }
+        for (name, line) in [("keeper", "memoryRecords: true\n"), ("plain", "")] {
+            std::fs::write(
+                agents.join(format!("{name}.md")),
+                format!(
+                    "---\nname: {name}\ndescription: d\nkind: worker\nmemory: project\n{line}\
+                     ---\n\nbody\n"
+                ),
+            )
+            .expect("definition");
+            std::fs::write(memory.join(format!("{name}.md")), PORTS).expect("memory");
+        }
+        Self {
+            root,
+            project,
+            state,
+        }
+    }
+
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn memory(&self, name: &str) -> String {
+        std::fs::read_to_string(self.project.join(format!(".bravebot/memory/{name}.md")))
+            .expect("memory")
+    }
+
+    /// Run `command` on a session over the project, with the project trusted unless `trusted`
+    /// is false and a rewind point open, and return what it said and what the session then
+    /// holds: whether the point is still open and how many backups a next turn would take.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn run(
+        &self,
+        trusted: bool,
+        command: impl FnOnce(&mut Held<'_>, &std::path::Path),
+    ) -> (Vec<String>, bool, usize) {
+        let mut workspace = Workspace::new(&self.project)
+            .expect("workspace")
+            .keeping_memories(Some(self.state.clone()));
+        let mut session = Session::new("none");
+        session.rewind.open(a_point_before(0), "first".to_string());
+        let mut trust = TrustStore::new(workspace.root());
+        if trusted {
+            trust.trust(".");
+        }
+        let rules = starting_rules(&mut session, &self.state, workspace.root());
+        let mut answers = Answers::opening(trust, TrustedPrograms::new(), rules);
+        let mut stored = bravebot_session::sessions::Handle::begin(
+            workspace.root(),
+            bravebot_session::sessions::Front::Terminal,
+            bravebot_stamp::BUILD,
+        );
+        let mut conversation = Conversation::new();
+        let mut scratch = None;
+        let settings = bravebot_config::Settings::default();
+        let run_settings = RunSettings::from_settings(&settings);
+        command(
+            &mut Held {
+                session: &mut session,
+                conversation: &mut conversation,
+                stored: &mut stored,
+                answers: &mut answers,
+                workspace: &mut workspace,
+                scratch: &mut scratch,
+                settings: &settings,
+                run_settings: &run_settings,
+            },
+            &self.state,
+        );
+        let said = session
+            .transcript
+            .iter()
+            .map(|entry| entry.text.clone())
+            .collect();
+        let open = !session.rewind.is_empty();
+        (said, open, workspace.take_backups().len())
+    }
+}
+
+impl Drop for Records {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.root).ok();
+    }
+}
+
+/// MEMORY-17. `/memory show` writes the records holding on the date asked for, today where none
+/// is, and the text belonging to no record, and writes nothing of a memory the map does not
+/// trust or of a definition that does not keep records.
+///
+/// Rejects: a date passed over, so that the replaced value and the new one are both shown; a
+/// withheld memory printed; a memory kept as text parsed; and a show that writes the file.
+#[test]
+fn the_memory_command_shows_the_records_holding_on_a_date() {
+    let records = Records::new("bravebot-memory-show");
+    let show = |name: &str, date: Option<&str>, trusted: bool| {
+        records
+            .run(trusted, |held, state| {
+                held.show_memory_in(Some(state), name, date)
+            })
+            .0
+            .join("\n")
+    };
+
+    let now = show("keeper", None, true);
+    let today = bravebot_agent::memory::records::today();
+    assert!(
+        now.starts_with(&*t!(
+            memory_records_heading,
+            name = "keeper",
+            date = today,
+            count = 1
+        )),
+        "{now}"
+    );
+    assert!(now.contains("9000") && !now.contains("8000"), "{now}");
+    assert!(now.contains("an older note"), "{now}");
+
+    let before = show("keeper", Some("2026-02-01"), true);
+    assert!(
+        before.contains("8000") && !before.contains("9000"),
+        "{before}"
+    );
+
+    for (name, trusted) in [("keeper", false), ("plain", true), ("nobody", true)] {
+        let said = show(name, None, trusted);
+        assert!(!said.contains("port") && !said.contains("older"), "{said}");
+        assert!(said.contains(name), "{said}");
+    }
+    assert_eq!(
+        show("plain", None, true),
+        t!(memory_records_not_kept, name = "plain")
+    );
+    assert_eq!(records.memory("keeper"), PORTS);
+}
+
+/// MEMORY-17. `/memory delete` puts the record to the person and writes only on a yes. The write
+/// closes the rewind points and leaves no backup for the next turn to take as its own.
+///
+/// Rejects: a deletion on a no or a stop, a question about a record that is not there, a rewind
+/// point that would put the file back as it was, and a backup that `/undo` of the next turn
+/// would restore.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_memory_command_deletes_a_record_only_on_a_yes() {
+    use crate::confirm::Answer;
+    // A deletion appends to the session's audit trail, which is in the person's home.
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let records = Records::new("bravebot-memory-delete");
+    for answer in [Answer::Reject, Answer::Interrupt] {
+        let mut asked = None;
+        let (said, open, backups) = records.run(true, |held, state| {
+            held.delete_memory_record_in(Some(state), "keeper", 1, |chosen| {
+                asked = Some(chosen.record.body.clone());
+                answer
+            });
+        });
+        assert_eq!(asked.as_deref(), Some("the port is 8000"));
+        assert_eq!(
+            said,
+            [t!(memory_delete_kept, id = "1", name = "keeper").to_string()]
+        );
+        assert!(open && backups == 0);
+        assert_eq!(records.memory("keeper"), PORTS);
+    }
+
+    for (name, id, trusted) in [
+        ("keeper", 9, true),
+        ("keeper", 1, false),
+        ("plain", 1, true),
+    ] {
+        records.run(trusted, |held, state| {
+            held.delete_memory_record_in(Some(state), name, id, |_| {
+                unreachable!("nothing to ask about")
+            });
+        });
+        assert_eq!(records.memory(name), PORTS);
+    }
+
+    let (said, open, backups) = records.run(true, |held, state| {
+        // The record a resume would read, written with the point still open.
+        held.save("first");
+        let saved_points = |held: &Held<'_>| {
+            bravebot_session::sessions::load(held.workspace.root(), held.stored.id())
+                .expect("the session record")
+                .rewind_points(held.workspace.root())
+                .len()
+        };
+        assert_eq!(saved_points(held), 1);
+        held.delete_memory_record_in(Some(state), "keeper", 1, |_| Answer::Approve);
+        assert_eq!(
+            saved_points(held),
+            0,
+            "a resumed session would rewind the record back"
+        );
+    });
+    assert_eq!(
+        records.memory("keeper"),
+        format!("{PORTS}<!-- deleted id=1 -->\n")
+    );
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("keeper.md"), "{said:?}");
+    assert!(!open, "a rewind point would put the record back");
+    assert_eq!(backups, 0, "the next turn would take the write as its own");
+}
+
 /// MEMORY-12. The definitions a session in the home directory left without a memory are named
 /// in one note with the remedy, and nothing is said where there are none.
 ///
@@ -1359,6 +1630,7 @@ fn the_memory_listing_says_each_standing_with_its_path() {
         path: format!("/work/.bravebot/memory/{name}.md").into(),
         standing,
         recorded,
+        records: false,
     };
     let mut session = Session::new("none");
     session.report_memories(&[]);

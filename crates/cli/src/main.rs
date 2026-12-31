@@ -22,6 +22,7 @@ mod host;
 mod import;
 mod invocation;
 mod json;
+mod keyed;
 mod lines;
 mod mcp;
 mod mcp_auth;
@@ -72,9 +73,9 @@ use crate::flags::{
     without_a_tool_set_to_limit,
 };
 use crate::invocation::{
-    Given, Invocation, approve_input_lines_conflict, background_choice, input_lines_conflict,
-    limit_not_with_a_goal, limit_not_with_a_manifest, manifest_conflict, parse_invocation,
-    prompt_to_open_on,
+    Given, Invocation, approve_input_lines_conflict, background_choice, chosen_organization,
+    input_lines_conflict, limit_not_with_a_goal, limit_not_with_a_manifest, manifest_conflict,
+    organization_beside_a_definition, organization_conflict, parse_invocation, prompt_to_open_on,
 };
 use crate::model::{
     model_asked_for, model_for_this_run, model_not_served, nothing_serves,
@@ -564,6 +565,19 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
         bravebot_config::disable_quarantine();
     }
 
+    // Refused rather than ignored: a caller would take the command as protected against a retry. Asked
+    // before the words after a bare `--` rejoin the line. `--bg` says it in its own words.
+    if args.iter().any(|arg| arg == "--idempotency-key")
+        && args.first().map(String::as_str) != Some("--bg")
+        && !is_a_one_shot(args, continues_with_a_task(args))
+    {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_needs_a_run).to_string(),
+        ));
+    }
+
     args.extend(foreign);
     // Refused rather than ignored where there is no one-shot run and no terminal session to open in
     // the mode: a line that asked for a run to write unasked and was started as something that asks
@@ -975,6 +989,7 @@ fn background_start(
     const ONE_SHOT_OPTIONS: &[&str] = &[
         "--goal",
         "--mode",
+        "--recipe",
         "--advisor",
         "--file",
         "--session-ref",
@@ -984,10 +999,13 @@ fn background_start(
         "--json",
         "--json-stream",
         "--output-schema",
+        "--output-repair",
         "--answer-shape",
+        "--organization",
         "--max-rounds",
         "--max-tokens",
         "--max-seconds",
+        "--idempotency-key",
     ];
     if skip_permissions {
         return fail(Ending::Argument, t!(bg_bypass_refused));
@@ -1142,6 +1160,8 @@ struct Prepared {
     config: Config,
     under: Option<String>,
     model: String,
+    /// Whether a reply off the output schema gets the one repair request of CLI-48.
+    output_repair: bool,
     mode: Mode,
     trace: bool,
     as_json: bool,
@@ -1160,6 +1180,8 @@ struct Prepared {
     /// Whether the person let the program sending those lines answer the write, run and fetch
     /// questions of the run.
     approve_input_lines: bool,
+    /// The key `--idempotency-key` gave, held until the run is over (CLI-47).
+    claim: Option<bravebot_session::idempotency::Claim>,
 }
 
 impl Prepared {
@@ -1215,6 +1237,7 @@ fn prepare_the_run(
     };
     let Invocation {
         prompt,
+        recipe,
         files,
         session_refs,
         mode,
@@ -1230,13 +1253,33 @@ fn prepare_the_run(
         stream: as_stream,
         resume,
         output_schema,
+        output_repair,
         answer_shapes,
+        organization,
         goal,
         input_lines,
         trust_input_lines,
         approve_input_lines,
         limits,
+        idempotency_key,
     } = invocation;
+
+    // Refused before stdin is read and before anything is written: a key is kept on disk, which an
+    // incognito run does not do, and lines are piped input, which no request is matched on.
+    if idempotency_key.is_some() && bravebot_core::incognito::engaged() {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_not_while_incognito),
+        ));
+    }
+    if idempotency_key.is_some() && input_lines {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_not_with_piped_input),
+        ));
+    }
 
     // Refused before stdin is read, since a run that reads lines owns the rest of the stream.
     if let Some(conflict) =
@@ -1266,6 +1309,16 @@ fn prepare_the_run(
         None
     };
 
+    // A recipe asks no planner, so piped input would reach nothing and is refused rather than
+    // dropped (RECIPE-7).
+    if recipe.is_some() && piped.is_some() {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_no_pipe_with_a_recipe),
+        ));
+    }
+
     // A run reading lines may be given its first prompt on stdin, so none here is not yet none.
     if prompt.is_empty() && piped.is_none() && !input_lines {
         return Err(stopped_before_the_turn(
@@ -1282,10 +1335,19 @@ fn prepare_the_run(
             advisor: advisor.is_some(),
             output_schema: output_schema.is_some(),
             answer_shapes: !answer_shapes.is_empty(),
+            organization: organization.is_some(),
             goal: goal.is_some(),
         },
         &prompts,
         resume.as_ref(),
+    ) {
+        return Err(stopped_before_the_turn(as_json, Ending::Argument, conflict));
+    }
+    if let Some(conflict) = organization_conflict(
+        organization.is_some(),
+        goal.is_some(),
+        output_repair,
+        input_lines,
     ) {
         return Err(stopped_before_the_turn(as_json, Ending::Argument, conflict));
     }
@@ -1294,6 +1356,32 @@ fn prepare_the_run(
     {
         return Err(stopped_before_the_turn(as_json, Ending::Argument, conflict));
     }
+    // A repair is of a reply off a schema, so without one the flag would be taken and do nothing.
+    if output_repair && output_schema.is_none() {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_output_repair_needs_a_schema),
+        ));
+    }
+    // Claimed before any file the command line names is read and before anything is sent, so a
+    // replay does neither. A run refused from here on leaves the key unused, since the claim is
+    // dropped before the request is sent.
+    if idempotency_key.is_some() && piped.is_some() {
+        return Err(stopped_before_the_turn(
+            as_json,
+            Ending::Argument,
+            t!(cli_idempotency_key_not_with_piped_input),
+        ));
+    }
+    let claim = match &idempotency_key {
+        Some(key) => Some(keyed::claim(
+            key,
+            as_json,
+            draws_the_reply(mode, as_json, std::io::stdout().is_terminal()),
+        )?),
+        None => None,
+    };
     // Read and vetted before anything is sent, so a schema outside what is checked is a refused
     // argument and not a constraint the run quietly did not hold the reply to.
     let output_schema = match output_schema.as_deref().map(load_output_schema).transpose() {
@@ -1327,6 +1415,21 @@ fn prepare_the_run(
                 Ending::Argument,
                 complaint,
             ));
+        }
+    }
+
+    // Named by the person's command line and defined by their own settings, so a run is held to it
+    // before anything is read or sent (DELEGATE-82).
+    if let Some(name) = organization.as_deref() {
+        match chosen_organization(&config.organizations, name) {
+            Ok(chosen) => config.organization = Some(chosen),
+            Err(complaint) => {
+                return Err(stopped_before_the_turn(
+                    as_json,
+                    Ending::Argument,
+                    complaint,
+                ));
+            }
         }
     }
 
@@ -1435,6 +1538,11 @@ fn prepare_the_run(
         asked_below,
         as_json,
     )?;
+    if let Some(conflict) =
+        organization_beside_a_definition(organization.is_some(), agent.as_deref())
+    {
+        return Err(stopped_before_the_turn(as_json, Ending::Argument, conflict));
+    }
 
     // A run is a session for this: it is given somewhere of its own to write what is not part of
     // the project, and the directory goes when the run does. Held in a binding for exactly that
@@ -1548,6 +1656,7 @@ fn prepare_the_run(
             },
         ));
     task = task_from_the_settings(task, &settings, Some(workspace.root()), effort);
+    task.recipe = recipe;
     // Quarantine is off for this run only if the session it continues was opened that way, or, for
     // a new session, if the home layer said so. A continued session never reads today's setting.
     task = task.with_quarantine_off(bravebot_session::store::quarantine_off_for(
@@ -1654,6 +1763,7 @@ fn prepare_the_run(
         config,
         under,
         model,
+        output_repair,
         mode,
         trace,
         as_json,
@@ -1666,6 +1776,7 @@ fn prepare_the_run(
         input_lines,
         trust_input_lines,
         approve_input_lines,
+        claim,
     })
 }
 
@@ -1895,6 +2006,7 @@ fn run_and_report(
         config,
         under,
         model,
+        output_repair,
         mode,
         trace,
         as_json,
@@ -1915,6 +2027,12 @@ fn run_and_report(
         *named_on_the_command_line,
     );
     let permission_mode = *permission_mode;
+    let claim = prepared.claim.as_ref();
+    // From here the request is sent, so the key is used whatever becomes of the run, except where
+    // the turn finds no credential to send it with (CLI-47).
+    if let Some(claim) = claim {
+        claim.dispatched();
+    }
     let mut sink = json::Streaming::new(as_stream.then(|| json::Stream::new(std::io::stdout())));
     // The trail goes to stderr as each gate decides, so a run that never finishes still shows
     // what it decided (TRACE-5).
@@ -1996,9 +2114,11 @@ fn run_and_report(
     // difference is inside: one asks the model what to do next after every result, the other
     // asked once, before there were any.
     let mut unmet: Option<goal_run::Unmet> = None;
+    // The repair request's reply, which stands in for the run's where it matches (CLI-48).
+    let mut repaired = Rewrite::default();
     let mut outcome = match mode {
         Mode::Turn => {
-            let (outcome, kept, why) = run_turn(
+            let (outcome, kept, why, rewrite) = run_turn(
                 TurnRun {
                     config,
                     egress,
@@ -2011,9 +2131,14 @@ fn run_and_report(
                     model,
                     cancel,
                     carry,
+                    repair: output_repair.then(|| Repair {
+                        under: under.as_deref(),
+                        named_on_the_command_line,
+                    }),
                 },
                 continued,
                 &mut confirmer,
+                |confirmer| !confirmer.inner().declined().is_empty(),
                 &mut reporter,
                 &mut sink,
             );
@@ -2021,6 +2146,7 @@ fn run_and_report(
             // Kept out of `outcome`: it decides the ending only where the turns ended well, but is
             // said wherever it is set, even under a refusal that outranks it (CLI-35).
             unmet = why;
+            repaired = rewrite;
             outcome
         }
         Mode::Manifest => bravebot_agent::manifest::run(
@@ -2113,16 +2239,16 @@ fn run_and_report(
             // settings file is the one a repository commits beside its scripts, so a substitution
             // of that is the case the reporting is for, and a session is told about it whatever
             // named the model.
-            let asked = bravebot_agent::backend::Backend::name_as_asked(config, model);
-            let comparable =
-                bravebot_agent::backend::Backend::reports_the_model_it_was_asked_for(config, model);
-            // Skipped where the definition's model was asked for, because the turn compared that
-            // model itself and reported the substitution in the definition's words. The same for a
-            // turn a skill moved onto its own model (SKILL-15): the command line did not name that
-            // model, so it does not fail the run.
-            let not_served = (under.is_none() && outcome.ran_on_the_sessions_model())
-                .then(|| model_not_served(&asked, comparable, &outcome.model))
-                .flatten();
+            let of_the_turn = not_served_in(config, model, under.as_deref(), &outcome);
+            // A rewrite that was not used did not write the reply, so another model answering it
+            // is said and does not decide how the run ends (CLI-48).
+            let another_wrote_it = of_the_turn.is_some()
+                || (repaired.reply.is_some() && repaired.not_served.is_some());
+            let not_served = of_the_turn.or(repaired.not_served);
+            let reply = repaired
+                .reply
+                .as_deref()
+                .unwrap_or_else(|| outcome.reply_for_display());
 
             // An effect nobody could approve was refused as surely as one a rule refused. The
             // policy records some of them, and a delegate's stay in its own policy, so the status
@@ -2130,7 +2256,7 @@ fn run_and_report(
             let ending = ending_of_a_turn(
                 outcome.clean && declined.is_empty(),
                 named_on_the_command_line,
-                not_served.is_some(),
+                another_wrote_it,
             );
             let ending = ending_with_the_goal(ending, unmet.as_ref());
             // A run that answered at a limit its person gave it ends on the status of that limit,
@@ -2152,7 +2278,7 @@ fn run_and_report(
             // another reason keeps that reason, and a reply that was not asked for in this shape
             // has nothing to be held to (CLI-28).
             let (ending, structured, off_schema) = match (&task.output_schema, ending) {
-                (Some(schema), Ending::Done) => match schema.check(outcome.reply_for_display()) {
+                (Some(schema), Ending::Done) => match schema.check(reply) {
                     Ok(value) => (ending, Some(value), None),
                     Err(broke) => (Ending::Schema, None, Some(off_schema_message(&broke))),
                 },
@@ -2161,7 +2287,7 @@ fn run_and_report(
 
             // Built before the reply is chosen, because with `--json` the result object is what
             // goes on stdout in the reply's place and it has to hold the reply itself.
-            let rendered = as_json.then(|| {
+            let rendered = (as_json || claim.is_some()).then(|| {
                 json::render(&json::Report {
                     ending,
                     message: failure_with_the_goal(
@@ -2172,7 +2298,7 @@ fn run_and_report(
                         unmet.as_ref(),
                     )
                     .as_deref(),
-                    reply: outcome.reply_for_display(),
+                    reply,
                     silent: ending == Ending::Done && outcome.silent,
                     model: &outcome.model,
                     agent: outcome.addressed.as_ref().map(|addressed| addressed.name()),
@@ -2194,8 +2320,11 @@ fn run_and_report(
                 })
             });
 
+            if let (Some(claim), Some(result)) = (claim, &rendered) {
+                keyed::keep(claim, ending, true, result);
+            }
             let finished = Finished {
-                reply: rendered.as_deref().unwrap_or(outcome.reply_for_display()),
+                reply: rendered.as_deref().filter(|_| as_json).unwrap_or(reply),
                 notices: &outcome.notices,
                 attempt: attempt.as_deref(),
                 model: trace.then_some(outcome.model.as_str()),
@@ -2234,10 +2363,16 @@ fn run_and_report(
         // A run that stopped is the one worth looking at, so what it produced is printed
         // whether or not --trace was asked for. Without it a failed plan is a one-line
         // complaint about a document nobody can see.
-        Err(bravebot_agent::TurnError::Manifest { attempt, cause }) => {
-            report_a_failed_turn(&cause, Some(&attempt), as_json, &reporter, &sink, &declined)
-        }
-        Err(err) => report_a_failed_turn(&err, None, as_json, &reporter, &sink, &declined),
+        Err(bravebot_agent::TurnError::Manifest { attempt, cause }) => report_a_failed_turn(
+            &cause,
+            Some(&attempt),
+            as_json,
+            claim,
+            &reporter,
+            &sink,
+            &declined,
+        ),
+        Err(err) => report_a_failed_turn(&err, None, as_json, claim, &reporter, &sink, &declined),
     };
     (code, session, answered)
 }
@@ -2376,6 +2511,47 @@ struct TurnRun<'a> {
     /// Where an incognito run reading lines holds what the next turn carries on from, and where it
     /// finds what the turn before left (CLI-36).
     carry: Option<&'a mut Option<continued::Carried>>,
+    /// What the repair request of CLI-48 needs to know, where the run was given `--output-repair 1`.
+    repair: Option<Repair<'a>>,
+}
+
+/// What says whether a turn ended as a success, which is the only turn whose reply is repaired.
+struct Repair<'a> {
+    under: Option<&'a str>,
+    named_on_the_command_line: bool,
+}
+
+/// What the repair request of CLI-48 gave the run.
+#[derive(Default)]
+struct Rewrite {
+    /// The reply that stands in for the turn's, where the answer matched the schema.
+    reply: Option<String>,
+    /// That another model than the one in force answered it.
+    not_served: Option<String>,
+}
+
+/// The model the turn's last round was served by instead of the one in force, where it was not.
+///
+/// Skipped where the definition's model was asked for, because the turn compared that model itself
+/// and reported the substitution in the definition's words. The same for a turn a skill moved onto
+/// its own model (SKILL-15): the command line did not name that model, so it does not fail the run.
+fn not_served_in(
+    config: &Config,
+    model: &str,
+    under: Option<&str>,
+    outcome: &turn::Outcome,
+) -> Option<String> {
+    (under.is_none() && outcome.ran_on_the_sessions_model())
+        .then(|| served_instead(config, model, &outcome.model))
+        .flatten()
+}
+
+/// The complaint where a request for `model` was answered by `served`, another one.
+fn served_instead(config: &Config, model: &str, served: &str) -> Option<String> {
+    let asked = bravebot_agent::backend::Backend::name_as_asked(config, model);
+    let comparable =
+        bravebot_agent::backend::Backend::reports_the_model_it_was_asked_for(config, model);
+    model_not_served(&asked, comparable, served)
 }
 
 /// The `Mode::Turn` arm of a one-shot run: the turn, continued from `continued` where there is one,
@@ -2385,12 +2561,14 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
     run: TurnRun<'_>,
     mut continued: Option<continued::Continuing>,
     confirmer: &mut C,
+    declined: impl Fn(&C) -> bool,
     reporter: &mut progress::Progress<std::io::Stderr>,
     sink: &mut json::Streaming,
 ) -> (
     Result<turn::Outcome, bravebot_agent::TurnError>,
     Option<String>,
     Option<goal_run::Unmet>,
+    Rewrite,
 ) {
     let TurnRun {
         config,
@@ -2404,6 +2582,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
         model,
         cancel,
         carry,
+        repair,
     } = run;
     let mut session: Option<String> = None;
     // Taken before the task is given to the turn, which is where a mode that was bypass ends up
@@ -2511,6 +2690,49 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
         // Nor an item to wait for.
         awaited_link: _,
     } = completed.decisions;
+    // Before the record is written, so what the request cost is in it (CLI-48).
+    let mut repaired = Rewrite::default();
+    if let Some(repair) = repair
+        && let Some(schema) = &task.output_schema
+        && unmet.is_none()
+        && let Ok(last) = &mut completed.outcome
+        && last.limit_reached.is_none()
+        && ending_of_a_turn(
+            last.clean && !declined(confirmer),
+            repair.named_on_the_command_line,
+            not_served_in(config, model, repair.under, last).is_some(),
+        ) == Ending::Done
+    {
+        let made = bravebot_agent::output_repair::repair(
+            config,
+            egress,
+            task,
+            schema,
+            last,
+            model,
+            trust.clone(),
+            sink,
+            cancel,
+        );
+        reporter.charge(made.spent);
+        last.tokens = last.tokens.saturating_add(made.spent.tokens);
+        last.budgeted_tokens = last
+            .budgeted_tokens
+            .saturating_add(made.spent.budgeted_tokens);
+        last.output_tokens = last.output_tokens.saturating_add(made.spent.output_tokens);
+        last.cached.add(made.spent.cached);
+        last.cache_misses.add(made.spent.cache_misses);
+        last.purposes.merge(&made.spent.purposes);
+        last.cost.add(made.spent.cost);
+        last.timing.add(made.spent.timing);
+        last.notices.extend(made.notice);
+        repaired.reply = made.reply;
+        // Compared whatever the turn compared for itself: a definition's model, a skill's or the
+        // fallback was never held against this request (CLI-10).
+        if let Some(served) = &made.served {
+            repaired.not_served = served_instead(config, model, served);
+        }
+    }
     if let Ok(finished) = &completed.outcome {
         // Only a turn that answered leaves anything for the next, as one that wrote a record does:
         // a failed turn leaves the conversation as the turn before left it.
@@ -2543,7 +2765,7 @@ fn run_turn<C: bravebot_agent::Confirmer + Send>(
             },
         );
     }
-    (completed.outcome, session, unmet)
+    (completed.outcome, session, unmet, repaired)
 }
 
 /// What a turn that stopped says: the notices, then what it produced and the trail, then the result
@@ -2553,6 +2775,7 @@ fn report_a_failed_turn(
     error: &bravebot_agent::TurnError,
     attempt: Option<&bravebot_agent::manifest::Attempt>,
     as_json: bool,
+    claim: Option<&bravebot_session::idempotency::Claim>,
     reporter: &progress::Progress<std::io::Stderr>,
     sink: &json::Streaming,
     declined: &[one_shot::Declined],
@@ -2570,13 +2793,26 @@ fn report_a_failed_turn(
     // is drawn (LAYER-3). The result object below keeps the text as it is.
     let message = failure_message(error);
     let stopped = fail(ending, progress::printable_lines(&message));
+    // A turn that finds no credential sends nothing, so the key is free for the run that follows
+    // the fix (CLI-47). Not so where the turn has already spent tokens or made a call.
+    let claim = claim.filter(|claim| {
+        let unsent = matches!(
+            error,
+            bravebot_agent::TurnError::Chat(failure) if failure.found_no_credential()
+        ) && reporter.spent().tokens == 0
+            && reporter.calls().is_empty();
+        if unsent {
+            claim.unsent();
+        }
+        !unsent
+    });
     say_notices(&mut std::io::stderr().lock(), reporter.notices());
     // The trail, where `--trace` asked for one, was written as the gates ran.
     if let Some(attempt) = attempt {
         say_what_a_stopped_manifest_produced(&mut std::io::stderr().lock(), attempt);
     }
-    if as_json {
-        say_the_result(&what_ran(
+    if as_json || claim.is_some() {
+        let result = what_ran(
             ending,
             &message,
             error
@@ -2590,7 +2826,13 @@ fn report_a_failed_turn(
             },
             &with_declined(refusals(sink.recorded()), declined),
             reporter.notices(),
-        ));
+        );
+        if let Some(claim) = claim {
+            keyed::keep(claim, ending, false, &result);
+        }
+        if as_json {
+            say_the_result(&result);
+        }
     }
     stopped
 }
@@ -4528,6 +4770,10 @@ mod tests {
             Some(vec!["read_file".to_string(), "search".to_string()])
         );
 
+        let mut arguments = args(&["-p", "x", "--tools", "remember_ctr"]);
+        let only = take_tool_limit(&mut arguments).map(|limit| limit.only);
+        assert_eq!(only, Ok(Some(vec!["remember_ctr".to_string()])));
+
         let mut arguments = args(&["-p", "explain --no-shell and --tools"]);
         let limit = take_tool_limit(&mut arguments).expect("no flag");
         assert!(limit.is_none());
@@ -4933,10 +5179,12 @@ mod tests {
         }];
         let refused = format!("{:?}", ExitCode::from(Ending::Refused.status()));
 
-        let stopped = report_a_failed_turn(&cancelled, None, false, &reporter, &sink, &stopped_at);
+        let stopped =
+            report_a_failed_turn(&cancelled, None, false, None, &reporter, &sink, &stopped_at);
         assert_eq!(format!("{stopped:?}"), refused);
 
-        let interrupted = report_a_failed_turn(&cancelled, None, false, &reporter, &sink, &[]);
+        let interrupted =
+            report_a_failed_turn(&cancelled, None, false, None, &reporter, &sink, &[]);
         assert_ne!(
             format!("{interrupted:?}"),
             refused,
@@ -5989,6 +6237,67 @@ mod tests {
         assert_eq!(parsed.prompt, "do a thing");
         let none = parse_invocation(&args(&["do a thing"])).expect("parses");
         assert_eq!(none.output_schema, None);
+    }
+
+    /// RECIPE-7. `--recipe` names the recipe and the other words are its inputs, wherever on the
+    /// line they stand, and the run is a manifest run. The regressions it rejects are a turn run
+    /// with the recipe's name ignored, and an input lost because it came before the flag.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_recipe_flag_makes_a_manifest_run_of_the_named_recipe() {
+        for line in [
+            &["--recipe", "tidy", "note=a b.md", "tone=plain", "--trace"][..],
+            &["note=a b.md", "--recipe", "tidy", "--trace", "tone=plain"][..],
+            &[
+                "--mode",
+                "manifest",
+                "--recipe",
+                "tidy",
+                "note=a b.md",
+                "tone=plain",
+            ][..],
+        ] {
+            let parsed = parse_invocation(&args(line)).expect("parses");
+            let expected = bravebot_agent::recipe::Request::parse(
+                "tidy",
+                &args(&["note=a b.md", "tone=plain"]),
+            )
+            .expect("a request");
+            assert_eq!(parsed.recipe, Some(expected), "{line:?}");
+            assert_eq!(parsed.mode, bravebot_agent::Mode::Manifest, "{line:?}");
+            assert_eq!(
+                parsed.prompt, "recipe tidy note=a b.md tone=plain",
+                "{line:?}"
+            );
+        }
+        let none = parse_invocation(&args(&["do a thing"])).expect("parses");
+        assert_eq!(none.recipe, None);
+        assert_eq!(none.mode, bravebot_agent::Mode::Turn);
+    }
+
+    /// RECIPE-7. What a recipe run would ignore is refused, and so is a line that is not one recipe
+    /// and its inputs. The regressions it rejects are a `--file` read for no planner, a `--mode
+    /// turn` silently overridden, and a bare word taken as a prompt.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_recipe_line_that_says_anything_else_is_refused() {
+        for (line, says) in [
+            (&["--recipe"][..], "--recipe requires"),
+            (&["--recipe", "--trace"][..], "--recipe requires"),
+            (&["--recipe", "../x"][..], "is not a recipe name"),
+            (&["--recipe", "tidy", "note.md"][..], "name=value"),
+            (&["--recipe", "tidy", "--recipe", "other"][..], "--recipe"),
+            (&["--mode", "turn", "--recipe", "tidy"][..], "--mode"),
+            (&["--recipe", "tidy", "--mode", "turn"][..], "--mode"),
+            (&["--recipe", "tidy", "--file", "a.md"][..], "--file"),
+            (
+                &["--recipe", "tidy", "--session-ref", "abc"][..],
+                "--session-ref",
+            ),
+        ] {
+            let refused = parse_invocation(&args(line)).expect_err("must refuse");
+            assert!(refused.contains(says), "{line:?}: {refused}");
+        }
     }
 
     /// CLI-45. `--answer-shape name=path` is kept as the name and the path, may be given more than
@@ -7820,6 +8129,7 @@ mod tests {
             Mode::Manifest,
             Given {
                 answer_shapes: true,
+                organization: false,
                 goal: true,
                 ..Given::default()
             },
@@ -7851,6 +8161,7 @@ mod tests {
                     advisor: true,
                     output_schema: true,
                     answer_shapes: true,
+                    organization: false,
                     goal: true,
                 },
                 &words,

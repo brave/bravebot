@@ -92,7 +92,9 @@ there.
 [MEMORY-5](definition-memory.md#MEMORY-5) leaves one trace: a definition's memory the session left untrusted is recorded by its path, which says the project was
 worked in.
 
-RECALL ([recall.md](recall.md)) adds nothing to that: an incognito session saves no fact, proposes no rule, and makes no `~/.bravebot/projects/<id>/` directory. It still reads rules and facts, so the session is the one the person configured.
+RECALL ([recall.md](recall.md)) adds nothing to that: an incognito session saves no fact, proposes no rule, and makes no `~/.bravebot/projects/<id>/` directory. It still reads rules and facts, so the session is the one the person configured. Condition records ([CTR-2](ctr-memory.md#CTR-2)) behave the same way: they are recalled and none is kept. An approved procedure record is still given ([PROCMEM-4](procedures.md#PROCMEM-4)) and nothing is approved, rejected or revoked ([PROCMEM-5](procedures.md#PROCMEM-5)).
+
+`verified-by: bravebot_agent::incognito::a_private_session_recalls_a_condition_record_and_keeps_none`
 
 **Why.** An empty directory is a record. It says a session ran, in this project, at this time, which
 is most of what the record was for. The directory is therefore asked about before it is created
@@ -136,7 +138,9 @@ already kept settles what a start compacts against here as anywhere, and one thi
 reports is not written. So is the record of
 directories a confined stage may write, which [sandboxing.md](sandboxing.md#SANDBOX-30) governs: a
 directory already in it is left out of the search for programs as it is anywhere, and a directory this
-session opens or grants is not appended.
+session opens or grants is not appended. So is the record of answers about another agent's skill
+directories, which [instructions.md](instructions.md#INSTR-18) governs: a kept answer settles it here
+as anywhere, and an answer given here holds for this session alone and the question says so.
 
 **The one read refused is the standing answer about whether a check answers in somebody's place.**
 The word a person's own directory holds about that is not read in this mode, so a session here asks

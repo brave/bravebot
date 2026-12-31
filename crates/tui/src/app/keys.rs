@@ -145,6 +145,8 @@ pub enum Action {
         Vec<crate::state::AttachedImage>,
         Vec<crate::state::Attached>,
     ),
+    /// Run one of the person's recipes, taking the words after `/workflow`.
+    Workflow(String),
     /// Run a definition the person named on the task after its name, or list the names where
     /// there is none. Needs the workspace and the trust map, which decide what resolves, and
     /// becomes a [`Action::Submit`] once the name has matched.
@@ -216,9 +218,17 @@ pub enum Action {
     Unfinished,
     /// List each definition's memory (MEMORY-12).
     ListMemories,
+    /// `/procedures` with this argument (PROCMEM-5). Needs the workspace and the state directory.
+    Procedures(String),
     /// Withdraw (`true`) or restore (`false`) the memory of the definition with this name
     /// (MEMORY-15). Needs the workspace and the state directory.
     WithdrawMemory(String, bool),
+    /// Show the records of this definition's memory that hold on the date, today where none is
+    /// given (MEMORY-17). Needs the workspace and the state directory.
+    ShowMemory(String, Option<String>),
+    /// Delete the record of this number from this definition's memory (MEMORY-17). Needs the
+    /// workspace, the trust map and the terminal to ask on, which the loop owns.
+    DeleteMemoryRecord(String, usize),
     /// Remove the checkout with this number. Needs the workspace, the trust map and the terminal
     /// to ask on, which the loop owns.
     RemoveCheckout(String),

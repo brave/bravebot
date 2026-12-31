@@ -197,17 +197,26 @@ fn definition_keys_unread(
 }
 
 /// One line for each of the other agents' skill directories in the home directory that exists and
-/// that `sharedSkillDirectories` does not name, so the person can see it was found and left alone
-/// (INSTR-17).
+/// that nothing is read from, so the person can see it was found and left alone (INSTR-17). One
+/// they declined at the question says which file holds that answer (INSTR-18).
 fn shared_skill_directories_left_alone(workspace: &Workspace) -> Vec<String> {
+    // Not `shared_skills_record`, which names no file under `--incognito`, where a kept no is
+    // still read.
+    let record = bravebot_agent::home::directory()
+        .map(|state| state.join(bravebot_agent::shared_skills::FILE));
     bravebot_agent::skills::shared_directories_not_read(workspace)
         .into_iter()
         .map(|directory| {
-            aligned(
-                t!(doctor_skill_key_unread),
-                t!(doctor_skills_shared_not_read, directory = directory),
-                FACT,
-            )
+            let declined = bravebot_agent::skills::shared_directory_declined(workspace, directory);
+            let said = match &record {
+                Some(record) if declined => t!(
+                    doctor_skills_shared_declined,
+                    directory = directory,
+                    path = bravebot_agent::confirm::shown_path(record)
+                ),
+                _ => t!(doctor_skills_shared_not_read, directory = directory),
+            };
+            aligned(t!(doctor_skill_key_unread), said, FACT)
         })
         .collect()
 }
@@ -302,6 +311,7 @@ fn home_only_line(key: &str, path: String) -> String {
         }
         "retrieval" => t!(doctor_settings_retrieval_ignored, path = path),
         "mcpClasses" => t!(doctor_settings_mcp_classes_ignored, path = path),
+        "acpWorkers" => t!(doctor_settings_acp_workers_ignored, path = path),
         "language" => t!(doctor_settings_language_ignored, path = path),
         "retentionDays" => t!(doctor_settings_retention_ignored, path = path),
         "tipOfTheDay" => t!(doctor_settings_tip_of_the_day_ignored, path = path),
@@ -326,6 +336,8 @@ fn home_only_line(key: &str, path: String) -> String {
         "tui.contextMenu" => t!(doctor_settings_tui_context_menu_ignored, path = path),
         "deferMcpToolsAbove" => t!(doctor_settings_defer_mcp_tools_ignored, path = path),
         "promptCacheTtl" => t!(doctor_settings_prompt_cache_ttl_ignored, path = path),
+        "ctrMemory" => t!(doctor_settings_ctr_memory_ignored, path = path),
+        "procedureMemory" => t!(doctor_settings_procedure_memory_ignored, path = path),
         "swarm" => t!(doctor_settings_swarm_ignored, path = path),
         "swarmMessageAllowance" => {
             t!(doctor_settings_swarm_message_allowance_ignored, path = path)
@@ -348,6 +360,8 @@ fn home_only_line(key: &str, path: String) -> String {
             )
         }
         "resourcePools" => t!(doctor_settings_resource_pools_ignored, path = path),
+        "delegateChecks" => t!(doctor_settings_delegate_checks_ignored, path = path),
+        "organizations" => t!(doctor_settings_organizations_ignored, path = path),
         "modelNames" => t!(doctor_settings_model_names_ignored, path = path),
         other if bravebot_config::Settings::narrow_only_keys().any(|key| key == other) => {
             t!(doctor_settings_narrowed_ignored, key = other, path = path)
@@ -2813,6 +2827,55 @@ mod tests {
     use bravebot_sandbox::policy::Capabilities;
     use bravebot_sandbox::policy::ConfinementLevel;
     use std::path::PathBuf;
+
+    /// INSTR-18: a shared skill directory the person declined is listed with the file holding that
+    /// answer, and one nobody has answered for points at the setting. Rejects a report that sends
+    /// someone who said no to a settings key alone, which leaves the answer where they cannot find
+    /// it.
+    #[expect(
+        clippy::expect_used,
+        clippy::let_underscore_must_use,
+        clippy::panic,
+        reason = "a test fails by panicking and ignores cleanup"
+    )]
+    #[test]
+    fn a_declined_shared_skill_directory_says_where_the_answer_is() {
+        let base =
+            std::env::temp_dir().join(format!("bravebot-cli-doctor-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let profile = base.join("home");
+        for root in [".agents/skills", ".claude/skills"] {
+            std::fs::create_dir_all(profile.join(root)).unwrap();
+        }
+        let project = base.join("work");
+        std::fs::create_dir_all(&project).unwrap();
+        let state = profile.join(".bravebot");
+        let mut workspace = Workspace::new(&project)
+            .expect("workspace")
+            .with_home(Some(profile.clone()))
+            .with_shared_skills(None, Some(&state));
+        bravebot_agent::opening::answer_shared_skills(
+            &mut workspace,
+            "~/.claude/skills",
+            false,
+            Some(&state),
+        );
+
+        let lines = shared_skill_directories_left_alone(&workspace);
+
+        let [agents, claude] = lines.as_slice() else {
+            panic!("{lines:?}");
+        };
+        assert!(
+            agents.contains("~/.agents/skills") && !agents.contains("shared-skills.jsonl"),
+            "{agents}"
+        );
+        assert!(
+            claude.contains("~/.claude/skills") && claude.contains("shared-skills.jsonl"),
+            "{claude}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     /// LAYER-3: the profile names the AWS CLI lists come from a configuration file, and `doctor`
     /// draws them as pictures in the line that names the alternatives.

@@ -196,11 +196,14 @@ cli-option-input-format = Lire des tours sur stdin en lignes JSON avec lines (im
 cli-option-trust-input-lines = Tenir les lignes de stdin pour vos propres mots et non ceux d'un programme (demande --input-format lines)
 cli-option-approve-input-lines = Laisser le programme qui envoie les lignes approuver ou refuser chaque écriture, exécution ou récupération une fois l'appel montré (demande --input-format lines)
 cli-option-output-schema = Exiger que la réponse respecte le schéma JSON de ce fichier ; avec --json, la valeur est dans « structured »
+cli-option-output-repair = Avec --output-schema, 1 permet une requête sans outils pour réécrire une réponse qui ne le respecte pas (0 par défaut)
 cli-option-answer-shape = Donner à la définition de délégué appelée nom la forme de réponse du fichier au chemin donné : elle répond une fois, sans outils, et seul ce qui respecte la forme parvient au planificateur
+cli-option-organization = Limiter cette exécution à l'organisation de ce nom dans le réglage organizations : seuls ses délégués peuvent être lancés, et l'exécution est enregistrée pour stats compare
 cli-option-goal = Travailler vers cette condition : après chaque tour, un juge dit si elle est remplie, et le travail est renvoyé jusqu'à ce qu'elle le soit ; termine avec le statut 7 si elle ne l'est jamais
 cli-option-max-rounds = Arrêter l'exécution quand l'agent demande plus de cycles d'appels d'outils que ce nombre, avec le statut 8
 cli-option-max-tokens = Arrêter l'exécution avant une requête une fois ce nombre de jetons dépensé, avec le statut 8 ; une exécution dont la requête suivante dépasserait ce nombre répond à sa dernière requête sans outils, aussi avec le statut 8
 cli-option-max-seconds = Arrêter l'exécution avant une requête une fois ce nombre de secondes écoulé, avec le statut 8 ; avec 30 secondes ou moins restantes, aucun délégué n'est démarré
+cli-option-idempotency-key = Exécuter une tâche une seule fois pour cette clé : la même commande relancée attend son résultat et le reçoit, et une autre commande sous la même clé se termine avec le statut 9
 cli-option-incognito = Ne rien écrire dans ~/.bravebot : ni historique, ni session, ni préférence
 cli-option-safe =
     Ne charger ni hooks, ni skills, ni définitions, ni serveurs MCP, ni AGENTS.md. La connexion, le modèle et les permissions s'appliquent toujours
@@ -331,9 +334,18 @@ cli-goal-stalled =
     l'objectif a renvoyé le travail sans qu'un tour fasse d'appel d'outil, et a cessé de le renvoyer
 cli-goal-failed = l'objectif n'a pas pu être vérifié : { $problem }
 cli-output-schema-needs-a-path = --output-schema demande le chemin d'un fichier de schéma JSON
+cli-output-repair-needs-a-count = --output-repair demande 0 ou 1
+cli-output-repair-needs-a-schema = --output-repair demande --output-schema, qui dit ce qu'une réponse doit respecter
 cli-answer-shape-needs-a-value = --answer-shape demande le nom d'une définition et le chemin d'un fichier de forme, sous la forme nom=chemin
 cli-answer-shape-unreadable = --answer-shape n'a pas pu lire { $path } : { $problem }
 cli-answer-shape-not-a-shape = { $path } n'est pas une forme de réponse : ce doit être un objet JSON de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci
+cli-organization-needs-a-name = --organization demande le nom d'une organisation du réglage organizations
+cli-organization-unknown = --organization nomme { $name }, que le réglage organizations ne définit pas
+cli-organization-name-unrecordable = --organization nomme une organisation qu'un enregistrement ne peut pas contenir : un nom compte au plus { $most } caractères, sans caractère de contrôle ni caractère invisible
+cli-organization-unusable = --organization nomme { $name }, dont l'entrée dans le réglage organizations n'est pas une liste de noms de délégués sous agents, sans maxRunning ou avec une valeur supérieure à zéro
+cli-organization-not-with = --organization ne peut pas être utilisé avec { $flag }
+cli-organization-not-under-a-definition = --organization ne peut pas être utilisé dans une exécution qui travaille sous la définition { $name }, nommée par --agent, le réglage agent ou la session qu'elle poursuit
+cli-organization-not-with-a-manifest = --organization ne peut pas être utilisé avec --mode manifest, qui ne s'exécute pas comme un tour qui lance des délégués
 cli-input-format-unknown = --input-format accepte lines
 cli-trust-input-lines-needs-lines = --trust-input-lines demande --input-format lines
 cli-approve-input-lines-needs-lines = --approve-input-lines demande --input-format lines
@@ -347,6 +359,17 @@ cli-answer-shape-not-with-a-manifest = --answer-shape est incompatible avec --mo
 cli-max-rounds-needs-a-count = --max-rounds demande un nombre entier de 1 à { $most }
 cli-max-tokens-needs-a-count = --max-tokens demande un nombre entier de jetons, 1 ou plus
 cli-max-seconds-needs-a-count = --max-seconds demande un nombre entier de secondes, 1 ou plus
+cli-idempotency-key-needs-a-value = --idempotency-key demande une clé
+cli-idempotency-key-needs-a-run = --idempotency-key sert à une exécution unique, comme -p "tâche"
+cli-idempotency-key-not-while-incognito = --idempotency-key n'est pas disponible avec --incognito, qui ne garde aucun enregistrement pour répondre à une nouvelle tentative
+cli-idempotency-key-not-with-piped-input = --idempotency-key n'est pas disponible avec une entrée redirigée, car une nouvelle tentative est reconnue à la seule ligne de commande
+cli-idempotency-key-no-state = --idempotency-key a besoin d'un répertoire personnel pour y garder son enregistrement, et il n'y en a pas
+cli-idempotency-key-record-problem = rien n'a été exécuté, car l'enregistrement de cette clé d'idempotence est inutilisable : { $problem }
+cli-idempotency-key-conflict = cette clé d'idempotence a déjà servi pour une autre commande ou dans un autre répertoire, donc rien n'a été exécuté ; prenez une nouvelle clé pour une nouvelle demande
+cli-idempotency-key-waiting = en attente de l'exécution qui détient cette clé d'idempotence
+cli-idempotency-key-replayed = rien n'a été exécuté : voici le résultat d'une exécution précédente avec cette clé d'idempotence
+cli-idempotency-key-taken-over = une exécution précédente avec cette clé d'idempotence s'est terminée sans résultat, donc la demande est exécutée de nouveau ; ce que cette exécution a déjà modifié le reste
+cli-idempotency-key-not-kept = le résultat n'a pas pu être gardé sous cette clé d'idempotence, donc une nouvelle tentative exécutera de nouveau la demande : { $problem }
 cli-limit-not-with-a-manifest = { $flag } est incompatible avec --mode manifest, qui planifie tout le déroulement d'abord et ne fait aucun cycle d'appels d'outils
 cli-limit-not-with-a-goal = { $flag } est incompatible avec --goal, qui renvoie le travail pour des tours supplémentaires et compterait la limite à nouveau dans chacun
 cli-output-schema-not-served = --output-schema est incompatible avec { $model }, auquel on ne peut pas demander une réponse conforme à un schéma
@@ -720,6 +743,10 @@ doctor-settings-mcp-classes-ignored =
     mcpClasses dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc un
     dépôt ne peut ni déclarer ni modifier une classe de capacités
+doctor-settings-acp-workers-ignored =
+    acpWorkers dans { $path } n'est pas appliqué : il n'est lu que depuis
+    ~/.bravebot/settings.json et depuis le fichier nommé par --settings, donc un
+    dépôt ne peut pas déclarer un programme auquel confier des tâches
 doctor-settings-ask-idle-ignored =
     askIdleSeconds dans { $path } n'est pas appliqué : il n'est lu que depuis
     ~/.bravebot/settings.json et depuis le fichier nommé par --settings
@@ -838,6 +865,8 @@ doctor-settings-swarm-message-characters-ignored =
 # à l'autre, ce que seuls les réglages de la personne et le fichier nommé par --settings peuvent faire.
 doctor-settings-resource-pools-ignored =
     resourcePools dans { $path } n'est pas appliqué : les réserves qui limitent combien de tâches tournent à la fois ne sont déclarées que par ~/.bravebot/settings.json et le fichier nommé par --settings
+doctor-settings-organizations-ignored =
+    organizations dans { $path } n'est pas appliqué : une organisation de délégués n'est définie que par ~/.bravebot/settings.json et le fichier nommé par --settings
 # Dit une fois, quand le tableau d'une équipe refuse un message pour la première fois parce que le
 # quota de la personne est épuisé.
 swarm-allowance-spent =
@@ -3590,6 +3619,8 @@ session-using-model = utilise { $model }
 session-using-model-from = utilise { $model } via { $service }
 session-signing-in =
     connexion à AWS ; suivez les instructions ci-dessous, cela reprend une fois terminé
+sign-in-again-explained =
+    AWS a refusé les identifiants, la requête n’a donc pas été envoyée ; la connexion lance cette commande, puis l’envoie :
 session-context-budget = compactage au-delà de { $budget } jetons, selon ce que ce modèle annonce
 session-models-unavailable = impossible de lister les modèles : { $problem }
 # Dit à l'ouverture du sélecteur quand une connexion ChatGPT est enregistrée et que sa liste n'a pas pu
@@ -4458,6 +4489,20 @@ manifest-ended-unexpectedly = l'exécution s'est terminée de façon inattendue
 manifest-failed = l'exécution s'est arrêtée : { $problem }
 manifest-run-result = le résultat de l'exécution
 manifest-recorded = enregistré sous { $id } ; à relire avec bravebot --resume { $id }
+
+# Ce que la session dit de l'exécution d'une recette, un plan que la personne a écrit et conservé
+# dans son répertoire d'état : la question posée pour une entrée que la ligne omet, la ligne qui
+# annonce le début de l'exécution, et ce que /workflow dit de lui-même.
+recipe-ask-title = votre recette pose une question
+recipe-ask-header = entrée de recette
+recipe-ask-input = { $recipe } a besoin d'une valeur pour { $input }
+recipe-began = la recette { $name } s'exécute ; la session attend ici jusqu'à la fin de l'exécution
+command-workflow = Exécuter l'une de vos recettes : un plan que vous avez écrit et conservé
+workflow-usage = /workflow run prend le nom d'une recette et ses entrées, comme /workflow run tidy note=notes.md
+workflow-takes-no-pictures = /workflow ne prend ni image ni fichier : une recette ne consulte aucun planificateur, donc rien ne les lirait
+bots-layout-refuses-workflow = /workflow n'est pas disponible dans la disposition bots.
+recipe-names = vos recettes : { $names }
+
 # Ce que /init dit quand le projet a déjà le fichier qu'il écrirait.
 init-already-there = { $file } existe déjà ici, donc /init n'y touche pas
 
@@ -4478,6 +4523,32 @@ changelog-none = Aucune note de version n'est incluse dans ce programme
 # mais n'est jamais proposé en complétion.
 agent-needs-a-task = /agent { $name } prend la tâche à faire, comme /agent { $name } relis le diff
 agent-resolved = cette session a résolu { $names } ; désignez-en une avec /agent <nom> <tâche>
+# Ce que `/agent <nom> details` dit d'une définition : les deux exécutions côte à côte. Rien ne
+# démarre et rien n'est envoyé. Les noms d'outils sont ceux du programme, et ceux des outils d'un
+# serveur sont écrits comme un tour les propose (mcp__<serveur>__<outil>).
+agent-details-heading = { $name } ({ $kind }, depuis { $origin })
+agent-details-direct = désignée par vous, elle reçoit : { $tools }
+agent-details-delegated = démarrée par un planificateur, elle reçoit : { $tools }
+agent-details-no-delegated-run = un planificateur ne la démarre pas : il n'y a pas d'exécution déléguée à comparer
+agent-details-no-tools = aucun outil
+agent-details-writes-nowhere = elle n'écrit nulle part
+agent-details-writes-working-directory = elle écrit dans votre répertoire de travail
+agent-details-writes-working-directory-limited = elle écrit dans votre répertoire de travail, seulement les fichiers que couvrent ses lignes writes
+agent-details-writes-working-directory-limited-programs = elle écrit dans votre répertoire de travail, seulement les fichiers que couvrent ses lignes writes, une limite qui ne couvre pas ce qu'écrivent les programmes
+agent-details-writes-own-checkout = elle écrit dans une copie de travail qui lui est propre
+agent-details-writes-own-checkout-limited = elle écrit dans une copie de travail qui lui est propre, seulement les fichiers que couvrent ses lignes writes
+agent-details-writes-own-checkout-limited-programs = elle écrit dans une copie de travail qui lui est propre, seulement les fichiers que couvrent ses lignes writes, une limite qui ne couvre pas ce qu'écrivent les programmes
+agent-details-difference-direct = { $tool } est proposé quand vous la désignez et pas à un délégué : { $why }
+agent-details-difference-delegated = { $tool } est proposé à un délégué et pas quand vous la désignez
+agent-details-why-session-only = il agit sur votre session : aucun délégué ne le reçoit
+agent-details-why-own-checkout = un délégué qui reçoit sa propre copie de travail n'appelle pas de serveur de langage
+agent-details-why-answer-shape = sa définition déclare une forme de réponse, donc un délégué n'est interrogé qu'une fois et n'a aucun outil
+agent-details-servers-unsettled = les outils de { $servers } ne sont pas listés, car personne n'a encore été interrogé sur les outils de ce serveur
+agent-details-why-held-back = votre session ne l'a pas chargé, et un délégué reçoit la liste d'outils de votre session sans pouvoir le charger lui-même
+agent-details-why-asked-every-call = son serveur est déclaré comme devant vous interroger à chaque appel, et un délégué ne peut pas vous interroger
+agent-details-why-nothing-to-load = un délégué de cette définition n'a rien à charger avec lui
+agent-details-why-other = la liste d'outils d'un délégué l'écarte
+agent-details-unavailable = { $name } ne peut pas être montrée : rien n'a pu être établi sur ce qu'elle recevrait
 agent-no-such-definition = aucune définition ne s'appelle { $name } ; cette session a résolu { $names }
 # Affiché au-dessus d'une réponse d'un tour désigné. Le nom est celui que le pilote a trouvé, jamais
 # ce que la réponse dit d'elle-même.
@@ -4709,8 +4780,49 @@ delegate-answer-not-a-shape =
     { $definition } a été chargé sans forme de réponse : sa ligne de réponse (answer) n'est pas une forme de champs, chacun une énumération, un nombre ou un entier dans un intervalle, un booléen, un identifiant, ou une courte liste de ceux-ci
 delegate-answer-not-owned =
     { $definition } a été ignoré : une forme de réponse (answer) n'est lue que d'une définition dans ~/.bravebot/agents
+delegate-worker-not-owned =
+    { $definition } a été ignoré : une ligne acp n'est lue que d'une définition dans ~/.bravebot/agents
+delegate-worker-not-a-worker =
+    { $definition } a été ignoré : une définition avec une ligne acp nomme un agent externe déclaré, a kind: reader, et n'a aucune ligne que seul un délégué de ce programme peut suivre
+delegate-worker-not-declared =
+    le délégué { $definition } n'a pas été exécuté : aucun agent externe nommé { $alias } n'est déclaré sous acpWorkers dans vos réglages
+delegate-worker-not-for-a-delegate =
+    le délégué { $definition } n’a pas été lancé : seul le tour lui-même peut envoyer une tâche à { $alias }
+delegate-worker-not-approved =
+    le délégué { $definition } n'a pas été exécuté : l'envoi de sa tâche à { $alias } n'a pas été approuvé
+delegate-worker-cannot-ask =
+    le délégué { $definition } n'a pas été exécuté : ce client ne peut pas vous demander d'envoyer sa tâche à { $alias } ; lancez-le depuis le client en terminal
+delegate-worker-not-started =
+    le délégué { $definition } n'a pas été exécuté : { $alias } n'a pas été démarré : { $reason }
+delegate-worker-not-confined-here =
+    cette machine ne peut pas confiner un agent externe comme il doit l'être
+delegate-worker-directory-not-text =
+    le nom du répertoire de travail n'est pas un texte que le protocole peut transporter
+delegate-worker-workspace-holds-scratch =
+    l'espace de travail contient le répertoire que l'agent écrirait
+delegate-worker-workspace-holds-credentials =
+    l'agent lit l'espace de travail, et celui-ci contient des identifiants
+delegate-worker-error-reply =
+    le délégué { $definition } n'a pas terminé : { $alias } a répondu par une erreur
+delegate-worker-exited =
+    le délégué { $definition } n'a pas terminé : { $alias } s'est arrêté ou a fermé sa sortie avant de répondre
+delegate-worker-timed-out =
+    le délégué { $definition } n'a pas terminé : { $alias } a dépassé son délai
+delegate-worker-stopped =
+    le délégué { $definition } a été arrêté avant la réponse de { $alias }
+delegate-worker-unusable =
+    le délégué { $definition } n'a pas terminé : ce que { $alias } a envoyé n'est pas le Agent Client Protocol que parle cette version
+delegate-worker-cut =
+    la réponse de { $alias } dépassait { $limit } octets, et la suite a été omise
+delegate-worker-describes =
+    Envoie la tâche du délégué { $definition } à cet agent externe. L'agent s'exécute dans son propre programme, confiné à ce que vos réglages déclarent pour lui.
+delegate-worker-asks-header =
+    { $alias } demande une autorisation
 delegate-answer-names-no-definition =
     --answer-shape nomme { $definition }, qui n'est pas une définition de cette exécution, donc aucune forme de réponse n'a été fixée pour elle
+organization-agent-unknown = l'organisation { $organization } mentionne { $agent }, qui n'est ni une définition ni un type de délégué de cette exécution
+organization-recorded = cette exécution est limitée à l'organisation { $organization } et enregistrée sous { $record }
+organization-not-recorded = cette exécution est limitée à l'organisation { $organization }, mais aucun enregistrement n'a pu en être écrit
 delegate-rounds-held =
     { $definition } demande { $asked } cycles, plus que les { $most } permis à un { $kind } : son délégué en reçoit { $most }
 delegate-memory-not-kept =
@@ -5930,3 +6042,7 @@ phone-trust-yes-explained = Faites-lui confiance et les fichiers ici sont lus no
 phone-trust-no-explained = Refusez et rien ici n'est approuvé. L'agent travaille toujours sur ces fichiers, mais ne les lit jamais : ils vont à un processeur isolé, et vous voyez chaque modification avant qu'elle soit appliquée.
 phone-trust-no = Ne pas faire confiance
 phone-trust-yes = Faire confiance à ce répertoire
+compare-column-organization = Organisation
+compare-organization-met = { $organization } : { $met } des { $runs } exécutions confirmées ont atteint le jalon
+compare-recommended = Recommandée : { $organization }, selon la part des exécutions ayant atteint le jalon, puis la durée médiane
+compare-no-recommendation = Aucune organisation n'est recommandée : il faut une référence confirmée, deux organisations à comparer et aucune égalité

@@ -162,6 +162,9 @@ pub struct DelegateStop {
     /// Who asked first: [`NOBODY`], [`THE_PERSON`] or [`THE_PLANNER`] (DELEGATE-67). One value,
     /// so a delegate that reads the ask reads whose it was with it.
     asked: Arc<AtomicU8>,
+    /// Another delegate's ask, which stops this one too: the reviewer of validated work follows
+    /// the delegate it reviews (DELEGATE-77).
+    follows: Option<Arc<AtomicU8>>,
     honoured: Arc<AtomicBool>,
     guidance: Arc<std::sync::Mutex<GuidanceInbox>>,
     progress: Arc<Progress>,
@@ -678,9 +681,26 @@ impl DelegateStop {
         self.ask_as(THE_PERSON);
     }
 
+    /// A token of its own that also reads as asked once this one is, so stopping a delegate stops
+    /// its reviewer. Its guidance, questions and rounds are its own.
+    pub fn following(&self) -> Self {
+        Self {
+            follows: Some(self.asked.clone()),
+            ..Self::default()
+        }
+    }
+
+    /// Who asked, from this token or the one it follows.
+    fn asker(&self) -> u8 {
+        match (self.asked.load(Ordering::Acquire), &self.follows) {
+            (NOBODY, Some(followed)) => followed.load(Ordering::Acquire),
+            (asked, _) => asked,
+        }
+    }
+
     /// Whether the stop has been asked for.
     pub fn is_requested(&self) -> bool {
-        self.asked.load(Ordering::Acquire) != NOBODY
+        self.asker() != NOBODY
     }
 
     /// Record the ask unless somebody already made one, and say whether this one was recorded.
@@ -711,7 +731,7 @@ impl DelegateStop {
 
     /// Whether the ask that stopped the delegate came from the planner and not from a person.
     pub fn was_asked_by_planner(&self) -> bool {
-        self.asked.load(Ordering::Acquire) == THE_PLANNER
+        self.asker() == THE_PLANNER
     }
 
     /// Record that the delegate has begun `rounds` rounds of tool calls.

@@ -224,10 +224,12 @@ fn a_paired_device_that_sends_nothing_is_ended_once_the_silence_allowed_has_pass
     let host = host_with(limits);
     let phone = Phone::new().unwrap();
     pair(&host, &phone, "kitchen-phone", Grant::Read);
+    // The host counts the silence from the end of the handshake, which can be before `connect`
+    // returns here, so the clock starts first.
+    let started = Instant::now();
     let mut connection = phone
         .connect(host.listener.address(), host.listener.key_hash())
         .unwrap();
-    let started = Instant::now();
     let mut heartbeats = 0;
     while let Some(line) = connection.receive().unwrap() {
         assert_eq!(line, HEARTBEAT);
@@ -282,7 +284,11 @@ fn a_device_that_answers_each_heartbeat_keeps_its_connection() {
 /// kept. A host that let go of it at each wait would answer only the second part.
 #[test]
 fn a_line_that_arrives_across_heartbeats_is_read_whole() {
-    let limits = quick_heartbeats();
+    // The silence allowed is far past the pause below, which a busy machine can stretch.
+    let limits = Limits {
+        silence: Duration::from_secs(30),
+        ..quick_heartbeats()
+    };
     let host = host_with(limits);
     let phone = Phone::new().unwrap();
     pair(&host, &phone, "kitchen-phone", Grant::Read);
@@ -292,7 +298,7 @@ fn a_line_that_arrives_across_heartbeats_is_read_whole() {
     let line = "a line sent in two parts";
     connection.send_bytes(b"a line sent").unwrap();
     // The pause is what is under test: the host has to wait on the socket in the middle of a line.
-    // It is four heartbeats, and less than half the silence allowed.
+    // It is four heartbeats.
     std::thread::sleep(limits.heartbeat * 4);
     connection.send_bytes(b" in two parts\n").unwrap();
     let mut heartbeats = 0;
@@ -308,7 +314,6 @@ fn a_line_that_arrives_across_heartbeats_is_read_whole() {
         heartbeats >= 2,
         "{heartbeats} heartbeats while the line came"
     );
-    assert!(limits.heartbeat * 8 < limits.silence);
     assert_eq!(
         host.service.heard(),
         [("kitchen-phone".to_string(), line.to_string())]
@@ -329,15 +334,16 @@ fn a_device_that_trickles_a_record_is_ended_when_the_silence_is_up() {
     let host = host_with(limits);
     let phone = Phone::new().unwrap();
     pair(&host, &phone, "kitchen-phone", Grant::Read);
+    // As above, the clock starts before the host's can.
+    let started = Instant::now();
     let mut connection = phone
         .connect(host.listener.address(), host.listener.key_hash())
         .unwrap();
-    let started = Instant::now();
-    // About 120 bytes of record at 20 ms each, which is about 2.4 seconds.
-    let sent = connection.send_slowly(&"x".repeat(100), Duration::from_millis(20));
+    // About 520 bytes of record at 20 ms each, which is over 10 seconds.
+    let sent = connection.send_slowly(&"x".repeat(500), Duration::from_millis(20));
     let took = started.elapsed();
     assert!(sent.is_err(), "the whole record was sent, in {took:?}");
-    assert!(took < Duration::from_secs(2), "ended after {took:?}");
+    assert!(took < Duration::from_secs(8), "ended after {took:?}");
     assert!(took >= limits.silence, "ended after {took:?}");
     assert!(
         host.service.heard().is_empty(),

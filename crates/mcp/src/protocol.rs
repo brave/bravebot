@@ -800,7 +800,7 @@ impl std::fmt::Debug for ServerText {
 /// characters that reorder or hide text made spaces, cut at [`MAX_ELICITATION_TEXT`], and labelled
 /// untrusted and private. The one way server text leaves the parse, so it is released only by a
 /// display gate. MCP-4, SERVERS-28.
-fn shown(text: &str, newlines: bool) -> Labelled<String> {
+pub fn shown(text: &str, newlines: bool) -> Labelled<String> {
     Labelled::new(
         drawn_text(text, MAX_ELICITATION_TEXT, newlines),
         Label::untrusted_private(),
@@ -1805,7 +1805,7 @@ pub fn get_prompt_params(name: &str, arguments: &[(String, String)]) -> Value {
 /// server-originated line or payload is read through this and nothing else, so every caller gets
 /// the same tolerance: `classify`, [`event_params`], [`ElicitationRequest::from_line`], and the
 /// `RpcResponse` parse in the stdio and HTTP transports.
-pub(crate) fn tolerant_decode<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+pub fn tolerant_decode<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
     serde_json::from_str(&tolerant_surrogates(text))
 }
 

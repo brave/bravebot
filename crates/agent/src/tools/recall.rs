@@ -8,19 +8,28 @@ use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
 use serde_json::Value;
 
-/// The store the session may write for the working directory's project, or none where it writes
-/// nothing under the state directory, as in an incognito session.
-fn writable_store<S: Sink>(
+/// The state directory and the working directory's project, where the session may write them, or
+/// none where it writes nothing under the state directory, as in an incognito session.
+pub(super) fn project_to_write<'t, S: Sink>(
     policy: &Policy<'_, S>,
-    tools: &Tools,
-) -> Option<crate::recall::store::Store> {
+    tools: &Tools<'t>,
+) -> Option<(&'t std::path::Path, crate::recall::project::ProjectId)> {
     let home = tools.home.filter(|_| crate::home::writable().is_some())?;
     let project = crate::recall::project::settled(
         home,
         tools.workspace.root(),
         workspace_is_trusted(policy, tools.workspace),
     );
-    Some(crate::recall::store::Store::new(home, project))
+    Some((home, project))
+}
+
+/// The fact and rule store the session may write.
+fn writable_store<S: Sink>(
+    policy: &Policy<'_, S>,
+    tools: &Tools,
+) -> Option<crate::recall::store::Store> {
+    project_to_write(policy, tools)
+        .map(|(home, project)| crate::recall::store::Store::new(home, project))
 }
 
 /// The most characters of a saved fact's first line the transcript shows.
@@ -503,7 +512,7 @@ pub(super) fn propose_rule<S: Sink, C: Confirmer>(
 /// Whatever the answer says about a fact (its key, its strength, its date, its text) is derived
 /// from that fact, so the context takes the join of their labels before the answer is returned,
 /// and the answer carries it. An answer that names no fact names nothing private.
-fn about_facts<S: Sink>(
+pub(super) fn about_facts<S: Sink>(
     policy: &mut Policy<'_, S>,
     origin: &str,
     told: String,

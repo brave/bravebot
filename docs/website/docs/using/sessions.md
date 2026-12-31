@@ -515,7 +515,7 @@ saved as your pick for the next session. The model is checked against your [mana
 in the terminal you typed it in, and a model they refuse starts nothing. `/bg` and Continue in Background do not carry the
 model or level of the session they hand over; the background session takes the ones a new session would. Every other word after the prompt is part of the prompt, so a one-shot option given there
 (`--model`, `--effort`, `--advisor`, `--file`, `--session-ref`, `--add-dir`, `--trust-workspace`, `--trace`,
-`--json`, `--json-stream`, `--output-schema`, `--mode`, `--max-rounds`, `--max-tokens`, `--max-seconds` or `--goal`) is refused
+`--json`, `--json-stream`, `--output-schema`, `--output-repair`, `--mode`, `--max-rounds`, `--max-tokens`, `--max-seconds` or `--goal`) is refused
 by name, the first that appears, and none of it reaches the session. The same options other than `--model` and `--effort` are refused before the prompt too. A prompt whose sentence merely contains
 one of those words keeps running as the prompt it is. With no model service configured, `--bg` is refused in the terminal you
 typed it in, with the configuration status and the five routes (Bedrock, an OpenAI-compatible

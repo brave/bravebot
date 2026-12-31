@@ -1017,6 +1017,29 @@ fn the_job_output_description_says_a_look_is_a_slice_and_earlier_slices_are_earl
     }
 }
 
+/// RUN-31, TOOL-6. `run` says a redirection of output nobody vouched for quarantines the file it
+/// writes, and sends a planner appending to a file to `edit_file` only where the list holds it.
+#[test]
+fn the_run_description_says_what_a_redirection_does_to_the_file_it_writes() {
+    const COST: &str = "A `>` or `>>` of output nobody vouched for leaves its target quarantined \
+         for every later reader, delegates included, until it is vouched for or replaced whole \
+         with trusted content";
+    const INSTEAD: &str = "To add to a file and keep it readable, use edit_file rather than `>>`";
+
+    let full = description_of(&the_table_without(&[]), "run");
+    assert!(
+        full.contains(&format!("{COST}. {INSTEAD}. Output is text where")),
+        "{full}"
+    );
+
+    let without = description_of(&the_table_without(&["edit_file"]), "run");
+    assert_eq!(
+        without,
+        full.replace(&format!(". {INSTEAD}"), ""),
+        "taking edit_file off changed more than the sentence about it"
+    );
+}
+
 /// `run` says what to do with output that comes back as a reference, and how to see what a
 /// background job has printed so far. Each tool is named only where the list holds it. The
 /// sentence that sends text made from the output to `spawn_processor` follows the moves, and is

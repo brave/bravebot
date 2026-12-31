@@ -47,6 +47,7 @@ full from its next request.
 | [`request_path`](#request_path) | `path`, `write` | none | **yes, unless you bypass permissions** |
 | [`todo_write`](#todo_write) | none | `todos` | no |
 | [`remember`](#remember) | `key`, `scope`, `supersedes`, `new` | `text` | no |
+| [`remember_ctr`](#remember_ctr) | `scope`, `supersedes` | `condition`, `transition`, `reasoning` | no |
 | [`recall`](#recall) | `query`, `key` | none | no |
 | [`propose_rule`](#propose_rule) | `scope` | `text`, `reason` | **yes, that is what it is for** |
 | [`set_link`](#set_link) | `kind`, `url` | none | no |
@@ -1169,8 +1170,9 @@ of capabilities, and gets back one report.
 | Parameter | |
 |---|---|
 | `kind` | `reader`, `checker` or `worker`, or the name of a [definition](../customize/agents.md). Only the kinds the run's own capabilities reach are offered: a `checker` is not offered the `worker`, and a `spawns:` line in a definition narrows the list further |
-| `task` | the whole of what the spawning planner tells the delegate; a person may type guidance for one running delegate later, which it reads at its next round |
-| `each` | optional; starts one delegate per entry, each told `task` followed by its own entry. One call starts at most eight; a further call with the same `task` starts more |
+| `task` | all the spawning planner tells the delegate besides `references`; a person may type guidance for one running delegate later, which it reads at its next round |
+| `each` | optional; starts one delegate per entry, each told `task` followed by its own entry. An entry is a string or an object of `task`, `kind`, `model`, `effort`, `budget` and `after`; a key left out takes the call's value, and a refusal names the entry and starts none. `after` makes an entry wait for an earlier one (see [A fan-out with `each`](#a-fan-out-with-each)). One call starts at most eight; a further call with the same `task` starts more |
+| `references` | optional; the planner's references for the delegates to hold. See [Handing references to a delegate](#handing-references-to-a-delegate) |
 | `mcp_servers` | optional; the [MCP servers](../customize/mcp-servers.md) a `worker` keeps, out of the ones its parent may call. `[]` keeps none |
 | `budget` | optional; the most tokens each delegate may spend, as `500000`, `500k` or `2m`. Every request counts the whole conversation so far, so a figure buys a few dozen requests, not a few dozen thousand tokens of reading: `2m` is about thirty requests at 70k tokens each. It can only lower the budget a [definition](../customize/agents.md) sets |
 | `wake_after` | optional; how many of this call's delegates have to end before the planner is asked again, 1 unless given. A figure at or above the number of delegates the call starts means all of them |
@@ -1217,8 +1219,7 @@ delegating. A tool the session does not offer is not named in that sentence.
 A call that names a kind the run was not offered because it does not hold what the kind needs is
 still answered by the same rules. A delegate started that way is narrowed to what the run holds, and
 the message that says it has started names what it was started without, for example "It was started
-without writing files, because the run that started it does not hold it." For a call with `each`
-the sentence is said once and begins "Each was".
+without writing files, because the run that started it does not hold it." Said once if every kind lacked the same, else once per kind lacking any.
 
 A delegate that cannot write is refused a `write_file` or `edit_file` call at once, with no prompt, and the audit trail records it under `capability`.
 
@@ -1230,17 +1231,12 @@ working tree consistent and report what is left.
 
 A delegate holds its kind's capabilities **narrowed by its parent's**, so delegation redistributes
 authority and never creates it, and a kind asking for more gets a delegate without it. The planner
-supplies the task and nothing else. What a delegate is told about itself is a constant its kind
+supplies the task and any `references` it hands over, and nothing else. What a delegate is told about itself is a constant its kind
 chose, so there is no sentence the planner can write that changes what a delegate *is* rather than
 what it is doing.
 
-**`each` fans one task out**, so the shared half is written once and only the differing part (one
-path per entry, say) is repeated. Every delegate it starts is one like any other: it is approved on
-its own, takes its own number, and holds its own copy of what you vouched for, so a fan-out is
-several runs. A call naming more than eight, or naming none, is
-refused and starts nothing. A call that reaches the turn's ceiling on delegates running at once (64
-unless [`maxRunningDelegates`](../customize/configuration.md#maxrunningdelegates) says otherwise)
-part-way starts the ones that fit and says how many did not start, and why.
+A call can start several delegates at once with `each`, described in
+[A fan-out with `each`](#a-fan-out-with-each).
 
 **`mcp_servers` takes servers away from a worker.** Without it a worker holds every server its
 parent may call, less any its [definition](../customize/agents.md) leaves off. With it the worker
@@ -1316,6 +1312,39 @@ The confirmation for a write shows the path and the diff, as it always does, but
 a delegate rather than the turn is asking. With several running, reading only the prompt means
 approving a change whose reason is one of the tasks you did not read.
 :::
+
+## A fan-out with `each`
+
+**`each` fans one task out**, so the shared half is written once and only the differing part (one
+path per entry, say) is repeated. Every delegate it starts is one like any other: it is approved on
+its own, takes its own number, and holds its own copy of what you vouched for, so a fan-out is
+several runs. A call naming more than eight, or naming none, is
+refused and starts nothing. A call that reaches the turn's ceiling on delegates running at once (64
+unless [`maxRunningDelegates`](../customize/configuration.md#maxrunningdelegates) says otherwise)
+part-way starts the ones that fit and says how many did not start, and why.
+
+```json
+{"kind": "reader", "task": "Review it.", "each": ["a.rs", {"task": "run tests", "kind": "checker"}]}
+```
+
+**An entry can wait for an earlier one.** `after` is the position of an earlier entry of the same
+list, counting from 1. The entry's delegate starts when that one's delegate finishes, with no
+request to the planner between, and is given its report as a message of its own, under the label the
+report carries. If the delegate it waits for does not finish (it is stopped, fails, or runs out of
+rounds or budget), the entry is not started and the planner is told. The entry's kind, tools, budget
+and checkout come from the call, never from the report.
+
+```json
+{"kind": "worker", "task": "Do your step.", "each": ["write notes.txt with three lines", {"task": "count the lines of notes.txt", "kind": "checker", "after": 1}]}
+```
+
+## Handing references to a delegate
+
+`references` names up to eight of the planner's references, such as `["ref:0"]`, for every delegate
+of the call to hold. The delegate reads each under a name of its own and is not told a file's name or
+where a reference came from, so `task` says what each is for by its place in the list. A file the
+planner had only listed is read when the call is made, and the line on your screen says which. It is
+not available to a delegate that works in a checkout.
 
 ## A call's total budget
 
@@ -1709,6 +1738,10 @@ counted in the turn's tokens and recorded in the trail with its model and cost. 
 reported to the planner as a category of failure, without anything the service said.
 
 ---
+
+## `remember_ctr`
+
+Offered only with `"ctrMemory": true` in your own settings file or in the file `--settings` names. It keeps a condition, what followed it and why, for every project or for this one. A later turn whose prompt matches is shown at most three of these records, up to 2000 bytes, as background. Different outcomes of one condition are all kept. A save for one project cannot mark a record kept for every project as replaced. Each save is shown and `/undo` takes it back. The records are Markdown files under `~/.bravebot/ctr/` and `~/.bravebot/projects/<project>/ctr/`, which you can edit or delete; `/memory` does not list them. An incognito session reads them and keeps none. A session with [quarantine](../security/security.md#turning-quarantine-off) turned off keeps none either, because its context stays trusted after reading a file or a web page. Delegates and definitions you address get neither the tool nor the records.
 
 ## `remember`
 

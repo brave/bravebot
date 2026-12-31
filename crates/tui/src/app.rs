@@ -60,6 +60,7 @@ use bravebot_session::audit::{Stamped, Trail};
 pub use crate::command_table::*;
 
 mod actions;
+mod agent_details;
 mod sessions_screen;
 use actions::Held;
 mod copying;
@@ -318,6 +319,45 @@ fn turn_key(
     carry_out_while_working(session, action, cancel, beside)
 }
 
+/// Take one key or click while a turn runs. The turn's own loop and the sign-in that holds a turn
+/// (BACKEND-83) both come here, so what is typed during either does the same.
+fn hear_during_a_turn(
+    session: &mut Session,
+    heard: Heard,
+    cancel: &Cancel,
+    beside: &mut Beside<'_>,
+) -> Action {
+    // What a click left for the loop to carry out, which is the one thing here that holds the
+    // configuration a picker needs (MOUSE-29).
+    let key = match heard {
+        Heard::Key(key) => key,
+        Heard::Click(action) => {
+            return carry_out_while_working(session, action, cancel, beside);
+        }
+    };
+    // Presses only, for the reason the outer loop ignores releases: a release taken for a press
+    // would type every character twice, and cancel the turn on the way up from the Escape that
+    // already cancelled it.
+    if key.kind == KeyEventKind::Release {
+        return Action::None;
+    }
+    // Both keys stop the turn and neither leaves. Ctrl-C is the way out of the program, but there
+    // is a turn to stop first, and a person watching an answer go wrong is asking for the answer
+    // to stop rather than for the session to end. The next press, at the box, is the one that
+    // leaves.
+    //
+    // The status line says the turn is stopping from this press until it ends. The prompt coming
+    // back to the box is the answer, but it comes only once the worker and every delegate have
+    // returned, which can be seconds, and a screen that stands still that long reads as a press
+    // nobody heard.
+    if stops_the_turn(session, key) {
+        stop_what_is_running(session, cancel);
+        Action::None
+    } else {
+        turn_key(session, key, cancel, beside)
+    }
+}
+
 /// Carry out what a key or a click answered with while a turn runs.
 ///
 /// Both come here so a command a click stands for finishes as the same command typed does: a click
@@ -510,6 +550,9 @@ enum Carries {
     /// `/loop`, `/agent` and `/plan`. A tick is an ordinary turn, so its first one carries the pictures and
     /// the files the person named exactly as the prompt they typed them into would have, and an
     /// addressed run is a turn of the session's own.
+    ///
+    /// `/workflow` as well, which sends nothing: it refuses a line holding a picture or a file
+    /// (RECIPE-14), so both have to reach it.
     Everything,
     /// Bytes and nothing else, because what answers the line is one request and no turn.
     ///
@@ -526,7 +569,7 @@ enum Carries {
 
 /// What the line is, read off the line: both callers have one and neither knows any more than that.
 fn carries(line: &str) -> Carries {
-    if [LOOP_COMMAND, AGENT_COMMAND, PLAN_COMMAND]
+    if [LOOP_COMMAND, AGENT_COMMAND, PLAN_COMMAND, WORKFLOW_COMMAND]
         .iter()
         .any(|command| argument_to(line, command).is_some())
     {
@@ -822,6 +865,14 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     if let Some(task) = argument_to(line, MANIFEST_COMMAND) {
         return Action::Manifest(task.to_string(), pasted, attached);
     }
+    // A recipe asks no planner, so a picture on the line would reach nothing (RECIPE-14).
+    if let Some(rest) = argument_to(line, WORKFLOW_COMMAND) {
+        if !pasted.is_empty() || !attached.is_empty() {
+            session.note(t!(workflow_takes_no_pictures));
+            return Action::None;
+        }
+        return Action::Workflow(rest.to_string());
+    }
     // The task is the prompt, as it is for `/agent`; the remainder of the line is sent and the typed
     // line is not (CMD-4). The mode is set before the turn begins, so the turn reads plan mode
     // (MODE-8).
@@ -968,6 +1019,9 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
         }
         return Action::Redraw;
     }
+    if let Some(argument) = argument_to(line, PROCEDURES_COMMAND) {
+        return Action::Procedures(argument.to_string());
+    }
     // The word alone lists. `withdraw <name>` and `restore <name>` change which memory a run is
     // told of, and each is recorded as typed (MEMORY-15). Nothing a
     // file holds reaches this line, and the name is checked against the listing by the loop.
@@ -976,6 +1030,14 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
             crate::memory_command::Asked::List => Action::ListMemories,
             crate::memory_command::Asked::Withdraw(name) => Action::WithdrawMemory(name, true),
             crate::memory_command::Asked::Restore(name) => Action::WithdrawMemory(name, false),
+            crate::memory_command::Asked::Show { name, as_of } => Action::ShowMemory(name, as_of),
+            crate::memory_command::Asked::Delete { name, id } => {
+                Action::DeleteMemoryRecord(name, id)
+            }
+            crate::memory_command::Asked::BadDate(date) => {
+                session.note(t!(memory_records_bad_date, date = date));
+                Action::Redraw
+            }
             crate::memory_command::Asked::Unreadable => {
                 session.note(t!(memory_command_takes));
                 Action::Redraw
@@ -3023,6 +3085,47 @@ fn open_requested_directories(
     Ok(())
 }
 
+/// Ask about each of the other agents' skill directories that exists and has no answer, before the
+/// session lists its skills (INSTR-18).
+///
+/// `Err` is the person leaving at the question.
+///
+/// `ask` puts one question, naming the file its answer goes to, and `None` from it is the request
+/// to leave.
+fn ask_about_shared_skills(
+    session: &mut Session,
+    workspace: &mut Workspace,
+    whence: Whence,
+    stored: &bravebot_session::sessions::Handle,
+    mut ask: impl FnMut(&str, Option<&Path>, &mut String) -> Option<bool>,
+) -> Result<(), Ended> {
+    let state = bravebot_agent::home::directory();
+    let mut carried = String::new();
+    for directory in bravebot_agent::opening::shared_skills_to_ask(whence, workspace) {
+        let record = bravebot_agent::opening::shared_skills_record(state.as_deref());
+        let Some(yes) = ask(directory, record.as_deref(), &mut carried) else {
+            return Err(left_behind(stored));
+        };
+        let kept = bravebot_agent::opening::answer_shared_skills(
+            workspace,
+            directory,
+            yes,
+            state.as_deref(),
+        );
+        if let (Some(false), Some(record)) = (kept, record) {
+            session.note(t!(
+                shared_skills_answer_not_kept,
+                directory = directory,
+                path = bravebot_agent::confirm::shown_path(&record)
+            ));
+        }
+    }
+    if !carried.is_empty() {
+        session.paste_text(&carried);
+    }
+    Ok(())
+}
+
 /// Everything `event_loop` settles before its first pass: the session, a resumed record, the
 /// trust question, the scratch directory, the rules, the named directories and an addressed
 /// definition, in that order.
@@ -3253,6 +3356,36 @@ fn begin_session(
         &settings,
         &stored,
     )?;
+    if let Some(opened) = opened_bot.as_mut()
+        && opened.needs_migration
+    {
+        let owed = bot::owes_carry_over(&opened.slug, &opened.folder).unwrap_or(false);
+        match bot::migrate_now(&opened.slug) {
+            Ok(definition) => {
+                opened.definition = definition;
+                if owed {
+                    session.owe_carry_over();
+                }
+            }
+            Err(notice) => {
+                hand_the_session_back(&mut session, &mut workspace, servers);
+                return Err(Ended::ToTheList {
+                    notice: Some(notice),
+                });
+            }
+        }
+    }
+    // After the migration, which can send a bot session back to its list with the workspace from
+    // before this question, where an answer given would be lost.
+    ask_about_shared_skills(
+        &mut session,
+        &mut workspace,
+        whence,
+        &stored,
+        |directory, record, carried| {
+            crate::trust_prompt::ask_shared_skills(terminal, directory, record, carried)
+        },
+    )?;
     let answers = Answers::opening(
         trust,
         programs,
@@ -3266,23 +3399,6 @@ fn begin_session(
     // when the answer vouched for them. A name matching nothing starts no session, because a
     // planner's session in its place would look the same on screen and have more tools (CLI-17).
     if let Some(opened) = opened_bot.as_mut() {
-        if opened.needs_migration {
-            let owed = bot::owes_carry_over(&opened.slug, &opened.folder).unwrap_or(false);
-            match bot::migrate_now(&opened.slug) {
-                Ok(definition) => {
-                    opened.definition = definition;
-                    if owed {
-                        session.owe_carry_over();
-                    }
-                }
-                Err(notice) => {
-                    hand_the_session_back(&mut session, &mut workspace, servers);
-                    return Err(Ended::ToTheList {
-                        notice: Some(notice),
-                    });
-                }
-            }
-        }
         stored.set_agent(None);
         match &opened.definition {
             Some(name) => {
@@ -3731,15 +3847,26 @@ fn event_loop(
                     answers.rules.permissions.clone(),
                     &mut Trail::new(),
                 );
-                address(
+                match agent_details::show(
                     &mut session,
                     config,
+                    &workspace,
                     &definitions,
+                    &stored,
+                    &answers.rules.permissions,
                     &argument,
-                    pasted,
-                    attached,
-                    names,
-                )
+                ) {
+                    Some(shown) => shown,
+                    None => address(
+                        &mut session,
+                        config,
+                        &definitions,
+                        &argument,
+                        pasted,
+                        attached,
+                        names,
+                    ),
+                }
             }
             other => other,
         };
@@ -3873,8 +4000,13 @@ fn event_loop(
             Action::ListCheckouts => held.list_checkouts(),
             Action::Unfinished => held.session.report_unfinished(held.workspace),
             Action::ListMemories => held.list_memories(),
+            Action::Procedures(argument) => held.procedures_command(config, &argument),
             Action::WithdrawMemory(name, withdrawing) => {
                 held.withdraw_memory_command(&name, withdrawing);
+            }
+            Action::ShowMemory(name, as_of) => held.show_memory_command(&name, as_of.as_deref()),
+            Action::DeleteMemoryRecord(name, id) => {
+                held.delete_memory_record_command(terminal, &name, id);
             }
             Action::RemoveCheckout(id) => held.remove_checkout_command(terminal, &id),
             Action::ApplyCheckout(id, paths) => held.apply_checkout(terminal, config, &id, &paths),
@@ -3889,6 +4021,7 @@ fn event_loop(
                 adopt_the_awaited_budget(held.session, config, Some(BUDGET_WAIT));
                 held.manifest(terminal, config, &task, &pasted, &attached)?
             }
+            Action::Workflow(rest) => held.workflow(terminal, config, &rest)?,
             Action::Clear => {
                 if let Some(ended) = held.clear(terminal, None) {
                     return Ok(ended);
@@ -4651,6 +4784,7 @@ fn refusal(message: &crate::remote_confirm::ToMain) -> Option<crate::remote_conf
         ToMain::Apply(_) => Reply::Apply(bravebot_agent::confirm::ApplyDecision::unasked()),
         ToMain::Move(_) => Reply::Move(Decision::Reject),
         ToMain::Path(_) => Reply::Path(Decision::Reject),
+        ToMain::SignIn(_) => Reply::SignIn(false),
         ToMain::Host(_) => Reply::Host(Decision::Reject),
         ToMain::Hook(_) => Reply::Hook(Decision::Reject),
         ToMain::Ask(_) => Reply::Ask(Vec::new()),

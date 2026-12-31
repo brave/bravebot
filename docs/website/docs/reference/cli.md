@@ -113,10 +113,13 @@ Anything that is not a recognised flag or subcommand is treated as the task prom
 | `--effort <level>` | how hard this run asks the model to think; outranks every other way one is named ([below](#--effort-level)) |
 | `--settings <path>` | read one more settings file, above every layer found ([below](#--settings-path)) |
 | `--output-schema <path>` | hold the reply to the JSON Schema in this file, or end on status 6 ([below](#--output-schema-path)) |
+| `--output-repair <0\|1>` | allow one request, with no tools, to rewrite a reply that is off `--output-schema`; default 0 ([below](#--output-schema-path)) |
 | `--goal <condition>` | keep working until a judge says the condition holds, or end on status 7 ([below](#--goal-condition)) |
+| `--recipe <name> [input=value]...` | run a saved [recipe](../using/recipes.md): a [`--mode manifest`](#--mode-turnmanifest) run whose plan comes from your file |
 | `--max-rounds <n>` | stop the run when the agent asks for a round of tool calls past this many, and end on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
 | `--max-tokens <n>` | stop the run before a request once it has spent this many tokens, and end on status 8; a run expected to pass it answers on its last request without tools and also ends on status 8 ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
 | `--max-seconds <n>` | stop the run before a request once it has run this many seconds, and end on status 8; no delegate is started with 30 seconds or fewer left ([below](#--max-rounds-n---max-tokens-n-and---max-seconds-n)) |
+| `--idempotency-key <key>` | run a one-shot request once for this key, and answer a retry with its result ([below](#--idempotency-key-key)) |
 | `--run-network <open\|closed>` | `closed` takes the network from a program the agent runs unless it needs to fetch or reach a remote ([`run.network`](../security/sandbox.md#runnetwork)) |
 | `--sandbox <mode>` | how far the programs the agent runs may reach: `strict`, `read-only` (which also stops the agent's file tools writing), `workspace-write` or `off`. Without it the mode is `workspace-write` ([`sandbox.mode`](../security/security.md)). Where a machine-level file pins `sandbox.mode`, a mode that reads more of the machine, writes more or both is refused, and the refusal says which and names the pinned mode to run with |
 | `--sandbox-allow-read <path>`, `--sandbox-deny-read <path>`, `--sandbox-allow-write <path>`, `--sandbox-deny-write <path>` | add a path or glob to one of the four lists that move what a program the agent runs reads and writes; repeatable ([`sandbox.filesystem`](../security/sandbox.md#sandboxfilesystem)) |
@@ -493,6 +496,15 @@ Under `--agent`, a `/loop` with no interval stops after one tick, because an add
 schedule the next one. Give the loop an interval to keep it running.
 :::
 
+## `--organization <name>`
+
+Holds a `-p` run to an entry of [`organizations`](../customize/configuration.md#organizations) and
+records it. The run prints the record's id on standard error. Confirm each run with
+`stats confirm`, then set the records side by side with `stats compare`. It cannot be used with
+`--mode manifest`, `--goal`, `--output-repair 1`, `--input-format lines`, or a run that works under
+a definition. The
+name is at most 60 characters, with no control or invisible characters.
+
 ## `--system-prompt <prompt>` and `--append-system-prompt <prompt>`
 
 ```sh
@@ -578,6 +590,16 @@ schema: Bedrock, or a model whose listing states its supported parameters withou
 or `response_format`. A model whose listing states none is asked, and the check after the turn is
 what holds the reply there.
 
+`--output-repair 1` allows one more request where a turn that otherwise succeeded gave a reply that
+does not conform. It holds the schema and that reply, with no tools and no conversation, and goes to
+the [processor model](#--processor-model-name) where one is named, else the run's model. A conforming
+answer becomes the `reply` and `structured`; the saved session keeps the reply the turn gave. Its
+tokens are counted with the run's. Where the run's model was asked and another answered, the run
+says so, and exits non-zero if `--model` named it and the rewrite is used. No request is made for an empty reply, a reply the planner could
+not be shown, or a run whose limits are used up, and if the rewrite does not conform either, the run
+ends on status 6 as it would without the flag. The default, `0`, never makes the request. Any other
+count, or `1` without `--output-schema`, is refused with status 2.
+
 ## `--goal <condition>`
 
 ```sh
@@ -615,6 +637,32 @@ refused with status 3 before the first round.
 **Every round re-sends the conversation.** Ten rounds of a long task cost more than ten ordinary
 turns, and a condition the conversation can never show to be met spends all ten.
 :::
+
+## `--idempotency-key <key>`
+
+```sh
+bravebot --json --idempotency-key deploy-notes-1482 -p "write the release notes"
+```
+
+For a script that may have to retry. Use a new key for each new request. The same key with the same
+command, in the same directory:
+
+- **while the first run is going**, waits for it and is given its result, sending nothing
+- **after it has ended**, is given its result and exit status, sending nothing. `--json` prints the
+  whole result object again, refusals and calls included; without it, the reply. A failure is a
+  result too, so to try a failed request again use a new key
+- **after it was killed or interrupted**, runs the request again and says so on stderr. What the
+  first run had already changed stays changed
+
+The key with another command or in another directory runs nothing and ends on status 9 (`BB1009`).
+The command is compared word for word, and a file it names is not read, so editing that file does
+not make a new request.
+
+The key is not available with piped input, `--input-format lines` or `--incognito`, and a scheduled
+run is given none. A run refused before anything was sent leaves the key unused.
+
+The record, which holds the result including the reply, is kept in `~/.bravebot/idempotency/`,
+readable only by you, and is removed after `retentionDays` (30 unless you set it).
 
 ## `--max-rounds <n>`, `--max-tokens <n>` and `--max-seconds <n>`
 
@@ -1452,6 +1500,11 @@ are listed under `Not compared:` with the reason. A run with a worker's usage mi
 Speedup, shows `-` for its tokens and the share of workers covered, and has no token ratio. A report
 that says the run succeeded changes nothing, because the command reads no report.
 
+For runs made with `--organization`, the table names each run's organization, and the output says how
+many of each organization's confirmed runs reached the milestone. It recommends the organization with
+the largest share, then the shortest median time. It recommends none on a tie or with only one
+organization. Nothing acts on the recommendation.
+
 ## `schedule`
 
 ```sh
@@ -1826,6 +1879,7 @@ different things to do about a failed run.
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` gave, and it did not hold |
 | 8 | `BB1008` | reached the limit `--max-rounds`, `--max-tokens` or `--max-seconds` gave it, and stopped before going past it, or answered at `--max-tokens` on a last request without tools |
+| 9 | `BB1009` | was given an `--idempotency-key` already used for another request, so nothing ran |
 
 Only the transport's own failures are status 5. A non-success answer from the service is the service
 answering, so a refused credential is a configuration problem rather than a connection to retry.

@@ -69,8 +69,10 @@ A line beginning with `/` is acted on by the interface itself, in place of being
 | `/checkouts` | `[apply <n> \| remove <n>]` | List kept checkouts, bring their files back, or remove one |
 | `/plan` | `[task]` | Enter plan mode, and start on a task if you give one |
 | `/manifest` | `<task>` | Plan one task in full, show you the plan, then run it with nothing re-planned |
+| `/workflow` | `run <name> [name=value]` | Run one of your recipes: a plan you wrote and kept |
 | `/agent` | `<name> <task>` | Run one of your definitions on a task, by its name |
-| `/memory` | `[withdraw \| restore <name>]` | List each definition's memory and its standing, or withdraw or restore one |
+| `/memory` | `[<action> <name>]` | List each definition's memory and its standing, read or delete its records, or withdraw or restore one |
+| `/procedures` | `[show \| approve \| reject \| revoke <name>]` | List your procedure records, or show, approve, reject or revoke one |
 | `/mcp` | `[list \| reconnect [alias] \| disable <alias> \| remove <alias>]` | List the MCP servers, start one that is not running, turn one off for the session, or remove one for good |
 | `/plugin` | `[add <path or git url[#ref]> \| list \| update <name> \| remove <name> \| enable <name> \| disable <name>]` | Install a plugin from a folder on this machine or from a git URL after you confirm it, list the installed ones, fetch an installed one's source again and update it after you confirm what changed, or remove, enable or disable one |
 | `/event` | `[<server> <question>]` | List the MCP servers that left events waiting, or have the oldest event of one read in your next message for one of three fixed questions |
@@ -1031,7 +1033,7 @@ session that works under an agent definition given by `--agent` or by a record, 
 session would not keep it. A definition chosen by the `agent` setting does not refuse it, since the
 next session is addressed to it too. It does not wait for a turn to end. A name that is not a layout is refused, and the refusal lists the
 names that exist. In
-the bots layout `/branch`, `/resume`, `/manifest`, `/panel` and `/diff` are refused, since the layout
+the bots layout `/branch`, `/resume`, `/manifest`, `/workflow`, `/panel` and `/diff` are refused, since the layout
 holds only bots and draws no info panel. Before a bot is chosen the prompt takes `/layout`, `?` and
 leaving, and a line sent to a model is refused with a line saying to choose a bot first. The `?` list
 and the slash menu there show only those.
@@ -1201,6 +1203,21 @@ The desktop window takes the same line in its composer. Typed while a turn runs,
 turn ends. It refuses a line with an attached file, so name the file in the task. See
 [From the desktop app](../using/manifest-mode.md#from-the-desktop-app).
 
+## `/workflow run <name> [inputs]`
+
+Runs one of your [recipes](../using/recipes.md): a plan you wrote and kept in your state directory.
+
+```
+/workflow run tidy note=notes.md
+```
+
+No planner is asked. Inputs are `name=value` words, split on spaces. A value that holds a space
+goes in double quotes, as in `note="my notes.md"`. The session asks you for any input the line leaves
+out. You approve the whole plan before the first step, except under
+[bypass](../security/permission-modes.md#bypassing), which approves it without showing it to you.
+Writes are asked about as your permission mode directs. A line with a picture or file on it is
+refused.
+
 ## `/memory`
 
 Lists the [memory](../customize/agents.md#memory) of each definition this session resolved that
@@ -1234,12 +1251,62 @@ memory that is not withdrawn says so and records nothing. A bot's compaction and
 not sent while its memory is withdrawn. The change is recorded under `withdrawn/` in `~/.bravebot`, one
 file for each working directory, and holds only the path. A path your trust map does not trust stays
 withheld whether or not it is withdrawn, and restoring does not trust it. An incognito session
-records nothing and says so. Any other words after `/memory` are answered by saying what the
-command takes.
+records nothing and says so. Any other words after `/memory`, apart from the forms below, are
+answered by saying what the command takes.
+
+```
+/memory show <name>
+/memory show <name> --as-of 2026-01-31
+/memory delete <name> <number>
+```
+
+These two work on a memory kept as [records](../customize/agents.md#records). `show` writes the
+records holding today (UTC), or on the date given, each with its number and dates, then the text that
+belongs to no record. What it writes is for you and is not added to the conversation. `delete` shows
+the record of that number and asks. On a yes it adds a line marking the record deleted. **The text
+stays in the file.** To remove it, edit the file. Nothing is written if the record changed while you
+were asked. A deletion is not undone by `/undo` or `/rewind`, and it clears the points `/rewind`
+could return to.
+
+Both read the file only where your trust map trusts it. A memory that is withheld, withdrawn or not
+read is not opened, and the command says which. The terminal client has these commands; the desktop
+app does not.
 
 It also lists the rule files you keep, each with its path and line count, and each fact in scope with
 its key, whether it is for this project or every project, who asked for it, its label, the date it
 was last verified, and whether another fact replaced it. A fact's text is not shown.
+
+## `/procedures`
+
+A procedure record is what you write about how a failing check is repaired in one project. It needs
+`"procedureMemory": true` in your own settings file or in the file `--settings` names. Write one as
+`~/.bravebot/procedures/<name>.md`, at most 4000 bytes, with a name of letters, digits, `-` and `_`:
+
+```markdown
+---
+check: make test
+---
+Regenerate the schema with `make schema` before you run the tests again.
+```
+
+```
+/procedures
+/procedures show <name>
+/procedures approve <name>
+/procedures reject <name>
+/procedures revoke <name>
+```
+
+The word alone lists each record and what you decided about it in this project. `approve` approves
+the file as it is now, for this project, and prints the text. When a `run` line that matches `check`
+exactly exits non-zero, the planner is given that text after the result, and you are told. Nothing
+runs it. A record you edited or removed after approving it is not given, and you are told. `revoke`
+and `reject` stop a record being given. One record can be approved for a check in a project. An
+incognito session lists and shows, and decides nothing.
+
+When a check fails, a file changes and the same check then passes, you are told once, so you can
+write a record of what fixed it. bravebot writes no record and drafts none. A record is private
+unless its front matter says `label: public`.
 
 ## `/init`
 

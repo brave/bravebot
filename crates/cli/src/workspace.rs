@@ -37,7 +37,10 @@ pub(crate) fn current_workspace(
             workspace.with_references(settings.references(), settings.references_unread())
         })
         .map(|workspace| {
-            workspace.with_shared_skill_directories(settings.shared_skill_directories())
+            workspace.with_shared_skills(
+                settings.shared_skill_setting(),
+                bravebot_agent::home::directory().as_deref(),
+            )
         })
         .map(|workspace| workspace.with_named_settings_file(settings.named_settings_file()))
 }

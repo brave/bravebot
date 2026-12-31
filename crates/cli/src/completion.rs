@@ -69,7 +69,7 @@ const fn flag(long: &'static str, short: Option<char>, value: bool) -> Flag {
     Flag { long, short, value }
 }
 
-const FLAGS: [Flag; 61] = [
+const FLAGS: &[Flag] = &[
     flag("interactive", Some('i'), true),
     flag("plain", None, false),
     flag("handle-uri", None, true),
@@ -112,11 +112,15 @@ const FLAGS: [Flag; 61] = [
     flag("approve-input-lines", None, false),
     flag("event", None, true),
     flag("output-schema", None, true),
+    flag("output-repair", None, true),
     flag("answer-shape", None, true),
+    flag("organization", None, true),
     flag("goal", None, true),
     flag("max-rounds", None, true),
+    flag("recipe", None, true),
     flag("max-tokens", None, true),
     flag("max-seconds", None, true),
+    flag("idempotency-key", None, true),
     flag("incognito", None, false),
     flag("safe", None, false),
     flag("locked", None, false),
@@ -136,7 +140,7 @@ const FLAGS: [Flag; 61] = [
 /// Every flag as typed, long and short, for the shells that take them as one list.
 fn flag_words() -> String {
     let mut words = Vec::new();
-    for flag in &FLAGS {
+    for flag in FLAGS {
         words.push(format!("--{}", flag.long));
         if let Some(short) = flag.short {
             words.push(format!("-{short}"));
@@ -276,7 +280,7 @@ fn fish() -> String {
             "complete -c bravebot -f -n '__fish_seen_subcommand_from {command}' -a '{words}'\n"
         ));
     }
-    for flag in &FLAGS {
+    for flag in FLAGS {
         let mut line = String::from("complete -c bravebot");
         if let Some(short) = flag.short {
             line.push_str(&format!(" -s {short}"));

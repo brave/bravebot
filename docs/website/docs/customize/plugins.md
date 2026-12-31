@@ -193,7 +193,7 @@ An install is refused, and nothing is copied, when:
 ## Where its skills and definitions rank
 
 Plugin skills and definitions are the least specific source. A skill or definition of the same
-name from bravebot itself, `~/.bravebot`, a directory in `sharedSkillDirectories` or a project
+name from bravebot itself, `~/.bravebot`, a shared skill directory that is read or a project
 shadows the plugin's, so what you wrote by hand wins over what a plugin carries. A plugin's skills
 get no prefix naming the plugin. `/skills` shows `(plugin)` beside one.
 

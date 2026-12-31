@@ -49,6 +49,7 @@ mod tests {
     #[test]
     fn each_standing_is_listed_with_its_path() {
         let listed = |name: &str, standing, recorded| Listed {
+            records: false,
             name: name.to_string(),
             path: format!("/work/.bravebot/memory/{name}.md").into(),
             standing,

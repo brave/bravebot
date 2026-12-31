@@ -280,7 +280,7 @@ skill in a plugin is not evaluated. The reference for the command is
 | Source | Trusted because |
 |---|---|
 | `~/.bravebot/skills/<name>/SKILL.md` | it is your own directory: provenance, never the trust map |
-| `~/.agents/skills/<name>/SKILL.md`, `~/.claude/skills/<name>/SKILL.md` | only if you name the directory in `sharedSkillDirectories`; then provenance, as for `~/.bravebot/skills` |
+| `~/.agents/skills/<name>/SKILL.md`, `~/.claude/skills/<name>/SKILL.md` | only if you say yes when asked, or name the directory in `sharedSkillDirectories`; then provenance, as for `~/.bravebot/skills` |
 | `<workspace>/.bravebot/skills/<name>/SKILL.md` | you vouched for the directory |
 | `<workspace>/.claude/skills/<name>/SKILL.md` | you vouched for the directory |
 | `<workspace>/.agents/skills/<name>/SKILL.md` | you vouched for the directory |
@@ -300,17 +300,25 @@ session has read or written something under your home directory, as any director
 
 A project skill replaces a global one of the same name, and one in `.bravebot/skills` replaces one
 of the same name in `.claude/skills` or `.agents/skills`. A skill in `~/.bravebot/skills` replaces one
-of the same name in a shared directory you named. A skill from a [plugin](plugins.md) is the least
+of the same name in a shared directory that is read. A skill from a [plugin](plugins.md) is the least
 specific source: any other source of the same name replaces it.
 
-To read the skills you keep for another agent, list the directories in
-`~/.bravebot/settings.json`:
+To read the skills you keep for another agent, answer yes when bravebot asks. A session in the
+terminal or the desktop app asks once about each of the two directories that exists, after you have
+answered for the workspace, and keeps a yes or a no in `~/.bravebot/shared-skills.jsonl`. Remove a
+directory's lines from that file to be asked again. If a link makes the two the same directory, you
+are asked once and the answer is kept for both. A resumed session, a one-shot run, the line mode,
+a safe session and `--dangerously-skip-permissions` ask nothing; the first three still read a
+directory you said yes to earlier.
+
+To answer in advance, list the directories in `~/.bravebot/settings.json`:
 
 ```json
 { "sharedSkillDirectories": ["~/.agents/skills", "~/.claude/skills"] }
 ```
 
-Neither directory is read until you do. `bravebot doctor` says when one exists and is left alone. The
+With the key present it alone decides, so an empty list reads neither directory and nothing is asked.
+`bravebot doctor` says when a directory exists and is left alone. The
 key is read from your own settings file and from the file `--settings` names, and a project's
 settings file cannot set it.
 

@@ -221,12 +221,15 @@ the destination is a path the planner named and a person approved, the write is 
 the slot had with its confidentiality lowered, and the effect that writes the file decodes it while
 the driver reads nothing ([WRITE-9](tools/write-file.md#WRITE-9)).
 
-Three functions of `Policy` lower confidentiality for a write into the workspace, each for one
-source and one destination:
+Three functions of `Policy` lower confidentiality for a write into the workspace, each only for the
+sources and destinations named here:
 
 - `declassify_into_workspace` takes a quarantined slot and the path of the file it becomes.
 - `declassify_written_into_workspace` takes what the planner wrote, once it has been shown private
-  content, and the path `write_file` or `edit_file` writes it to.
+  content, and the path `write_file` or `edit_file` writes it to. `/memory delete`
+  ([MEMORY-17](definition-memory.md#MEMORY-17)) calls it too, with a definition's memory as read
+  from its file, one deletion line added, and the path of that same file, after the person's yes.
+  The planner writes none of it.
 - `declassify_checkout_into_workspace` takes the bytes of a file in a delegate's checkout and the
   path in the working directory it goes back to ([CHECKOUT-14](checkouts.md#CHECKOUT-14)).
 
@@ -237,6 +240,7 @@ that list.
 
 `verified-by: bravebot_core::policy::a_write_back_into_the_workspace_lowers_only_confidentiality`
 `verified-by: bravebot_agent::turn::a_picture_slot_is_written_as_the_file_it_encodes_after_the_person_approves`
+`verified-by: bravebot_agent::memory::records::a_deletion_adds_one_line_and_keeps_the_text`
 
 ## Boundaries
 

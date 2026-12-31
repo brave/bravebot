@@ -289,6 +289,9 @@ pub struct Task {
     /// says only that some bytes arrived, and `gh pr diff` carries whatever the author of the
     /// pull request wrote. So the planner is shown a reference, never the bytes.
     pub piped: Option<String>,
+    /// A stored recipe whose steps are this run's plan, in place of one a planner writes
+    /// ([recipes.md](../../../../docs/specs/recipes.md)). Only a manifest run reads it.
+    pub recipe: Option<crate::recipe::Request>,
     /// A prompt of an MCP server the person ran by typing its name at the start of the line.
     ///
     /// The words are the person's own, so they are carried as they are. What the server returns is
@@ -317,6 +320,10 @@ pub struct Task {
     ///
     /// [`Policy::admit_pasted_image`]: bravebot_core::policy::Policy::admit_pasted_image
     pub images: Vec<PastedImage>,
+    /// The `run` line the driver runs after this delegate's last round, whose exit status says
+    /// whether it passed (DELEGATE-81). Written from the person's settings and from
+    /// nothing a model wrote. `None` for every task that is not a checked delegate's.
+    pub(crate) check: Option<String>,
     /// The user's own directory, holding standing instructions and skills.
     ///
     /// Supplied by the caller rather than read from the environment, and `None` by default. A
@@ -707,11 +714,15 @@ pub struct Task {
     /// the prompt in front of it, and its round bound. Nothing widens it, because the kernel
     /// built it before this turn existed and there is no method here that could.
     pub delegate: Option<bravebot_core::delegate::DelegateSpec>,
-    /// The reports of the tasks a board says this delegate's task depends on, each with its task's
-    /// id and the label its delegate's context gave it (DELEGATE-40). Presented to the delegate by
-    /// the kernel's gate after its task, so a report that read untrusted content reaches it as a
-    /// reference. Empty for every turn that is not a board task's delegate.
-    pub dependency_reports: Vec<(String, bravebot_core::value::Labelled<String>)>,
+    /// The reports of the tasks a board says this delegate's task depends on, or of the delegate
+    /// it waited for (DELEGATE-78): where each is from, the tool it is presented as and the
+    /// report with the label its delegate's context gave it (DELEGATE-40). Presented to the
+    /// delegate by the kernel's gate after its task, so a report that read untrusted content
+    /// reaches it as a reference. Empty for every other turn.
+    pub dependency_reports: Vec<(String, &'static str, bravebot_core::value::Labelled<String>)>,
+    /// The slots the call that started this delegate named in `references` (DELEGATE-79). Each is
+    /// held under a name minted here and described after the task. Empty for every other turn.
+    pub(crate) handed: Vec<bravebot_core::HandedSlot>,
     /// What a delegate that is a task of a team holds to send and receive messages with
     /// (DELEGATE-42, DELEGATE-44). Set by the driver when it starts the task and `None` for every
     /// other turn.
@@ -857,7 +868,9 @@ impl Task {
             session_excerpts: Vec::new(),
             images: Vec::new(),
             piped: None,
+            recipe: None,
             dependency_reports: Vec::new(),
+            handed: Vec::new(),
             team: None,
             mcp_prompt: None,
             event_read: None,
@@ -938,6 +951,7 @@ impl Task {
             addressing: None,
             addressing_is_standing: false,
             model_outranks_a_definition: false,
+            check: None,
             servers: Vec::new(),
             mcp: None,
             check_quiet_marker: false,
@@ -1053,6 +1067,14 @@ impl Task {
     pub fn with_piped_input(mut self, text: impl Into<String>) -> Self {
         self.piped = Some(text.into());
         self
+    }
+
+    /// A manifest run of a stored recipe (RECIPE-9). Its task line, which the plan approval shows,
+    /// is the recipe's name and the input values.
+    pub fn from_recipe(request: crate::recipe::Request) -> Self {
+        let mut task = Self::new(request.line());
+        task.recipe = Some(request);
+        task
     }
 
     /// Run a prompt of an MCP server the session reached, which the turn fetches before it plans.

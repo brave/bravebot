@@ -625,6 +625,43 @@ only that a respelling was read, never what the file is called.
 `verified-by: bravebot_agent::turn::a_respelled_read_records_the_spelling_opened_as_touched`
 `verified-by: bravebot_agent::tools::tests::editing::a_read_by_reference_to_a_removed_file_with_a_space_carries_no_space_hint`
 
+<a id="READ-12"></a>
+### READ-12: a read held back for what a `run` redirection wrote says so
+
+Where `read_file` answers a `path` with a reference, and a `>` or `>>` of output nobody vouched for
+is what made the file untrusted ([TRUST-4](../trust-map.md#TRUST-4)), the result says the file is
+quarantined because a `run` redirection wrote to it, and that it stays so until the file is vouched
+for or a whole write of trusted content replaces it. Where the turn is offered `edit_file` it adds
+that `edit_file` rather than `>>` appends and keeps the file readable, and that `edit_file` is
+refused while the file is quarantined. Where the turn is offered `write_file` it adds that
+`write_file` replaces the whole file. A tool the turn cannot call is not named
+([TOOL-6](tool-surface.md#TOOL-6)).
+
+The sentences are fixed words and name no file. The reason is recorded by the driver when a
+redirection leaves a file untrusted that was not untrusted before the line, including a line that
+failed or was cancelled. Every rule written at the name afterwards replaces it: a vouch, a write, a
+distrust or a withdrawal. Delegates share the record, so one that did not run the line is told too.
+
+A file that was already untrusted for another reason gets no sentence, and a later redirection into
+a file an earlier one left untrusted keeps the record. A read by `path_ref` gets no sentence either,
+since the planner is not told that file's name. The record is held for the running session only, so
+after a resume the file is still quarantined and the sentence may be absent. `search` results carry
+no sentence.
+
+**Why.** A file the planner has read and appended to stops being readable after the append, and a
+reference alone does not say what changed. The planner repeats the append, and a delegate that did
+not run the line cannot find out at all.
+
+`verified-by: bravebot_agent::turn::a_read_held_back_for_a_redirection_says_why_and_how_to_append`
+`verified-by: bravebot_agent::turn::a_read_of_a_file_already_distrusted_does_not_blame_a_redirection`
+`verified-by: bravebot_agent::turn::a_delegate_that_did_not_run_the_line_is_told_a_redirection_is_why`
+`verified-by: bravebot_core::file_authority::a_redirection_records_why_the_file_it_left_untrusted_is_untrusted`
+`verified-by: bravebot_core::file_authority::a_redirection_is_not_the_reason_for_a_distrust_it_found_in_force`
+`verified-by: bravebot_core::file_authority::a_later_rule_at_the_name_drops_the_redirection_as_the_reason`
+`verified-by: bravebot_core::file_authority::a_redirection_that_never_completed_is_still_the_reason`
+`verified-by: bravebot_core::file_authority::an_effect_that_is_not_a_redirection_records_no_reason`
+`verified-by: bravebot_core::file_authority::the_reason_is_found_under_every_spelling_the_distrust_is`
+
 ## Known costs
 
 [READ-9](#READ-9) omits saved outputs from the cells view, and [READ-10](#READ-10) returns them by

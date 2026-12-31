@@ -1535,6 +1535,27 @@ fn leaving_out_the_declined(
         .collect()
 }
 
+/// What `/memory` says of one memory standing as `standing` does, which for a listing is the
+/// listing's own and for a refused command is what the command found (MEMORY-12, MEMORY-17).
+fn standing_line(
+    memory: &bravebot_agent::memory::Listed,
+    standing: bravebot_agent::memory::Standing,
+) -> String {
+    use bravebot_agent::memory::Standing;
+    let name = memory.name.as_str();
+    let path = memory.path.display().to_string();
+    match (standing, memory.recorded) {
+        (Standing::Withheld, true) => {
+            t!(memory_withheld_recorded, name = name, path = path)
+        }
+        (Standing::Withheld, false) => t!(memory_withheld, name = name, path = path),
+        (Standing::Withdrawn, _) => t!(memory_withdrawn, name = name, path = path),
+        (Standing::NotRead, _) => t!(memory_not_read, name = name, path = path),
+        (Standing::Empty, _) => t!(memory_empty, name = name, path = path),
+        (Standing::Kept, _) => t!(memory_kept, name = name, path = path),
+    }
+}
+
 impl Session {
     pub fn new(confinement: impl Into<String>) -> Self {
         let sandbox = crate::sandbox_command::Sandboxed::at_start();
@@ -4420,25 +4441,76 @@ impl Session {
     /// each, or that no definition keeps one. Paths and standings only: nothing a file holds is
     /// read to say them.
     pub fn report_memories(&mut self, memories: &[bravebot_agent::memory::Listed]) {
-        use bravebot_agent::memory::Standing;
         if memories.is_empty() {
             self.note(t!(memory_none));
             return;
         }
         for memory in memories {
-            let name = memory.name.as_str();
-            let path = memory.path.display().to_string();
-            self.note(match (memory.standing, memory.recorded) {
-                (Standing::Withheld, true) => {
-                    t!(memory_withheld_recorded, name = name, path = path)
-                }
-                (Standing::Withheld, false) => t!(memory_withheld, name = name, path = path),
-                (Standing::Withdrawn, _) => t!(memory_withdrawn, name = name, path = path),
-                (Standing::NotRead, _) => t!(memory_not_read, name = name, path = path),
-                (Standing::Empty, _) => t!(memory_empty, name = name, path = path),
-                (Standing::Kept, _) => t!(memory_kept, name = name, path = path),
-            });
+            self.note(standing_line(memory, memory.standing));
         }
+    }
+
+    /// Write out the records of the memory `name` that hold on `date`, then the text that belongs
+    /// to no record, which has no date and so always holds (MEMORY-17).
+    ///
+    /// For the person: a note is drawn in the transcript and is no part of the conversation.
+    pub fn report_memory_records(
+        &mut self,
+        name: &str,
+        date: &str,
+        parsed: &bravebot_agent::memory::records::Parsed,
+    ) {
+        let holding = parsed.holding_on(date);
+        self.note(t!(
+            memory_records_heading,
+            name = name,
+            date = date,
+            count = holding.len()
+        ));
+        for record in holding {
+            let id = record.id.to_string();
+            let from = record.valid_from.as_str();
+            let heading = match &record.invalid_at {
+                Some(until) => t!(memory_record_until, id = id, from = from, until = until),
+                None => t!(memory_record, id = id, from = from),
+            };
+            self.note(format!("{heading}\n{}", record.body));
+        }
+        if !parsed.notes.is_empty() {
+            self.note(format!(
+                "{}\n{}",
+                t!(memory_records_notes),
+                parsed.notes.join("\n\n")
+            ));
+        }
+        if parsed.unread_lines > 0 {
+            self.note(t!(memory_records_unread, count = parsed.unread_lines));
+        }
+    }
+
+    /// Say why `/memory show` or `/memory delete` did nothing to the memory `listed` (MEMORY-17).
+    /// `id` is the record a deletion named.
+    pub fn report_memory_refusal(
+        &mut self,
+        listed: &bravebot_agent::memory::Listed,
+        id: Option<usize>,
+        refusal: bravebot_agent::memory::records::Refusal,
+    ) {
+        use bravebot_agent::memory::records::Refusal;
+        let name = listed.name.as_str();
+        let id = id.map(|id| id.to_string()).unwrap_or_default();
+        let said = match refusal {
+            Refusal::NoRecords => t!(memory_records_not_kept, name = name).to_string(),
+            Refusal::Standing(standing) => standing_line(listed, standing),
+            Refusal::Denied => t!(memory_records_denied, name = name).to_string(),
+            Refusal::NoSuchRecord => t!(memory_delete_no_record, name = name, id = id).to_string(),
+            Refusal::AlreadyDeleted => t!(memory_delete_already, id = id, name = name).to_string(),
+            Refusal::Changed => t!(memory_delete_changed, name = name).to_string(),
+            Refusal::Failed(error) => {
+                t!(memory_records_failed, name = name, error = error).to_string()
+            }
+        };
+        self.note_refused(said);
     }
 
     /// Say which definitions keep no memory because the working directory is the home directory,

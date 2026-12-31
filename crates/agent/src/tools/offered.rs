@@ -582,6 +582,16 @@ fn run_text_made_from_it(beside: &dyn Fn(&str) -> bool) -> String {
     }
 }
 
+/// What the description of `run` says to append with instead of `>>` (RUN-31): the sentence, with
+/// its leading full stop, where `beside` says `edit_file` is on the list, else nothing.
+fn run_append_instead(beside: &dyn Fn(&str) -> bool) -> String {
+    if beside("edit_file") {
+        ". To add to a file and keep it readable, use edit_file rather than `>>`".to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// The description of `run`'s `background` argument, naming `job_output` only where `beside` says
 /// it is on the list.
 fn run_background_description(beside: &dyn Fn(&str) -> bool) -> String {
@@ -965,6 +975,11 @@ fn state_run_beside(tool: &mut Tool, beside: &dyn Fn(&str) -> bool) {
     tool.function.description = tool.function.description.replacen(
         &(run_reference_moves(&|_| true) + &run_text_made_from_it(&|_| true)),
         &(run_reference_moves(beside) + &run_text_made_from_it(beside)),
+        1,
+    );
+    tool.function.description = tool.function.description.replacen(
+        &run_append_instead(&|_| true),
+        &run_append_instead(beside),
         1,
     );
     if let Some(background) = tool
@@ -1785,9 +1800,13 @@ fn table(
              line. Narrowing inside the line is cheapest: `head -n`, `grep -l`, `grep -c`, `sed \
              -n 40,80p`; use whichever tool returns less. A line is at most 8192 bytes; use \
              a file for more. \
-             Output is text where the user vouched for every command in the line, else a \
-             reference"
+             A `>` or `>>` of output nobody vouched for leaves its target quarantined for every \
+             later reader, delegates included, until it is vouched for or replaced whole with \
+             trusted content"
                 .to_string()
+                + &run_append_instead(&|_| true)
+                + ". Output is text where the user vouched for every command in the line, else a \
+                   reference"
                 + &run_reference_moves(&|_| true)
                 + &run_text_made_from_it(&|_| true)
                 + ". Before asking whether a browser is running, or whether to quit or relaunch \
@@ -1972,16 +1991,45 @@ fn table(
                     },
                     "task": {
                         "type": "string",
-                        "description": "All it will know: it sees nothing of yours. Name \
-                                        paths, commands and what to report."
+                        "description": "All it will know besides references. Name paths, \
+                                        commands and what to report."
+                    },
+                    "references": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Ids you hold, e.g. ref:0, handed to every delegate. It \
+                                        is told their order, not your ids: say in task what \
+                                        each is. Not with a checkout."
                     },
                     "each": {
                         "type": "array",
                         "description": format!(
                             "One delegate per entry, told the task and its entry; at most \
-                             {MAX_FANOUT} delegates per call; a further call starts more."
+                             {MAX_FANOUT} delegates per call; a further call starts more. An \
+                             entry is text or an object setting its own task, kind, model, \
+                             effort, budget, else the call's apply; after, an earlier entry's \
+                             place from 1, starts it with that one's report when it finishes."
                         ),
-                        "items": {"type": "string"}
+                        "items": {
+                            "anyOf": [
+                                {"type": "string"},
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "task": {"type": "string"},
+                                        "kind": {
+                                            "type": "string",
+                                            "enum": ["reader", "checker", "worker"]
+                                        },
+                                        "model": {"type": "string"},
+                                        "effort": {"type": "string", "enum": effort_words()},
+                                        "budget": {"type": "string"},
+                                        "after": {"type": "integer"}
+                                    },
+                                    "additionalProperties": false
+                                }
+                            ]
+                        }
                     },
                     "isolation": {
                         "type": "string",
@@ -2268,11 +2316,6 @@ fn ask_why(tool: &mut Tool) {
     }
 }
 
-/// Tools a delegate cannot call, beyond
-/// [`NEVER_DELEGATED`](bravebot_core::delegate::NEVER_DELEGATED): they act on the person's session,
-/// not on the sub-task.
-const NOT_FOR_A_DELEGATE: [&str; 3] = ["advisor", "message_session", "propose_plan"];
-
 /// Whether a delegate holding `capabilities` may call the tool `name`.
 ///
 /// The one rule behind both the list a delegate is shown ([`for_delegate`]) and the refusal the
@@ -2290,7 +2333,7 @@ pub fn delegate_may_call(
     may_delegate: bool,
     in_checkout: bool,
 ) -> bool {
-    use bravebot_core::delegate::{NEVER_DELEGATED, gating_capability};
+    use bravebot_core::delegate::{NEVER_DELEGATED, NOT_FOR_A_DELEGATE, gating_capability};
 
     if NEVER_DELEGATED.contains(&name)
         || NOT_FOR_A_DELEGATE.contains(&name)
@@ -2614,6 +2657,49 @@ pub fn offer_remember(tools: &mut Vec<Tool>) {
                 }
             },
             "required": ["key", "scope", "text"]
+        }),
+    );
+    ask_why(&mut remember);
+    tools.push(remember);
+}
+
+/// Add `remember_ctr` to a planner's list, where the person's settings turn condition records on
+/// (CTR-2).
+///
+/// The condition and the transition are arguments of their own, in literal text, so nothing is
+/// inferred from anything else and nothing quarantined can be kept (CTR-3).
+pub fn offer_remember_ctr(tools: &mut Vec<Tool>) {
+    let mut remember = Tool::function(
+        "remember_ctr",
+        "Keep what followed under a condition, and why, for later sessions, in your own words, \
+         not copied from a file or web page. The user is shown each save and can undo it. The \
+         same condition and transition update one record; a different transition is kept beside \
+         it unless you pass supersedes.",
+        json!({
+            "type": "object",
+            "properties": {
+                "scope": {
+                    "type": "string",
+                    "enum": ["everywhere", "project"]
+                },
+                "condition": {
+                    "type": "string",
+                    "description": "When this applies, in one line."
+                },
+                "transition": {
+                    "type": "string",
+                    "description": "What was done and what followed, in one line."
+                },
+                "reasoning": {
+                    "type": "string",
+                    "description": "Why it followed."
+                },
+                "supersedes": {
+                    "type": "string",
+                    "description": "Id of a kept record this replaces."
+                }
+            },
+            "required": ["scope", "condition", "transition", "reasoning"]
         }),
     );
     ask_why(&mut remember);
@@ -3676,14 +3762,35 @@ fn offer_kinds(tools: &mut [Tool], delegates: &bravebot_core::delegate::Definiti
             };
             // The kind's own figure, so a task can be sized to it. Not the definition's
             // `rounds:` and not the kind's ceiling, which the person who wrote the file owns.
+            // Another program's agent makes no round of this program's, so it is named instead
+            // (WORKER-9).
+            let bound = match definition.worker() {
+                Some(alias) => format!(
+                    " (runs {alias}, another program's agent, which is sent this definition's \
+                     instructions and the task; it takes no model, effort, temperature, budget, \
+                     goal or mcp_servers, a delegate cannot start it, and a team board's task \
+                     cannot be it)"
+                ),
+                None => format!(
+                    " (limit: {} rounds; a round is one reply with its tool calls){apart}{alone}",
+                    definition.kind().rounds_within(delegates.rounds_ceiling())
+                ),
+            };
             format!(
-                "\n- {}: {} (limit: {} rounds; a round is one reply with its tool calls){apart}{alone}",
+                "\n- {}: {}{bound}",
                 definition.name(),
-                definition.description(),
-                definition.kind().rounds_within(delegates.rounds_ceiling())
+                definition.description()
             )
         })
         .collect::<String>();
     kind["description"] = json!(format!("Which kind, narrowest first.{described}"));
     kind["enum"] = json!(delegates.names());
+    // An entry of `each` names a kind from the same set, so its enum follows the offered kinds.
+    if let Some(entry_kind) = spawn
+        .function
+        .parameters
+        .pointer_mut("/properties/each/items/anyOf/1/properties/kind")
+    {
+        entry_kind["enum"] = json!(delegates.names());
+    }
 }

@@ -1399,6 +1399,8 @@ mod tests {
             typed: &[],
             messaging: None,
             keeping_links: true,
+            ctr: false,
+            procedures: false,
             default_repository: None,
             found: Vec::new(),
         };

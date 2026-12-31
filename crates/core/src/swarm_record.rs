@@ -17,6 +17,7 @@
 //! before the request, so a request sent again after a failure carries the same round.
 //!
 //! ```text
+//! {"v":1,"kind":"organization","at_ms":N,"organization":"name"}
 //! {"v":1,"kind":"workers","at_ms":N,"workers":N}
 //! {"v":1,"kind":"delegate","at_ms":N,"delegate":"d1","definition":"reader","model":"m"|null,"effort":"high"|null}
 //! {"v":1,"kind":"context","at_ms":N,"delegate":"d1","round":0,"label":"(T,pub)","messages":3}
@@ -122,6 +123,15 @@ fn optional(text: Option<&str>) -> String {
 /// The line that says how many delegates the driver has seen running at once, and when.
 pub fn workers_line(at_ms: u64, workers: usize) -> String {
     format!("{{\"v\":{VERSION},\"kind\":\"workers\",\"at_ms\":{at_ms},\"workers\":{workers}}}")
+}
+
+/// The line that says which organization the run was held to (DELEGATE-83). `organization` is the
+/// name the person's own settings wrote.
+pub fn organization_line(at_ms: u64, organization: &str) -> String {
+    format!(
+        "{{\"v\":{VERSION},\"kind\":\"organization\",\"at_ms\":{at_ms},\"organization\":{}}}",
+        quoted(organization)
+    )
 }
 
 /// The line that says which delegate this is, with the definition it was started from and the

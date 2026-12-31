@@ -226,6 +226,16 @@ const MOST_KEY_BYTES: usize = 200;
 /// How many bytes of the path's digest a bounded key holds, written as twice as many hex digits.
 const KEY_DIGEST_BYTES: usize = 16;
 
+/// The SHA-256 of `bytes` in hex, for a state file named or matched by what it must not spell out.
+pub fn digest(bytes: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// The single path segment standing for a working directory.
 ///
 /// Separators become dashes and anything that is not a plain path character goes the same way, so

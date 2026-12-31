@@ -151,6 +151,7 @@ struct Line {
     workers: Option<u64>,
     delegate: Option<String>,
     model: Option<String>,
+    organization: Option<String>,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
 }
@@ -174,6 +175,10 @@ struct Summary {
     delegates: BTreeMap<String, Option<String>>,
     /// Each delegate's requests.
     requests: BTreeMap<String, Vec<Spent>>,
+    /// The organization the run was held to, from the first `organization` line (DELEGATE-83).
+    organization: Option<String>,
+    /// The models the run's own requests went to, which only a run held to an organization writes.
+    planner: std::collections::BTreeSet<String>,
 }
 
 impl Summary {
@@ -200,10 +205,19 @@ impl Summary {
                     };
                     summary.delegates.entry(delegate).or_insert(line.model);
                 }
+                Some("organization") => {
+                    let named = line.organization.as_deref().and_then(word);
+                    summary.organization = summary.organization.take().or(named);
+                }
                 Some("request") => {
                     let Some(delegate) = line.delegate else {
                         continue;
                     };
+                    if delegate == PLANNER
+                        && let Some(model) = line.model
+                    {
+                        summary.planner.insert(model);
+                    }
                     summary.requests.entry(delegate).or_default().push(Spent {
                         at_ms: line.at_ms,
                         input: line.input_tokens,
@@ -219,6 +233,16 @@ impl Summary {
     /// The models of the delegates, each once and in order, joined by `+`. A delegate that names no
     /// model is `-`. Runs whose delegates ran on the same models give the same word.
     fn model(&self) -> String {
+        // A run held to an organization is compared by the model the run itself ran on: which
+        // models its delegates used is part of the organization being measured (CLI-49).
+        if self.organization.is_some() && !self.planner.is_empty() {
+            return self
+                .planner
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("+");
+        }
         let mut named: Vec<&str> = self
             .delegates
             .values()
@@ -230,25 +254,29 @@ impl Summary {
     }
 }
 
-/// Whether `text` is the record of a swarm run that had workers: at least one `workers` line with a
-/// number above zero.
+/// Whether `text` is the record of a swarm run that had workers, or of a run held to an
+/// organization: at least one `workers` line with a number above zero, or an `organization` line.
 pub fn is_a_record(text: &str) -> bool {
-    Summary::of(text).workers > 0
+    let summary = Summary::of(text);
+    summary.workers > 0 || summary.organization.is_some()
 }
 
 /// The run `id` that the record `text` and the person's `confirmation` make.
 ///
-/// * `workers` is the largest `workers` line: the most delegates the driver saw running at once.
+/// * `workers` is the largest `workers` line: the most delegates the driver saw running at once. A
+///   run held to an organization has at least one, the run itself.
 /// * `setup_ms` is the least `at_ms` of a `delegate` line.
 /// * `confirmed_ms` is the person's time, and the outcome is the person's word.
-/// * There is one `usage` entry for each delegate: the input and output tokens of its `request`
-///   lines written no later than `confirmed_ms`, or no figure for a delegate that has no `request`
-///   line at all, or one that has a `request` line written no later than `confirmed_ms` without
-///   an `input_tokens` and an `output_tokens` count, which is a request whose service stated no
-///   usage. The comparison reads either as a delegate it did not measure. Where the person
-///   gave no time, every request is counted.
+/// * There is one `usage` entry for each delegate, and for a run held to an organization one more
+///   for the run's own requests, which `delegates` counts too: the input and output tokens of its
+///   `request` lines written no later than `confirmed_ms`, or no figure for an entry that has no
+///   `request` line at all, or one that has a `request` line written no later than `confirmed_ms`
+///   without an `input_tokens` and an `output_tokens` count, which is a request whose service
+///   stated no usage. The comparison reads either as a delegate it did not measure. Where the
+///   person gave no time, every request is counted.
 /// * `task`, `milestone` and `revision` are the person's, and `model` is the models the delegates
-///   ran on.
+///   ran on, or, for a run held to an organization, the models the run's own requests ran on where
+///   the record holds one.
 ///
 /// With no confirmation the run is `finished` with no time, which the comparison leaves out as
 /// unconfirmed and gives no ratio, and its words are [`UNCONFIRMED`] until [`borrow_words`].
@@ -257,9 +285,13 @@ pub fn run_of(id: &str, text: &str, confirmation: Option<&Confirmation>) -> Run 
     let until = confirmation
         .and_then(|confirmation| confirmation.confirmed_ms)
         .unwrap_or(u64::MAX);
+    // What a run held to an organization spent includes its own requests, as one entry beside its
+    // delegates', whether or not it started any.
+    let planner = summary.organization.as_ref().map(|_| PLANNER.to_string());
     let usage: Vec<WorkerUsage> = summary
         .delegates
         .keys()
+        .chain(planner.iter())
         .map(|delegate| match summary.requests.get(delegate) {
             None => WorkerUsage::default(),
             Some(requests) => {
@@ -292,13 +324,23 @@ pub fn run_of(id: &str, text: &str, confirmation: Option<&Confirmation>) -> Run 
         revision: words(|said| &said.revision),
         milestone: words(|said| &said.milestone),
         outcome: confirmation.map_or(Outcome::Finished, |said| said.outcome),
-        workers: summary.workers,
+        // A run held to an organization that started no delegate is one worker: the run itself.
+        workers: match summary.organization {
+            Some(_) => summary.workers.max(1),
+            None => summary.workers,
+        },
         delegates,
         setup_ms: summary.setup_ms,
         confirmed_ms: confirmation.and_then(|said| said.confirmed_ms),
         usage,
+        organization: summary.organization,
+        unsaid: confirmation.is_none(),
     }
 }
+
+/// The name a run's own request lines carry under `delegate`, as the writer spells it
+/// ([`bravebot_agent::swarm_record::PLANNER`]).
+const PLANNER: &str = bravebot_agent::swarm_record::PLANNER;
 
 /// The word a run the person has not confirmed has for its task, revision and milestone.
 pub const UNCONFIRMED: &str = "-";
@@ -886,5 +928,47 @@ mod tests {
 
         std::fs::remove_dir_all(&directory).ok();
         assert_eq!(latest, Some(directory.join("10-0a.jsonl")));
+    }
+
+    fn organization(name: &str) -> String {
+        format!(r#"{{"v":1,"kind":"organization","at_ms":0,"organization":"{name}"}}"#)
+    }
+
+    /// DELEGATE-83, CLI-49: a run held to an organization is a record though it started no
+    /// delegate. It is one worker, its own requests are its usage, and its model is the one the run
+    /// itself ran on, not the delegates'.
+    ///
+    /// Rejects: a reader that needs a `workers` line, one that drops the planner's tokens, and one
+    /// that takes the delegates' models, which would leave two organizations on different delegate
+    /// models out of the same table.
+    #[test]
+    fn a_run_held_to_an_organization_counts_its_own_requests_and_its_own_model() {
+        let alone = record(&[organization("solo"), request(10_000, PLANNER, 300, 100)]);
+        assert!(is_a_record(&alone));
+        let run = run_of("one", &alone, Some(&confirmed(1)));
+        assert_eq!(run.organization.as_deref(), Some("solo"));
+        assert_eq!(run.workers, 1);
+        assert_eq!(run.delegates, Some(1));
+        assert_eq!(run.model, "m");
+        assert_eq!(
+            run.usage,
+            [WorkerUsage {
+                input_tokens: Some(300),
+                output_tokens: Some(100)
+            }]
+        );
+        assert!(!run.unsaid);
+        assert!(run_of("one", &alone, None).unsaid);
+
+        let with_delegate = record(&[
+            organization("pair"),
+            request(10_000, PLANNER, 300, 100),
+            delegate(11_000, "d1", "other-model"),
+            workers(11_000, 1),
+            request(12_000, "d1", 30, 10),
+        ]);
+        let run = run_of("two", &with_delegate, Some(&confirmed(1)));
+        assert_eq!(run.model, "m");
+        assert_eq!(run.delegates, Some(2));
     }
 }

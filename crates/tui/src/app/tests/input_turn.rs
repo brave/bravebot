@@ -1894,6 +1894,7 @@ fn a_servers_form_is_answered_without_touching_the_sessions_memory_or_transcript
             required: vec![false],
             numbers: vec![false],
             opening: None,
+            confirms: true,
         }),
     };
     let mut session = Session::new("none");
@@ -1914,15 +1915,18 @@ fn a_servers_form_is_answered_without_touching_the_sessions_memory_or_transcript
             .into_iter()
             .map(|code| TermEvent::Key(key(code))),
     );
-    answer_in_a_turn(
-        &mut terminal,
-        &mut session,
-        &Replying {
-            cancel: &cancel,
-            answer_tx: &answer_tx,
-        },
-        crate::remote_confirm::ToMain::Ask(form),
-    );
+    nothing_beside(|beside| {
+        answer_in_a_turn(
+            &mut terminal,
+            &mut session,
+            &Replying {
+                cancel: &cancel,
+                answer_tx: &answer_tx,
+            },
+            beside,
+            crate::remote_confirm::ToMain::Ask(form),
+        );
+    });
 
     let crate::remote_confirm::Reply::Ask(answers) = answer_rx.try_recv().expect("an answer")
     else {

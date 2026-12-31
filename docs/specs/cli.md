@@ -234,6 +234,7 @@ exiting successfully with an explanation on stdout, and each of them has a statu
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` (CLI-28) asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` (CLI-35) gave, and it did not hold |
 | 8 | `BB1008` | reached a limit `--max-rounds`, `--max-tokens` or `--max-seconds` (CLI-38) gave it, and stopped before going past it, or answered at `--max-tokens` with its last request (CLI-38) |
+| 9 | `BB1009` | was given an `--idempotency-key` (CLI-47) already used for another request, so nothing ran |
 
 A status is never renumbered and never given a second meaning. A failure kind nothing here names
 is 1, and one worth telling apart takes the next number.
@@ -2127,9 +2128,14 @@ row that states none is not refused, and the check after the turn is what holds 
 the service for the shape lowers how often the reply is wrong, and checking it is what makes a wrong
 one a status a caller can branch on rather than a parse error three steps later.
 
+`--output-repair 1` allows one request to rewrite a reply that does not match ([CLI-48](#CLI-48)).
+
 The check is made on the finished text the driver already holds, and its answer reaches only an exit
-status and one field, so a reply written by an untrusted page cannot choose anything by being
-shaped one way or another. Its message is built from the schema's positions for the same reason.
+status, one field and, with `--output-repair 1`, whether the one repair request of
+[CLI-48](#CLI-48) is made and so which `reply` is written. A reply written by an untrusted page cannot
+choose anything by being shaped one way or another: the first two hold nothing it wrote, and the repair
+checks only a reply the planner could be shown ([LABEL-5](labels.md#LABEL-5)). Its message is built from
+the schema's positions for the same reason.
 
 A subset checked in full beats a larger one checked partly. No JSON Schema crate is a dependency, and
 a regular-expression `pattern` would need one the dependency policy bans.
@@ -3464,7 +3470,7 @@ single file that is not a swarm record is the list of runs above, read as before
 for the numbers and fixed words of its lines only: `kind`, `at_ms`, `workers`, `delegate`, a
 delegate line's `model` and a request line's `input_tokens` and `output_tokens`. No answer's text,
 tool call or other key is read, and a line that holds a forged `kind` inside a string is one string,
-not a line. From a record the run's `workers` is the largest `workers` line, `setup_ms` is the least
+not a line. [CLI-49](#CLI-49) adds what is read of a run held to an organization. From a record the run's `workers` is the largest `workers` line, `setup_ms` is the least
 `at_ms` of a `delegate` line, and the model is the models the delegates ran on, each once, joined by
 `+`. The usage has one entry for each delegate: the sum of the `input_tokens` and `output_tokens` of
 its `request` lines, whatever their `purpose`, whose `at_ms` is no later than the confirmed time, so
@@ -3661,3 +3667,177 @@ never runs one, however it reads.
 `verified-by: bravebot_cli::running::a_bare_mcp_word_in_plain_lists_the_servers_prompt_and_asks_the_planner_nothing`
 `verified-by: bravebot_cli::running::a_servers_multiline_description_is_flattened_in_the_plain_listing`
 `verified-by: bravebot_cli::running::a_later_turn_in_lines_does_not_refetch_an_earlier_turns_mcp_prompt`
+
+<a id="CLI-47"></a>
+### CLI-47: `--idempotency-key <key>` runs a one-shot request once, and answers a retry of it with what it ended with
+
+A one-shot run given `--idempotency-key <key>` claims the key before it sends anything. A run without
+the option keeps nothing under this clause. A key that is blank, or that is the next flag, is
+refused.
+
+**The request.** A key is used for one request: the working directory and every word of the command
+line after the program name. Those are the person's typed words and nothing else. No byte of a file,
+a tool result or a pipe is part of it ([LABEL-5](labels.md#LABEL-5)), so a file the prompt names that
+has changed does not make a new request. Any difference in the words does, their order and `--json`
+included.
+
+**Claim, waiting and conflict.** The first run holds the key until its process ends. A second run
+with the key and the same request says on stderr that it is waiting, sends nothing, and is given the
+result the first ends with. A run with the key and another request is refused at once on status 9
+(`BB1009`) with nothing sent, whether or not the first has ended.
+
+**Replay.** Once a run has ended, every later run with the key and the request sends nothing, says on
+stderr that it is repeating an earlier result, and exits with that run's status. With `--json` or
+`--json-stream` it prints the result object of [CLI-12](#CLI-12) as the first run rendered it, reply,
+calls, delegates and refusals included; `--json-stream` events are not repeated. Without either it
+prints the reply, and for a run that did not succeed the identifier and message of
+[CLI-6](#CLI-6). A reply withheld for being off `--output-schema` stays withheld. Notices and the
+`--trace` trail are not repeated. A replay changes nothing and decides nothing again: what the first
+run refused stays refused ([CLI-1](#CLI-1)). A failure is a result like any other, a backend that was
+not reached among them, so trying such a request again takes a new key. Two ends keep no result: a
+turn that finds no credential, and a run whose process ended first, both described below.
+
+**A run that ended with no result.** A run whose process ended first, killed or interrupted, leaves
+its request recorded with no result. The next run with the key and the same request takes it over:
+it says so on stderr and runs the request from the beginning, under whatever the command line then
+allows. What the earlier run changed is not undone, so a key bounds the turns that are sent for a
+request that ended, and not the effects of one that was cut short. Another request is still a
+conflict.
+
+**What leaves the key unused.** A run refused before its request is sent, for an argument, a file
+named to shape the run that cannot be used, or a configuration that cannot be, keeps no record, so
+the corrected command may use the key. So does a turn that finds no credential to send, and so
+sends nothing: a gateway with no token or an unusable `keyFile`, a Vertex AI gateway with no Google
+token, Bedrock with no AWS credentials, or an account not signed in. A turn that had already spent
+tokens or made a call keeps its result, and so does one whose token renewal failed. A `--file` is
+read by the turn, so one that cannot be read is a result like any other failure. In each case a
+record taken over from a run that ended with no result stays, since that run may have sent the
+request.
+
+**Refused.** `--idempotency-key` beside `--incognito`, which keeps nothing to answer a retry from
+([INCOG-1](incognito.md#INCOG-1)); beside piped input or `--input-format lines` (CLI-2, CLI-3), which
+no request is matched on; and on a command that is not a one-shot run, `--bg` included. A record that
+cannot be read or written stops the run with nothing sent, since a key whose state is unknown is not
+an unused one. A result that cannot be kept is said on stderr. A scheduled run (CLI-42) is given no
+key, so each firing runs.
+
+**Retention.** The record is `idempotency/<SHA-256 of the key>.json` in the state directory, beside a
+lock of the same name, readable only by the user ([STATE-1](state-directory.md#STATE-1)). It holds a
+digest of the request and, once ended, the status and the result object, reply included. It is
+removed with the other files the retention period covers ([STATE-4](state-directory.md#STATE-4)),
+after which the key is unused again. A run that asks for a key also treats a record past the period,
+which no run holds, as unused: one answered from a record starts no session and so no sweep. Where
+the period cannot be determined, nothing expires.
+
+**Why.** A script that lost a reply cannot tell it from a request that never started, and running it
+again can repeat what it did to the workspace.
+
+`verified-by: bravebot_cli::running::a_keyed_run_is_answered_again_from_its_record_and_another_request_conflicts`
+`verified-by: bravebot_cli::running::a_duplicate_of_a_running_keyed_run_waits_for_its_result`
+`verified-by: bravebot_cli::running::a_keyed_run_that_was_killed_is_taken_over`
+`verified-by: bravebot_cli::running::a_keyed_run_that_failed_is_answered_with_the_same_failure`
+`verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_that_sends_nothing`
+`verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_the_gateway_has_no_token_for`
+`verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_with_no_google_token`
+`verified-by: bravebot_cli::running::a_key_is_not_used_by_a_run_with_no_aws_credentials`
+`verified-by: bravebot_cli::running::a_key_stays_used_where_the_key_file_goes_missing_during_the_turn`
+`verified-by: bravebot_agent::backend::only_a_missing_credential_says_none_was_found`
+`verified-by: bravebot_session::idempotency::a_taken_over_record_outlives_a_run_that_sends_nothing`
+`verified-by: bravebot_cli::running::a_key_is_refused_on_a_command_that_is_not_a_one_shot_run`
+`verified-by: bravebot_cli::running::a_keyed_run_is_answered_again_with_the_delegates_it_started`
+`verified-by: bravebot_cli::running::an_old_record_still_answers_where_the_retention_period_cannot_be_determined`
+`verified-by: bravebot_cli::running::a_key_whose_record_is_past_the_retention_period_is_unused_again`
+`verified-by: bravebot_cli::running::bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal`
+`verified-by: bravebot_session::idempotency::a_record_past_the_retention_period_leaves_the_key_unused`
+`verified-by: bravebot_session::idempotency::a_record_a_run_holds_is_not_expired_at_any_age`
+`verified-by: bravebot_session::idempotency::a_record_of_another_version_is_an_error_and_not_an_unused_key`
+`verified-by: bravebot_cli::keyed::a_reply_said_again_to_a_terminal_writes_no_control_character_raw`
+`verified-by: bravebot_session::idempotency::bytes_that_are_not_utf8_are_not_merged_with_their_lossy_reading`
+`verified-by: bravebot_schedule::schedule::the_stored_prompt_is_the_one_word_after_dash_p_unchanged`
+`verified-by: bravebot_session::idempotency::a_record_that_cannot_be_read_is_an_error_and_not_an_unused_key`
+`verified-by: bravebot_session::idempotency::a_sweep_removes_ended_records_past_the_cutoff_and_leaves_held_ones`
+
+<a id="CLI-48"></a>
+### CLI-48: `--output-repair 1` allows one request, with no tools, to rewrite a reply that is off the output schema
+
+`--output-repair <0|1>` says how many repair requests the finished reply of a turn may get, and is
+read before anything is sent. The default is `0`. Any other count, and `1` without
+`--output-schema`, are refused with the status for an argument.
+
+With `1`, a turn that would otherwise end as a success, and whose reply does not match the schema
+([CLI-28](#CLI-28)), is followed by exactly one request. The request holds a fixed instruction, the
+schema and the reply, with no tools, no conversation and nothing else of the run. It is asked of the
+processor model where one is named ([PROC-13](processors.md#PROC-13)) and of the run's model
+otherwise, and only the latter is also sent the schema as `response_format`. The planner is not
+asked again, and the conversation and the session record keep the reply the turn gave. What the
+request cost is added to the run's tokens.
+
+A repair asked of the run's model, or of a definition's, and answered by another is reported,
+whatever the turn's own requests were compared with. Where its answer is the run's `reply`, it fails a
+`--model` run as the turn's own reply would ([CLI-10](#CLI-10)).
+
+Where the answer matches, it is the run's `reply`, on one line as CLI-28 writes a value, and
+`structured` holds it. Where it does not, or the request fails, or no request is made, the run ends
+as it does with `0`, another model's answer being reported as above. For an off-schema reply on an
+otherwise successful turn that is status 6, `structured` null, the turn's own reply, and a message
+naming where that reply broke the schema.
+
+No request is made when the reply is empty, when the turn did not otherwise succeed, when a limit
+the run was given (`--max-tokens`, `--max-seconds` or a spend limit) is used up, or when the reply is
+one the planner could not be shown ([LABEL-5](labels.md#LABEL-5)). The kernel decides the last from
+the reply's label, so whether a request is made is never decided by untrusted text.
+
+**Why.** A reply that says the right thing in the wrong shape otherwise costs the caller a whole
+second run. Rewriting it is a transformation of one finished text, which needs no tool and no
+history, and a count the person fixed before the run is one nothing the run reads can raise.
+
+`verified-by: bravebot_cli::running::one_repair_request_makes_a_reply_match_the_output_schema`
+`verified-by: bravebot_cli::running::a_repair_that_does_not_match_keeps_the_reply_and_the_schema_status`
+`verified-by: bravebot_cli::running::a_repair_request_is_made_only_when_asked_for_and_needed`
+`verified-by: bravebot_cli::running::a_repaired_reply_is_not_given_to_the_planner`
+`verified-by: bravebot_cli::running::a_repair_is_asked_of_the_named_processor_model`
+`verified-by: bravebot_cli::running::a_repair_answered_by_another_model_says_so_and_fails_a_named_one`
+`verified-by: bravebot_cli::running::a_turn_that_did_not_succeed_gets_no_repair_request`
+`verified-by: bravebot_agent::output_repair::each_limit_used_up_stops_the_repair`
+`verified-by: bravebot_cli::running::an_output_repair_count_other_than_none_or_one_is_refused`
+`verified-by: bravebot_agent::output_repair::only_a_reply_the_planner_may_read_is_given_to_the_repair`
+`verified-by: bravebot_agent::output_repair::an_unusable_processor_model_sends_no_repair_and_says_so`
+
+<a id="CLI-49"></a>
+### CLI-49: `--organization <name>` holds a run to the person's organization, and `stats compare` recommends one from what the person confirmed
+
+`--organization <name>` holds a one-shot run to an entry of `organizations`
+([DELEGATE-82](delegation.md#DELEGATE-82)) and records it
+([DELEGATE-83](delegation.md#DELEGATE-83)). It is refused before anything is sent with a name the
+setting does not define or a record cannot hold, or an unusable entry, with `--mode manifest`,
+`--goal`, `--output-repair 1` or `--input-format lines`, and for a run that works under a
+definition, since that run starts no delegate of its own choosing. The requests of `--goal`'s judge
+and of an output repair are made outside the turn the record covers.
+
+`stats compare` ([CLI-44](#CLI-44)) reads such a record's `organization` line and, for the model,
+the model of the run's own `request` lines, so organizations whose delegates use different models
+are compared. The run's own tokens count beside its delegates', and a run with no delegate is one
+worker. The table gains an organization column. For each organization it says how many of the
+confirmed runs that share the baseline's task, model, revision and milestone reached the milestone.
+A record with no confirmation counts for none.
+
+It recommends the organization with the largest such share, then the least median elapsed time. It
+recommends none with fewer than two organizations, on a tie, where no run reached the milestone, or
+where the baseline is not in the table. Token counts take no part. The recommendation is printed
+only: nothing stores it or selects an organization from it.
+
+**Why.** How a run ended and when it reached the milestone are the person's typed words. An exit
+status or a model's report would let content nobody vouched for decide the answer.
+
+`verified-by: bravebot_cli::organizations::two_organizations_are_recorded_and_compared_with_a_recommendation`
+`verified-by: bravebot_cli::organizations::a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request`
+`verified-by: bravebot_session::compare::the_recommendation_is_the_share_that_met_the_milestone_then_the_median_time`
+`verified-by: bravebot_session::compare::nothing_is_recommended_where_the_confirmations_do_not_separate_two_organizations`
+`verified-by: bravebot_session::compare::a_run_nobody_confirmed_and_a_run_of_another_task_count_for_no_organization`
+`verified-by: bravebot_session::recorded::a_run_held_to_an_organization_counts_its_own_requests_and_its_own_model`
+
+## Running a recipe
+
+`bravebot --recipe <name> [name=value ...]` runs a stored recipe in place of a planned run.
+[recipes.md](recipes.md) says what it refuses, who approves the plan, and that it asks for no
+missing input.

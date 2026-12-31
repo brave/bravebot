@@ -457,6 +457,90 @@ pub(super) fn draw_remove_checkout(
     pinned::draw(frame, inside, question, scroll, seen)
 }
 
+/// Ask whether to mark one record of a definition's memory deleted, blocking until answered
+/// (MEMORY-17).
+///
+/// Asked with no turn running, so ctrl-c keeps the record like a no, and nothing is stopped.
+pub fn ask_delete_record<B: Backend>(
+    terminal: &mut Terminal<B>,
+    wheel_rows: u16,
+    name: &str,
+    record: &bravebot_agent::memory::records::Record,
+) -> Answer {
+    ask_plain(
+        terminal,
+        wheel_rows,
+        |frame, scroll, seen| draw_delete_record(frame, name, record, scroll, seen),
+        answer_for,
+    )
+}
+
+/// Draw the question of whether to delete a record.
+///
+/// Which record and what deleting it does are pinned. Its text scrolls, since a record can be any
+/// length, and every row of it has to have been drawn before a yes is taken: the whole text is
+/// what the person is agreeing to delete.
+pub(super) fn draw_delete_record(
+    frame: &mut ratatui::Frame,
+    name: &str,
+    record: &bravebot_agent::memory::records::Record,
+    scroll: u16,
+    seen: &mut Seen,
+) -> Drawn {
+    let area = centred(frame.area());
+    let inside = panel(frame, area, theme::note(), t!(delete_record_title));
+    let width = inside.width as usize;
+    let muted = Style::default().fg(theme::muted());
+
+    let mut above = indented(
+        t!(
+            delete_record_which,
+            id = record.id.to_string(),
+            name = name,
+            from = record.valid_from.as_str()
+        ),
+        muted,
+        width,
+    );
+    above.push(Line::raw(""));
+
+    let mut text = Vec::new();
+    for line in record.body.lines() {
+        text.extend(indented(
+            crate::render::printable(line),
+            Style::default(),
+            width,
+        ));
+    }
+    // A record line with nothing under it has no rows, and a body with none takes no yes. The row
+    // also says what is being deleted.
+    if text.is_empty() {
+        text.extend(indented(t!(delete_record_empty), muted, width));
+    }
+    let deciding = text.len();
+
+    let mut below = vec![Line::raw("")];
+    below.extend(indented(
+        t!(delete_record_explained),
+        Style::default().fg(theme::fail()),
+        width,
+    ));
+
+    let (yes, no) = (t!(delete_record_yes), t!(delete_record_no));
+    let keys = |answerable| vec![Line::from(yes_and_no(yes, no, answerable))];
+    let question = Question {
+        above,
+        body: text,
+        deciding,
+        opening: 0,
+        needed: 1,
+        below,
+        keys: &keys,
+        picture: None,
+    };
+    pinned::draw(frame, inside, question, scroll, seen)
+}
+
 /// Put a file the scan found a credential in to the person, blocking until answered.
 ///
 /// The one prompt here that is not about an effect. Nothing is written, nothing runs and nothing
@@ -834,6 +918,35 @@ mod tests {
         pinned_screen(size, |frame| {
             draw_host(frame, &request, scroll, &mut Seen::default())
         })
+    }
+
+    /// MEMORY-17: the question shows the whole record it deletes, with no control character of it
+    /// reaching the terminal, and says the text stays in the file.
+    #[test]
+    fn a_record_deletion_prompt_shows_the_record_and_that_its_text_stays() {
+        let record = bravebot_agent::memory::records::Record {
+            id: 2,
+            valid_from: "2026-01-01".to_string(),
+            invalid_at: None,
+            supersedes: None,
+            deleted: false,
+            body: "the port is \u{1b}[31m9000\nand nothing else".to_string(),
+        };
+        let rows = pinned_screen((160, 30), |frame| {
+            draw_delete_record(frame, "keeper", &record, 0, &mut Seen::default())
+        })
+        .0;
+        assert!(rows.iter().all(|row| !row.contains('\u{1b}')), "{rows:#?}");
+        let screen = box_words(&rows);
+        for text in [
+            "keeper",
+            "2026-01-01",
+            "9000",
+            "and nothing else",
+            t!(delete_record_explained),
+        ] {
+            assert!(screen.contains(text), "{text} is missing from {screen}");
+        }
     }
 
     /// SANDBOX-24: the person is shown how many hosts were asked for, each on a row of its own, how

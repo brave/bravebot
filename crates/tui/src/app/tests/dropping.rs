@@ -63,6 +63,28 @@ fn a_picture_dropped_onto_a_task_goes_with_the_plan() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+/// RECIPE-14. A recipe asks no planner, so a line holding a file is refused and no run starts. The
+/// regression it rejects is the file reduced to its name before the refusal is reached, so that the
+/// recipe runs with the name among its words.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a scratch directory that was not there needs no removing"
+)]
+#[test]
+fn a_file_dropped_onto_a_workflow_line_is_refused() {
+    // A text file, because a command that keeps only pictures would turn it back into its name.
+    let (mut session, directory, path) = a_session_with("workflow", "notes.md");
+    type_line(&mut session, "/workflow run tidy ");
+    assert!(session.drop_files(&path), "not recognised as a drop");
+
+    assert_eq!(handle_key(&mut session, key(KeyCode::Enter)), Action::None);
+    let said = &session.transcript.last().expect("a note").text;
+    assert_eq!(said, t!(workflow_takes_no_pictures));
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 /// A tick is an ordinary turn, so the first one carries the file the person dropped on the
 /// line they armed the loop from. Settled at the dispatch instead, the loop would spend its
 /// whole life asking about a file no tick was given.

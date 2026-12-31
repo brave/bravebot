@@ -24,7 +24,9 @@ use bravebot_aichat::{
     Subscription, XaiFailure,
 };
 pub use bravebot_bedrock::credentials::CredentialError;
-pub use bravebot_bedrock::credentials::{Stop as AwsStop, Stopped as AwsStopped};
+pub use bravebot_bedrock::credentials::{
+    CredentialError as AwsCredentialError, Stop as AwsStop, Stopped as AwsStopped,
+};
 use bravebot_bedrock::{BedrockClient, BedrockError};
 use bravebot_config::Config;
 use bravebot_config::ModelRefusal;
@@ -394,6 +396,35 @@ impl BackendError {
         match self {
             Self::Attempted { usage, .. } => usage.as_deref().copied(),
             _ => None,
+        }
+    }
+
+    /// Whether the call found no credential to send, and so sent no request: signing in, or naming
+    /// a token or a key file, is what mends it. A renewal that failed is not one of these, since it
+    /// asked the authorization server and is answered as a service that was not reached is.
+    pub fn found_no_credential(&self) -> bool {
+        use bravebot_aichat::{AccountFailure, XaiFailure};
+        match self {
+            Self::Attempted {
+                attempts, cause, ..
+            } => *attempts == 0 && cause.found_no_credential(),
+            Self::NoGatewayToken { .. }
+            | Self::NoGatewayKeyFile { .. }
+            | Self::GoogleCloud(_)
+            | Self::Bedrock(BedrockError::Credentials(_)) => true,
+            Self::GoogleAccount(failure) => {
+                !matches!(failure, crate::google::GoogleFailure::Renewal(_))
+            }
+            Self::Aichat(ChatError::Account(failure)) => matches!(
+                failure,
+                AccountFailure::NotSignedIn
+                    | AccountFailure::Ended
+                    | AccountFailure::Unusable
+                    | AccountFailure::Xai(
+                        XaiFailure::NotSignedIn | XaiFailure::Ended | XaiFailure::Unusable
+                    )
+            ),
+            _ => false,
         }
     }
 
@@ -1000,6 +1031,9 @@ pub enum Backend<'a> {
         wire_model: String,
         egress: &'a Egress,
         cancel: Option<Cancel>,
+        /// Whether a refused credential export is reported to a caller that shows the sign-in
+        /// ([`Backend::reporting_refused_sign_in`]).
+        reports_refused_sign_in: bool,
     },
     /// A configured gateway.
     ///
@@ -1720,6 +1754,7 @@ impl<'a> Backend<'a> {
                 wire_model: model.to_string(),
                 egress,
                 cancel: None,
+                reports_refused_sign_in: false,
             },
             Serves::Gateway(route) => Self::Gateway {
                 config,
@@ -1998,6 +2033,31 @@ impl<'a> Backend<'a> {
         self
     }
 
+    /// Report a refused AWS credential export before the first request as its own failure, in
+    /// place of running `aws sso login` with nothing to show its code on, for a caller that shows
+    /// the sign-in (BACKEND-83). Ignored by every backend but Bedrock.
+    pub fn reporting_refused_sign_in(mut self, reports: bool) -> Self {
+        if let Self::Bedrock {
+            reports_refused_sign_in,
+            ..
+        } = &mut self
+        {
+            *reports_refused_sign_in = reports;
+        }
+        self
+    }
+
+    /// The AWS account a sign-in would mend a failed request to `model` for: the one serving it,
+    /// where it is signed for with a session and not with a Bedrock API key (BACKEND-77).
+    pub fn aws_account_to_sign_in<'c>(
+        config: &'c Config,
+        model: &str,
+    ) -> Option<&'c bravebot_config::bedrock::Bedrock> {
+        config
+            .bedrock_for(model)
+            .filter(|account| account.bearer_token().is_none())
+    }
+
     /// Stop reading a streamed reply as soon as this says to.
     pub fn with_cancel(mut self, stop: Cancel) -> Self {
         match &mut self {
@@ -2116,9 +2176,11 @@ impl<'a> Backend<'a> {
                 wire_model,
                 egress,
                 cancel,
+                reports_refused_sign_in,
             } => {
                 let mut client =
-                    bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref());
+                    bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref())
+                        .reporting_refused_sign_in(*reports_refused_sign_in);
                 counted!(client, client.complete(policy, request))
             }
             Self::Gateway {
@@ -2237,12 +2299,14 @@ impl<'a> Backend<'a> {
                 wire_model,
                 egress,
                 cancel,
+                reports_refused_sign_in,
             } => {
                 // What an earlier session found the model to refuse is put back before the first
                 // stream, and what this one found is kept after it (BACKEND-63).
                 crate::bedrock_refusals::around(wire_model, || {
                     let mut client =
-                        bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref());
+                        bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref())
+                            .reporting_refused_sign_in(*reports_refused_sign_in);
                     counted!(client, client.complete_streaming(policy, request, progress))
                 })
             }
@@ -5673,6 +5737,42 @@ mod tests {
             panic!("a gateway model did not select a gateway");
         };
         assert_eq!(provider.protocol(), Protocol::ChatCompletions);
+    }
+
+    /// CLI-47 frees a key on these alone, so each failure that sent nothing for want of a
+    /// credential is named, and one that sent a request or asked a server to renew is not.
+    #[test]
+    fn only_a_missing_credential_says_none_was_found() {
+        use bravebot_aichat::{AccountFailure, RenewalFailure, XaiFailure};
+        let account = |failure| BackendError::from(ChatError::Account(failure));
+        for failure in [
+            BackendError::NoGatewayToken {
+                provider: "openrouter".to_string(),
+            },
+            BackendError::NoGatewayKeyFile {
+                provider: "openrouter".to_string(),
+                fault: bravebot_config::provider::KeyFileFault::Unreadable,
+            },
+            BackendError::GoogleCloud(crate::gcloud::GcloudError::NotInstalled),
+            BackendError::GoogleAccount(crate::google::GoogleFailure::NotSignedIn),
+            BackendError::from(BedrockError::Credentials(CredentialError::NotInstalled))
+                .counted(0, None, None),
+            account(AccountFailure::NotSignedIn),
+            account(AccountFailure::Xai(XaiFailure::Ended)).counted(0, None, None),
+        ] {
+            assert!(failure.found_no_credential(), "{failure:?}");
+        }
+        for failure in [
+            BackendError::from(BedrockError::Credentials(CredentialError::NotInstalled))
+                .counted(1, None, None),
+            BackendError::GoogleAccount(crate::google::GoogleFailure::Renewal(
+                RenewalFailure::Transport,
+            )),
+            account(AccountFailure::Refused),
+            BackendError::from(ChatError::NoContent),
+        ] {
+            assert!(!failure.found_no_credential(), "{failure:?}");
+        }
     }
 
     /// A `google-vertex` entry naming no project is reached in the `generateContent` protocol, and

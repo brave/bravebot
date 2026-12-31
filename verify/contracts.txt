@@ -9,6 +9,18 @@
 crates/core/src/ambient.rs::dotted_octets: r => ensures r is Some <==> crate::spec::dotted_fits(earlier@, last), r is Some ==> forall|at: int| 0 <= at < earlier@.len() ==> r->Some_0@[at] as int == #[trigger] earlier@[at] as int, r is Some ==> forall|k: nat| k < 4 - earlier@.len() ==> #[trigger] r->Some_0@[3 - k] as int == (last as int / crate::spec::pow256(k)) % 256,
 crates/core/src/ambient.rs::dotted_octets/loop: invariant at <= earlier.len(), earlier.len() <= 3, forall|before: int| 0 <= before < at ==> earlier@[before] < 256, forall|before: int| 0 <= before < at ==> octets@[before] as int == #[trigger] earlier@[before] as int, decreases earlier.len() - at,
 crates/core/src/ambient.rs::dotted_octets/loop: invariant earlier.len() <= 3, room == 4 - earlier.len(), taken <= room, left as int == last as int / crate::spec::pow256(taken as nat), forall|before: int| 0 <= before < earlier.len() ==> octets@[before] as int == #[trigger] earlier@[ before ] as int, forall|before: int| 0 <= before < earlier.len() ==> earlier@[before] < 256, forall|k: nat| k < taken ==> #[trigger] octets@[3 - k] as int == (last as int / crate::spec::pow256(k)) % 256, decreases room - taken,
+crates/core/src/ask.rs::is_the_question_that_sends: r => ensures r <==> confirms && at + 1 == total,
+crates/core/src/block_rules.rs::kind_of: r => ensures r == crate::spec::kind_of_tool(tool@),
+crates/core/src/block_rules.rs::written_within: r => requires from <= to <= held@.len(), ensures r == crate::spec::written_within(held@, from as int, to as int, slot@),
+crates/core/src/block_rules.rs::written_within/loop: invariant from <= at <= to <= held@.len(), forall|j: int| from <= j < at ==> !crate::spec::fills(#[trigger] held@[j], slot@), decreases to - at,
+crates/core/src/block_rules.rs::reads_from: r => requires from <= to <= held@.len(), step < held@.len(), ensures r == crate::spec::reads_within(held@, from as int, to as int, step as int),
+crates/core/src/block_rules.rs::reads_from/loop: invariant from <= to <= held@.len(), step < held@.len(), reads@ == held@[step as int].reads@, at <= reads@.len(), forall|k: int| 0 <= k < at ==> !crate::spec::written_within(held@, from as int, to as int, #[trigger] reads@[k]@), decreases reads@.len() - at,
+crates/core/src/block_rules.rs::branch_refused: r => requires block <= start <= end <= held@.len(), ensures r is None <==> forall|i: int| start <= i < end ==> #[trigger] crate::spec::in_a_branch(held@, block as int, start as int, i),
+crates/core/src/block_rules.rs::branch_refused/loop: invariant block <= start <= at <= end <= held@.len(), forall|i: int| start <= i < at ==> #[trigger] crate::spec::in_a_branch(held@, block as int, start as int, i), decreases end - at,
+crates/core/src/block_rules.rs::parallel_refused: r => ensures r is None <==> forall|b: int| 0 <= b < branches@.len() ==> #[trigger] crate::spec::branch_accepted(held@, block as int, branches@, b),
+crates/core/src/block_rules.rs::parallel_refused/loop: invariant at <= branches@.len(), block <= next, next as int == (if at == 0 { block as int } else { branches@[at - 1].end as int }), forall|b: int| 0 <= b < at ==> #[trigger] crate::spec::branch_accepted(held@, block as int, branches@, b), decreases branches@.len() - at,
+crates/core/src/block_rules.rs::repeat_refused: r => ensures r is None <==> start <= end <= held@.len() && forall|i: int| start <= i < end ==> (#[trigger] held@[i]).kind != Kind::Other,
+crates/core/src/block_rules.rs::repeat_refused/loop: invariant start <= at <= end <= held@.len(), forall|i: int| start <= i < at ==> (#[trigger] held@[i]).kind != Kind::Other, decreases end - at,
 crates/core/src/board/snapshot.rs::eligible: r => ensures r == ((self.status == Status::Failed || self.status == Status::Stopped) && self.previous + 2 <= MOST_ATTEMPTS && self.rounds != Some(0) && self.tokens != Some(0) && self.dependencies_finished),
 crates/core/src/board/snapshot.rs::accepts: r => ensures r == (target > 0 && same_epoch && same_board && selected == self.status && previous == self.previous && (selected == Status::Failed || selected == Status::Stopped) && previous + 2 <= MOST_ATTEMPTS && self.rounds != Some(0) && self.tokens != Some(0) && self.dependencies_finished),
 crates/core/src/board.rs::has_budget: r => ensures r == (rounds != Some(0) && tokens != Some(0)),
@@ -100,6 +112,7 @@ crates/core/src/mcp_class.rs::any_asks/loop: invariant at <= classes.len(), fora
 crates/core/src/mcp_class.rs::covers: r => ensures r == class_covers(*self, alias@, tool@),
 crates/core/src/mcp_class.rs::asks: r => ensures r == class_asks(*self, alias@, tool@),
 crates/core/src/paging.rs::within: r => ensures r is Some <==> used + more <= most, r is Some ==> r->Some_0 == used + more,
+crates/core/src/paging.rs::keeps: r => ensures r <==> !cut && held + more <= most,
 crates/core/src/permissions.rs::ruling_of: r => ensures r == crate::spec::ruling_of(denied, asked, allowed),
 crates/core/src/permissions.rs::names_it_or_above: r => ensures r == (spec_names_prefix(*pattern, path@, path@.len() as int, restricting, *case) || ( restricting && exists|end: int| 0 <= end < path@.len() && #[trigger] spec_names_prefix( *pattern, path@, end, restricting, *case, ))),
 crates/core/src/permissions.rs::names_it_or_above/loop: invariant end <= path.len(), restricting, forall|at: int| 0 <= at < end ==> !#[trigger] spec_names_prefix( *pattern, path@, at, restricting, *case, ), decreases path.len() - end,
@@ -119,6 +132,8 @@ crates/core/src/permissions.rs::env_assigns: r => ensures r == crate::spec::env_
 crates/core/src/policy.rs::private_delegate_choice: r => ensures r is None <==> !crate::spec::a_delegate_choice_is_private( model, effort, models_of_the_call@, efforts_of_the_call@, ), r matches Some(PrivateChoice::Model(label)) ==> label.confidentiality != Confidentiality::Public && crate::spec::chosen_or_listed(label, model, models_of_the_call@), r matches Some(PrivateChoice::Effort(label)) ==> label.confidentiality != Confidentiality::Public && crate::spec::chosen_or_listed(label, effort, efforts_of_the_call@) && !crate::spec::chosen_in_private(crate::spec::chosen_label(model)),
 crates/core/src/policy.rs::private_delegate_choice/loop: invariant at <= models_of_the_call.len(), !crate::spec::chosen_in_private(crate::spec::chosen_label(model)), !crate::spec::chosen_in_private(crate::spec::chosen_label(effort)), forall|i: int| 0 <= i < at ==> !crate::spec::chosen_in_private( crate::spec::listed_label(#[trigger] models_of_the_call@[i]), ), decreases models_of_the_call.len() - at,
 crates/core/src/policy.rs::private_delegate_choice/loop: invariant at <= efforts_of_the_call.len(), !crate::spec::chosen_in_private(crate::spec::chosen_label(model)), !crate::spec::chosen_in_private(crate::spec::chosen_label(effort)), forall|i: int| 0 <= i < models_of_the_call@.len() ==> !crate::spec::chosen_in_private( crate::spec::listed_label(#[trigger] models_of_the_call@[i]), ), forall|i: int| 0 <= i < at ==> !crate::spec::chosen_in_private( crate::spec::listed_label(#[trigger] efforts_of_the_call@[i]), ), decreases efforts_of_the_call.len() - at,
+crates/core/src/policy.rs::a_goal_meets_a_validation: r => ensures r == (goal_named && validates),
+crates/core/src/policy.rs::a_validation_is_lent_a_run: r => ensures r == (validates && !delegate_holds && starter_holds),
 crates/core/src/policy.rs::share_of_total: r => ensures (r as int) * (if delegates == 0 { 1int } else { delegates as int }) <= total as int, (total as int) < (r as int + 1) * (if delegates == 0 { 1int } else { delegates as int }),
 crates/core/src/policy.rs::environment_of: r => ensures r is Some <==> spec_environment_of(program@) is Some, r is Some ==> r->Some_0@ == spec_environment_of(program@)->Some_0,
 crates/core/src/policy.rs::issue: ensures final(self).pending@ == old(self).pending@.push(grant),
@@ -213,10 +228,13 @@ crates/core/src/policy.rs::promote_confined_read: r => ensures r is Ok <==> crat
 crates/core/src/policy.rs::consume_grant: r => ensures r is Ok <==> spec_granted(*old(self), tool@, field@, concrete@), r is Ok ==> exists|i: int| 0 <= i < spec_grants(*old(self)).len() && grant_is_for( #[trigger] spec_grants(*old(self))[i], tool@, field@, concrete@, ) && spec_grants(*final(self)) == spec_grants(*old(self)).remove(i), r is Err ==> spec_grants(*final(self)) == spec_grants(*old(self)),
 crates/core/src/policy.rs::a_team_may_act: r => ensures r ==> swarm, r ==> integrity == Integrity::Trusted, (swarm && integrity == Integrity::Trusted) ==> r,
 crates/core/src/policy.rs::a_replacement_keeps_a_use: r => ensures r ==> earlier, r ==> later, (earlier && later) ==> r,
+crates/core/src/policy.rs::a_worker_is_asked_for_what_it_cannot_take: r => ensures r == (worker && (model || effort || temperature || budget || goal || mcp_servers)),
 crates/core/src/policy.rs::a_definition_may_be_started: r => ensures r ==> (by_a_person ==> for_a_person), r ==> (!by_a_person ==> for_a_planner), (by_a_person && for_a_person) ==> r, (!by_a_person && for_a_planner) ==> r,
 crates/core/src/policy.rs::a_team_send_is_allowed: r => ensures r ==> swarm, r ==> fields_fit, (r && integrity != Integrity::Trusted) ==> !worded, (fields_fit && swarm && (integrity == Integrity::Trusted || !worded)) ==> r,
 crates/core/src/policy.rs::a_team_message_fits: r => ensures r ==> text <= most, r ==> fields <= most, r ==> text + fields <= most, (text + fields <= most) ==> r,
+crates/core/src/policy.rs::names_an_earlier_entry: r => ensures r ==> 1 <= after && after <= at, (1 <= after && after <= at) ==> r,
 crates/core/src/policy.rs::a_reference_list_fits: r => ensures r ==> count <= most, (count <= most) ==> r,
+crates/core/src/policy.rs::a_slot_may_be_handed: r => ensures r ==> text, r ==> !directory, (text && !directory) ==> r,
 crates/core/src/policy.rs::a_reference_is_new: r => ensures r ==> !repeated, (!repeated) ==> r,
 crates/core/src/policy.rs::a_slot_may_be_carried: r => ensures r ==> text, r ==> !picture, r ==> !unread, r ==> !decoded, r ==> anywhere, (text && !picture && !unread && !decoded && anywhere) ==> r,
 crates/core/src/policy.rs::a_reference_may_be_carried: r => ensures r ==> held, r ==> name.confidentiality == Confidentiality::Public, (held && name.confidentiality == Confidentiality::Public) ==> r,
@@ -302,6 +320,7 @@ crates/core/src/scope.rs::flagged: r => ensures (r@.len() == 0) == (!flags.proje
 crates/core/src/scope.rs::covers: r => ensures (r is Covered) == crate::spec::scope_covered(*self, *current),
 crates/core/src/slot.rs::as_str: r => ensures r@ == crate::policy::spec_slot_name(*self),
 crates/core/src/slot.rs::a_slot_may_be_an_effects_input: r => ensures r ==> !decoded, r ==> !carried, (!decoded && !carried) ==> r,
+crates/core/src/slot.rs::a_slot_may_be_offered_as_output: r => ensures r == !handed
 crates/core/src/swarm_record.rs::kept_of: r => ensures r.0 == (label.integrity == Integrity::Trusted), r.1 == (label.integrity != Integrity::Trusted), r.2 == (label.integrity == Integrity::Trusted),
 crates/core/src/trust.rs::weakest_decision: r => ensures r is None <==> matching@.len() == 0, r is Some ==> exists|i: int| 0 <= i < matching@.len() && #[trigger] matching@[i] == r->Some_0, r is Some ==> forall|i: int| 0 <= i < matching@.len() ==> crate::spec::grants_no_more(r->Some_0, #[trigger] matching@[i]),
 crates/core/src/trust.rs::weakest_decision/loop: invariant 1 <= at <= matching.len(), exists|i: int| 0 <= i < at && #[trigger] matching@[i] == weakest, forall|i: int| 0 <= i < at ==> crate::spec::grants_no_more(weakest, #[trigger] matching@[i]), decreases matching.len() - at,
@@ -386,6 +405,9 @@ crates/core/src/ask.rs::Series: assumes external_body
 crates/core/src/ask.rs::clone: assumes external
 crates/core/src/ask.rs::Answer: assumes external_body
 crates/core/src/ask.rs::clone: assumes external
+crates/core/src/block_rules.rs::written_within: assumes requires
+crates/core/src/block_rules.rs::reads_from: assumes requires
+crates/core/src/block_rules.rs::branch_refused: assumes requires
 crates/core/src/capability.rs::ServerAlias: assumes external_body
 crates/core/src/capability.rs::clone: assumes external
 crates/core/src/capability.rs::ConnectorName: assumes external_body
@@ -506,6 +528,8 @@ crates/core/src/remembered.rs::every_required_used: assumes requires
 crates/core/src/slot.rs::SlotId: assumes external_body
 crates/core/src/slot.rs::clone: assumes external
 crates/core/src/slot.rs::as_str: assumes external_body
+crates/core/src/slot.rs::HandedSlot: assumes external_body
+crates/core/src/slot.rs::clone: assumes external
 crates/core/src/slot.rs::SlotStore: assumes external_body
 crates/core/src/spec.rs::ExPathBuf: assumes external_type_specification
 crates/core/src/spec.rs::ExPathBuf: assumes external_body

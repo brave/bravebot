@@ -31,6 +31,7 @@
 //! use to anyone, and a name from a file an attacker wrote would be untrusted content in the
 //! planner's context.
 
+use crate::shared_skills;
 use crate::workspace::Workspace;
 use crate::workspace::leads_to_a_network_path;
 use bravebot_aichat::protocol::Effort;
@@ -1144,39 +1145,45 @@ const WORKSPACE_SKILLS: &str = ".bravebot/skills";
 /// in this file rather than anything read from a disk.
 const WORKSPACE_SKILL_ROOTS: [&str; 3] = [".agents/skills", ".claude/skills", WORKSPACE_SKILLS];
 
-/// The other agents' skill directories in the person's home that are read once the person has
-/// named them in `sharedSkillDirectories`, least specific first (INSTR-17).
-///
-/// Spelled as the person writes them in that key, so a name is matched against this fixed set and a
-/// directory outside it cannot be reached through the key. Visited before `~/.bravebot/skills`, so
-/// a skill there shadows one of the same name here, and in the order of [`WORKSPACE_SKILL_ROOTS`].
-const SHARED_SKILL_ROOTS: [&str; 2] = ["~/.agents/skills", "~/.claude/skills"];
-
-/// The shared skill directories that exist in the person's home and that the person has not named,
-/// so that nothing is read from them (INSTR-17).
-///
-/// Decided from a fixed set of paths and the names the person's own settings gave, never from what
-/// a directory holds. `doctor` says so, since nothing else would tell a person who keeps skills for
-/// another agent that this program found a directory and left it alone.
-pub fn shared_directories_not_read(workspace: &Workspace) -> Vec<&'static str> {
+/// The shared skill directories that are read because the person allowed them at the question
+/// (INSTR-18), whether or not each still exists. Those the settings name are not among them.
+pub fn shared_directories_allowed(workspace: &Workspace) -> Vec<&'static str> {
     let Some(profile) = workspace.profile_directory() else {
         return Vec::new();
     };
-    SHARED_SKILL_ROOTS
+    shared_skills::ROOTS
         .into_iter()
-        .filter(|root| !named_by_the_person(workspace, root))
         .filter(|root| {
-            root.strip_prefix("~/")
-                .is_some_and(|rest| profile.join(rest).is_dir())
+            workspace.shared_skills().decision(profile, root) == shared_skills::Decision::Allowed
         })
         .collect()
 }
 
-fn named_by_the_person(workspace: &Workspace, root: &str) -> bool {
-    workspace
-        .shared_skill_directories()
-        .iter()
-        .any(|named| named.trim().trim_end_matches('/') == root)
+/// Whether `directory`, one [`shared_directories_not_read`] gave, is unread because the person said
+/// no at the question (INSTR-18), so `doctor` can say which file holds that answer.
+pub fn shared_directory_declined(workspace: &Workspace, directory: &str) -> bool {
+    workspace.profile_directory().is_some_and(|profile| {
+        workspace.shared_skills().decision(profile, directory) == shared_skills::Decision::Declined
+    })
+}
+
+/// The shared skill directories that exist in the person's home and that nothing is read from
+/// (INSTR-17, INSTR-18).
+///
+/// Decided from a fixed set of paths, the person's own settings and their kept answers, never from
+/// what a directory holds. `doctor` says so, since nothing else would tell a person who keeps
+/// skills for another agent that this program found a directory and left it alone.
+pub fn shared_directories_not_read(workspace: &Workspace) -> Vec<&'static str> {
+    let Some(profile) = workspace.profile_directory() else {
+        return Vec::new();
+    };
+    shared_skills::ROOTS
+        .into_iter()
+        .filter(|root| !workspace.shared_skills().decision(profile, root).reads())
+        .filter(|root| {
+            shared_skills::directory_of(profile, root).is_some_and(|directory| directory.is_dir())
+        })
+        .collect()
 }
 
 /// The one file that makes a directory a skill.
@@ -1206,6 +1213,10 @@ pub fn discover<S: Sink>(
 /// The listing walks every skill's directory and asks the rules and the trust map about each file in
 /// it, and only `load_skill` reads the result. A caller that draws names and descriptions leaves it
 /// out.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each source of skills is listed and traced here in the order they shadow one another"
+)]
 fn discover_listing<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &Workspace,
@@ -1268,19 +1279,25 @@ fn discover_listing<S: Sink>(
             }
         }
     }
-    // Below `~/.bravebot/skills` in precedence, so read first, and only the ones the person named.
-    // Not in a session without a home directory, which has nowhere for `~` to stand for.
+    // Below `~/.bravebot/skills` in precedence, so read first, and only the ones the person named
+    // or allowed. Not in a session without a home directory, which has nowhere for `~` to stand for.
     let mut passed: Vec<(&str, PathBuf, usize)> = Vec::new();
     if let Some(profile) = workspace.profile_directory() {
-        for label in SHARED_SKILL_ROOTS {
-            let Some(relative) = label.strip_prefix("~/") else {
+        for label in shared_skills::ROOTS {
+            let Some(root) = shared_skills::directory_of(profile, label) else {
                 continue;
             };
-            if !named_by_the_person(workspace, label) {
+            let decision = workspace.shared_skills().decision(profile, label);
+            // Traced only for a directory that is there: a line about one that is not would be in
+            // every session of a person who has no other agent (INSTR-18).
+            let present = root.is_dir();
+            if !decision.reads() {
+                if present {
+                    policy.record_shared_skills(label, decision.said());
+                }
                 continue;
             }
-            let root = profile.join(relative);
-            let count = discover_home(
+            let (count, read) = discover_home(
                 policy,
                 workspace,
                 &root,
@@ -1289,11 +1306,23 @@ fn discover_listing<S: Sink>(
                 &mut catalogue,
                 &mut notices,
             );
+            // After the read, so the line does not say a directory was read whose skills were
+            // all passed over.
+            if present {
+                policy.record_shared_skills(
+                    label,
+                    match (count, read) {
+                        (0, _) => decision.said(),
+                        (_, 0) => "not read: reached through the working directory",
+                        _ => "read in part: some skills are reached through the working directory",
+                    },
+                );
+            }
             passed.push((label, root, count));
         }
     }
     if let Some(root) = &home_skills {
-        let count = discover_home(
+        let (count, _) = discover_home(
             policy,
             workspace,
             root,
@@ -1457,7 +1486,7 @@ pub fn read_beside<S: Sink>(
 /// Not a file the way to which goes through the workspace, as every one does where the working
 /// directory is or holds the home directory. A turn can write there, so the trust map labels that
 /// file, and labelling it from provenance as well would be laundering it (SKILL-3). How many were
-/// passed over is returned for the caller to count.
+/// passed over is returned for the caller to count, and then how many were not.
 fn discover_home<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &Workspace,
@@ -1466,10 +1495,11 @@ fn discover_home<S: Sink>(
     list_files: bool,
     catalogue: &mut Catalogue,
     notices: &mut Vec<Notice>,
-) -> usize {
+) -> (usize, usize) {
     let mut passed_over = 0;
+    let mut tried = 0;
     if policy.before_capability(Capability::FileRead).is_err() {
-        return passed_over;
+        return (passed_over, tried);
     }
 
     for name in skill_directories(root) {
@@ -1478,6 +1508,7 @@ fn discover_home<S: Sink>(
             passed_over += 1;
             continue;
         }
+        tried += 1;
         let origin = format!("{label}/{name}/{SKILL_FILE}");
 
         let Ok(text) = std::fs::read_to_string(&file) else {
@@ -1532,7 +1563,7 @@ fn discover_home<S: Sink>(
             ))),
         }
     }
-    passed_over
+    (passed_over, tried)
 }
 
 /// The most links followed on the way to one home skill before it is taken to go through the
@@ -1638,6 +1669,9 @@ fn discover_workspace<S: Sink>(
         .collect();
     let mut skipped = Vec::new();
     for (position, root) in roots.iter().enumerate() {
+        if is_an_unread_shared_directory(workspace, root) {
+            continue;
+        }
         if let Some(held) =
             discover_workspace_root(policy, workspace, root, list_files, catalogue, notices)
         {
@@ -1691,6 +1725,30 @@ fn discover_workspace<S: Sink>(
             }
         })
         .collect()
+}
+
+/// Whether a project's skill root is a shared skill directory that neither the setting nor the
+/// person's answer allows, as `.claude/skills` is in a session started in the home directory
+/// (INSTR-18). The person's own `~/.bravebot/skills` stays readable where a shared directory is
+/// linked to it.
+fn is_an_unread_shared_directory(workspace: &Workspace, skills_root: &str) -> bool {
+    let Some(profile) = workspace.profile_directory() else {
+        return false;
+    };
+    let root = workspace.root().join(skills_root);
+    if same_directory(&root, &profile.join(WORKSPACE_SKILLS)) {
+        return false;
+    }
+    // The two can be one directory through a link, and then either name's yes reads it.
+    let mut names = shared_skills::ROOTS
+        .iter()
+        .filter(|label| {
+            shared_skills::directory_of(profile, label)
+                .is_some_and(|shared| same_directory(&root, &shared))
+        })
+        .peekable();
+    names.peek().is_some()
+        && !names.any(|label| workspace.shared_skills().decision(profile, label).reads())
 }
 
 /// Skills from one of a project's skill directories, labelled by the trust map, or how many skill

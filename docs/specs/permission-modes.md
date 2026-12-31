@@ -246,7 +246,10 @@ are given the file where a call of `read_file` for its path would be. So are the
 server a checkout asks for: whether to start it, whether to offer its list of tools, and whether to
 make a call to one of them ([SERVERS-13](mcp-servers.md#SERVERS-13)), except a call to a server
 whose declaration says every call is asked about, which is put to the person in this mode as in every
-other ([SERVERS-21](mcp-servers.md#SERVERS-21)). A request for input a server makes while a call
+other ([SERVERS-21](mcp-servers.md#SERVERS-21)). The question before an external worker is started
+is put in this mode too ([WORKER-9](external-workers.md#WORKER-9)), and so is each permission request
+the started worker makes, since this mode answers no form
+([WORKER-11](external-workers.md#WORKER-11)). A request for input a server makes while a call
 waits is not answered either: the server is sent `cancel`, nobody is asked, and the person is told in a
 notice ([SERVERS-28](mcp-servers.md#SERVERS-28)). Whether a remote server moved
 where its reply pointed is not answered: a yes would rewrite the person's declaration to a url the
@@ -419,6 +422,8 @@ the wrong mode everywhere else, and it is named `--dangerously-skip-permissions`
 `verified-by: bravebot_agent::turn::a_vouch_in_a_delegate_under_bypass_is_recorded_as_the_modes_answer`
 `verified-by: bravebot_agent::permission_mode::bypassing_names_itself_for_the_offer_to_vouch_and_no_other_mode_does`
 `verified-by: bravebot_agent::turn::bypassing_writes_through_a_link_an_earlier_part_made_to_a_protected_file`
+`verified-by: bravebot_agent::external_worker::a_worker_nobody_approved_is_not_started`
+`verified-by: bravebot_agent::external_worker::a_bypassing_turn_asks_to_start_a_worker_and_puts_its_permission_form`
 
 ## Choosing one
 

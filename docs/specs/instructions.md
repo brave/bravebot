@@ -27,11 +27,11 @@ It does not cover what a skill file looks like or what any source is trusted for
 ## The sources
 
 <a id="INSTR-1"></a>
-### INSTR-1: fifteen sources kept as files, two more only when named, and no others
+### INSTR-1: fifteen sources kept as files, two more only when named or allowed, and no others
 
 The table lists the files read without being asked. Two more, `~/.agents/skills/<name>/SKILL.md` and
-`~/.claude/skills/<name>/SKILL.md`, apply to every project and are read only for the directory
-the person's settings name ([INSTR-17](#INSTR-17)).
+`~/.claude/skills/<name>/SKILL.md`, apply to every project and are read only for a directory
+the person's settings name or the person allowed ([INSTR-17](#INSTR-17), [INSTR-18](#INSTR-18)).
 
 | File | Applies to |
 |---|---|
@@ -60,7 +60,8 @@ wrote its skills for another agent should not have them ignored over the spellin
 symlinking each one into `.bravebot/skills` is work the project should not have to do.
 [INSTR-13](#INSTR-13) is their order and the root they are read at. The user's own
 `~/.claude/skills` and `~/.agents/skills` are sources only once the person's own settings name them
-([INSTR-17](#INSTR-17)); until then they are not read, because [INSTR-2](#INSTR-2) tries no user
+or the person says yes at the question about them ([INSTR-17](#INSTR-17), [INSTR-18](#INSTR-18)); until
+then they are not read, because [INSTR-2](#INSTR-2) tries no user
 directory but `~/.bravebot` without that agreement.
 
 The command line is a source that is not a file, and [INSTR-10](#INSTR-10) is the whole of it.
@@ -131,8 +132,9 @@ It is `.bravebot` inside the home directory the environment gives. When there is
 name is empty, there is no user directory and everything kept there is simply absent. Nothing is
 guessed and no other location is tried.
 
-The one addition is a directory the person has named in `sharedSkillDirectories`
-([INSTR-17](#INSTR-17)). That is the person choosing the directory, which is what a fallback lacks.
+The one addition is a directory the person has named in `sharedSkillDirectories` or allowed at the
+question ([INSTR-17](#INSTR-17), [INSTR-18](#INSTR-18)). That is the person choosing the directory,
+which is what a fallback lacks.
 
 **Why.** A fallback would read instructions from a directory the user never chose, and this is
 the one place whose contents are trusted for being the user's own. Daemons and containers run
@@ -166,8 +168,8 @@ this" is what keeps that unambiguous.
 
 The user's own directory is read before the project. Both `AGENTS.md` files are read and both
 reach the planner, in that order, and a project skill replaces a global one of the same name.
-A skill in `~/.bravebot/skills` replaces one of the same name in a shared directory the person
-named ([INSTR-17](#INSTR-17)), and a project skill replaces both.
+A skill in `~/.bravebot/skills` replaces one of the same name in a shared directory that is read
+([INSTR-17](#INSTR-17)), and a project skill replaces both.
 A skill or definition from an installed plugin is the least specific file source: every other source
 of the same name replaces it ([PLUGIN-12](plugins.md#PLUGIN-12)).
 This is the same "most specific wins" rule the trust map uses for paths.
@@ -697,14 +699,14 @@ with the directory name of a skill on the list from such a root. That skill is o
 can see, so counting the entry as not loaded would contradict what is in front of them. The
 untrusted root is asked only whether it holds an entry of each such name, and none of its own names
 is held or compared. A built-in skill, a skill from `~/.bravebot`, a skill from a shared directory
-the person named ([INSTR-17](#INSTR-17)) and a skill from a less specific
+that is read ([INSTR-17](#INSTR-17)) and a skill from a less specific
 root leave the count as it is, and so does a skill that a more specific one of the same name took
 off the list. A root whose every skill was covered that way is not reported at all.
 
 **Why not the user's own `~/.claude/skills` and `~/.agents/skills` by default.** [INSTR-2](#INSTR-2)
 tries no user directory but `~/.bravebot`, and reading instructions from a directory the person never
-chose is the fallback that clause refuses. They are read only when the person names them
-([INSTR-17](#INSTR-17)).
+chose is the fallback that clause refuses. They are read only when the person names them or says yes
+at the question ([INSTR-17](#INSTR-17), [INSTR-18](#INSTR-18)).
 
 `verified-by: bravebot_agent::skills::a_bravebot_skill_shadows_a_foreign_one_of_the_same_name`
 `verified-by: bravebot_agent::skills::a_foreign_skills_directory_below_the_root_is_not_a_source`
@@ -1015,34 +1017,36 @@ for a record as for a live session.
 `verified-by: bravebot_agent::safe::a_safe_session_reads_no_rule_file`
 
 <a id="INSTR-17"></a>
-### INSTR-17: the user's `~/.agents/skills` and `~/.claude/skills` are read only for a directory the person's settings name
+### INSTR-17: the user's `~/.agents/skills` and `~/.claude/skills` are read only for a directory the person's settings name or the person allowed
 
 `sharedSkillDirectories` is a list of strings in `~/.bravebot/settings.json` or the file `--settings`
 names. Each entry is compared, after trimming white space and a trailing `/`, with the two strings
 `~/.agents/skills` and `~/.claude/skills`, and a directory that matches is read from the home
 directory. An entry matching neither names nothing, and no other directory can be reached through the
-key. With the key absent, empty or not a list, neither directory is read. This is the default and it
-is the only consent there is: no question is put to the person, and no answer to one is kept.
+key. With the key present, it alone decides: empty or not a list, neither directory is read. With the
+key absent, a directory is read only after the person's yes to the question
+[INSTR-18](#INSTR-18) puts.
 
 A project's settings files cannot set it, as they cannot set `style` ([INSTR-12](#INSTR-12)). Naming
 a directory puts every skill in it in front of the planner, so a checkout choosing it would be
 choosing what the person's home contributes to the prompt. A layer that wrote it is listed by
 `doctor` and the Sessions screen as ignored.
 
-A named directory is the person's own, so its skills are labelled from provenance as the skills in
+A directory read in either way is the person's own, so its skills are labelled from provenance as the skills in
 `~/.bravebot/skills` are, with the exception [SKILL-3](skills.md#SKILL-3) makes for a path the
 workspace can write to or reach through. They are read before `~/.bravebot/skills`, `.agents/skills`
 first, so a skill in `~/.bravebot/skills` shadows one of the same name in either, and a project skill
 shadows all of them ([INSTR-4](#INSTR-4)). A skill from an installed plugin is read before all of
 them and is shadowed by all of them ([PLUGIN-12](plugins.md#PLUGIN-12)).
 
-`doctor` names a directory of the two that exists and is not named, so a person who keeps skills for
-another agent is told they were found and left alone. That is decided from the two fixed paths and
-the key, and nothing a directory holds is read to decide it.
+`doctor` names a directory of the two that exists and is not read, so a person who keeps skills for
+another agent is told they were found and left alone. That is decided from the two fixed paths, the
+key and the kept answers, and nothing a directory holds is read to decide it.
 
 **Why.** [INSTR-2](#INSTR-2) refuses a fallback to a directory the person never chose. Reading the
 two directories by default would be one, and a person may keep skills there for another agent
-without wanting this program to offer them. Naming a directory is the person choosing it.
+without wanting this program to offer them. Naming a directory, or answering yes to the question, is
+the person choosing it.
 
 `verified-by: bravebot_config::settings::a_project_layer_cannot_name_a_shared_skill_directory`
 `verified-by: bravebot_agent::skills::a_shared_skill_directory_the_person_did_not_name_is_not_read`
@@ -1053,9 +1057,99 @@ without wanting this program to offer them. Naming a directory is the person cho
 `verified-by: bravebot_agent::skills::a_named_shared_skill_directory_reached_through_the_workspace_is_not_read_and_is_said`
 `verified-by: bravebot_agent::safe::a_safe_session_reads_no_named_shared_skill_directory`
 
+<a id="INSTR-18"></a>
+### INSTR-18: with `sharedSkillDirectories` absent, the person is asked once about each shared skill directory, and the answer is kept
+
+**Who is asked.** A session whose person has just answered for where it is: the terminal client and
+the desktop window, as a session opens, after the rules and directory questions. Each of
+`~/.agents/skills` and `~/.claude/skills` that exists and has no kept answer is one question of its
+own, `.agents` first. It names the directory, says that reading it puts each skill's name and
+description in front of the model and lets it load the skill, says where the answer is kept or that
+none is, and has no default. Nothing inside the directory is read before the yes, and in the desktop
+window a turn is refused until each question is answered. Where a link makes the two one directory
+and neither has an answer, it is one question, under `.agents`, and the answer is kept under both
+names.
+
+**One press answers one question.** A held key repeats as separate presses, and the second
+directory's question takes the first one's place. The terminal client takes a `y` here only once a
+second has passed since the question was put and since the last `y`, and says so where it does not.
+The desktop window takes neither answer on a card for half a second after drawing it, so the second
+click of a double-click answers nothing.
+
+Nobody else is asked: a resumed session, a session whose permission mode answers the workspace
+questions (`--dangerously-skip-permissions`, which answers nothing about these two directories), a
+safe session ([CLI-22](cli.md#CLI-22)), the terminal client's line mode, a one-shot run, a client
+that puts no questions, a client that attached a session view, which has no way to answer this one,
+and `doctor`. Each reads a directory a kept yes allows, except a safe
+session, which reads none. A directory nobody has answered for is not read.
+
+A session whose own folder holds one of the two, as one in the home directory does, also finds it
+among the project's skill directories ([SKILL-3](skills.md#SKILL-3)). It reads it there only where
+the setting names it or the answer is yes.
+
+**What is kept.** One line in `shared-skills.jsonl` in the state directory
+([STATE-2](state-directory.md#STATE-2)) for each answer, yes and no alike, naming the directory by
+its absolute path. A later line about a directory replaces an earlier one. A line that does not
+parse, or holds a field this build does not know, says nothing, so the directory is not read and is
+asked about again. Removing the directory's lines asks again, and `doctor` names the file for a
+directory that was declined. A session that may not add to the state directory ([INCOG-5](incognito.md#INCOG-5)), or
+has none, holds the answer for itself alone, as does one whose write fails, which says so. An answer
+that was not written ends with the session, so `/clear` asks again. The file
+tools refuse the file, and no program a session starts may write the state directory
+([SANDBOX-12](sandboxing.md#SANDBOX-12)), so a turn cannot answer the question.
+
+**What is traced.** Each time skills are discovered, the trail says for each of the two directories
+that exists whether it was read, and why: named or not named in the setting, allowed or declined at
+the question, unanswered, or passed over in whole or in part because it is reached through the
+working directory ([SKILL-3](skills.md#SKILL-3)). The line holds the directory's fixed name and a
+fixed reason.
+
+**Why.** A person who keeps skills for another agent does not learn of a setting they have never
+heard of. A yes to a question that names the directory is as much the person choosing it as naming it
+in a file is, and the setting remains the answer given in advance. A no is kept so the question is
+asked once.
+
+`verified-by: bravebot_config::settings::an_empty_list_of_shared_skill_directories_is_not_an_absent_one`
+`verified-by: bravebot_agent::skills::an_allowed_shared_skill_directory_is_read_now_and_later_and_a_declined_one_is_not`
+`verified-by: bravebot_agent::skills::a_shared_skill_directory_is_asked_about_only_where_there_is_something_to_answer`
+`verified-by: bravebot_agent::skills::a_shared_skill_directory_the_settings_decide_is_traced_as_theirs`
+`verified-by: bravebot_agent::skills::a_shared_skill_directory_passed_over_is_not_traced_as_read`
+`verified-by: bravebot_agent::skills::a_shared_directory_linked_to_the_other_is_read_at_home_where_either_name_is_allowed`
+`verified-by: bravebot_agent::skills::two_names_for_one_shared_skill_directory_are_one_question`
+`verified-by: bravebot_agent::skills::a_yes_about_a_linked_name_leaves_the_no_kept_about_the_other`
+`verified-by: bravebot_agent::safe::a_safe_session_asks_nothing_about_a_shared_skill_directory`
+`verified-by: bravebot_agent::incognito::a_yes_about_a_shared_skill_directory_is_not_written_down`
+`verified-by: bravebot_agent::skills::ending_a_session_drops_the_unwritten_shared_skill_answer_and_keeps_the_written_one`
+`verified-by: bravebot_agent::skills::a_shared_skill_directory_in_the_sessions_own_folder_is_read_only_after_a_yes`
+`verified-by: bravebot_ui_bridge::project_questions_tests::a_turn_reads_a_shared_directory_whose_yes_was_not_kept`
+`verified-by: bravebot_tui::app::tests::shared_skills::leaving_at_the_shared_skills_question_starts_no_session_and_keeps_nothing`
+`verified-by: bravebot_tui::app::tests::shared_skills::a_yes_at_the_shared_skills_question_offers_the_skills_of_this_session`
+`verified-by: bravebot_tui::app::tests::shared_skills::a_shared_skills_answer_that_cannot_be_written_is_said`
+`verified-by: bravebot_tui::app::bot::leaving_a_bot_keeps_what_was_answered_about_the_shared_skill_directories`
+`verified-by: bravebot_tui::trust_prompt::y_reads_no_skills_until_what_it_does_and_where_it_is_kept_have_been_on_the_screen`
+`verified-by: bravebot_agent::workspace::a_workspace_holding_home_cannot_answer_for_the_shared_skill_directories`
+`verified-by: bravebot_tui::trust_prompt::the_shared_skills_question_says_which_directory_and_whether_the_answer_is_kept`
+`verified-by: bravebot_ui_bridge::project_questions_tests::each_shared_skill_directory_is_asked_about_after_the_other_questions`
+`verified-by: bravebot_ui_bridge::project_questions_tests::a_shared_skill_answer_that_cannot_be_kept_holds_for_the_session`
+`verified-by: bravebot_ui_bridge::project_questions_tests::a_fork_takes_over_the_shared_skill_question_and_no_unwritten_answer`
+`verified-by: bravebot_ui_bridge::project_questions_tests::a_session_that_cannot_be_asked_reads_no_shared_skill_directory`
+`verified-by: bravebot_ui_bridge::project_questions_tests::a_session_with_a_view_is_put_no_shared_skill_question`
+`verified-by: bravebot_ui_bridge::project_questions_tests::a_view_attached_before_the_shared_skill_question_is_never_put_it`
+`verified-by: bravebot_ui_bridge::view::a_question_the_session_opens_with_is_not_pending_in_the_view`
+`verified-by: bravebot_tui::trust_prompt::one_held_y_answers_one_shared_skills_question`
+`verified-by: bravebot_tui::app::tests::shared_skills::clear_puts_the_shared_skills_question_to_the_new_session`
+`verified-by: bravebot_cli::running::doctor_reads_a_shared_skill_directory_a_kept_yes_allows`
+`verified-by: bravebot_ui_bridge::scope_tests::an_allowed_shared_skill_directory_widens_the_next_turns_scope`
+`verified-by: bravebot_cli::doctor::a_declined_shared_skill_directory_says_where_the_answer_is`
+`verified-by: bravebot_cli::running::an_incognito_doctor_names_the_file_holding_a_declined_shared_skill_directory`
+
 ## Known costs
 
 Accepted deliberately. Do not "fix" one without changing this spec first.
+
+- **An answer about a shared skill directory is about its path, not what it holds.** A skill another
+  tool adds there after a yes is offered without asking again, as it is for a directory the setting
+  names ([INSTR-18](#INSTR-18)).
 
 - **Each recorded directory costs two directory listings every turn**, up to the 64 the record
   keeps: one for what the directory holds, and one that checks it has an entry spelled exactly

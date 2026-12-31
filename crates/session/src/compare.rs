@@ -65,9 +65,19 @@ pub struct Run {
     /// The number of entries `usage` needs to cover the run, where it is not `workers`. A file's
     /// run never has it, so a file's `usage` has one entry for each of its `workers`. A run built
     /// from a swarm record ([`crate::recorded`]) has `workers` as the most delegates running at
-    /// once and this as the count of every delegate that ran, which can be more.
+    /// once and this as the count of every delegate that ran, which can be more. A run held to an
+    /// organization counts its own entry here as well as its delegates', so this is `Some(1)` where
+    /// it started no delegate, and its `workers` is at least 1.
     #[serde(skip)]
     pub delegates: Option<u64>,
+    /// The organization the run was held to (DELEGATE-82), from its swarm record. A file's run
+    /// never has it.
+    #[serde(skip)]
+    pub organization: Option<String>,
+    /// True for a run built from a swarm record the person has said nothing about, which counts
+    /// for no organization.
+    #[serde(skip)]
+    pub unsaid: bool,
 }
 
 impl Run {
@@ -210,6 +220,68 @@ pub struct Comparison<'a> {
     pub left_out: Vec<(&'a Run, Why)>,
     /// True where the baseline is not in the table, so no run has a ratio.
     pub ratios_withheld: bool,
+    /// The organizations of the runs that share the baseline's task, model, revision and
+    /// milestone, by name (CLI-49). Empty where no run carries one.
+    pub organizations: Vec<Tally<'a>>,
+}
+
+/// What the runs of one organization came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tally<'a> {
+    pub organization: &'a str,
+    /// The runs in the table: finished, with the person's time for the milestone.
+    pub met: u64,
+    /// Every run the person confirmed that shares the baseline's four words, in the table or not.
+    pub runs: u64,
+}
+
+impl Comparison<'_> {
+    /// The organization that did best, or `None` where there is nothing to say (CLI-49).
+    ///
+    /// Decided only from what the person typed about each run: how it ended and when the milestone
+    /// was reached. No token count takes part, since a count varies with what a run read. The
+    /// answer is only printed: nothing selects an organization from it.
+    ///
+    /// The largest share of runs that met the milestone, then the least median elapsed time.
+    /// `None` with fewer than two organizations, where the baseline is not in the table, where no
+    /// run met the milestone, or on a tie.
+    pub fn recommended(&self) -> Option<&str> {
+        if self.ratios_withheld || self.organizations.len() < 2 {
+            return None;
+        }
+        let mut ranked = Vec::new();
+        for tally in &self.organizations {
+            let mut elapsed: Vec<u64> = self
+                .rows
+                .iter()
+                .filter(|row| row.run.organization.as_deref() == Some(tally.organization))
+                .filter_map(|row| row.run.confirmed_ms)
+                .collect();
+            if elapsed.is_empty() {
+                continue;
+            }
+            ranked.push((tally, twice_the_median(&mut elapsed)));
+        }
+        // Shares compared by cross-multiplying, so no figure is divided or rounded.
+        let order = |a: &(&Tally<'_>, u128), b: &(&Tally<'_>, u128)| {
+            (u128::from(b.0.met) * u128::from(a.0.runs))
+                .cmp(&(u128::from(a.0.met) * u128::from(b.0.runs)))
+                .then(a.1.cmp(&b.1))
+        };
+        ranked.sort_by(order);
+        let best = ranked.first()?;
+        match ranked.get(1) {
+            Some(next) if order(best, next).is_eq() => None,
+            _ => Some(best.0.organization),
+        }
+    }
+}
+
+/// The sum of the two middle values of `values`, or the middle one twice where there is an odd
+/// number, so two medians compare with nothing divided. `values` is not empty.
+fn twice_the_median(values: &mut [u64]) -> u128 {
+    values.sort_unstable();
+    u128::from(values[(values.len() - 1) / 2]) + u128::from(values[values.len() / 2])
 }
 
 /// What stands in the way of a run being compared, apart from what it differs in.
@@ -247,8 +319,17 @@ pub fn compare<'a>(runs: &'a [Run], baseline: &str) -> Result<Comparison<'a>, Fa
 
     let mut rows = Vec::new();
     let mut left_out = Vec::new();
+    let mut organizations: std::collections::BTreeMap<&str, (u64, u64)> = Default::default();
     for run in runs {
         let fields = differs(run, base);
+        if fields.is_empty()
+            && !run.unsaid
+            && let Some(organization) = run.organization.as_deref()
+        {
+            let (met, all) = organizations.entry(organization).or_default();
+            *met += u64::from(standing(run).is_ok());
+            *all += 1;
+        }
         let elapsed = match (fields.is_empty(), standing(run)) {
             (false, _) => {
                 left_out.push((run, Why::Differs(fields)));
@@ -288,6 +369,14 @@ pub fn compare<'a>(runs: &'a [Run], baseline: &str) -> Result<Comparison<'a>, Fa
         rows,
         left_out,
         ratios_withheld: base_standing.is_err(),
+        organizations: organizations
+            .into_iter()
+            .map(|(organization, (met, runs))| Tally {
+                organization,
+                met,
+                runs,
+            })
+            .collect(),
     })
 }
 
@@ -325,6 +414,8 @@ mod tests {
                 .map(|_| spent(each / 4 * 3, each / 4))
                 .collect(),
             delegates: None,
+            organization: None,
+            unsaid: false,
         }
     }
 
@@ -611,5 +702,109 @@ mod tests {
                 output: u64::MAX
             }
         );
+    }
+
+    fn held(id: &str, organization: &str, minutes: u64, each: u64) -> Run {
+        let mut run = run(id, 1, minutes, each);
+        run.organization = Some(organization.to_string());
+        run
+    }
+
+    fn failed(id: &str, organization: &str) -> Run {
+        let mut run = held(id, organization, 1, 100);
+        run.outcome = Outcome::Failed;
+        run.confirmed_ms = None;
+        run
+    }
+
+    fn recommended(runs: &[Run]) -> Option<String> {
+        let comparison = compare(runs, "base").expect("a baseline");
+        comparison.recommended().map(str::to_string)
+    }
+
+    /// CLI-49: the share of an organization's confirmed runs that met the milestone comes before
+    /// the time they took, so one fast run beside a failed one does not beat two slower runs that
+    /// both met it. At equal shares the lower median time wins, and tokens take no part.
+    ///
+    /// Rejects: ranking by the fastest run (names quick), by the number of runs that met it,
+    /// counting only the rows (both shares read as 1), breaking a tie on tokens, and taking the
+    /// lower middle time of an even number of runs (names wide).
+    #[test]
+    fn the_recommendation_is_the_share_that_met_the_milestone_then_the_median_time() {
+        let runs = [
+            held("base", "steady", 30, 9_000),
+            held("b", "steady", 40, 9_000),
+            held("c", "quick", 1, 10),
+            held("d", "quick", 2, 10),
+            held("e", "quick", 3, 10),
+            failed("f", "quick"),
+            failed("g", "quick"),
+            failed("h", "quick"),
+        ];
+        assert_eq!(recommended(&runs).as_deref(), Some("steady"));
+
+        let runs = [
+            held("base", "slow", 30, 10),
+            held("b", "slow", 10, 10),
+            held("c", "slow", 40, 10),
+            held("d", "fast", 20, 9_000),
+            held("e", "fast", 25, 9_000),
+            held("f", "fast", 90, 9_000),
+        ];
+        assert_eq!(recommended(&runs).as_deref(), Some("fast"));
+
+        let runs = [
+            held("base", "wide", 10, 10),
+            held("b", "wide", 100, 10),
+            held("c", "tight", 30, 10),
+            held("d", "tight", 30, 10),
+        ];
+        assert_eq!(recommended(&runs).as_deref(), Some("tight"));
+    }
+
+    /// CLI-49: nothing is recommended where the person's confirmations do not separate two
+    /// organizations: only one took part, they tie, the baseline was not met, or none met it.
+    ///
+    /// Rejects: naming the only organization, the first of a tie by name, and a winner over a
+    /// baseline the comparison withholds every ratio for.
+    #[test]
+    fn nothing_is_recommended_where_the_confirmations_do_not_separate_two_organizations() {
+        let one = [held("base", "a", 30, 10), held("b", "a", 20, 10)];
+        assert_eq!(recommended(&one), None);
+
+        let tie = [held("base", "a", 30, 10), held("b", "b", 30, 9_000)];
+        assert_eq!(recommended(&tie), None);
+
+        let base_failed = [failed("base", "a"), held("b", "b", 30, 10)];
+        assert_eq!(recommended(&base_failed), None);
+    }
+
+    /// CLI-49: a record the person has said nothing about, and a run of another task, count for no
+    /// organization.
+    ///
+    /// Rejects: an unconfirmed record counted as a failure of its organization, and a run of
+    /// another task counted in the share.
+    #[test]
+    fn a_run_nobody_confirmed_and_a_run_of_another_task_count_for_no_organization() {
+        let mut unsaid = failed("c", "a");
+        unsaid.unsaid = true;
+        let mut other = failed("d", "b");
+        other.task = "other".to_string();
+        let runs = [
+            held("base", "a", 30, 10),
+            held("b", "b", 40, 10),
+            unsaid,
+            other,
+        ];
+
+        let comparison = compare(&runs, "base").expect("a baseline");
+
+        let tallies: Vec<_> = comparison
+            .organizations
+            .iter()
+            .map(|tally| (tally.organization, tally.met, tally.runs))
+            .collect();
+        assert_eq!(tallies, [("a", 1, 1), ("b", 1, 1)]);
+        assert_eq!(comparison.recommended(), Some("a"));
     }
 }

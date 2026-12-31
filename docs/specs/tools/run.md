@@ -3092,6 +3092,24 @@ show that a model follows them.
 `verified-by: bravebot_agent::tools::tests::run_and_read_file_text::the_run_description_says_to_probe_a_browsers_debugging_port_before_asking_about_quitting_it`
 `verified-by: bravebot_agent::turn::a_planner_that_follows_the_run_description_probes_the_debugging_port_and_makes_no_ask_user_call`
 
+<a id="RUN-31"></a>
+### RUN-31: the description says what a redirection does to the file it writes
+
+`run`'s description must say that a `>` or `>>` of output nobody vouched for leaves its target
+quarantined for every later reader, delegates included, until it is vouched for or replaced whole
+with trusted content. Where the turn is offered `edit_file` it must also say to use `edit_file`
+rather than `>>` to add to a file and keep it readable, and where it is not offered it names no such
+tool ([TOOL-6](tool-surface.md#TOOL-6)).
+
+The description does not mention redirections made inside a program or a wrapper script, which are
+not recorded ([CMDLINE-5](command-line.md#CMDLINE-5), [trust-map.md](../trust-map.md)).
+
+**Why.** A planner that appends with `>>` learns of the quarantine only at its next read, after the
+file is already unreadable to it and to every delegate. The description is read before the line is
+written.
+
+`verified-by: bravebot_agent::tools::tests::tool_descriptions::the_run_description_says_what_a_redirection_does_to_the_file_it_writes`
+
 ## Open questions
 
 - Whether output can ever be trusted by proof rather than by assertion is issue #3, and it may not

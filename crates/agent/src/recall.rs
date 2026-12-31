@@ -1,5 +1,6 @@
 //! What a person has told bravebot to keep: rules and facts that outlive a session.
 
+pub mod ctr;
 pub mod fact;
 pub mod overview;
 pub mod project;

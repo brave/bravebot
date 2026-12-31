@@ -46,7 +46,7 @@ the update question, the answer to `/caffeinate`'s explanation, session records,
 instructions, the premium key, the ChatGPT and xAI sign-ins, the gateway keys, the command lines somebody asked to be remembered past a
 session, the reach somebody remembered for a command, the command lines a shell hook recorded for the terminal still open ([shell-integration.md](shell-integration.md)), the permission rules somebody granted a checkout, the schedules a person stored, `schedules/` ([schedule.md](schedule.md)), the triggers a person registered with their secrets, `triggers/` ([triggers.md](triggers.md)), and the answers to the startup question
 somebody asked to be kept all live here, and so does the record of the definitions' memories a
-session left untrusted, `untrusted/` ([MEMORY-5](definition-memory.md#MEMORY-5)). The rules and facts a person's sessions remember live here too, as `projects/<id>/` and `facts/` ([recall.md](recall.md)), written readable by their owner alone and refused to programs like the rest of the directory.
+session left untrusted, `untrusted/` ([MEMORY-5](definition-memory.md#MEMORY-5)). The rules and facts a person's sessions remember live here too, as `projects/<id>/` and `facts/` ([recall.md](recall.md)), as do the opt-in condition records, in `ctr/` and `projects/<id>/ctr/` ([ctr-memory.md](ctr-memory.md)), written readable by their owner alone and refused to programs like the rest of the directory. The opt-in procedure records a person writes, and their decisions on them, are in `procedures/` ([procedures.md](procedures.md)), refused to programs the same way.
 The diagnostic logs, `logs/`, are written there too ([diagnostic-log.md](diagnostic-log.md)). Which Bedrock models refused the ask to show thinking is kept there as `bedrock-refusals.json`
 ([BACKEND-63](backends.md#BACKEND-63)). The window a listing last reported for a model is kept there as `model-windows.json` ([BACKEND-64](backends.md#BACKEND-64)). The directories a confined stage may write are kept there as `stage-writes`, one line each, so that a later process leaves them out of the search for programs ([sandboxing.md](sandboxing.md#SANDBOX-30)). `bravebot bug-report` writes into the working directory and adds nothing here.
 An OpenShell sandbox's policy files are written in `openshell-policies/`, a directory of its own
@@ -61,6 +61,9 @@ written readable by their owner alone and are read through the trust map.
 roster of sessions running in the background, `jobs/` ([BG-4](background-sessions.md#BG-4)).
 The Sessions screen keeps three small files there, the grouping of its list, the sessions pinned
 in it and the sessions archived from it, each holding only ids and words ([SCREEN-11](sessions-screen.md#SCREEN-11)).
+The check outcomes of delegates live in `delegate-outcomes/`, one append-only file for each
+working directory ([DELEGATE-81](delegation.md#DELEGATE-81)).
+
 The plugins a person installed live in `plugins/`, one directory and one record for each
 ([plugins.md](plugins.md)), and the answers about them live in two files beside the MCP ones:
 `hooks-approved`, one line for each hook of a plugin the person said yes to, and the `plugin` lines of
@@ -347,13 +350,14 @@ about a directory the other surfaces share.
 `verified-by: bravebot_ui_bridge::layering::the_state_directory_is_written_only_through_the_crate_that_owns_it`
 
 <a id="STATE-4"></a>
-### STATE-4: a record, an index and a findings file that nothing has written for the retention period are removed when a session starts
+### STATE-4: a record, an index, a findings file and an idempotency record that nothing has written for the retention period are removed when a session starts
 
-Once per process, as a session starts, three kinds of file are removed from the state directory when
+Once per process, as a session starts, four kinds of file are removed from the state directory when
 nothing has written them for the retention period: a session record, with the trail, the search
 index, the temporary file and the lock beside it ([sessions.md](sessions.md)); the index a language
-server keeps of a workspace ([tools/lsp.md](tools/lsp.md)); and the file recording what a scan found
-in a workspace ([credential-protection.md](credential-protection.md)).
+server keeps of a workspace ([tools/lsp.md](tools/lsp.md)); the file recording what a scan found
+in a workspace ([credential-protection.md](credential-protection.md)); and the record of an
+idempotency key with its lock and temporary file, except one a run holds ([CLI-47](cli.md#CLI-47)).
 
 The period is `retentionDays` in the person's own `settings.json`: a whole number of days, one or
 more, and 30 where none is stated. One day is the least it can be, so nothing written in the last day
@@ -382,7 +386,7 @@ Left where they are at any age: the rules a person granted, the answers to the s
 past a session, the memories left untrusted, the acceptances of findings, the prompt history, the
 settings, standing instructions, skills, the premium key and the ChatGPT and xAI sign-ins, which a
 person asked to keep or wrote themselves. The record of Bedrock models that refused the ask to show thinking is left too: it
-bounds its own entries by their age ([BACKEND-63](backends.md#BACKEND-63)). The record of directories a stage may write is left too, and a person clears it by deleting the file ([sandboxing.md](sandboxing.md#SANDBOX-30)). A file in `openshell-policies/`, which a process ended by a signal can leave, is left too: the sweep removes the three kinds of file above and no other, and a policy file holds a host list and a program path from an approved declaration, no secret ([SANDBOX-33](sandboxing.md#SANDBOX-33)). The diagnostic logs are bounded by their own rule
+bounds its own entries by their age ([BACKEND-63](backends.md#BACKEND-63)). The record of directories a stage may write is left too, and a person clears it by deleting the file ([sandboxing.md](sandboxing.md#SANDBOX-30)). A file in `openshell-policies/`, which a process ended by a signal can leave, is left too: the sweep removes the four kinds of file above and no other, and a policy file holds a host list and a program path from an approved declaration, no secret ([SANDBOX-33](sandboxing.md#SANDBOX-33)). The diagnostic logs are bounded by their own rule
 ([diagnostic-log.md](diagnostic-log.md)).
 
 Removal stops at the state directory, and the sessions it looks in are the state directory's own: a

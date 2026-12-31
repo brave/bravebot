@@ -294,6 +294,14 @@ and the answers.
 with no model anywhere in the control path. [Plan first, then execute](manifest-mode.md) covers how
 a plan is put to you, what a plan cannot use, and what comes back.
 
+## Running a stored plan
+
+`bravebot --recipe tidy note=notes.md` runs a [recipe](./recipes.md) in place of a planned run. It
+refuses piped input, `--file` and `--session-ref`, and it asks for no input: a missing one is
+refused. The plan still needs a person's yes, read from a terminal, so a run with no terminal stops
+before its first step. `--dangerously-skip-permissions` is the exception: it approves the plan
+unasked, so the steps run with no terminal and nobody sees them first.
+
 ## Which model a run asks for
 
 A run with no flag asks for the model a session opening in the same directory would: a `model` key
@@ -326,6 +334,16 @@ so a job can tell a run that was cut short from one that finished. One case has 
 expected to pass `--max-tokens` on its next request sends that request without tools, writes the
 answer it gets (to `reply` under `--json`), and ends on status 8 with `"reason": "limit"`.
 
+## Retrying without running twice
+
+```sh
+bravebot --json --idempotency-key deploy-notes-1482 -p "write the release notes"
+```
+
+A script that lost a reply can run the same command again. If the first run is still going, the
+retry waits for it; if it has ended, the retry is given its result and exit status, and nothing is
+sent. [The reference](../reference/cli.md#--idempotency-key-key) has the rules.
+
 ## Exit codes
 
 A failure exits non-zero, and **the status says which failure it was**. A configuration error, a
@@ -343,6 +361,7 @@ explanation on stdout.
 | 6 | `BB1006` | finished, and its reply is not what `--output-schema` asked for |
 | 7 | `BB1007` | worked towards the condition `--goal` gave, and it did not hold |
 | 8 | `BB1008` | reached the limit `--max-rounds`, `--max-tokens` or `--max-seconds` gave it, and stopped before going past it, or answered at `--max-tokens` on a last request without tools |
+| 9 | `BB1009` | was given an `--idempotency-key` already used for another request, so nothing ran |
 
 A status is never renumbered and never given a second meaning, so a script can branch on one: "the
 endpoint was not there, try again", "the configuration is wrong, fail the build" and "a gate refused
@@ -381,10 +400,12 @@ the wrong thing to search for.
 | `--trust-input-lines` | treat those lines as your own words and not a program's |
 | `--approve-input-lines` | let the program sending those lines approve or decline each write, run or fetch |
 | `--output-schema <path>` | hold the reply to a JSON Schema; a reply off it ends on status 6, one that conforms is also `structured` under `--json` |
+| `--output-repair <0\|1>` | allow one request, with no tools, to rewrite a reply that is off the schema; default 0 |
 | `--goal <condition>` | keep working until a judge says the condition holds; a condition that never does ends on status 7 |
 | `--max-rounds <n>` | stop the run when the agent asks for a round of tool calls past this many; ends on status 8 |
 | `--max-tokens <n>` | stop the run before a request once this many tokens are spent; ends on status 8, as does a run that answers on a last request without tools because it was about to pass it |
 | `--max-seconds <n>` | stop the run before a request once it has run this many seconds; ends on status 8, and no delegate is started with 30 seconds or fewer left |
+| `--idempotency-key <key>` | run the request once for this key; a retry is given the same result |
 | `--settings <path>` | read a settings file above the ones found, for this run |
 | `--mode manifest` | plan the whole run first, then walk the plan |
 

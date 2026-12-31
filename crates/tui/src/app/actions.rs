@@ -588,15 +588,7 @@ impl Held<'_> {
         name: &str,
         withdrawing: bool,
     ) {
-        let (memories, _) = bravebot_agent::agents::memories_with_left(
-            self.workspace,
-            home,
-            &self.answers.trust,
-            self.answers.rules.permissions.clone(),
-            &mut Trail::new(),
-        );
-        if !memories.iter().any(|listed| listed.name == name) {
-            self.session.note(t!(memory_withdraw_unknown, name = name));
+        if self.listed_memory(home, name).is_none() {
             return;
         }
         let Some(writable) = writable else {
@@ -621,6 +613,133 @@ impl Held<'_> {
             (true, true) => t!(memory_withdraw_done, name = name),
             (true, false) => t!(memory_restore_done, name = name),
         });
+    }
+
+    /// `/memory show <name>` (MEMORY-17): the records of that memory holding on `as_of`, today
+    /// where none is given, written to the transcript for the person.
+    pub(super) fn show_memory_command(&mut self, name: &str, as_of: Option<&str>) {
+        self.show_memory_in(bravebot_agent::home::directory().as_deref(), name, as_of);
+    }
+
+    /// The body of [`Self::show_memory_command`] for a state directory `home`.
+    pub(super) fn show_memory_in(
+        &mut self,
+        home: Option<&std::path::Path>,
+        name: &str,
+        as_of: Option<&str>,
+    ) {
+        let Some(listed) = self.listed_memory(home, name) else {
+            return;
+        };
+        let person = bravebot_agent::memory::records::Person {
+            workspace: self.workspace,
+            home,
+            permissions: self.answers.rules.permissions.clone(),
+        };
+        match person.show(&self.answers.trust, &listed) {
+            Ok(parsed) => {
+                let date =
+                    as_of.map_or_else(bravebot_agent::memory::records::today, str::to_string);
+                self.session.report_memory_records(name, &date, &parsed);
+            }
+            Err(refusal) => self.session.report_memory_refusal(&listed, None, refusal),
+        }
+    }
+
+    /// `/memory delete <name> <number>` (MEMORY-17): show the record, ask, and mark it deleted.
+    pub(super) fn delete_memory_record_command(
+        &mut self,
+        terminal: &mut Tty,
+        name: &str,
+        id: usize,
+    ) {
+        let home = bravebot_agent::home::directory();
+        let wheel_rows = self.session.wheel_rows();
+        self.delete_memory_record_in(home.as_deref(), name, id, |chosen| {
+            crate::confirm::ask_delete_record(terminal, wheel_rows, name, &chosen.record)
+        });
+    }
+
+    /// The body of [`Self::delete_memory_record_command`] for a state directory `home`, with the
+    /// question put by `ask`. The typed command names the record and only a yes to it writes.
+    pub(super) fn delete_memory_record_in(
+        &mut self,
+        home: Option<&std::path::Path>,
+        name: &str,
+        id: usize,
+        ask: impl FnOnce(&bravebot_agent::memory::records::Chosen) -> crate::confirm::Answer,
+    ) {
+        let Some(listed) = self.listed_memory(home, name) else {
+            return;
+        };
+        let person = bravebot_agent::memory::records::Person {
+            workspace: self.workspace,
+            home,
+            permissions: self.answers.rules.permissions.clone(),
+        };
+        let chosen = match person.choose(&self.answers.trust, &listed, id) {
+            Ok(chosen) => chosen,
+            Err(refusal) => {
+                self.session
+                    .report_memory_refusal(&listed, Some(id), refusal);
+                return;
+            }
+        };
+        if ask(&chosen) != crate::confirm::Answer::Approve {
+            self.session
+                .note_refused(t!(memory_delete_kept, id = id.to_string(), name = name));
+            return;
+        }
+        let mut trail = Trail::new();
+        match person.delete(&self.answers.trust, &listed, &chosen, &mut trail) {
+            Ok(trust) => {
+                self.answers.trust = trust;
+                // A point taken before this holds the file without the line, so rewinding to
+                // it would undo the deletion.
+                self.session.rewind.close();
+                // Written now, for the record holds the points too and a resumed session
+                // would be handed them back.
+                if self.session.turns > 0 || self.stored.resumable().is_some() {
+                    let title = self.stored.title().to_string();
+                    self.save(&title);
+                }
+                let path = bravebot_agent::confirm::shown_path(&listed.path);
+                self.session.note_done(t!(
+                    memory_delete_done,
+                    id = id.to_string(),
+                    name = name,
+                    path = path
+                ));
+            }
+            Err(refusal) => self
+                .session
+                .report_memory_refusal(&listed, Some(id), refusal),
+        }
+        // The write is the person's own. Left in the workspace, the next turn would take the
+        // backup as its own and `/undo` of that turn would revert the deletion.
+        let _ = self.workspace.take_backups();
+        self.stored.append_audit(self.session.turns, trail.events());
+    }
+
+    /// The memory `name` as the listing shows it, saying so where no definition loaded here keeps
+    /// one of that name.
+    fn listed_memory(
+        &mut self,
+        home: Option<&std::path::Path>,
+        name: &str,
+    ) -> Option<bravebot_agent::memory::Listed> {
+        let (memories, _) = bravebot_agent::agents::memories_with_left(
+            self.workspace,
+            home,
+            &self.answers.trust,
+            self.answers.rules.permissions.clone(),
+            &mut Trail::new(),
+        );
+        let listed = memories.into_iter().find(|listed| listed.name == name);
+        if listed.is_none() {
+            self.session.note(t!(memory_withdraw_unknown, name = name));
+        }
+        listed
     }
 
     /// `/memory` for a state directory `home`: each memory, the definitions left without one in
@@ -657,6 +776,21 @@ impl Held<'_> {
     /// listing names is the project a turn would.
     fn workspace_trusted(&self) -> bool {
         self.workspace.is_trusted_in(&self.recorded_trust())
+    }
+
+    /// `/procedures`: what it says goes on the person's screen and into no turn (PROCMEM-5).
+    pub(super) fn procedures_command(&mut self, config: &Config, argument: &str) {
+        let trusted = self.workspace_trusted();
+        for line in crate::procedures_command::run(
+            config.procedure_memory,
+            bravebot_agent::home::directory().as_deref(),
+            bravebot_agent::home::writable().is_some(),
+            self.workspace,
+            trusted,
+            argument,
+        ) {
+            self.session.note(line);
+        }
     }
 
     /// The session's map with the record of untrusted memories applied, as a turn starts from it.
@@ -848,6 +982,26 @@ impl Held<'_> {
         }
     }
 
+    /// Run a recipe, as `/workflow run <name> [name=value]` asks (RECIPE-14).
+    pub(super) fn workflow(
+        &mut self,
+        terminal: &mut Tty,
+        config: &Config,
+        rest: &str,
+    ) -> io::Result<()> {
+        let home = bravebot_agent::home::directory();
+        match workflow_request(rest, home.as_deref(), self.workspace) {
+            Ok(request) => {
+                let task = request.line();
+                self.plan_run(terminal, config, &task, &[], &[], Some(request))
+            }
+            Err(refused) => {
+                self.session.note(refused);
+                Ok(())
+            }
+        }
+    }
+
     pub(super) fn manifest(
         &mut self,
         terminal: &mut Tty,
@@ -858,7 +1012,23 @@ impl Held<'_> {
     ) -> io::Result<()> {
         if task.is_empty() {
             self.session.note(t!(manifest_needs_a_task));
+            Ok(())
         } else {
+            self.plan_run(terminal, config, task, pasted, attached, None)
+        }
+    }
+
+    /// A manifest run started from this session: one a planner plans, or a recipe's.
+    fn plan_run(
+        &mut self,
+        terminal: &mut Tty,
+        config: &Config,
+        task: &str,
+        pasted: &[AttachedImage],
+        attached: &[Attached],
+        recipe: Option<bravebot_agent::recipe::Request>,
+    ) -> io::Result<()> {
+        {
             // The snapshot holds the spend and the timing as they were before the turn,
             // and this run is charged to that turn, exactly as an aside is: rewinding to
             // it would un-charge requests that really went out, and steps that really
@@ -870,6 +1040,7 @@ impl Held<'_> {
                 config,
                 self.workspace,
                 task,
+                recipe,
                 pasted,
                 attached,
                 &mut self.answers.trust,
@@ -945,6 +1116,18 @@ impl Held<'_> {
             |asking, carried| crate::trust_prompt::ask_granted(terminal, asking, carried),
         ) {
             return Some(left_behind(self.stored));
+        }
+        // An answer that was not written ended with the cleared session, so it is asked again.
+        if let Err(ended) = super::ask_about_shared_skills(
+            self.session,
+            self.workspace,
+            whence,
+            self.stored,
+            |directory, record, carried| {
+                crate::trust_prompt::ask_shared_skills(terminal, directory, record, carried)
+            },
+        ) {
+            return Some(ended);
         }
         self.answers.forget_what_was_agreed();
         // And a new directory, since nothing in the old one outlives the session that
@@ -1289,6 +1472,33 @@ impl Held<'_> {
         self.stored.append_audit(self.session.turns, &events);
         Ok(())
     }
+}
+
+/// The recipe run the words after `/workflow` ask for, or what to tell the person about them
+/// (RECIPE-14). A line that names no recipe to run is answered with the usage and the names of the
+/// recipes stored in the state directory `home`.
+fn workflow_request(
+    rest: &str,
+    home: Option<&std::path::Path>,
+    workspace: &bravebot_agent::Workspace,
+) -> Result<bravebot_agent::recipe::Request, String> {
+    let usage = || {
+        bravebot_agent::recipe::with_names(
+            t!(workflow_usage).to_string(),
+            &bravebot_agent::recipe::names(home, workspace),
+        )
+    };
+    let Some(("run", rest)) = rest.trim_start().split_once(char::is_whitespace) else {
+        return Err(usage());
+    };
+    let rest = rest.trim_start();
+    let (name, words) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    if name.is_empty() {
+        return Err(usage());
+    }
+    bravebot_agent::recipe::Request::parse_line(name, words)
+        .map(bravebot_agent::recipe::Request::asking_for_missing)
+        .map_err(|refused| refused.to_string())
 }
 
 #[cfg(test)]
@@ -2481,6 +2691,74 @@ mod tests {
             id: String::new(),
             take_consolidation: held.session.take_consolidation(),
             skipped_carry_over: held.session.take_skipped_carry_over(),
+        }
+    }
+
+    /// RECIPE-14. `run <name>` with the values the line gave builds a run that asks for the rest.
+    /// The regression it rejects is `asking_for_missing` dropped, so that a session refuses a
+    /// missing input instead of asking for it.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_workflow_line_builds_a_run_that_asks_for_what_it_left_out() {
+        use bravebot_agent::recipe::Request;
+
+        let workspace = Workspace::new(env!("CARGO_MANIFEST_DIR")).expect("open");
+        let workflow_request = |rest| workflow_request(rest, None, &workspace);
+
+        let built = workflow_request("run tidy  target=notes.md").expect("a run");
+        let expected = Request::parse("tidy", &["target=notes.md".to_string()]).expect("parses");
+        assert_eq!(built, expected.asking_for_missing());
+
+        let built = workflow_request(r#"run tidy target="my notes.md""#).expect("a run");
+        let expected = Request::parse("tidy", &["target=my notes.md".to_string()]).expect("parses");
+        assert_eq!(built, expected.asking_for_missing());
+    }
+
+    /// RECIPE-14. A line that names no recipe is answered with the ones there are. The regression
+    /// it rejects is the usage alone, which leaves the person to list the directory for a name.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_workflow_line_that_is_not_a_run_names_the_stored_recipes() {
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let home =
+            std::env::temp_dir().join(format!("bravebot-workflow-names-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("recipes")).expect("recipes");
+        std::fs::write(home.join("recipes/tidy.json"), "{}").expect("seed");
+        std::fs::write(home.join("recipes/poll.json"), "{}").expect("seed");
+        let workspace = Workspace::new(env!("CARGO_MANIFEST_DIR")).expect("open");
+        let expected = format!(
+            "{}\n{}",
+            t!(workflow_usage),
+            t!(recipe_names, names = "poll, tidy")
+        );
+
+        for rest in ["", "run"] {
+            assert_eq!(
+                workflow_request(rest, Some(&home), &workspace),
+                Err(expected.clone()),
+                "{rest:?}"
+            );
+        }
+        std::fs::remove_dir_all(&home).expect("remove");
+    }
+
+    /// RECIPE-14. Words that are not `run <name> [name=value]` say what to type and start no run.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_workflow_line_that_is_not_a_run_is_refused() {
+        let workspace = Workspace::new(env!("CARGO_MANIFEST_DIR")).expect("open");
+        for rest in ["", "run", "list", "tidy", "start tidy"] {
+            assert_eq!(
+                workflow_request(rest, None, &workspace),
+                Err(t!(workflow_usage).to_string()),
+                "{rest:?}"
+            );
+        }
+        for rest in ["run ../tidy", "run tidy notes.md"] {
+            assert!(
+                workflow_request(rest, None, &workspace).is_err(),
+                "{rest:?}"
+            );
         }
     }
 }

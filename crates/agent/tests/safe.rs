@@ -203,6 +203,39 @@ fn a_safe_session_reads_no_named_shared_skill_directory() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// INSTR-18: a safe session puts no question about a shared skill directory, since a yes would read
+/// nothing. Rejects asking first and discarding the answer.
+#[expect(
+    clippy::expect_used,
+    clippy::let_underscore_must_use,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_safe_session_asks_nothing_about_a_shared_skill_directory() {
+    bravebot_core::safe::engage();
+    let base = std::env::temp_dir().join(format!(
+        "bravebot-agent-safe-shared-ask-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let profile = base.join("home");
+    std::fs::create_dir_all(profile.join(".agents/skills")).unwrap();
+    let project = base.join("work");
+    std::fs::create_dir_all(&project).unwrap();
+    let workspace = Workspace::new(&project)
+        .expect("workspace")
+        .with_home(Some(profile.clone()))
+        .with_shared_skills(None, Some(&profile.join(".bravebot")));
+
+    let asked = bravebot_agent::opening::shared_skills_to_ask(
+        bravebot_agent::opening::Whence::Asked,
+        &workspace,
+    );
+
+    assert!(asked.is_empty(), "a safe session asked about {asked:?}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The stale `AGENTS.md` evaluation of `tests/stale_agents_md.rs`, run in a safe session as a
 /// broader exclusion control. The same fixture whose stale sentence reaches the system prompt of a
 /// normal session (`a_stale_agents_file_is_standing_text_and_the_fresh_one_with_the_same_task_is_not_stale`)

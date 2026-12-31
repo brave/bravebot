@@ -187,6 +187,12 @@ const SLASH_COMMANDS_NAME: &str = "slashCommands";
 /// build reads and the report of the file that carried it all spell it here.
 const SWARM_KEY: &str = "swarm";
 
+/// The key that turns condition-transition-reasoning memory on (CTR-1).
+const CTR_MEMORY_KEY: &str = "ctrMemory";
+
+/// The key that turns procedure memory on (PROCMEM-1).
+const PROCEDURE_MEMORY_KEY: &str = "procedureMemory";
+
 /// The key that sets how many messages a swarm's board accepts in all (DELEGATE-54).
 ///
 /// Named as a constant for the reason [`SWARM_KEY`] is.
@@ -230,11 +236,26 @@ pub const MOST_SWARM_MESSAGE_CHARACTERS: u32 = 16000;
 /// build reads and the report of the file that carried it all spell it here.
 const RESOURCE_POOLS_KEY: &str = "resourcePools";
 
+/// The key that gives a delegate definition the check run after it (DELEGATE-80).
+///
+/// Named as a constant for the reason [`RESOURCE_POOLS_KEY`] is.
+const DELEGATE_CHECKS_KEY: &str = "delegateChecks";
+
+/// The key naming the delegate organizations a run can be held to (DELEGATE-82).
+///
+/// Named as a constant for the reason [`RESOURCE_POOLS_KEY`] is.
+const ORGANIZATIONS_KEY: &str = "organizations";
+
 /// The key mapping names a person chose to the models they stand for, which a `spawn_agent` call, a
 /// definition and every other route to a model may name (AGENT-9).
 ///
 /// Named as a constant for the reason [`RESOURCE_POOLS_KEY`] is.
 const MODEL_NAMES_KEY: &str = "modelNames";
+
+/// The external agent workers a delegate definition may name (WORKER-7). A declaration is a
+/// program to start and what it may reach, so only the person's own file and the one named on
+/// the command line are obeyed.
+const ACP_WORKERS_KEY: &str = "acpWorkers";
 
 /// The key naming how many days the state directory keeps a record, which the home layer alone may
 /// state.
@@ -398,6 +419,8 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // to the person for each message, and a checkout's file arrives with a clone, so it cannot
     // choose whether a session runs a team (DELEGATE-36).
     (SWARM_KEY, Entitled::OwnOrNamed),
+    (CTR_MEMORY_KEY, Entitled::OwnOrNamed),
+    (PROCEDURE_MEMORY_KEY, Entitled::OwnOrNamed),
     // The count refuses messages between delegates once it is spent, so a checkout's file, which
     // arrives with a clone, would be choosing when a person's team stops being able to talk. The
     // same file could also raise it past what the person allowed (DELEGATE-54).
@@ -420,10 +443,17 @@ const HOME_ONLY: &[(&str, Entitled)] = &[
     // The pools decide how many tasks of a team run at once, and a checkout's file arrives with a
     // clone, so it cannot choose how much of the machine a team may take (DELEGATE-63).
     (RESOURCE_POOLS_KEY, Entitled::OwnOrNamed),
+    // The entry names a program the driver runs, so a checkout's file would be choosing it
+    // (DELEGATE-80).
+    (DELEGATE_CHECKS_KEY, Entitled::OwnOrNamed),
+    // An entry says which delegates a run held to it may start, and recorded runs are compared
+    // under its name, so a checkout's file would be choosing both (DELEGATE-82).
+    (ORGANIZATIONS_KEY, Entitled::OwnOrNamed),
     // A name here is one a planner's `spawn_agent` call may name, and the model it maps to is where
     // that delegate's requests go, so a checkout's file would be choosing what a call may route to
     // (AGENT-9).
     (MODEL_NAMES_KEY, Entitled::OwnOrNamed),
+    (ACP_WORKERS_KEY, Entitled::OwnOrNamed),
     // A name here is a variable no program the agent runs is handed, and a variable can restrict
     // as well as grant: `npm_config_ignore_scripts` set by the person is what keeps a package's
     // install scripts from running, and a checkout listing it, or a pattern holding it, runs them
@@ -829,7 +859,10 @@ const READ_KEYS: &[&str] = &[
     QUARANTINE_BLOCK,
     REFERENCES_BLOCK,
     MODEL_NAMES_KEY,
+    ACP_WORKERS_KEY,
     RESOURCE_POOLS_KEY,
+    DELEGATE_CHECKS_KEY,
+    ORGANIZATIONS_KEY,
     RETENTION_KEY,
     RETRIEVAL_BLOCK,
     "run",
@@ -841,6 +874,8 @@ const READ_KEYS: &[&str] = &[
     "style",
     "summaryModel",
     SWARM_KEY,
+    CTR_MEMORY_KEY,
+    PROCEDURE_MEMORY_KEY,
     SWARM_MESSAGE_ALLOWANCE_KEY,
     SWARM_MESSAGE_CHARACTERS_KEY,
     SWARM_MESSAGES_HELD_UNREAD_KEY,
@@ -969,6 +1004,60 @@ impl std::fmt::Debug for EnvMap {
             }))
             .finish()
     }
+}
+
+/// One entry of `organizations`: the delegates a run held to it may start, and how many of them may
+/// run at once (DELEGATE-82).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Organization {
+    /// The key the entry was written under.
+    pub name: String,
+    /// The names of the delegate definitions and built-in kinds the run may start. Never empty.
+    pub agents: Vec<String>,
+    /// The most delegates that may run at once. `None` leaves the run's own bound.
+    pub max_running: Option<u32>,
+}
+
+/// One entry of `organizations`. `None` for anything but an object with a list of names that are not
+/// blank under `agents`, and no `maxRunning` or a whole number above zero.
+fn organization(name: &str, entry: &serde_json::Value) -> Option<Organization> {
+    let entry = entry.as_object()?;
+    let agents: Vec<String> = entry
+        .get("agents")?
+        .as_array()?
+        .iter()
+        .map(|agent| {
+            agent
+                .as_str()
+                .map(str::trim)
+                .filter(|agent| !agent.is_empty())
+                .map(str::to_string)
+        })
+        .collect::<Option<_>>()?;
+    let max_running = match entry.get("maxRunning") {
+        None => None,
+        Some(count) => Some(u32::try_from(positive(Some(count))?).unwrap_or(u32::MAX)),
+    };
+    (!agents.is_empty()).then(|| Organization {
+        name: name.to_string(),
+        agents,
+        max_running,
+    })
+}
+
+/// One definition's entry of `delegateChecks` (DELEGATE-80): a program and its arguments, run as
+/// they are with no shell between them. `None` for anything but a list of strings whose first is
+/// not blank.
+fn check_words(entry: &serde_json::Value) -> Option<Vec<String>> {
+    let words: Vec<String> = entry
+        .as_array()?
+        .iter()
+        .map(|word| word.as_str().map(str::to_string))
+        .collect::<Option<_>>()?;
+    let named = words
+        .first()
+        .is_some_and(|program| !program.trim().is_empty());
+    named.then_some(words)
 }
 
 /// The `env` block, or empty when there is no file or it cannot be read.
@@ -1123,6 +1212,14 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a session with
     /// swarm mode off (DELEGATE-36).
     swarm: Option<bool>,
+    /// What the top-level `ctrMemory` key said, if it said a boolean.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a session with
+    /// condition records off (CTR-1).
+    ctr_memory: Option<bool>,
+    /// What the top-level `procedureMemory` key said, if it said a boolean. Unset leaves
+    /// procedure records off (PROCMEM-1).
+    procedure_memory: Option<bool>,
     /// What the top-level `swarmMessageAllowance` key said, if it said a whole positive count.
     ///
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. `None` is a board with no
@@ -1134,6 +1231,16 @@ pub struct Settings {
     /// Read from the layers entitled to say it only: see [`HOME_ONLY`]. Empty is a session that
     /// names no pool (DELEGATE-63).
     resource_pools: BTreeMap<String, u32>,
+    /// What the top-level `delegateChecks` key named, by definition name. `None` is an entry that
+    /// was written and cannot be used, which refuses the delegate rather than being dropped.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`] (DELEGATE-80).
+    delegate_checks: BTreeMap<String, Option<Vec<String>>>,
+    /// What the top-level `organizations` key named, by organization name. `None` is an entry that
+    /// was written and cannot be used, which refuses the run that names it.
+    ///
+    /// Read from the layers entitled to say it only: see [`HOME_ONLY`] (DELEGATE-82).
+    organizations: BTreeMap<String, Option<Organization>>,
     /// The names the top-level `modelNames` key mapped to models, each to a non-blank string. An
     /// entry with any other value is left out.
     ///
@@ -1141,6 +1248,8 @@ pub struct Settings {
     /// call may name a key of it, so a checkout's file naming one would be a file choosing what a
     /// call may route to (AGENT-9).
     model_names: BTreeMap<String, String>,
+    /// The declared external workers (WORKER-7).
+    acp_workers: BTreeMap<String, crate::acp_workers::Worker>,
     /// What the top-level `maxRunningDelegates` key said, if it said a whole positive count.
     ///
     /// `None` is the built-in bound, which belongs to the kernel that holds a turn's tree of
@@ -1294,12 +1403,14 @@ pub struct Settings {
     /// The word as the file spelled it. Whether it names a style is settled where the styles are
     /// looked up (INSTR-12), which is the crate that holds them.
     style: Option<String>,
-    /// The directories the `sharedSkillDirectories` key named, as the file spelled them.
+    /// The directories the `sharedSkillDirectories` key named, as the file spelled them, and `None`
+    /// where no file holds the key: a key holding nothing is the person saying to read none, and an
+    /// absent one leaves them to be asked (INSTR-18).
     ///
     /// Which of them is one this program reads is settled where the skills are found (INSTR-17).
     /// Read from the layers [`HOME_ONLY`] entitles, since naming a directory puts every skill in it
     /// in front of the planner.
-    shared_skills: Vec<String>,
+    shared_skills: Option<Vec<String>>,
     /// The path `webSearch.keyFile` named, if it named an absolute one.
     ///
     /// Read from the layers [`HOME_ONLY`] entitles. The file is not opened here. A `Debug` of the
@@ -2632,6 +2743,8 @@ impl Settings {
         settings.slash_commands =
             object(root, ACP_BLOCK).and_then(|block| flag(block, SLASH_COMMANDS_NAME));
         settings.swarm = flag(root, SWARM_KEY);
+        settings.ctr_memory = flag(root, CTR_MEMORY_KEY);
+        settings.procedure_memory = flag(root, PROCEDURE_MEMORY_KEY);
         settings.swarm_message_allowance = positive(root.get(SWARM_MESSAGE_ALLOWANCE_KEY));
         settings.resource_pools = object(root, RESOURCE_POOLS_KEY)
             .map(|pools| {
@@ -2641,6 +2754,25 @@ impl Settings {
                         let count = positive(Some(count))?;
                         Some((name.clone(), u32::try_from(count).unwrap_or(u32::MAX)))
                     })
+                    .collect()
+            })
+            .unwrap_or_default();
+        settings.delegate_checks = object(root, DELEGATE_CHECKS_KEY)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|(name, entry)| (name.clone(), check_words(entry)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        settings.acp_workers = object(root, ACP_WORKERS_KEY)
+            .map(crate::acp_workers::read)
+            .unwrap_or_default();
+        settings.organizations = object(root, ORGANIZATIONS_KEY)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|(name, entry)| (name.clone(), organization(name, entry)))
                     .collect()
             })
             .unwrap_or_default();
@@ -2732,7 +2864,9 @@ impl Settings {
         settings.bedrock_tier_refused = crate::provider::Provider::refused_service_tier(root);
         settings.chatgpt_models = crate::provider::account_models(root);
         settings.style = word(root, "style");
-        settings.shared_skills = strings(root, SHARED_SKILLS_KEY);
+        settings.shared_skills = root
+            .contains_key(SHARED_SKILLS_KEY)
+            .then(|| strings(root, SHARED_SKILLS_KEY));
         settings.web_search_key_file = object(root, WEB_SEARCH_BLOCK)
             .and_then(|block| word(block, WEB_SEARCH_KEY_NAME))
             .filter(|path| std::path::Path::new(path).is_absolute())
@@ -3674,7 +3808,7 @@ impl Settings {
             // `doctor` names for the reason it names the two above.
             && self.not_obeyed.values().all(Vec::is_empty)
             && self.style.is_none()
-            && self.shared_skills.is_empty()
+            && self.shared_skills.is_none()
             && self.web_search_key_file.is_none()
             && self.web_search_env.is_empty()
             && self.private_values.is_empty()
@@ -3685,9 +3819,14 @@ impl Settings {
             && self.start_in_auto.is_none()
             && self.slash_commands.is_none()
             && self.swarm.is_none()
+            && self.ctr_memory.is_none()
+            && self.procedure_memory.is_none()
             && self.swarm_message_allowance.is_none()
             && self.resource_pools.is_empty()
+            && self.delegate_checks.is_empty()
+            && self.organizations.is_empty()
             && self.model_names.is_empty()
+            && self.acp_workers.is_empty()
             // A file that holds only a reference, or only a name `doctor` reports as ignored, is
             // listed as a settings layer a few lines under this answer, so it cannot be absence.
             && self.references.is_empty()
@@ -3796,7 +3935,13 @@ impl Settings {
     /// The directories the settings in force named as ones to read skills from, as the file spelled
     /// them (INSTR-17).
     pub fn shared_skill_directories(&self) -> &[String] {
-        &self.shared_skills
+        self.shared_skill_setting().unwrap_or_default()
+    }
+
+    /// [`Settings::shared_skill_directories`], or `None` where no file entitled to hold the key
+    /// does (INSTR-18).
+    pub fn shared_skill_setting(&self) -> Option<&[String]> {
+        self.shared_skills.as_deref()
     }
 
     /// The absolute path of the file `webSearch.keyFile` named as holding the web search key.
@@ -3891,6 +4036,19 @@ impl Settings {
         self.swarm == Some(true)
     }
 
+    /// Whether the settings in force turn condition records on, which only the person's own file
+    /// and the file `--settings` names can say (CTR-1). `false` where nothing is stated, where the
+    /// value is not a boolean, and where it is `false`.
+    pub fn ctr_memory(&self) -> bool {
+        self.ctr_memory == Some(true)
+    }
+
+    /// Whether approved procedure records are offered (PROCMEM-1). Off where the key is absent,
+    /// where its value is not a boolean, and where it is `false`.
+    pub fn procedure_memory(&self) -> bool {
+        self.procedure_memory == Some(true)
+    }
+
     /// How many messages the board of a swarm accepts in all, which only the person's own file and
     /// the file `--settings` names can say (DELEGATE-54).
     ///
@@ -3910,6 +4068,23 @@ impl Settings {
     /// obeyed: see [`Settings::not_obeyed_all`].
     pub fn resource_pools(&self) -> &BTreeMap<String, u32> {
         &self.resource_pools
+    }
+
+    /// The entries of `delegateChecks`, by definition name, which only the person's own file and
+    /// the file `--settings` names can say (DELEGATE-80). `None` is an entry that cannot be used.
+    pub fn delegate_checks(&self) -> &BTreeMap<String, Option<Vec<String>>> {
+        &self.delegate_checks
+    }
+
+    /// The declared external workers (WORKER-7).
+    pub fn acp_workers(&self) -> &BTreeMap<String, crate::acp_workers::Worker> {
+        &self.acp_workers
+    }
+
+    /// The entries of `organizations`, by name, which only the person's own file and the file
+    /// `--settings` names can say (DELEGATE-82). `None` is an entry that cannot be used.
+    pub fn organizations(&self) -> &BTreeMap<String, Option<Organization>> {
+        &self.organizations
     }
 
     /// The names `modelNames` maps to models, trimmed, each to a non-blank string (AGENT-9).
@@ -4071,6 +4246,9 @@ impl Settings {
             )
             .chain(
                 [
+                    // In this array because one more `chain` overflows the CLI's query depth.
+                    (self.ctr_memory.is_some(), CTR_MEMORY_KEY),
+                    (self.procedure_memory.is_some(), PROCEDURE_MEMORY_KEY),
                     (self.max_delegate_depth.is_some(), MAX_DELEGATE_DEPTH_KEY),
                     (self.max_delegate_rounds.is_some(), MAX_DELEGATE_ROUNDS_KEY),
                     (
@@ -4092,10 +4270,13 @@ impl Settings {
             .chain(
                 [
                     (!self.resource_pools.is_empty(), RESOURCE_POOLS_KEY),
+                    (!self.delegate_checks.is_empty(), DELEGATE_CHECKS_KEY),
+                    (!self.organizations.is_empty(), ORGANIZATIONS_KEY),
                     (!self.model_names.is_empty(), MODEL_NAMES_KEY),
                     // In this array rather than a `chain` of its own: one more link overflows
                     // the depth limit of the crates that lay this iterator out.
                     (!self.mcp_classes.is_empty(), MCP_CLASSES_KEY),
+                    (!self.acp_workers.is_empty(), ACP_WORKERS_KEY),
                 ]
                 .into_iter()
                 .filter_map(|(set, key)| set.then_some(key)),
@@ -12784,6 +12965,8 @@ mod tests {
         ("permissions.startInAuto", false, false),
         ("acp.slashCommands", false, false),
         ("swarm", false, false),
+        ("ctrMemory", false, false),
+        ("procedureMemory", false, false),
         ("swarmMessageAllowance", false, false),
         ("maxDelegateDepth", false, false),
         ("maxDelegateRounds", false, false),
@@ -12791,7 +12974,10 @@ mod tests {
         ("swarmMessagesHeldUnread", false, false),
         ("swarmMessageCharacters", false, false),
         ("resourcePools", false, false),
+        ("delegateChecks", false, false),
+        ("organizations", false, false),
         ("modelNames", false, false),
+        ("acpWorkers", false, false),
         ("run.scrubEnv", false, false),
         ("webSearch.keyFile", false, false),
         ("webSearch.env", false, false),
@@ -14789,6 +14975,70 @@ mod tests {
         assert!(!Settings::default().swarm());
     }
 
+    /// PROCMEM-1: only a boolean `true` from the person's own file or the named one turns procedure
+    /// records on. Rejects: a default of `true`, a truthy value, and a checkout layer obeyed.
+    #[test]
+    fn only_the_persons_boolean_true_turns_procedure_memory_on() {
+        let on = r#"{"procedureMemory": true}"#;
+        let settings = Settings::parse(on);
+        assert!(settings.procedure_memory());
+        assert!(!settings.is_empty());
+        for text in [
+            "{}",
+            r#"{"procedureMemory": false}"#,
+            r#"{"procedureMemory": "true"}"#,
+            r#"{"procedureMemory": 1}"#,
+        ] {
+            assert!(
+                !Settings::parse(text).procedure_memory(),
+                "{text:?} turned it on"
+            );
+        }
+        assert!(
+            Layers::new("procedures-home")
+                .global(on)
+                .read()
+                .procedure_memory()
+        );
+        assert!(
+            Layers::new("procedures-named")
+                .named(on)
+                .read()
+                .procedure_memory()
+        );
+        let checkout = Layers::new("procedures-checkout")
+            .project(on)
+            .local(on)
+            .read();
+        assert!(!checkout.procedure_memory());
+        assert_eq!(checkout.not_obeyed("procedureMemory").count(), 2);
+    }
+
+    /// CTR-1: only a boolean `true` from the person's own file or the named one turns condition
+    /// records on. Rejects: a default of `true`, a truthy value, and a checkout layer obeyed.
+    #[test]
+    fn only_the_persons_boolean_true_turns_ctr_memory_on() {
+        let settings = Settings::parse(r#"{"ctrMemory": true}"#);
+        assert!(settings.ctr_memory());
+        assert!(!settings.is_empty());
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["ctrMemory"]);
+        assert_eq!(settings.unread_keys().count(), 0);
+        for text in [
+            r#"{"ctrMemory": false}"#,
+            r#"{"ctrMemory": "true"}"#,
+            r#"{"ctrMemory": 1}"#,
+            "{}",
+        ] {
+            assert!(!Settings::parse(text).ctr_memory(), "{text:?} turned it on");
+        }
+        let on = r#"{"ctrMemory": true}"#;
+        assert!(Layers::new("ctr-home").global(on).read().ctr_memory());
+        assert!(Layers::new("ctr-named").named(on).read().ctr_memory());
+        let checkout = Layers::new("ctr-checkout").project(on).local(on).read();
+        assert!(!checkout.ctr_memory());
+        assert_eq!(checkout.not_obeyed("ctrMemory").count(), 2);
+    }
+
     /// DELEGATE-36: swarm is the person's to say, so a checkout's layers cannot turn it on and each
     /// is reported, and the managed file is not read for it. Rejects: a project or local layer read
     /// for the key, and a checkout's `true` beating the person's `false`.
@@ -14916,6 +15166,134 @@ mod tests {
         );
     }
 
+    /// DELEGATE-82: `organizations` is the person's to say, so a checkout's layers can name none,
+    /// and an entry that cannot be used is kept as such.
+    ///
+    /// Rejects: a key read from a checkout's layer, and a malformed entry dropped so that the run
+    /// naming it is told there is no such organization.
+    #[test]
+    fn organizations_are_the_persons_and_an_unusable_entry_is_kept_as_unusable() {
+        let written =
+            r#"{"organizations": {"pair": {"agents": ["reader", " worker "], "maxRunning": 2}}}"#;
+        let settings = Settings::parse(written);
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["organizations"]);
+        assert_eq!(
+            settings.organizations()["pair"],
+            Some(Organization {
+                name: "pair".to_string(),
+                agents: vec!["reader".to_string(), "worker".to_string()],
+                max_running: Some(2),
+            })
+        );
+
+        let unusable = Settings::parse(
+            r#"{"organizations": {"none": {"agents": []}, "blank": {"agents": [" "]},
+                "word": "reader", "zero": {"agents": ["reader"], "maxRunning": 0}}}"#,
+        );
+        assert_eq!(unusable.organizations().len(), 4);
+        assert!(unusable.organizations().values().all(Option::is_none));
+
+        let checkout = Layers::new("organizations-project")
+            .project(written)
+            .local(written)
+            .read();
+        assert!(checkout.organizations().is_empty());
+    }
+
+    /// DELEGATE-80: `delegateChecks` is the person's to say, so a checkout's layers can name no
+    /// check, and an entry that cannot be used is kept as such.
+    ///
+    /// Rejects: a key read from a checkout's layer, and a malformed entry dropped so that its
+    /// delegate runs unchecked as though nothing had been written.
+    #[test]
+    fn delegate_checks_are_the_persons_and_an_unusable_entry_is_kept_as_unusable() {
+        let written = r#"{"delegateChecks": {"fixer": ["make", "test"]}}"#;
+        let settings = Settings::parse(written);
+        assert_eq!(settings.names().collect::<Vec<_>>(), ["delegateChecks"]);
+        assert_eq!(
+            settings.delegate_checks().get("fixer"),
+            Some(&Some(vec!["make".to_string(), "test".to_string()]))
+        );
+        for entry in [
+            r#"[]"#,
+            r#"[" "]"#,
+            r#""make test""#,
+            r#"[1]"#,
+            r#"["true", 1]"#,
+            r#"{"check": ["true"]}"#,
+        ] {
+            let text = format!(r#"{{"delegateChecks": {{"fixer": {entry}}}}}"#);
+            assert_eq!(
+                Settings::parse(&text).delegate_checks().get("fixer"),
+                Some(&None),
+                "{entry}"
+            );
+        }
+        let checkout = Layers::new("delegate-checks-checkout")
+            .project(written)
+            .local(written)
+            .read();
+        assert!(checkout.delegate_checks().is_empty());
+        assert_eq!(checkout.not_obeyed("delegateChecks").count(), 2);
+    }
+
+    /// WORKER-7: a worker is a program to start, so only the person's own file and the one named on
+    /// the command line may declare one, and an entry with anything wrong in it is left out whole.
+    /// Rejects: a checkout or a managed file declaring a program, a relative program looked up on a
+    /// `PATH`, and a misspelled key read as a worker with no limit on it.
+    ///
+    /// Gated to Unix because a rooted path with no drive is not absolute on Windows.
+    #[cfg(unix)]
+    #[test]
+    fn only_the_persons_files_declare_a_worker_and_only_a_whole_one() {
+        let declared = r#"{"acpWorkers": {
+            "helper": {"command": ["/opt/helper", "--acp"], "env": ["HELPER_KEY"],
+                       "reads": ["/etc/helper.toml"], "allowedHosts": ["api.example.com"],
+                       "timeoutSeconds": 30},
+            "plain": {"command": ["/opt/plain"]},
+            "relative": {"command": ["helper"]},
+            "none": {"command": []},
+            "misspelled": {"command": ["/opt/x"], "allowedHost": ["a.example"]},
+            "slow": {"command": ["/opt/x"], "timeoutSeconds": 0},
+            "far": {"command": ["/opt/x"], "reads": ["relative"]},
+            "pasted": {"command": ["/opt/x"], "env": ["HELPER_KEY=value"]},
+            "long": {"command": ["/opt/x"], "timeoutSeconds": 3601},
+            "no space": {"command": ["/opt/x"]}
+        }}"#;
+        let settings = Settings::parse(declared);
+        assert_eq!(
+            settings.acp_workers().keys().collect::<Vec<_>>(),
+            ["helper", "plain"]
+        );
+        let helper = &settings.acp_workers()["helper"];
+        assert_eq!(helper.command, ["/opt/helper", "--acp"]);
+        assert_eq!(helper.env, ["HELPER_KEY"]);
+        assert_eq!(helper.allowed_hosts, ["api.example.com"]);
+        assert_eq!(helper.timeout, std::time::Duration::from_secs(30));
+        let plain = &settings.acp_workers()["plain"];
+        assert!(plain.allowed_hosts.is_empty() && plain.env.is_empty());
+        assert_eq!(plain.timeout, crate::acp_workers::DEFAULT_TIMEOUT);
+
+        let home = Layers::new("acp-workers-home").global(declared).read();
+        assert_eq!(home.acp_workers().len(), 2);
+        let named = Layers::new("acp-workers-named").named(declared).read();
+        assert_eq!(named.acp_workers().len(), 2);
+        let checkout = Layers::new("acp-workers-checkout")
+            .project(declared)
+            .local(declared)
+            .read();
+        assert!(checkout.acp_workers().is_empty());
+        assert_eq!(checkout.not_obeyed("acpWorkers").count(), 2);
+        let managed = pinned("acp-workers", declared);
+        assert!(
+            Layers::new("acp-workers-managed-only")
+                .read()
+                .under(&managed)
+                .acp_workers()
+                .is_empty()
+        );
+    }
+
     /// ACP-13: only a boolean `true` under `acp` lets an editor use the slash commands. Absent,
     /// `false`, a quoted word, a number, `null`, a list, the name outside the block and inside
     /// another block all leave it off. Rejects: a default of `true`, a key read as a word or a truthy
@@ -15039,6 +15417,22 @@ mod tests {
         assert!(managed.is_empty(), "the key must pin nothing");
         let quiet = pinned("slash-commands-off", r#"{"acp": {"slashCommands": false}}"#);
         assert!(!quiet.names_slash_commands());
+    }
+
+    /// INSTR-18: a key that is absent is told from one naming nothing, since the first leaves the
+    /// question to be put and the second answers it. A project's layer holding it answers nothing.
+    #[test]
+    fn an_empty_list_of_shared_skill_directories_is_not_an_absent_one() {
+        let empty = Layers::new("shared-skills-empty")
+            .global(r#"{"sharedSkillDirectories": []}"#)
+            .read();
+        assert_eq!(empty.shared_skill_setting(), Some(&[] as &[String]));
+
+        let absent = Layers::new("shared-skills-absent")
+            .project(r#"{"sharedSkillDirectories": []}"#)
+            .local(r#"{"sharedSkillDirectories": []}"#)
+            .read();
+        assert_eq!(absent.shared_skill_setting(), None);
     }
 
     /// INSTR-17: naming a directory to read skills from is the person's, so a checkout's layers

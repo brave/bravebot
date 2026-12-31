@@ -21,6 +21,7 @@ mod test_profile;
 pub mod audit;
 pub mod compare;
 pub mod excerpt;
+pub mod idempotency;
 pub mod import;
 pub mod indexer;
 pub mod jobs;
