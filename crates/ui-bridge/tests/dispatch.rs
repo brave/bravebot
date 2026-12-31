@@ -1026,6 +1026,10 @@ fn permission_review_can_only_remove_existing_grants() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one test walks a watch from the trust question to a new session in order"
+)]
 fn watches_require_trust_are_bounded_and_are_not_inherited_by_new_sessions() {
     if !test_profile::in_isolated_profile() {
         return;
