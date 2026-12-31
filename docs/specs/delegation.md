@@ -1636,6 +1636,12 @@ is told it is.
 Two files in one directory resolve by file name, so which of them is live is the same on every
 machine.
 
+The definitions `--agents` gives on the command line are a fourth source, the person's own words
+and read once for the invocation. It has the last word over the three. An entry is held to the
+person's own and the project's files as the paragraph below holds a later definition, and replaces a
+plugin's definition of the name, which is not taken and so does not narrow it
+([ADDRESS-16](addressing-a-definition.md#ADDRESS-16)).
+
 **A later definition of the same name replaces the one before it and never widens it.** It has the
 last word about what the name is *for*, taking over the description, the body, the model, the
 skills ([DELEGATE-23](#DELEGATE-23)) and the rounds ([DELEGATE-6](#DELEGATE-6)), and none at all

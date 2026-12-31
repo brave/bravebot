@@ -179,6 +179,25 @@ export function apply(
         refresh()
         return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', queuePaused: true, planDropped: undefined, renamedInTurn: false,
           entries: [...t.interruptPending(old.entries), t.planEnded(message.data)] }
+      // Bringing a checkout back is no turn either, and holds the session as a run does until its one
+      // `done` or `error`. Its questions arrive as `confirm.request`.
+      case 'checkouts.started':
+        return { ...old, running: true, phase: null, checking: null, hook: null, thinking: '', tokens: 0 }
+      case 'checkouts.done': {
+        refresh()
+        const { text, rewindable } = message.data
+        return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', outcome: 'complete', renamedInTurn: false,
+          // A write that can be rewound joins the newest point (CHECKOUT-17), so the event lists them again.
+          // A rename answered while it asked gave them all up after they were listed (SESSION-19).
+          rewind: old.renamedInTurn ? [] : message.data.rewind,
+          entries: [...t.interruptPending(old.entries), ...(text ? [t.narrated(text)] : []),
+            ...(rewindable && !old.renamedInTurn ? [] : [t.narrated('Undo does not cover these files, since there is no turn it can go back to.')])] }
+      }
+      case 'checkouts.error':
+        refresh()
+        return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', queuePaused: true, renamedInTurn: false,
+          rewind: old.renamedInTurn ? [] : message.data.rewind,
+          entries: [...t.interruptPending(old.entries), t.errored(message.data.message)] }
       case 'vouch.request':
         return { ...old, entries: [...old.entries, t.askedVouch(message.data)] }
       case 'ask.request':

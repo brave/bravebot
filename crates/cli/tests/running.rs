@@ -4971,6 +4971,48 @@ fn a_write_run_made_the_file(
     project.join(path).exists()
 }
 
+/// ADDRESS-16: the next launch naming the file takes its definitions as the person's words, so a
+/// real run holds it against the model. The control makes the same write with no flag naming the
+/// file, so the refusal is the flag's doing. Only where the platform can hold one file back inside
+/// a directory a command may write; elsewhere such a file is refused at startup.
+#[cfg(target_os = "macos")]
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test fails by panicking"
+)]
+#[test]
+fn a_run_does_not_let_the_model_write_the_file_agents_named() {
+    const HELD: &str = r#"{"reviewer": {"description": "Reads.", "kind": "reader"}}"#;
+    let after = |name: &str, flags: &[&str]| {
+        let gateway = a_gateway_writing("agents.json", "{}");
+        let scratch = Scratch::new(name).with_settings(&settings_for(&gateway));
+        let project = scratch.path.join("project");
+        std::fs::create_dir_all(&project).expect("a project");
+        std::fs::write(project.join("agents.json"), HELD).expect("the entries");
+        let mut arguments = flags.to_vec();
+        arguments.extend(["--accept-edits", "-p", "write a file"]);
+        let output = bravebot_started_in(&scratch.path, &project, AT_A_GATEWAY, &arguments);
+        let (_, stderr) = said(&output);
+        gateway
+            .asked
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|_| panic!("the run reached the gateway: {stderr}"));
+        std::fs::read_to_string(project.join("agents.json")).expect("the entries")
+    };
+
+    assert_eq!(
+        after("cli-running-agents-unheld", &[]),
+        "{}",
+        "the control did not write, so the refusal below says nothing"
+    );
+    assert_eq!(
+        after("cli-running-agents-held", &["--agents", "agents.json"]),
+        HELD,
+        "the run let the model rewrite the file --agents named"
+    );
+}
+
 /// CLI-1, MODE-2: `--accept-edits` lets a one-shot run write where nobody can be asked, and the
 /// same run without it does not, so the file is the flag's doing and not the sandbox's or the
 /// gateway's. The bypass run is the third arm: it is the other way a write lands, and a flag that
@@ -17854,6 +17896,149 @@ fn a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_pers
     }
 }
 
+/// ADDRESS-16 and CLI-50 in a script. In a checkout nobody vouched for, an entry of `--agents`
+/// is what `--agent` addresses: the run is told its prompt and is offered what its kind holds. A
+/// `worker` entry holds no more than the session, so where `--tools` leaves the session one tool,
+/// that is what the run is offered. `--safe` keeps what the command line names.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_run_addresses_a_definition_given_on_the_command_line() {
+    let gateway = a_gateway_listing(r#"["tools"]"#);
+    let scratch = Scratch::new("cli-running-agents-given").with_settings(&settings_for(&gateway));
+    let cwd = scratch.path.join("checkout");
+    std::fs::create_dir_all(cwd.join(".bravebot/agents")).expect("create the checkout");
+    let file = scratch.path.join("agents.json");
+    let entries = r#"{"inline-reviewer": {"description": "Reads.", "kind": "worker",
+        "prompt": "REVIEW-FROM-THE-LINE"}}"#;
+    std::fs::write(&file, entries).expect("write the entries");
+    let file = file.to_str().expect("a path in text");
+
+    for (value, also, writes) in [
+        (entries, &[][..], true),
+        (entries, &["--safe"][..], true),
+        (file, &[][..], true),
+        (entries, &["--tools", "read_file"][..], false),
+    ] {
+        let mut arguments = vec![
+            "--agents",
+            value,
+            "--agent",
+            "inline-reviewer",
+            "-p",
+            "say something",
+        ];
+        arguments.extend(also);
+        let output = bravebot_started_in(&scratch.path, &cwd, AT_A_GATEWAY, &arguments);
+        let (_, stderr) = said(&output);
+        // Every request of this run, so that none is left over to be read as the next run's.
+        let bodies: Vec<String> = gateway.asked.try_iter().collect();
+        assert!(!bodies.is_empty(), "{also:?}: nothing was asked: {stderr}");
+        for body in bodies {
+            assert!(body.contains("REVIEW-FROM-THE-LINE"), "{also:?}: {body}");
+            assert!(body.contains(r#""name":"read_file""#), "{also:?}: {body}");
+            assert_eq!(
+                body.contains(r#""name":"write_file""#),
+                writes,
+                "{also:?}: {body}"
+            );
+        }
+    }
+}
+
+/// CLI-50. An entry that cannot be used ends the run before the first turn, with the sentence on
+/// the result, and the flag is refused beside a command that starts neither a session nor a task.
+#[test]
+fn a_run_given_a_bad_entry_exits_before_the_first_turn() {
+    let gateway = a_gateway_listing(r#"["tools"]"#);
+    let scratch = Scratch::new("cli-running-agents-bad").with_settings(&settings_for(&gateway));
+    let bad = r#"{"x": {"description": "d", "kind": "reader", "memory": "project"}}"#;
+
+    let output = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["--agents", bad, "--json", "-p", "say something"],
+    );
+    let (stdout, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stdout.contains("--agents x was refused: memory"),
+        "{stdout}"
+    );
+    // Nothing signals that a request was not sent, so the channel is watched briefly after the run
+    // has ended. The control below shows that a request from this gateway's run arrives on it.
+    assert!(
+        gateway
+            .asked
+            .recv_timeout(Duration::from_millis(200))
+            .is_err(),
+        "a bad entry sent a request"
+    );
+    let good = r#"{"x": {"description": "d", "kind": "reader"}}"#;
+    let control = ["--agents", good, "--agent", "x", "-p", "say something"];
+    let _ = bravebot(&scratch.path, AT_A_GATEWAY, &control);
+    assert!(
+        gateway.asked.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "a good entry sent no request, so the channel is not one that shows a request"
+    );
+
+    let output = bravebot(&scratch.path, AT_A_GATEWAY, &["--agents", "{}", "doctor"]);
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("--agents") && stderr.contains("doctor"),
+        "{stderr}"
+    );
+}
+
+/// CLI-50: a manifest run addresses and spawns no definition, so one that took `--agents` would
+/// drop what the person gave without saying so.
+#[test]
+fn a_manifest_run_given_agents_is_refused() {
+    let scratch = Scratch::new("cli-running-agents-manifest");
+    let output = bravebot(
+        &scratch.path,
+        AT_A_GATEWAY,
+        &[
+            "--agents",
+            "{}",
+            "--mode",
+            "manifest",
+            "-p",
+            "say something",
+        ],
+    );
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("--agents does not go with --mode manifest"),
+        "{stderr}"
+    );
+}
+
+/// ADDRESS-16: where the platform cannot hold one file back, a command of one session could rewrite
+/// a file in the working directory, and the next would take it as the person's words.
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_agents_file_in_the_working_directory_is_refused() {
+    let scratch = Scratch::new("cli-running-agents-writable");
+    let project = scratch.path.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    std::fs::write(project.join("agents.json"), "{}").expect("the entries");
+    let output = bravebot_started_in(
+        &scratch.path,
+        &project,
+        AT_A_GATEWAY,
+        &["--agents", "agents.json", "-p", "say something"],
+    );
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("is in a directory a command may write"),
+        "{stderr}"
+    );
+}
+
 /// A project holding `notes.md`, and a gateway whose model asks to read it and then says it is done.
 ///
 /// The model reads the notes only for a prompt asking it to, so a run with another prompt is a
@@ -21597,6 +21782,7 @@ fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
             "does not run in a mode that answers every question. Use a one-shot run (-p)",
         ),
         (&["--bg", "--agent", "reviewer", "fix it"][..], "--agent"),
+        (&["--bg", "--agents", "{}", "fix it"][..], "--agents"),
         (
             &["--bg", "--system-prompt", "be brief", "fix it"][..],
             "--system-prompt",
@@ -36755,6 +36941,12 @@ fn a_link_that_asks_for_more_or_is_switched_off_starts_nothing() {
         &[
             "--agent",
             "reviewer",
+            "--handle-uri",
+            "bravebot://open?prompt=hi",
+        ][..],
+        &[
+            "--agents",
+            "{}",
             "--handle-uri",
             "bravebot://open?prompt=hi",
         ][..],

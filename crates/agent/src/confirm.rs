@@ -39,6 +39,10 @@ pub enum Intent {
     Overwrite,
     /// A targeted replacement of matched text.
     Edit,
+    /// The file is deleted, which an apply of a checkout does for a file deleted there
+    /// (CHECKOUT-14). No tool a model calls directly raises it, and of the permission modes only
+    /// planning, which refuses it, and bypassing, which approves it, answer it (MODE-2).
+    Remove,
 }
 
 impl Intent {
@@ -226,6 +230,7 @@ impl WriteRequest {
             Intent::Create => "create",
             Intent::Overwrite => "overwrite",
             Intent::Edit => "edit",
+            Intent::Remove => "remove",
         };
         match self.intent {
             Intent::Create => {
@@ -2620,6 +2625,14 @@ pub trait Confirmer {
         None
     }
 
+    /// Whether this confirmer only collects the write questions, to show what an apply would ask
+    /// (CHECKOUT-24). Where it does, a checkout's file is put to it and nothing more happens: no
+    /// write, no removal and no answer in the trail. Such a confirmer also refuses, so a wrapper
+    /// that does not forward this writes nothing either.
+    fn only_looks(&self) -> bool {
+        false
+    }
+
     /// Ask about a write. Implementations must default to refusal when they cannot ask.
     ///
     /// The answer carries whether to stop asking about what the scan found as well as whether to
@@ -3046,6 +3059,92 @@ impl Confirmer for Unattended {
     }
 
     /// Nobody is typing.
+    fn interjection(&mut self) -> Option<String> {
+        None
+    }
+}
+
+/// Collects the write questions an apply would put and refuses each one (CHECKOUT-24). Every other
+/// question is answered as [`Unattended`] answers it.
+#[derive(Debug, Default)]
+pub(crate) struct Looking {
+    pub(crate) asked: Vec<WriteRequest>,
+}
+
+impl Confirmer for Looking {
+    fn asks_a_person(&self) -> bool {
+        false
+    }
+
+    fn only_looks(&self) -> bool {
+        true
+    }
+
+    fn confirm_write(&mut self, request: &WriteRequest) -> WriteDecision {
+        self.asked.push(request.clone());
+        WriteDecision::reject()
+    }
+
+    fn confirm_server(&mut self, request: &ServerRequest) -> Decision {
+        Unattended.confirm_server(request)
+    }
+
+    fn confirm_path(&mut self, request: &PathRequest) -> Decision {
+        Unattended.confirm_path(request)
+    }
+
+    fn confirm_host(&mut self, request: &HostRequest) -> Decision {
+        Unattended.confirm_host(request)
+    }
+
+    fn confirm_message(&mut self, request: &MessageRequest) -> MessageDecision {
+        Unattended.confirm_message(request)
+    }
+
+    fn confirm_move(&mut self, request: &MoveRequest) -> Decision {
+        Unattended.confirm_move(request)
+    }
+
+    fn confirm_manifest(&mut self, request: &ManifestRequest) -> Decision {
+        Unattended.confirm_manifest(request)
+    }
+
+    fn confirm_run(&mut self, request: &RunRequest) -> RunDecision {
+        Unattended.confirm_run(request)
+    }
+
+    fn confirm_read_output(&mut self, request: &OutputRequest) -> Decision {
+        Unattended.confirm_read_output(request)
+    }
+
+    fn confirm_vetted_read(&mut self, request: &VetRequest) -> Decision {
+        Unattended.confirm_vetted_read(request)
+    }
+
+    fn confirm_fetch(&mut self, request: &FetchRequest) -> Decision {
+        Unattended.confirm_fetch(request)
+    }
+
+    fn confirm_vouch(&mut self, request: &VouchRequest) -> Decision {
+        Unattended.confirm_vouch(request)
+    }
+
+    fn confirm_exposing_read(&mut self, request: &ExposureRequest) -> Decision {
+        Unattended.confirm_exposing_read(request)
+    }
+
+    fn confirm_tool_list(&mut self, request: &ToolListRequest) -> Decision {
+        Unattended.confirm_tool_list(request)
+    }
+
+    fn confirm_mcp_call(&mut self, request: &McpCallRequest) -> CallDecision {
+        Unattended.confirm_mcp_call(request)
+    }
+
+    fn ask_user(&mut self, asking: &Asking) -> Vec<Answer> {
+        Unattended.ask_user(asking)
+    }
+
     fn interjection(&mut self) -> Option<String> {
         None
     }

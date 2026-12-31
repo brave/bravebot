@@ -436,34 +436,9 @@ impl Held<'_> {
     }
 
     /// Arm a standing watch on the path a person typed after `/watch`.
-    ///
-    /// The first look is taken through the same gate as every later look in the event loop, so a
-    /// path is judged at arming as it is at every pass: reached inside the workspace, and outside
-    /// it only under bypass in a trusted project (FSWATCH-7, FSWATCH-12). A typed path is the
-    /// person's own choice of file, so no read is promoted for it.
     pub(super) fn arm_watch_command(&mut self, path: &str) {
-        // A `~` spelled out, so a later look from a moved working directory reads the same path.
-        let path = self.workspace.expanded(path);
-        // A path already watched under any spelling arms nothing new, and takes no second look.
-        if let Some(number) = self.session.watch_on(self.workspace, &path) {
-            self.session
-                .note(t!(watch_already, number = number, path = path.as_str()));
-            return;
-        }
-        if self.workspace.names_something_else(&path) {
-            self.session
-                .note(t!(watch_refused_directory, path = path.as_str()));
-            return;
-        }
-        let looked = bravebot_agent::tools::look_at_a_watch(
-            self.workspace,
-            &self.session.live_permission_mode(),
-            &self.answers.trust,
-            &path,
-            self.workspace.root(),
-        );
         self.session
-            .arm_watch_by_person(&path, self.workspace.root(), looked);
+            .arm_watch_by_person(self.workspace, &self.answers.trust, path);
     }
 
     pub(super) fn reach(&mut self, argument: &str) {
@@ -848,10 +823,17 @@ impl Held<'_> {
                 self.settings,
             ));
         let mut trail = Trail::new();
+        // Ctrl-C at one of the questions leaves the files not yet asked about where they are.
+        let cancel = bravebot_core::cancel::Cancel::new();
         let mut asking =
-            crate::confirm::TerminalConfirmer::new(terminal, self.session.wheel_rows());
+            crate::confirm::TerminalConfirmer::new(terminal, self.session.wheel_rows())
+                .stopping(cancel.clone());
         let mut confirmer =
             bravebot_agent::Confining::new(&mut asking, permission_mode, task.auto_vetting);
+        // A turn discards these before it opens its point, and the journal keeps only the first
+        // copy of a path, so anything left over would stand in for what this apply replaces.
+        let _ = self.workspace.take_backups();
+        let mut written = false;
         match turn::apply_checkout_asked_for(
             config,
             &Egress::new(),
@@ -862,6 +844,7 @@ impl Held<'_> {
             &mut confirmer,
             &mut trail,
             self.answers.trust.clone(),
+            &cancel,
         ) {
             Ok(done) => {
                 self.answers.trust = done.trust;
@@ -870,6 +853,7 @@ impl Held<'_> {
                     false => t!(checkouts_not_applied, id = id),
                 };
                 self.session.note(format!("{heading}\n{}", done.text));
+                written = done.applied;
             }
             Err(_)
                 if !self
@@ -882,7 +866,18 @@ impl Held<'_> {
             }
             Err(refusal) => self.session.note(refusal),
         }
+        // What was written joins the newest point, for `/undo` (CHECKOUT-17). A write that failed
+        // took a copy too, so this does not turn on whether one is reported as written.
+        let backups = self.workspace.take_backups();
+        if !backups.is_empty() && !self.session.rewind.add_backups(backups) {
+            self.session.note(t!(checkouts_applied_not_rewound));
+        }
         self.stored.append_audit(self.session.turns, trail.events());
+        // The record holds the point and the map, both of which the apply may have changed.
+        if written && self.session.turns > 0 {
+            let title = self.stored.title().to_string();
+            self.save(&title);
+        }
     }
 
     pub(super) fn compact(

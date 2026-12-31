@@ -1543,6 +1543,7 @@ fn the_list_names_what_each_point_would_put_back() {
     session
         .rewind
         .keep_backups(vec![bravebot_agent::workspace::Backup {
+            mode: None,
             captured_trust: bravebot_core::label::Integrity::Trusted,
             path: std::path::PathBuf::from("/work/notes.md"),
             was: bravebot_agent::workspace::Before::Nothing,

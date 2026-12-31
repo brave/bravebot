@@ -2350,7 +2350,12 @@ impl<R: BufRead, W: Write> Confirmer for Prompting<R, W> {
     fn confirm_write(&mut self, request: &WriteRequest) -> WriteDecision {
         let lines = change(request);
         self.about(Held::Write);
-        self.ask(&lines, t!(write_title)).into()
+        let title = if request.intent == bravebot_agent::Intent::Remove {
+            t!(write_remove_title)
+        } else {
+            t!(write_title)
+        };
+        self.ask(&lines, title).into()
     }
 
     /// Approves this once and nothing else.
@@ -5372,6 +5377,39 @@ mod tests {
             !drawn.contains(&t!(transcript_more_lines, count = 7).to_string()),
             "{drawn}"
         );
+    }
+
+    /// CHECKOUT-14: the question a session in lines puts before it deletes a file says that it
+    /// deletes. Rejects a removal asked as "approve this write?", which reads as emptying the file.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn the_plain_question_for_a_removal_asks_to_delete() {
+        let request = WriteRequest {
+            written_since_checkout: false,
+            path: "gone.txt".to_string(),
+            contents: String::new(),
+            existing: Some("held\n".to_string()),
+            diff: bravebot_agent::diff::Diff::compute("held\n", ""),
+            intent: bravebot_agent::confirm::Intent::Remove,
+            untrusted: false,
+            remark: None,
+            protected: false,
+            credentials: Vec::new(),
+            may_always: false,
+            record: None,
+            may_edit: false,
+            outgoing: None,
+        };
+        let mut asking = Prompting::new(
+            std::io::BufReader::new(std::io::Cursor::new(b"n\n".to_vec())),
+            Vec::new(),
+        );
+        asking.confirm_write(&request);
+        let drawn = String::from_utf8(asking.output).expect("text");
+        for said in ["delete this file?", "- held"] {
+            assert!(drawn.contains(said), "{said} is not drawn: {drawn}");
+        }
+        assert!(!drawn.contains("approve this write"), "{drawn}");
     }
 
     /// The diff compares lines without their terminators, so an edit that keeps a file's CRLF

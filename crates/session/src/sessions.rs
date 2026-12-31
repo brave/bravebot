@@ -996,6 +996,10 @@ pub struct StoredCheckout {
     /// record that does not say.
     #[serde(default)]
     pub applied: bool,
+    /// The paths the checkout was never given, which are not offered as removals (CHECKOUT-14).
+    /// Absent in a record saved before it was kept, which is not the same as empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub never_held: Option<Vec<String>>,
 }
 
 /// [`bravebot_agent::git::checkout::Size`] as it is written down.
@@ -1020,6 +1024,10 @@ impl StoredCheckout {
                 whole: size.whole,
             }),
             applied: checkout.applied,
+            never_held: checkout
+                .never_held
+                .as_ref()
+                .map(|paths| paths.iter().cloned().collect()),
         }
     }
 
@@ -1041,6 +1049,10 @@ impl StoredCheckout {
                 whole: size.whole,
             }),
             applied: self.applied,
+            never_held: self
+                .never_held
+                .as_ref()
+                .map(|paths| paths.iter().cloned().collect()),
         })
     }
 }
@@ -1674,6 +1686,9 @@ pub struct StoredBackup {
     /// kept whole and whose contents are kept without the project's trust map vouching for them.
     #[serde(default)]
     pub kept: bool,
+    /// The permission bits the file had, so a rewind that makes it again keeps it executable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u32>,
 }
 
 /// The word for a path the turn created, so a rewind removes it again.
@@ -1803,6 +1818,7 @@ impl StoredRewind {
                         Before::Bytes(_) | Before::NotKept => (NOT_KEPT, None),
                     };
                     StoredBackup {
+                        mode: backup.mode,
                         path,
                         before: before.to_string(),
                         captured_trust: Some(
@@ -1857,6 +1873,7 @@ impl StoredRewind {
             for path in coverage.paths {
                 if !wrote_over.iter().any(|backup| backup.path == path) {
                     wrote_over.push(StoredBackup {
+                        mode: None,
                         path,
                         before: NOT_KEPT.into(),
                         captured_trust: None,
@@ -1918,6 +1935,7 @@ impl StoredRewind {
                         false => (was, false),
                     };
                     Backup {
+                        mode: held.mode,
                         captured_trust: if held.captured_trust.as_deref() == Some(TRUSTED) {
                             Integrity::Trusted
                         } else {
@@ -9903,6 +9921,7 @@ mod tests {
 
         let point = a_stored_point(vec![
             StoredBackup {
+                mode: None,
                 kept: false,
                 captured_trust: None,
                 path: "notes.md".to_string(),
@@ -9910,6 +9929,7 @@ mod tests {
                 bytes: None,
             },
             StoredBackup {
+                mode: None,
                 kept: false,
                 captured_trust: None,
                 path: "draft.md".to_string(),
@@ -9917,6 +9937,7 @@ mod tests {
                 bytes: Some("not base64 at all !!".to_string()),
             },
             StoredBackup {
+                mode: None,
                 kept: false,
                 captured_trust: None,
                 path: "made.md".to_string(),
@@ -10074,6 +10095,7 @@ mod tests {
                 (Some("future-label"), Integrity::Untrusted),
             ] {
                 let mut stored = a_stored_point(vec![StoredBackup {
+                    mode: None,
                     kept: false,
                     path: "file".into(),
                     before: BYTES.into(),
@@ -10096,11 +10118,39 @@ mod tests {
         }
     }
 
+    /// CHECKOUT-14. The permission bits a backup kept are written with its point and survive a
+    /// resume, and a record from before they were written reads as holding none.
+    #[test]
+    fn a_backups_permission_bits_survive_a_resume() {
+        let mut point = a_stored_point(vec![])
+            .into_point_with_state(Path::new("/work"), Some(Path::new("/state")));
+        point.backups = vec![bravebot_agent::workspace::Backup {
+            mode: Some(0o755),
+            captured_trust: Integrity::Trusted,
+            path: "/work/run.sh".into(),
+            was: bravebot_agent::workspace::Before::Bytes(b"original".to_vec()),
+            kept: false,
+        }];
+        let stored =
+            StoredRewind::of_with_state(&point, Path::new("/work"), Some(Path::new("/state")));
+        let mut encoded = serde_json::to_value(&stored).unwrap();
+        let read: StoredRewind = serde_json::from_value(encoded.clone()).unwrap();
+        let point = read.into_point_with_state(Path::new("/work"), Some(Path::new("/state")));
+        assert_eq!(point.backups[0].mode, Some(0o755));
+        encoded["wrote_over"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("mode");
+        let old: StoredRewind = serde_json::from_value(encoded).unwrap();
+        assert_eq!(old.into_point(Path::new("/work")).backups[0].mode, None);
+    }
+
     /// RECALL-5. A write into the fact and rule stores survives a resume whole, and a record from
     /// before the marker reads as an ordinary backup.
     #[test]
     fn a_kept_store_backup_survives_a_resume_and_an_old_record_reads_as_ordinary() {
         let stored = a_stored_point(vec![StoredBackup {
+            mode: None,
             kept: true,
             path: "/state/facts/a.md".into(),
             before: BYTES.into(),
@@ -10170,6 +10220,7 @@ mod tests {
             ("target.txt", true),
         ] {
             let stored = a_stored_point(vec![StoredBackup {
+                mode: None,
                 kept: false,
                 path: path.into(),
                 before: BYTES.into(),
@@ -10204,6 +10255,7 @@ mod tests {
             "relative.txt",
         ] {
             let stored = a_stored_point(vec![StoredBackup {
+                mode: None,
                 kept: true,
                 path: path.into(),
                 before: BYTES.into(),
@@ -10220,6 +10272,7 @@ mod tests {
         }
         for path in ["/state/AGENTS.md", "/state/projects/abc/rules.md"] {
             let stored = a_stored_point(vec![StoredBackup {
+                mode: None,
                 kept: true,
                 path: path.into(),
                 before: BYTES.into(),
@@ -10266,6 +10319,7 @@ mod tests {
             (lands.with_file_name("other.md"), false),
         ] {
             let stored = a_stored_point(vec![StoredBackup {
+                mode: None,
                 kept: true,
                 path: path.display().to_string(),
                 before: BYTES.into(),
@@ -10310,6 +10364,7 @@ mod tests {
         }
         for (path, believed) in cases {
             let stored = a_stored_point(vec![StoredBackup {
+                mode: None,
                 kept: true,
                 path: path.display().to_string(),
                 before: BYTES.into(),
@@ -10352,6 +10407,7 @@ mod tests {
             let mut point =
                 a_stored_point(vec![]).into_point_with_state(Path::new("/work"), Some(state));
             point.backups = vec![bravebot_agent::workspace::Backup {
+                mode: None,
                 captured_trust: Integrity::Trusted,
                 path: path.into(),
                 was: bravebot_agent::workspace::Before::Bytes(held.clone().into_bytes()),

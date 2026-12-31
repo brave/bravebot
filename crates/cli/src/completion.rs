@@ -90,6 +90,7 @@ const FLAGS: &[Flag] = &[
     flag("sandbox-deny-write", None, true),
     flag("log-level", None, true),
     flag("agent", None, true),
+    flag("agents", None, true),
     flag("layout", None, true),
     flag("issue", None, true),
     flag("pr", None, true),

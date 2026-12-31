@@ -1749,8 +1749,8 @@ its first question could not reach.
 `--safe` starts a session, a resumed session, a session in lines or a one-shot run that does not read
 the person's hooks, skills, delegate definitions, MCP server requests or `AGENTS.md`, in the
 person's own directory or in the project. The program's own skills and delegate kinds stay. What
-the command line itself names stays too: the model, `--system-prompt`, `--append-system-prompt` and
-`--settings`. Sign-in, the model, permission rules, the trust map and credential protection apply
+the command line itself names stays too: the model, `--system-prompt`, `--append-system-prompt`,
+`--settings` and the definitions of `--agents` (CLI-50). Sign-in, the model, permission rules, the trust map and credential protection apply
 as they do without the flag, so the flag only removes. Once, before the first turn, it says what was
 not loaded.
 
@@ -1767,6 +1767,7 @@ what it leaves out is permission: nothing is added to what the planner may do.
 `verified-by: bravebot_cli::running::a_safe_session_sends_no_agents_file_from_its_checkout_a_plain_one_sends`
 `verified-by: bravebot_cli::main::the_safe_flag_is_taken_out_wherever_it_appears`
 `verified-by: bravebot_agent::safe::a_safe_session_carries_no_stale_sentence_from_the_projects_agents_file`
+`verified-by: bravebot_agent::safe::a_safe_session_keeps_only_the_definitions_of_the_command_line`
 
 <a id="CLI-23"></a>
 ### CLI-23: `auth status` says whether a sign-in is usable, and its exit status says it too
@@ -2745,7 +2746,8 @@ and reads none of the words of `call`. The approval is for that one call. The ne
 new `permission` event with an id of its own, nothing is remembered for the series, and nothing is
 recorded in the trust map or the permission rules. It is declined when stdin closes or the turn is
 stopped while it waits, and a decline ends the run on the status for a refusal as it does in any
-run nobody can ask. A write to a protected path or to which the credential scan found a value, a run that redirects into
+run nobody can ask. A write to a protected path or to which the credential scan found a value, a
+removal of a file ([CHECKOUT-14](checkouts.md#CHECKOUT-14)), a run that redirects into
 a protected path, and a run that asks for credential scopes or to run unconfined, are not put: the
 program's yes does not
 stand in for what accepting edits also leaves refused. A run line or a fetch URL that carries a value
@@ -3841,3 +3843,37 @@ status or a model's report would let content nobody vouched for decide the answe
 `bravebot --recipe <name> [name=value ...]` runs a stored recipe in place of a planned run.
 [recipes.md](recipes.md) says what it refuses, who approves the plan, and that it asks for no
 missing input.
+
+<a id="CLI-50"></a>
+### CLI-50: `--agents` gives definitions to a session or a run, and is refused where `--agent` is
+
+`--agents <json|path>` applies to a session, a resumed session, a session in lines and a one-shot
+run. What an entry may hold, what it outranks and how its file is held are
+[ADDRESS-16](addressing-a-definition.md#ADDRESS-16). The flag is taken out of the arguments before
+anything dispatches on them, and if it is given twice the last value is used.
+
+It ends the run on the status CLI-6 gives an argument, before any turn and on the result of a
+`--json` run, when no value follows it, when the value is blank or opens with `-`, when the file
+cannot be read or is not a file, and when an entry is bad. It is refused beside every command
+`--agent` is refused beside, with `--mode manifest`, with `--layout` and on a deep link, and `/bg`
+refuses to move such a session, since the process it would start is given no `--agents`.
+
+The line that resumes a session started with it repeats the flag, since a session addressed to one of
+its definitions is not found without it. Where the session moved and the absolute path of the file
+is not text, the line leaves the flag off and says so. herdr is sent no command to reopen such a
+session ([HERDR-10](herdr.md#HERDR-10)).
+
+`verified-by: bravebot_cli::resume_flags::an_agents_file_in_a_directory_that_is_not_text_is_left_off`
+`verified-by: bravebot_cli::running::a_run_given_a_bad_entry_exits_before_the_first_turn`
+`verified-by: bravebot_cli::given_agents::the_flag_is_taken_out_and_the_last_value_is_used`
+`verified-by: bravebot_cli::given_agents::a_flag_with_no_value_is_refused`
+`verified-by: bravebot_cli::given_agents::a_value_that_cannot_be_used_is_refused`
+`verified-by: bravebot_cli::given_agents::the_flag_is_refused_beside_a_command_that_starts_no_session`
+`verified-by: bravebot_cli::main::a_manifest_run_is_refused_the_flags_it_cannot_take_in_order`
+`verified-by: bravebot_cli::running::a_manifest_run_given_agents_is_refused`
+`verified-by: bravebot_cli::layout_flag::a_line_that_is_not_a_bare_start_is_refused_naming_both_flags`
+`verified-by: bravebot_cli::resume_flags::an_agents_value_is_repeated_and_its_file_made_absolute`
+`verified-by: bravebot_cli::resume_line::a_session_started_with_agents_prints_the_flag_on_the_line`
+`verified-by: bravebot_cli::resume_line::a_session_given_agents_is_neither_reopened_by_herdr_nor_handed_over`
+`verified-by: bravebot_cli::running::bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal`
+`verified-by: bravebot_cli::running::a_link_that_asks_for_more_or_is_switched_off_starts_nothing`

@@ -156,13 +156,15 @@ const TAKES_NO_DIRECTORY = [
   // the question it answers.
   'shared-skills.reply',
   'permissions.list', 'permissions.check', 'permissions.revoke', 'memory.list',
-  'doctor', 'changelog.read', 'window.title', 'schedule.command', 'schedule.list', 'schedule.pause', 'schedule.resume', 'schedule.clear', 'schedule.run', 'loop.command', 'after.command', 'loops.list', 'hooks.inspect', 'language.get', 'language.set', 'usage_ping.get', 'usage_ping.set',
+  'doctor', 'changelog.read', 'window.title', 'schedule.command', 'schedule.list', 'schedule.pause', 'schedule.resume', 'schedule.clear', 'schedule.run', 'loop.command', 'watch.command', 'after.command', 'loops.list', 'hooks.inspect', 'language.get', 'language.set', 'usage_ping.get', 'usage_ping.set',
   'usage_ping.notice_due', 'usage_ping.mark_notice_shown', 'crash_reports.get', 'crash_reports.set',
   'crash_reports.notice_due', 'crash_reports.mark_notice_shown', 'tip_of_the_day.get', 'tip_of_the_day.set', 'connectors.list', 'connectors.disconnect',
   'connectors.remove',
   // Name an installed plugin, or the job and question an answer is for.
   'plugins.list', 'plugins.enable', 'plugins.disable', 'plugins.remove', 'plugins.update', 'plugins.reply', 'plugins.cancel',
   'settings.inspect', 'watches.list', 'watches.add', 'watches.stop', 'update.status',
+  // Name the open session, and a checkout by the id the bridge listed it under.
+  'checkouts.list', 'checkouts.diff', 'checkouts.apply',
   'accounts.list', 'accounts.signOut', 'effort.set',
   // Names the open session, whose project the bridge reads the settings of, and a model.
   'models.startOn',

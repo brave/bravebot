@@ -504,6 +504,7 @@ fn an_undo_after_an_add_puts_back_a_file_in_the_folder() {
         state
             .rewind
             .keep_backups(vec![bravebot_agent::workspace::Backup {
+                mode: None,
                 path: written.clone(),
                 was: bravebot_agent::workspace::Before::Bytes(b"original".to_vec()),
                 captured_trust: bravebot_core::label::Integrity::Trusted,

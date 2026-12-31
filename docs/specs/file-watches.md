@@ -18,6 +18,14 @@ governs:
   - crates/agent/src/tools.rs
   - crates/agent/src/tools/offered.rs
   - crates/agent/src/workspace.rs
+  - crates/ui-bridge/src/watch_command.rs
+  - crates/ui-bridge/src/bridge.rs
+  - ui/src/shared/watch.ts
+  - ui/src/renderer/staging.ts
+  - ui/src/renderer/use-turn.ts
+  - ui/src/renderer/transcript.ts
+  - ui/src/main/index.ts
+  - ui/src/main/sanitise.ts
 documented-by: docs/website/docs/using/watches.md
 ---
 
@@ -463,7 +471,11 @@ one write.
 the rest of the line, taken whole so a path with spaces works, with one leading `@` removed. A bare
 number is not read as a path, since it is almost always `/watch stop <n>` mistyped, and a path with
 a control character is not read at all. A path starting with `~` is armed as the absolute path it
-stands for, as a turn's is ([FSWATCH-7](#FSWATCH-7)).
+stands for, as a turn's is ([FSWATCH-7](#FSWATCH-7)). A file dropped onto the line stands for its
+own path, relative to the working directory where the file is inside it and absolute otherwise, in
+the terminal and in the desktop window ([DROP-12](dropping.md#DROP-12)). A relative one the command
+would read as something else, such as `@types/notes.md`, `stop it/notes.md` or a file named `3`, is
+written from `./`.
 
 The gate is the first look every later pass takes ([FSWATCH-7](#FSWATCH-7)), asked the same way: a
 path inside the working directory is reached, a path outside it is reached only under bypass in a
@@ -510,10 +522,33 @@ channel opened on a path nobody named.
 `verified-by: bravebot_tui::state::tests::a_person_arming_a_ninth_watch_is_refused`
 `verified-by: bravebot_tui::app::tests::loops_and_goals::typing_watch_on_a_path_already_watched_arms_nothing_new`
 `verified-by: bravebot_agent::watch::watching_does_not_match_a_relative_watch_armed_under_another_directory`
+`verified-by: bravebot_agent::watch::a_person_asking_for_a_watch_is_answered_with_what_came_of_it`
 `verified-by: bravebot_agent::watch::a_path_is_armable_unless_empty_or_holding_a_control_character`
 `verified-by: bravebot_tui::state::tests::a_path_the_person_cannot_reach_is_refused_and_said_so`
 `verified-by: bravebot_tui::state::tests::a_watch_the_person_armed_is_listed_as_armed_by_them`
 `verified-by: bravebot_tui::status::the_report_says_a_watch_was_armed_by_the_person`
+`verified-by: bravebot_ui_bridge::watch_command_tests::a_typed_path_arms_a_watch_by_the_person`
+`verified-by: bravebot_ui_bridge::watch_command_tests::the_bare_word_lists_the_watches_or_says_there_are_none`
+`verified-by: bravebot_ui_bridge::watch_command_tests::the_bare_word_lists_a_watch_a_turn_armed_with_its_turn`
+`verified-by: bravebot_ui_bridge::watch_command_tests::stop_ends_the_numbered_watch_and_says_where_there_is_none`
+`verified-by: bravebot_ui_bridge::watch_command_tests::a_path_already_watched_arms_nothing_new`
+`verified-by: bravebot_ui_bridge::watch_command_tests::a_directory_is_refused`
+`verified-by: bravebot_ui_bridge::watch_command_tests::a_path_out_of_reach_is_refused`
+`verified-by: bravebot_ui_bridge::watch_command_tests::a_file_in_an_added_directory_is_armed`
+`verified-by: bravebot_ui_bridge::watch_command_tests::a_ninth_watch_is_refused_as_full`
+`verified-by: bravebot_ui_bridge::watch_command_tests::under_a_loop_arming_is_refused_and_names_loop_stop`
+`verified-by: bravebot_ui_bridge::watch_command_tests::under_a_goal_arming_is_refused_and_names_goal_clear`
+`verified-by: bravebot_ui_bridge::watch_command_tests::arming_waits_for_the_turn_in_flight_while_list_and_stop_answer`
+`verified-by: bravebot_ui_bridge::watch_command_tests::arming_waits_while_a_worker_holds_the_state`
+`verified-by: bravebot_ui_bridge::watch_command_tests::arming_waits_for_compaction`
+`verified-by: bravebot_ui_bridge::watch_command_tests::arming_waits_for_the_goals_check`
+`verified-by: bravebot_ui_bridge::watch_command_tests::arming_waits_for_the_trust_question`
+`verified-by: bravebot_ui_bridge::watch_command_tests::arming_waits_for_the_settings_question`
+`verified-by: bravebot_ui_bridge::watch_command_tests::a_dropped_file_is_armed_at_its_own_path_and_a_malformed_list_is_refused`
+`verified-by: bravebot_agent::watch::a_path_the_parser_would_read_as_something_else_is_written_from_the_directory`
+`verified-by: bravebot_tui::app::tests::dropping::a_file_dropped_onto_a_watch_line_is_watched_at_its_own_path`
+`verified-by: bravebot_ui_bridge::watch_command_tests::an_unreadable_argument_says_what_the_command_takes`
+`verified-by: bravebot_ui_bridge::watch_command_tests::the_commands_an_answer_names_come_beside_its_lines`
 
 ## Open questions
 

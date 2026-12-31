@@ -472,6 +472,8 @@ enum Worktree {
 struct Walk<'a> {
     root: &'a Path,
     tracked: HashSet<Vec<u8>>,
+    /// The names in `tracked` that the index holds unconflicted and not as a submodule.
+    tracked_files: HashSet<Vec<u8>>,
     tracked_dirs: HashSet<Vec<u8>>,
     ignore: gix_ignore::Search,
     attributes: Attributes,
@@ -619,7 +621,13 @@ impl Walk<'_> {
                 continue;
             }
             if kind == Listing::Directory {
-                if !probe && self.tracked.contains(&key) {
+                // A directory standing where a tracked file was holds untracked files, which
+                // `git status -uall` names. A submodule's directory is its own repository's to
+                // list.
+                if !probe
+                    && self.tracked.contains(&key)
+                    && (self.mode != Untracked::All || !self.tracked_files.contains(&key))
+                {
                     continue;
                 }
                 if !probe && self.tracked_dirs.contains(&key) {
@@ -1200,6 +1208,7 @@ pub(super) fn answer(
     let mut walk = Walk {
         root,
         tracked: HashSet::new(),
+        tracked_files: HashSet::new(),
         tracked_dirs: HashSet::new(),
         ignore: gix_ignore::Search::default(),
         attributes: Attributes::default(),
@@ -1211,8 +1220,11 @@ pub(super) fn answer(
         },
         untracked: Vec::new(),
     };
-    for path in tracked.keys() {
+    for (path, entry) in &tracked {
         walk.tracked.insert(walk.key(path));
+        if entry.zero.as_ref().is_some_and(|e| e.mode != MODE_GITLINK) {
+            walk.tracked_files.insert(walk.key(path));
+        }
         let mut at = 0;
         while let Some(slash) = path[at..].iter().position(|b| *b == b'/') {
             walk.tracked_dirs.insert(walk.key(&path[..at + slash]));
@@ -1345,7 +1357,13 @@ pub(super) fn answer(
             match code.as_str() {
                 // A conflict is left for the person.
                 "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => out.listing_partial = true,
-                _ if code.contains('D') => listing.removed.push(path.clone()),
+                // Comparing with a commit, a path it does not hold was never there to delete, as
+                // one added to the index and deleted again (CHECKOUT-14).
+                _ if code.contains('D') => {
+                    if repo.base.is_none() || head.contains_key(path.as_bytes()) {
+                        listing.removed.push(path.clone());
+                    }
+                }
                 _ => listing.changed.push(path.clone()),
             }
         }

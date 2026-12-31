@@ -187,6 +187,7 @@ cli-option-log-level =
     How much of a failure's shape is written to the diagnostic log: error (the default), info or debug.
     Hosts, statuses and counts only, never content; an incognito session writes none
 cli-option-agent = Address every turn to this definition, as /agent does for one
+cli-option-agents = Definitions for this run only, as a JSON object of name to definition, or a file holding one
 cli-option-layout = Open the interface in this layout, one of { $names }. The bots layout begins with no session
 cli-option-issue = Give the session it opens this issue link, as /issue does
 cli-option-pr = Give the session it opens this pull request link, as /pr does
@@ -310,6 +311,29 @@ cli-agent-not-for-a-command =
 cli-agent-not-with-a-manifest =
     --agent does not go with --mode manifest: a manifest run plans every step before any runs,
     and a definition is addressed a turn at a time
+cli-agents-needs-a-value = --agents requires a JSON object of definitions, or the path of a file holding one
+cli-agents-not-for-a-command =
+    --agents gives definitions to a session or a task, and { $command } starts neither
+cli-agents-not-with-a-manifest =
+    --agents does not go with --mode manifest: a manifest run plans every step before any runs,
+    and it neither addresses nor spawns a definition
+cli-agents-unreadable = --agents { $path } could not be read: { $problem }
+cli-agents-not-a-file = --agents { $path } is not a file
+cli-agents-file-writable = --agents { $path } is in a directory a command may write, which this platform cannot hold that one file back from; name a file outside the working and added directories, or give the definitions on the command line
+# The sentences below refuse the value of --agents. A definition is what --agents calls one entry,
+# written "--agents reviewer", and a key is one of its JSON keys, left as written. The problem is the
+# JSON parser's own sentence.
+agents-given-not-json = --agents is not JSON: { $problem }
+agents-given-not-an-object = --agents takes a JSON object of name to definition
+agents-given-no-name = --agents has an entry with an empty name, or one with space at an end or a line break in it
+agents-given-entry-not-an-object = { $definition } was refused: it is not a JSON object
+agents-given-value = { $definition } was refused: { $key } does not take a value of that JSON type
+agents-given-name-key = { $definition } was refused: the name of an entry is its key, so it takes no name key
+# $key is a typed key whose value is a JSON array, such as "writes". Spaces and commas separate names,
+# so an element holding one would be read as two.
+agents-given-not-one-name = { $definition } was refused: { $key } has an array element that is not read as one name, as one holding a space or a comma is not
+# "memory" and "isolation" are the values of $key, typed keys.
+agents-given-needs-a-path = { $definition } was refused: { $key } needs a file on disk, which an entry of --agents does not have
 # The flag is --system-prompt or --append-system-prompt, as typed.
 cli-system-prompt-needs-text = { $flag } requires the text to use
 # The flag is --system-prompt or --append-system-prompt, and the command one of this program's own
@@ -598,6 +622,7 @@ cli-resume-moved = This session moved to { $directory }. Resume it from there wi
 # the directory the session started in, and where a name of that directory has a * or ? in it, the same
 # path written out in full reads that character as a wildcard, which no spelling can prevent.
 cli-resume-entry-not-carried = Not carried: { $flag } { $value }, because the directory this session started in has a * or ? in its name, and no spelling of the entry names the same place from another directory.
+cli-resume-agents-not-carried = Not carried: --agents { $value }, because the name of the directory this session started in is not text, so the file's full path cannot be written here.
 
 
 ## Reporting configuration and confinement
@@ -908,8 +933,9 @@ doctor-skill-keys-unread =
         [one] { $skill } declares { $keys }, which nothing here reads
        *[other] { $skill } declares { $keys }, none of which anything here reads
     }
-# A key a delegate definition declared that nothing here reads. The definition is its file's path and
-# the keys are that file's own words, joined with a comma, both from a source somebody vouched for.
+# A key a delegate definition declared that nothing here reads. The definition is its file's path, or
+# "--agents reviewer" for an entry of that flag, and the keys are its own words, joined with a comma,
+# both from a source somebody vouched for.
 doctor-definition-keys-unread =
     { $count ->
         [one] { $definition } declares { $keys }, which nothing here reads
@@ -3366,9 +3392,12 @@ prompt-too-long-to-approve = This is too long to approve. Answer no.
 ## Approving a write
 
 write-title = approve this write?
+# The title of the same question where it deletes a file.
+write-remove-title = delete this file?
 write-create = Create
 write-overwrite = Overwrite
 write-edit = Edit
+write-remove = Delete
 write-tally = +{ $added } -{ $removed }
 write-too-large-to-show =
     the change is too large to show: { $added } lines replace { $removed }
@@ -3396,6 +3425,8 @@ write-since-checkout =
 write-line-endings-kept = line endings: { $ending } kept
 write-line-endings-changed = line endings: { $from } to { $to }
 write-line-endings-new = line endings: { $ending }
+# Stands where the lines of a file to be deleted would be, where they cannot be shown.
+write-remove-not-text = (the file is not UTF-8 text or could not be read, so what it holds is not shown here)
 write-unchanged = { $count ->
     [one] … { $count } unchanged line
    *[other] … { $count } unchanged lines
@@ -3413,6 +3444,9 @@ write-always = always this session
 write-remember = remember it
 write-edit-first = edit it first
 write-no = leave it alone
+# The same two answers where the question deletes a file.
+write-remove-yes = delete it
+write-remove-no = keep it
 
 
 ## Approving a command
@@ -6022,6 +6056,27 @@ desktop-loop-stop-which = { $count ->
 desktop-loop-stop-or = { $some } or { $last }
 desktop-loop-no-such = No loop is numbered { $number }. Type /loop to list what is running.
 desktop-loop-stopped-numbered = Loop { $number } stopped.
+# The answers to `/watch` typed in the window (FSWATCH-13). They carry the same facts as the
+# terminal's `watch-*` sentences.
+desktop-watch-armed =
+    Watch { $number } is on { $path }. When the file is changed, removed or created, a turn starts in this chat and may use model credits. /watch lists the watches, and /watch stop { $number } ends this one.
+desktop-watch-listed = Watch { $number }: { $path } · armed by turn { $turn } · { $left } left
+desktop-watch-listed-by-you = Watch { $number }: { $path } · added by you · { $left } left
+desktop-watch-none =
+    Nothing is being watched. /watch <path> watches a file, as a turn does when you ask to be told about one, and /watch stop <number> ends a watch.
+desktop-watch-stopped = Watch { $number } stopped.
+desktop-watch-no-such = No watch is numbered { $number }. Type /watch to list the active ones.
+desktop-watch-already = Watch { $number } is already on { $path }.
+desktop-watch-refused-directory = No watch was added on { $path }. It is a directory, and a watch is on one file.
+desktop-watch-refused-unreachable = No watch was added on { $path }. This chat cannot reach that path.
+desktop-watch-full =
+    No watch was added. { $count } watches are already active, which is as many as a chat keeps. Type /watch stop <number> to end one.
+desktop-watch-refused-under-a-loop =
+    No watch was added. A loop is running, and a chat does one thing at a time that happens without anybody typing. /loop stop ends the loop.
+desktop-watch-refused-under-a-goal =
+    No watch was added. This chat is working towards a goal, and it does one thing at a time. /goal clear ends the goal.
+desktop-watch-command-takes =
+    /watch lists what this chat is watching, /watch <path> watches that file, and /watch stop <number> ends the watch with that number.
 desktop-after-needs-a-delay = /after needs a delay and something to send, as in /after 5m check the deploy.
 desktop-after-started =
     Sending once in { $delay } as loop { $number }. /loop stop { $number } cancels it, and so does Stop or closing the chat.
@@ -6243,6 +6298,7 @@ checkouts-command-takes =
 # Followed by a line for each file, as the write gate worded it.
 checkouts-applied = files from checkout { $id } were brought back:
 checkouts-not-applied = nothing from checkout { $id } was brought back:
+checkouts-applied-not-rewound = /undo does not cover these files, since there is no turn it can go back to.
 checkouts-removed = checkout { $id } at { $path } is removed
 checkouts-not-removed = checkout { $id } at { $path } could not be removed, and is still kept
 checkouts-worked-from =
@@ -6965,9 +7021,9 @@ delegate-goal-with-answer = { $definition } loaded with no goal: a definition th
 # A definition's answer line is not a shape the result-shape grammar reads, so the definition loaded
 # with no answer shape. The definition is its file's path. "answer" is the key and stays as it is.
 delegate-answer-not-a-shape = { $definition } loaded with no answer shape: its answer line is not a shape of fields, each an enum, a number or integer in a range, a boolean, an id, or a short list of these
-# A definition outside the person's own ~/.bravebot/agents (a plugin's or the project's) declared an
-# answer shape, so the file did not load. The definition is its file's path. "answer" and the path
-# are typed and stay as they are.
+# A definition outside the person's own ~/.bravebot/agents (a plugin's, the project's or an entry of
+# --agents) declared an answer shape, so it did not load. The definition is its file's path, or for an
+# entry "--agents " and its name. "answer" and the path are typed and stay as they are.
 delegate-answer-not-owned = { $definition } was skipped: an answer shape is read only from a definition in ~/.bravebot/agents
 # A definition outside the person's own ~/.bravebot/agents (a plugin's or the project's) had an
 # "acp" line, which hands a task to an external agent, so the file did not load. The definition is
@@ -8422,6 +8478,7 @@ phone-card-lent = Asks to be lent
 phone-intent-create = Create a file
 phone-intent-overwrite = Replace a file
 phone-intent-edit = Edit a file
+phone-intent-remove = Delete a file
 phone-write-path = Path
 phone-write-effect = Effect
 phone-write-effect-existing = Changes a file that exists

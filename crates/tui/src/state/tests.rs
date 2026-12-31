@@ -5519,12 +5519,26 @@ fn a_path_that_cannot_be_looked_at_is_refused_and_said_so() {
     );
 }
 
+/// A scratch project with `notes.md` in it, and the trust map a session there opens with.
+fn a_project_to_watch() -> (
+    tempfile::TempDir,
+    bravebot_agent::workspace::Workspace,
+    bravebot_core::trust::TrustStore,
+) {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(project.path().join("notes.md"), "notes").unwrap();
+    let workspace = bravebot_agent::workspace::Workspace::new(project.path()).unwrap();
+    let trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    (project, workspace, trust)
+}
+
 /// A watch the person typed is the same watch a turn arms: its fire is the driver's sentence
 /// and begins a turn.
 #[test]
 fn a_person_arms_a_watch_and_it_fires_like_any_other() {
+    let (_project, workspace, trust) = a_project_to_watch();
     let mut s = session();
-    s.arm_watch_by_person("notes.md", ARMED_IN, saw("first"));
+    s.arm_watch_by_person(&workspace, &trust, "notes.md");
     assert!(
         s.transcript
             .iter()
@@ -5544,6 +5558,7 @@ fn a_person_arms_a_watch_and_it_fires_like_any_other() {
 /// silence, and the note names the command that clears it.
 #[test]
 fn a_person_cannot_arm_a_watch_under_a_loop_or_a_goal_and_is_told_how_to_clear_it() {
+    let (_project, workspace, trust) = a_project_to_watch();
     let mut under_a_loop = session();
     under_a_loop.start_loop(
         crate::loops::request("5m watch"),
@@ -5551,7 +5566,7 @@ fn a_person_cannot_arm_a_watch_under_a_loop_or_a_goal_and_is_told_how_to_clear_i
         Vec::new(),
         NamesFrom::nothing(),
     );
-    under_a_loop.arm_watch_by_person("notes.md", ARMED_IN, saw("first"));
+    under_a_loop.arm_watch_by_person(&workspace, &trust, "notes.md");
     assert!(under_a_loop.watches().is_empty());
     assert!(under_a_loop.looping().is_some(), "the person's loop ended");
     let said = t!(watch_refused_under_a_loop);
@@ -5566,7 +5581,7 @@ fn a_person_cannot_arm_a_watch_under_a_loop_or_a_goal_and_is_told_how_to_clear_i
 
     let mut under_a_goal = session();
     under_a_goal.start_goal("cargo test exits 0".to_string());
-    under_a_goal.arm_watch_by_person("notes.md", ARMED_IN, saw("first"));
+    under_a_goal.arm_watch_by_person(&workspace, &trust, "notes.md");
     assert!(under_a_goal.watches().is_empty());
     assert!(under_a_goal.goal.is_some(), "the person's goal ended");
     let said = t!(watch_refused_under_a_goal);
@@ -5583,13 +5598,14 @@ fn a_person_cannot_arm_a_watch_under_a_loop_or_a_goal_and_is_told_how_to_clear_i
 /// The cap holds for the person as for a turn.
 #[test]
 fn a_person_arming_a_ninth_watch_is_refused() {
+    let (_project, workspace, trust) = a_project_to_watch();
     let mut s = session();
     for n in 0..watch::MAX_LIVE {
-        s.arm_watch_by_person(&format!("{n}.md"), ARMED_IN, saw("first"));
+        s.arm_watch_by_person(&workspace, &trust, &format!("{n}.md"));
     }
     assert_eq!(s.watches().len(), watch::MAX_LIVE);
 
-    s.arm_watch_by_person("ninth.md", ARMED_IN, saw("first"));
+    s.arm_watch_by_person(&workspace, &trust, "ninth.md");
     assert_eq!(s.watches().len(), watch::MAX_LIVE);
     assert!(
         s.transcript
@@ -5603,8 +5619,9 @@ fn a_person_arming_a_ninth_watch_is_refused() {
 /// person typed rather than a turn's request.
 #[test]
 fn a_path_the_person_cannot_reach_is_refused_and_said_so() {
+    let (_project, workspace, trust) = a_project_to_watch();
     let mut s = session();
-    s.arm_watch_by_person("/elsewhere/gone.md", ARMED_IN, watch::Looked::OutOfReach);
+    s.arm_watch_by_person(&workspace, &trust, "/elsewhere/gone.md");
     assert!(s.watches().is_empty());
     assert!(
         s.transcript
@@ -5771,8 +5788,9 @@ fn a_session_with_no_watch_says_so_when_asked() {
 /// turn 0" names a turn that never ran (FSWATCH-10).
 #[test]
 fn a_watch_the_person_armed_is_listed_as_armed_by_them() {
+    let (_project, workspace, trust) = a_project_to_watch();
     let mut s = session();
-    s.arm_watch_by_person("notes.md", ARMED_IN, saw("first"));
+    s.arm_watch_by_person(&workspace, &trust, "notes.md");
     s.report_watches();
     let listed = s
         .transcript
@@ -5996,6 +6014,7 @@ fn the_checkouts_report_names_what_was_done_in_each() {
 
     let idle = SessionCheckout {
         applied: false,
+        never_held: Default::default(),
         id: "c1".into(),
         path: "/state/checkouts/work/c1".into(),
         repository: "/work/.git".into(),
@@ -6007,6 +6026,7 @@ fn the_checkouts_report_names_what_was_done_in_each() {
     };
     let written = SessionCheckout {
         applied: false,
+        never_held: Default::default(),
         id: "c2".into(),
         path: "/state/checkouts/work/c2".into(),
         worked_in: true,
@@ -6018,6 +6038,7 @@ fn the_checkouts_report_names_what_was_done_in_each() {
     };
     let ran = SessionCheckout {
         applied: false,
+        never_held: Default::default(),
         id: "c3".into(),
         path: "/state/checkouts/work/c3".into(),
         worked_in: true,
@@ -6073,6 +6094,7 @@ fn the_checkouts_report_says_what_each_takes_and_whether_it_is_pushed() {
     const MEGABYTE: u64 = 1024 * 1024;
     let checkout = |id: &str, size: Option<Size>| SessionCheckout {
         applied: false,
+        never_held: Default::default(),
         id: id.into(),
         path: format!("/state/checkouts/work/{id}").into(),
         repository: "/work/.git".into(),

@@ -410,6 +410,31 @@ typescript-language-server runs the `tsserver.js` in the nearest `typescript/lib
 each directory above it, before its own copy, so what starts is the project's TypeScript. pyright
 runs the `python3` on `PATH` without `-S`, so the `.pth` files of that interpreter's environment run
 when it starts, and with the project's virtual environment active those come from its dependencies.
+`ty` is asked about in the same terms as pyright for the reason the Known costs give: this
+repository has not established what running it does on its own, and asking as if it were any other
+table binary is the honest alternative to asking as though it ran nothing.
+
+**Python's table names two binaries, tried in a fixed order, and the one found decides the
+session.** `pyright-langserver` is tried first; `ty server` is tried where it is not found on
+`PATH`. The lookup is the one every unconfined program gets: a `PATH` directory a confined stage
+may write is not searched, for either name, so a server found only there is not installed. Whichever
+answers is approved and started exactly as a single-candidate language's binary is, with the prompt
+naming the one just found: a person with only `ty` installed is asked about `ty` and its arguments,
+not told Python has no server. With neither found, the report [LSP-6](#LSP-6) gives names both, so
+installing either is enough to fix it. Every other language has exactly one binary in the table.
+
+**Resolving decides the server once per session, and a candidate's binary disappearing afterwards
+does not reopen the question.** [LSP-8](#LSP-8) already keeps one server per language for the life
+of a session; Python having two candidates does not add a second decision later in the session, only
+a wider one the first time a Python question is asked. Once Pyright or `ty` has started and been
+approved, every later Python question in that session answers from that process, whatever a fresh
+look at `PATH` would now find: `ty` leaving the `PATH` that started it, with Pyright appearing in its
+place, does not make the session switch to Pyright, and Pyright reappearing does not replace a `ty`
+that is already running. A candidate that resolved and then could not actually be launched, the
+ordinary gap between a lookup and a spawn, is the launch failure [LSP-6](#LSP-6) already reports for
+any binary; the other candidate is not tried in its place within that same question, since a person
+approved the one just named and nobody was asked about a different one. Only a new start, a fresh
+session asking again, resolves from scratch and may choose differently.
 
 **What does not change, and this is the important half.** The safety property here was never the
 sandbox. It is the label on what comes back: [RUN-4](run.md#RUN-4)'s reasoning applies unchanged, so
@@ -432,6 +457,11 @@ assigns. The server's sentence is not carried at all.
 `verified-by: bravebot_lsp::server::a_server_failure_reports_a_code_and_not_the_servers_words`
 `verified-by: bravebot_lsp::server::the_prompt_says_which_servers_run_build_tooling`
 `verified-by: bravebot_lsp::server::typescript_and_python_servers_are_put_to_a_person_as_running_the_projects_code`
+`verified-by: bravebot_lsp::server::python_resolution_is_pyright_first_then_ty`
+`verified-by: bravebot_lsp::server::ty_is_approved_and_kept_for_the_session_when_pyright_is_absent`
+`verified-by: bravebot_lsp::server::a_candidate_that_vanishes_before_it_can_be_launched_fails_rather_than_trying_the_next_one`
+`verified-by: bravebot_lsp::server::a_candidate_that_failed_to_launch_is_still_the_one_a_later_question_in_the_session_meets`
+`verified-by: bravebot_lsp::server::a_refused_candidate_is_still_the_one_offered_and_is_resolved_again_each_time`
 `verified-by: bravebot_agent::permission_mode::a_language_server_is_answered_unasked_only_by_bypass_with_the_sandbox_off`
 `verified-by: bravebot_agent::permission_mode::a_confirmer_given_no_sandbox_mode_still_puts_the_server_question_in_bypass`
 `verified-by: bravebot_agent::lsp::bypass_with_the_sandbox_off_starts_a_language_server_and_the_trail_names_the_mode`
@@ -506,6 +536,7 @@ nothing to show for it is [RUN-11](run.md#RUN-11)'s problem arriving by another 
 `verified-by: bravebot_lsp::server::a_settled_builtin_server_answers_without_waiting_or_a_partial_claim`
 `verified-by: bravebot_lsp::server::only_a_well_formed_progress_begin_begins_work`
 `verified-by: bravebot_lsp::server::work_a_declared_server_begins_after_settling_makes_the_next_answer_partial`
+`verified-by: bravebot_lsp::server::a_server_launched_as_a_chosen_candidate_settles_by_the_same_generic_rule`
 `verified-by: bravebot_agent::lsp::a_partial_answer_says_so_even_when_quarantined`
 
 <a id="LSP-8"></a>
@@ -533,6 +564,14 @@ every call slower than the search it replaces.
 **Why started lazily.** Most sessions touch one language, and indexing a workspace for a server
 nobody asks about spends a person's CPU on nothing.
 
+**Python having two candidates is one decision, not two servers.** [LSP-5](#LSP-5) tries Pyright and
+then `ty` to decide which binary answers for Python; this clause's "one server per language" is
+about the result of that decision, not about keeping both in reserve. Once one has started, it is
+the server this clause keeps for the session and stops with it. A session never runs a Pyright
+process and a `ty` process for Python at once, and the candidate that did not start is not tried
+again later for the same key: a disappearance that would change which one resolves today changes
+nothing about the one already running.
+
 `verified-by: bravebot_lsp::server::a_server_is_started_once_and_reused`
 `verified-by: bravebot_lsp::server::no_server_starts_until_a_request_needs_one`
 `verified-by: bravebot_lsp::server::a_server_that_ignores_shutdown_is_killed`
@@ -543,6 +582,7 @@ nobody asks about spends a person's CPU on nothing.
 `verified-by: bravebot_agent::lsp::a_turn_that_is_handed_no_set_starts_a_server_of_its_own`
 `verified-by: bravebot_agent::lsp::a_delegate_asks_the_server_its_session_started`
 `verified-by: bravebot_agent::lsp::a_server_a_delegate_started_answers_the_sessions_next_turn`
+`verified-by: bravebot_lsp::server::ty_is_approved_and_kept_for_the_session_when_pyright_is_absent`
 
 <a id="LSP-9"></a>
 ### LSP-9: the capability is separate, and a delegate holds it only by its kind
@@ -970,6 +1010,13 @@ their own merits under [READ-4](read-file.md#READ-4).
   approves one that may run the dependency tree's code as [LSP-5](#LSP-5) describes for the table,
   and nothing here can tell them whether it does. A declaration file that cannot be read, or an
   entry that cannot be used, leaves its extensions unconfigured, and nothing reports it.
+
+- **`ty`'s own startup access is not established, so it is asked about on Pyright's footing rather
+  than its own.** [LSP-5](#LSP-5) says Python's table tries Pyright first and `ty` where Pyright is
+  not found. What pyright's startup runs is measured: the `python3` on `PATH`, and that
+  interpreter's `.pth` files. Nothing here has measured what `ty`'s startup runs, so the prompt
+  tells a person approving it the same thing it tells them approving pyright, which is the honest
+  answer for a table binary and not a claim that the two behave alike.
 
 - **A location is attention, and attention can be steered.** An
   attacker who owns a file in a tree the user vouched for decides which paths and lines come back from a query about

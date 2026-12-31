@@ -41,6 +41,42 @@ pub struct SessionCheckout {
     pub size: Option<crate::git::checkout::Size>,
     /// Whether its files were brought back into the working directory (OPEN-1).
     pub applied: bool,
+    /// The paths the checkout's commit holds and the checkout was never given: those left out as
+    /// it was made, and the deletions carried into it. None of them is offered as a removal
+    /// (CHECKOUT-14). `None` where a record saved earlier does not say, and then no removal is
+    /// offered at all.
+    pub never_held: Option<std::collections::BTreeSet<String>>,
+}
+
+/// How many of the files written in a checkout a row names, the rest being counted.
+const NAMED_A_ROW: usize = 20;
+
+/// What a row says was done in a checkout, decided once for every front end (CHECKOUT-15,
+/// CHECKOUT-24). The names are the ones a planner typed, spelled as a person is shown a name.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Done {
+    /// The first files written, at most twenty.
+    pub named: Vec<String>,
+    /// How many more were written than are named.
+    pub more: usize,
+    /// Writes through a reference, whose paths were not recorded.
+    pub referenced: usize,
+}
+
+impl SessionCheckout {
+    /// What was done in it, or `None` where nothing was recorded done in it.
+    pub fn done(&self) -> Option<Done> {
+        let named = &self.candidates.named;
+        self.worked_in.then(|| Done {
+            named: named
+                .iter()
+                .take(NAMED_A_ROW)
+                .map(|name| crate::confirm::shown_name(name))
+                .collect(),
+            more: named.len().saturating_sub(NAMED_A_ROW),
+            referenced: self.candidates.referenced,
+        })
+    }
 }
 
 /// What the driver recorded doing in a checkout. One record for the delegate's workspace and the
@@ -51,6 +87,7 @@ pub(super) struct Record {
     pub(super) written: Mutex<Candidates>,
     pub(super) size: Mutex<Option<crate::git::checkout::Size>>,
     pub(super) applied: AtomicBool,
+    pub(super) never_held: Mutex<Option<std::collections::BTreeSet<String>>>,
 }
 
 /// A checkout the session made, with what removing it takes.
@@ -82,6 +119,7 @@ impl Made {
             repository: self.git_dir.clone(),
             size: *locked(&self.record.size),
             applied: self.record.applied.load(Ordering::SeqCst),
+            never_held: locked(&self.record.never_held).clone(),
         }
     }
 
@@ -302,6 +340,9 @@ impl CheckoutInfo {
     }
 
     pub(super) fn set_carried(&self, carried: super::carry::Carried) {
+        if let Some(never_held) = locked(&self.made.record.never_held).as_mut() {
+            never_held.extend(carried.removed.iter().cloned());
+        }
         let _ = self.carried.set(carried);
     }
 
@@ -636,6 +677,7 @@ impl Workspace {
                 written: Mutex::new(one.candidates.clone()),
                 size: Mutex::new(one.size),
                 applied: AtomicBool::new(one.applied),
+                never_held: Mutex::new(one.never_held.clone()),
             };
             held.push(Made {
                 id: one.id.clone(),

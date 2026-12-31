@@ -19,7 +19,8 @@ import * as asking from '../asking'
 import { drawCommand } from '../../shared/connectors'
 import type { Side } from '../columns'
 import type { ExportFormat } from '../../shared/export'
-import { Diff } from './Diff'
+import { Checkouts } from './Checkouts'
+import { CardHead, HiddenCharacters, WriteEvidence, WriteHead } from './WriteEvidence'
 import { BackendTray, Composer, ProjectMenu, type ComposerFooterProps, type QueuedRow } from './Composer'
 import { BotView } from './BotView'
 import type { BotConversation } from '../../shared/bot-history'
@@ -414,6 +415,7 @@ export function Transcript({
   const lastScroll = useRef(0)
   const scrollSave = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [watches, setWatches] = useState(false)
+  const [checkouts, setCheckouts] = useState(false)
   const [permissions, setPermissions] = useState(false)
   const [memories, setMemories] = useState(false)
   const [previewPath, setPreviewPath] = useState<string | null>(null)
@@ -813,6 +815,9 @@ export function Transcript({
             <leo-menu-item data-test="memories-open" onClick={() => afterMenu(() => setMemories(true))}>
               <span className="menu-icon-row"><Icon name="file-text" />Memories…</span>
             </leo-menu-item>
+            <leo-menu-item data-test="checkouts-open" onClick={() => afterMenu(() => setCheckouts(true))}>
+              <span className="menu-icon-row"><Icon name="folder" />Checkouts…</span>
+            </leo-menu-item>
             <leo-menu-item onClick={() => afterMenu(() => setWatches(true))}>
               <span className="menu-icon-row"><Icon name="eye-on" />File watches…</span>
             </leo-menu-item>
@@ -1111,6 +1116,7 @@ export function Transcript({
           column; it gives the space up when the first message is sent. */}
       <div className="composer-spacer" aria-hidden="true" />
       {watches && <Watches session={live.handle} onClose={() => setWatches(false)} />}
+      {checkouts && <Checkouts key={live.handle} session={live.handle} running={live.running} onClose={() => setCheckouts(false)} />}
       {permissions && <Permissions session={live.handle} onClose={() => setPermissions(false)} onRemembered={(kept) => onTrustRemembered(live.handle, kept)} />}
       {memories && <Memories session={live.handle} onClose={() => setMemories(false)} />}
       {previewPath && <FilePreview session={live.handle} path={previewPath} onClose={() => setPreviewPath(null)} />}
@@ -2489,7 +2495,8 @@ function Card({
 
     case 'narration':
       if (entry.modeNotice) return <ModeNotice text={entry.text} />
-      return <div className={entry.refused ? 'narration refused' : 'narration'}><Icon name={entry.refused ? 'warning-triangle-outline' : 'file-text'} /><span><FailureSentence text={entry.text} command={entry.command} /></span></div>
+      // A typed `/watch` answer carries the File watches icon, which a refusal trades for its warning.
+      return <div className={`narration${entry.refused ? ' refused' : ''}${entry.watch ? ' watch-answer' : ''}`}><Icon name={entry.refused ? 'warning-triangle-outline' : entry.watch ? 'eye-on' : 'file-text'} /><span><FailureSentence text={entry.text} command={entry.command} codes={entry.codes} /></span></div>
 
     case 'ask-settled':
       // The kernel's words for each question and what became of it, in the register of the other
@@ -2661,68 +2668,30 @@ function Card({
 
     case 'confirm': {
       const { request, decision } = entry
-      const stats = t.diffStats(request.changes)
       return (
         <DecisionCard
           className={`confirm ${request.untrusted ? 'untrusted' : ''}`}
           answerable={answerable}
           subject={request.shownPath}
-          decided={decision === null ? null : { tone: decision, text: decision === 'approve' ? 'You approved this write' : 'You refused this write', note: entry.note }}
-          head={<CardHead icon="edit-box" intent={INTENT_WORD[request.intent]} deciding
-            subject={<code className="path" data-tooltip={request.shownPath}>{request.shownPath}</code>}
-            counts={<span className="counts" aria-label={`${stats.added} added, ${stats.removed} removed`}><span className="stat added">+{stats.added}</span><span className="stat removed">−{stats.removed}</span></span>}
-            trust={request.untrusted && <Label mode="loud" color="yellow" className="trust-label"><Icon name="warning-triangle-filled" slot="icon-before" />Untrusted source</Label>} />}
-          noting={{ refusal: 'Don’t write', refuse: (note) => onDecide('confirm', request.request, false, false, note) }}
+          decided={decision === null ? null : {
+            tone: decision,
+            text: request.intent === 'remove'
+              ? (decision === 'approve' ? 'You approved this deletion' : 'You kept this file')
+              : (decision === 'approve' ? 'You approved this write' : 'You refused this write'),
+            note: entry.note,
+          }}
+          head={<WriteHead request={request} />}
+          noting={{ refusal: request.intent === 'remove' ? 'Keep the file' : 'Don’t write', refuse: (note) => onDecide('confirm', request.request, false, false, note) }}
           actions={<>
             <NotedReject kind="confirm" request={request.request} onDecide={onDecide}>
-              Don’t write
+              {request.intent === 'remove' ? 'Keep the file' : 'Don’t write'}
             </NotedReject>
             <NotedApprove kind="confirm" request={request.request} onDecide={onDecide}>
-              {request.existing ? 'Apply this change' : 'Create this file'}
+              {request.intent === 'remove' ? 'Delete this file' : request.existing ? 'Apply this change' : 'Create this file'}
             </NotedApprove>
           </>}
         >
-          {/* The request the answer sends out, above everything about the file: the person answers for it. */}
-          {request.outgoing && <div className="processor-remark" data-test="outgoing-request" data-deciding="all"><strong>{request.outgoing.heading}</strong>
-            <pre>{request.outgoing.text}</pre>
-            <small>{request.outgoing.attribution}</small>
-          </div>}
-          {request.untrusted && (
-            <p className="warn" data-deciding="all">
-              <Icon name="warning-triangle-filled" />
-              <span>This came from somewhere nobody vouched for. The agent never read it — an
-              isolated processor wrote it. Read it as you would a stranger’s patch.</span>
-            </p>
-          )}
-          {!request.exact && (
-            <p className="warn" data-deciding="all">
-              <Icon name="warning-triangle-filled" />
-              <span>The files were too dissimilar to diff exactly. This is an approximation of
-              the change.</span>
-            </p>
-          )}
-          {request.writtenSinceCheckout && (
-            <p className="warn" data-deciding="all">
-              <Icon name="warning-triangle-filled" />
-              <span>This session wrote to this file in the working directory after the checkout was
-              made, so it may hold changes the checkout’s copy does not. Read the difference before
-              approving.</span>
-            </p>
-          )}
-          {request.lineEndings && <p className="permission-scope" data-test="line-endings" data-deciding="all">{request.lineEndings}</p>}
-          <HiddenCharacters note={request.hiddenNote} />
-          {request.credentials && request.credentials.length > 0 && <Alert type="warning" size="small" className="card-alert credential-finding">
-            <Icon name="shield-alert" slot="icon" />
-            <span slot="title" data-deciding="all">This looks like it would put a secret in the tree</span>
-            <ul data-deciding="all">{request.credentials.map((found) => <li key={found}>{found}</li>)}</ul>
-            <small>Going by the name beside the value and how the value reads. Nothing recognised it as a particular provider’s key, so it is a guess and yours to settle.</small>
-          </Alert>}
-          {/* Outside the fold and above the diff, as the terminal draws it: the answer waits on it. */}
-          {request.remark && <div className="processor-remark" data-deciding="all"><strong>Processor’s remark · untrusted</strong>
-            <pre>{request.remark.preview.join('\n')}</pre>
-            <small><LabelChip label={request.remark.labelAxes} />{request.remark.lines > request.remark.preview.length ? `${request.remark.lines - request.remark.preview.length} more lines not shown. ` : ''}Review the diff before approving.</small>
-          </div>}
-          <Diff changes={request.changes} path={request.path} shownPath={request.shownPath} untrusted={request.untrusted} deciding />
+          <WriteEvidence request={request} />
         </DecisionCard>
       )
     }
@@ -3687,8 +3656,6 @@ function Card({
   }
 }
 
-const INTENT_WORD: Record<import('../../shared/protocol').Intent, string> = { create: 'Create', overwrite: 'Overwrite', edit: 'Edit' }
-
 /** How much of a tool's target a line shows before it cuts from the middle. */
 const TARGET_WIDTH = 72
 const WHY_WIDTH = 80
@@ -3710,27 +3677,6 @@ function ArgumentRows({ list }: { list: ReadonlyArray<{ name: string; value: str
       </div>
     ))}
   </>
-}
-
-/**
- * The head every decision card shares: what kind of question it is, what it is about, how big it
- * is, and how far to trust it. The kind is an icon and a verb so the five read apart at a glance.
- */
-function CardHead({ icon, intent, subject, counts, trust, deciding = false }: {
-  icon: IconName
-  intent: string
-  subject?: React.ReactNode
-  counts?: React.ReactNode
-  trust?: React.ReactNode
-  deciding?: boolean
-}): React.JSX.Element {
-  return <div className="confirm-head" data-deciding={deciding ? 'all' : undefined}>
-    <Icon name={icon} className="card-kind" />
-    <span className="intent">{intent}</span>
-    {subject}
-    {counts}
-    {trust}
-  </div>
 }
 
 /**
@@ -3847,21 +3793,6 @@ function VettingVerdict({ vetting }: { vetting?: import('../../shared/protocol')
     : verdict === 'unsafe'
       ? <Label mode="loud" color="red" className="vetting-verdict unsafe"><Icon name="warning-triangle-filled" slot="icon-before" />Possible instructions detected</Label>
       : <Label mode="outline" color="yellow" className="vetting-verdict">Check inconclusive</Label>
-}
-
-/**
- * What the tokens in the text below are, where some of it draws as nothing. The agent wrote each
- * such character out as `‹U+XXXX›` and worded this sentence, so this draws it and reads none of the
- * text. A row the answer waits on: the planner is given the characters themselves.
- */
-function HiddenCharacters({ note }: { note?: string | null }): React.JSX.Element | null {
-  if (!note) return null
-  return (
-    <p className="warn" data-deciding="all" data-test="hidden-characters">
-      <Icon name="warning-triangle-filled" />
-      <span>{note}</span>
-    </p>
-  )
 }
 
 /** The checker's one-sentence reason, beside the content it is about: it is the evidence for the verdict. */

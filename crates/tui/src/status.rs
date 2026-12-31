@@ -4480,6 +4480,7 @@ mod tests {
         let checkouts = [
             SessionCheckout {
                 applied: false,
+                never_held: Default::default(),
                 id: "c1".into(),
                 path: "/state/checkouts/work/c1".into(),
                 repository: "/work/.git".into(),
@@ -4491,6 +4492,7 @@ mod tests {
             },
             SessionCheckout {
                 applied: false,
+                never_held: Default::default(),
                 id: "c3".into(),
                 path: "/state/checkouts/work/c3".into(),
                 repository: "/work/.git".into(),

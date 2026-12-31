@@ -623,7 +623,7 @@ pub struct CheckoutApplied {
 /// person through `confirmer` whatever the trust map would have said.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the tui, the one caller, passes the checkout id and paths with the workspace, task, confirmer and trust"
+    reason = "the checkout id and paths go with the workspace, task, confirmer, sink, trust and stop"
 )]
 pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
     config: &Config,
@@ -635,6 +635,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
     confirmer: &mut C,
     sink: &mut S,
     trust: TrustStore,
+    cancel: &Cancel,
 ) -> Result<CheckoutApplied, String> {
     let mut routing = Routing::new();
     routing.insert_trusted("task", format!("bring back checkout {id}"));
@@ -651,7 +652,6 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
     let skills = crate::skills::Catalogue::default();
     let mut slots = bravebot_core::SlotStore::new();
     let mut reads = crate::conversation::ShownReads::default();
-    let cancel = Cancel::new();
     let mut armed = 0usize;
     let mut jobs = tools::Jobs::default();
     let mut run_directory = tools::RunDirectory::at(workspace.root());
@@ -668,7 +668,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             slots: &mut slots,
             reads: &mut reads,
             chat: crate::processor::Chat::new(config, egress, task.account_session()),
-            cancel: &cancel,
+            cancel,
             arrival: crate::interjections::Arrival::never(),
             scheduling: tools::Scheduling::NoLaterLook,
             arming: crate::watch::Arming::Unavailable,
@@ -724,6 +724,50 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
         text: brought.text,
         applied: brought.applied,
         trust,
+    })
+}
+
+/// What bringing a kept checkout back would ask, with nothing written (CHECKOUT-24).
+pub struct CheckoutLook {
+    /// The write questions an apply would put, in the order it would put them.
+    pub questions: Vec<crate::confirm::WriteRequest>,
+    /// The driver's sentences about what would not be offered, and why, one a line.
+    pub left: String,
+}
+
+/// The questions [`apply_checkout_asked_for`] would put for `id` and `paths`, for a front end to
+/// show before the person asks for the apply. It is the same code up to each question, so what is
+/// shown is what will be asked, and it writes and removes nothing.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the same collaborators as apply_checkout_asked_for, without a confirmer or a stop"
+)]
+pub fn look_at_checkout_asked_for<S: Sink>(
+    config: &Config,
+    egress: &Egress,
+    workspace: &Workspace,
+    task: &Task,
+    id: &str,
+    paths: &[String],
+    sink: &mut S,
+    trust: TrustStore,
+) -> Result<CheckoutLook, String> {
+    let mut looking = crate::confirm::Looking::default();
+    let done = apply_checkout_asked_for(
+        config,
+        egress,
+        workspace,
+        task,
+        id,
+        paths,
+        &mut looking,
+        sink,
+        trust,
+        &Cancel::new(),
+    )?;
+    Ok(CheckoutLook {
+        questions: looking.asked,
+        left: done.text,
     })
 }
 

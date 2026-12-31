@@ -60,3 +60,30 @@ reader that discards data it cannot parse.
 
 **Why:** a person with existing data who upgrades and finds it unreadable loses sessions, settings
 or bots, and tests written against the new format pass on that diff.
+
+---
+
+<a id="COMPAT-002"></a>
+
+## A withdrawal stays readable by earlier releases
+
+**A change to the format of a record that can withdraw a grant or an approval keeps the
+withdrawing entry readable by every release that could have read the grant.**
+[COMPAT-001](#COMPAT-001) covers a new release reading old data. This rule covers an old release
+reading new data, after a downgrade or in a session still running the earlier binary.
+
+A reviewer looks for these in a diff that touches such a record:
+
+- A new field written on an entry that takes access away, where earlier readers reject a field
+  they do not know (`#[serde(deny_unknown_fields)]`).
+- A renamed key, or a new spelling of the action, on such an entry.
+- A reader that skips a line it cannot parse. Together with either change above, the grant stays in
+  force.
+
+One way to follow the rule is to leave the new field off the withdrawing entry. The record in
+`crates/agent/src/reach.rs` does this: `identity` is written on an `allow` line and omitted from a
+`revoke` line. There, `a_directory_revoke_is_read_by_a_binary_from_before_the_identity` parses the
+new `revoke` line with the earlier release's reader.
+
+**Why:** an earlier release that skips the withdrawal still reads the grant, so access the person
+took away is allowed again and nothing says so.

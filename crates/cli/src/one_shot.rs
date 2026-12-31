@@ -211,10 +211,16 @@ impl<R: Read, W: Write> Confirmer for OneShot<R, W> {
     /// Put to the program sending the lines where the person let it answer (CLI-36), with the path
     /// and the complete body that would be written. A write to a protected path, or one the scan
     /// found a credential in, is not put: the driver derived those two facts before the body was
-    /// released, and neither is something a program's yes stands in for (MODE-2, CRED-13).
+    /// released, and neither is something a program's yes stands in for (MODE-2, CRED-13). A
+    /// removal is not put either, since a path and empty contents would read as emptying the file
+    /// (CHECKOUT-14).
     fn confirm_write(&mut self, request: &WriteRequest) -> WriteDecision {
         let decision = match self.approver() {
-            Some(lines) if !request.protected && request.credentials.is_empty() => {
+            Some(lines)
+                if !request.protected
+                    && request.credentials.is_empty()
+                    && request.intent != bravebot_agent::confirm::Intent::Remove =>
+            {
                 let said = lines.ask_permission(
                     "write",
                     &[
@@ -731,6 +737,23 @@ mod tests {
         assert_eq!(asked.len(), 2, "{asked:?}");
         let gates: Vec<_> = one_shot.declined().iter().map(|d| d.gate).collect();
         assert_eq!(gates, ["run", "web_fetch"]);
+    }
+
+    /// CLI-36, CHECKOUT-14: the program is told a path and contents, so a removal put to it would
+    /// read as emptying the file. An ordinary write is put first as the control. A fault that put
+    /// every write would have the program's yes delete the file.
+    #[test]
+    fn a_removal_is_not_put_to_a_program_that_approves_everything() {
+        let (mut one_shot, said, program) = approving_over_lines(1);
+        let ordinary = one_shot.confirm_write(&a_write("notes.md"));
+        let mut removal = a_write("gone.md");
+        removal.intent = bravebot_agent::Intent::Remove;
+        let refused = one_shot.confirm_write(&removal);
+        program.leaves();
+
+        assert!(ordinary.approved(), "the control write was not approved");
+        assert!(!refused.approved(), "a removal was approved");
+        assert_eq!(said.permissions().len(), 1, "{:?}", said.permissions());
     }
 
     /// CLI-36, MODE-2: a write to a protected path is never put to the program, so its approving

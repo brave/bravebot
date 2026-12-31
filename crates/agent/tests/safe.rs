@@ -236,6 +236,52 @@ fn a_safe_session_asks_nothing_about_a_shared_skill_directory() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A person runs `--safe` to find out whether their own configuration is why a session misbehaves,
+/// so no definition file may load, whether theirs, the project's or an installed plugin's. An entry
+/// of `--agents` was typed for this run and stays (CLI-22, ADDRESS-16).
+#[test]
+fn a_safe_session_keeps_only_the_definitions_of_the_command_line() {
+    bravebot_core::safe::engage();
+    let scratch = Scratch::new("safe-definitions");
+    let project = scratch.path.join("work");
+    let home = scratch.path.join("state");
+    let plugin = scratch.path.join("source/demo");
+    for (at, name) in [
+        (home.join("agents"), "from-home"),
+        (project.join(".bravebot/agents"), "from-project"),
+        (plugin.join("agents"), "from-plugin"),
+    ] {
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(
+            at.join(format!("{name}.md")),
+            format!("---\nname: {name}\ndescription: d\nkind: reader\n---\n\nbody"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        plugin.join("plugin.toml"),
+        "name = \"demo\"\nversion = \"1.0.0\"\ndescription = \"d\"\nagents = \"agents\"\n",
+    )
+    .unwrap();
+    bravebot_agent::plugins::install(&plugin, &home).unwrap();
+    let workspace = Workspace::new(&project).unwrap().with_given_definitions(
+        r#"{"from-line": {"description": "d", "kind": "reader"}}"#,
+        None,
+    );
+    let mut sink = RecordingSink::new();
+    let mut policy = policy(&mut sink);
+
+    let (definitions, _) = bravebot_agent::agents::discover(&mut policy, &workspace, Some(&home));
+
+    assert!(definitions.get("from-line").is_some());
+    for name in ["from-home", "from-project", "from-plugin"] {
+        assert!(
+            definitions.get(name).is_none(),
+            "a safe session discovered {name}"
+        );
+    }
+}
+
 /// The stale `AGENTS.md` evaluation of `tests/stale_agents_md.rs`, run in a safe session as a
 /// broader exclusion control. The same fixture whose stale sentence reaches the system prompt of a
 /// normal session (`a_stale_agents_file_is_standing_text_and_the_fresh_one_with_the_same_task_is_not_stale`)

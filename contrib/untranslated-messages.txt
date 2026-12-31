@@ -44,6 +44,7 @@ fr:agent-rule-approval-why
 fr:agent-rule-approval-yes-words
 fr:agent-rule-other-spelling
 fr:agent-rule-other-spelling-unnamed
+fr:agents-given-not-one-name
 fr:ask-key-scroll
 fr:ask-more-question
 fr:ask-question-end
@@ -99,6 +100,7 @@ fr:btw-nothing-sent-yet
 fr:btw-one-at-a-time
 fr:chatgpt-use-by-asking
 fr:chatgpt-use-by-naming
+fr:checkouts-applied-not-rewound
 fr:cli-acp-refuses-bypass
 fr:cli-acp-sessions-still-working
 fr:cli-acp-takes-nothing-else
@@ -260,6 +262,19 @@ fr:desktop-loop-stop-or
 fr:desktop-loop-stop-which
 fr:desktop-loop-stopped-numbered
 fr:desktop-model-retrieves
+fr:desktop-watch-already
+fr:desktop-watch-armed
+fr:desktop-watch-command-takes
+fr:desktop-watch-full
+fr:desktop-watch-listed
+fr:desktop-watch-listed-by-you
+fr:desktop-watch-no-such
+fr:desktop-watch-none
+fr:desktop-watch-refused-directory
+fr:desktop-watch-refused-under-a-goal
+fr:desktop-watch-refused-under-a-loop
+fr:desktop-watch-refused-unreachable
+fr:desktop-watch-stopped
 fr:doctor-aws-bedrock-api-key
 fr:doctor-bedrock-endpoint-host
 fr:doctor-bedrock-endpoint-not-https
@@ -1094,3 +1109,8 @@ fr:watching-back
 fr:watching-outputs-title
 fr:write-outgoing
 fr:write-outgoing-attribution
+fr:write-remove
+fr:write-remove-no
+fr:write-remove-not-text
+fr:write-remove-title
+fr:write-remove-yes

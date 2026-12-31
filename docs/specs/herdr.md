@@ -213,6 +213,9 @@ be kept in herdr's own state. `--dangerously-skip-permissions`,
 `--sandbox`, `--sandbox-allow-read`, `--sandbox-allow-write` and `--add-dir` each let the session
 reach or ask less, and are not carried.
 
+A session given `--agents` ([CLI-50](cli.md#CLI-50)) is sent no command at all: its record keeps the
+definition's name and not the entry, so the reopened session would lose the entry's narrowing.
+
 **Why.** herdr types the command with nobody asking for it. A mode that narrows the session must
 survive that, since the record does not keep it and a session reopened without it would do what it
 was started to refuse; a mode that loosens must not, since nobody typed it for the run herdr starts.
@@ -228,6 +231,8 @@ no command is sent for that session ([HERDR-5](#HERDR-5)).
 `verified-by: bravebot_tui::herdr::a_closed_network_is_carried_and_an_open_one_is_not`
 `verified-by: bravebot_tui::herdr::a_path_the_command_line_denied_is_carried`
 `verified-by: bravebot_tui::herdr::a_session_run_safe_or_locked_is_reopened_so`
+`verified-by: bravebot_tui::herdr::a_session_given_definitions_is_sent_no_command`
+`verified-by: bravebot_cli::resume_line::a_session_given_agents_is_neither_reopened_by_herdr_nor_handed_over`
 
 <a id="HERDR-11"></a>
 ### HERDR-11: an incognito session tells herdr no command

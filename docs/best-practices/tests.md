@@ -139,3 +139,84 @@ Right: The assertion ran after the request was accepted and before the reply was
 
 **Why:** a timing change moves the failure rate on the machine where it was tried. The race stays
 and the same test fails again somewhere else.
+
+---
+
+<a id="TS-007"></a>
+
+## A test does not reach the user's own state when what it guards fails
+
+**A test that calls code able to write the user's state directory or system scheduler runs it
+against a scratch environment, including where the expected result is a refusal that writes
+nothing.** A refusal test passes without touching anything while the refusal holds. The first time
+the refusal regresses, the same call writes the real state of whoever runs the test.
+
+A reviewer reads what the call would reach without the guard. Where that is the home directory or
+the scheduler, the test points both somewhere else: a scratch `HOME` with `BRAVEBOT_HOME` unset,
+and stand-ins for the scheduler's programs on a `PATH` that holds nothing else. Where the call reads
+these from the process environment, a call made in the test process reads the runner's own, so the
+test runs it in a child process with the scratch one.
+
+```rust
+// Wrong: if the window starts to accept the edit, this rewrites the developer's own entry.
+let reply = in_window(&edit, TypedLine::of_a_person(), dir);
+
+// Right: the test binary runs itself again, and the call is made with the scratch environment.
+if std::env::var_os(CHILD).is_some() {
+    let InSession::Ended(reply) = in_window(&edit, TypedLine::of_a_person(), dir) else {
+        panic!("the edit started a run");
+    };
+    assert_eq!(reply.outcome, Outcome::Argument);
+    return;
+}
+let child = Command::new(std::env::current_exe().unwrap())
+    .args(["--exact", TEST])
+    .env_clear()
+    .envs(scratch_environment)
+    .env(CHILD, "1")
+    .output()
+    .unwrap();
+assert!(child.status.success());
+// A child that matched no test also succeeds.
+assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
+```
+
+`the_window_changes_no_expression` in `crates/cli/tests/scheduled_runs.rs` takes this form.
+
+**Why:** the damage happens on the run that finds the regression, on a developer's machine or a
+runner, and the test failure does not say that real data was written.
+
+---
+
+<a id="TS-008"></a>
+
+## A test that relies on file permissions skips where they do not bind
+
+**A test that removes permissions to make an operation fail first checks that the operation now
+fails, and returns early where it still succeeds.** The superuser reads and writes whatever the
+mode says, and tests run as the superuser in many containers. Without the check the test fails
+there although the code is correct.
+
+A reviewer looks for a mode change that is the test's way to make something fail. The check tries
+the operation that was meant to fail, and the mode is restored on the early return as on the
+ordinary one.
+
+```rust
+// Wrong: as root the directory is still readable, and the assertion fails.
+std::fs::set_permissions(&locked, Permissions::from_mode(0o000)).unwrap();
+assert!(listing(&locked).is_err());
+
+// Right
+std::fs::set_permissions(&locked, Permissions::from_mode(0o000)).unwrap();
+if std::fs::read_dir(&locked).is_ok() {
+    std::fs::set_permissions(&locked, Permissions::from_mode(0o755)).unwrap();
+    eprintln!("skipped: a directory with mode 000 can still be read here");
+    return;
+}
+let listed = listing(&locked);
+std::fs::set_permissions(&locked, Permissions::from_mode(0o755)).unwrap();
+assert!(listed.is_err());
+```
+
+**Why:** a failure that depends on the account running the tests reads as a defect in the code, and
+somebody has to find that it is not.

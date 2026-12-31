@@ -3537,6 +3537,7 @@ fn resuming_ends_the_loop_the_goal_the_watches_and_the_checkouts_the_session_kep
         std::fs::create_dir_all(workspace.root().join(".git/worktrees/c1")).expect("create");
         let kept = SessionCheckout {
             applied: false,
+            never_held: Default::default(),
             id: "c1".into(),
             path: kept_at,
             repository: workspace.root().join(".git"),
@@ -4525,5 +4526,155 @@ fn clearing_a_pick_puts_the_context_budget_back_to_the_default_until_a_listing_s
         config.context_budget,
         bravebot_config::DEFAULT_CONTEXT_BUDGET,
         "the replaced model's window stayed in force"
+    );
+}
+
+/// CHECKOUT-17. What `/checkouts apply` brings back over a file of the person's is put back by
+/// `/undo`, which is driven here through the command itself. Rejects a command that leaves the
+/// workspace's backups for the next turn to discard.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::too_many_lines, reason = "a test of one clause with its setup")]
+fn a_typed_checkouts_apply_is_undone_by_undo() {
+    use bravebot_agent::workspace::SessionCheckout;
+
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let base = crate::test_profile::project("bravebot-app-checkouts-apply-undo");
+    let root = base.join("project");
+    std::fs::create_dir_all(&root).expect("create");
+    let (mut workspace, mut session, mut stored, mut conversation, mut answers) =
+        a_session_to_branch(&root);
+    let state = bravebot_agent::home::directory().expect("a state directory");
+    std::fs::create_dir_all(&state).expect("create");
+    let kept_at = state
+        .canonicalize()
+        .expect("canonical")
+        .join("checkouts")
+        .join(bravebot_agent::home::key_for(workspace.root()))
+        .join("c1");
+    std::fs::create_dir_all(&kept_at).expect("create");
+    std::fs::create_dir_all(workspace.root().join(".git/worktrees/c1")).expect("create");
+    std::fs::write(kept_at.join("a.txt"), "from the delegate\n").expect("delegate's file");
+    let target = workspace.root().join("a.txt");
+    std::fs::write(&target, "the person's own\n").expect("the person's file");
+    let mut kept = SessionCheckout {
+        applied: false,
+        never_held: Default::default(),
+        id: "c1".into(),
+        path: kept_at,
+        repository: workspace.root().join(".git"),
+        commit: "0123456789abcdef0123456789abcdef01234567".into(),
+        delegate: bravebot_core::delegate::DelegateId::nth(1),
+        worked_in: false,
+        candidates: Default::default(),
+        size: None,
+    };
+    kept.candidates.named.insert("a.txt".to_string());
+    assert!(
+        workspace
+            .restore_session_checkouts(&state, &[kept])
+            .is_empty(),
+        "the fixture's checkout was not taken back"
+    );
+
+    let mut scratch = None;
+    let settings = bravebot_config::Settings::default();
+    let run_settings = RunSettings::from_settings(&settings);
+    let config = a_config_needing_no_sign_in();
+    let mut terminal = ratatui::Terminal::with_options(
+        ratatui::backend::CrosstermBackend::new(io::stdout()),
+        ratatui::TerminalOptions {
+            viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 100, 40)),
+        },
+    )
+    .expect("a terminal");
+    let mut held = Held {
+        session: &mut session,
+        conversation: &mut conversation,
+        stored: &mut stored,
+        answers: &mut answers,
+        workspace: &mut workspace,
+        scratch: &mut scratch,
+        settings: &settings,
+        run_settings: &run_settings,
+    };
+    {
+        let _script = crate::input::script::hold([TermEvent::Key(key(KeyCode::Char('y')))]);
+        held.apply_checkout(&mut terminal, &config, "c1", &["a.txt".to_string()]);
+    }
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("brought back"),
+        "from the delegate\n"
+    );
+    let record = bravebot_session::sessions::load(&root, held.stored.id()).expect("the record");
+    assert!(
+        record.checkouts.iter().any(|one| one.applied),
+        "the record does not mark the checkout applied"
+    );
+    assert!(
+        record
+            .rewind
+            .last()
+            .is_some_and(|point| !point.wrote_over.is_empty()),
+        "the saved point does not hold what the apply replaced"
+    );
+
+    held.rewind_steps(&mut bravebot_agent::confirm::Unattended, 1);
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("put back"),
+        "the person's own\n",
+        "/undo did not put back the file the apply replaced"
+    );
+
+    // `/undo` took the only point, so nothing can put this second apply back.
+    assert!(held.session.rewind.points().is_empty());
+    {
+        let _script = crate::input::script::hold([TermEvent::Key(key(KeyCode::Char('y')))]);
+        held.apply_checkout(&mut terminal, &config, "c1", &["a.txt".to_string()]);
+    }
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("brought back again"),
+        "from the delegate\n"
+    );
+    assert!(
+        noted(held.session, t!(checkouts_applied_not_rewound)),
+        "nothing said the apply cannot be undone: {:?}",
+        held.session.transcript
+    );
+
+    // Ctrl-C at the first question stops the apply, so the second file is never asked about. The
+    // second key would approve it.
+    let second = held.workspace.root().join("b.txt");
+    let mut kept = held.workspace.session_checkouts().remove(0);
+    std::fs::write(kept.path.join("a.txt"), "from the delegate again\n").expect("delegate's file");
+    std::fs::write(kept.path.join("b.txt"), "a second file\n").expect("delegate's file");
+    kept.candidates.named.insert("b.txt".to_string());
+    assert!(
+        held.workspace
+            .restore_session_checkouts(&state, &[kept])
+            .is_empty(),
+        "the fixture's checkout was not taken back"
+    );
+    {
+        let _script = crate::input::script::hold([
+            TermEvent::Key(ratatui::crossterm::event::KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL,
+            )),
+            TermEvent::Key(key(KeyCode::Char('y'))),
+        ]);
+        held.apply_checkout(
+            &mut terminal,
+            &config,
+            "c1",
+            &["a.txt".to_string(), "b.txt".to_string()],
+        );
+    }
+    assert!(!second.exists(), "a file was brought back after Ctrl-C");
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("left"),
+        "from the delegate\n"
     );
 }

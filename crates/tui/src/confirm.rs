@@ -75,6 +75,9 @@ pub struct TerminalConfirmer<'t, B: Backend> {
     wheel_rows: u16,
     /// Whether stdin and stdout are a terminal, where a test says so. `None` asks the process.
     terminals: Option<[bool; 2]>,
+    /// Cancelled when a write question is answered with an interrupt, for a caller that has more
+    /// than one question to put and no turn of its own to stop.
+    stopping: Option<bravebot_core::cancel::Cancel>,
 }
 
 impl<'t, B: Backend> TerminalConfirmer<'t, B> {
@@ -83,7 +86,14 @@ impl<'t, B: Backend> TerminalConfirmer<'t, B> {
             terminal,
             wheel_rows,
             terminals: None,
+            stopping: None,
         }
+    }
+
+    /// The same, cancelling `cancel` when a write question is answered with an interrupt.
+    pub(crate) fn stopping(mut self, cancel: bravebot_core::cancel::Cancel) -> Self {
+        self.stopping = Some(cancel);
+        self
     }
 
     /// The same, where stdin and stdout are a terminal as `terminals` says, for a test that cannot
@@ -97,7 +107,13 @@ impl<'t, B: Backend> TerminalConfirmer<'t, B> {
 
 impl<B: Backend> Confirmer for TerminalConfirmer<'_, B> {
     fn confirm_write(&mut self, request: &WriteRequest) -> WriteDecision {
-        ask(self.terminal, self.wheel_rows, request).decision()
+        let answered = ask(self.terminal, self.wheel_rows, request);
+        if answered.stops_the_turn()
+            && let Some(cancel) = &self.stopping
+        {
+            cancel.cancel();
+        }
+        answered.decision()
     }
 
     fn confirm_run(&mut self, request: &RunRequest) -> RunDecision {
@@ -804,6 +820,7 @@ mod tests {
     -> bravebot_agent::workspace::SessionCheckout {
         bravebot_agent::workspace::SessionCheckout {
             applied: false,
+            never_held: Default::default(),
             id: "c2".into(),
             path: "/state/checkouts/work/c2".into(),
             repository: "/work/.git".into(),

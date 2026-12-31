@@ -43,6 +43,7 @@ pub(crate) fn current_workspace(
             )
         })
         .map(|workspace| workspace.with_named_settings_file(settings.named_settings_file()))
+        .map(crate::given_agents::carried_by)
 }
 
 /// [`current_workspace`] for a session or a run that may start a stage: every directory recorded

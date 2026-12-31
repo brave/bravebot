@@ -122,9 +122,10 @@ toggle:
   button shows as pressed while the bar is open.
 - **Export** (a download icon) opens the export menu described under [Forking, and
   export](#forking). It is disabled until somebody has said something in the session.
-- **More** (vertical dots) holds the two dialogs that are seldom wanted mid-conversation:
-  **Permissions…** lists and revokes path and command grants after the current turn stops, and
-  **File watches…** opens the [watches](#agent-09-controls) list.
+- **More** (vertical dots) holds the three dialogs that are seldom wanted mid-conversation:
+  **Permissions…** lists and revokes path and command grants after the current turn stops,
+  **Checkouts…** opens the [checkouts](#agent-09-controls) list, and **File watches…** opens the
+  [watches](#agent-09-controls) list.
 
 A bot's own page has a header of its face and its name, with a search over its conversations and
 the context panel's toggle.
@@ -1002,6 +1003,18 @@ also lists the project's rules you granted, which are in force, and where the gr
 that it holds for this chat only.
 **Permissions…**, in the header's **More** menu, lists the rules in force. They cannot be
 revoked there, since they are changed in their file.
+
+**Checkouts…**, in the header's **More** menu, lists the checkouts the conversation keeps, each a
+checkout of the last commit that a delegate worked in. A row gives its id, the first twelve
+characters of the commit, its folder, the files written in it, its size on disk and whether it has
+already been brought back. **Show changes** reads what bringing it back would change and writes
+nothing. It draws each file as a write's approval card does, with the same untrusted marking, shows
+a removal as removed lines, and says which files would not be offered and why. **Apply** closes the
+dialog and brings the files into the project, asking the questions a write asks in the
+conversation. The conversation is busy until it ends: a message sent meanwhile waits, and **Stop**
+stops it. The result is written as a notice, or as an error. A dialog opened during a turn reads
+the list when the turn finishes, **Apply** waits for it too, and the window has no way to remove a
+checkout.
 
 **File watches…**, in the header's **More** menu, lists up to eight live file watches, with their
 remaining lifetime and Stop controls. Add a project file or ask the agent to watch one.
