@@ -1479,14 +1479,14 @@ pub(crate) struct Worked {
     changed_at: Option<usize>,
     /// Whether a program has been run there since the run began.
     ran_a_program: bool,
-    /// What the check of a delegate said, where it ran to its end (DELEGATE-79). Read by the
+    /// What the check of a delegate said, where it ran to its end (DELEGATE-81). Read by the
     /// thread of that delegate and not taken into a parent's record by `adopt`.
     pub(crate) checked: Option<bool>,
     /// What the person typed beside their answer to the check's prompt (PROMPT-12), for the planner
     /// that started the delegate. Not taken into a parent's record by `adopt`.
     pub(crate) check_note: Option<Labelled<String>>,
     /// The model a skill moved a delegate onto, where one did (SKILL-15). Read by the thread of that
-    /// delegate, for what is said and recorded about its check (DELEGATE-79), and not taken into a
+    /// delegate, for what is said and recorded about its check (DELEGATE-81), and not taken into a
     /// parent's record by `adopt`.
     pub(crate) moved_to: Option<String>,
     /// Whether a `run` line has been asked for there that nothing establishes leaves every file as
@@ -2708,7 +2708,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
                 );
                 let from = provenance_of(&presented, "delegate report");
                 // What the person typed at the check's prompt, which was asked inside the
-                // delegate, goes to the planner that started it (DELEGATE-79, PROMPT-12).
+                // delegate, goes to the planner that started it (DELEGATE-81, PROMPT-12).
                 let typed = delegated
                     .checked
                     .as_ref()
@@ -7591,7 +7591,7 @@ where
         // An ordinary `run` call of this delegate that the driver makes: the same compile, rules,
         // sandbox and confirmer. At the workspace root, whatever directory the delegate's last
         // line was in. What it prints goes to the person and nowhere else. Of its result only how
-        // it ended is kept (DELEGATE-79), with what the person typed at its prompt (PROMPT-12).
+        // it ended is kept (DELEGATE-81), with what the person typed at its prompt (PROMPT-12).
         state.run_directory = tools::RunDirectory::at(inputs.workspace.root());
         let call = bravebot_aichat::protocol::ToolCall {
             id: None,

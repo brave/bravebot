@@ -318,7 +318,7 @@ pub struct Task {
     /// [`Policy::admit_pasted_image`]: bravebot_core::policy::Policy::admit_pasted_image
     pub images: Vec<PastedImage>,
     /// The `run` line the driver runs after this delegate's last round, whose exit status says
-    /// whether it passed (DELEGATE-79). Written from the person's settings and from
+    /// whether it passed (DELEGATE-81). Written from the person's settings and from
     /// nothing a model wrote. `None` for every task that is not a checked delegate's.
     pub(crate) check: Option<String>,
     /// The user's own directory, holding standing instructions and skills.

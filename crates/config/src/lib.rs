@@ -1562,7 +1562,7 @@ pub struct Config {
     pub resource_pools: std::collections::BTreeMap<String, u32>,
     /// The `delegateChecks` setting, by definition name, which only the person's own file and the
     /// file `--settings` names can state. `None` is an entry that cannot be used
-    /// (`delegation.md` DELEGATE-78).
+    /// (`delegation.md` DELEGATE-80).
     pub delegate_checks: std::collections::BTreeMap<String, Option<Vec<String>>>,
     /// The names the `modelNames` setting maps to models, which only the person's own file and the
     /// file `--settings` names can state. [`Config::model_named`] reads a key here as the model it
@@ -6032,7 +6032,7 @@ mod tests {
         assert!(!config.swarm);
     }
 
-    /// DELEGATE-78: the `delegateChecks` setting reaches the configuration, an entry that cannot be
+    /// DELEGATE-80: the `delegateChecks` setting reaches the configuration, an entry that cannot be
     /// used included, and a configuration naming none has none.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
