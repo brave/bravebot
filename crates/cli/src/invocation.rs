@@ -544,6 +544,7 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
 )]
 pub(crate) struct Given {
     pub(crate) agent: bool,
+    pub(crate) agents: bool,
     pub(crate) advisor: bool,
     pub(crate) output_schema: bool,
     pub(crate) answer_shapes: bool,
@@ -626,6 +627,10 @@ pub(crate) fn manifest_conflict(
     // and nothing would be addressed to it.
     if given.agent {
         return Some(t!(cli_agent_not_with_a_manifest).to_string());
+    }
+    // A definition given on the command line could be neither addressed nor spawned by a plan.
+    if given.agents {
+        return Some(t!(cli_agents_not_with_a_manifest).to_string());
     }
     // A manifest run's steps are run from the plan, not chosen by a planner that could ask, so an
     // advisor would be named and never consulted.

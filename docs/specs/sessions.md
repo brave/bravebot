@@ -378,14 +378,15 @@ The command carries the process-wide flags the session was started with, after t
 `bravebot --resume <id> <flags>`: `--dangerously-skip-permissions` or
 `--dangerously-bypass-approvals-and-sandbox`, whichever was typed, `--auto`, `--sandbox <mode>`,
 `--run-network <word>`, each `--sandbox-allow-read`, `--sandbox-deny-read`,
-`--sandbox-allow-write` and `--sandbox-deny-write` path, `--settings <path>`, `--safe`, `--locked`,
+`--sandbox-allow-write` and `--sandbox-deny-write` path, `--settings <path>`, `--agents <json|path>`,
+`--safe`, `--locked`,
 `--vet`, `--incognito`, `--tools <list>`, `--no-shell`, `--log-level <level>`,
 `--system-prompt <text>` and `--append-system-prompt <text>`. A record keeps none of them, and keeps
 no system prompt ([INSTR-5](instructions.md#INSTR-5)), so a resume without one runs under what the
 settings and defaults give, and a resume without the bypass flag asks again. A resumed session takes
 each of them on `--resume <id>` ([CLI-19](cli.md#CLI-19), [CLI-26](cli.md#CLI-26)), so the line is
 accepted when it is pasted. A flag typed twice is carried once, with the value the scan of the
-command line resolved it to (the last of two `--sandbox`, `--run-network`, `--settings`, `--tools`,
+command line resolved it to (the last of two `--sandbox`, `--run-network`, `--settings`, `--agents`, `--tools`,
 `--log-level`, `--system-prompt` or `--append-system-prompt` values), and a path flag typed twice is
 carried once per path, in the order typed, an identical path twice included. Each value is printed
 in the spelling its flag parses and without the white space the scan drops, so it is the value the
@@ -438,7 +439,10 @@ the notes.
 A relative `--settings` value is read from the directory the process was in when the flags were
 read. Where the session moved it is joined to that directory with any `..` in place, which names the
 same file. A `~` that a shell did not expand is joined the same way: settings loading expands no
-`~`, so `~/x` names a file called `~` in that directory, and it is not printed as typed.
+`~`, so `~/x` names a file called `~` in that directory, and it is not printed as typed. An
+`--agents` value naming a file is joined the same way, and one that is the entries themselves is
+printed as typed. Where the joined path of that file is not text, the line leaves `--agents` off and
+says so ([CLI-50](cli.md#CLI-50)).
 
 The line is read and run by the person who typed the flags, so it carries the ones that loosen the
 session as well as the ones that narrow it. [HERDR-10](herdr.md#HERDR-10) differs because herdr

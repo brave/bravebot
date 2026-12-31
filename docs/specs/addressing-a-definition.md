@@ -836,6 +836,65 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 `verified-by: bravebot_tui::app::tests::details_line::the_details_line_holds_a_definition_to_the_class_the_session_declares`
 `verified-by: bravebot_agent::mcp::the_preview_leaves_a_delegate_the_tools_of_no_server_that_asks_every_call`
 
+<a id="ADDRESS-16"></a>
+### ADDRESS-16: the command line may give definitions for one invocation, and they widen none written in a file
+
+`--agents <json-or-path>` gives definitions that exist for the one invocation and are written
+nowhere. Its value is a JSON object of name to definition, or the path of a file holding one. A value
+whose first character after any space is `{` or `[` is the object itself. An entry takes the keys a
+definition file takes, with its body as `prompt`, except `name`: the entry's name in the object is
+the definition's name. A `name` key, and an entry name that is empty, has a space at either end or
+holds a control character, refuse the value. `tools`, `skills`, `writes`, `spawns` and
+`mcpServers` may be a JSON array of names, `rounds` and `budget` a number, and a key no definition
+reads is reported and not read, as a file's is.
+
+The entries are read as the person's own words, so they resolve where nothing in the working
+directory is vouched for, and in a `--safe` session, which reads no definition file. They are
+selectable wherever a definition is, by a person and by a planner, and its `mode:` says which.
+
+An entry has the last word on a name over the person's own files and the project's, and is held to
+them as a later definition of a name is held to an earlier one: it may narrow the kind, the tools and
+the rest of what they named, and widens none of it, and the person is told where it asked for more. A
+plugin's definition of the name is not taken. A turn addressed to an entry, or a delegate started
+under one, holds no more than the session does ([ADDRESS-7](#ADDRESS-7)).
+
+`memory` and `isolation` are refused, since each names a path on disk. An `answer` shape is refused,
+as one in a project's file is, since a definition file declares one only in `~/.bravebot/agents`
+([DELEGATE-65](delegation.md#DELEGATE-65)). A `validate` line is dropped and said, as a project's is
+([DELEGATE-74](delegation.md#DELEGATE-74)). The value is read and checked
+once, before any turn, by the loader a file goes through, and one bad entry ends the run with the
+sentence a file gets for the same fault. A value of a JSON type a key does not take is such a fault,
+since dropping it would drop a limit. So is an array element that would not be read as one name, such
+as a `writes` pattern holding a space or a comma, since splitting it would cover files the entry did
+not name. The exception is `mcpServers` written as an object, or as an
+array holding one: it declares a server inline, which selects no server and is reported
+([DELEGATE-24](delegation.md#DELEGATE-24)).
+
+A file the value named is the person's own file, as the one `--settings` names is. No edit or
+redirected output in the session changes it unasked, and where the platform cannot hold one file
+back from a command, a file inside a directory a command may write is refused.
+
+**Why.** The object is typed, or passed by the script a person ran, so it is the same keystroke that
+selects a definition ([ADDRESS-3](#ADDRESS-3)), and it needs no vouching for a checkout. A script or
+a CI job wants a definition for one run without writing a file into the checkout or the home
+directory, and a file left behind by it would be a definition nobody chose to keep. A planner may
+start an entry, as it may start a definition from the person's own file, and the entry is no wider
+than the session either way. A bad entry that was skipped would leave a job running without a
+definition its author believes it has.
+
+`verified-by: bravebot_cli::running::a_run_addresses_a_definition_given_on_the_command_line`
+`verified-by: bravebot_cli::running::a_run_given_a_bad_entry_exits_before_the_first_turn`
+`verified-by: bravebot_agent::agents::an_entry_of_agents_is_a_definition_in_a_checkout_nobody_vouched_for`
+`verified-by: bravebot_agent::agents::an_entry_of_agents_widens_no_file_of_the_same_name`
+`verified-by: bravebot_agent::plugin_sources::a_plugin_definition_does_not_narrow_an_entry_of_agents`
+`verified-by: bravebot_cli::running::an_agents_file_in_the_working_directory_is_refused`
+`verified-by: bravebot_agent::agents::a_bad_entry_of_agents_is_refused`
+`verified-by: bravebot_agent::agents::an_entry_declaring_a_server_inline_selects_none_and_says_so`
+`verified-by: bravebot_agent::agents::an_entry_declaring_a_validation_loads_without_it_and_says_so`
+`verified-by: bravebot_agent::tools::tests::named_settings::the_file_agents_named_is_held_beside_the_named_settings_file`
+`verified-by: bravebot_cli::given_agents::a_file_a_stage_could_rewrite_is_refused`
+`verified-by: bravebot_cli::running::a_run_does_not_let_the_model_write_the_file_agents_named`
+
 ## Known costs
 
 - **The name is typed in full, every time.** No completion and no history of names, so a person

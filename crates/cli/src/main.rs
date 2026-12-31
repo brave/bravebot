@@ -17,6 +17,7 @@ mod doctor;
 mod exit;
 mod finish;
 mod flags;
+mod given_agents;
 mod goal_run;
 mod host;
 mod import;
@@ -159,6 +160,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
                     | "--dangerously-disable-quarantine"
                     | "--processor-model"
                     | "--settings"
+                    | "--agents"
                     | "--run-network"
                     | "--sandbox"
                     | "--dangerously-bypass-approvals-and-sandbox"
@@ -411,6 +413,21 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
         return Err(stopped_before_the_turn(as_json, Ending::Argument, refused));
     }
 
+    // Read and checked here, after `--agent` and before anything starts, so a bad entry ends the
+    // run before a turn exists (CLI-50).
+    let agents = given_agents::take(args)
+        .map_err(|complaint| stopped_before_the_turn(as_json, Ending::Argument, complaint))?;
+    if let Some(value) = agents {
+        if let Some(refused) = given_agents::without_definitions(args.first().map(String::as_str)) {
+            return Err(stopped_before_the_turn(as_json, Ending::Argument, refused));
+        }
+        let given = given_agents::read(&value)
+            .map_err(|complaint| stopped_before_the_turn(as_json, Ending::Argument, complaint))?;
+        given_agents::settle(given);
+        typed.read_in = std::env::current_dir().ok();
+        typed.agents = Some(value);
+    }
+
     // Taken out beside `--agent`, for its reason: it names what the session it opens is about.
     let links = take_links(args)
         .map_err(|complaint| stopped_before_the_turn(as_json, Ending::Argument, complaint))?;
@@ -449,6 +466,7 @@ fn settle_flags(args: &mut Vec<String>) -> Result<Settled, ExitCode> {
             &TakenOut {
                 incognito: bravebot_core::incognito::engaged(),
                 agent: agent.is_some(),
+                agents: given_agents::given(),
                 issue: links.issue.is_some(),
                 pull_request: links.pull_request.is_some(),
                 system_prompt: flag_named(&prompts),
@@ -933,7 +951,11 @@ fn open_link(
     };
     // A link carries a directory and words, and nothing that decides how the session runs: the
     // flags that would, taken from the line before this ran, are refused rather than honoured.
-    if skip_permissions || agent.is_some() || flag_named(&prompts).is_some() {
+    if skip_permissions
+        || agent.is_some()
+        || given_agents::given()
+        || flag_named(&prompts).is_some()
+    {
         return stopped_before_the_turn(as_json, Ending::Argument, t!(deep_link_takes_one_link));
     }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -1332,6 +1354,7 @@ fn prepare_the_run(
         mode,
         Given {
             agent: agent.is_some(),
+            agents: given_agents::given(),
             advisor: advisor.is_some(),
             output_schema: output_schema.is_some(),
             answer_shapes: !answer_shapes.is_empty(),
@@ -3107,6 +3130,20 @@ fn continue_here(launch: Launch) -> ExitCode {
     }
 }
 
+/// `/bg` starts a process given none of these flags, so the interface is told to refuse the move.
+fn tell_background_what_it_cannot_carry(agent: bool, prompts: &SystemPrompts) {
+    if agent {
+        bravebot_tui::app::background_cannot_carry("--agent");
+    }
+    if given_agents::given() {
+        bravebot_tui::app::background_cannot_carry(given_agents::AGENTS);
+        bravebot_tui::app::herdr_cannot_carry_definitions();
+    }
+    if let Some(flag) = flag_named(prompts) {
+        bravebot_tui::app::background_cannot_carry(flag);
+    }
+}
+
 fn interactive(start: bravebot_tui::app::Start, launch: Launch) -> ExitCode {
     let Launch {
         agent,
@@ -3115,12 +3152,7 @@ fn interactive(start: bravebot_tui::app::Start, launch: Launch) -> ExitCode {
         asked_for_auto,
         prompts,
     } = launch;
-    if agent.is_some() {
-        bravebot_tui::app::background_cannot_carry("--agent");
-    }
-    if let Some(flag) = flag_named(&prompts) {
-        bravebot_tui::app::background_cannot_carry(flag);
-    }
+    tell_background_what_it_cannot_carry(agent.is_some(), &prompts);
     let mut config = match Config::from_env() {
         Ok(c) => c,
         Err(err) => {
@@ -8144,6 +8176,10 @@ mod tests {
 
     /// The refusals a manifest run gives for flags it cannot take: none outside a manifest run,
     /// and the first in the order the checks run where several are given.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ordered list of refusals, read as a whole"
+    )]
     #[test]
     fn a_manifest_run_is_refused_the_flags_it_cannot_take_in_order() {
         let words = SystemPrompts {
@@ -8158,6 +8194,7 @@ mod tests {
                 Mode::Turn,
                 Given {
                     agent: true,
+                    agents: true,
                     advisor: true,
                     output_schema: true,
                     answer_shapes: true,
@@ -8169,6 +8206,19 @@ mod tests {
             ),
             None,
             "a turn is refused nothing here"
+        );
+        assert_eq!(
+            manifest_conflict(
+                Mode::Manifest,
+                Given {
+                    agents: true,
+                    ..Given::default()
+                },
+                &none,
+                None
+            )
+            .as_deref(),
+            Some(t!(cli_agents_not_with_a_manifest))
         );
         assert_eq!(
             manifest_conflict(Mode::Manifest, Given::default(), &none, None),

@@ -174,6 +174,7 @@ cli-option-log-level =
     Ce qui est écrit de la forme d'un échec dans le journal de diagnostic : error (par défaut), info ou debug.
     Hôtes, statuts et décomptes seulement, jamais de contenu ; une session incognito n'écrit rien
 cli-option-agent = Adresser chaque tour à cette définition, comme /agent le fait pour un seul
+cli-option-agents = Des définitions pour cette seule exécution, en objet JSON de nom vers définition, ou un fichier qui en contient un
 cli-option-issue = Donner à la session ouverte ce lien d'issue, comme /issue
 cli-option-pr = Donner à la session ouverte ce lien de pull request, comme /pr
 cli-option-system-prompt =
@@ -285,6 +286,23 @@ cli-agent-not-for-a-command =
 cli-agent-not-with-a-manifest =
     --agent ne va pas avec --mode manifest : une exécution planifiée prévoit chaque étape avant
     qu'aucune ne s'exécute, et une définition est désignée un tour à la fois
+cli-agents-needs-a-value = --agents demande un objet JSON de définitions, ou le chemin d'un fichier qui en contient un
+cli-agents-not-for-a-command =
+    --agents donne des définitions à une session ou à une tâche, et { $command }
+    ne démarre ni l'une ni l'autre
+cli-agents-not-with-a-manifest =
+    --agents ne va pas avec --mode manifest : une exécution planifiée prévoit chaque étape avant
+    qu'aucune ne s'exécute, et elle ne désigne ni ne délègue à aucune définition
+cli-agents-unreadable = --agents { $path } n'a pas pu être lu : { $problem }
+cli-agents-not-a-file = --agents { $path } n'est pas un fichier
+cli-agents-file-writable = --agents { $path } est dans un répertoire qu'une commande peut écrire, et cette plateforme ne peut pas en protéger ce seul fichier ; nommez un fichier hors du répertoire de travail et des répertoires ajoutés, ou donnez les définitions sur la ligne de commande
+agents-given-not-json = --agents n'est pas du JSON : { $problem }
+agents-given-not-an-object = --agents prend un objet JSON de nom vers définition
+agents-given-no-name = --agents a une entrée au nom vide, ou commençant ou finissant par une espace, ou contenant un saut de ligne
+agents-given-entry-not-an-object = { $definition } a été refusée : ce n'est pas un objet JSON
+agents-given-value = { $definition } a été refusée : { $key } ne prend pas une valeur de ce type JSON
+agents-given-name-key = { $definition } a été refusée : le nom d'une entrée est sa clé, elle ne prend donc pas de clé name
+agents-given-needs-a-path = { $definition } a été refusée : { $key } demande un fichier sur disque, qu'une entrée de --agents n'a pas
 # Le drapeau est --system-prompt ou --append-system-prompt, tel qu'il a été tapé.
 cli-system-prompt-needs-text = { $flag } demande le texte à utiliser
 cli-system-prompt-not-for-a-command =
@@ -486,6 +504,7 @@ cli-resume-moved = Cette session s'est déplacée vers { $directory }. Reprenez-
 # un * ou un ?, le même chemin écrit en entier lit ce caractère comme un joker, ce qu'aucune écriture
 # ne peut empêcher.
 cli-resume-entry-not-carried = Non reprise : { $flag } { $value }, car le répertoire où cette session a commencé contient un * ou un ? dans son nom, et aucune écriture de l'entrée ne désigne le même endroit depuis un autre répertoire.
+cli-resume-agents-not-carried = Non reprise : --agents { $value }, car le nom du répertoire où cette session a commencé n'est pas du texte, et le chemin complet du fichier ne peut donc pas être écrit ici.
 
 
 ## L'état de la configuration et du confinement

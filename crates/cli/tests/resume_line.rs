@@ -36,6 +36,8 @@ struct Scratch {
     /// The directory the binary is started in: the checkout `new` makes, or the one `working_in`
     /// names.
     work: PathBuf,
+    /// The socket of the herdr the binary is told it runs inside, where a test listens as one.
+    herdr: Option<PathBuf>,
 }
 
 impl Scratch {
@@ -51,6 +53,7 @@ impl Scratch {
             work: path.join("work"),
             path,
             port,
+            herdr: None,
         };
         scratch.write_home_settings("");
         scratch
@@ -228,6 +231,12 @@ fn drive(scratch: &Scratch, arguments: &[&str], script: &str, errors: Option<&Pa
         .env("BRAVE_AI_CHAT_ENDPOINT", "http://127.0.0.1:1")
         .env("OPENROUTER_API_KEY", "a-token")
         .current_dir(&scratch.work);
+    if let Some(socket) = &scratch.herdr {
+        command
+            .env("HERDR_ENV", "1")
+            .env("HERDR_PANE_ID", "p1")
+            .env("HERDR_SOCKET_PATH", socket);
+    }
     // `--answer` past every step's timeout: a step here always draws, and a step that ended
     // before its keys drew would type the next one while the interface is busy.
     command
@@ -549,6 +558,29 @@ fn a_settings_file_typed_is_carried_and_the_sandbox_paths_a_settings_file_holds_
     );
 }
 
+/// CLI-50: the line repeats `--agents`, since a session addressed to one of its definitions is not
+/// found without it.
+#[test]
+fn a_session_started_with_agents_prints_the_flag_on_the_line() {
+    let scratch = Scratch::new("agents", a_model_service());
+    let entries = plain(&scratch.file(
+        "agents.json",
+        r#"{"reviewer": {"description": "Reads.", "kind": "reader"}}"#,
+    ));
+    let shown = driven(
+        &scratch,
+        &["--agents", &entries],
+        &format!("10 n\n{A_PROMPT_THEN_LEAVING}"),
+    );
+    let line = the_line_printed(&shown);
+
+    assert_eq!(
+        line,
+        format!("bravebot --resume {} --agents {entries}", id_of(&line)),
+        "{shown}"
+    );
+}
+
 /// `--auto`, `--locked` and `--no-shell` are carried, `--locked` without the `--safe` it also turns
 /// on, and a path typed twice for one list flag is carried twice. They go on a session that was not
 /// opened on a prompt, since `--auto` and `--locked` refuse the flags the other tests type.
@@ -780,5 +812,69 @@ fn a_hand_over_to_the_background_that_fails_says_the_line_with_the_flags_on_stan
     assert!(
         !shown.contains("Resume this session with:"),
         "the line was written to standard output: {shown}"
+    );
+}
+
+/// What a session started with `arguments` told a herdr it was running inside, and what the
+/// terminal showed, after a turn and then `/bg`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "the socket file may not exist, and a request or an answer lost here fails the test's assertions"
+)]
+fn told_herdr(name: &str, arguments: &[&str]) -> (Vec<String>, String) {
+    let mut scratch = Scratch::new(name, a_model_service());
+    // Not in the scratch directory, whose path is longer than a socket's name may be.
+    let socket = std::env::temp_dir().join(format!("bb-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_file(&socket);
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("a socket for herdr");
+    let (record, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut request = String::new();
+            if BufReader::new(&stream).read_line(&mut request).is_err() {
+                continue;
+            }
+            let _ = record.send(request);
+            let _ = stream.write_all(b"{\"result\":{}}\n");
+        }
+    });
+    scratch.herdr = Some(socket.clone());
+    let shown = driven(
+        &scratch,
+        arguments,
+        "10 n\n60\n20 /bg\n10 \\r\n10 \\x03\n10 \\x03\n",
+    );
+    let _ = std::fs::remove_file(&socket);
+    (told.try_iter().collect(), shown)
+}
+
+/// HERDR-10, CLI-50. A session given `--agents` sends herdr no command to reopen it, and `/bg` is
+/// refused in it, since neither would have the definitions. The session without the flag is what
+/// shows that herdr was listening.
+#[test]
+fn a_session_given_agents_is_neither_reopened_by_herdr_nor_handed_over() {
+    let (told, shown) = told_herdr("herdr-plain", &["-i", "say hi"]);
+    assert!(
+        told.iter().any(|request| request.contains("resume_argv")),
+        "herdr was told no command at all: {told:?}; the terminal showed: {shown}"
+    );
+
+    let entry = r#"{"x": {"description": "d", "kind": "reader"}}"#;
+    let (told, shown) = told_herdr("herdr-given", &["--agents", entry, "-i", "say hi"]);
+    assert!(
+        told.iter()
+            .any(|request| request.contains("pane.report_agent")),
+        "herdr was told nothing: {told:?}; the terminal showed: {shown}"
+    );
+    assert!(
+        !told.iter().any(|request| request.contains("resume_argv")),
+        "herdr was told a command that would lose the entries: {told:?}"
+    );
+    let squashed: String = shown.split_whitespace().collect();
+    assert!(
+        squashed.contains("sessionwasstartedwith--agents"),
+        "/bg was not refused for --agents: {shown}"
     );
 }

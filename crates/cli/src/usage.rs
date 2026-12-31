@@ -175,6 +175,7 @@ pub(crate) fn print_help() {
         ),
         ("--log-level <error|info|debug>", t!(cli_option_log_level)),
         ("--agent <name>", t!(cli_option_agent)),
+        ("--agents <json|path>", t!(cli_option_agents)),
         (
             "--layout <name>",
             t!(

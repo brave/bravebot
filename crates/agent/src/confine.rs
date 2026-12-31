@@ -2664,7 +2664,7 @@ impl Confinement {
     fn directory_refusal(&self) -> Option<String> {
         if let Some(path) = self.named_settings_with_another_link() {
             return Some(format!(
-                "the settings file `{}` named on the command line has another hard link, which a \
+                "the file `{}` named on the command line has another hard link, which a \
                  stage is not kept from writing through; remove the link, or name another file",
                 path.display()
             ));
