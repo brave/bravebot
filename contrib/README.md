@@ -21,6 +21,14 @@ contrib/token-bench/bench.py run --config contrib/token-bench/contestants.exampl
 A run spends tokens on every contestant's account, so it is not part of any check. Its output goes
 to `contrib/token-bench/results/`, which git ignores.
 
+## stale-agents-md-eval.py
+
+Runs the stale `AGENTS.md` task with `bravebot` against a real model, once for each variant and
+repeat, and prints the rate of each outcome. Every run is a paid model call, so no check makes one.
+`make check-stale-eval-selftest` holds the runner and scorer against a stand-in `bravebot`.
+[The fixtures README](../crates/agent/tests/fixtures/stale_agents_md/README.md) holds the scoring
+rules and the recorded runs.
+
 ## review-ready.py
 
 Lists the open pull requests a reviewer can pick up now, and waits for the ones GitHub has not yet

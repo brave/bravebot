@@ -824,6 +824,11 @@ check-scripts: check-token-bench-selftest
 check-token-bench-selftest:
 	python3 contrib/token-bench/bench.py --selftest
 
+.PHONY: check-stale-eval-selftest
+check-scripts: check-stale-eval-selftest
+check-stale-eval-selftest:
+	python3 contrib/stale-agents-md-eval-selftest.py
+
 check-all-selftest:
 	python3 contrib/check-all-selftest.py
 
