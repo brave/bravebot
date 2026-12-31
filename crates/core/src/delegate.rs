@@ -1821,7 +1821,7 @@ impl std::fmt::Debug for Tree {
 }
 
 /// Why a delegate the gate approved was not started, because of the checkout it was to run in or
-/// of what a definition with an answer shape cannot be given.
+/// of what its definition cannot be given.
 ///
 /// A fixed category chosen by the driver where it refuses, so the trail says which refusal it was
 /// without holding the sentence the planner was told. A directory a person opened is the only
@@ -1842,6 +1842,9 @@ pub enum CheckoutRefusal {
     /// The call hands references or an earlier report to a definition that gives its answer a
     /// shape, which is one request that holds neither (DELEGATE-66).
     AnswerShape,
+    /// The call hands references or an earlier report to a definition that runs another
+    /// program's agent, which is sent its instructions and the task alone (WORKER-9).
+    ExternalWorker,
     /// The directory for checkouts would sit inside the working directory.
     InsideWorkingDirectory,
     /// A directory opened beside the working directory holds the working directory.
@@ -1865,6 +1868,7 @@ impl CheckoutRefusal {
             Self::ReadOnlySandbox => "read-only-sandbox",
             Self::HandedReferences => "handed-references",
             Self::AnswerShape => "answer-shape",
+            Self::ExternalWorker => "external-worker",
             Self::InsideWorkingDirectory => "inside-working-directory",
             Self::OpenedHoldsWorkingDirectory(_) => "opened-directory-holds-working-directory",
             Self::OpenedHoldsCheckouts(_) => "opened-directory-holds-checkouts",

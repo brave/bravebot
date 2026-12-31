@@ -8997,26 +8997,59 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             ));
         };
 
+        // The kind each entry of `each` starts under, which the checks below compare for every
+        // entry and not only this delegate's. The kinds were compared with the offered set above.
+        let entry_kinds: Vec<(usize, String)> = kinds_of_the_entries
+            .iter()
+            .enumerate()
+            .filter_map(|(at, named)| {
+                named
+                    .as_ref()
+                    .or(kind_of_the_call)
+                    .map(|named| (at, named.clone().declassify(&proof)))
+            })
+            .collect();
+
         // A definition naming an external worker sends the task to another program, which runs no
         // model or round here. What the call chose for one would be dropped, so it is refused
-        // before anything starts (WORKER-9). Only whether each was named is looked at.
+        // before anything starts (WORKER-9). Every entry's definition is compared, so a later
+        // entry that starts a worker refuses the first delegate (AGENT-5). Only whether each
+        // choice was named is looked at.
+        let worker = entry_kinds
+            .iter()
+            .find_map(|(at, named)| {
+                self.delegates
+                    .get(named)
+                    .filter(|spec| spec.worker().is_some())
+                    .map(|spec| {
+                        let entry = format!("entry {} of 'each' starts ", at + 1);
+                        (entry, spec.name().to_string())
+                    })
+            })
+            .or_else(|| {
+                selected
+                    .worker()
+                    .map(|_| (String::new(), selected.name().to_string()))
+            });
         if a_worker_is_asked_for_what_it_cannot_take(
-            selected.worker().is_some(),
+            worker.is_some(),
             model.is_some() || models_of_the_call.iter().any(Option::is_some),
             effort.is_some() || efforts_of_the_call.iter().any(Option::is_some),
             temperature.is_some() || temperatures_of_the_call.iter().any(Option::is_some),
-            budget.is_some() || total_budget.is_some(),
+            budget.is_some()
+                || total_budget.is_some()
+                || budgets_of_the_entries.iter().any(Option::is_some),
             goal.is_some(),
             keeping.is_some(),
-        ) {
+        ) && let Some((entry, name)) = worker
+        {
             return Err(self.deny(
                 "delegate",
                 Principle::Capability,
                 format!(
-                    "{} sends its task to another program, so it takes no model, effort, \
-                     temperature, budget, total_budget, goal or mcp_servers; leave them out and \
-                     call again",
-                    selected.name()
+                    "{entry}{name}, which sends its task to another program, so the call takes no \
+                     model, effort, temperature, budget, total_budget, goal or mcp_servers; leave \
+                     them out and call again"
                 ),
             ));
         }
@@ -9043,17 +9076,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         // first delegate and nothing starts (AGENT-5, AGENT-12, DELEGATE-74). The kinds were
         // compared with the offered set above.
         if goal.is_some() {
-            let entry_kinds = kinds_of_the_entries
-                .iter()
-                .enumerate()
-                .filter_map(|(at, named)| {
-                    named
-                        .as_ref()
-                        .or(kind_of_the_call)
-                        .map(|named| (at, named.clone().declassify(&proof)))
-                });
-            for (at, named) in entry_kinds {
-                if let Some(validated) = self.delegates.get(&named).filter(|definition| {
+            for (at, named) in &entry_kinds {
+                if let Some(validated) = self.delegates.get(named).filter(|definition| {
                     a_goal_meets_a_validation(true, definition.validation().is_some())
                 }) {
                     return Err(self.deny(
@@ -9069,7 +9093,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 }
                 if let Some(shaped) = self
                     .delegates
-                    .get(&named)
+                    .get(named)
                     .filter(|spec| spec.answer().is_some())
                 {
                     return Err(self.deny(
@@ -9470,7 +9494,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             None => String::new(),
         };
         let refused_for = match cause {
-            crate::delegate::CheckoutRefusal::AnswerShape => "for what its definition holds",
+            crate::delegate::CheckoutRefusal::AnswerShape
+            | crate::delegate::CheckoutRefusal::ExternalWorker => "for what its definition holds",
             _ => "for its checkout",
         };
         let _ = self.deny(
@@ -33228,7 +33253,8 @@ five
         /// WORKER-9. A call that chose a model, effort, temperature, budget, goal or MCP servers
         /// for a definition that names an external worker is refused in words, since the program it
         /// is sent to takes none of them. Rejects: a gate that starts the worker and drops the
-        /// choice, and one that refuses a call that chose nothing.
+        /// choice, one that refuses a call that chose nothing, and one that starts the entries of
+        /// `each` before the worker's and refuses only the worker's.
         #[expect(clippy::expect_used, reason = "a test fails by panicking")]
         #[expect(
             clippy::too_many_lines,
@@ -33241,8 +33267,16 @@ five
             let servers = Labelled::new(vec!["weather".to_string()], Label::untrusted_public());
             let none = [None];
             let one = [Some(word.clone())];
-            let choices: [Chosen; 9] = [
+            let choices: [Chosen; 10] = [
                 ("goal", goaling(&word), None),
+                (
+                    "a budget for another of the call",
+                    DelegateChoices {
+                        budgets_of_the_entries: &[None, Some(a_public_figure(1_000_000))],
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
                 (
                     "an effort for another of the call",
                     DelegateChoices {
@@ -33324,6 +33358,34 @@ five
                     .denial;
                 assert!(
                     format!("{err}").contains("sends its task to another program"),
+                    "{named}: {err}"
+                );
+                assert_eq!(policy.delegates_started().count(), 0, "{named}");
+            }
+            // A reader is the delegate being approved and the worker is another entry of the call.
+            let reader = argument("reader");
+            let kinds = [None, Some(argument("helper"))];
+            let choice = [Some(word.clone())];
+            for (named, goal, models) in [
+                ("goal", Some(&word), &none),
+                ("a model for the reader alone", None, &choice),
+            ] {
+                let mut sink = RecordingSink::new();
+                let mut policy = open_policy(&mut sink);
+                policy.install_delegates(definitions.clone());
+                let mixed = DelegateChoices {
+                    goal,
+                    kind_of_the_call: Some(&reader),
+                    kinds_of_the_entries: &kinds,
+                    models_of_the_call: models,
+                    ..choosing(None, None)
+                };
+                let err = policy
+                    .before_delegate_or_wait(&reader, &argument("fix it"), None, mixed, None, None)
+                    .expect_err(named)
+                    .denial;
+                assert!(
+                    format!("{err}").contains("entry 2 of 'each' starts helper"),
                     "{named}: {err}"
                 );
                 assert_eq!(policy.delegates_started().count(), 0, "{named}");

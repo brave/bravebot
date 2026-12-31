@@ -155,7 +155,11 @@ refuses it without asking. A worker nobody declared is not started, and no model
 
 A worker runs no model or round here, so a call for one that names `model`, `effort`,
 `temperature`, `budget`, `total_budget`, `goal` or `mcp_servers` is refused in words and starts
-nothing.
+nothing. So is such a call where any entry of `each` starts a worker, whichever entry names the
+choice.
+
+A worker is sent that text and nothing else, so a call that hands `references` to one, or whose
+entry for one waits `after` another, is refused in words and starts nothing.
 
 `spawn_agent` lists a definition that names a worker with the external agent's alias and no round
 limit. It is not a task of a team board: `team_board` does not offer the name, and a task that uses
@@ -168,6 +172,8 @@ it is refused, since a worker is sent no report of the tasks it would depend on.
 `verified-by: bravebot_agent::external_worker::a_team_board_is_not_offered_a_worker_and_starts_none`
 `verified-by: bravebot_agent::external_worker::a_client_that_cannot_ask_is_said_to_be_why_no_worker_starts`
 `verified-by: bravebot_core::policy::a_call_choosing_what_a_worker_cannot_take_is_refused`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_call_that_would_hand_a_worker_more_than_its_task_starts_none`
+`verified-by: bravebot_agent::external_worker::a_worker_cannot_be_handed_references`
 
 <a id="WORKER-10"></a>
 ### WORKER-10: a worker is confined, and writes only a directory of its own

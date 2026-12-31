@@ -24,6 +24,7 @@ use bravebot_core::cancel::Cancel;
 use bravebot_core::event::RecordingSink;
 use bravebot_core::permissions::{Anchors, Permissions};
 use bravebot_core::programs::TrustedPrograms;
+use bravebot_core::trust::TrustStore;
 use mock_model::{
     Scratch, config_for, reply_with, serve_by_marker, serve_sequence, tool_request, trust_of,
 };
@@ -215,6 +216,9 @@ struct Setup {
     workspace: PathBuf,
     /// Whether the turn has to end as an answer.
     must_answer: bool,
+    /// Whether the person vouched for the workspace. A file in one nobody did reaches the planner
+    /// as a reference.
+    vouched: bool,
 }
 
 /// [`turn_of`] after `set_up`, which is given the scratch root.
@@ -258,6 +262,7 @@ fn turn_set_up(
             .with_profile(Some(PathBuf::from(&scratch.path))),
         workspace: work.clone(),
         must_answer: true,
+        vouched: true,
     };
     set_up(&scratch.path, &mut setup);
 
@@ -282,6 +287,10 @@ fn turn_set_up(
         .with_permission_mode(mode);
     let mut reporter = RecordingReporter::default();
     let cancel = person.cancel.clone();
+    let trust = match setup.vouched {
+        true => trust_of(&workspace, false),
+        false => TrustStore::new("/work"),
+    };
     let completed = turn::resume(
         &config,
         &bravebot_net::Egress::new(),
@@ -291,7 +300,7 @@ fn turn_set_up(
         &mut person,
         &mut reporter,
         &mut RecordingSink::new(),
-        trust_of(&workspace, false),
+        trust,
         TrustedPrograms::new(),
         None,
         &cancel,
@@ -411,6 +420,39 @@ fn a_deny_rule_keeps_a_worker_from_being_asked_about() {
     assert!(ran.person.calls.is_empty());
     assert!(ran.person.forms.is_empty());
     assert_eq!(ran.written, None);
+}
+
+/// Fails on a worker started with a reference it is not sent, and on a person asked to approve it.
+#[test]
+fn a_worker_cannot_be_handed_references() {
+    let model = serve_sequence(vec![
+        tool_request("list_files", r#"{"directory":"."}"#),
+        tool_request(
+            "spawn_agent",
+            r#"{"kind":"helper","task":"THE-TASK-GIVEN","references":["ref:1"]}"#,
+        ),
+        reply_with("done"),
+    ]);
+    let ran = turn_set_up(
+        "external-worker-handed",
+        AGENT,
+        Person::who(false),
+        PermissionMode::Ask,
+        &[],
+        false,
+        model,
+        |root, setup| {
+            std::fs::write(root.join("work/notes.txt"), "HANDED").expect("write");
+            setup.vouched = false;
+        },
+    );
+    assert!(ran.person.calls.is_empty(), "{:?}", ran.notices);
+    assert_eq!(ran.bodies.len(), 3, "{:#?}", ran.bodies);
+    assert!(
+        ran.bodies[2].contains("runs another program's agent"),
+        "{}",
+        ran.bodies[2]
+    );
 }
 
 /// Fails on a delegate of the planner's delegate reaching the question that starts a worker.
