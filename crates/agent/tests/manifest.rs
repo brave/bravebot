@@ -6984,10 +6984,13 @@ fn a_failed_branch_stops_a_parallel_block_that_joins_all() {
     scratch.keep("both", &two_branches("all", 2));
     scratch.put("first.md", "one\n");
     let (config, _received) = processors_by_instruction(&[("Rewrite first.", "ONE\n")], 1, 1, None);
+    let mut asked = RecordsEveryQuestion::default();
 
-    let why = refused(scratch.run(&config, "both", &[], &mut RecordsEveryQuestion::default()));
+    let why = refused(scratch.run(&config, "both", &[], &mut asked));
 
     assert!(why.contains("step 3"), "{why}");
+    let plan = asked.plans[0].concat();
+    assert!(plan.contains("a failure stops the run"), "{plan}");
     assert_eq!(scratch.file("first.md").as_deref(), Some("one\n"));
 }
 
@@ -7003,11 +7006,17 @@ fn a_failed_branch_leaves_its_siblings_running_under_all_settled() {
     scratch.put("second.md", "two\n");
     let (config, _received) =
         processors_by_instruction(&[("Rewrite second.", "TWO\n")], 1, 1, None);
+    let mut asked = RecordsEveryQuestion::default();
 
-    let why = refused(scratch.run(&config, "both", &[], &mut RecordsEveryQuestion::default()));
+    let why = refused(scratch.run(&config, "both", &[], &mut asked));
 
     assert!(why.contains("the branch that fills it failed"), "{why}");
     assert!(why.contains("step 5"), "{why}");
+    let plan = asked.plans[0].concat();
+    assert!(
+        plan.contains("a failed branch does not stop the run"),
+        "{plan}"
+    );
     assert_eq!(scratch.file("first.md"), None);
 
     let mut recipe = two_branches("allSettled", 2);
@@ -7127,7 +7136,8 @@ fn a_parallel_block_that_breaks_its_rules_is_refused_before_approval() {
     assert!(asked.plans.is_empty());
 }
 
-/// Poll a note until `done` exists.
+/// A `repeat` block of up to `max` passes that each rewrite a note, stopping once the file `until`
+/// names exists when one is given.
 fn poll(max: usize, until: Option<&str>) -> serde_json::Value {
     let mut repeat = json!({"max": max, "steps": [
         {"capability": "FILE_READ", "args": {"path": "note.md", "out_slot": "note"}},
