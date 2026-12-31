@@ -33229,12 +33229,12 @@ five
         /// for a definition that names an external worker is refused in words, since the program it
         /// is sent to takes none of them. Rejects: a gate that starts the worker and drops the
         /// choice, and one that refuses a call that chose nothing.
-        #[test]
         #[expect(clippy::expect_used, reason = "a test fails by panicking")]
         #[expect(
             clippy::too_many_lines,
             reason = "one case for each argument a worker cannot take, over one fixture"
         )]
+        #[test]
         fn a_call_choosing_what_a_worker_cannot_take_is_refused() {
             let word = argument("a-word");
             let figure = a_public_figure(1_000_000);
