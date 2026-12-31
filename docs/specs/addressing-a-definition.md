@@ -458,7 +458,7 @@ authority, which is the one thing a definition is not.
 `verified-by: bravebot_agent::mcp::an_addressed_worker_naming_one_server_is_put_its_list_alone`
 
 <a id="ADDRESS-8"></a>
-### ADDRESS-8: the tools withheld from every delegate are not withheld here, except what arms a later turn
+### ADDRESS-8: the tools withheld from every delegate are not withheld here, except what arms a later turn or keeps condition records
 
 Asking a person, asking a person for reach to a path, writing the task list, fetching a URL, asking for a second opinion on quarantined
 content and spawning a delegate are offered to an addressed run wherever the session holds them,
@@ -485,6 +485,10 @@ definition is offered the same tools whether `/agent` or `--agent` selected it.
 turn nobody typed in a bot's conversation, the desktop's own turn and the fire of a watch a person
 armed there, and neither is this kind: the run chooses a later look, and chooses neither of those.
 
+**`remember_ctr` is not offered either.** A condition record is kept and recalled by the session's
+own planner alone, so a run of a definition gets neither ([CTR-2](ctr-memory.md#CTR-2)). The driver
+withholds it, as it does the two above.
+
 **The cost of this clause is that one file reads two ways.** A definition naming `ask_user` under
 `tools:` is a definition loaded without it when a planner spawns it, and with it when a person
 addresses it. The alternative is withholding a tool from a person who has it, for a reason that
@@ -494,6 +498,7 @@ does not apply to them.
 `verified-by: bravebot_agent::turn::an_addressed_turn_runs_under_its_definitions_prompt_model_and_kind`
 `verified-by: bravebot_agent::turn::an_addressed_turn_arranges_no_later_look_and_arms_no_watch`
 `verified-by: bravebot_agent::turn::an_addressed_self_paced_tick_is_not_told_to_schedule_the_next`
+`verified-by: bravebot_agent::ctr_memory::a_definitions_run_is_given_neither_records_nor_the_tool`
 
 ## How long it lasts
 

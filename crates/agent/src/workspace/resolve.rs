@@ -290,7 +290,7 @@ impl Workspace {
 
     /// Whether a resolved path lands in the root or a directory reached by its absolute name.
     ///
-    /// Reach only: the person's fact and rule stores can lie inside it and are refused separately
+    /// Reach only: the person's fact, rule and record stores can lie inside it and are refused separately
     /// ([`Workspace::in_the_stores`]) by the callers that stand for a file tool.
     pub(crate) fn lands_in_reach(&self, resolved: &Path) -> bool {
         resolved.starts_with(&self.root) || self.is_opened(resolved)
@@ -469,8 +469,8 @@ impl Workspace {
         Ok(resolved)
     }
 
-    /// The remedy for a path in the person's facts, rules or home rules file, or in the session
-    /// records specifically, which get their own wording since a program a `run` starts still
+    /// The remedy for a path in the person's facts, rules, condition records or home rules file, or
+    /// in the session records specifically, which get their own wording since a program a `run` starts still
     /// reads them (RECALL-8, SANDBOX-12). Chosen only to word a refusal [`Workspace::in_the_stores`]
     /// already decided; it never widens or narrows what is refused.
     pub(super) fn state_directory_remedy(&self, resolved: &Path) -> Remedy {
@@ -509,16 +509,18 @@ impl Workspace {
         self.in_the_stores(&joined).then_some(joined)
     }
 
-    /// The directories under `state` that hold the person's facts and rules, as a path lands on
-    /// them: the facts, and `projects`, which holds each project's `rules.md`.
+    /// The directories under `state` that hold the person's facts, rules and condition records, as
+    /// a path lands on them: the facts, `projects`, which holds each project's `rules.md`, facts
+    /// and records, and `ctr`, the records kept for every project.
     pub(crate) fn stores_in(state: &Path) -> Vec<PathBuf> {
-        ["facts", "projects"]
+        ["facts", "projects", "ctr"]
             .into_iter()
             .map(|name| destination(&state.join(name)).unwrap_or_else(|| state.join(name)))
             .collect()
     }
 
-    /// What under `state` the file tools refuse, as a path lands on it: the fact and rule stores of
+    /// What under `state` the file tools refuse, as a path lands on it: the fact, rule and
+    /// condition record stores of
     /// [`Workspace::stores_in`], the one file `~/.bravebot/AGENTS.md` that holds the person's rules
     /// for every project, and `sessions`, which holds every session's record (RECALL-8).
     pub(crate) fn refused_in(state: &Path) -> Vec<PathBuf> {
@@ -531,8 +533,8 @@ impl Workspace {
         refused
     }
 
-    /// Whether a resolved path is in the person's fact or rule store, is their home rules file, or
-    /// is in the session records (RECALL-8).
+    /// Whether a resolved path is in the person's fact, rule or condition record stores, is their
+    /// home rules file, or is in the session records (RECALL-8).
     pub(crate) fn in_the_stores(&self, resolved: &Path) -> bool {
         within_stores(&self.stores, resolved)
     }

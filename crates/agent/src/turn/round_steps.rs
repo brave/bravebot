@@ -2855,6 +2855,7 @@ pub(super) fn tools_for_a_call<'a>(
             }),
         delegated: task.delegate.is_some(),
         keeping_links: task.keeps_links,
+        ctr: super::setup::keeps_ctr(config.ctr_memory, task),
         default_repository: task
             .default_repository
             .as_ref()

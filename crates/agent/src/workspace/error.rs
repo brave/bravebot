@@ -160,8 +160,9 @@ impl WorkspaceError {
                 remedy: Remedy::StateDirectory,
                 ..
             } => format!(
-                "'{named}' is in the state directory, which holds the person's own rules and \
-                 facts and is closed to the file tools; refusing to touch it. Do not retry, and \
+                "'{named}' is in the state directory, which holds the person's own rules, \
+                 facts and condition records and is closed to the file tools; refusing to touch \
+                 it. Do not retry, and \
                  do not look for another way to the same file: work without it, or say in your \
                  reply what you needed it for"
             ),
@@ -434,9 +435,10 @@ pub enum Remedy {
     /// For a path a link carries out the remedy never follows where the link leads, since a link
     /// planted in a directory would then choose the sentence the planner reads.
     Nothing,
-    /// The path is in the person's facts or rules, or is the home rules file (RECALL-8). No route
-    /// reaches it: it is not in the workspace a person could open, and the planner's own tools for
-    /// this, `remember` and `propose_rule`, take text rather than a path.
+    /// The path is in the person's facts, rules or condition records, or is the home rules file
+    /// (RECALL-8). No route reaches it: it is not in the workspace a person could open, and the
+    /// planner's own tools for this, `remember`, `remember_ctr` and `propose_rule`, take text rather
+    /// than a path.
     StateDirectory,
     /// [`Remedy::StateDirectory`] for a path in the session records specifically, where a program
     /// a `run` starts still reads the directory (SANDBOX-12), though the file tools never do, in
@@ -545,7 +547,9 @@ impl Remedy {
     pub fn offered(self) -> &'static str {
         match self {
             Self::Nothing => "none",
-            Self::StateDirectory => "none, since it is in the person's own rules or facts",
+            Self::StateDirectory => {
+                "none, since it is in the person's own rules, facts or condition records"
+            }
             Self::StateDirectorySessions => {
                 "none, since it is in the session records; a program run starts still reads them"
             }

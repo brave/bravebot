@@ -224,7 +224,7 @@ impl std::fmt::Display for Kind {
 ///
 /// `spawn_agent` is not here. Whether a delegate may delegate is a question about where it sits,
 /// not about what it is, so it is answered by the turn's depth figure ([`Tree::depth_ceiling`]) rather than by name.
-pub const NEVER_DELEGATED: [&str; 15] = [
+pub const NEVER_DELEGATED: [&str; 16] = [
     "team_board",
     "ask_user",
     "request_path",
@@ -237,6 +237,7 @@ pub const NEVER_DELEGATED: [&str; 15] = [
     "image_generate",
     "vet_content",
     "remember",
+    "remember_ctr",
     "recall",
     "propose_rule",
     "set_link",

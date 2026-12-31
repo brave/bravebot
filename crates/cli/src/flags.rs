@@ -695,6 +695,7 @@ pub(crate) fn nameable_tools() -> Vec<String> {
     names.push("need_input".to_string());
     names.push("propose_plan".to_string());
     names.push("remember".to_string());
+    names.push("remember_ctr".to_string());
     names.push("propose_rule".to_string());
     names.push("set_link".to_string());
     names.push("recall".to_string());

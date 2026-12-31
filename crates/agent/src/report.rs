@@ -2022,6 +2022,7 @@ pub(crate) fn verb_for(tool: &str) -> &'static str {
         "wait_for_message" => t!(verb_wait_for_message),
         "need_input" => t!(verb_need_input),
         "remember" => t!(verb_remember),
+        "remember_ctr" => t!(verb_remember_ctr),
         "propose_rule" => t!(verb_propose_rule),
         "set_link" => t!(verb_set_link),
         "recall" => t!(verb_recall),

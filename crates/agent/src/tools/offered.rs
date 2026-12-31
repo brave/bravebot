@@ -2639,6 +2639,49 @@ pub fn offer_remember(tools: &mut Vec<Tool>) {
     tools.push(remember);
 }
 
+/// Add `remember_ctr` to a planner's list, where the person's settings turn condition records on
+/// (CTR-2).
+///
+/// The condition and the transition are arguments of their own, in literal text, so nothing is
+/// inferred from anything else and nothing quarantined can be kept (CTR-3).
+pub fn offer_remember_ctr(tools: &mut Vec<Tool>) {
+    let mut remember = Tool::function(
+        "remember_ctr",
+        "Keep what followed under a condition, and why, for later sessions, in your own words, \
+         not copied from a file or web page. The user is shown each save and can undo it. The \
+         same condition and transition update one record; a different transition is kept beside \
+         it unless you pass supersedes.",
+        json!({
+            "type": "object",
+            "properties": {
+                "scope": {
+                    "type": "string",
+                    "enum": ["everywhere", "project"]
+                },
+                "condition": {
+                    "type": "string",
+                    "description": "When this applies, in one line."
+                },
+                "transition": {
+                    "type": "string",
+                    "description": "What was done and what followed, in one line."
+                },
+                "reasoning": {
+                    "type": "string",
+                    "description": "Why it followed."
+                },
+                "supersedes": {
+                    "type": "string",
+                    "description": "Id of a kept record this replaces."
+                }
+            },
+            "required": ["scope", "condition", "transition", "reasoning"]
+        }),
+    );
+    ask_why(&mut remember);
+    tools.push(remember);
+}
+
 /// Add `propose_rule` to a planner's list (RECALL-3).
 ///
 /// Built here rather than in the table because a delegate cannot call it. It takes literal
