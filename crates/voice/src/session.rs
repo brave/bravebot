@@ -1842,6 +1842,47 @@ mod tests {
         fn set_muted(&mut self, _muted: bool) {}
     }
 
+    /// An `EchoAudio`-like device whose `drain_mic` hands samples over only where the preceding
+    /// [`AudioIO::pending_playback`] call answered 0, closing the race a test using plain
+    /// `EchoAudio` has between checking the half-duplex gate and draining the microphone: between
+    /// those two calls, the test thread can clear `queued` and write fresh samples, which
+    /// `EchoAudio::drain_mic` would then hand over from a pass the gate had already decided to
+    /// discard. `mic_released` starts `true` so a caller that never calls `pending_playback`
+    /// (half duplex off) still gets its samples; the session always calls `pending_playback`
+    /// before deciding whether a pass is gated, so `drain_mic` here never disagrees with that
+    /// decision. `drain_mic` always empties `mic`, as a real capture buffer is drained whether or
+    /// not the caller keeps what it returns.
+    struct GatedMicAudio {
+        mic: Arc<Mutex<Vec<i16>>>,
+        queued: Arc<std::sync::atomic::AtomicUsize>,
+        mic_released: Arc<AtomicBool>,
+    }
+
+    impl AudioIO for GatedMicAudio {
+        fn drain_mic(&mut self, out: &mut Vec<i16>) {
+            let mut taken = std::mem::take(&mut *self.mic.lock().unwrap());
+            if self.mic_released.load(Ordering::SeqCst) {
+                out.append(&mut taken);
+            }
+        }
+
+        fn queue_playback(&mut self, samples: &[i16]) {
+            self.queued.fetch_add(samples.len(), Ordering::SeqCst);
+        }
+
+        fn clear_playback(&mut self) {
+            self.queued.store(0, Ordering::SeqCst);
+        }
+
+        fn pending_playback(&self) -> usize {
+            let pending = self.queued.load(Ordering::SeqCst);
+            self.mic_released.store(pending == 0, Ordering::SeqCst);
+            pending
+        }
+
+        fn set_muted(&mut self, _muted: bool) {}
+    }
+
     /// Put `samples` in the shared microphone and wait until the session has taken them, which is
     /// the end of the pass that read them, then do it once more so the pass that read the first
     /// batch has finished sending or discarding it. Fails with `what` at the deadline.
@@ -2401,9 +2442,10 @@ mod tests {
                 ]),
                 sent: Arc::clone(&sent),
             }),
-            Box::new(EchoAudio {
+            Box::new(GatedMicAudio {
                 mic: Arc::clone(&mic),
                 queued: Arc::clone(&queued),
+                mic_released: Arc::new(AtomicBool::new(true)),
             }),
             "gpt-realtime".to_string(),
             "alloy".to_string(),
