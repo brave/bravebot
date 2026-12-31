@@ -848,8 +848,11 @@ impl Held<'_> {
                 self.settings,
             ));
         let mut trail = Trail::new();
+        // Ctrl-C at one of the questions leaves the files not yet asked about where they are.
+        let cancel = bravebot_core::cancel::Cancel::new();
         let mut asking =
-            crate::confirm::TerminalConfirmer::new(terminal, self.session.wheel_rows());
+            crate::confirm::TerminalConfirmer::new(terminal, self.session.wheel_rows())
+                .stopping(cancel.clone());
         let mut confirmer =
             bravebot_agent::Confining::new(&mut asking, permission_mode, task.auto_vetting);
         // A turn discards these before it opens its point, and the journal keeps only the first
@@ -866,7 +869,7 @@ impl Held<'_> {
             &mut confirmer,
             &mut trail,
             self.answers.trust.clone(),
-            &bravebot_core::cancel::Cancel::new(),
+            &cancel,
         ) {
             Ok(done) => {
                 self.answers.trust = done.trust;

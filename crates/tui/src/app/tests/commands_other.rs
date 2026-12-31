@@ -4641,4 +4641,38 @@ fn a_typed_checkouts_apply_is_undone_by_undo() {
         "nothing said the apply cannot be undone: {:?}",
         held.session.transcript
     );
+
+    // Ctrl-C at the first question stops the apply, so the second file is never asked about. The
+    // second key would approve it.
+    let second = held.workspace.root().join("b.txt");
+    let mut kept = held.workspace.session_checkouts().remove(0);
+    std::fs::write(kept.path.join("a.txt"), "from the delegate again\n").expect("delegate's file");
+    std::fs::write(kept.path.join("b.txt"), "a second file\n").expect("delegate's file");
+    kept.candidates.named.insert("b.txt".to_string());
+    assert!(
+        held.workspace
+            .restore_session_checkouts(&state, &[kept])
+            .is_empty(),
+        "the fixture's checkout was not taken back"
+    );
+    {
+        let _script = crate::input::script::hold([
+            TermEvent::Key(ratatui::crossterm::event::KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL,
+            )),
+            TermEvent::Key(key(KeyCode::Char('y'))),
+        ]);
+        held.apply_checkout(
+            &mut terminal,
+            &config,
+            "c1",
+            &["a.txt".to_string(), "b.txt".to_string()],
+        );
+    }
+    assert!(!second.exists(), "a file was brought back after Ctrl-C");
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("left"),
+        "from the delegate\n"
+    );
 }
