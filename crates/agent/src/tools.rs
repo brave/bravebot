@@ -17198,9 +17198,9 @@ fn spawn_entries<S: Sink, R: Reporter>(
         // an entry refused for it (a reader asked to be isolated, a repository that cannot be
         // checked out) starts none rather than leaving the entries before it running (AGENT-5,
         // CHECKOUT-1, CHECKOUT-4). A waiting entry can still be refused when it starts.
-        // The rule is read after the gate, which has compared every kind an entry names. The
-        // delegates of one call are numbered one after another, so the number each checkout is
-        // made for is known before the gate has approved its delegate.
+        // The rule is read after the gate, which has compared every kind an entry names. A later
+        // entry's checkout is made before its delegate has a number, so each checkout is recorded
+        // for its delegate once the gate has approved that delegate, below.
         if started.is_empty() {
             let wanted =
                 match checkouts_wanted_by_every_entry(arguments, policy, tools, tasks.len()) {
@@ -17238,14 +17238,7 @@ fn spawn_entries<S: Sink, R: Reporter>(
                     prepared.push(None);
                     continue;
                 };
-                let before = (0..at).filter(|&earlier| starts_now(earlier)).count();
-                match make_checkout(
-                    policy,
-                    tools,
-                    &wanted,
-                    id.later_sibling(u32::try_from(before).unwrap_or(u32::MAX)),
-                    &mut plan,
-                ) {
+                match make_checkout(policy, tools, &wanted, id, &mut plan) {
                     Ok(made) => prepared.push(Some(made)),
                     Err((cause, refusal)) => {
                         for made in prepared.iter().flatten() {
@@ -17261,7 +17254,12 @@ fn spawn_entries<S: Sink, R: Reporter>(
                 }
             }
         }
-        let made = prepared.get_mut(n).and_then(Option::take);
+        let mut made = prepared.get_mut(n).and_then(Option::take);
+        // A reviewer of validated work takes a number between two entries, so the number is
+        // only known here.
+        if let Some(made) = made.as_mut() {
+            made.assign_checkout(id);
+        }
 
         // The task is released for a screen the way the target of any other call is. A person
         // watching several delegates has nothing else to tell them apart by.

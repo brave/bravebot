@@ -73929,6 +73929,120 @@ fn a_waiting_entry_the_ceiling_refuses_starts_when_a_place_frees() {
     );
 }
 
+/// DELEGATE-78, DELEGATE-7. A waiting entry the delegate ceiling refuses while no delegate of the
+/// run that made the call is working is not started, neither is one waiting for that entry, and
+/// that run is told.
+///
+/// The ceiling is 3. The turn starts two delegates. The first calls `spawn_agent` with a chain,
+/// which takes the third place for its first entry. The second asks for a delegate over and over,
+/// each refused while the places are full, until that entry's delegate has ended and its place is
+/// free. The first run is answered only once the second run's delegate holds that place, so it
+/// finds the ceiling full when it starts the next entry. The server holds each reply until the
+/// request it follows has arrived.
+///
+/// Rejects: leaving the entry waiting when the run has no delegate whose end would start it, which
+/// drops it without telling the run.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_waiting_entry_the_ceiling_refuses_with_none_working_is_not_started_and_its_run_is_told() {
+    // The attempts the second run may make before the first entry's delegate has ended. It needs a
+    // few, and a worker is held to 120 rounds.
+    const ATTEMPTS: usize = 100;
+    let scratch = Scratch::new("delegate-chain-ceiling-none");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let attempts = (0..ATTEMPTS)
+        .map(|n| {
+            tool_request(
+                "spawn_agent",
+                &format!(r#"{{"kind":"reader","task":"TAKE-THE-PLACE attempt {n}"}}"#),
+            )
+        })
+        .collect();
+    let (endpoint, received, kept) = serve_by_marker_in(
+        vec![
+            (
+                "ASK-NESTED-CEILING",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"worker","task":"DO","each":["CHAIN-RUN","TAKER-RUN"]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("waiting"),
+                    reply_with("both are in"),
+                ],
+            ),
+            (
+                "none of yours is working",
+                vec![reply_with("the chain was cut short")],
+            ),
+            (
+                "the reader delegate d1.1 has started",
+                vec![reply_with("waiting on the chain")],
+            ),
+            (
+                "CHAIN-RUN",
+                vec![tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"DO","each":["CHAIN-ROOT",{"task":"NEVER-SECOND","after":1},{"task":"NEVER-THIRD","after":2}]}"#,
+                )],
+            ),
+            (
+                "the reader delegate d2.1 has started",
+                vec![reply_with("waiting on it"), reply_with("it is in")],
+            ),
+            ("TAKER-RUN", attempts),
+            ("CHAIN-ROOT", vec![reply_with("root done")]),
+            ("TAKE-THE-PLACE", vec![reply_with("place held")]),
+        ],
+        Order::StagedAll(&[
+            ("TAKER-RUN", "the reader delegate d1.1 has started", 1),
+            ("CHAIN-ROOT", "the reader delegate d1.1 has started", 1),
+            ("the reader delegate d1.1 has started", "TAKE-THE-PLACE", 1),
+            ("TAKE-THE-PLACE", "none of yours is working", 1),
+        ]),
+    );
+    let mut config = config_for(&endpoint);
+    config.max_running_delegates = Some(3);
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-NESTED-CEILING"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    let requests = every_request(&received);
+    assert!(
+        requests.iter().any(|body| {
+            body.contains("CHAIN-RUN")
+                && !body.contains("ASK-NESTED-CEILING")
+                && body.contains(
+                    "Entry 2 of 'each' of your spawn_agent call was not started: there is no free \
+                     place for a delegate and none of yours is working. Entry 3, which waits for \
+                     it, was not started either.",
+                )
+        }),
+        "the run that made the call was not told: {requests:?}"
+    );
+    assert!(
+        kept.load(Ordering::SeqCst),
+        "the runs did not reach the order this test is about"
+    );
+    for task in ["NEVER-SECOND", "NEVER-THIRD"] {
+        assert!(
+            !requests
+                .iter()
+                .any(|body| body.contains(task) && !body.contains("CHAIN-RUN")),
+            "{task} was started"
+        );
+    }
+}
+
 /// DELEGATE-17 and AGENT-3: the planner's requests for a batch whose call asked to be woken after
 /// all of it are exact. Three delegates of one call end at different moments, and the planner is
 /// asked three times: the call, the one line it ends the round with, and once with every report.
@@ -105534,6 +105648,85 @@ fn a_fan_out_into_checkouts_fires_the_hook_once_for_each_checkout_and_in_that_on
     assert_eq!(
         ran_in, made,
         "the hook did not fire exactly once for each checkout: {written:?}"
+    );
+}
+
+/// HOOK-2, CHECKOUT-1, DELEGATE-77. A call starting two validated builders numbers the first
+/// builder's reviewer between them, so the second builder is d3. Each checkout is recorded for the
+/// delegate that works in it, and the hook fires once for each.
+///
+/// Rejects: recording a later entry's checkout for the number it would have had with no reviewer
+/// before it, which fires no hook for that checkout.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_fan_out_of_validated_builders_fires_the_checkout_hook_for_each_checkout() {
+    let scratch = Scratch::new("hooks-checkout-validated");
+    let home = Scratch::new("hooks-checkout-validated-home");
+    repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    define(
+        &home,
+        "builder",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        "BUILD-TO-THE-LINE",
+    );
+    let log = home.path.join("setup.log");
+    hooks_in_the_state_directory(
+        &home.path,
+        &a_shell_hook(
+            "checkout-made",
+            "pwd -P >> \"$1\"",
+            &[log.to_str().expect("a path")],
+        ),
+    );
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "HAVE-TWO-BUILT",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"builder","task":"SHARED","each":["BUILD-ONE","BUILD-TWO"]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("one is in"),
+                reply_with("both are in"),
+            ],
+        ),
+        ("BUILD-ONE", vec![reply_with("built one")]),
+        ("BUILD-TWO", vec![reply_with("built two")]),
+    ]);
+
+    // The validation's run is declined, which finishes each builder with no repair.
+    let (asked, _) = run_in_a_repository(
+        &workspace,
+        &home.path,
+        &endpoint,
+        &received,
+        "HAVE-TWO-BUILT",
+    );
+
+    assert!(
+        asked
+            .iter()
+            .any(|body| body.contains("reviews the work of d1 by d2, d3 by d4")),
+        "no reviewer was numbered between the builders, so this says nothing about one"
+    );
+    let made: Vec<PathBuf> = checkouts_under(&home.path)
+        .iter()
+        .map(|path| path.canonicalize().expect("a checkout"))
+        .collect();
+    let written = std::fs::read_to_string(&log).expect("the hook ran");
+    let mut ran_in: Vec<PathBuf> = written.lines().map(PathBuf::from).collect();
+    ran_in.sort();
+    assert_eq!(
+        ran_in.len(),
+        2,
+        "the hook did not fire once for each builder: {written:?}"
+    );
+    assert_eq!(
+        ran_in, made,
+        "the hook did not fire exactly once in each checkout: {written:?}"
     );
 }
 

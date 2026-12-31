@@ -4134,7 +4134,8 @@ from the call's own arguments, it passes the delegate gate then, it takes its nu
 share of `total_budget` ([AGENT-11](tools/spawn-agent.md#AGENT-11)) was set aside when the call was
 made.
 Where the ceiling on running delegates is full ([DELEGATE-7](#DELEGATE-7)) the entry waits for one
-of the turn's delegates to end.
+of the delegates of the run that made the call to end. Where none of them is working, the entry is
+not started, that run is told, and every entry waiting for it is dropped too.
 
 The delegate is given the report of the one it waited for in a message of its own, after its task,
 with the label the producing delegate's context gave it, as a task of a team is given its
@@ -4172,6 +4173,8 @@ read a report and make the next call, and copies the report into that call's wor
 `verified-by: bravebot_agent::turn::an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_request_between`
 `verified-by: bravebot_agent::turn::an_entry_after_a_delegate_that_did_not_finish_is_not_started_and_the_planner_is_told`
 `verified-by: bravebot_agent::turn::a_waiting_entry_the_ceiling_refuses_starts_when_a_place_frees`
+`verified-by: bravebot_agent::turn::a_waiting_entry_the_ceiling_refuses_with_none_working_is_not_started_and_its_run_is_told`
+`verified-by: bravebot_agent::turn::a_fan_out_of_validated_builders_fires_the_checkout_hook_for_each_checkout`
 `verified-by: bravebot_agent::turn::an_entry_started_later_tells_the_planner_its_number_and_what_it_was_started_without`
 `verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_once_the_run_has_reached_its_limit`
 `verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_with_too_little_of_the_time_limit_left`
