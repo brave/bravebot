@@ -4,8 +4,8 @@
 //!
 //! The block ranges come from a recipe file and index the plan's steps, so they are checked where
 //! Verus proves that no index is out of bounds and that an accepted block holds only the steps its
-//! rules allow (docs/development/verification.md). Where a block's steps come from, and what is
-//! said about a refusal, is `manifest`'s.
+//! rules allow (docs/development/verification.md). Where a block's steps come from is `manifest`'s.
+//! The sentence for each rule refused here is written here, and `manifest` adds the step number.
 
 use crate::compare::same_text;
 use std::ops::Range;
@@ -166,7 +166,8 @@ fn branch_refused(
 
 /// The step a `parallel` block starting at `block` is refused at, and why. A block is accepted
 /// exactly when its branches follow one another from `block` with no gap, lie inside the plan, hold
-/// only reads and transforms, and read nothing another branch writes.
+/// only reads and transforms, and read nothing an earlier branch writes. A read of a later branch's
+/// slot is refused before this is asked, by `manifest`'s walk of the whole plan.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
     ensures
         r is None <==> forall|b: int| 0 <= b < branches@.len() ==>

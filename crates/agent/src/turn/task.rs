@@ -290,8 +290,7 @@ pub struct Task {
     /// pull request wrote. So the planner is shown a reference, never the bytes.
     pub piped: Option<String>,
     /// A stored recipe whose steps are this run's plan, in place of one a planner writes
-    /// ([recipes.md](../../../../docs/specs/recipes.md)). Set by [`Task::from_recipe`], and only a
-    /// manifest run reads it.
+    /// ([recipes.md](../../../../docs/specs/recipes.md)). Only a manifest run reads it.
     pub recipe: Option<crate::recipe::Request>,
     /// A prompt of an MCP server the person ran by typing its name at the start of the line.
     ///
