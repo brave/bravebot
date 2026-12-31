@@ -3311,6 +3311,11 @@ fn a_checkout_that_cannot_be_made_for_a_later_entry_starts_no_delegate() {
         ran.told
     );
     assert!(
+        ran.told.contains("This is entry 2 of 'each'."),
+        "{}",
+        ran.told
+    );
+    assert!(
         ran.started.is_empty(),
         "a delegate was started: {:?}",
         ran.started
