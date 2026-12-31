@@ -769,7 +769,9 @@ restrictions. A delegate is sent its parent's list
 sends, after the built-ins it holds back for `load_tool`, less each tool the delegate is refused at
 dispatch. A built-in the session holds back and has not loaded is in the direct list only, and its
 difference line says that the delegate cannot load it. The tools of an MCP server are added as a
-turn adds them, for each server whose list the session has already settled; a server held by a run
+turn adds them, for each server whose list the session has already settled, less each tool a
+capability class the run is held to does not cover
+([SERVERS-34](mcp-servers.md#SERVERS-34)); a server held by a run
 whose list nobody has been asked about is named as unsettled, and its tools are not listed. A
 delegate appends no server tool to the list it is sent. It loads one of its own servers' tools only
 where those tools, weighed with no `read` argument, pass `deferMcpToolsAbove` and that list holds
@@ -824,6 +826,8 @@ definition in a directory nobody vouched for, matches nothing and says so as an 
 `verified-by: bravebot_agent::turn::agent_details::a_name_the_standing_definition_may_not_spawn_is_previewed_with_no_delegated_run`
 `verified-by: bravebot_agent::turn::agent_details::a_shape_declared_on_the_command_line_previews_a_delegate_with_no_tools`
 `verified-by: bravebot_agent::mcp::the_preview_lists_no_server_tool_a_delegate_is_neither_sent_nor_can_load`
+`verified-by: bravebot_agent::mcp::the_preview_lists_no_server_tool_outside_the_definitions_class`
+`verified-by: bravebot_tui::app::tests::details_line::the_details_line_holds_a_definition_to_the_class_the_session_declares`
 `verified-by: bravebot_agent::mcp::the_preview_leaves_a_delegate_the_tools_of_no_server_that_asks_every_call`
 
 ## Known costs

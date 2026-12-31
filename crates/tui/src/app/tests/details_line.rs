@@ -18,6 +18,7 @@ fn shown(session: &mut Session, argument: &str) -> Option<Action> {
         &a_workspace(),
         &a_resolved_set(None),
         &a_record(),
+        &Default::default(),
         argument,
     )
 }
@@ -224,6 +225,7 @@ fn the_details_line_says_where_each_run_writes() {
             &a_workspace(),
             &definitions,
             &a_record(),
+            &Default::default(),
             "migrator details",
         ),
         Some(Action::Redraw)
@@ -253,6 +255,7 @@ fn said_for(definition: bravebot_core::delegate::Definition, name: &str) -> Stri
             &a_workspace(),
             &definitions,
             &a_record(),
+            &Default::default(),
             &format!("{name} details"),
         ),
         Some(Action::Redraw)
@@ -464,6 +467,7 @@ fn the_details_line_lists_a_tool_the_session_has_loaded_for_the_delegate() {
             &a_workspace(),
             &a_resolved_set(None),
             &stored,
+            &Default::default(),
             "rule-reviewer details",
         ),
         Some(Action::Redraw)
@@ -476,6 +480,47 @@ fn the_details_line_lists_a_tool_the_session_has_loaded_for_the_delegate() {
         .unwrap_or_default();
     assert!(delegated.contains("repo_map"), "{said}");
     assert!(!said.contains("repo_map is offered"), "{said}");
+}
+
+/// Rejects: a `show` that leaves the session's permissions off the task, so the class a definition
+/// names reads as undeclared and every tool of the session's servers is left out.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_details_line_holds_a_definition_to_the_class_the_session_declares() {
+    let mut definitions = bravebot_core::delegate::Definitions::default();
+    definitions.insert(
+        bravebot_core::delegate::Definition::from_file(
+            "fixer",
+            "Fixes.",
+            bravebot_core::delegate::Kind::Worker,
+            None,
+            "FIX",
+            "~/.bravebot/agents",
+        )
+        .with_mcp_class("reading"),
+    );
+    let class =
+        bravebot_core::mcp_class::McpClass::read("reading", &["weather:lookup".to_string()], &[])
+            .expect("the class reads");
+    let permissions = bravebot_core::permissions::Permissions::new().with_mcp_classes(vec![class]);
+    let mut session = crate::mcp_command::tests::holding_a_list_answered(true);
+    session.transcript.clear();
+
+    assert_eq!(
+        show(
+            &mut session,
+            &a_config_needing_no_sign_in(),
+            &a_workspace(),
+            &definitions,
+            &a_record(),
+            &permissions,
+            "fixer details",
+        ),
+        Some(Action::Redraw)
+    );
+
+    let said = said_in_the_transcript(&session).join("\n");
+    assert_eq!(said.matches("mcp__weather__lookup").count(), 2, "{said}");
 }
 
 /// Rejects: a `show` that leaves the session's servers off the task, so a server nobody has been
@@ -501,6 +546,7 @@ fn the_details_line_names_a_session_server_nobody_was_asked_about() {
             &a_workspace(),
             &definitions,
             &a_record(),
+            &Default::default(),
             "fixer details",
         ),
         Some(Action::Redraw)
@@ -537,6 +583,7 @@ fn the_details_line_carves_the_delegate_from_the_sessions_standing_definition() 
                 &a_workspace(),
                 &definitions,
                 &a_record(),
+                &Default::default(),
                 "builder details",
             ),
             Some(Action::Redraw)

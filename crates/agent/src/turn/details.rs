@@ -89,28 +89,39 @@ fn server_offer(
     config: &Config,
     session: &Task,
     held: &CapabilitySet,
+    policy: &Policy<'_, NullSink>,
     reading: bool,
 ) -> Option<crate::mcp::Offer> {
     let mcp = session.mcp.as_ref()?;
     if bravebot_core::tool_set::names_only() {
         return None;
     }
-    let offer = mcp.offer().holding(&in_a_turn(mcp, held)).reading(reading);
+    let offer = mcp
+        .offer()
+        .holding(&in_a_turn(mcp, held))
+        .inside_classes(policy)
+        .reading(reading);
     Some(match config.defer_mcp_tools_above {
         Some(threshold) => offer.deferring_above(threshold),
         None => offer,
     })
 }
 
-/// Every tool of the servers `held` grants a call to, loaded or not.
-fn servers_tools(session: &Task, held: &CapabilitySet) -> Vec<String> {
+/// Every tool of the servers `held` grants a call to and the classes `policy` is held to cover
+/// (SERVERS-34), loaded or not.
+fn servers_tools(
+    session: &Task,
+    held: &CapabilitySet,
+    policy: &Policy<'_, NullSink>,
+) -> Vec<String> {
     let Some(mcp) = &session.mcp else {
         return Vec::new();
     };
     if bravebot_core::tool_set::names_only() {
         return Vec::new();
     }
-    names_of(&mcp.offer().holding(&in_a_turn(mcp, held)).functions())
+    let offer = mcp.offer().holding(&in_a_turn(mcp, held));
+    names_of(&offer.inside_classes(policy).functions())
 }
 
 /// `held` as a turn's [`super::setup::settle_servers`] narrows it before it offers a server: less a
@@ -160,6 +171,7 @@ fn direct_tools(
         &mut sink,
     )
     .ok()?
+    .with_permissions(task.permissions.clone())
     .with_swarm(config.swarm)
     .with_pools(config.resource_pools.keys().cloned())
     .with_delegate_depth(config.max_delegate_depth)
@@ -190,6 +202,7 @@ fn direct_tools(
         config,
         &task,
         &held,
+        &policy,
         names.iter().any(|tool| tool == "vet_content"),
     )
     .is_some_and(|offer| offer.is_deferred() && !offer.unloaded().is_empty());
@@ -200,7 +213,7 @@ fn direct_tools(
     if by_name || holds_back {
         names.push("load_tool".to_string());
     }
-    names.extend(servers_tools(&task, &held));
+    names.extend(servers_tools(&task, &held, &policy));
     Some((names, held))
 }
 
@@ -224,6 +237,7 @@ fn as_the_planner_sends(
     session: &Task,
     delegates: &Definitions,
     addressed: Option<&Addressed>,
+    policy: &Policy<'_, NullSink>,
     parent: &mut Vec<Tool>,
 ) -> Vec<String> {
     let parent_held = addressed.map_or_else(
@@ -240,7 +254,7 @@ fn as_the_planner_sends(
     let reading = parent
         .iter()
         .any(|tool| tool.function.name == "vet_content");
-    let mut mcp = server_offer(config, session, &parent_held, reading)
+    let mut mcp = server_offer(config, session, &parent_held, policy, reading)
         .map(|offer| (offer, crate::mcp::CheckCost::default()));
     let mut servers_unloaded = Vec::new();
     if let Some((offer, _)) = &mcp {
@@ -287,6 +301,7 @@ fn delegated_tools(
         &mut sink,
     )
     .ok()?
+    .with_permissions(session.permissions.clone())
     .with_swarm(config.swarm)
     .with_pools(config.resource_pools.keys().cloned())
     .with_delegate_depth(config.max_delegate_depth)
@@ -319,8 +334,14 @@ fn delegated_tools(
     {
         return None;
     }
-    let mut held_back =
-        as_the_planner_sends(config, session, &delegates, addressed.as_ref(), &mut parent);
+    let mut held_back = as_the_planner_sends(
+        config,
+        session,
+        &delegates,
+        addressed.as_ref(),
+        &policy,
+        &mut parent,
+    );
     let spec = policy
         .before_delegate(
             &Labelled::trusted(name.to_string()),
@@ -361,7 +382,7 @@ fn delegated_tools(
         )
     };
     // A delegate is never offered `vet_content`, so its offer is weighed with no `read` argument.
-    let own = server_offer(config, session, &spec_held, false);
+    let own = server_offer(config, session, &spec_held, &policy, false);
     let loads = own.as_ref().is_some_and(crate::mcp::Offer::is_deferred);
     // Whether `tool` is one of the delegate's servers', and if so whether that server asks about
     // every call, which refuses a delegate's (SERVERS-21).
@@ -384,7 +405,7 @@ fn delegated_tools(
         })
         .collect();
     let mut asked_every_call = Vec::new();
-    for tool in servers_tools(session, &spec_held) {
+    for tool in servers_tools(session, &spec_held, &policy) {
         if asks(&tool) == Some(true) {
             asked_every_call.push(tool);
         } else if !names.contains(&tool) {

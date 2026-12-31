@@ -3799,6 +3799,7 @@ fn event_loop(
                     &workspace,
                     &definitions,
                     &stored,
+                    &answers.rules.permissions,
                     &argument,
                 ) {
                     Some(shown) => shown,

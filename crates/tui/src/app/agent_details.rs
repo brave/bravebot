@@ -8,6 +8,7 @@ use bravebot_agent::Workspace;
 use bravebot_agent::turn::{Task, agent_details};
 use bravebot_config::Config;
 use bravebot_core::delegate::{Definitions, Details, Why, WritesTo};
+use bravebot_core::permissions::Permissions;
 use bravebot_i18n::t;
 use bravebot_session::sessions::Handle;
 
@@ -29,6 +30,7 @@ pub(super) fn show(
     workspace: &Workspace,
     definitions: &Definitions,
     stored: &Handle,
+    permissions: &Permissions,
     argument: &str,
 ) -> Option<Action> {
     let name = details_request(argument)?;
@@ -44,6 +46,8 @@ pub(super) fn show(
             .standing_definition()
             .map(|standing| standing.name.clone()),
     )
+    // The classes a definition names are declared here, and an undeclared one covers no tool.
+    .with_permissions(permissions.clone())
     .with_permission_mode(session.live_permission_mode())
     .with_quarantine_off(session.quarantine_off())
     // What the planner loaded with `load_tool`, which its list and so a delegate's holds.

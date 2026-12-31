@@ -7474,6 +7474,65 @@ fn the_preview_lists_no_server_tool_a_delegate_is_neither_sent_nor_can_load() {
     }
 }
 
+/// ADDRESS-15, SERVERS-34. A definition naming a capability class is offered no tool the class
+/// does not cover, addressed or delegated, so neither list of its preview holds one.
+///
+/// Rejects: a preview that applies no class, and one that leaves the session's permissions off its
+/// policies, where the class reads as undeclared and covers nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_lists_no_server_tool_outside_the_definitions_class() {
+    let scratch = Scratch::new("preview-class");
+    let home = Scratch::new("preview-class-home");
+    let (session, _served) = two_servers(&scratch);
+    write_a_fixer(&home, Some("reading"));
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = bravebot_agent::agents::resolved(
+        &workspace,
+        Some(&home.path),
+        TrustStore::new(workspace.root()),
+        bravebot_core::permissions::Permissions::default(),
+        &mut RecordingSink::new(),
+    );
+    let permissions =
+        permissions_declaring_reading(r#"{"tools":["weather:get_forecast"]}"#, workspace.root());
+    let (endpoint, _chat) = serve_chat(vec![reply_with("settled")]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new(SETTLE_BOTH).with_mcp(Some(session.clone())),
+        &mut asked,
+    );
+    assert_eq!(asked.lists.len(), 2, "both lists were not settled");
+
+    let task = Task::new("")
+        .offering_every_tool_in_full()
+        .with_home(Some(home.path.clone()))
+        .with_mcp(Some(session))
+        .with_permissions(permissions);
+    let details = turn::agent_details(
+        &config_for("http://127.0.0.1:1"),
+        &workspace,
+        &definitions,
+        &task,
+        "fixer",
+    )
+    .expect("a definition a person may address");
+    let delegated = details.delegated.as_ref().expect("a planner may start it");
+
+    for (run, list) in [
+        ("direct", &details.direct.tools),
+        ("delegated", &delegated.tools),
+    ] {
+        assert!(list.iter().any(|tool| tool == FORECAST), "{run}: {list:?}");
+        assert!(
+            !list.iter().any(|tool| tool == DOCS_TOOL),
+            "{run}: {list:?}"
+        );
+    }
+}
+
 /// ADDRESS-15, SERVERS-21. A delegate's call to a server declared to ask about every call is
 /// refused, so the preview lists the server's tools for the direct run alone and says why.
 ///
