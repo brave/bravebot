@@ -4136,9 +4136,14 @@ named, and any other is a reference. The report is never added to the task, and 
 nothing in it. The planner is still given every report as usual.
 
 When the driver starts a waiting entry it tells the planner in a notice of its own: the entry's
-number in `each`, its delegate's name, and what the call's answer says of an entry that started with
-it, such as what it was started without ([DELEGATE-33](#DELEGATE-33)) and what its checkout holds
-([CHECKOUT-23](checkouts.md#CHECKOUT-23)).
+number in `each`, its delegate's name, what it may spend and whether `total_budget` lowered that
+([AGENT-11](tools/spawn-agent.md#AGENT-11)), and what the call's answer says of an entry that
+started with it, such as what it was started without ([DELEGATE-33](#DELEGATE-33)) and what its
+checkout holds ([CHECKOUT-23](checkouts.md#CHECKOUT-23)).
+
+An entry whose definition gives its answer a shape may not wait, since it is one request that is
+given no earlier report ([DELEGATE-66](#DELEGATE-66)), and the call is refused. An entry of such a
+definition that does not wait may be waited for.
 
 A dependency that did not finish leaves the entry unstarted, and every entry waiting for that one,
 and the planner is told which in the driver's words. "Finished" is the driver's own record of how
@@ -4153,6 +4158,10 @@ or off.
 **Why.** Without it a planner that wants one delegate after another spends a request at each end to
 read a report and make the next call, and copies the report into that call's words.
 
+`verified-by: bravebot_agent::turn::an_entry_after_a_delegate_that_answered_having_spent_its_bound_is_not_started`
+`verified-by: bravebot_agent::turn::an_entry_started_later_tells_the_planner_its_budget`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::entries_refused_beside_waiting_ones_are_named_by_number`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::an_answer_shaped_definition_that_waits_for_an_entry_is_refused_and_starts_none`
 `verified-by: bravebot_agent::turn::an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_request_between`
 `verified-by: bravebot_agent::turn::an_entry_after_a_delegate_that_did_not_finish_is_not_started_and_the_planner_is_told`
 `verified-by: bravebot_agent::turn::a_waiting_entry_the_ceiling_refuses_starts_when_a_place_frees`
@@ -4161,7 +4170,7 @@ read a report and make the next call, and copies the report into that call's wor
 `verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_with_too_little_of_the_time_limit_left`
 `verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_once_the_run_has_no_tool_calls_left`
 `verified-by: bravebot_agent::turn::a_stop_as_a_delegate_ends_starts_nothing_that_waited_for_it`
-`verified-by: bravebot_agent::turn::tests::an_end_that_released_an_entry_does_not_count_towards_wake_after`
+`verified-by: bravebot_agent::turn::an_end_that_released_an_entry_does_not_count_towards_wake_after`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_waiting_entry_is_not_started_or_checked_out_and_keeps_its_share`
 
@@ -4189,17 +4198,20 @@ kind of slot an id names and no byte of it.
 
 A file the parent holds but has not read is read at the call, into the parent's slot, under the
 rules any read of a slot goes through. The person's line for the call says which files were read,
-whether or not a delegate then started.
+whether or not a delegate then started, including those read before a later reference could not
+be.
 
 A delegate that would work in a checkout, by `isolation` or by its definition, is not handed
-references and the call is refused: a handed file is a file of the working directory.
+references and the call is refused: a handed file is a file of the working directory. Nor is one
+whose definition gives its answer a shape ([DELEGATE-66](#DELEGATE-66)), since it is one request
+that holds no reference.
 
 A delegate reads and writes through a handed reference as it would one of its own, and may hand it on
 to a delegate of its own on the same terms.
 
-**Why.** A parent working in a directory nobody vouched for holds references and no filenames. The
-delegate had to list and read its way back to the same file, which cost rounds and tokens and could
-end at a different one.
+**Why.** A parent working in a directory nobody vouched for holds references and no filenames.
+Without the handover the delegate has to list and read its way back to the same file, which costs
+rounds and tokens and can end at a different one.
 
 **Why the slot is shared.** A copy keeps a label and text, which is why a message between tasks
 refuses a picture and an unread file ([DELEGATE-45](#DELEGATE-45)). A parent hands over files, and
@@ -4214,6 +4226,8 @@ the delegate has to hold them as files.
 `verified-by: bravebot_agent::turn::an_entry_that_waits_is_handed_the_references_of_its_call`
 `verified-by: bravebot_agent::turn::a_call_that_cannot_hand_its_references_starts_no_delegate`
 `verified-by: bravebot_agent::turn::a_definition_asking_for_a_checkout_cannot_be_handed_references`
+`verified-by: bravebot_agent::turn::an_answer_shaped_definition_cannot_be_handed_references`
+`verified-by: bravebot_agent::turn::a_hand_over_that_fails_partway_names_the_files_it_had_read`
 
 ## Known costs
 

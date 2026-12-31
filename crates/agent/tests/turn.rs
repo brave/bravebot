@@ -73347,6 +73347,191 @@ fn a_delegate_hands_a_reference_on_to_a_delegate_of_its_own() {
     }
 }
 
+/// DELEGATE-74. A hand-over that fails on a later reference still tells the person which files were
+/// read for the earlier ones.
+///
+/// Rejects: a refusal that drops the names of the files already opened.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_hand_over_that_fails_partway_names_the_files_it_had_read() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-partway");
+    std::fs::write(scratch.path.join("z.dat"), [0u8, 159, 146, 150]).expect("written");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (requests, reporter) = a_turn_handing_references(
+        &workspace,
+        vec![(
+            "ASK-HANDED",
+            vec![
+                tool_request("list_files", r#"{"directory":"."}"#),
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"NEVER-STARTED","references":["ref:1","ref:2"]}"#,
+                ),
+                reply_with("done"),
+            ],
+        )],
+    );
+    assert_eq!(requests.len(), 3, "a delegate was started: {requests:#?}");
+    assert!(requests[2].contains("refused:"), "{}", requests[2]);
+    let told = format!("{:?}", reporter.finished);
+    assert!(
+        told.contains("after reading") && told.contains(HOSTILE_NAME),
+        "{told}"
+    );
+}
+
+/// DELEGATE-75, DELEGATE-66. A definition that gives its answer a shape is one request that holds
+/// no references, so a call handing it some starts no delegate.
+///
+/// Rejects: starting it and dropping what it was handed.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_answer_shaped_definition_cannot_be_handed_references() {
+    let scratch = a_workspace_nobody_vouched_for_holding_a_hostile_name("handed-to-a-shape");
+    let home = Scratch::new("handed-to-a-shape-home");
+    define(
+        &home,
+        "shaper",
+        "kind: reader\nanswer: {\"ok\": {\"type\": \"boolean\"}}\n",
+        "SHAPE",
+    );
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![(
+        "ASK-HANDED",
+        vec![
+            tool_request("list_files", r#"{"directory":"."}"#),
+            tool_request(
+                "spawn_agent",
+                r#"{"kind":"shaper","task":"NEVER-STARTED","references":["ref:1"]}"#,
+            ),
+            reply_with("done"),
+        ],
+    )]);
+    turn::resume(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-HANDED").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::Conversation::new(),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        bravebot_core::trust::TrustStore::new("/work"),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("the turn runs");
+    let requests = every_request(&received);
+    assert_eq!(requests.len(), 3, "a delegate was started: {requests:#?}");
+    assert!(
+        requests[2].contains("gives its answer a shape"),
+        "{}",
+        requests[2]
+    );
+}
+
+/// DELEGATE-73, DELEGATE-37, DELEGATE-74. A delegate that answered after spending its whole bound
+/// did not finish, so the entry after it is not started.
+///
+/// Rejects: starting a dependent on any dependency that handed back a report.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_entry_after_a_delegate_that_answered_having_spent_its_bound_is_not_started() {
+    let scratch = Scratch::new("delegate-chain-spent");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "ASK-SPENT-CHAIN",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"DO","each":[{"task":"SPENDS-ALL","budget":1000},{"task":"NEVER-SECOND","after":1}]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("given up"),
+            ],
+        ),
+        ("SPENDS-ALL", vec![reply_with_usage("HALF-DONE", 900, 200)]),
+    ]);
+    let mut reporter = Watched::default();
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-SPENT-CHAIN"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    let requests = every_request(&received);
+    assert!(
+        requests.iter().any(|body| body.contains(
+            "Entry 2 of 'each' of your spawn_agent call was not started: it waits for entry 1, \
+             the delegate d1, which did not finish."
+        )),
+        "the planner was not told: {requests:?}"
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|body| body.contains("NEVER-SECOND") && !body.contains("ASK-SPENT-CHAIN")),
+        "the dependent ran: {requests:?}"
+    );
+}
+
+/// DELEGATE-74, AGENT-11. The notice of an entry started later says what it may spend and whether
+/// the call's total lowered that.
+///
+/// Rejects: a late start that says nothing of the budget the planner could not be told at the call.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_entry_started_later_tells_the_planner_its_budget() {
+    let scratch = Scratch::new("delegate-chain-budget");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "LATE-BUDGET",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"reader","task":"SHARED","total_budget":"100k","each":["ENTRY-ONE",{"task":"ENTRY-TWO","after":1}]}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("one is back"),
+                reply_with("delegates finished"),
+            ],
+        ),
+        ("ENTRY-TWO", vec![reply_with("two")]),
+        ("ENTRY-ONE", vec![reply_with("one")]),
+    ]);
+    turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("LATE-BUDGET"),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut Watched::default(),
+        &mut RecordingSink::new(),
+        trusting_the_workspace(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+    let requests = every_request(&received);
+    assert!(
+        requests.iter().any(|body| body.contains(
+            "The call's total_budget lowered its bound. It may spend at most 50000 tokens."
+        )),
+        "the late start did not say what it may spend: {requests:?}"
+    );
+}
+
 /// DELEGATE-74, DELEGATE-37. An entry whose dependency did not finish is not started, neither is
 /// one waiting for that entry, and the planner is told which.
 ///
@@ -73608,7 +73793,7 @@ fn a_waiting_entry_is_not_started_once_the_run_has_no_tool_calls_left() {
     );
 }
 
-/// Cancels the turn as the first delegate ends, and records which delegates started.
+/// Cancels the turn as the first delegate ends, and counts the delegates started.
 struct CancelsAsOneEnds {
     cancel: bravebot_core::cancel::Cancel,
     started: usize,
@@ -131725,7 +131910,8 @@ fn an_entry_started_later_tells_the_planner_its_number_and_what_it_was_started_w
     assert!(
         told.contains(&format!(
             "Entry 2 of 'each' of your spawn_agent call has started: the worker delegate \
-             {number}. Its report will reach you when it is ready. It was started without \
+             {number}. Its report will reach you when it is ready. It has no token budget, so what \
+             the call's delegates may spend between them is not bounded. It was started without \
              writing files, because the run that started it does not hold it."
         )),
         "the planner was not told of the late start: {told}"

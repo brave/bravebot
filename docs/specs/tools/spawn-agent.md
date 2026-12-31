@@ -192,14 +192,17 @@ entry names is read more loosely than the call's own field would be. A refusal a
 the set a call may name, a malformed or private budget, an `after` that is not the position of an
 earlier entry) names the entry's position, counting from 1,
 and is made before any delegate starts, so a call with one bad entry starts none. The checkout rule
-is read for every entry before the first delegate starts, and so is every checkout the call needs.
+is read for every entry before the first delegate starts, and every checkout needed by an entry
+that starts with the call is made before any does.
 The checkouts of the entries that start with the call are made then in the order of the entries,
 and a waiting entry's checkout is made when it starts, so it holds what was written while the
-entry waited. A reader entry under the call's `isolation`, an
-entry whose definition asks for a checkout where none can be made (the planner already works in
-one, the sandbox is read-only, or the working directory is not a repository `read_git` would
-open) is refused naming the entry and starts none, however many entries came before it, and the
-checkouts already made for the call are removed. The limit of
+entry waited. The reader, already-in-a-checkout and read-only-sandbox rules are read for every
+entry before the first delegate starts, so a reader entry under the call's `isolation`, or an entry
+whose definition asks for a checkout where the planner already works in one or the sandbox is
+read-only, is refused naming the entry and starts none, however many entries came before it.
+Whether a checkout can be made of the repository is only tried when an entry starts: an entry that
+starts with the call is refused the same way, the checkouts already made for the call being
+removed, and a waiting entry can be refused then. The limit of
 eight delegates is the same whatever the entries are. Where the entries name different kinds, the
 result lists the kinds, as a comma list with `and` before the last when there are three or more.
 
@@ -507,7 +510,10 @@ A total below the number of delegates leaves a share of zero and is refused, and
 The call's result names the cap, the share each delegate carries and which entries of `each`, from
 one, had their bound lowered by the share. A call with no `total_budget`, from a run holding no
 budget of its own, is told in the same place the sum of the budgets its delegates were left with,
-or that at least one has none and the sum is not bounded.
+or that at least one has none and the sum is not bounded. Where an entry waits
+([DELEGATE-74](../delegation.md#DELEGATE-74)), the result says this of the delegates started now,
+and the notice of each entry started later says what that one may spend and whether the share
+lowered it.
 
 A value that is not a count of tokens above zero is refused naming `total_budget`, and nothing
 starts. The figure must be public and is read only after the integrity gate has passed, as `budget`
@@ -526,6 +532,8 @@ can spend sixteen million.
 `verified-by: bravebot_agent::turn::a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so`
 `verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_call_with_a_waiting_entry_is_told_the_budgets_of_the_entries_started_now`
+`verified-by: bravebot_agent::turn::an_entry_started_later_tells_the_planner_its_budget`
 
 <a id="AGENT-12"></a>
 ### AGENT-12: `goal` sets the condition each delegate is judged against, and is read only after the integrity gate

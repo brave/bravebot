@@ -9430,11 +9430,15 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             Some(dir) => format!(" ('{dir}')"),
             None => String::new(),
         };
+        let refused_for = match cause {
+            crate::delegate::CheckoutRefusal::AnswerShape => "for what its definition holds",
+            _ => "for its checkout",
+        };
         let _ = self.deny(
             "delegate",
             Principle::Confinement,
             format!(
-                "{}: withdrawn before it started, refused for its checkout: {}{named}; \
+                "{}: withdrawn before it started, refused {refused_for}: {}{named}; \
                  {unstarted} of this call's delegates were not started",
                 spec.id(),
                 cause.name()
@@ -31639,6 +31643,32 @@ five
             assert!(
                 matches!(&home, crate::slot::Home::Only { named_by, .. } if *named_by != SlotId::new("ref:1")),
                 "where the answer may be written was lost, or names the sender's slot"
+            );
+
+            // A decoding's home names a slot too, and that name is replaced the same way.
+            filled
+                .writer_for(SlotId::new("ref:2"), Label::untrusted_private())
+                .expect("a writer")
+                .write("DECODED")
+                .expect("written");
+            filled.set_home(
+                &SlotId::new("ref:2"),
+                crate::slot::Home::Decoded {
+                    path: "page.md".to_string(),
+                    named_by: SlotId::new("ref:1"),
+                },
+            );
+            let accepted = policy
+                .accept_references_for_delegate(&[argument("ref:2")], &filled)
+                .expect("accepted");
+            let handed = policy.hand_references(&accepted, &filled).expect("handed");
+            policy
+                .receive_reference(SlotId::new("ref:1"), &handed[0], 1, 1, &mut receiver)
+                .expect("received");
+            let home = receiver.home_of(&SlotId::new("ref:1"), &PathAuthority::mint());
+            assert!(
+                matches!(&home, crate::slot::Home::Decoded { named_by, .. } if *named_by != SlotId::new("ref:1")),
+                "a decoding's home names the sender's slot"
             );
 
             policy.absorb(Integrity::Untrusted);

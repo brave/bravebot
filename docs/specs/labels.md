@@ -122,7 +122,7 @@ guards:
       - crates/agent/src/tools/tests/todos.rs: 1
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 1
       - crates/session/src/audit.rs: 2
-      - crates/agent/src/turn.rs: 19
+      - crates/agent/src/turn.rs: 20
       - crates/agent/src/workspace.rs: 51
       - crates/core/src/board.rs: 8
       - crates/tui/src/app/tests/board.rs: 1
@@ -156,7 +156,7 @@ guards:
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::home_of
     sites:
-      - crates/core/src/policy.rs: 3
+      - crates/core/src/policy.rs: 4
       - crates/core/src/slot.rs: 1
   - symbol: SlotStore::origin_of
     sites:

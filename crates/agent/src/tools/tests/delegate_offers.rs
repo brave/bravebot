@@ -2769,6 +2769,98 @@ fn an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none() {
     );
 }
 
+/// DELEGATE-74, DELEGATE-7. A waiting entry may follow a refused one, so the refused entries are
+/// named by number, and an entry waiting on a refused one is counted with them.
+///
+/// Rejects: "the last one" beside an entry that starts later, and telling the planner an entry
+/// will start when the one it waits for never did.
+#[test]
+fn entries_refused_beside_waiting_ones_are_named_by_number() {
+    let ran = fan_out_bounded(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"task": "a"}, {"task": "b"}, {"task": "c", "after": 1}]
+        }),
+        false,
+        Some(1),
+    );
+    assert_eq!(ran.started.len(), 1, "{}", ran.told);
+    assert!(
+        ran.told
+            .contains("Entry 2 of 'each' was not started, refused:"),
+        "{}",
+        ran.told
+    );
+    assert!(!ran.told.contains("The last one"), "{}", ran.told);
+    assert!(ran.told.contains("Entry 3 has not started"), "{}", ran.told);
+
+    let ran = fan_out_bounded(
+        &json!({
+            "kind": "reader", "task": "t",
+            "each": [{"task": "a"}, {"task": "b"}, {"task": "c", "after": 2}]
+        }),
+        false,
+        Some(1),
+    );
+    assert_eq!(ran.started.len(), 1, "{}", ran.told);
+    assert!(
+        ran.told.contains("The other 2 were not started"),
+        "{}",
+        ran.told
+    );
+    assert!(!ran.told.contains("has not started"), "{}", ran.told);
+}
+
+/// DELEGATE-74, DELEGATE-75, DELEGATE-66. A definition with an answer shape holds no references
+/// and is given no earlier report, so a call that would give it either starts no delegate.
+///
+/// Rejects: starting it and dropping what it was handed, and refusing the definition where it is
+/// given neither.
+#[test]
+fn an_answer_shaped_definition_that_waits_for_an_entry_is_refused_and_starts_none() {
+    let (goals, told, failed) = goals_of(&json!({
+        "kind": "reader", "task": "x",
+        "each": [{"task": "a"}, {"kind": "shaper", "task": "b", "after": 1}]
+    }));
+    assert!(failed && goals.is_empty(), "{told}");
+    assert!(
+        told.contains("shaper") && told.contains("entry 2 of 'each'"),
+        "{told}"
+    );
+    let (goals, told, failed) = goals_of(&json!({
+        "kind": "reader", "task": "x",
+        "each": [{"task": "a"}, {"kind": "shaper", "task": "b"}]
+    }));
+    assert!(!failed && goals.len() == 2, "{told}");
+}
+
+/// DELEGATE-74, AGENT-11. A call with a waiting entry still says what its delegates may spend: the
+/// sum for those started now, and which of them the total lowered.
+///
+/// Rejects: saying nothing of either because one entry has not been gated.
+#[test]
+fn a_call_with_a_waiting_entry_is_told_the_budgets_of_the_entries_started_now() {
+    let ran = fan_out(&json!({
+        "kind": "migrator", "task": "t",
+        "each": [{"task": "a"}, {"task": "b", "after": 1}]
+    }));
+    assert!(
+        ran.told
+            .contains("the delegates started now may spend at most 1000000 tokens"),
+        "{}",
+        ran.told
+    );
+    let ran = fan_out(&json!({
+        "kind": "migrator", "task": "t", "total_budget": "100k",
+        "each": [{"task": "a"}, {"task": "b", "after": 1}]
+    }));
+    assert!(
+        ran.told.contains("it lowered the bound of entry 1."),
+        "{}",
+        ran.told
+    );
+}
+
 /// DELEGATE-74, AGENT-11. A waiting entry is not started by the call, holds no checkout yet, and
 /// its share of `total_budget` was set aside when the call was made.
 ///
@@ -2817,7 +2909,7 @@ fn each_entry_with_unknown_kind_is_refused_naming_it_and_starts_none() {
 
 /// DELEGATE-3, AGENT-5. A plain `spawn_agent` call, with no `each`, naming a kind that is not
 /// offered is refused with the line that a definition written during the turn is offered from the
-/// next one, though the call's kind is now compared before the delegate asked about. Rejects: a
+/// next one, though the call's kind is compared before the delegate asked about. Rejects: a
 /// pre-check of the call's kind whose refusal drops that line.
 #[test]
 fn a_plain_call_naming_an_unknown_kind_is_told_a_new_definition_is_offered_next_turn() {
@@ -2845,7 +2937,7 @@ fn a_call_kind_that_is_not_offered_and_is_inherited_by_an_entry_starts_none() {
         &json!({"kind": "nonesuch", "task": "t", "each": [{"kind": "reader"}, {"task": "b"}]}),
         "refused: there is no kind of delegate called 'nonesuch'; the kinds are",
     );
-    // Every entry names a kind, so nothing inherits the call's, and it starts as it did.
+    // Every entry names a kind, so nothing inherits the call's, and both delegates start.
     let ran = fan_out(&json!({
         "kind": "nonesuch", "task": "t",
         "each": [{"kind": "reader"}, {"kind": "checker"}]

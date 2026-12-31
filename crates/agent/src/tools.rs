@@ -17076,7 +17076,9 @@ fn spawn_entries<S: Sink, R: Reporter>(
     // Accepted, read and handed before any delegate starts, so a bad id starts none (DELEGATE-75).
     let (handed, read_to_hand) = match hand_over(policy, tools, arguments) {
         Ok(handed) => handed,
-        Err(refusal) => return Produced::problem(refusal),
+        Err((refusal, read)) => {
+            return refused_after_reading(Produced::problem(refusal), &read);
+        }
     };
     // The position and number of each delegate started here.
     let mut positions: Vec<(usize, crate::report::DelegateId)> = Vec::new();
@@ -17192,9 +17194,10 @@ fn spawn_entries<S: Sink, R: Reporter>(
         let id = spec.id();
 
         // Every entry's checkout rule is settled once the first delegate is approved and before
-        // any starts, and every checkout the call needs is made then, so an entry refused for it
-        // (a reader asked to be isolated, a repository that cannot be checked out) starts none
-        // rather than leaving the entries before it running (AGENT-5, CHECKOUT-1, CHECKOUT-4).
+        // any starts, and every checkout needed by an entry that starts now is made then, so such
+        // an entry refused for it (a reader asked to be isolated, a repository that cannot be
+        // checked out) starts none rather than leaving the entries before it running (AGENT-5,
+        // CHECKOUT-1, CHECKOUT-4). A waiting entry can still be refused when it starts.
         // The rule is read after the gate, which has compared every kind an entry names. The
         // delegates of one call are numbered one after another, so the number each checkout is
         // made for is known before the gate has approved its delegate.
@@ -17207,6 +17210,15 @@ fn spawn_entries<S: Sink, R: Reporter>(
                         return refused_after_reading(Produced::problem(refusal), &read_to_hand);
                     }
                 };
+            // A delegate with an answer shape is one request built from its definition and task
+            // (DELEGATE-66), so it would hold no handed reference and be given no earlier report.
+            if let Some(refusal) =
+                an_answer_shape_given_more(arguments, policy, &tasks, !handed.is_empty())
+            {
+                let cause = bravebot_core::delegate::CheckoutRefusal::AnswerShape;
+                policy.withdraw_delegate(spec, &cause, tasks.len());
+                return refused_after_reading(Produced::problem(refusal), &read_to_hand);
+            }
             // A handed reference names what is in the working directory: its address and whether
             // a write would leave the file as it was are both about that tree.
             if !handed.is_empty() && wanted.iter().any(Option::is_some) {
@@ -17458,26 +17470,26 @@ fn spawn_entries<S: Sink, R: Reporter>(
             stopping = offered::STOPPING_A_DELEGATE
         )
     };
-    let said_of_the_budget = match budget_figure(arguments, "total_budget").ok().flatten() {
-        // The waiting entries have not been gated, so neither a sum nor which bounds the share
-        // lowered is known.
-        Some(total) if !waiting.is_empty() => Some(format!(
-            "The call's total_budget of {total} tokens was divided equally among its {} \
-             delegates, those waiting included, a share of {} tokens each.",
-            tasks.len(),
-            bravebot_core::policy::share_of_total(total, tasks.len())
-        )),
-        None if !waiting.is_empty() => None,
-        // Said by the call's answer, for every entry at once.
-        _ if late.is_some() => None,
-        total => budget_sentence(
+    let total = budget_figure(arguments, "total_budget").ok().flatten();
+    let parent_has_budget = tools.budget_left.is_some();
+    let said_of_the_budget = if late.is_some() {
+        late_budget_sentence(
+            total.is_some(),
+            !lowered.is_empty(),
+            budgets.first().copied().flatten(),
+            parent_has_budget,
+        )
+    } else if waiting.is_empty() {
+        budget_sentence(
             total,
             tasks.len(),
             arguments.get("each").is_some(),
             &lowered,
             &budgets,
-            tools.budget_left.is_some(),
-        ),
+            parent_has_budget,
+        )
+    } else {
+        waiting_budget_sentence(total, tasks.len(), &lowered, &budgets, parent_has_budget)
     };
     let body = match said_of_the_budget {
         Some(said) => format!("{body} {said}"),
@@ -17573,6 +17585,22 @@ fn spawn_entries<S: Sink, R: Reporter>(
     };
     let not_started = tasks.len() - started.len() - waiting.len();
     let body = match (rest_refused, not_started) {
+        // A waiting entry may follow a refused one, so the refused are not the last ones.
+        (Some(denial), _) if !waiting.is_empty() => {
+            let refused: Vec<usize> = (0..tasks.len())
+                .filter(|at| positions.iter().all(|(held, _)| held != at))
+                .filter(|at| waiting.iter().all(|(held, _)| held != at))
+                .map(|at| at + 1)
+                .collect();
+            match refused.as_slice() {
+                [] => body,
+                [one] => format!("{body} Entry {one} of 'each' was not started, refused: {denial}"),
+                several => format!(
+                    "{body} Entries {} of 'each' were not started, refused: {denial}",
+                    numbers(several)
+                ),
+            }
+        }
         (Some(denial), 1) => format!("{body} The last one was not started, refused: {denial}"),
         (Some(denial), left) => {
             format!("{body} The other {left} were not started, refused: {denial}")
@@ -17744,11 +17772,7 @@ fn budget_sentence(
                 [one] => format!("It lowered the bound of entry {one} of 'each'."),
                 several => format!(
                     "It lowered the bounds of entries {} of 'each'.",
-                    several
-                        .iter()
-                        .map(usize::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    numbers(several)
                 ),
             };
             Some(format!(
@@ -17773,6 +17797,89 @@ fn budget_sentence(
             ),
         },
     }
+}
+
+/// The numbers of entries of `each`, as a list in a sentence.
+fn numbers(entries: &[usize]) -> String {
+    entries
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// [`budget_sentence`] for a call with entries that wait: what it can say of the delegates started
+/// now, since a waiting entry has not been gated (DELEGATE-74).
+fn waiting_budget_sentence(
+    total: Option<u64>,
+    asked: usize,
+    lowered: &[usize],
+    budgets: &[Option<u64>],
+    parent_has_budget: bool,
+) -> Option<String> {
+    match total {
+        Some(total) => {
+            let share = bravebot_core::policy::share_of_total(total, asked);
+            let which = match lowered {
+                [] => "Of those started now, it lowered no delegate's bound.".to_string(),
+                [one] => format!("Of those started now, it lowered the bound of entry {one}."),
+                several => format!(
+                    "Of those started now, it lowered the bounds of entries {}.",
+                    numbers(several)
+                ),
+            };
+            Some(format!(
+                "The call's total_budget of {total} tokens was divided equally among its {asked} \
+                 delegates, those waiting included, a share of {share} tokens each. {which}"
+            ))
+        }
+        None if parent_has_budget => None,
+        None => match budgets
+            .iter()
+            .try_fold(0_u64, |sum, each| each.map(|each| sum.saturating_add(each)))
+        {
+            Some(sum) => Some(format!(
+                "Between them the delegates started now may spend at most {sum} tokens, the sum \
+                 of their budgets. You are told what each waiting delegate may spend when it \
+                 starts."
+            )),
+            None => Some(
+                "At least one of the delegates started now has no token budget, so what the \
+                 call's delegates may spend between them is not bounded. Pass budget or \
+                 total_budget to bound a call."
+                    .to_string(),
+            ),
+        },
+    }
+}
+
+/// What the planner is told of the budget of an entry the driver starts later (DELEGATE-74).
+fn late_budget_sentence(
+    has_total: bool,
+    lowered: bool,
+    budget: Option<u64>,
+    parent_has_budget: bool,
+) -> Option<String> {
+    let may_spend = budget.map(|budget| format!("It may spend at most {budget} tokens."));
+    if has_total {
+        let which = if lowered {
+            "The call's total_budget lowered its bound."
+        } else {
+            "The call's total_budget did not lower its bound."
+        };
+        return Some(match may_spend {
+            Some(may_spend) => format!("{which} {may_spend}"),
+            None => which.to_string(),
+        });
+    }
+    if parent_has_budget {
+        return None;
+    }
+    Some(may_spend.unwrap_or_else(|| {
+        "It has no token budget, so what the call's delegates may spend between them is not \
+         bounded."
+            .to_string()
+    }))
 }
 
 /// What the delegates of one definition in a `spawn_agent` call were started without, and how many
@@ -18021,6 +18128,43 @@ fn checkouts_wanted_by_every_entry<'a, S: Sink>(
         }));
     }
     Ok(wanted)
+}
+
+/// The refusal of a call that would hand a reference or an earlier report to a delegate whose
+/// definition gives its answer a shape, naming the first such entry (DELEGATE-74, DELEGATE-75).
+/// Read after the gate has approved a delegate of the call, which has compared every kind.
+fn an_answer_shape_given_more<S: Sink>(
+    arguments: &Value,
+    policy: &Policy<'_, S>,
+    tasks: &[Entry],
+    hands: bool,
+) -> Option<String> {
+    let entries = arguments.get("each").and_then(Value::as_array);
+    let call_kind = arguments.get("kind").and_then(Value::as_str);
+    tasks.iter().enumerate().find_map(|(at, task)| {
+        let named = entries
+            .and_then(|entries| entries.get(at))
+            .and_then(|entry| entry.get("kind"))
+            .and_then(Value::as_str)
+            .map_or(call_kind, Some)?;
+        let definition = policy
+            .delegates()
+            .get(named)
+            .filter(|definition| definition.answer().is_some())?;
+        if !hands && task.after.is_none() {
+            return None;
+        }
+        let which = match entries {
+            Some(_) => format!("; this is entry {} of 'each'", at + 1),
+            None => String::new(),
+        };
+        Some(format!(
+            "error: {} gives its answer a shape, so it is one request that holds no references \
+             and is given no earlier report. Leave out 'references' and 'after' for it, or start \
+             a delegate without an answer shape{which}",
+            definition.name()
+        ))
+    })
 }
 
 /// Make the checkout `wanted` for the delegate `id`, and carry the working directory's uncommitted
@@ -18566,34 +18710,46 @@ fn references_asked(arguments: &Value) -> Result<Vec<Labelled<String>>, String> 
     }
 }
 
+/// What [`hand_over`] returns: the handed slots, and the files read to fill them.
+type HandedOver = (Vec<bravebot_core::HandedSlot>, Vec<String>);
+
 /// The slots a call hands its delegates, and the files read to fill them.
 ///
 /// The kernel accepts the ids. A file still waiting to be read is read here, into this run's own
 /// slot and through the gates any consumer of a slot goes through, so there is one copy of it and
 /// every holder of the name finds the same bytes.
+///
+/// A refusal comes with the files already read, which the person is still told of.
 fn hand_over<S: Sink>(
     policy: &mut Policy<'_, S>,
     tools: &mut Tools<'_>,
     arguments: &Value,
-) -> Result<(Vec<bravebot_core::HandedSlot>, Vec<String>), String> {
-    let named = references_asked(arguments)?;
+) -> Result<HandedOver, (String, Vec<String>)> {
+    let named = references_asked(arguments).map_err(|refusal| (refusal, Vec::new()))?;
     if named.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
     let accepted = policy
         .accept_references_for_delegate(&named, tools.slots)
-        .map_err(|denial| format!("refused: {denial}"))?;
-    let opened = materialise(
-        policy,
-        tools.workspace,
-        tools.slots,
-        "spawn_agent",
-        accepted.slots(),
-    )?;
-    let handed = policy
-        .hand_references(&accepted, tools.slots)
-        .map_err(|denial| format!("refused: {denial}"))?;
-    Ok((handed, opened))
+        .map_err(|denial| (format!("refused: {denial}"), Vec::new()))?;
+    // One at a time, so the files read before one that cannot be are still named.
+    let mut opened = Vec::new();
+    for slot in accepted.slots() {
+        match materialise(
+            policy,
+            tools.workspace,
+            tools.slots,
+            "spawn_agent",
+            std::slice::from_ref(slot),
+        ) {
+            Ok(read) => opened.extend(read),
+            Err(refusal) => return Err((refusal, opened)),
+        }
+    }
+    match policy.hand_references(&accepted, tools.slots) {
+        Ok(handed) => Ok((handed, opened)),
+        Err(denial) => Err((format!("refused: {denial}"), opened)),
+    }
 }
 
 /// The person's line for a `spawn_agent` call, naming the files read to hand them over. A read is
