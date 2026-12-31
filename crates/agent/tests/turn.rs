@@ -84551,6 +84551,137 @@ fn a_directory_a_checkout_turned_into_a_file_is_applied_and_rewound() {
     );
 }
 
+/// A turn whose worker runs `command` in an isolated checkout, with what an apply of it takes.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_checkout_after(
+    home: &std::path::Path,
+    workspace: &Workspace,
+    command: &str,
+) -> (
+    bravebot_config::Config,
+    Task,
+    bravebot_core::trust::TrustStore,
+) {
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-A-CHECKOUT",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"RUN-IN-THE-CHECKOUT","isolation":"checkout"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "RUN-IN-THE-CHECKOUT",
+            vec![
+                tool_request("run", &serde_json::json!({"command": command}).to_string()),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let task = Task::new("PARENT-OF-A-CHECKOUT").with_home(Some(home.to_path_buf()));
+    let outcome = turns::run_with_trust(
+        &config,
+        &bravebot_net::Egress::new(),
+        workspace,
+        &task,
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes(),
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .expect("turn runs");
+    (config, task, outcome.trust)
+}
+
+/// CHECKOUT-14. The cleanup for a directory a checkout turned into a file takes only an empty one.
+/// Rejects a removal that takes a file of the person's that the checkout never held.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_file_of_the_persons_keeps_a_directory_a_checkout_turned_into_a_file() {
+    let scratch = Scratch::new("checkout-directory-kept");
+    let home = Scratch::new("checkout-directory-kept-home");
+    let committed = [("README", "committed\n"), ("d/x", "one\n")];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (config, task, trust) = a_checkout_after(&home.path, &workspace, "rm -r d && cp README d");
+    std::fs::write(scratch.path.join("d/mine.txt"), "mine\n").expect("the person's file");
+
+    let done = turn::apply_checkout_asked_for(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &task,
+        "c1",
+        &[],
+        &mut RecordingConfirmer::approving(),
+        &mut RecordingSink::new(),
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("an apply");
+
+    assert!(!scratch.path.join("d/x").exists(), "{}", done.text);
+    assert!(scratch.path.join("d").is_dir(), "{}", done.text);
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("d/mine.txt")).ok(),
+        Some("mine\n".to_string()),
+        "{}",
+        done.text
+    );
+}
+
+/// CHECKOUT-14, CHECKOUT-16. A checkout whose record does not say which paths it never held offers
+/// no removal. Rejects an earlier record read as one of a checkout that was given every file.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_checkout_recorded_without_the_paths_it_never_held_removes_nothing() {
+    let scratch = Scratch::new("checkout-earlier-record");
+    let home = Scratch::new("checkout-earlier-record-home");
+    let committed = [("README", "committed\n"), ("gone.txt", "bye\n")];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (config, task, trust) = a_checkout_after(&home.path, &workspace, "rm gone.txt");
+    let mut recorded = workspace.session_checkouts();
+    recorded[0].never_held = None;
+    let resumed = Workspace::new(&scratch.path).expect("workspace");
+    let unplaced = resumed.restore_session_checkouts(&home.path, &recorded);
+    assert_eq!(unplaced, Vec::<String>::new());
+
+    let mut confirmer = RecordingConfirmer::approving();
+    let done = turn::apply_checkout_asked_for(
+        &config,
+        &bravebot_net::Egress::new(),
+        &resumed,
+        &task,
+        "c1",
+        &[],
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("an apply");
+
+    assert!(confirmer.seen.is_empty(), "{:?}", confirmer.seen);
+    assert!(scratch.path.join("gone.txt").exists(), "{}", done.text);
+    assert!(
+        done.text.contains("none of its deletions is offered"),
+        "{}",
+        done.text
+    );
+}
+
 /// CHECKOUT-14. A rewind of an applied removal gives the file the permission bits it had. Rejects a
 /// backup that keeps the bytes alone, after which a script is no longer executable and a private
 /// file is readable by others.
@@ -84615,6 +84746,7 @@ fn a_removed_file_comes_back_with_its_permission_bits() {
     .expect("turn runs");
 
     let _ = workspace.take_backups();
+    assert!(!workspace.written_since_checkout("c1", "run.sh"));
     let done = turn::apply_checkout_asked_for(
         &config,
         &egress,
@@ -84630,6 +84762,8 @@ fn a_removed_file_comes_back_with_its_permission_bits() {
     .expect("an apply");
     assert!(done.applied, "{}", done.text);
     assert!(!scratch.path.join("run.sh").exists(), "{}", done.text);
+    // What a later apply's question reads to say the session changed the file.
+    assert!(workspace.written_since_checkout("c1", "run.sh"));
 
     let mut current = bravebot_agent::workspace::trust_store(workspace.root());
     let target = current.clone();

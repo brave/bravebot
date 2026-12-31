@@ -188,14 +188,15 @@ export function apply(
         const { text, rewindable } = message.data
         return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', outcome: 'complete', renamedInTurn: false,
           // A write that can be rewound joins the newest point (CHECKOUT-17), so the event lists them again.
-          rewind: message.data.rewind,
+          // A rename answered while it asked gave them all up after they were listed (SESSION-19).
+          rewind: old.renamedInTurn ? [] : message.data.rewind,
           entries: [...t.interruptPending(old.entries), ...(text ? [t.narrated(text)] : []),
-            ...(rewindable ? [] : [t.narrated('Undo does not cover these files, since there is no turn it can go back to.')])] }
+            ...(rewindable && !old.renamedInTurn ? [] : [t.narrated('Undo does not cover these files, since there is no turn it can go back to.')])] }
       }
       case 'checkouts.error':
         refresh()
         return { ...old, running: false, phase: null, checking: null, hook: null, thinking: '', queuePaused: true, renamedInTurn: false,
-          rewind: message.data.rewind,
+          rewind: old.renamedInTurn ? [] : message.data.rewind,
           entries: [...t.interruptPending(old.entries), t.errored(message.data.message)] }
       case 'vouch.request':
         return { ...old, entries: [...old.entries, t.askedVouch(message.data)] }

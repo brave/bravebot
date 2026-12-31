@@ -17422,6 +17422,9 @@ fn a_workspace_taking_the_records_checkouts_back_lists_them_with_their_candidate
     let recorded = workspace.session_checkouts();
     assert_eq!(recorded.len(), 2);
     assert!(recorded[0].candidates.named.contains("src/new.rs"));
+    let mut recorded = recorded;
+    recorded[0].never_held = Some([".env".to_string()].into());
+    recorded[1].never_held = None;
 
     let resumed = Workspace::new(&scratch.path).expect("workspace");
     assert_eq!(resumed.session_checkouts(), []);
@@ -17436,6 +17439,7 @@ fn a_workspace_taking_the_records_checkouts_back_lists_them_with_their_candidate
             (&now.id, &now.path, &now.commit, now.delegate)
         );
         assert_eq!(was.candidates, now.candidates);
+        assert_eq!(was.never_held, now.never_held);
     }
     let third = resumed
         .checkout_for(&policy, &state.path, d1())

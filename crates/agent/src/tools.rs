@@ -8494,6 +8494,11 @@ fn remove_from_the_workspace<S: Sink, C: Confirmer>(
         &reach,
     ) {
         Ok(landed) => {
+            // A removal is a change since any other checkout was made, as a write is.
+            workspace.record_write(
+                (destination == Destination::Named).then_some(&shown_path),
+                &landed,
+            );
             let Reviewed { note, changes, .. } = reviewed;
             confirmed(
                 format!("removed {shown_path}, which the checkout had deleted"),
@@ -8822,6 +8827,7 @@ fn offered<S: Sink>(
             gap: None,
         };
     }
+    let mut withheld = false;
     let gap = match workspace.checkout_status(policy, &kept.id) {
         Ok(listing) => {
             for path in listing.changed {
@@ -8832,8 +8838,14 @@ fn offered<S: Sink>(
             for path in listing.removed {
                 // A path the checkout never held is not a deletion made there, whatever its
                 // index says now or the rules say since. One a deny rule covers now is not
-                // offered either (CHECKOUT-4).
-                if kept.never_held.contains(&path) || workspace.rule_denies_reading(policy, &path) {
+                // offered either (CHECKOUT-4). A record that does not say which paths it never
+                // held offers no removal.
+                let Some(never_held) = &kept.never_held else {
+                    paths.remove(&path);
+                    withheld = true;
+                    continue;
+                };
+                if never_held.contains(&path) || workspace.rule_denies_reading(policy, &path) {
                     paths.remove(&path);
                 } else if workspace.gone_from_checkout(&kept.id, &path) {
                     paths.insert(path.clone());
@@ -8855,6 +8867,16 @@ fn offered<S: Sink>(
              is not found: {}",
             declined.describe_as("the checkout", checkout_reader(beside))
         )),
+    };
+    let gap = if withheld {
+        let said = "The record of the checkout does not say which files it was never given, so \
+                    none of its deletions is offered.";
+        Some(match gap {
+            Some(gap) => format!("{said} {gap}"),
+            None => said.to_string(),
+        })
+    } else {
+        gap
     };
     Offered {
         paths,

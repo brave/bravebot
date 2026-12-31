@@ -4589,7 +4589,6 @@ impl Session {
         ) -> crate::checkouts_command::Pushed,
     ) {
         use crate::checkouts_command::Pushed;
-        const NAMED: usize = 20;
         if checkouts.is_empty() {
             self.note(t!(checkouts_none));
             return;
@@ -4623,21 +4622,19 @@ impl Session {
                 Pushed::Nowhere { branch: None } => t!(checkouts_detached_unpushed, id = id),
                 Pushed::Unread => t!(checkouts_head_unread, id = id),
             });
-            if !checkout.worked_in {
+            let Some(done) = checkout.done() else {
                 self.note(t!(checkouts_nothing_done, id = id));
                 continue;
-            }
-            let named = &checkout.candidates.named;
-            if !named.is_empty() {
-                let mut paths: Vec<String> = named.iter().take(NAMED).cloned().collect();
-                if named.len() > NAMED {
-                    paths.push(t!(checkouts_more, count = named.len() - NAMED).to_string());
+            };
+            if !done.named.is_empty() {
+                let mut paths = done.named;
+                if done.more > 0 {
+                    paths.push(t!(checkouts_more, count = done.more).to_string());
                 }
                 self.note(t!(checkouts_written, id = id, paths = paths.join(", ")));
             }
-            let referenced = checkout.candidates.referenced;
-            if referenced > 0 {
-                self.note(t!(checkouts_referenced, id = id, count = referenced));
+            if done.referenced > 0 {
+                self.note(t!(checkouts_referenced, id = id, count = done.referenced));
             }
             self.note(t!(checkouts_unread, id = id));
         }

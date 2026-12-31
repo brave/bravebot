@@ -128,6 +128,18 @@ test('an apply no rewind covers says Undo will not put the files back', () => {
   assert.match(session.live.entries[1].text, /^Undo does not cover these files/)
 })
 
+test('a rename answered while an apply asked leaves no Undo point, and the notice says so', () => {
+  for (const [event, data] of [['checkouts.done', DONE], ['checkouts.error', { id: 'c1', message: 'refused', rewind: DONE.rewind }]]) {
+    const session = liveSession()
+    session.send('checkouts.started', { id: 'c1' })
+    session.live = { ...session.live, rewind: [], renamedInTurn: true }
+    session.send(event, data)
+    assert.deepEqual(session.live.rewind, [], event)
+    assert.equal(session.live.renamedInTurn, false, event)
+    if (event === 'checkouts.done') assert.match(session.live.entries.at(-1).text, /^Undo does not cover these files/)
+  }
+})
+
 test('an apply that failed frees the session and says why', () => {
   const session = liveSession()
   session.send('checkouts.started', { id: 'c9' })

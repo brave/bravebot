@@ -159,7 +159,7 @@ pub(crate) use volume::{on_disk, one_file};
 pub use bypass::{BypassReach, Reached};
 pub use carry::{Carried, CarryBound, CarryPlan, NotCarried, StatusRead};
 pub use checkouts::{
-    Candidates, CheckoutInfo, CheckoutRead, Happened, Retired, SessionCheckout, Unremoved,
+    Candidates, CheckoutInfo, CheckoutRead, Done, Happened, Retired, SessionCheckout, Unremoved,
     record_checkout,
 };
 use checkouts::{Made, TemporaryCheckouts, WorkingWrites};
@@ -5824,7 +5824,7 @@ impl Workspace {
             delegate: made_for,
             git_dir: self.root.join(".git"),
             record: Arc::new(checkouts::Record {
-                never_held: Mutex::new(made.left_out.iter().cloned().collect()),
+                never_held: Mutex::new(Some(made.left_out.iter().cloned().collect())),
                 ..Default::default()
             }),
             after: locked(&self.kept.working_writes).count,

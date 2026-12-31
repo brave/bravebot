@@ -1030,6 +1030,8 @@ that is not text, is named and left.
 `verified-by: bravebot_agent::turn::a_removal_is_not_asked_about_for_a_link_a_directory_or_an_absent_file`
 `verified-by: bravebot_agent::turn::a_file_left_out_of_a_checkout_is_never_removed`
 `verified-by: bravebot_agent::turn::a_deletion_carried_into_a_checkout_is_not_a_removal`
+`verified-by: bravebot_agent::turn::a_checkout_recorded_without_the_paths_it_never_held_removes_nothing`
+`verified-by: bravebot_agent::turn::a_file_of_the_persons_keeps_a_directory_a_checkout_turned_into_a_file`
 `verified-by: bravebot_sandbox::beneath::a_mode_gives_only_permission_bits_and_only_to_a_new_file`
 `verified-by: bravebot_agent::turn::an_edit_deny_rule_refuses_a_checkouts_removal`
 `verified-by: bravebot_agent::permission_mode::a_removal_is_not_answered_by_a_mode_that_answers_writes`
@@ -1178,7 +1180,7 @@ by its number and says to remove it with `/checkouts remove`. The session record
 checkout ([SESSION-3](sessions.md#SESSION-3)), a resume in the terminal takes them back, and a fork
 drops them and the rules copied for them, keeping a rule that distrusts a path. The record of a
 checkout holds the paths it was never given, which are not offered as removals
-([CHECKOUT-14](#CHECKOUT-14)).
+([CHECKOUT-14](#CHECKOUT-14)). A checkout whose record was saved without them offers no removal.
 
 A record is read as a claim. A checkout comes back only where its directory is the one the session
 would have made for that number, under this working directory's key in the state directory, is a
@@ -1442,6 +1444,7 @@ showing a checkout sends file bytes and applying one writes them ([HOST-3](local
 `verified-by: bravebot_ui_bridge::checkouts::a_declined_file_of_an_apply_from_the_window_is_not_written`
 `verified-by: bravebot_ui_bridge::checkouts::a_stopped_apply_from_the_window_asks_about_no_further_file`
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_of_a_checkout_the_session_does_not_keep_is_refused`
+`verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_the_agent_refuses_ends_in_an_error`
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_is_limited_to_the_paths_it_names`
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_asks_once_settings_have_made_bypass_unreachable`
 `verified-by: bravebot_ui_bridge::checkouts::the_checkout_methods_are_refused_before_the_trust_answer`

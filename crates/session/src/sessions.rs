@@ -997,8 +997,9 @@ pub struct StoredCheckout {
     #[serde(default)]
     pub applied: bool,
     /// The paths the checkout was never given, which are not offered as removals (CHECKOUT-14).
-    #[serde(default)]
-    pub never_held: Vec<String>,
+    /// Absent in a record saved before it was kept, which is not the same as empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub never_held: Option<Vec<String>>,
 }
 
 /// [`bravebot_agent::git::checkout::Size`] as it is written down.
@@ -1023,7 +1024,10 @@ impl StoredCheckout {
                 whole: size.whole,
             }),
             applied: checkout.applied,
-            never_held: checkout.never_held.iter().cloned().collect(),
+            never_held: checkout
+                .never_held
+                .as_ref()
+                .map(|paths| paths.iter().cloned().collect()),
         }
     }
 
@@ -1045,7 +1049,10 @@ impl StoredCheckout {
                 whole: size.whole,
             }),
             applied: self.applied,
-            never_held: self.never_held.iter().cloned().collect(),
+            never_held: self
+                .never_held
+                .as_ref()
+                .map(|paths| paths.iter().cloned().collect()),
         })
     }
 }

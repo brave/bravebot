@@ -21,24 +21,19 @@ use crate::protocol::Event;
 use crate::running::State;
 use crate::turn::{BridgeConfirmer, BridgeSink};
 
-/// How many of the files a delegate wrote a row names, the rest being counted.
-const NAMED_A_ROW: usize = 20;
-
 /// One kept checkout as the window lists it.
 pub(crate) fn row(checkout: &SessionCheckout) -> Value {
-    let named = &checkout.candidates.named;
+    let done = checkout.done();
+    let worked_in = done.is_some();
+    let done = done.unwrap_or_default();
     json!({
         "id": checkout.id,
         "path": checkout.path.display().to_string(),
         "commit": checkout.commit,
-        "workedIn": checkout.worked_in,
-        "written": named
-            .iter()
-            .take(NAMED_A_ROW)
-            .map(|name| bravebot_agent::confirm::shown_name(name))
-            .collect::<Vec<_>>(),
-        "writtenMore": named.len().saturating_sub(NAMED_A_ROW),
-        "referenced": checkout.candidates.referenced,
+        "workedIn": worked_in,
+        "written": done.named,
+        "writtenMore": done.more,
+        "referenced": done.referenced,
         "sizeBytes": checkout.size.map(|size| size.bytes),
         "sizeWhole": checkout.size.is_some_and(|size| size.whole),
         "applied": checkout.applied,

@@ -6380,7 +6380,7 @@ mod manifest_file_trust {
 fn a_kept_checkout() -> bravebot_agent::workspace::SessionCheckout {
     bravebot_agent::workspace::SessionCheckout {
         applied: false,
-        never_held: [".env".to_string()].into(),
+        never_held: Some([".env".to_string()].into()),
         id: "c1".into(),
         path: "/state/checkouts/project/c1".into(),
         commit: "0123456789abcdef0123456789abcdef01234567".into(),
@@ -6408,6 +6408,7 @@ fn a_kept_checkout() -> bravebot_agent::workspace::SessionCheckout {
 /// delegate's number as another, and a fork that keeps the rules of a directory the original
 /// record still lists.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_record_keeps_the_checkouts_a_resume_reads_back_and_a_fork_does_not_carry() {
     let scratch = Scratch::new("checkouts-kept");
     let kept = a_kept_checkout();
@@ -6458,6 +6459,23 @@ fn a_record_keeps_the_checkouts_a_resume_reads_back_and_a_fork_does_not_carry() 
     assert_eq!(read.candidates, kept_one.candidates);
     assert_eq!((read.worked_in, read.size), (true, kept_one.size));
     assert_eq!(read.repository, Path::new("/work/.git"));
+    assert_eq!(read.never_held, kept_one.never_held);
+
+    // A record saved before the paths were kept does not say, which is not the same as none.
+    let mut earlier = serde_json::to_value(&record.checkouts[0]).expect("the checkout as saved");
+    assert!(
+        earlier
+            .as_object_mut()
+            .expect("an object")
+            .remove("never_held")
+            .is_some()
+    );
+    let mut before = sessions::load(&scratch.project, handle.id()).expect("the record loads");
+    before.checkouts = vec![serde_json::from_value(earlier).expect("an earlier record loads")];
+    assert_eq!(
+        before.kept_checkouts(Path::new("/work"))[0].never_held,
+        None
+    );
 
     let forked = sessions::fork(&scratch.project, handle.id()).expect("the session forks");
     assert!(forked.checkouts.is_empty());

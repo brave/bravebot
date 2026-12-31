@@ -1062,6 +1062,47 @@ fn a_removal_from_the_window_leaves_the_path_distrusted() {
     assert!(distrusts(&opened), "{opened}");
 }
 
+/// CHECKOUT-24: an apply the agent refuses once it has started ends in `checkouts.error`, and the
+/// session takes the next method. Rejects a refusal that leaves the session held.
+#[test]
+fn an_apply_from_the_window_the_agent_refuses_ends_in_an_error() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (project, mut window, session) =
+        with_a_kept_checkout("checkout-window-refused", &["out.txt"]);
+
+    window.call(
+        "checkouts.apply",
+        json!({"session": session, "id": "c1", "paths": ["never-written.txt"]}),
+    );
+    let until = std::time::Instant::now() + endpoint::LIMIT;
+    let ended = loop {
+        assert!(std::time::Instant::now() < until, "the apply never ended");
+        let Ok(event) = window
+            .events
+            .recv_timeout(std::time::Duration::from_millis(10))
+        else {
+            continue;
+        };
+        match event.name {
+            "checkouts.done" | "checkouts.error" => break event,
+            _ => {}
+        }
+    };
+
+    assert_eq!(ended.name, "checkouts.error", "{:?}", ended.data);
+    assert!(
+        ended.data["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("never-written.txt")),
+        "{:?}",
+        ended.data
+    );
+    assert!(!project.join("out.txt").exists());
+    window.call("checkouts.list", json!({"session": session}));
+}
+
 /// CHECKOUT-24: an id the session does not keep is refused before anything starts.
 #[test]
 fn an_apply_of_a_checkout_the_session_does_not_keep_is_refused() {
