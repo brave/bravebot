@@ -194,6 +194,17 @@ impl Asking {
     }
 }
 
+/// Whether the question at `at` of `total` is the one [`ServerForm::asks_to_send`] names: the last
+/// question of a form that confirms. Every other question is drawn as the server's or worker's
+/// words.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r <==> confirms && at + 1 == total,
+))]
+fn is_the_question_that_sends(confirms: bool, at: usize, total: usize) -> bool {
+    confirms && total > 0 && at == total - 1
+}
+
 /// What a server's question becomes where the person gave it no answer (SERVERS-28).
 #[derive(Debug, PartialEq, Eq)]
 pub enum LeftEmpty {
@@ -219,7 +230,7 @@ impl ServerForm {
     /// send. Both clients call this rather than count, since what is drawn behind the margin turns
     /// on it.
     pub fn asks_to_send(&self, at: usize, total: usize) -> bool {
-        self.confirms && at + 1 == total
+        is_the_question_that_sends(self.confirms, at, total)
     }
 
     /// The server's message to draw behind the margin above the question that sends, for a form
