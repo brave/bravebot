@@ -1066,7 +1066,9 @@ the desktop window, as a session opens, after the rules and directory questions.
 own, `.agents` first. It names the directory, says that reading it puts each skill's name and
 description in front of the model and lets it load the skill, says where the answer is kept or that
 none is, and has no default. Nothing inside the directory is read before the yes, and in the desktop
-window a turn is refused until each question is answered.
+window a turn is refused until each question is answered. Where a link makes the two one directory
+and neither has an answer, it is one question, under `.agents`, and the answer is kept under both
+names.
 
 **One press answers one question.** A held key repeats as separate presses, and the second
 directory's question takes the first one's place. The terminal client takes a `y` here only once a
@@ -1089,8 +1091,8 @@ the setting names it or the answer is yes.
 ([STATE-2](state-directory.md#STATE-2)) for each answer, yes and no alike, naming the directory by
 its absolute path. A later line about a directory replaces an earlier one. A line that does not
 parse, or holds a field this build does not know, says nothing, so the directory is not read and is
-asked about again. Removing a line asks again, and `doctor` names the file for a directory that was
-declined. A session that may not add to the state directory ([INCOG-5](incognito.md#INCOG-5)), or
+asked about again. Removing a line asks again, and `doctor` names the file for a
+directory that was declined. A session that may not add to the state directory ([INCOG-5](incognito.md#INCOG-5)), or
 has none, holds the answer for itself alone, as does one whose write fails, which says so. An answer
 that was not written ends with the session, so `/clear` asks again. The file
 tools refuse the file, and no program a session starts may write the state directory
@@ -1113,6 +1115,7 @@ asked once.
 `verified-by: bravebot_agent::skills::a_shared_skill_directory_the_settings_decide_is_traced_as_theirs`
 `verified-by: bravebot_agent::skills::a_shared_skill_directory_passed_over_is_not_traced_as_read`
 `verified-by: bravebot_agent::skills::a_shared_directory_linked_to_the_other_is_read_at_home_where_either_name_is_allowed`
+`verified-by: bravebot_agent::skills::two_names_for_one_shared_skill_directory_are_one_question`
 `verified-by: bravebot_agent::safe::a_safe_session_asks_nothing_about_a_shared_skill_directory`
 `verified-by: bravebot_agent::incognito::a_yes_about_a_shared_skill_directory_is_not_written_down`
 `verified-by: bravebot_agent::skills::ending_a_session_drops_the_unwritten_shared_skill_answer_and_keeps_the_written_one`

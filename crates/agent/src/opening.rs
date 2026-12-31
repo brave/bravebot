@@ -213,9 +213,10 @@ pub enum Named {
 /// Only a session whose person answers for where it is ([`Whence::Asked`]) asks. A resumed one asks
 /// nothing, and neither does one whose mode answers: bypassing answers for what the workspace
 /// proposes, and these directories are in the person's home, so it answers nothing for them. A
-/// directory is put where it exists, the settings do not hold the key and no answer is kept.
+/// directory is put where it exists, the settings do not hold the key and no answer is kept. Where a
+/// link makes the two one directory, it is put once, under the first name.
 ///
-/// Decided from those three alone. Nothing inside a directory is read before the answer.
+/// Decided from those alone. Nothing inside a directory is read before the answer.
 pub fn shared_skills_to_ask(whence: Whence, workspace: &Workspace) -> Vec<&'static str> {
     // Safe mode reads no skill, so there is nothing for an answer to permit (CLI-22).
     if bravebot_core::safe::engaged() {
@@ -224,14 +225,24 @@ pub fn shared_skills_to_ask(whence: Whence, workspace: &Workspace) -> Vec<&'stat
     let (Whence::Asked, Some(profile)) = (whence, workspace.profile_directory()) else {
         return Vec::new();
     };
-    shared_skills::ROOTS
-        .into_iter()
-        .filter(|root| {
-            workspace.shared_skills().decision(profile, root) == shared_skills::Decision::Unanswered
-                && shared_skills::directory_of(profile, root)
-                    .is_some_and(|directory| directory.is_dir())
-        })
-        .collect()
+    let mut asked: Vec<(&str, PathBuf)> = Vec::new();
+    for root in shared_skills::ROOTS {
+        if workspace.shared_skills().decision(profile, root) != shared_skills::Decision::Unanswered
+        {
+            continue;
+        }
+        let Some(directory) = shared_skills::directory_of(profile, root) else {
+            continue;
+        };
+        if directory.is_dir()
+            && !asked
+                .iter()
+                .any(|(_, earlier)| crate::skills::same_directory(earlier, &directory))
+        {
+            asked.push((root, directory));
+        }
+    }
+    asked.into_iter().map(|(root, _)| root).collect()
 }
 
 /// Where an answer about a shared skill directory would be written, for the question to say, or
@@ -243,7 +254,8 @@ pub fn shared_skills_record(state: Option<&Path>) -> Option<PathBuf> {
         .map(|state| state.join(shared_skills::FILE))
 }
 
-/// Apply the person's `yes` or no about the directory `root` names, and keep it in `state`.
+/// Apply the person's `yes` or no about the directory `root` names, and keep it in `state`. It is
+/// kept under the other name too, where a link makes that the same directory and it has no answer.
 ///
 /// The answer holds in `workspace` whether or not it is written, and one that was not written ends
 /// with the session ([`Workspace::end_session`]). Returns whether it was written: `Some(false)`
@@ -256,12 +268,26 @@ pub fn answer_shared_skills(
     yes: bool,
     state: Option<&Path>,
 ) -> Option<bool> {
-    let directory = shared_skills::directory_of(workspace.profile_directory()?, root)?;
-    let kept = state
-        .filter(|_| crate::granted::may_be_added_to())
-        .map(|state| shared_skills::keep(state, &directory, yes));
-    workspace.hold_shared_skills_answer(directory, yes, kept == Some(true));
-    kept
+    let profile = workspace.profile_directory()?;
+    let directory = shared_skills::directory_of(profile, root)?;
+    let linked: Vec<PathBuf> = shared_skills::ROOTS
+        .into_iter()
+        .filter(|other| {
+            *other != root
+                && workspace.shared_skills().decision(profile, other)
+                    == shared_skills::Decision::Unanswered
+        })
+        .filter_map(|other| shared_skills::directory_of(profile, other))
+        .filter(|other| crate::skills::same_directory(other, &directory))
+        .collect();
+    let state = state.filter(|_| crate::granted::may_be_added_to());
+    let mut all_kept = true;
+    for directory in std::iter::once(directory).chain(linked) {
+        let written = state.is_some_and(|state| shared_skills::keep(state, &directory, yes));
+        all_kept &= written;
+        workspace.hold_shared_skills_answer(directory, yes, written);
+    }
+    state.map(|_| all_kept)
 }
 
 /// What becomes of the directories a settings file named, for a session that opened this way.

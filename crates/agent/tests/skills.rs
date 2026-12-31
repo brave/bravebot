@@ -2293,6 +2293,66 @@ fn a_shared_directory_linked_to_the_other_is_read_at_home_where_either_name_is_a
     }
 }
 
+/// INSTR-18: where a link makes the two shared directories one, the person is asked once, and the
+/// answer is kept under both names. Rejects a second question about the same folder, and an answer
+/// that leaves the other name to be asked about in a later session.
+#[cfg(unix)]
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn two_names_for_one_shared_skill_directory_are_one_question() {
+    for (real, link) in [(".claude", ".agents"), (".agents", ".claude")] {
+        for yes in [true, false] {
+            let scratch = Scratch::new(&format!("shared-one{real}{yes}"));
+            let profile = scratch.home();
+            let state = profile.join(".bravebot");
+            write_skill(&profile.join(real), "borrowed", "borrowed", "d", "b");
+            std::fs::create_dir_all(profile.join(link)).expect("directory");
+            std::os::unix::fs::symlink(
+                profile.join(real).join("skills"),
+                profile.join(link).join("skills"),
+            )
+            .expect("link");
+            let open = || {
+                Workspace::new(scratch.workspace())
+                    .expect("workspace")
+                    .with_home(Some(profile.clone()))
+                    .with_shared_skills(None, Some(&state))
+            };
+
+            let mut first = open();
+            assert_eq!(
+                opening::shared_skills_to_ask(Whence::Asked, &first),
+                ["~/.agents/skills"],
+                "{real}"
+            );
+            assert_eq!(
+                opening::answer_shared_skills(&mut first, "~/.agents/skills", yes, Some(&state)),
+                Some(true)
+            );
+
+            for (workspace, when) in [(first, "in the session that answered"), (open(), "later")] {
+                assert!(
+                    opening::shared_skills_to_ask(Whence::Asked, &workspace).is_empty(),
+                    "{real} {yes}: asked again {when}"
+                );
+                let allowed = skills::shared_directories_allowed(&workspace);
+                let not_read = skills::shared_directories_not_read(&workspace);
+                let both = ["~/.agents/skills", "~/.claude/skills"];
+                if yes {
+                    assert_eq!(allowed, both, "{real} {when}");
+                    assert!(not_read.is_empty(), "{real} {when}: {not_read:?}");
+                } else {
+                    assert!(allowed.is_empty(), "{real} {when}: {allowed:?}");
+                    assert_eq!(not_read, both, "{real} {when}");
+                }
+            }
+        }
+    }
+}
+
 /// The trail says a directory was read only for skills that were read as the person's own
 /// (INSTR-18). Rejects "read" for a directory whose skills were all passed over.
 #[cfg(unix)]

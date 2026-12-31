@@ -306,7 +306,8 @@ specific source: any other source of the same name replaces it.
 To read the skills you keep for another agent, answer yes when bravebot asks. A session in the
 terminal or the desktop app asks once about each of the two directories that exists, after you have
 answered for the workspace, and keeps a yes or a no in `~/.bravebot/shared-skills.jsonl`. Remove a
-directory's lines from that file to be asked again. A resumed session, a one-shot run, the line mode,
+directory's lines from that file to be asked again. If a link makes the two the same directory, you
+are asked once and the answer is kept for both. A resumed session, a one-shot run, the line mode,
 a safe session and `--dangerously-skip-permissions` ask nothing; the first three still read a
 directory you said yes to earlier.
 
