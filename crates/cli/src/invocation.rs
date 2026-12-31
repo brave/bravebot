@@ -5,6 +5,7 @@
 use crate::continued;
 use crate::flags::{OTHER_STARTS, TASK_FLAGS, flag_named, is_a_value};
 use bravebot_agent::Mode;
+use bravebot_agent::recipe;
 use bravebot_agent::turn::{MAX_TOOL_ROUNDS, RunLimits, SystemPrompts};
 use bravebot_i18n::t;
 
@@ -45,6 +46,9 @@ pub(crate) fn prompt_to_open_on(
 #[derive(Debug)]
 pub(crate) struct Invocation {
     pub(crate) prompt: String,
+    /// The stored recipe the line named with `--recipe`, with its input values. `prompt` is then
+    /// its name and those values, and `mode` is manifest.
+    pub(crate) recipe: Option<recipe::Request>,
     pub(crate) files: Vec<String>,
     /// The past sessions of this directory named with `--session-ref`, by id (NAME-10).
     pub(crate) session_refs: Vec<String>,
@@ -174,12 +178,18 @@ pub(crate) fn background_choice(
 }
 
 /// Parse `<prompt> [--file path]... [--add-dir path]... [--mode name] [--model name]
-/// [--processor-model name] [--effort level] [--trace] [--json] [-p]`.
+/// [--processor-model name] [--effort level] [--trace] [--json] [-p]`, or in place of the prompt
+/// `--recipe name [input=value]...`.
 pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
     let mut prompt = String::new();
     let mut files = Vec::new();
     let mut session_refs: Vec<String> = Vec::new();
     let mut mode = Mode::default();
+    let mut mode_named = false;
+    let mut recipe_name: Option<String> = None;
+    // The words after the first one that is no flag or flag's value. A run of a recipe takes its
+    // inputs from them, and every other run refuses the first.
+    let mut further = Vec::new();
     let mut model = None;
     let mut advisor = None;
     let mut processor_model = None;
@@ -217,6 +227,7 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
             "--mode" => match args.get(index + 1).map(|name| name.parse::<Mode>()) {
                 Some(Ok(chosen)) => {
                     mode = chosen;
+                    mode_named = true;
                     index += 2;
                 }
                 Some(Err(complaint)) => return Err(complaint),
@@ -224,6 +235,16 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                     return Err(t!(cli_mode_needs_a_name, names = Mode::NAMES.join(", ")));
                 }
             },
+            // A second one is refused rather than replacing the first, which would run a plan the
+            // line does not lead a reader to expect.
+            "--recipe" if recipe_name.is_none() => match args.get(index + 1) {
+                Some(name) if is_a_value(name) => {
+                    recipe_name = Some(name.clone());
+                    index += 2;
+                }
+                _ => return Err(t!(cli_recipe_needs_a_name).to_string()),
+            },
+            "--recipe" => return Err(t!(cli_unexpected_argument, argument = "--recipe")),
             "--model" => {
                 model = Some(model_name(args.get(index + 1))?);
                 index += 2;
@@ -433,11 +454,48 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                 prompt = other.to_string();
                 index += 1;
             }
-            other => return Err(t!(cli_unexpected_argument, argument = other)),
+            other => {
+                further.push(other.to_string());
+                index += 1;
+            }
         }
     }
 
+    let recipe = match recipe_name {
+        None => {
+            if let Some(other) = further.first() {
+                return Err(t!(cli_unexpected_argument, argument = other.as_str()));
+            }
+            None
+        }
+        // The inputs are the person's words on this line and nothing else: no pipe and no file
+        // reaches them (RECIPE-7).
+        Some(name) => {
+            if mode_named && mode != Mode::Manifest {
+                return Err(t!(cli_recipe_is_a_manifest_run).to_string());
+            }
+            // A recipe asks no planner, so an attached file or session would be read and reach
+            // nothing.
+            let attached = (!files.is_empty())
+                .then_some("--file")
+                .or_else(|| (!session_refs.is_empty()).then_some("--session-ref"));
+            if let Some(flag) = attached {
+                return Err(t!(cli_not_with_a_recipe, flag = flag));
+            }
+            mode = Mode::Manifest;
+            let words: Vec<String> = std::iter::once(std::mem::take(&mut prompt))
+                .filter(|word| !word.is_empty())
+                .chain(further)
+                .collect();
+            let request =
+                recipe::Request::parse(&name, &words).map_err(|refused| refused.to_string())?;
+            prompt = request.line();
+            Some(request)
+        }
+    };
+
     Ok(Invocation {
+        recipe,
         prompt,
         files,
         session_refs,

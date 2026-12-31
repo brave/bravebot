@@ -2274,7 +2274,7 @@ fn arguments_of(typed: &str) -> Result<Vec<(String, String)>, Unparsed> {
 }
 
 /// A value up to its closing quote, and what follows the quote. `None` where it never closes.
-fn quoted_value(text: &str) -> Option<(String, &str)> {
+pub(crate) fn quoted_value(text: &str) -> Option<(String, &str)> {
     let mut value = String::new();
     let mut characters = text.char_indices();
     while let Some((at, character)) = characters.next() {

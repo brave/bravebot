@@ -9,6 +9,17 @@
 crates/core/src/ambient.rs::dotted_octets: r => ensures r is Some <==> crate::spec::dotted_fits(earlier@, last), r is Some ==> forall|at: int| 0 <= at < earlier@.len() ==> r->Some_0@[at] as int == #[trigger] earlier@[at] as int, r is Some ==> forall|k: nat| k < 4 - earlier@.len() ==> #[trigger] r->Some_0@[3 - k] as int == (last as int / crate::spec::pow256(k)) % 256,
 crates/core/src/ambient.rs::dotted_octets/loop: invariant at <= earlier.len(), earlier.len() <= 3, forall|before: int| 0 <= before < at ==> earlier@[before] < 256, forall|before: int| 0 <= before < at ==> octets@[before] as int == #[trigger] earlier@[before] as int, decreases earlier.len() - at,
 crates/core/src/ambient.rs::dotted_octets/loop: invariant earlier.len() <= 3, room == 4 - earlier.len(), taken <= room, left as int == last as int / crate::spec::pow256(taken as nat), forall|before: int| 0 <= before < earlier.len() ==> octets@[before] as int == #[trigger] earlier@[ before ] as int, forall|before: int| 0 <= before < earlier.len() ==> earlier@[before] < 256, forall|k: nat| k < taken ==> #[trigger] octets@[3 - k] as int == (last as int / crate::spec::pow256(k)) % 256, decreases room - taken,
+crates/core/src/block_rules.rs::kind_of: r => ensures r == crate::spec::kind_of_tool(tool@),
+crates/core/src/block_rules.rs::written_within: r => requires from <= to <= held@.len(), ensures r == crate::spec::written_within(held@, from as int, to as int, slot@),
+crates/core/src/block_rules.rs::written_within/loop: invariant from <= at <= to <= held@.len(), forall|j: int| from <= j < at ==> !crate::spec::fills(#[trigger] held@[j], slot@), decreases to - at,
+crates/core/src/block_rules.rs::reads_from: r => requires from <= to <= held@.len(), step < held@.len(), ensures r == crate::spec::reads_within(held@, from as int, to as int, step as int),
+crates/core/src/block_rules.rs::reads_from/loop: invariant from <= to <= held@.len(), step < held@.len(), reads@ == held@[step as int].reads@, at <= reads@.len(), forall|k: int| 0 <= k < at ==> !crate::spec::written_within(held@, from as int, to as int, #[trigger] reads@[k]@), decreases reads@.len() - at,
+crates/core/src/block_rules.rs::branch_refused: r => requires block <= start <= end <= held@.len(), ensures r is None <==> forall|i: int| start <= i < end ==> #[trigger] crate::spec::in_a_branch(held@, block as int, start as int, i),
+crates/core/src/block_rules.rs::branch_refused/loop: invariant block <= start <= at <= end <= held@.len(), forall|i: int| start <= i < at ==> #[trigger] crate::spec::in_a_branch(held@, block as int, start as int, i), decreases end - at,
+crates/core/src/block_rules.rs::parallel_refused: r => ensures r is None <==> forall|b: int| 0 <= b < branches@.len() ==> #[trigger] crate::spec::branch_accepted(held@, block as int, branches@, b),
+crates/core/src/block_rules.rs::parallel_refused/loop: invariant at <= branches@.len(), block <= next, next as int == (if at == 0 { block as int } else { branches@[at - 1].end as int }), forall|b: int| 0 <= b < at ==> #[trigger] crate::spec::branch_accepted(held@, block as int, branches@, b), decreases branches@.len() - at,
+crates/core/src/block_rules.rs::repeat_refused: r => ensures r is None <==> start <= end <= held@.len() && forall|i: int| start <= i < end ==> (#[trigger] held@[i]).kind != Kind::Other,
+crates/core/src/block_rules.rs::repeat_refused/loop: invariant start <= at <= end <= held@.len(), forall|i: int| start <= i < at ==> (#[trigger] held@[i]).kind != Kind::Other, decreases end - at,
 crates/core/src/board/snapshot.rs::eligible: r => ensures r == ((self.status == Status::Failed || self.status == Status::Stopped) && self.previous + 2 <= MOST_ATTEMPTS && self.rounds != Some(0) && self.tokens != Some(0) && self.dependencies_finished),
 crates/core/src/board/snapshot.rs::accepts: r => ensures r == (target > 0 && same_epoch && same_board && selected == self.status && previous == self.previous && (selected == Status::Failed || selected == Status::Stopped) && previous + 2 <= MOST_ATTEMPTS && self.rounds != Some(0) && self.tokens != Some(0) && self.dependencies_finished),
 crates/core/src/board.rs::has_budget: r => ensures r == (rounds != Some(0) && tokens != Some(0)),
@@ -391,6 +402,9 @@ crates/core/src/ask.rs::Series: assumes external_body
 crates/core/src/ask.rs::clone: assumes external
 crates/core/src/ask.rs::Answer: assumes external_body
 crates/core/src/ask.rs::clone: assumes external
+crates/core/src/block_rules.rs::written_within: assumes requires
+crates/core/src/block_rules.rs::reads_from: assumes requires
+crates/core/src/block_rules.rs::branch_refused: assumes requires
 crates/core/src/capability.rs::ServerAlias: assumes external_body
 crates/core/src/capability.rs::clone: assumes external
 crates/core/src/capability.rs::ConnectorName: assumes external_body

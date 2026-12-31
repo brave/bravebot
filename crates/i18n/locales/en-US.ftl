@@ -195,6 +195,7 @@ cli-option-system-prompt =
 cli-option-append-system-prompt =
     Add this text to the planner's standing instructions for every turn, after AGENTS.md
 cli-option-mode = turn (default) decides step by step; manifest plans the whole run first
+cli-option-recipe = Run a stored recipe, with its inputs given as name=value words after it
 cli-option-model = The model this run asks for, in place of the remembered or configured one
 cli-option-advisor = A model the agent may put a question to, offered to it as the advisor tool
 cli-option-processor-model = The model processors run on, in place of the processorModel setting. inherit runs them on this run's model
@@ -376,6 +377,10 @@ cli-sandbox-refused-network-file =
     sandbox.mode { $asked } in { $asked_in } is refused: { $pinned_in } pins run.network to closed, and
     a program started with no sandbox is not held to that. Change it there, or remove it.
 cli-mode-needs-a-name = --mode requires one of { $names }
+cli-recipe-needs-a-name = --recipe requires the name of a recipe
+cli-recipe-is-a-manifest-run = --recipe runs a stored plan, so it takes no --mode other than manifest
+cli-no-pipe-with-a-recipe = piped input cannot be given with --recipe: a recipe asks no planner, so nothing would read it. A recipe takes its inputs as name=value words on the command line.
+cli-not-with-a-recipe = { $flag } cannot be given with --recipe: a recipe asks no planner, so nothing would read it
 cli-model-needs-a-name = --model requires the name of a model
 cli-advisor-needs-a-name = --advisor requires the name of a model
 cli-processor-model-needs-a-name = --processor-model requires the name of a model
@@ -6471,6 +6476,38 @@ manifest-ended-unexpectedly = the run ended unexpectedly
 manifest-failed = the run stopped: { $problem }
 manifest-run-result = the run's result
 manifest-recorded = recorded as { $id }; read it again with bravebot --resume { $id }
+
+# What a session says about running a recipe, a plan the person wrote and kept in their state
+# directory: the question for an input the line left out, the line that says the run began, and
+# what /workflow says of itself.
+recipe-ask-title = your recipe is asking
+recipe-ask-header = recipe input
+recipe-ask-input = { $recipe } needs a value for { $input }
+recipe-began = running the recipe { $name }; the session waits here until the run ends
+command-workflow = Run one of your recipes: a plan you wrote and kept
+workflow-usage = /workflow run takes a recipe's name and its inputs, as in /workflow run tidy note=notes.md
+workflow-takes-no-pictures = /workflow takes no pictures or files: a recipe asks no planner, so nothing would read them
+bots-layout-refuses-workflow = /workflow is not available in the bots layout.
+
+# Why a recipe did not run. A recipe is run with --recipe { $name } or with /workflow run. Nothing
+# has run when one of these is printed.
+recipe-bad-name = "{ $name }" is not a recipe name. A name is lowercase letters, digits and hyphens, and does not start with a hyphen.
+recipe-not-an-input-word = a recipe takes its inputs as name=value, and "{ $word }" is not one
+recipe-input-given-twice = the input { $input } was given twice
+recipe-input-quote = the value of the input { $input } has a double quote that does not end it: close the quote and leave a space after it
+recipe-no-state-directory = recipes are read from the state directory, and this run keeps none
+recipe-not-found = there is no recipe named { $name } in { $directory }
+recipe-names = your recipes: { $names }
+recipe-reached-through-the-workspace = { $path } is not run: it is reached through the workspace, where the file tools can write it. A recipe is a file in the state directory, outside the workspace and not a link into it.
+recipe-unreadable = { $path } could not be read: { $why }
+recipe-too-large = { $path } is too large to be a recipe
+recipe-malformed = the recipe is not the JSON a recipe is: { $detail }
+recipe-too-many-steps = the recipe has more than { $most } steps
+recipe-bad-input-name = "{ $input }" is not an input name. A name is letters, digits, underscores and hyphens, and starts with a letter or an underscore.
+recipe-input-undeclared = the recipe declares no input named { $input }
+recipe-inputs-missing = the recipe needs a value for: { $inputs }
+recipe-placeholder-unknown = the recipe has a placeholder for { $input } and declares no input of that name
+recipe-input-not-a-file = the input { $input } names a file, and "{ $value }" is not a relative path to a file in the workspace
 
 # What /init says when the project already has the file it would write.
 init-already-there = { $file } already exists here, so /init leaves it alone

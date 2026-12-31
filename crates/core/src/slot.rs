@@ -543,6 +543,16 @@ impl SlotStore {
         self.slots.is_empty() && self.choices.is_empty()
     }
 
+    /// Drop what a name holds, so that it can be written again. A stored recipe does this for the
+    /// next pass of a `repeat` block (RECIPE-12), and to put the driver's sentence over each slot
+    /// a failed branch of a `parallel` block was to fill (RECIPE-11). The label and every other
+    /// fact about the old text go with the text, and the new text is labelled by the write that
+    /// stores it.
+    pub fn reopen(&mut self, id: &SlotId) {
+        self.slots.remove(id);
+        self.choices.remove(id);
+    }
+
     /// Whether this name is taken, by text or by a choice.
     ///
     /// A choice is counted here so that a name that holds one can neither be written nor deferred

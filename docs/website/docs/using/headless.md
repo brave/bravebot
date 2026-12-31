@@ -294,6 +294,14 @@ and the answers.
 with no model anywhere in the control path. [Plan first, then execute](manifest-mode.md) covers how
 a plan is put to you, what a plan cannot use, and what comes back.
 
+## Running a stored plan
+
+`bravebot --recipe tidy note=notes.md` runs a [recipe](./recipes.md) in place of a planned run. It
+refuses piped input, `--file` and `--session-ref`, and it asks for no input: a missing one is
+refused. The plan still needs a person's yes, read from a terminal, so a run with no terminal stops
+before its first step. `--dangerously-skip-permissions` is the exception: it approves the plan
+unasked, so the steps run with no terminal and nobody sees them first.
+
 ## Which model a run asks for
 
 A run with no flag asks for the model a session opening in the same directory would: a `model` key

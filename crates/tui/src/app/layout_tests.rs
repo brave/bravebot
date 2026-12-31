@@ -2267,6 +2267,9 @@ mod commands_in_the_bots_layout {
         let mut session = in_a_session(three_bots(), 120);
         assert_eq!(typed_in(&mut session, "/manifest do it"), Action::Redraw);
         assert!(said(&session).contains("/manifest is not available"));
+        let mut session = in_a_session(three_bots(), 120);
+        assert_eq!(typed_in(&mut session, "/workflow run tidy"), Action::Redraw);
+        assert!(said(&session).contains("/workflow is not available"));
 
         let mut default = Session::new("none");
         assert_eq!(

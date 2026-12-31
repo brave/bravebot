@@ -73,8 +73,9 @@ use bravebot_core::cancel::Cancel;
 use bravebot_core::capability::{Capability, CapabilitySet, ConnectorName};
 use bravebot_core::event::Sink;
 use bravebot_core::label::Label;
-use bravebot_core::manifest::{self, Arg, Draft, DraftStep, Manifest, Step, Tier};
+use bravebot_core::manifest::{self, Arg, Block, Draft, DraftStep, Manifest, Step, Tier};
 use bravebot_core::policy::{Destination, Policy, ReleasePlan, Routing};
+use bravebot_core::processor::ProcessorSpec;
 use bravebot_core::slot::{SlotId, SlotStore};
 use bravebot_core::trust::TrustStore;
 use bravebot_core::value::Labelled;
@@ -89,6 +90,8 @@ use crate::report::{Activity, Phase, Reporter};
 use crate::server_calls::Servers;
 use crate::turn::{Outcome, Task, TurnError};
 use crate::workspace::Workspace;
+
+mod blocks;
 
 /// What the goal call is told where a connector is installed. Added to [`SHAPE_PROMPT`] rather
 /// than written into it, because a planner with no connector must not be told it can reach one.
@@ -484,6 +487,11 @@ fn parse(source: &str) -> Result<Draft, PlanError> {
         .and_then(Value::as_array)
         .ok_or_else(|| PlanError::Malformed("no 'steps' array".to_string()))?;
 
+    parse_steps(steps)
+}
+
+/// The steps of a plan document, in the shape a planner writes them and a recipe holds them.
+fn parse_steps(steps: &[Value]) -> Result<Draft, PlanError> {
     let mut draft = Vec::with_capacity(steps.len());
     for (index, step) in steps.iter().enumerate() {
         let capability = step
@@ -655,7 +663,7 @@ fn map_to_concrete(
             args: step.args,
         });
     }
-    Ok(Draft::new(mapped))
+    Ok(Draft::new(mapped).with_blocks(draft.blocks))
 }
 
 /// The summary shown before anything runs.
@@ -779,6 +787,10 @@ impl Accounting {
     clippy::too_many_arguments,
     reason = "the run's collaborators and trust map, plus the accounting that run_recording owns and publishes"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one run in order, from where its plan came from to its outcome"
+)]
 fn run_accounted<S: Sink, C: Confirmer, R: Reporter>(
     config: &Config,
     egress: &Egress,
@@ -860,26 +872,43 @@ fn run_accounted<S: Sink, C: Confirmer, R: Reporter>(
     let servers = Servers::of(task);
 
     let puts_lists = confirmer.can_put_apply_lists();
-    let planned = match plan(
-        config,
-        egress,
-        task,
-        &connectors,
-        &servers,
-        puts_lists,
-        &dropped,
-        reporter,
-        sink,
-        subscription.as_mut(),
-        cancel,
-        &mut attempt,
-        accounting,
-    ) {
+    let source = match &task.recipe {
+        Some(request) => stored(
+            workspace,
+            task,
+            request,
+            &connectors,
+            &servers,
+            puts_lists,
+            confirmer,
+            reporter,
+            sink,
+            cancel,
+            &mut attempt,
+        ),
+        None => plan(
+            config,
+            egress,
+            task,
+            &connectors,
+            &servers,
+            puts_lists,
+            &dropped,
+            reporter,
+            sink,
+            subscription.as_mut(),
+            cancel,
+            &mut attempt,
+            accounting,
+        ),
+    };
+    let planned = match source {
         Ok(planned) => planned,
         Err(error) => return Err(stopped(attempt, error)),
     };
 
     let authority = bravebot_core::file_authority::FileAuthority::new(trust.clone());
+    let asked = planned.asked.clone();
     let result = execute(
         config,
         egress,
@@ -899,7 +928,7 @@ fn run_accounted<S: Sink, C: Confirmer, R: Reporter>(
         subscription.as_mut(),
         cancel,
         task.model.as_deref(),
-        &task.prompt,
+        &asked,
         task.check_quiet_marker,
         &task.permission_mode,
         &task.permissions,
@@ -935,6 +964,10 @@ struct Planned {
     /// The label the plan carries, which every field lifted out of it carries too.
     label: Label,
     model: String,
+    /// Whether a model was asked for this plan. False for a stored recipe.
+    asked_a_planner: bool,
+    /// The task the plan approval shows: the person's words, or a recipe's name and input values.
+    asked: String,
     /// Whether the planning policy refused anything.
     clean: bool,
 }
@@ -1154,27 +1187,7 @@ fn plan<S: Sink, R: Reporter>(
 
         let label = policy.context_label();
         let draft = parse(&proposal_text).map_err(|e| TurnError::Precommit(e.to_string()))?;
-        let concrete = map_to_concrete(draft, connectors, servers)
-            .map_err(|e| TurnError::Precommit(e.to_string()))?;
-        // A field a connector's definition gives a default for is filled here, before the plan
-        // is validated, so the lock and the line a person approves hold the value that will be
-        // sent.
-        let concrete = connectors.with_defaults(concrete);
-
-        // The same label the text arrived with, carried onto the value derived from it. Not an
-        // assignment: a draft parsed out of trusted bytes is trusted for exactly as long as those
-        // bytes were, and `adopt_manifest` checks that again rather than taking this on trust.
-        let plan = policy
-            .adopt_manifest(&Labelled::new(concrete, label))
-            .map_err(|d| TurnError::Precommit(d.to_string()))?;
-        // Words after each connector act: the text the plan wrote, and what its definition fills
-        // in from the item it lands on, so the plan a person reads says both.
-        let mut notes = connectors.notes(&plan);
-        // And the arguments of each server call, in full, since a person approves the call by them.
-        let covered = servers.covered_steps(&plan, &task.permissions, task.permission_mode.get());
-        notes.extend(crate::server_calls::notes(&plan, &covered));
-        let plan = plan.with_notes(notes);
-
+        let (plan, covered) = adopt(&mut policy, task, connectors, servers, draft, label)?;
         attempt.plan = Some(template(&plan));
 
         // Before the plan is put to anybody: a connector step that does not fit its definition's
@@ -1185,18 +1198,7 @@ fn plan<S: Sink, R: Reporter>(
         // it is shown is its own plan and the check's words about it, so its context still holds
         // the task and the driver's words alone. A plan with no connector step passes the check,
         // so this never asks again in a run that uses no connector and calls no server.
-        let listed = crate::server_calls::puts_a_list(&plan, &covered);
-        let checked = connectors
-            .check(&plan)
-            .and_then(|()| servers.check(&plan))
-            .and_then(|()| match listed {
-                Some(number) if !puts_lists => Err(format!(
-                    "step {number}: this client cannot put an APPLY step's calls to the person as \
-                     a list, so only a step whose tools the plan covers can run here"
-                )),
-                _ => Ok(()),
-            });
-        match checked {
+        match check_surfaces(&plan, &covered, connectors, servers, puts_lists) {
             Ok(()) => break (plan, label, covered),
             Err(why) if round == "fit" => {
                 reporter.narration(format!(
@@ -1220,6 +1222,156 @@ fn plan<S: Sink, R: Reporter>(
         covered,
         label,
         model,
+        asked_a_planner: true,
+        asked: task.prompt.clone(),
+        clean: policy.finish(),
+    })
+}
+
+/// A proposed plan, whoever wrote it, made into the frozen one: capability names mapped to tools,
+/// connector defaults filled in, validated by the kernel, and annotated with the lines a person
+/// reads. Answers the plan and the `apply` steps its lines say run without asking.
+fn adopt<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    task: &Task,
+    connectors: &crate::connectors::Connectors,
+    servers: &Servers,
+    draft: Draft,
+    label: Label,
+) -> Result<(Manifest, std::collections::BTreeSet<usize>), TurnError> {
+    let concrete = map_to_concrete(draft, connectors, servers)
+        .map_err(|e| TurnError::Precommit(e.to_string()))?;
+    // A field a connector's definition gives a default for is filled here, before the plan is
+    // validated, so the lock and the line a person approves hold the value that will be sent.
+    let concrete = connectors.with_defaults(concrete);
+
+    // The same label the text arrived with, carried onto the value derived from it. Not an
+    // assignment: a draft parsed out of trusted bytes is trusted for exactly as long as those
+    // bytes were, and `adopt_manifest` checks that again rather than taking this on trust.
+    let plan = policy
+        .adopt_manifest(&Labelled::new(concrete, label))
+        .map_err(|d| TurnError::Precommit(d.to_string()))?;
+    // Words after each connector act: the text the plan wrote, and what its definition fills in
+    // from the item it lands on, so the plan a person reads says both.
+    let mut notes = connectors.notes(&plan);
+    // And the arguments of each server call, in full, since a person approves the call by them.
+    let covered = servers.covered_steps(&plan, &task.permissions, task.permission_mode.get());
+    notes.extend(crate::server_calls::notes(&plan, &covered));
+    Ok((plan.with_notes(notes), covered))
+}
+
+/// Whether every connector step and server call of a plan fits what it may be put to: the
+/// connector's definition, the list a person vouched for, and a client that can put an apply
+/// step's calls.
+fn check_surfaces(
+    plan: &Manifest,
+    covered: &std::collections::BTreeSet<usize>,
+    connectors: &crate::connectors::Connectors,
+    servers: &Servers,
+    puts_lists: bool,
+) -> Result<(), String> {
+    connectors.check(plan)?;
+    servers.check(plan)?;
+    match crate::server_calls::puts_a_list(plan, covered) {
+        Some(number) if !puts_lists => Err(format!(
+            "step {number}: this client cannot put an APPLY step's calls to the person as a \
+             list, so only a step whose tools the plan covers can run here"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The plan of a stored recipe, in place of one a planner writes (RECIPE-9). No model is asked.
+///
+/// The policy holds reading and nothing else, and reads one file: the person's own recipe, which is
+/// labelled as their configuration and then read through the same gate a planner's proposal is.
+/// The steps go through everything a proposal goes through afterwards. There is nobody to ask for
+/// a second plan, so a recipe that fails a check fails the run. A run that asks for missing inputs
+/// takes each from the person before the plan is made (RECIPE-14).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the run's collaborators that a planned or a stored plan both take"
+)]
+fn stored<S: Sink, C: Confirmer, R: Reporter>(
+    workspace: &Workspace,
+    task: &Task,
+    request: &crate::recipe::Request,
+    connectors: &crate::connectors::Connectors,
+    servers: &Servers,
+    puts_lists: bool,
+    confirmer: &mut C,
+    reporter: &mut R,
+    sink: &mut S,
+    cancel: &Cancel,
+    attempt: &mut Attempt,
+) -> Result<Planned, TurnError> {
+    if cancel.is_cancelled() {
+        return Err(TurnError::Cancelled { attempts: Some(0) });
+    }
+    let refused = |why: crate::recipe::RecipeError| TurnError::Precommit(why.to_string());
+
+    let mut routing = Routing::new();
+    routing.insert_trusted("task", task.prompt.clone());
+    let mut policy = Policy::begin(
+        routing,
+        ReleasePlan::new(),
+        CapabilitySet::from_iter([Capability::FileRead]),
+        sink,
+    )
+    .map_err(|d| TurnError::Precommit(d.to_string()))?;
+    task.permission_mode
+        .record_into(&mut policy, task.quarantine_off);
+    policy.record_manifest_permission_mode(task.permission_mode.get().name());
+
+    policy
+        .before_capability(Capability::FileRead)
+        .map_err(|d| TurnError::Precommit(d.to_string()))?;
+    let (_, text) =
+        crate::recipe::read(task.home.as_deref(), workspace, request.name()).map_err(refused)?;
+    let origin = format!("{}/{}.json", crate::recipe::DIRECTORY, request.name());
+    let labelled = policy.label_user_configuration(&origin, text);
+    let label = labelled.label();
+    let text = policy
+        .read_trusted_content("recipe", &labelled)
+        .map_err(|d| TurnError::Precommit(d.to_string()))?;
+
+    let mut request = request.clone();
+    if request.asks_for_missing() {
+        let missing = crate::recipe::missing(&text, &request).map_err(refused)?;
+        if !missing.is_empty() {
+            let questions = crate::recipe::input_questions(request.name(), &missing);
+            let mut answers = confirmer.ask_user(&questions).into_iter();
+            for missing in missing {
+                if let Some(bravebot_core::ask::Answer::Typed(value)) = answers.next() {
+                    request.answered(missing.input, value);
+                }
+            }
+            if cancel.is_cancelled() {
+                return Err(TurnError::Cancelled { attempts: Some(0) });
+            }
+        }
+    }
+
+    let recipe = crate::recipe::fill(&text, &request, workspace).map_err(refused)?;
+    if let Some(description) = &recipe.description {
+        reporter.narration(description.clone());
+    }
+    let draft = parse_steps(&recipe.steps)
+        .map_err(|e| TurnError::Precommit(e.to_string()))?
+        .with_blocks(recipe.blocks);
+    let (plan, covered) = adopt(&mut policy, task, connectors, servers, draft, label)?;
+    attempt.plan = Some(template(&plan));
+    check_surfaces(&plan, &covered, connectors, servers, puts_lists)
+        .map_err(TurnError::Precommit)?;
+    refuse_planned_writes(task, &plan, &mut policy)?;
+
+    Ok(Planned {
+        plan,
+        covered,
+        label,
+        model: String::new(),
+        asked_a_planner: false,
+        asked: request.line(),
         clean: policy.finish(),
     })
 }
@@ -1435,6 +1587,8 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
         label,
         model,
         clean: planning_was_clean,
+        asked_a_planner,
+        asked: _,
     } = planned;
 
     // Noted before the subscription is lent to the steps below, which consume it.
@@ -1539,14 +1693,81 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
     let mut filled = false;
     let mut answer: Option<Labelled<String>> = None;
     let mut shown = String::new();
+    // Lent rather than handed to the one chat, so that the branches of a `parallel` block spend
+    // the same credential source as the steps outside it.
+    let key = subscription.map(crate::shared::Lent::new);
+    let mut spending = key.as_ref().map(|key| crate::shared::Spending::new(key));
+    let beside = blocks::Beside {
+        config,
+        egress,
+        session,
+        model: chosen_model,
+        cancel,
+        key: key.as_ref(),
+    };
     let mut chat = Chat::new(config, egress, session)
-        .spending(subscription)
+        .spending(spending.as_mut())
         .on(chosen_model)
         .stoppable_by(cancel);
+    // The slots of a branch that failed under `allSettled`, which hold the driver's sentence.
+    let mut unfilled: std::collections::BTreeSet<SlotId> = std::collections::BTreeSet::new();
+    // Which pass of the `repeat` block the walk is in.
+    let mut pass = 1;
 
-    for (index, step) in plan.steps().iter().enumerate() {
+    let mut index = 0;
+    while index < plan.len() {
         if cancel.is_cancelled() {
             return Err(TurnError::Cancelled { attempts: Some(0) });
+        }
+
+        let block = plan
+            .blocks()
+            .iter()
+            .enumerate()
+            .find(|(_, block)| block.span().contains(&index));
+        if let Some((
+            _,
+            Block::Parallel {
+                join,
+                at_once,
+                branches,
+            },
+        )) = block
+        {
+            let block = blocks::Parallel {
+                join: *join,
+                at_once: *at_once,
+                branches,
+            };
+            let ran = blocks::parallel(
+                &beside,
+                &block,
+                &plan,
+                &mut policy,
+                workspace,
+                &mut slots,
+                &mut unfilled,
+                attempt,
+                accounting,
+                reporter,
+            );
+            index = branches.last().map_or(index + 1, |branch| branch.end);
+            match ran {
+                Ok(()) => continue,
+                Err(failure) => {
+                    let _ = policy.finish();
+                    return Err(failure);
+                }
+            }
+        }
+
+        let step = &plan.steps()[index];
+        // A later pass of a `repeat` writes the body's slots again.
+        if pass > 1
+            && matches!(block, Some((_, Block::Repeat { .. })))
+            && let Some(slot) = step.out_slot()
+        {
+            slots.reopen(slot);
         }
 
         let entry = handler_for(REGISTRY, index, step.tool())?;
@@ -1566,38 +1787,41 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
         let mut asking = crate::confirm::Timed::new(confirmer);
         let ran_at = std::time::Instant::now();
         let inference_before = accounting.elapsed.inference;
-        let outcome = fill_before_acting(
-            &mut policy,
-            workspace,
-            &mut slots,
-            &plan,
-            index,
-            entry,
-            &mut filled,
-        )
-        .and_then(|()| {
-            run_step(
-                connectors,
-                servers,
-                egress,
-                releases.iter().find(|release| release.step == index),
-                &mut policy,
-                workspace,
-                recording,
-                &mut slots,
-                &mut chat,
-                &mut asking,
-                permission_mode,
-                a_person_answered,
-                covered.contains(&index),
-                index,
-                shown_only(&plan, index),
-                step,
-                entry,
-                accounting,
-                reporter,
-            )
-        });
+        let outcome = refuse_unfilled(step, entry, &unfilled)
+            .and_then(|()| {
+                fill_before_acting(
+                    &mut policy,
+                    workspace,
+                    &mut slots,
+                    &plan,
+                    index,
+                    entry,
+                    &mut filled,
+                )
+            })
+            .and_then(|()| {
+                run_step(
+                    connectors,
+                    servers,
+                    egress,
+                    releases.iter().find(|release| release.step == index),
+                    &mut policy,
+                    workspace,
+                    recording,
+                    &mut slots,
+                    &mut chat,
+                    &mut asking,
+                    permission_mode,
+                    a_person_answered,
+                    covered.contains(&index),
+                    index,
+                    shown_only(&plan, index),
+                    step,
+                    entry,
+                    accounting,
+                    reporter,
+                )
+            });
         let took = ran_at.elapsed();
         let stalled = asking.waited();
         // A step that failed still spent the time it spent, so this is recorded before the branch
@@ -1652,6 +1876,51 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
                 )));
             }
         }
+
+        index += 1;
+        if let Some((
+            number,
+            Block::Repeat {
+                max,
+                until,
+                steps: body,
+            },
+        )) = block
+            && index == body.end
+        {
+            // The stop is whether a file exists, asked about the path locked before the run
+            // (RECIPE-13). No step's output, reply or error has a part in it.
+            let met = match until {
+                Some(_) => policy
+                    .routing()
+                    .get(&format!("block_{number}_until"))
+                    .ok_or_else(|| "'until' was not locked into routing before the run".to_string())
+                    .and_then(|path| workspace.holds_file(permissions, path)),
+                None => Ok(false),
+            };
+            let stuck = match (met, until) {
+                (Ok(false), _) if pass < *max => {
+                    pass += 1;
+                    index = body.start;
+                    // The next pass reads again before it writes, so what it defers is owed too.
+                    filled = false;
+                    continue;
+                }
+                (Ok(true), _) | (Ok(false), None) => None,
+                (Ok(false), Some(path)) => Some(format!(
+                    "{} does not exist after {max} pass(es)",
+                    crate::confirm::shown_name(path)
+                )),
+                (Err(why), _) => Some(why),
+            };
+            if let Some(why) = stuck {
+                let failure = format!("steps {} to {}: {why}", body.start + 1, body.end);
+                attempt.stepped(&plan, body.end - 1, &format!("FAILED, {failure}"));
+                let _ = policy.finish();
+                return Err(TurnError::Precommit(failure));
+            }
+            pass = 1;
+        }
     }
 
     // A plan with no ANSWER step still has to say something, and the driver's own account of
@@ -1693,7 +1962,9 @@ fn execute<S: Sink, C: Confirmer, R: Reporter>(
         silent,
         attempt: Some(attempt.clone()),
         addressed: None,
-        compared_the_model_itself: false,
+        // A stored recipe asked no model for its plan, so there is no name to compare the
+        // session's with (RECIPE-9).
+        compared_the_model_itself: !asked_a_planner,
         limit_reached: None,
         had_goal: false,
         goal: None,
@@ -1784,6 +2055,22 @@ fn fill_before_acting<S: Sink>(
     Ok(())
 }
 
+/// Refuse an action on a slot a failed branch never filled, so the driver's sentence in it never
+/// reaches a file, an account or a server (RECIPE-11).
+fn refuse_unfilled(
+    step: &Step,
+    entry: &'static Advertised,
+    unfilled: &std::collections::BTreeSet<SlotId>,
+) -> Result<(), String> {
+    match step.reads().iter().find(|slot| unfilled.contains(slot)) {
+        // An answer may show the sentence to the person; nothing else that acts may take it.
+        Some(slot) if entry.tier == Tier::Act && step.tool() != manifest::ANSWER => Err(format!(
+            "slot '{slot}' holds no result, since the branch that fills it failed"
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// The slot a step fills, or the reason the run stops here.
 ///
 /// Validation put one on every step that produces something, so this is the driver declining to
@@ -1796,38 +2083,14 @@ fn slot_to_fill(step: &Step) -> Result<SlotId, String> {
         .ok_or_else(|| format!("'{}' names no slot to put what it produced in", step.tool()))
 }
 
-/// Run one step. Errors are fatal to the run and say why.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the policy, slots, chat and run state one step needs, passed by execute for each step of the plan"
-)]
-fn run_step<S: Sink, C: Confirmer, R: Reporter>(
-    connectors: &mut crate::connectors::Connectors,
-    servers: &Servers,
-    egress: &Egress,
-    release: Option<&manifest::Release>,
+/// Run a step that reads: `FILE_READ`, `FILE_LIST` or `FILE_SEARCH`.
+fn run_read<S: Sink>(
     policy: &mut Policy<'_, S>,
     workspace: &Workspace,
-    recording: crate::findings::Recording<'_>,
     slots: &mut SlotStore,
-    chat: &mut Chat<'_>,
-    confirmer: &mut C,
-    permission_mode: &crate::LiveMode,
-    a_person_answered: bool,
-    covered: bool,
     index: usize,
-    shown_only: bool,
     step: &Step,
-    entry: &'static Advertised,
-    accounting: &mut Accounting,
-    reporter: &mut R,
 ) -> Result<Done, String> {
-    if let Some(capability) = &entry.gate {
-        policy
-            .before_capability(capability.clone())
-            .map_err(|d| d.to_string())?;
-    }
-
     match step.tool() {
         "read_file" => {
             let path = locked(policy, index, "path")?;
@@ -1942,110 +2205,215 @@ fn run_step<S: Sink, C: Confirmer, R: Reporter>(
             });
             Ok((rendered, note, pattern))
         }),
+        other => Err(format!("'{other}' reads nothing")),
+    }
+}
+
+/// What a processor answered for a transform step, before anything is stored.
+struct Transformed {
+    spec: ProcessorSpec,
+    processed: crate::processor::Processed,
+    document: Labelled<String>,
+}
+
+/// One transform step's calls: what came of them, and what the run owes an account of.
+///
+/// Nothing here touches the run's own state, so the steps of a `parallel` block run it on threads
+/// of their own (RECIPE-11).
+struct Transform {
+    outcome: Result<Transformed, String>,
+    usage: Vec<bravebot_aichat::protocol::Usage>,
+    substituted: Vec<String>,
+}
+
+/// Ask a processor for a transform step. The slots it names have been read already.
+fn transform<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    chat: &mut Chat<'_>,
+    slots: &SlotStore,
+    index: usize,
+    step: &Step,
+    shown_only: bool,
+) -> Transform {
+    let mut usage = Vec::new();
+    let mut substituted = Vec::new();
+    // The instruction is the plan's, fixed before anything was read, so it is trusted by the same
+    // provenance every other field of the plan is.
+    let mut asked = Labelled::trusted(step.text("instruction").to_string());
+    // An answer that marked no document has nothing for the slot the plan named, and the input is
+    // not a substitute for it: a plan reads that slot to write somewhere else, so standing the
+    // input in would copy one file over whatever comes next. In a turn the planner asks again for
+    // the line; a plan has no planner left, so the driver asks once more itself, with the plan's
+    // instruction and one fixed sentence, both trusted. An empty reply shares that one further
+    // try. Whichever went wrong, a second failure fails the step, which is the direction an
+    // unmarked answer fails in everywhere.
+    let mut retried = false;
+    let outcome = loop {
+        // `about` is a turn-loop field the schema does not name. Passing nothing is the driver not
+        // inventing a slot the plan did not: what comes back names the one document the call was
+        // given, where the whole of what it was given is one document, and no document otherwise.
+        let spec = match policy.before_processor(
+            &format!("step_{index}"),
+            step.reads(),
+            &asked,
+            None,
+            slots,
+        ) {
+            Ok(spec) => spec,
+            Err(denial) => break Err(denial.to_string()),
+        };
+        let processed = crate::processor::run(policy, chat, slots, &spec);
+        usage.extend(match &processed {
+            Ok(done) => Some(done.usage),
+            Err(crate::processor::ProcessorError::Chat(error)) => error.completed_usage(),
+            Err(_) => None,
+        });
+        let mut processed = match processed {
+            Ok(done) => {
+                substituted.extend(done.substituted.clone());
+                done
+            }
+            Err(crate::processor::ProcessorError::Chat(error))
+                if error.is_empty_reply() && !retried =>
+            {
+                retried = true;
+                continue;
+            }
+            Err(error) => break Err(error.to_string()),
+        };
+
+        if let Some(document) = processed.document.take() {
+            break Ok(Transformed {
+                spec,
+                processed,
+                document,
+            });
+        }
+        // A slot the plan only shows the person has no file for an unmarked answer to land in:
+        // what the processor said goes to the person either way, so it stands as the answer, at
+        // its own label, rather than failing the step.
+        if shown_only && let Some(said) = processed.note.take() {
+            break Ok(Transformed {
+                spec,
+                processed,
+                document: said,
+            });
+        }
+        if retried {
+            break Err(
+                "the processor produced no document, so there is nothing to store".to_string(),
+            );
+        }
+        retried = true;
+        asked = Labelled::trusted(format!("{}\n\n{MARK_AGAIN}", step.text("instruction")));
+    };
+    Transform {
+        outcome,
+        usage,
+        substituted,
+    }
+}
+
+/// Count what a transform's calls spent and say which model answered in place of the one named.
+fn account_for<R: Reporter>(
+    transform: Transform,
+    accounting: &mut Accounting,
+    reporter: &mut R,
+) -> Result<Transformed, String> {
+    for usage in transform.usage {
+        // A processor's usage is the run's spend and no part of the figure a delegate's budget
+        // counts (DELEGATE-29).
+        accounting
+            .spent
+            .add_unbudgeted_call(crate::outcome::Purpose::Processor, usage, true);
+    }
+    accounting.publish(reporter);
+    for written in transform.substituted {
+        reporter
+            .notice(bravebot_i18n::t!(processor_model_substituted, model = written).to_string());
+    }
+    transform.outcome
+}
+
+/// Put a transform's document in the slot its step names, and say what it produced.
+fn store_transform<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    slots: &mut SlotStore,
+    out_slot: &SlotId,
+    answered: Transformed,
+) -> Result<String, String> {
+    let Transformed {
+        spec,
+        processed,
+        document,
+    } = answered;
+    let note = policy.render_in_place("process", &document, |text| {
+        crate::tools::tally(text.lines().count(), "line", "lines")
+    });
+    let note = release_note(policy, note);
+    policy
+        .quarantine("process", out_slot.clone(), "a transform", &document, slots)
+        .map_err(|d| d.to_string())?;
+    // An answer is for one document however many the processor was given. Recorded here, where
+    // the slot is minted, from the document its spec named before the call, whose path is written
+    // once and so is still the one the call was made against. A plan is a precommitment rather
+    // than a wider permission, so an answer minted here carries the home the same call would give
+    // it in a turn.
+    policy.answers_for(out_slot, &spec, slots);
+    // And what it said about that document, so the approval the document is put to shows the claim
+    // made about it. A plan does not put the remark in a transcript at all, so the prompt is the
+    // only place a planned run has to show it.
+    if let Some(said) = &processed.note {
+        policy.came_with_a_remark(out_slot, said, slots);
+    }
+    Ok(note)
+}
+
+/// Run one step. Errors are fatal to the run and say why.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the policy, slots, chat and run state one step needs, passed by execute for each step of the plan"
+)]
+fn run_step<S: Sink, C: Confirmer, R: Reporter>(
+    connectors: &mut crate::connectors::Connectors,
+    servers: &Servers,
+    egress: &Egress,
+    release: Option<&manifest::Release>,
+    policy: &mut Policy<'_, S>,
+    workspace: &Workspace,
+    recording: crate::findings::Recording<'_>,
+    slots: &mut SlotStore,
+    chat: &mut Chat<'_>,
+    confirmer: &mut C,
+    permission_mode: &crate::LiveMode,
+    a_person_answered: bool,
+    covered: bool,
+    index: usize,
+    shown_only: bool,
+    step: &Step,
+    entry: &'static Advertised,
+    accounting: &mut Accounting,
+    reporter: &mut R,
+) -> Result<Done, String> {
+    if let Some(capability) = &entry.gate {
+        policy
+            .before_capability(capability.clone())
+            .map_err(|d| d.to_string())?;
+    }
+
+    match step.tool() {
+        "read_file" | "list_files" | "search" => run_read(policy, workspace, slots, index, step),
         "process" => {
             let out_slot = slot_to_fill(step)?;
-            // The instruction is the plan's, fixed before anything was read, so it is trusted
-            // by the same provenance every other field of the plan is.
-            let instruction = Labelled::trusted(step.text("instruction").to_string());
-
             // Before the spec, because the spec's output label is taint over the inputs and a
             // slot that reads its file here may come back worse than it was reserved at.
             crate::tools::materialise(policy, workspace, slots, "process", step.reads())?;
-
-            // An answer that marked no document has nothing for the slot the plan named, and the
-            // input is not a substitute for it: a plan reads that slot to write somewhere else,
-            // so standing the input in would copy one file over whatever comes next. In a turn
-            // the planner asks again for the line; a plan has no planner left, so the driver asks
-            // once more itself, with the plan's instruction and one fixed sentence, both trusted.
-            // An empty reply shares that one further try. Whichever went wrong, a second failure
-            // fails the step, which is the direction an unmarked answer fails in everywhere.
-            let mut asked = instruction;
-            let mut retried = false;
-            let (spec, processed, document) = loop {
-                // `about` is a turn-loop field the schema does not name. Passing nothing is the
-                // driver not inventing a slot the plan did not: what comes back names the one
-                // document the call was given, where the whole of what it was given is one
-                // document, and no document otherwise.
-                let spec = policy
-                    .before_processor(&format!("step_{index}"), step.reads(), &asked, None, slots)
-                    .map_err(|d| d.to_string())?;
-                let asked_at = std::time::Instant::now();
-                let processed = crate::processor::run(policy, chat, slots, &spec);
-                let waited = asked_at.elapsed();
-                accounting.elapsed.inference += waited;
-                let usage = match &processed {
-                    Ok(done) => Some(done.usage),
-                    Err(crate::processor::ProcessorError::Chat(error)) => error.completed_usage(),
-                    Err(_) => None,
-                };
-                if let Some(usage) = usage {
-                    // A processor's usage is the run's spend and no part of the figure a
-                    // delegate's budget counts (DELEGATE-29).
-                    accounting.spent.add_unbudgeted_call(
-                        crate::outcome::Purpose::Processor,
-                        usage,
-                        true,
-                    );
-                }
-                accounting.publish(reporter);
-                let mut processed = match processed {
-                    Ok(done) => {
-                        if let Some(written) = &done.substituted {
-                            reporter.notice(
-                                bravebot_i18n::t!(processor_model_substituted, model = written)
-                                    .to_string(),
-                            );
-                        }
-                        done
-                    }
-                    Err(crate::processor::ProcessorError::Chat(error))
-                        if error.is_empty_reply() && !retried =>
-                    {
-                        retried = true;
-                        continue;
-                    }
-                    Err(error) => return Err(error.to_string()),
-                };
-
-                if let Some(document) = processed.document.take() {
-                    break (spec, processed, document);
-                }
-                // A slot the plan only shows the person has no file for an unmarked answer to
-                // land in: what the processor said goes to the person either way, so it stands as
-                // the answer, at its own label, rather than failing the step.
-                if shown_only && let Some(said) = processed.note.take() {
-                    break (spec, processed, said);
-                }
-                if retried {
-                    return Err(
-                        "the processor produced no document, so there is nothing to store"
-                            .to_string(),
-                    );
-                }
-                retried = true;
-                asked = Labelled::trusted(format!("{}\n\n{MARK_AGAIN}", step.text("instruction")));
-            };
-            let note = policy.render_in_place("process", &document, |text| {
-                crate::tools::tally(text.lines().count(), "line", "lines")
-            });
-            let note = release_note(policy, note);
-            policy
-                .quarantine("process", out_slot.clone(), "a transform", &document, slots)
-                .map_err(|d| d.to_string())?;
-            // An answer is for one document however many the processor was given. Recorded here,
-            // where the slot is minted, from the document its spec named before the call, whose
-            // path is written once and so is still the one the call was made against. A plan is a
-            // precommitment rather than a wider permission, so an answer minted here carries the
-            // home the same call would give it in a turn.
-            policy.answers_for(&out_slot, &spec, slots);
-            // And what it said about that document, so the approval the document is put to shows
-            // the claim made about it. A plan does not put the remark in a transcript at all, so
-            // the prompt is the only place a planned run has to show it.
-            if let Some(said) = &processed.note {
-                policy.came_with_a_remark(&out_slot, said, slots);
-            }
+            let asked_at = std::time::Instant::now();
+            let transform = transform(policy, chat, slots, index, step, shown_only);
+            accounting.elapsed.inference += asked_at.elapsed();
+            let answered = account_for(transform, accounting, reporter)?;
             Ok(Done {
-                note,
+                note: store_transform(policy, slots, &out_slot, answered)?,
                 ..Done::default()
             })
         }

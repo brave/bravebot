@@ -1773,3 +1773,39 @@ replace: validates && !delegate_holds && starter_holds => !delegate_holds && sta
 mutation: a_validation_is_lent_a_run lends a run the starting run does not hold
 file: crates/core/src/policy.rs
 replace: validates && !delegate_holds && starter_holds => validates && !delegate_holds
+
+mutation: block_rules::kind_of reads a command as a read, so a branch or a repeat can hold one
+file: crates/core/src/block_rules.rs
+replace: Kind::Other => Kind::Read
+
+mutation: block_rules::written_within looks past no step, so a branch reads what a sibling writes
+file: crates/core/src/block_rules.rs
+replace: while at < to { => while at < from {
+
+mutation: block_rules::reads_from answers that a branch reads nothing from its siblings
+file: crates/core/src/block_rules.rs
+replace: if written_within(held, from, to, &reads[at]) { => if false {
+
+mutation: block_rules::branch_refused lets a branch hold a write
+file: crates/core/src/block_rules.rs
+replace: if !(held[at].kind == Kind::Read || held[at].kind == Kind::Transform) { => if held[at].kind == Kind::Other {
+
+mutation: block_rules::branch_refused asks only about what the branch itself wrote, so a branch reads a sibling's slot
+file: crates/core/src/block_rules.rs
+replace: if reads_from(held, block, start, at) { => if reads_from(held, start, start, at) {
+
+mutation: block_rules::parallel_refused takes a branch that runs past the plan, so a recipe's range indexes out of bounds
+file: crates/core/src/block_rules.rs
+replace: if start != next || end <= start || end > held.len() { => if start != next || end <= start {
+
+mutation: block_rules::parallel_refused takes branches with a gap between them, so a step between two is in neither and is not checked
+file: crates/core/src/block_rules.rs
+replace: if start != next || end <= start || end > held.len() { => if start < next || end <= start || end > held.len() {
+
+mutation: block_rules::repeat_refused takes a repeat that runs past the plan
+file: crates/core/src/block_rules.rs
+replace: if end < start || end > held.len() { => if end < start {
+
+mutation: block_rules::repeat_refused lets a repeat hold any action
+file: crates/core/src/block_rules.rs
+replace: if held[at].kind == Kind::Other { => if false {

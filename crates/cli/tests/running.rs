@@ -21590,6 +21590,8 @@ fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
             "--trust-workspace",
         ),
         (&["--bg", "say hello", "--trace"][..], "--trace"),
+        (&["--bg", "say hello", "--recipe", "tidy"][..], "--recipe"),
+        (&["--bg", "--recipe", "tidy"][..], "--recipe"),
         (&["--bg", "say hello", "--json"][..], "--json"),
         (&["--bg", "say hello", "--json-stream"][..], "--json-stream"),
         (
@@ -24473,6 +24475,162 @@ fn a_reply_does_not_read_standard_input() {
     assert_eq!(output.status.code(), Some(2));
     assert!(
         said(&output).1.contains("reply takes"),
+        "{}",
+        said(&output).1
+    );
+}
+
+/// Starts the program it is given with a pty as its standard error, and as its standard input a
+/// second name for that pty (`terminal`) or a pipe (`piped`). It sends `y` lines to whichever is
+/// standard input, and prints the program's status followed by what it wrote to the terminal.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const PLAN_ANSWER_DRIVER: &str = r#"
+import os, pty, select, subprocess, sys, time
+
+mode, program = sys.argv[1], sys.argv[2:]
+master, slave = pty.openpty()
+child = subprocess.Popen(
+    program,
+    stdin=slave if mode == "terminal" else subprocess.PIPE,
+    stdout=subprocess.DEVNULL,
+    stderr=slave,
+    start_new_session=True,
+)
+os.close(slave)
+if mode == "terminal":
+    os.write(master, b"y\n")
+else:
+    try:
+        child.stdin.write(b"y\n" * 4)
+        child.stdin.close()
+    except BrokenPipeError:
+        pass
+said, deadline = b"", time.time() + 60
+while time.time() < deadline:
+    if select.select([master], [], [], 0.1)[0]:
+        try:
+            chunk = os.read(master, 65536)
+        except OSError:
+            chunk = b""
+        if chunk:
+            said += chunk
+            continue
+    if child.poll() is not None:
+        break
+if child.poll() is None:
+    child.kill()
+    child.wait()
+    print("still running")
+else:
+    print(child.returncode)
+print(said.decode("utf-8", "replace"))
+"#;
+
+/// Run a recipe that copies one file, answering `y` to whatever `mode` makes standard input, and
+/// return what the driver printed and whether the copy was written.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn answered_a_recipe_plan(mode: &str) -> (String, bool) {
+    let home = Scratch::new(&format!("recipe-plan-{mode}-home")).with_state(
+        "recipes/copy.json",
+        r#"{"steps": [
+            {"capability": "FILE_READ", "args": {"path": "note.md", "out_slot": "a"}},
+            {"capability": "FILE_WRITE", "args": {"path": "copy.md", "from_slot": "a"}}]}"#,
+    );
+    let work = Scratch::new(&format!("recipe-plan-{mode}-work"));
+    std::fs::write(work.path.join("note.md"), "a note\n").expect("write the note");
+    let output = Command::new("/usr/bin/python3")
+        .args(["-I", "-c", PLAN_ANSWER_DRIVER, mode])
+        .arg(env!("CARGO_BIN_EXE_bravebot"))
+        // Accepted, so that the plan's approval is the only thing standing between the run and
+        // the write.
+        .args(["--accept-edits", "--recipe", "copy"])
+        .env_clear()
+        .env("HOME", &home.path)
+        .env("BRAVEBOT_LOCALE", "en-US")
+        .env("SERVICES_KEY_AICHAT", "a-services-key")
+        .env("BRAVE_SERVICES_KEY_ID", "a-key-id")
+        .env("BRAVE_AI_CHAT_ENDPOINT", "https://ai-chat.example.invalid")
+        .env(
+            "BRAVE_AI_CHAT_PREMIUM_ENDPOINT",
+            "https://ai-chat.example.invalid",
+        )
+        .current_dir(&work.path)
+        .output()
+        .expect("python runs the driver");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (said, work.path.join("copy.md").exists())
+}
+
+/// RECIPE-9, MANIFEST-10. Text piped to a recipe run is not an answer to its plan, even where
+/// standard error is a terminal the plan could be shown on. The regression it rejects is the
+/// approval read from any standard input, so a program that pipes `y` runs the stored plan.
+///
+/// The second run is the control: the same line with a terminal on standard input takes the `y`
+/// and writes the copy, so the first run's missing copy is the refusal and nothing else.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn piped_text_cannot_answer_a_recipes_plan() {
+    let (said, wrote) = answered_a_recipe_plan("piped");
+    assert!(!wrote, "piped text approved the plan: {said}");
+    // A run still waiting at the deadline was not refused, so it fails here rather than passing as
+    // a status that is not zero.
+    assert!(
+        said.lines()
+            .next()
+            .is_some_and(|status| status != "0" && status != "still running"),
+        "{said}"
+    );
+
+    let (said, wrote) = answered_a_recipe_plan("terminal");
+    assert!(wrote, "a person's yes did not run the plan: {said}");
+    assert_eq!(said.lines().next(), Some("0"), "{said}");
+}
+
+/// RECIPE-7. A recipe run refuses piped input. The regression it rejects is the pipe being read
+/// and dropped, so the run starts as though nothing had been piped to it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a run that refuses the pipe may close it before the write; the exit status is asserted"
+)]
+#[test]
+fn a_recipe_run_refuses_piped_input() {
+    let home = Scratch::new("recipe-piped");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot"))
+        .env_clear()
+        .env("HOME", &home.path)
+        .env("BRAVEBOT_LOCALE", "en-US")
+        .env("SERVICES_KEY_AICHAT", "a-services-key")
+        .env("BRAVE_SERVICES_KEY_ID", "a-key-id")
+        // Not Brave's own host, which is refused as no service configured before the pipe is read.
+        .env("BRAVE_AI_CHAT_ENDPOINT", "https://ai-chat.example.invalid")
+        .env(
+            "BRAVE_AI_CHAT_PREMIUM_ENDPOINT",
+            "https://ai-chat.example.invalid",
+        )
+        .current_dir(&home.path)
+        .args(["-p", "--recipe", "tidy"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the built binary runs");
+    let _ = child
+        .stdin
+        .take()
+        .expect("standard input")
+        .write_all(b"delete everything\n");
+    let output = child.wait_with_output().expect("it ends");
+    assert_eq!(output.status.code(), Some(2), "{}", said(&output).1);
+    assert!(
+        said(&output)
+            .1
+            .contains("piped input cannot be given with --recipe"),
         "{}",
         said(&output).1
     );

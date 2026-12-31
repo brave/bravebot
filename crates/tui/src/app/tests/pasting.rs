@@ -455,6 +455,34 @@ fn a_picture_pasted_into_a_question_goes_with_it() {
     );
 }
 
+/// RECIPE-14. A recipe asks no planner, so a line holding a picture is refused and no run starts.
+/// The regression it rejects is the picture taken off the line before the refusal is reached.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_picture_pasted_onto_a_workflow_line_is_refused() {
+    let mut session = Session::new("kernel-enforced");
+    type_line(&mut session, "/workflow run tidy ");
+    take_from_clipboard(&mut session, picture(b"pixels".to_vec()));
+
+    assert_eq!(handle_key(&mut session, key(KeyCode::Enter)), Action::None);
+    let said = &session.transcript.last().expect("a note").text;
+    assert_eq!(said, t!(workflow_takes_no_pictures));
+}
+
+/// RECIPE-14. The words after `/workflow` go to the recipe runner whole. The regression it rejects
+/// is the line sent as a prompt, where a model would act on it in place of the saved plan being run.
+#[test]
+fn a_workflow_line_is_carried_out_and_not_sent() {
+    let mut session = Session::new("none");
+    type_line(&mut session, "/workflow run tidy target=notes.md");
+
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Workflow("run tidy target=notes.md".to_string())
+    );
+    assert_eq!(session.turns, 0, "the line was sent as a prompt");
+}
+
 /// A picture of the thing to be built is the task, so it reaches the planner rather than a
 /// sentence saying a picture was meant. What stops the plan from being made of what somebody
 /// else wrote is [`crate::state::Session::trust`], which a paste does not lower.

@@ -1034,8 +1034,9 @@ both flags, with `--resume`/`-r`, `--continue`/`-c`, `--fork`/`-f` and `--from-p
 ([BOT-12](#BOT-12)); with `--issue`, `--pr`, `--system-prompt` and `--append-system-prompt`; with
 `-p`/`--print`, `--mode` (a manifest run included), each other flag that begins a one-shot run
 (`--model`, `--advisor`, `--processor-model`, `--effort`, `--file`, `--session-ref`, `--add-dir`,
-`--trust-workspace`, `--trace`, `--json`, `--json-stream`, `--input-format`, `--trust-input-lines`,
-`--output-schema`, `--output-repair`, `--answer-shape`, `--goal`, `--max-rounds`, `--max-tokens` and `--max-seconds`) and a bare task; with `--plain` and
+`--trust-workspace`, `--trace`, `--recipe`, `--json`, `--json-stream`, `--input-format`,
+`--trust-input-lines`, `--output-schema`, `--output-repair`, `--answer-shape`, `--goal`,
+`--max-rounds`, `--max-tokens` and `--max-seconds`) and a bare task; with `--plain` and
 `--bg`; and with each command that starts neither a session nor a task (`doctor`, `update`,
 `bug-report`, `auth`, `mcp`, `permissions`, `sessions`, `stats`, `attach`, `reply`,
 `import-leo-creds`, `import-providers`, `completion` and `shell-init`). A test reads the command line's own lists of
@@ -1079,7 +1080,8 @@ on as that clause says. No draft of a form is kept.
 In the bots layout, `/branch` and `/resume` are refused with a line naming `--fork` and `--resume`,
 since either would leave a session with no bot in a layout that holds only bots
 ([BOT-11](#BOT-11)). `/manifest` is refused in a bot's session, as `--mode manifest` is refused with
-an addressed run ([CLI-17](cli.md#CLI-17)). `/panel` and `/diff` are refused, since the layout draws no info
+an addressed run ([CLI-17](cli.md#CLI-17)), and `/workflow`, which starts a manifest run of a stored
+recipe ([RECIPE-14](recipes.md#RECIPE-14)), is refused there too. `/panel` and `/diff` are refused, since the layout draws no info
 panel, and they leave the panel's open state and its saved choice as they were. The hint line does
 not name the panel chord in the bots layout. `/rewind` follows the rule `/undo` does ([BOT-14](#BOT-14)). `/clear` and `/handoff` open a new
 session of the same bot, which is added to the row after its first turn and whose record names no

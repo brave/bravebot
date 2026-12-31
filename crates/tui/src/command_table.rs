@@ -360,6 +360,10 @@ pub(crate) const HUNKS_COMMAND: &str = "/hunks";
 /// when it ends. See `manifest_animated` in `app.rs` and `docs/specs/manifest.md`.
 pub(crate) const MANIFEST_COMMAND: &str = "/manifest";
 
+/// The line that runs one of the person's recipes, as `/workflow run <name> [name=value]`. See
+/// `docs/specs/recipes.md`.
+pub(crate) const WORKFLOW_COMMAND: &str = "/workflow";
+
 /// The line that runs one of the person's own definitions on a task, taking its name and the task.
 ///
 /// One word however many definitions a machine holds: a name is written by whoever wrote the file
@@ -902,6 +906,12 @@ pub fn commands() -> Vec<Command> {
             name: MANIFEST_COMMAND,
             argument: "<task>",
             description: t!(command_manifest),
+            mid_turn: MidTurn::Waits,
+        },
+        Command {
+            name: WORKFLOW_COMMAND,
+            argument: "run <name> [name=value]",
+            description: t!(command_workflow),
             mid_turn: MidTurn::Waits,
         },
         Command {
@@ -2521,6 +2531,7 @@ mod tests {
             (SCHEDULE_COMMAND, false, true, true, true, true),
             (PLAN_COMMAND, false, true, true, true, true),
             (MANIFEST_COMMAND, false, true, true, true, true),
+            (WORKFLOW_COMMAND, false, true, true, true, true),
             (AGENT_COMMAND, false, true, true, true, true),
             (MEMORY_COMMAND, false, false, false, false, false),
             (PROCEDURES_COMMAND, false, false, false, false, false),

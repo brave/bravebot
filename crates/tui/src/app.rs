@@ -549,6 +549,9 @@ enum Carries {
     /// `/loop`, `/agent` and `/plan`. A tick is an ordinary turn, so its first one carries the pictures and
     /// the files the person named exactly as the prompt they typed them into would have, and an
     /// addressed run is a turn of the session's own.
+    ///
+    /// `/workflow` as well, which sends nothing: it refuses a line holding a picture or a file
+    /// (RECIPE-14), so both have to reach it.
     Everything,
     /// Bytes and nothing else, because what answers the line is one request and no turn.
     ///
@@ -565,7 +568,7 @@ enum Carries {
 
 /// What the line is, read off the line: both callers have one and neither knows any more than that.
 fn carries(line: &str) -> Carries {
-    if [LOOP_COMMAND, AGENT_COMMAND, PLAN_COMMAND]
+    if [LOOP_COMMAND, AGENT_COMMAND, PLAN_COMMAND, WORKFLOW_COMMAND]
         .iter()
         .any(|command| argument_to(line, command).is_some())
     {
@@ -860,6 +863,14 @@ fn dispatch_command(session: &mut Session, commanded: crate::state::Commanded) -
     // anything back from it.
     if let Some(task) = argument_to(line, MANIFEST_COMMAND) {
         return Action::Manifest(task.to_string(), pasted, attached);
+    }
+    // A recipe asks no planner, so a picture on the line would reach nothing (RECIPE-14).
+    if let Some(rest) = argument_to(line, WORKFLOW_COMMAND) {
+        if !pasted.is_empty() || !attached.is_empty() {
+            session.note(t!(workflow_takes_no_pictures));
+            return Action::None;
+        }
+        return Action::Workflow(rest.to_string());
     }
     // The task is the prompt, as it is for `/agent`; the remainder of the line is sent and the typed
     // line is not (CMD-4). The mode is set before the turn begins, so the turn reads plan mode
@@ -3944,6 +3955,7 @@ fn event_loop(
                 adopt_the_awaited_budget(held.session, config, Some(BUDGET_WAIT));
                 held.manifest(terminal, config, &task, &pasted, &attached)?
             }
+            Action::Workflow(rest) => held.workflow(terminal, config, &rest)?,
             Action::Clear => {
                 if let Some(ended) = held.clear(terminal, None) {
                     return Ok(ended);

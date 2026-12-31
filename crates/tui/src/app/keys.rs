@@ -145,6 +145,8 @@ pub enum Action {
         Vec<crate::state::AttachedImage>,
         Vec<crate::state::Attached>,
     ),
+    /// Run one of the person's recipes, taking the words after `/workflow`.
+    Workflow(String),
     /// Run a definition the person named on the task after its name, or list the names where
     /// there is none. Needs the workspace and the trust map, which decide what resolves, and
     /// becomes a [`Action::Submit`] once the name has matched.
