@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { inPlaceModal, loadComponents, loadSync } from './render-support.mjs'
+import { loadHooked, mount, until } from './hook-support.mjs'
 
 const require = createRequire(import.meta.url)
 
@@ -134,6 +135,57 @@ test('an apply that failed frees the session and says why', () => {
   assert.equal(session.live.running, false)
   assert.deepEqual(session.live.entries.map((entry) => entry.kind), ['error'])
   assert.ok(JSON.stringify(session.live.entries[0]).includes('this session keeps no checkout c9'))
+})
+
+// What the mounted dialog imports, with the modal's actions drawn in place and `call` held by the test.
+const dialogStubs = {
+  name: 'dialog-stubs',
+  setup(built) {
+    built.onResolve({ filter: /^(\.\.\/nala|\.\/Modal|\.\.\/request)$/ }, (args) => (
+      args.path === './Modal' || args.importer.endsWith('Checkouts.tsx') ? { path: args.path, namespace: 'dialog-stubs' } : undefined))
+    built.onLoad({ filter: /.*/, namespace: 'dialog-stubs' }, () => ({
+      loader: 'js',
+      resolveDir: process.cwd(),
+      contents: `import { createElement } from 'react'
+        export const call = (method, params) => globalThis.__checkoutCall(method, params)
+        export function Modal({ children, actions }) { return createElement('div', null, children, createElement('footer', null, actions)) }
+        export function Alert({ children }) { return createElement('div', { 'data-test': 'alert' }, children) }
+        export function Button() { return null }
+        export function Icon() { return null }`,
+    }))
+  },
+}
+
+test('the dialog closes only once an apply is accepted, and a read given up on draws nothing', async () => {
+  const calls = []
+  globalThis.__checkoutCall = (method, params) => new Promise((resolve, reject) => calls.push({ method, params, resolve, reject }))
+  const { Checkouts } = await loadHooked('src/renderer/components/Checkouts.tsx', [dialogStubs, plainNala])
+  let closed = 0
+  const view = mount(() => React.createElement(Checkouts, { session: 's-1', running: false, onClose: () => { closed += 1 } }),
+    ['Checkouts', 'CheckoutRows', 'CheckoutChanges', 'Modal', 'Alert'])
+  calls[0].resolve({ checkouts: [ROW, { ...ROW, id: 'c2' }] })
+  await until(() => view.find('checkout-show-c1'), 'the rows')
+
+  view.find('checkout-show-c1').props.onClick()
+  view.find('.modal-leading').props.onClick()
+  view.find('checkout-show-c2').props.onClick()
+  calls[2].resolve({ id: 'c2', files: [file('b.md')], left: ['link.txt is not offered'] })
+  await until(() => view.find('checkout-left'), 'the changes of c2')
+  calls[1].resolve({ id: 'c1', files: [], left: [] })
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.ok(view.find('checkout-left'), 'the read given up on replaced the later one')
+
+  view.find('checkout-apply').props.onClick()
+  assert.deepEqual([calls[3].method, calls[3].params], ['checkouts.apply', { session: 's-1', id: 'c2' }])
+  assert.equal(closed, 0)
+  calls[3].reject(new Error('this session is busy'))
+  await until(() => view.find('alert'), 'the error')
+  assert.equal(view.text('alert'), 'this session is busy')
+  assert.equal(closed, 0)
+
+  view.find('checkout-apply').props.onClick()
+  calls[4].resolve({})
+  await until(() => closed === 1, 'the dialog to close')
 })
 
 test('the methods are allowed, the dialog is opened from the header, and it closes once an apply starts', () => {

@@ -28,7 +28,7 @@ export function CheckoutRows({ rows, disabled, onShow, onApply }: {
       <span className="grant-meta">{sizeWords(row.sizeBytes, row.sizeWhole)} · {row.applied ? 'Already brought back' : 'Not brought back'}</span>
     </div>
     <div className="checkout-actions">
-      <Button size="small" kind="plain-faint" isDisabled={disabled} onClick={() => onShow(row.id)} aria-label={`Show changes in ${row.id}`}>Show changes</Button>
+      <Button size="small" kind="plain-faint" isDisabled={disabled} onClick={() => onShow(row.id)} data-test={`checkout-show-${row.id}`} aria-label={`Show changes in ${row.id}`}>Show changes</Button>
       <Button size="small" kind="outline" isDisabled={disabled} onClick={() => onApply(row.id)} aria-label={`Apply ${row.id}`}>Apply</Button>
     </div>
   </li>)}</ul>
