@@ -24,6 +24,7 @@ Not built: drafting a record from a failed run, and comparing a run with a recor
 `procedureMemory: true` in the person's own settings file, or in the file `--settings` names, turns the feature on. No other settings layer can. While it is off, no check is noted, no record is given and the requests sent to the model are the ones sent without the feature. While it is on, only the session's own planner is given a record: a delegate and a run of a definition the person addressed are given none.
 
 `verified-by: bravebot_config::settings::only_the_persons_boolean_true_turns_procedure_memory_on`
+`verified-by: bravebot_config::lib::procedure_memory_reaches_the_configuration_off_unless_the_persons_file_says_on`
 `verified-by: bravebot_agent::procedure_memory::with_the_setting_off_an_approved_record_changes_no_request`
 `verified-by: bravebot_agent::procedure_memory::a_delegate_and_a_definitions_run_are_given_no_record`
 
@@ -69,6 +70,7 @@ When a check newly fails, the record approved in this project for exactly that c
 `verified-by: bravebot_agent::procedure_memory::a_record_is_not_given_when_off_unapproved_or_changed`
 `verified-by: bravebot_agent::procedures::only_an_approved_record_is_found_and_only_where_it_was_approved`
 `verified-by: bravebot_agent::procedures::a_record_changed_since_its_approval_is_not_offered`
+`verified-by: bravebot_agent::tools::tests::procedures::a_given_record_labels_the_context_with_its_confidentiality`
 
 <a id="PROCMEM-5"></a>
 ### PROCMEM-5: only the person approves, rejects and revokes

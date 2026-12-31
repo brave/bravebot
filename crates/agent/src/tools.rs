@@ -19877,6 +19877,9 @@ mod tests {
 
     mod private_values;
 
+    /// PROCMEM-4: the label a given procedure record leaves on the context.
+    mod procedures;
+
     /// The failure sentences a `run` line gets, and how each failed step is named.
     mod failed_run_lines;
 
