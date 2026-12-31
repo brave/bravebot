@@ -989,7 +989,7 @@ pub enum WritesTo {
 /// What one of the two runs of a definition is offered, and where it writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunPreview {
-    /// The tool names the run is offered, in the order of the list the run is given.
+    /// The tool names the run is offered, or can load and then call.
     pub tools: Vec<String>,
     pub writes: WritesTo,
     /// Whether the run may write only the files its definition's `writes:` lines cover.
