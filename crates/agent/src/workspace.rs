@@ -3080,6 +3080,21 @@ impl Workspace {
         self.put_back_asked(path, was)
     }
 
+    /// Drop the directories standing at `path` that held only the files of `absent`, which a
+    /// restore has just removed, so the file that was there can be written again. A directory with
+    /// anything left in it stays, and the write of the file is then refused.
+    pub(crate) fn clear_emptied_directories(&self, path: &Path, absent: &[PathBuf]) {
+        for inside in absent.iter().filter(|inside| inside.starts_with(path)) {
+            for directory in inside.ancestors().skip(1) {
+                if !directory.starts_with(path) || self.confine_put_back(directory, true).is_err() {
+                    break;
+                }
+                // Refused for one with something in it and for one already gone.
+                let _ = bravebot_sandbox::beneath::remove_empty_directory(directory);
+            }
+        }
+    }
+
     /// The first half of [`Workspace::put_back`]: refuse a path a rewind may not reach and put a
     /// protected one to `confirmer`. Nothing is written. A caller that has to read the file again
     /// between the question and the write asks here first, since a person can take as long as they
@@ -5323,9 +5338,10 @@ impl Workspace {
         })
     }
 
-    /// Whether the session's checkout `id` holds nothing at `relative`, so that a deletion its
-    /// status lists is one (CHECKOUT-14). `false` where a link stands on the way, since what is
-    /// behind it is not the checkout's, and where the file system will not say. A file the status
+    /// Whether the session's checkout `id` holds no file at `relative`, so that a deletion its
+    /// status lists is one (CHECKOUT-14). A directory at the path is not the file, so it counts as
+    /// deleted. `false` where a link stands on the way, since what is behind it is not the
+    /// checkout's, and where the file system will not say. A file the status
     /// lists as deleted can still be there, as after `git rm --cached`, and is then not removed
     /// from the working directory. Read from names and metadata, never from bytes.
     pub(crate) fn gone_from_checkout(&self, id: &str, relative: &str) -> bool {
@@ -5333,6 +5349,7 @@ impl Workspace {
             return false;
         };
         let mut at = made.path.clone();
+        let mut directory = false;
         for part in Path::new(relative).components() {
             let std::path::Component::Normal(part) = part else {
                 return false;
@@ -5340,7 +5357,7 @@ impl Workspace {
             at.push(part);
             match std::fs::symlink_metadata(&at) {
                 Ok(meta) if meta.file_type().is_symlink() => return false,
-                Ok(_) => {}
+                Ok(meta) => directory = meta.is_dir(),
                 Err(error) => {
                     return matches!(
                         error.kind(),
@@ -5349,7 +5366,7 @@ impl Workspace {
                 }
             }
         }
-        false
+        directory
     }
 
     /// Why the working directory's `relative` is not removed by an apply, or `Ok` where it is a

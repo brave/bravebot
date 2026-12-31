@@ -409,6 +409,26 @@ pub fn remove_file(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Remove the directory at `path` where it is empty, reached as [`remove_file`] reaches a name.
+pub fn remove_empty_directory(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        };
+        let held = directory(parent)?;
+        Ok(rustix::fs::unlinkat(
+            &held,
+            name,
+            rustix::fs::AtFlags::REMOVEDIR,
+        )?)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::remove_dir(path)
+    }
+}
+
 /// What a directory entry is, read from the entry and never from what a link there points to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

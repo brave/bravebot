@@ -123,7 +123,7 @@ impl RewindCoverage {
 /// cannot ask refuses, so the path is reported refused and the rest still go back.
 pub fn restore(
     workspace: &Workspace,
-    backups: Vec<Backup>,
+    mut backups: Vec<Backup>,
     current: &mut TrustStore,
     target: &TrustStore,
     servers: &mut Option<crate::lsp::LanguageServers>,
@@ -132,13 +132,31 @@ pub fn restore(
 ) -> Vec<PathBuf> {
     // The owning turn has joined. Stop tracked servers before any file restoration.
     drop(servers.take());
+    // A file that a directory has since replaced goes back last, once what was written in the
+    // directory is gone.
+    let absent: Vec<PathBuf> = backups
+        .iter()
+        .filter(|backup| matches!(backup.was, Before::Nothing))
+        .map(|backup| backup.path.clone())
+        .collect();
+    backups.sort_by_key(|backup| {
+        matches!(backup.was, Before::Bytes(_))
+            && absent
+                .iter()
+                .any(|inside| inside != &backup.path && inside.starts_with(&backup.path))
+    });
     restore_with(
         backups,
         current,
         target,
         home,
         |path| other_names(workspace, path),
-        |path, was| workspace.put_back(path, was, confirmer),
+        |path, was| {
+            if matches!(was, Before::Bytes(_)) {
+                workspace.clear_emptied_directories(path, &absent);
+            }
+            workspace.put_back(path, was, confirmer)
+        },
     )
 }
 

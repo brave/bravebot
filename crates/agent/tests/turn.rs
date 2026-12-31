@@ -84325,6 +84325,99 @@ fn a_removal_of_a_file_that_is_not_text_says_its_contents_are_not_shown() {
     );
 }
 
+/// CHECKOUT-14. A file a program in the checkout replaced with a directory is a deletion, and the
+/// files it put in the directory are candidates, so an apply removes the one and writes the others,
+/// and a rewind puts the file back. Rejects an apply that takes the directory for the file, a status
+/// that skips a directory under a tracked file's name, and a rewind that cannot write a file where
+/// the apply made a directory.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_file_a_checkout_turned_into_a_directory_is_applied_and_rewound() {
+    let scratch = Scratch::new("checkout-file-to-directory");
+    let home = Scratch::new("checkout-file-to-directory-home");
+    let committed = [("README", "committed\n"), ("a", "one\n")];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-A-NEW-DIRECTORY",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"MAKE-A-DIRECTORY","isolation":"checkout"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "MAKE-A-DIRECTORY",
+            vec![
+                tool_request("run", r#"{"command":"rm a && mkdir a && cp README a/b"}"#),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let task = Task::new("PARENT-OF-A-NEW-DIRECTORY").with_home(Some(home.path.clone()));
+    let outcome = turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes(),
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .expect("turn runs");
+
+    let _ = workspace.take_backups();
+    let mut confirmer = RecordingConfirmer::approving();
+    let done = turn::apply_checkout_asked_for(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        "c1",
+        &[],
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        outcome.trust.clone(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("an apply");
+
+    assert!(done.applied, "{}", done.text);
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("a/b")).ok(),
+        Some("committed\n".to_string()),
+        "{}",
+        done.text
+    );
+
+    let mut current = bravebot_agent::workspace::trust_store(workspace.root());
+    let target = current.clone();
+    let refused = bravebot_agent::rewind::restore(
+        &workspace,
+        workspace.take_backups(),
+        &mut current,
+        &target,
+        &mut None,
+        Some(&home.path),
+        &mut bravebot_agent::confirm::Unattended,
+    );
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("a")).ok(),
+        Some("one\n".to_string()),
+        "a rewind did not put the file back"
+    );
+}
+
 /// CHECKOUT-14. A removal follows neither a link nor a directory in the working directory, and is
 /// not offered for a file that is already gone. Each is named and nothing is asked. Rejects a
 /// removal that follows the link and deletes what it points at.

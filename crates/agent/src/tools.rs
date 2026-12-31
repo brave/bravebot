@@ -9017,7 +9017,8 @@ fn bring_back_files<S: Sink, C: Confirmer>(
     let mut changed = false;
     let mut untrusted = false;
     let mut applied = 0;
-    // Removals first, so a directory replaced by a file is emptied before the file is written.
+    // Removals first, so a file replaced by a directory is gone before the files under it are
+    // written.
     let (removals, writes): (Vec<&String>, Vec<&String>) = paths
         .iter()
         .partition(|path| offered.removed.contains(*path));

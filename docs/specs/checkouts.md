@@ -971,11 +971,13 @@ against the candidates as `apply_checkout`'s `paths` are: one that is not a cand
 whole command before anything is asked, and a path typed twice is asked about once.
 
 A path a status lists as deleted, in the index or in the working tree, where the checkout holds
-nothing at it, is a removal. It is a candidate, may be named in `paths`, and is applied to the
-working directory before any file is written, so a directory can take a file's place. A file the
-checkout was made without, which a deny rule or a sparse layout leaves out, is not a deletion and is
-never removed. Where something is still at the path in the checkout, as `git rm --cached` leaves it,
-the path is named and left, and asking for it by `paths` is refused.
+nothing at it or a directory, is a removal. It is a candidate, may be named in `paths`, and is
+applied to the working directory before any file is written, so the files under a directory that
+took a file's place can be written. A rewind puts such a file back after it removes them, and drops
+the directories that leaves empty. A file the checkout was made without, which a deny rule or a
+sparse layout leaves out, is not a deletion and is never removed. Where a file is still at the path
+in the checkout, as `git rm --cached` leaves it, or a link stands there or on the way, the path is
+named and left, and asking for it by `paths` is refused.
 
 A removal takes what a write of the path takes: the deny rules, the single question and the stamp
 the question was drawn on, so a file changed while the question is up stays. The question says the
@@ -1021,6 +1023,7 @@ that is not text, is named and left.
 `verified-by: bravebot_agent::turn::an_edit_deny_rule_refuses_a_checkouts_removal`
 `verified-by: bravebot_agent::permission_mode::a_removal_is_not_answered_by_a_mode_that_answers_writes`
 `verified-by: bravebot_agent::turn::a_removal_of_a_file_that_is_not_text_says_its_contents_are_not_shown`
+`verified-by: bravebot_agent::turn::a_file_a_checkout_turned_into_a_directory_is_applied_and_rewound`
 `verified-by: bravebot_tui::confirm::write::a_removal_is_asked_in_the_words_of_a_deletion`
 `verified-by: bravebot_ui_bridge::phone_reads::a_removal_reads_on_the_phone_as_a_removal`
 `verified-by: bravebot_cli::one_shot::a_removal_is_not_put_to_a_program_that_approves_everything`
