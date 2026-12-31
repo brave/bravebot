@@ -3470,7 +3470,7 @@ single file that is not a swarm record is the list of runs above, read as before
 for the numbers and fixed words of its lines only: `kind`, `at_ms`, `workers`, `delegate`, a
 delegate line's `model` and a request line's `input_tokens` and `output_tokens`. No answer's text,
 tool call or other key is read, and a line that holds a forged `kind` inside a string is one string,
-not a line. [CLI-48](#CLI-48) adds what is read of a run held to an organization. From a record the run's `workers` is the largest `workers` line, `setup_ms` is the least
+not a line. [CLI-49](#CLI-49) adds what is read of a run held to an organization. From a record the run's `workers` is the largest `workers` line, `setup_ms` is the least
 `at_ms` of a `delegate` line, and the model is the models the delegates ran on, each once, joined by
 `+`. The usage has one entry for each delegate: the sum of the `input_tokens` and `output_tokens` of
 its `request` lines, whatever their `purpose`, whose `at_ms` is no later than the confirmed time, so
@@ -3807,8 +3807,8 @@ history, and a count the person fixed before the run is one nothing the run read
 ### CLI-49: `--organization <name>` holds a run to the person's organization, and `stats compare` recommends one from what the person confirmed
 
 `--organization <name>` holds a one-shot run to an entry of `organizations`
-([DELEGATE-76](delegation.md#DELEGATE-76)) and records it
-([DELEGATE-77](delegation.md#DELEGATE-77)). It is refused before anything is sent with a name the
+([DELEGATE-80](delegation.md#DELEGATE-80)) and records it
+([DELEGATE-81](delegation.md#DELEGATE-81)). It is refused before anything is sent with a name the
 setting does not define or a record cannot hold, or an unusable entry, with `--mode manifest`,
 `--goal` or `--input-format lines`, and for a run that works under a definition, since that run
 starts no delegate of its own choosing.

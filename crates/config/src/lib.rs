@@ -1567,10 +1567,10 @@ pub struct Config {
     pub delegate_checks: std::collections::BTreeMap<String, Option<Vec<String>>>,
     /// The `organizations` setting, by name, which only the person's own file and the file
     /// `--settings` names can state. `None` is an entry that cannot be used (`delegation.md`
-    /// DELEGATE-76).
+    /// DELEGATE-80).
     pub organizations: std::collections::BTreeMap<String, Option<settings::Organization>>,
     /// The organization this run is held to. Set only by the command line, from an entry of
-    /// [`Config::organizations`] (`delegation.md` DELEGATE-76).
+    /// [`Config::organizations`] (`delegation.md` DELEGATE-80).
     pub organization: Option<settings::Organization>,
     /// The names the `modelNames` setting maps to models, which only the person's own file and the
     /// file `--settings` names can state. [`Config::model_named`] reads a key here as the model it

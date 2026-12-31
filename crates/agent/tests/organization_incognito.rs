@@ -1,4 +1,4 @@
-//! DELEGATE-77, INCOG-3: an incognito run held to an organization writes no swarm record.
+//! DELEGATE-81, INCOG-3: an incognito run held to an organization writes no swarm record.
 //!
 //! A binary of its own because engaging incognito lasts for the life of the process, and because
 //! it moves the state directory by an environment variable.

@@ -974,7 +974,7 @@ fn a_run_that_is_not_a_swarm_run_writes_no_record() {
     );
 }
 
-/// DELEGATE-76, DELEGATE-77: a run held to an organization starts only that organization's
+/// DELEGATE-80, DELEGATE-81: a run held to an organization starts only that organization's
 /// delegates, a call for another is refused, and its record holds the run's own requests and its
 /// delegate's, though the run is not a swarm run.
 ///
@@ -1056,7 +1056,7 @@ fn a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded() {
     assert_eq!(delegates, ["reader"], "{lines:?}");
 }
 
-/// DELEGATE-77: a held run records what it spends outside its round replies under `planner`, so an
+/// DELEGATE-81: a held run records what it spends outside its round replies under `planner`, so an
 /// organization's total includes a processor the run itself started.
 ///
 /// Rejects: a held run that records only its round requests, and takes a processor, a compaction or
@@ -1185,7 +1185,7 @@ fn a_held_run_with_swarm_off_takes_no_replay() {
     }
 }
 
-/// DELEGATE-76: a delegate of a held run is held to the organization too. A listed `worker` that
+/// DELEGATE-80: a delegate of a held run is held to the organization too. A listed `worker` that
 /// asks for a `reader`, a kind it could otherwise start, is refused.
 ///
 /// Rejects: a list that narrows only the run's own planner and leaves a delegate's turn every
@@ -1259,7 +1259,7 @@ fn a_delegate_of_a_held_run_is_refused_a_delegate_outside_the_organization() {
     );
 }
 
-/// DELEGATE-76: a held run's `maxRunning` refuses a delegate asked for while that many are running.
+/// DELEGATE-80: a held run's `maxRunning` refuses a delegate asked for while that many are running.
 ///
 /// Rejects: a turn that bounds its delegates by the turn's own figure and leaves the
 /// organization's unread.

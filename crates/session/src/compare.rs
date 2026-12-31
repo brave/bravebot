@@ -68,7 +68,7 @@ pub struct Run {
     /// once and this as the count of every delegate that ran, which can be more.
     #[serde(skip)]
     pub delegates: Option<u64>,
-    /// The organization the run was held to (DELEGATE-76), from its swarm record. A file's run
+    /// The organization the run was held to (DELEGATE-80), from its swarm record. A file's run
     /// never has it.
     #[serde(skip)]
     pub organization: Option<String>,
@@ -219,7 +219,7 @@ pub struct Comparison<'a> {
     /// True where the baseline is not in the table, so no run has a ratio.
     pub ratios_withheld: bool,
     /// The organizations of the runs that share the baseline's task, model, revision and
-    /// milestone, by name (CLI-48). Empty where no run carries one.
+    /// milestone, by name (CLI-49). Empty where no run carries one.
     pub organizations: Vec<Tally<'a>>,
 }
 
@@ -234,7 +234,7 @@ pub struct Tally<'a> {
 }
 
 impl Comparison<'_> {
-    /// The organization that did best, or `None` where there is nothing to say (CLI-48).
+    /// The organization that did best, or `None` where there is nothing to say (CLI-49).
     ///
     /// Decided only from what the person typed about each run: how it ended and when the milestone
     /// was reached. No token count takes part, since a count varies with what a run read. The
@@ -719,7 +719,7 @@ mod tests {
         comparison.recommended().map(str::to_string)
     }
 
-    /// CLI-48: the share of an organization's confirmed runs that met the milestone comes before
+    /// CLI-49: the share of an organization's confirmed runs that met the milestone comes before
     /// the time they took, so one fast run beside a failed one does not beat two slower runs that
     /// both met it. At equal shares the lower median time wins, and tokens take no part.
     ///
@@ -750,7 +750,7 @@ mod tests {
         assert_eq!(recommended(&runs).as_deref(), Some("fast"));
     }
 
-    /// CLI-48: nothing is recommended where the person's confirmations do not separate two
+    /// CLI-49: nothing is recommended where the person's confirmations do not separate two
     /// organizations: only one took part, they tie, the baseline was not met, or none met it.
     ///
     /// Rejects: naming the only organization, the first of a tie by name, and a winner over a
@@ -767,7 +767,7 @@ mod tests {
         assert_eq!(recommended(&base_failed), None);
     }
 
-    /// CLI-48: a record the person has said nothing about, and a run of another task, count for no
+    /// CLI-49: a record the person has said nothing about, and a run of another task, count for no
     /// organization.
     ///
     /// Rejects: an unconfirmed record counted as a failure of its organization, and a run of
