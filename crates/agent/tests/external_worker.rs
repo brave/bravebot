@@ -12,11 +12,11 @@ mod mock_model;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bravebot_agent::confirm::{CallDecision, Confirmer, McpCallRequest, Unattended};
 use bravebot_agent::report::RecordingReporter;
-use bravebot_agent::turn::{self, RunLimits, Task};
+use bravebot_agent::turn::{self, RunLimits, Task, TurnError};
 use bravebot_agent::{PermissionMode, Workspace};
 use bravebot_config::acp_workers::Worker;
 use bravebot_core::ask::{Answer, Asking};
@@ -52,6 +52,17 @@ printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 while read -r _; do :; done
 "#;
 
+/// Asks one permission and never answers the prompt.
+const NEVER_ANSWERS_AFTER_ASKING: &str = r#"#!/bin/sh
+read -r _
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r _
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
+read -r _
+printf '%s\n' '{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"title":"TITLE-FROM-WORKER"},"options":[{"optionId":"no","name":"Refuse it"},{"optionId":"yes","name":"Allow it"}]}}'
+while read -r _; do :; done
+"#;
+
 /// Where a confinement this program can hold a worker to exists. Elsewhere none is started.
 fn confines_a_worker() -> bool {
     bravebot_sandbox::for_current_platform()
@@ -66,6 +77,9 @@ struct Person {
     answers: Vec<Answer>,
     calls: Vec<McpCallRequest>,
     forms: Vec<Asking>,
+    /// The token the turn runs under, which `cancels_at_the_form` cancels.
+    cancel: Cancel,
+    cancels_at_the_form: bool,
 }
 
 impl Person {
@@ -77,6 +91,8 @@ impl Person {
             answers: vec![Answer::Chosen(vec![1])],
             calls: Vec::new(),
             forms: Vec::new(),
+            cancel: Cancel::new(),
+            cancels_at_the_form: false,
         }
     }
 }
@@ -123,6 +139,9 @@ impl Confirmer for Person {
 
     fn ask_user(&mut self, asking: &Asking) -> Vec<Answer> {
         self.forms.push(asking.clone());
+        if self.cancels_at_the_form {
+            self.cancel.cancel();
+        }
         self.answers.clone()
     }
 
@@ -137,6 +156,8 @@ struct Ran {
     notices: Vec<String>,
     /// What the file the planner wrote the delegate's answer into holds.
     written: Option<String>,
+    /// Whether the turn ended as cancelled.
+    cancelled: bool,
 }
 
 /// One turn whose planner starts the worker `helper` and then writes its answer to a file.
@@ -260,6 +281,7 @@ fn turn_set_up(
         .with_permissions(permissions)
         .with_permission_mode(mode);
     let mut reporter = RecordingReporter::default();
+    let cancel = person.cancel.clone();
     let completed = turn::resume(
         &config,
         &bravebot_net::Egress::new(),
@@ -272,8 +294,9 @@ fn turn_set_up(
         trust_of(&workspace, false),
         TrustedPrograms::new(),
         None,
-        &Cancel::new(),
+        &cancel,
     );
+    let cancelled = matches!(completed.outcome, Err(TurnError::Cancelled { .. }));
     if setup.must_answer {
         completed.outcome.expect("the turn runs");
     }
@@ -282,6 +305,7 @@ fn turn_set_up(
         bodies: received.try_iter().collect(),
         notices: reporter.notices,
         written: std::fs::read_to_string(work.join("answer.txt")).ok(),
+        cancelled,
     }
 }
 
@@ -667,6 +691,34 @@ fn a_worker_reaches_no_host_its_declaration_does_not_name() {
     let (declared, registry) = said.split_once(' ').expect("two answers");
     assert_ne!(declared, "403", "{said}");
     assert_eq!(registry, "403", "{said}");
+}
+
+/// Fails on a cancelled turn that leaves a running worker to reach its time limit: the worker never
+/// answers the prompt, and the turn is cancelled while the person has the worker's request.
+#[test]
+fn cancelling_the_turn_ends_a_running_worker() {
+    if !confines_a_worker() {
+        return;
+    }
+    let mut person = Person::who(true);
+    person.cancels_at_the_form = true;
+    let started = Instant::now();
+    let ran = turn_set_up(
+        "external-worker-cancelled",
+        NEVER_ANSWERS_AFTER_ASKING,
+        person,
+        PermissionMode::Ask,
+        &[],
+        false,
+        a_spawn_and_a_write(),
+        |_, setup| setup.must_answer = false,
+    );
+    let took = started.elapsed();
+
+    assert_eq!(ran.person.forms.len(), 1, "{:?}", ran.notices);
+    assert!(ran.cancelled, "{:?}", ran.notices);
+    // The declared limit is 60 seconds, and a turn that waited for it also ends as cancelled.
+    assert!(took < Duration::from_secs(30), "{took:?}");
 }
 
 /// Fails on a run's time limit ending a worker that is running (CLI-38): the worker asks its

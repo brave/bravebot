@@ -204,14 +204,16 @@ none of the worker's words.
 
 `job_output` with `send` naming a running worker's delegate is refused and nothing is held, since
 a worker is sent nothing after its task. With `kill` the program is ended, and none of its answer
-is returned. A running worker is ended at its `timeoutSeconds`, which is one limit for the whole
-run, counted while the client waits on the worker and not while the person decides, and a run's own
-time limit does not end it ([CLI-38](cli.md#CLI-38)).
+is returned. Cancelling the turn ends a running worker too. A running worker is ended at its
+`timeoutSeconds`, which is one limit for the whole run, counted while the client waits on the worker
+and not while the person decides, and a run's own time limit does not end it
+([CLI-38](cli.md#CLI-38)).
 
 `verified-by: bravebot_peer::client::the_handshake_and_the_prompt_share_one_time_limit`
 `verified-by: bravebot_tui::ask::a_workers_form_picks_nothing_until_the_person_moves_to_an_option`
 `verified-by: bravebot_tui::ask::a_workers_form_takes_no_pick_until_every_row_has_been_drawn`
 `verified-by: bravebot_agent::external_worker::a_running_worker_takes_no_message_and_a_stop_returns_no_answer`
+`verified-by: bravebot_agent::external_worker::cancelling_the_turn_ends_a_running_worker`
 `verified-by: bravebot_agent::external_worker::an_approved_worker_answers_by_reference`
 `verified-by: bravebot_agent::external_worker::a_bypassing_turn_asks_to_start_a_worker_and_puts_its_permission_form`
 `verified-by: bravebot_agent::external_worker::a_worker_that_fails_is_a_delegate_that_did_not_finish`
