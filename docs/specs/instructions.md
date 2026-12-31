@@ -1134,6 +1134,7 @@ asked once.
 `verified-by: bravebot_ui_bridge::project_questions_tests::a_fork_takes_over_the_shared_skill_question_and_no_unwritten_answer`
 `verified-by: bravebot_ui_bridge::project_questions_tests::a_session_that_cannot_be_asked_reads_no_shared_skill_directory`
 `verified-by: bravebot_ui_bridge::project_questions_tests::a_session_with_a_view_is_put_no_shared_skill_question`
+`verified-by: bravebot_ui_bridge::project_questions_tests::a_view_attached_before_the_shared_skill_question_is_never_put_it`
 `verified-by: bravebot_ui_bridge::view::a_question_the_session_opens_with_is_not_pending_in_the_view`
 `verified-by: bravebot_tui::trust_prompt::one_held_y_answers_one_shared_skills_question`
 `verified-by: bravebot_tui::app::tests::shared_skills::clear_puts_the_shared_skills_question_to_the_new_session`

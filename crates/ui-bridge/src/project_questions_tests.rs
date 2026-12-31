@@ -1175,6 +1175,54 @@ fn a_session_with_a_view_is_put_no_shared_skill_question() {
     assert!(bridge.open[&session].ready_for_work().is_ok());
 }
 
+/// A view attached while the rules or the folder question is out drops the shared skill questions
+/// behind it, so answering that question leaves the session taking turns. Rejects a drop that
+/// reaches only a shared skill question that is already out.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[cfg_attr(
+    windows,
+    ignore = "no home directory can be isolated by HOME on Windows"
+)]
+#[test]
+fn a_view_attached_before_the_shared_skill_question_is_never_put_it() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    shared_skill_directories();
+    let (mut bridge, events) = hearing();
+    let start_view = |bridge: &mut Bridge, session: &str| {
+        call(
+            bridge,
+            "session.view.start",
+            json!({"version": 1, "session": session}),
+        )
+        .expect("a view");
+    };
+
+    let project = proposing("shared-viewed-rules", &[THE_RULE]);
+    let (session, settled) = opened_and_trusted(&mut bridge, &project);
+    assert_ne!(settled["rulesQuestion"], Value::Null, "{settled}");
+    start_view(&mut bridge, &session);
+    let answered = reply(&mut bridge, &session, &settled["rulesQuestion"], false);
+    assert_eq!(answered["sharedSkillsQuestion"], Value::Null, "{answered}");
+    assert!(bridge.open[&session].ready_for_work().is_ok());
+
+    let (project, _, _) = naming(
+        "shared-viewed-folder",
+        json!({"additionalDirectories": ["../shared-viewed-folder-beside"]}),
+    );
+    let (session, settled) = opened_and_trusted(&mut bridge, &project);
+    assert_ne!(settled["folderQuestion"], Value::Null, "{settled}");
+    start_view(&mut bridge, &session);
+    let answered = answer_folder(&mut bridge, &session, &settled["folderQuestion"], false);
+    assert_eq!(answered["sharedSkillsQuestion"], Value::Null, "{answered}");
+    assert!(bridge.open[&session].ready_for_work().is_ok());
+    assert!(sent(&events, "shared-skills.request").is_empty());
+}
+
 /// INSTR-18: each shared skill directory is a question of its own, put after the rules and the
 /// folders, and turns are refused until the last is answered. Only the yes is read, and the next
 /// session is asked nothing. Rejects one answer covering both directories, the question being put
