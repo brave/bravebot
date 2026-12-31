@@ -728,7 +728,7 @@ mod tests {
         for path in ["src/notes.md", "..notes.md", "stopwatch.md", "my notes.md"] {
             assert_eq!(argument_for(path), path);
         }
-        let absolute = std::env::temp_dir().join("notes.md");
+        let absolute = std::env::temp_dir().join(format!("notes-{}.md", std::process::id()));
         let absolute = absolute.to_str().unwrap();
         assert_eq!(argument_for(absolute), absolute);
     }
