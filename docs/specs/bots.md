@@ -1289,8 +1289,9 @@ list later if the list looks too packed.
   resume already believes more than that.
 - **The design has no rule about adding a row field and does not protect a field from an older
   GUI.** [COMPAT-001](../best-practices/compatibility.md#COMPAT-001) covers new code reading what
-  earlier versions wrote, and the move in [BOT-4](#BOT-4) follows it. No rule requires an older
-  version to read a newer file.
+  earlier versions wrote, and the move in [BOT-4](#BOT-4) follows it.
+  [COMPAT-002](../best-practices/compatibility.md#COMPAT-002) requires an older version to read a
+  newer entry only where the entry withdraws a grant or an approval.
 - **A bot's row records folders as paths, and a directory put at a recorded path is one the bot may
   run in without a `/cd`.** A continued conversation there takes its map from its record, as any
   resume does ([BOT-9](#BOT-9), [KEPT-001](../best-practices/carried-grants.md#KEPT-001)).
