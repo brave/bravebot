@@ -1117,6 +1117,18 @@ impl Held<'_> {
         ) {
             return Some(left_behind(self.stored));
         }
+        // An answer that was not written ended with the cleared session, so it is asked again.
+        if let Err(ended) = super::ask_about_shared_skills(
+            self.session,
+            self.workspace,
+            whence,
+            self.stored,
+            |directory, record, carried| {
+                crate::trust_prompt::ask_shared_skills(terminal, directory, record, carried)
+            },
+        ) {
+            return Some(ended);
+        }
         self.answers.forget_what_was_agreed();
         // And a new directory, since nothing in the old one outlives the session that
         // wrote it. The old one is removed either way: what the cleared context wrote is

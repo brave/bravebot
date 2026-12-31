@@ -86,7 +86,7 @@ Nothing is assumed from silence. An empty directory offers nothing, and putting 
 the grant, on the same footing as the configuration that picks the model and the endpoint.
 
 The same provenance label applies to `~/.agents/skills` and `~/.claude/skills`, but only for a
-directory the person's settings name ([INSTR-17](instructions.md#INSTR-17)); an unnamed one is not
+directory the person's settings name or the person allowed ([INSTR-17](instructions.md#INSTR-17), [INSTR-18](instructions.md#INSTR-18)); any other is not
 read, so a file put there is no grant. The workspace exception below applies to each directory read
 this way, and the notice names the directory it counts.
 
@@ -140,7 +140,7 @@ because a directory name is content too. Which directories those are, and in wha
 [INSTR-13](instructions.md#INSTR-13).
 
 The directories of another agent in the person's home are not read through the trust map. They are
-read by provenance for a directory the person named ([INSTR-17](instructions.md#INSTR-17),
+read by provenance for a directory the person named or allowed ([INSTR-17](instructions.md#INSTR-17),
 [SKILL-3](#SKILL-3)).
 
 `verified-by: bravebot_agent::skills::a_skill_in_an_untrusted_project_is_not_named_to_the_planner`
@@ -395,7 +395,7 @@ wording of a rule is answered from its heading, and the program holds the clause
 Where the interface lists skills for a person, it reads them through the same gate a turn does,
 under the session's trust map and its rules, so a skill a turn would drop is never listed and one a
 turn would offer is. Each skill records whether it was found in the project, in the person's own
-directory (`~/.bravebot/skills` or a shared one they named, [INSTR-17](instructions.md#INSTR-17))
+directory (`~/.bravebot/skills` or a shared one they named or allowed, [INSTR-17](instructions.md#INSTR-17))
 or in this program, and one that shadowed another records where it was found, not where
 the one it shadowed was.
 
@@ -496,9 +496,9 @@ another agent carries one, and a line repeated every turn about something that i
 notice stops being read; but a key dropped in silence is a line whose author believes it is in force,
 which is how the next field added becomes another quiet no-op. `doctor` reads the set the way a turn
 would, so no skill a turn would drop is named there, and says nothing about a skill whose every key
-is read. That includes a skill from a shared directory the person named
+is read. That includes a skill from a shared directory the person named or allowed
 ([INSTR-17](instructions.md#INSTR-17)). `doctor` also names a shared directory that exists and is not
-named, in the same section, since a person who keeps skills for another agent would otherwise not
+read, in the same section, since a person who keeps skills for another agent would otherwise not
 learn that this program found the directory and left it alone.
 
 `verified-by: bravebot_agent::skills::an_effort_word_that_names_no_level_leaves_the_session_its_own`

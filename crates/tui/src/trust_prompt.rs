@@ -38,7 +38,9 @@ use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use std::cell::Cell;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::input;
 use crate::theme;
@@ -613,6 +615,160 @@ fn draw_named(
     drawn
 }
 
+/// Ask whether to read the skills in `directory`, another agent's in the person's home, returning
+/// the answer (INSTR-18).
+///
+/// `keeping` is the file either answer is written to, or `None` where nothing is written: the
+/// question says which. `None` returned is the request to leave.
+pub fn ask_shared_skills<B: Backend>(
+    terminal: &mut Terminal<B>,
+    directory: &str,
+    keeping: Option<&Path>,
+    carried: &mut String,
+) -> Option<bool> {
+    ask_shared_skills_from(
+        terminal,
+        directory,
+        keeping,
+        carried,
+        || {
+            let taken = input::read()?;
+            Ok((taken, input::the_last_event_arrived_alone()))
+        },
+        Instant::now,
+    )
+}
+
+/// How long the skills question must have gone without a `y`, counted from its being put, before
+/// one is taken. A held key sends each repeat on its own, which nothing else here tells from a press,
+/// and one `y` would otherwise answer this question and the one after it.
+const SETTLE: Duration = Duration::from_secs(1);
+
+/// [`ask_shared_skills`] with the reader and the clock handed in.
+fn ask_shared_skills_from<B: Backend>(
+    terminal: &mut Terminal<B>,
+    directory: &str,
+    keeping: Option<&Path>,
+    carried: &mut String,
+    mut read: impl FnMut() -> std::io::Result<(event::Event, bool)>,
+    mut now: impl FnMut() -> Instant,
+) -> Option<bool> {
+    // Kept across draws, as the working directory question keeps the flag for its record.
+    let mut shown = [false; 2];
+    let mut quiet_since = now();
+    let too_soon = Cell::new(false);
+    said(ask_one_from(
+        terminal,
+        carried,
+        || {
+            let (mut taken, arrived_alone) = read()?;
+            too_soon.set(false);
+            if let event::Event::Key(key) = &mut taken
+                && key.kind == event::KeyEventKind::Press
+                && matches!(key.code, KeyCode::Char('y' | 'Y'))
+                && arrived_alone
+            {
+                let at = now();
+                if at.duration_since(quiet_since) < SETTLE {
+                    // Handed on as a repeat, which answers nothing.
+                    key.kind = event::KeyEventKind::Repeat;
+                    too_soon.set(true);
+                }
+                quiet_since = at;
+            }
+            Ok((taken, arrived_alone))
+        },
+        |frame, offered, scroll| {
+            let drawn = draw_shared_skills(frame, directory, keeping, offered, scroll, &mut shown);
+            if too_soon.get() && drawn.answerable {
+                frame.render_widget(Clear, drawn.hint);
+                frame.render_widget(
+                    Paragraph::new(withheld(t!(shared_skills_question_too_soon))),
+                    drawn.hint,
+                );
+            }
+            drawn
+        },
+    ))
+}
+
+/// What an answer at a yes or no question says, `None` being the request to leave.
+fn said(answer: Answer) -> Option<bool> {
+    match answer {
+        Answer::Trust => Some(true),
+        Answer::Decline => Some(false),
+        Answer::Leave => None,
+    }
+}
+
+/// The directory is one of two names the program holds itself, so the question line is fixed text,
+/// and nothing the directory holds is drawn: none of it has been read.
+///
+/// `y` is taken once the explanation of what a yes does and the line saying where the answer goes
+/// have each been on the screen, which `shown` records in that order. `n` is taken without them.
+fn draw_shared_skills(
+    frame: &mut ratatui::Frame,
+    directory: &str,
+    keeping: Option<&Path>,
+    offered_to_leave: bool,
+    scroll: u16,
+    shown: &mut [bool; 2],
+) -> Drawn {
+    let question = vec![asking(t!(shared_skills_question), directory), Line::raw("")];
+    let record = match keeping {
+        Some(path) => t!(
+            shared_skills_question_kept,
+            path = bravebot_agent::confirm::shown_path(path)
+        ),
+        None => t!(shared_skills_question_not_kept).to_string(),
+    };
+    let width = Laid::width(frame.area());
+    let mut lines = vec![Line::from(Span::raw(t!(shared_skills_question_explained)))];
+    let explained = 0..u32::from(rows_of(&lines, width));
+    lines.push(Line::raw(""));
+    let from = u32::from(rows_of(&lines, width));
+    lines.push(Line::from(Span::raw(record)));
+    let recorded = from..u32::from(rows_of(&lines, width));
+    lines.push(Line::raw(""));
+    lines.push(Line::from(Span::styled(
+        t!(shared_skills_question_regardless),
+        Style::default().fg(theme::muted()),
+    )));
+    let answers = |answerable| {
+        keys(
+            t!(shared_skills_question_yes),
+            t!(shared_skills_question_no),
+            offered_to_leave,
+            answerable,
+        )
+    };
+    let laid = Laid::new(frame.area(), &question, &lines, &answers(true), scroll);
+    let needed = [explained, recorded];
+    for (shown, rows) in shown.iter_mut().zip(&needed) {
+        *shown |= laid.shows(rows);
+    }
+    let seen = shown.iter().all(|&shown| shown);
+    let drawn = laid.drawn(seen);
+    let mut unshown = shown.iter().zip(&needed).filter(|(shown, _)| !**shown);
+    let hint = if seen {
+        laid.rows_hint()
+    } else if unshown.any(|(_, rows)| !laid.could_show(rows)) {
+        withheld(t!(shared_skills_question_too_small))
+    } else {
+        withheld(t!(shared_skills_question_unseen))
+    };
+    panel(
+        frame,
+        t!(shared_skills_question_title),
+        &laid,
+        question,
+        lines,
+        hint,
+        answers(drawn.answerable),
+    );
+    drawn
+}
+
 /// Draw the question about the `allow` rules a checkout proposed, marking in `seen` each rule that
 /// this draw put on the screen with its file.
 ///
@@ -1116,6 +1272,112 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect()
+    }
+
+    /// INSTR-18: the question names the directory, what reading it does, where the answer goes and
+    /// what either key does. Rejects a prompt that says an answer is kept where nothing is written,
+    /// and one that leaves out which directory is asked about.
+    #[test]
+    fn the_shared_skills_question_says_which_directory_and_whether_the_answer_is_kept() {
+        let drawn = |keeping: Option<&Path>| {
+            rendered(|frame| {
+                draw_shared_skills(
+                    frame,
+                    "~/.claude/skills",
+                    keeping,
+                    false,
+                    0,
+                    &mut [false; 2],
+                );
+            })
+        };
+        let kept = drawn(Some(Path::new("/state/shared-skills.jsonl")));
+        for part in [
+            "read these skills?",
+            "Read skills from ~/.claude/skills",
+            "/state/shared-skills.jsonl",
+            "read them",
+            "leave them unread",
+            "sharedSkillDirectories",
+        ] {
+            assert!(kept.contains(part), "{part:?} is missing from {kept}");
+        }
+        let not_kept = drawn(None);
+        assert!(
+            not_kept.contains("Nothing is written in this session"),
+            "{not_kept}"
+        );
+        assert!(!not_kept.contains("shared-skills.jsonl"), "{not_kept}");
+    }
+
+    /// INSTR-18: on a short terminal `y` reads nothing until both what a yes does and where the
+    /// answer goes have been on the screen, and `n` answers from the first draw. Rejects a yes
+    /// taken on the first draw with either below the bottom edge, and one taken after jumping past
+    /// them.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn y_reads_no_skills_until_what_it_does_and_where_it_is_kept_have_been_on_the_screen() {
+        let n = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE);
+        let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
+        let kept = Path::new("/state/shared-skills.jsonl");
+        for (keeping, record) in [
+            (Some(kept), "Your answer is kept in"),
+            (None, "Nothing is written"),
+        ] {
+            let at = |height, scroll, shown: &mut [bool; 2]| {
+                let mut terminal = Terminal::new(TestBackend::new(72, height)).expect("terminal");
+                let mut drawn = None;
+                terminal
+                    .draw(|frame| {
+                        drawn = Some(draw_shared_skills(
+                            frame,
+                            "~/.claude/skills",
+                            keeping,
+                            false,
+                            scroll,
+                            shown,
+                        ));
+                    })
+                    .expect("draw");
+                (
+                    inside(terminal.backend().buffer()),
+                    drawn.expect("the question was drawn"),
+                )
+            };
+
+            let mut shown = [false; 2];
+            let (screen, first) = at(10, 0, &mut shown);
+            assert!(!screen.contains(record), "the record fit: {screen}");
+            assert_eq!(
+                answer_for(y, false, true, first.answerable),
+                Response::Nothing,
+                "{screen}"
+            );
+            assert_eq!(
+                answer_for(n, false, true, first.answerable),
+                Response::Answer(Answer::Decline)
+            );
+            assert!(screen.contains("y reads nothing yet"), "{screen}");
+
+            // Jumping to the end passes over some of it, so the key is still held.
+            let (screen, jumped) = at(10, first.furthest, &mut [false; 2]);
+            assert!(!jumped.answerable, "{screen}");
+
+            for scroll in 1..=first.furthest {
+                at(10, scroll, &mut shown);
+            }
+            // And it stays taken once scrolled back, since both were shown.
+            let (screen, back) = at(10, 0, &mut shown);
+            assert_eq!(
+                answer_for(y, false, true, back.answerable),
+                Response::Answer(Answer::Trust),
+                "{screen}"
+            );
+
+            let (screen, tiny) = at(8, 0, &mut [false; 2]);
+            assert!(!tiny.answerable, "{screen}");
+            assert!(screen.contains("is taller than this box"), "{screen}");
+        }
     }
 
     /// Every cell the border encloses carries the theme's own colours, for one question.
@@ -2568,6 +2830,51 @@ mod tests {
             row.contains(t!(trust_question_keys_together).trim()),
             "nothing said the keys were refused: {row:?}"
         );
+    }
+
+    /// One held `y` answers the question it was pressed at and no later one: its repeats arrive on
+    /// their own, as presses. Each repeat starts the quiet over, so a long hold answers nothing
+    /// either, and a `y` pressed after the quiet is taken.
+    #[test]
+    fn one_held_y_answers_one_shared_skills_question() {
+        let start = Instant::now();
+        let clock = std::cell::Cell::new(start);
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let mut script = [
+            (2_000, 'y'),
+            // The repeats of that press, the first after the usual delay.
+            (2_500, 'y'),
+            (2_580, 'y'),
+            (3_400, 'y'),
+            (4_300, 'y'),
+            (4_400, 'n'),
+            // A third question, answered by a press of its own.
+            (6_000, 'y'),
+        ]
+        .into_iter();
+        let mut ask = || {
+            ask_shared_skills_from(
+                &mut terminal,
+                "~/.agents/skills",
+                None,
+                &mut String::new(),
+                || match script.next() {
+                    Some((millis, key)) => {
+                        clock.set(start + Duration::from_millis(millis));
+                        Ok((typed(key), true))
+                    }
+                    None => Err(std::io::Error::other("script ended")),
+                },
+                || clock.get(),
+            )
+        };
+        assert_eq!(ask(), Some(true), "the press itself was not taken");
+        assert_eq!(
+            ask(),
+            Some(false),
+            "a repeat of it answered the next question"
+        );
+        assert_eq!(ask(), Some(true), "a later press was not taken");
     }
 
     /// A key that arrived with others cannot arm or take the offer to leave either: two interrupts

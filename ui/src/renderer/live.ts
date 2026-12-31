@@ -24,7 +24,7 @@ import { conversationKey } from '../shared/experience'
 import { type Fork, forkOf } from '../shared/forks'
 import type { DroppedOnTask, Entry } from './transcript'
 import type { Turns } from './turn-details'
-import type { AgentEntry, FolderQuestion, RefusedFolder, RulesQuestion, SessionSettled } from '../shared/protocol'
+import type { AgentEntry, FolderQuestion, RefusedFolder, RulesQuestion, SessionSettled, SharedSkillsQuestion } from '../shared/protocol'
 import { conversationPreferences, setConversation } from './experience'
 import { reported } from './project-questions'
 
@@ -224,6 +224,8 @@ export interface Live {
   rulesQuestion?: RulesQuestion | null
   /** The question about one directory those settings name, while it is out (TRUST-9). Asked after the rules question. */
   folderQuestion?: FolderQuestion | null
+  /** The question about one of another agent's skill directories, while it is out (INSTR-18). Asked after the folder questions. */
+  sharedSkillsQuestion?: SharedSkillsQuestion | null
   /** The directories a yes or the bypass mode could not open, each with the agent's sentence why. */
   foldersRefused?: RefusedFolder[]
   /**
@@ -381,6 +383,7 @@ export function settledBy(answer: SessionSettled) {
   return {
     rulesQuestion: asked.rulesQuestion,
     folderQuestion: asked.folderQuestion,
+    sharedSkillsQuestion: asked.sharedSkillsQuestion,
     foldersRefused: asked.foldersRefused,
     ...(asked.folders ? { folders: asked.folders } : {}),
     keepingTrust: answer.keeping ?? null,

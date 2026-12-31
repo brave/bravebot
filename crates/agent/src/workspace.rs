@@ -494,9 +494,9 @@ pub struct Workspace {
     references: Vec<Referenced>,
     /// The entries of the `references` block that were not opened, and why (REFER-3).
     reference_problems: Vec<(String, ReferenceProblem)>,
-    /// The directories the person's settings named in `sharedSkillDirectories`, as written
-    /// (INSTR-17). Empty until a front end supplies them, which reads none.
-    shared_skills: Vec<String>,
+    /// What the person's settings, or else their kept answers, say about the other agents' skill
+    /// directories (INSTR-17, INSTR-18). Reads none until a front end supplies them.
+    shared_skills: crate::shared_skills::Choices,
     /// The settings file the person named with `--settings`, as typed made absolute and as it lands
     /// after links are followed. Empty where none was named. A write that reaches it asks and is
     /// refused where nobody can be asked, as `.bravebot` is (PERM-9), because the next launch reads
@@ -701,7 +701,7 @@ impl Workspace {
             fetch_hosts: Arc::default(),
             references: Vec::new(),
             reference_problems: Vec::new(),
-            shared_skills: Vec::new(),
+            shared_skills: Default::default(),
             named_settings: Vec::new(),
         })
     }
@@ -780,19 +780,43 @@ impl Workspace {
     }
 
     /// Record which of the other agents' skill directories in the person's home they agreed to have
-    /// read (INSTR-17).
+    /// read (INSTR-17, INSTR-18).
     ///
-    /// The names come from the person's own settings and are compared with a fixed set of paths
-    /// when the skills are found. Without them no such directory is read.
+    /// `setting` is `sharedSkillDirectories` from the person's own settings, and `None` where none
+    /// of them holds it, which is when the answers kept in `state` count. The names are compared
+    /// with a fixed set of paths when the skills are found. Without this no such directory is read.
     #[must_use]
-    pub fn with_shared_skill_directories(mut self, named: &[String]) -> Self {
-        self.shared_skills = named.to_vec();
+    pub fn with_shared_skills(mut self, setting: Option<&[String]>, state: Option<&Path>) -> Self {
+        self.shared_skills = crate::shared_skills::Choices::new(setting, state);
         self
     }
 
-    /// The directories the person agreed to have skills read from, as written (INSTR-17).
-    pub(crate) fn shared_skill_directories(&self) -> &[String] {
+    /// [`Workspace::with_shared_skills`] for settings that hold the key, naming `named`.
+    #[must_use]
+    pub fn with_shared_skill_directories(self, named: &[String]) -> Self {
+        self.with_shared_skills(Some(named), None)
+    }
+
+    /// What is held about the other agents' skill directories.
+    pub(crate) fn shared_skills(&self) -> &crate::shared_skills::Choices {
         &self.shared_skills
+    }
+
+    /// Hold `yes` about `directory`, where the settings leave it to the answers. One the record does
+    /// not hold (`written` false) lasts until [`Workspace::end_session`].
+    pub(crate) fn hold_shared_skills_answer(
+        &mut self,
+        directory: PathBuf,
+        yes: bool,
+        written: bool,
+    ) {
+        self.shared_skills.answer(directory, yes, written);
+    }
+
+    /// Take over what `other` was told about the shared skill directories, for a clone made before
+    /// the question and handed on in place of `other` (INSTR-18).
+    pub fn take_shared_skills_answers_from(&mut self, other: &Workspace) {
+        self.shared_skills.take_answers_from(&other.shared_skills);
     }
 
     /// The home directory a leading `~` stands for in this workspace.
@@ -1013,8 +1037,10 @@ impl Workspace {
 
     /// For starting over inside one process (`/clear`, `/resume`): everything the ending session
     /// opened or was let reach goes with it. The directories added by name and the checkouts are
-    /// the session's own, and so are the paths and hosts it was let reach (SANDBOX-24, SANDBOX-28).
+    /// the session's own, and so are the paths and hosts it was let reach (SANDBOX-24, SANDBOX-28),
+    /// and an answer about a shared skill directory that was not written (INSTR-18).
     pub fn end_session(&mut self) {
+        self.shared_skills.end_session();
         self.close_added_directories();
         self.forget_session_checkouts();
         self.forget_reach_and_hosts();
@@ -12524,6 +12550,40 @@ mod tests {
             std::fs::read_to_string(state.join("AGENTS.md")).unwrap(),
             "- Use tabs\n"
         );
+    }
+
+    /// INSTR-18: the answers about the shared skill directories are the person's, so a session
+    /// rooted at the home directory cannot write one with the file tools, before the file exists or
+    /// after. The fault this rejects is a turn that answers the question for the next session.
+    #[expect(
+        clippy::expect_used,
+        reason = "a test fails by panicking and ignores cleanup"
+    )]
+    #[test]
+    fn a_workspace_holding_home_cannot_answer_for_the_shared_skill_directories() {
+        let (home, _) = home_and_project("holding-home-shared-skills");
+        let state = home.join(".bravebot");
+        std::fs::create_dir_all(&state).expect("state");
+        let workspace = Workspace::new(&home).expect("workspace").with_state(&state);
+        let file = state.join(crate::shared_skills::FILE);
+        for exists in [false, true] {
+            if exists {
+                std::fs::write(&file, "").expect("the record");
+            }
+            for named in [
+                ".bravebot/shared-skills.jsonl",
+                ".bravebot/Shared-Skills.jsonl",
+            ] {
+                assert!(
+                    matches!(
+                        workspace.resolve(named),
+                        Err(WorkspaceError::Escapes { .. })
+                    ),
+                    "{named} resolved, with the file there: {exists}"
+                );
+            }
+            assert!(workspace.confines(&file).is_err());
+        }
     }
 
     /// The same refusal as [`a_workspace_holding_home_cannot_write_the_home_rules_or_reach_the_sessions`],

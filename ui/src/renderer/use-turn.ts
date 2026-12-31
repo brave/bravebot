@@ -5,7 +5,7 @@ import type { AskAnswer, ProjectQuestionsReport } from '../shared/protocol'
 /** What `trust.reply` answers: whether the yes was kept, and the questions it made due. */
 type TrustReplied = ProjectQuestionsReport & { trusted: boolean; kept: boolean | null }
 import { askingFirst, canSend } from './can-send'
-import { type Answering, replyFolder, replyRules, reported } from './project-questions'
+import { type Answering, replyFolder, replyRules, replySharedSkills, reported } from './project-questions'
 import { declined, markersOf, mayGo, route, sentInto } from './interjecting'
 import { type Interjection, type Live, liveKey, titledBy } from './live'
 import { conversationPreferences, setConversation } from './experience'
@@ -69,8 +69,9 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
       const settled = await call<TrustReplied>('trust.reply', { session: handle, trusted, confinedLines })
       const kept = settled.kept
       const remembered = kept === true && path && shownPath ? { at: Math.floor(Date.now() / 1000), path, shownPath } : null
-      // A yes may put the question about the rules this checkout proposes, or the first about a
-      // directory it names: the answer says which is out, and the window draws that next.
+      // A yes may put the question about the rules this checkout proposes, the first about a
+      // directory it names, or one about another agent's skills: the answer says which is out, and
+      // the window draws that next.
       const next = reported(settled)
       updateSession(handle, (old) => (old ? {
         ...old,
@@ -114,6 +115,7 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
   }, [])
   const answerRules = useCallback((granted: boolean) => answerProject((handle) => replyRules(answering, handle, granted)), [])
   const answerFolder = useCallback((open: boolean) => answerProject((handle) => replyFolder(answering, handle, open)), [])
+  const answerSharedSkills = useCallback((read: boolean) => answerProject((handle) => replySharedSkills(answering, handle, read)), [])
 
   const send = useCallback(async (prompt: string, target?: string, selectedFiles?: FileAttachment[], queuedStaged?: Staged[]) => {
     const handle = target ?? handleRef.current
@@ -598,7 +600,7 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
     setDraft('')
     // A refused send puts `exit.line` back in the composer, which is the words.
     void send(exit.line, undefined, undefined, exit.staged)
-  }, [draft, live?.staging, live?.running, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, send, schedule, loopCommand, askAside, planRun, plan, backendReady, goal])
+  }, [draft, live?.staging, live?.running, live?.askingTrust, live?.rulesQuestion, live?.folderQuestion, live?.sharedSkillsQuestion, send, schedule, loopCommand, askAside, planRun, plan, backendReady, goal])
 
   /** What the composer's interject key does: queue the line behind the turn, or send it into the turn. */
   const interjectDraft = () => {
@@ -653,5 +655,5 @@ export function useTurn({ handleRef, openedLives, updateSession, setLive, setPro
     void interject(handle, line)
   }
 
-  return { answerTrust, answerRules, answerFolder, send, submit, queueDraft, interject, cancel, answer, answerQuestions, interjectDraft, plan }
+  return { answerTrust, answerRules, answerFolder, answerSharedSkills, send, submit, queueDraft, interject, cancel, answer, answerQuestions, interjectDraft, plan }
 }

@@ -2255,6 +2255,7 @@ mod selection;
 mod service_tier;
 mod sessions_records;
 mod sessions_rewinding;
+mod shared_skills;
 mod shell_mode;
 mod signing_in;
 mod standing;

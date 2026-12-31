@@ -975,6 +975,15 @@ edited afterwards changes the next conversation.
   answered. An answer to a question that was already answered elsewhere is not used: the
   window reads what is waiting now and shows that. A conversation resumed from history does not
   ask, and in bypass mode every one that can be opened is.
+- Another agent's skills in your home folder, `~/.agents/skills` or `~/.claude/skills`, are not
+  read until you say so. After the questions above, the conversation asks about each of those
+  folders that exists, saying where the answer is kept and how many more follow. A conversation
+  resumed from history does not ask, and neither does one in bypass mode or safe mode. **Read
+  them** reads that folder's skills from the next message on; **Leave them unread** does not.
+  The answer is kept, so later conversations do not ask; where nothing may be written it holds
+  for this conversation only, and the card says so. If writing it fails, the window says so and
+  a later conversation asks again. Nothing runs until each is answered, and it has no default.
+  `sharedSkillDirectories` in `~/.bravebot/settings.json` answers in advance.
 - A folder is also opened beside the project when you choose it: **Add folder…** in the
   **Folders** section of the **Files** tab, or in the header's **More** menu, opens the system's
   folder picker. The section lists each open folder by name, with its full path under it, and a

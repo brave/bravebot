@@ -580,6 +580,7 @@ fn nothing_fires_while_the_session_cannot_take_a_turn() {
             names: vec!["elsewhere".to_string()],
         },
         rest: Default::default(),
+        skills: Default::default(),
         settings: Box::default(),
     };
     bridge.poll_loops_at(later);

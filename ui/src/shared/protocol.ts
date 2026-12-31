@@ -320,6 +320,19 @@ export interface FolderQuestion {
   remaining: number
 }
 
+/** The question about reading one of another agent's skill directories in the person's home (INSTR-18, §9.1). */
+export interface SharedSkillsQuestion {
+  request: number
+  /** One of two fixed names, `~/.agents/skills` or `~/.claude/skills`, so it is drawn as it is. */
+  directory: string
+  /** The record either answer is written to, or null where it holds for this chat only. */
+  keeping: string | null
+  /** `keeping` spelled as a path is (PROMPT-1). Draw this. */
+  shownKeeping: string | null
+  /** How many of these questions come after this one. */
+  remaining: number
+}
+
 /** A name in `additionalDirectories` that cannot be opened at all, with the agent's sentence about why. */
 export interface RefusedFolder {
   directory: string
@@ -332,6 +345,7 @@ export interface RefusedFolder {
 export interface ProjectQuestionsReport {
   rulesQuestion?: RulesQuestion | null
   folderQuestion?: FolderQuestion | null
+  sharedSkillsQuestion?: SharedSkillsQuestion | null
   foldersRefused?: RefusedFolder[]
   /** The folders open beside the project now, as `session.folders.list` lists them. */
   folders?: string[]
@@ -344,6 +358,7 @@ export interface RulesReplied {
   kept: boolean | null
   settingsRules: SettingsRules
   folderQuestion: FolderQuestion | null
+  sharedSkillsQuestion: SharedSkillsQuestion | null
 }
 
 /** `folder.reply`'s answer. `problem` is the agent's sentence where a yes could not open the directory. */
@@ -354,6 +369,14 @@ export interface FolderReplied {
   problem: string | null
   folders: string[]
   folderQuestion: FolderQuestion | null
+  sharedSkillsQuestion: SharedSkillsQuestion | null
+}
+
+/** `shared-skills.reply`'s answer. `kept` is null where nothing was to be written, and false where writing failed. */
+export interface SharedSkillsReplied {
+  read: boolean
+  kept: boolean | null
+  sharedSkillsQuestion: SharedSkillsQuestion | null
 }
 
 export interface SessionSummary {

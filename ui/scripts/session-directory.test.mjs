@@ -152,6 +152,9 @@ const TAKES_NO_DIRECTORY = [
   // Opens the folder the bridge resolved from the checkout's settings and put in its question; the
   // window names only the question it answers.
   'folder.reply',
+  // Reads or leaves the skills directory the bridge put in its question; the window names only
+  // the question it answers.
+  'shared-skills.reply',
   'permissions.list', 'permissions.check', 'permissions.revoke', 'memory.list',
   'doctor', 'changelog.read', 'window.title', 'schedule.command', 'schedule.list', 'schedule.pause', 'schedule.resume', 'schedule.clear', 'schedule.run', 'loop.command', 'after.command', 'loops.list', 'hooks.inspect', 'language.get', 'language.set', 'usage_ping.get', 'usage_ping.set',
   'usage_ping.notice_due', 'usage_ping.mark_notice_shown', 'crash_reports.get', 'crash_reports.set',

@@ -116,7 +116,15 @@ pub(super) fn scope_of(
         .iter()
         .map(|reference| reference.path.clone())
         .collect();
-    let skill_directories = settings.shared_skill_directories().to_vec();
+    // The ones the settings name, and the ones the person allowed at the question (INSTR-18).
+    let mut skill_directories = settings.shared_skill_directories().to_vec();
+    if let Ok(workspace) = super::workspace_of(open, settings, |_| None) {
+        skill_directories.extend(
+            bravebot_agent::skills::shared_directories_allowed(&workspace)
+                .into_iter()
+                .map(str::to_string),
+        );
+    }
     let mode = bravebot_config::sandbox::for_a_window_choosing(open.sandbox, settings, managed);
     Some(Scope {
         project: key(&open.project),
