@@ -2,18 +2,22 @@
 export interface SendState {
   running: boolean
   askingTrust: string | null
-  /** The questions asked once trust is answered: about the rules a checkout proposes, and about each directory it names. */
+  /**
+   * The questions asked once trust is answered: about the rules a checkout proposes, about each
+   * directory it names, and about each of another agent's skill directories.
+   */
   rulesQuestion?: unknown
   folderQuestion?: unknown
+  sharedSkillsQuestion?: unknown
 }
 
 /**
  * Whether a session is waiting on one of the questions asked before its first turn: trust, then
- * the rules its settings propose, then each directory they name. The bridge refuses a turn while
- * any is out, so the composer holds it back and says why.
+ * the rules its settings propose, then each directory they name, then each of another agent's skill
+ * directories. The bridge refuses a turn while any is out, so the composer holds it back and says why.
  */
 export function askingFirst(live: SendState | null | undefined): boolean {
-  return !!live && (!!live.askingTrust || !!live.rulesQuestion || !!live.folderQuestion)
+  return !!live && (!!live.askingTrust || !!live.rulesQuestion || !!live.folderQuestion || !!live.sharedSkillsQuestion)
 }
 
 /**

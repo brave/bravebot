@@ -59,7 +59,7 @@ lands.
 | | |
 |---|---|
 | Tools | its parent's list, as built when the delegate was spawned ([DELEGATE-35](#DELEGATE-35)); what it may call is what its capabilities reach, and a way to delegate only above the bottom of the tree. A call outside that is refused at dispatch |
-| Memory | none of its parent's exchange: it begins with the task it was given, and, where its definition keeps a memory, with where that memory is, which it reads itself ([MEMORY-4](definition-memory.md#MEMORY-4)) |
+| Memory | none of its parent's exchange: it begins with the task it was given and the references it was handed ([DELEGATE-79](#DELEGATE-79)), and, where its definition keeps a memory, with where that memory is, which it reads itself ([MEMORY-4](definition-memory.md#MEMORY-4)) |
 | Conversation | a loop of its own, bounded; one request with no tools and no servers where its definition declares an answer shape ([DELEGATE-66](#DELEGATE-66)) |
 | Reads | whatever its capabilities and the paths a person vouched for allow |
 | Writes | files, each shown to a person first, and slots in a quarantine of its own |
@@ -173,6 +173,8 @@ A delegate's tool list is its parent's ([DELEGATE-35](#DELEGATE-35)), so a tool 
 is listed. What a kind may call is decided at dispatch from the capabilities the delegate holds,
 not from the list: a call to a tool the kind does not hold, or one that is never delegated, is
 refused before any tool arm runs and before anyone is asked ([DELEGATE-35](#DELEGATE-35)).
+
+A `kind` an `each` entry names ([AGENT-5](tools/spawn-agent.md#AGENT-5)) passes this gate as a separate call naming it would.
 
 A delegate naming a tool that reaches the network anyway is refused the same way. The network
 capability is held, so no capability gate refuses that call, which is why the names a delegate may
@@ -483,7 +485,8 @@ untrusted bytes ([LABEL-5](labels.md#LABEL-5)).
 
 A definition may name a token budget with `budget:`, written as `/limit` takes a figure for tokens
 (`500000`, `500k`, `2m`). The `spawn_agent` call may name one as well
-([AGENT-7](tools/spawn-agent.md#AGENT-7)). A delegate carries the least of the figures that
+([AGENT-7](tools/spawn-agent.md#AGENT-7)), and so may an entry of its `each`, which passes the same
+gate as a separate call and so also only lowers. A delegate carries the least of the figures that
 apply, so a call can lower a definition's budget and cannot raise it. An absent or empty `budget:`
 line names none, as an empty `rounds:` line names no number, and a delegate with no budget is
 bounded by its rounds alone. A value that is not a count of tokens above zero, a count of credits
@@ -1351,7 +1354,7 @@ definition gets its parent's list as built when it was spawned. The definition's
 **The refusal.** The driver refuses a call to a tool the kind does not allow at dispatch, before
 any tool arm, before the write-mode and approval steps and before anyone is asked. The names
 refused are: a tool the delegate's held capability set does not reach; a name in `NEVER_DELEGATED`
-(15 names); `advisor`, `message_session` (except for a delegate of a swarm, which may send text
+(16 names); `advisor`, `message_session` (except for a delegate of a swarm, which may send text
 to a task on its own board, [DELEGATE-42](#DELEGATE-42)) and `propose_plan`; `spawn_agent` where the delegate may
 not delegate ([DELEGATE-7](#DELEGATE-7)); `lsp` in a checkout; and a name outside the definition's
 `tools:` line. The refusal text names the tool, says the kind may not call it, and says it can
@@ -1891,10 +1894,11 @@ no other, and not the turn's: the turn, every other delegate and the box are unt
 
 The delegate reads it at the end of a round, as it reads its limit ([DELEGATE-6](#DELEGATE-6)).
 The calls the planner already asked for in that round run, and the next request carries no tools,
-so the delegate answers with what it has. A question it has put to the person and not had
-answered, or one still queued behind another delegate's ([DELEGATE-16](#DELEGATE-16)), is declined
-and not shown to them. A delegate that has answered by then is not reported as stopped, since the
-press changed nothing about how it ended.
+so the delegate answers with what it has. A worker's delegate has no round: its program is ended
+and none of its answer is returned ([WORKER-11](external-workers.md#WORKER-11)). A question it has
+put to the person and not had answered, or one still queued behind another delegate's
+([DELEGATE-16](#DELEGATE-16)), is declined and not shown to them. A delegate that has answered by
+then is not reported as stopped, since the press changed nothing about how it ended.
 
 Where the delegate acted on it, the driver says so in its own words before the report, as
 [DELEGATE-14](#DELEGATE-14) has it say whose work a report is: that the person stopped delegate
@@ -2014,7 +2018,8 @@ A file with another name outside the limit is refused as the file is, and where 
 other names gave up while a limit is in force the write is refused, as is a write whose name lands
 on a name that is not UTF-8, which no limit can cover. A program the delegate runs is not, since
 what it opens is its own business, so a definition
-that must keep source out of reach leaves `run` out of its `tools:` line. A turn the person
+that must keep source out of reach leaves `run` out of its `tools:` line and names no `validate:`
+line, whose command the driver runs whatever that line says ([DELEGATE-75](#DELEGATE-75)). A turn the person
 addresses to a definition with `/agent` is their own and is not held to the line
 ([ADDRESS-7](addressing-a-definition.md#ADDRESS-7) narrows it by the tools the definition names). A delegate's
 memory notes are files like any other: a limit that does not name `.bravebot/memory/**` refuses
@@ -2140,8 +2145,14 @@ When the kernel starts a delegate whose definition asks for a capability the run
 not hold ([DELEGATE-4](#DELEGATE-4)), the message that tells the planner the delegate has started
 carries one sentence of the driver's naming what it was started without and that the run that
 started it does not hold it. Where nothing was taken away the message has no such sentence. In a
-fan-out ([AGENT-5](tools/spawn-agent.md#AGENT-5)) every delegate of a call names one kind and starts
-from one run's set, so the sentence is the same for each and says so once.
+fan-out ([AGENT-5](tools/spawn-agent.md#AGENT-5)) the entries may name different kinds, so what
+each delegate was started without is kept for its kind and not merged across the call. Where every
+delegate started lacked the same set, the sentence is the same for each and says so once. Where the
+kinds lacked different sets, the message names each kind that lacked something and what it lacked,
+one sentence per kind in the order the kinds started ("The worker delegate was started without
+writing files, ..."), and says nothing of a kind that lacked nothing. It never says "Each" of a
+call in which one started delegate lacked less than another, so a reader started beside a worker
+from a run that cannot write is not said to lack writing.
 
 The sentence is built from capability values the kernel compared when it approved the delegate and
 carried to the message on the delegate's spec. The trail records the same narrowing for a
@@ -2161,6 +2172,8 @@ planner to learn it from a refused `write_file` spends a delegate and a round on
 held at the start.
 
 `verified-by: bravebot_agent::tools::tests::delegate_offers::the_start_message_names_what_a_delegate_was_started_without`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::the_start_message_names_each_kind_only_where_what_they_lacked_differs`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_reader_and_a_worker_from_a_run_that_cannot_write_say_only_the_worker_lacked_writing`
 `verified-by: bravebot_core::policy::a_delegate_records_what_it_was_started_without`
 `verified-by: bravebot_core::policy::a_refusal_names_why_a_delegate_was_started_without_the_capability`
 `verified-by: bravebot_agent::turn::a_checker_is_not_offered_the_worker_and_a_worker_it_starts_anyway_is_said_to_lack_writing`
@@ -3285,9 +3298,12 @@ A limit that lived in a board would be a limit per board, which the person did n
 <a id="DELEGATE-64"></a>
 ### DELEGATE-64: a swarm run writes a private record of each delegate's context labels, requests and answers, and a run can be replayed from it with no model call for a delegate
 
+A run held to an organization writes a record too ([DELEGATE-83](#DELEGATE-83)).
+
 **The record.** A swarm run ([DELEGATE-36](#DELEGATE-36)) writes one file,
 `<state directory>/swarm-runs/<unix seconds>-<16 hex>.jsonl`, as the run proceeds. A run that is
-not a swarm run writes none, and neither does an incognito session ([INCOG-3](incognito.md#INCOG-3)),
+neither a swarm run nor held to an organization writes none, and an incognito session writes none
+([INCOG-3](incognito.md#INCOG-3)),
 which does not make the directory either. The file is private: mode 0600 in a directory of mode 0700
 ([STATE-1](state-directory.md#STATE-1)). Every delegate of the run, at any depth, appends to the
 one file through one shared writer. Each line is one JSON object with `"v":1`. A key or a kind is
@@ -3298,6 +3314,8 @@ lines can be subtracted and a figure can be cut at a time. The one exception is 
 `at_ms` can be lower than that of lines above it, and `at_ms` does not rise from one line to the
 next across the whole file. The kinds are:
 
+- `organization`: `organization`, the name the person typed, once, as the first line of the record
+  of a run held to an organization ([DELEGATE-83](#DELEGATE-83)).
 - `workers`: `workers`, the most delegates the driver has seen running at once so far, counted from
   the start of a delegate's thread to its end, nested delegates included. A line is written when
   that number has risen since the last such line, at the time it rose, so the run's worker count
@@ -3319,7 +3337,8 @@ next across the whole file. The kinds are:
   `input_tokens` and `output_tokens`, so a line never holds a zero or an estimate in place of a
   count the service did not give. A sum of requests is stated only where every request in it was
   stated, so a retried attempt that stated usage added to a final reply that stated none is
-  unstated. The planner's requests are not in the file. `purpose` is a fixed
+  unstated. The planner's requests are in the file only for a run held to an organization
+  ([DELEGATE-83](#DELEGATE-83)). `purpose` is a fixed
   word: `planner` for a delegate's round reply, and for any other request the delegate's context
   paid for, `compaction`, `processor`, `check`, `server`, `advisor`, `image` or `goal` (the judge of a delegate's goal, DELEGATE-70). A line with no
   `purpose` is a round reply. A line is written when the request was counted, so for a delegate
@@ -3362,8 +3381,9 @@ directory, a pipe or a file that cannot be read is refused: each delegate ends w
 says the record named by `BRAVEBOT_SWARM_REPLAY` could not be used, and no model request is sent.
 The file is opened without waiting, so a pipe with no writer is refused and not waited on.
 The replay is taken together with the run's own record, so it is not applied where that record is
-not made: in an incognito session, where `swarm` is off, and where the state directory cannot hold
-the file. The delegates of such a run call their model as they do without the variable.
+not made: in an incognito session, where `swarm` is off and the run is held to no organization,
+and where the state directory cannot hold the file. A held run with `swarm` off writes its record
+and takes no replay. The delegates of such a run call their model as they do without the variable.
 The trust assumption is that whoever can write the state directory is the person, so a
 file there is state a run wrote. The replayed text takes the label the kernel computes from the
 delegate's own context, bounded above by the stored label. The file is read as data and is never
@@ -3393,6 +3413,7 @@ reach no record the planner or the trail reads as content.
 `verified-by: bravebot_agent::swarm_record::an_untrusted_answer_replays_empty_with_its_label`
 `verified-by: bravebot_agent::swarm_record::a_replay_with_no_recorded_answer_for_a_delegate_is_refused`
 `verified-by: bravebot_agent::swarm_record::a_replay_record_outside_the_state_directory_is_refused`
+`verified-by: bravebot_agent::swarm_record::a_held_run_with_swarm_off_takes_no_replay`
 `verified-by: bravebot_agent::turn::a_replay_with_no_answer_left_is_refused_with_the_replay_exhausted_message`
 `verified-by: bravebot_agent::turn::a_replay_with_an_unusable_record_is_refused_with_the_unusable_message`
 `verified-by: bravebot_agent::swarm_record::only_a_regular_file_under_the_swarm_runs_directory_is_a_usable_record`
@@ -3607,9 +3628,11 @@ report has been collected, and a number nothing started, are answered as
 
 `job_output` with `kill` true on a running delegate asks that delegate to stop, with the same token
 a person's stop sets ([DELEGATE-25](#DELEGATE-25)): the delegate finishes the round it is in, loses
-its tools and answers with what it has, and the turn and every other delegate go on. The delegate
-is told that the planner that started it stopped it, and the driver says so beside its report as
-[DELEGATE-25](#DELEGATE-25) says for a person. A delegate already asked to stop is left as it was,
+its tools and answers with what it has, and the turn and every other delegate go on. A worker's
+delegate is instead ended at once and returns none of its answer
+([WORKER-11](external-workers.md#WORKER-11)). The delegate is told that the planner that started it
+stopped it, and the driver says so beside its report as [DELEGATE-25](#DELEGATE-25) says for a
+person. A delegate already asked to stop is left as it was,
 so whoever asked first is the one named. The trail records the planner's ask as a `delegate_stop`
 entry naming the delegate and how long it had run, once, and only for the ask that took effect.
 
@@ -3634,6 +3657,7 @@ delegate or end the whole turn, which ends every other delegate too.
 `verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_stop_ended_a_delegate_or_that_its_thread_was_lost`
 `verified-by: bravebot_core::cancel::a_stop_names_whoever_asked_first`
 `verified-by: bravebot_core::cancel::the_counts_a_delegate_notes_reach_a_clone_and_no_other_delegate`
+`verified-by: bravebot_agent::external_worker::a_running_worker_takes_no_message_and_a_stop_returns_no_answer`
 
 <a id="DELEGATE-68"></a>
 ### DELEGATE-68: a planner that may delegate is told to start in its own context
@@ -3679,7 +3703,8 @@ parent with nothing left does, and nothing starts. The figure must be public and
 after the integrity gate has passed, as a private `budget` is refused.
 
 The driver says in the call's result what it did: the cap, the share, and the entries of `each`,
-counted from one, whose bound the share lowered. Where the run holds no budget of its own and the
+counted from one, whose bound the share lowered, or, for a call with no `each`, that it lowered
+the delegate's. Where the run holds no budget of its own and the
 call names no `total_budget`, the result says what the delegates may spend between them, the sum of
 the figures the kernel left them with, or that one has none and the sum is not bounded. The sum is
 read from the delegates' budgets after the gate, and nothing a delegate wrote.
@@ -3694,6 +3719,7 @@ has asked for sixteen million without being told.
 `verified-by: bravebot_core::policy::a_private_total_budget_cannot_direct_a_delegate`
 `verified-by: bravebot_core::policy::a_fallen_run_is_refused_before_a_calls_total_budget_is_read`
 `verified-by: bravebot_agent::turn::a_total_budget_gives_each_delegate_of_a_fan_out_an_equal_share_and_says_so`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_lowered_bound_of_a_call_without_each_names_no_entry`
 `verified-by: bravebot_agent::turn::a_call_with_no_total_budget_is_told_what_its_delegates_may_spend_between_them`
 `verified-by: bravebot_agent::tools::tests::delegate_offers::a_run_holding_a_budget_is_not_told_what_its_delegates_may_spend_between_them`
 
@@ -3871,7 +3897,8 @@ The send is refused, and nothing is held, when the planner's context has met unt
 ([DELEGATE-43](#DELEGATE-43)), when the name is not a delegate this turn started and has not
 taken back, when the delegate's run has ended, when the text is blank or over 4,000 characters,
 when ten messages were already sent to that delegate over its run, when eight lines wait unread
-(the person's lines count toward the same eight), and when `kill` is asked in the same call.
+(the person's lines count toward the same eight), when the delegate is another program's agent
+([WORKER-11](external-workers.md#WORKER-11)), and when `kill` is asked in the same call.
 Advice unread when the run ends is dropped and counted in the trail as `planner to dN: not read by
 the delegate`; it is never given to the person as their own line. The trail records each message
 as a `delegate_message` entry naming the delegate and no word of the text.
@@ -4005,8 +4032,376 @@ delegate is lost if the session ends, which is not a resume: a delegate that exi
 `verified-by: bravebot_agent::tools::tests::need_input::a_blank_long_or_late_question_is_refused_and_opens_nothing`
 `verified-by: bravebot_agent::turn::a_delegate_of_a_delegate_asks_only_its_direct_parent`
 `verified-by: bravebot_agent::turn::a_planner_reply_that_leaves_a_shown_question_unanswered_declines_it_so_the_delegate_goes_on`
+`verified-by: bravebot_agent::turn::an_each_entry_of_its_own_kind_asks_and_is_answered_before_the_calls_count_is_reached`
+
+## A fixed validation
+
+<a id="DELEGATE-74"></a>
+### DELEGATE-74: a person's own definition may name one command that validates its delegate's work
+
+A `validate:` line holds one command line, and `repairs:` the most times a failure sends the
+delegate back: 0 to 5, 2 where the line is absent. A file whose lines are not those is skipped,
+including one with a `repairs:` line that cannot stand and no `validate:` beside it. The
+lines are read only from a definition in the person's own directory: a project's or a plugin's
+loads without them and says so. They apply only to a `worker` with `isolation: checkout` and no
+answer shape; any other definition loads without them and says so. A later definition of the same
+name that names none keeps the earlier one. No `spawn_agent` argument sets or changes them. A
+delegate with a validation is given no goal, and a call that names one for it is refused. Where a
+later definition leaves a validation unable to apply, the person is told.
+
+`verified-by: bravebot_agent::agents::repairs_beyond_the_bound_are_not_a_validation`
+`verified-by: bravebot_agent::agents::a_validation_that_cannot_be_read_skips_the_file`
+`verified-by: bravebot_core::delegate::a_command_of_more_than_one_line_is_not_a_validation`
+`verified-by: bravebot_agent::agents::a_builder_definition_reads_its_validation`
+`verified-by: bravebot_agent::agents::a_validation_is_dropped_where_the_file_may_not_declare_one`
+`verified-by: bravebot_agent::agents::a_validation_a_later_definition_leaves_unable_to_apply_is_said`
+`verified-by: bravebot_agent::turn::a_delegate_with_no_validation_runs_as_before`
+`verified-by: bravebot_core::policy::a_validated_delegate_takes_no_goal`
+
+<a id="DELEGATE-75"></a>
+### DELEGATE-75: the driver runs the command, and only its exit status and counts decide what follows
+
+When the delegate answers, the driver runs the line as a `run` call at the root of the delegate's
+checkout, under the permission rules, confinement and question of any `run` call. The line is the
+driver's call, not the delegate's, so the definition's `tools:` line does not apply to it: a
+definition that leaves `run` out has its line run all the same. Where leaving it out also leaves
+the delegate without the capability to run a program, the delegate gate lends it to that one call,
+if the run starting the delegate holds it. The delegate holds it at no other time, and nothing it
+starts is given it. It is not a hook
+([HOOK-6](hooks.md#HOOK-6)). A pass finishes the delegate. A failure sends it back with a fixed
+sentence and the output as a reference, until the repairs are used or no round with tools or no
+token is left. A
+line that reaches no exit status, because it was refused, declined or stopped, is not run again.
+Nothing the command printed and nothing the delegate answered is read to decide any of this.
+
+`verified-by: bravebot_agent::turn::delegate_validation::a_line_with_no_exit_status_is_not_a_pass`
+`verified-by: bravebot_agent::turn::delegate_validation::a_line_that_exited_non_zero_is_a_failure`
+`verified-by: bravebot_core::policy::a_validation_line_alone_is_lent_a_run_the_tools_line_left_out`
+`verified-by: bravebot_agent::turn::a_tools_line_without_run_still_has_its_validation_run`
+`verified-by: bravebot_agent::turn::a_validation_that_fails_with_nothing_left_for_a_repair_is_not_sent_back`
+
+<a id="DELEGATE-76"></a>
+### DELEGATE-76: work that did not pass is never recorded as finished
+
+A delegate whose validation did not pass, including one that ended before the command ran, is
+recorded `stopped` on the board, so no dependent task starts, and the person and the planner are
+told its work is incomplete. A delegate with a validation whose run fails, or whose thread is
+lost, is recorded and told as one whose run ended before the validation passed, since the command
+may have run and failed in an earlier round. The report of a delegate with a validation is held as a reference
+whatever its label. The trail records each attempt and how the validation ended.
+
+`verified-by: bravebot_agent::turn::a_validated_delegate_that_fails_is_recorded_incomplete`
+`verified-by: bravebot_agent::turn::a_builder_stopped_before_it_answers_has_no_validation_run`
+`verified-by: bravebot_agent::turn::delegate_validation::only_a_pass_leaves_the_work_finished`
+`verified-by: bravebot_agent::turn::a_delegate_whose_validation_did_not_pass_leaves_its_task_stopped`
+
+<a id="DELEGATE-77"></a>
+### DELEGATE-77: work that passed its validation is reviewed by one checker, whose report decides nothing
+
+When the planner spawns a delegate whose definition declares `validate:`, the driver approves one
+built-in `checker` for it in the same call, on the planner's task and half the delegate's token
+budget, and counts it with the tree's delegates. It starts only when the validation passed, by the
+command's exit status, and the delegate was not stopped or the turn cancelled. Otherwise the trail
+records it as not started. It works in the delegate's checkout under the same file labels, starts no
+delegate, is answered no question, and follows the driver's fixed review brief. Stopping the delegate
+stops it. Its report is held as a reference whatever its label, and nothing reads it: it starts no
+repair and no delegate, and changes neither the board nor where the work lands. Where no checker can
+be approved, the delegate still runs, on its whole budget, and the planner is told. A board
+task's remaining tokens cover the pair: both spends are charged to the task, and on a later attempt
+each is held to half of what remains. Where the thread
+the two share stops without handing anything back, the trail records that no review came back.
+
+`verified-by: bravebot_agent::turn::a_repair_that_passes_the_validation_finishes_the_work`
+`verified-by: bravebot_agent::turn::a_failing_validation_is_repaired_the_bounded_times_and_left_incomplete`
+`verified-by: bravebot_agent::turn::a_checker_takes_half_of_the_builders_token_budget`
+`verified-by: bravebot_agent::turn::a_checker_that_spent_its_budget_is_said_to_have`
+`verified-by: bravebot_agent::turn::a_checker_whose_run_fails_is_told_and_the_passed_work_stays_finished`
+`verified-by: bravebot_agent::turn::a_board_task_and_its_checker_share_one_token_budget`
+`verified-by: bravebot_agent::turn::a_builder_stopped_before_its_checker_starts_has_none`
+`verified-by: bravebot_agent::turn::stopping_the_builder_stops_its_checker`
+`verified-by: bravebot_agent::turn::a_builder_whose_checker_is_refused_keeps_its_budget_and_says_so`
+`verified-by: bravebot_agent::turn::a_board_task_whose_checker_is_refused_says_so`
+`verified-by: bravebot_agent::turn::a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were`
+`verified-by: bravebot_core::policy::an_untrusted_run_is_approved_no_reviewer`
+
+## Waiting entries and handed references
+
+<a id="DELEGATE-78"></a>
+### DELEGATE-78: an entry may wait for an earlier one of the same call, and the driver starts it
+
+An entry of `each` with `after` ([AGENT-5](tools/spawn-agent.md#AGENT-5)) is not started by the
+call. The call names the entry it waits for by its position, which must be an earlier one, so no
+cycle can be written and no name can be unknown; anything else refuses the whole call. An entry
+waits for one other, and only for one of its own call.
+
+When the driver records the delegate it waits for as having finished, it starts the entry before
+asking the planner for anything. The end that starts an entry does not count toward `wake_after`
+([DELEGATE-17](#DELEGATE-17)): the planner is asked when the call's ends that start nothing reach
+the number, and waiting entries count among the call's delegates that have not ended. An entry
+dropped unstarted is not an end, and does not count either. The call's result says when the planner
+is asked again as [AGENT-3](tools/spawn-agent.md#AGENT-3) has it, counting the waiting entries
+among the call's delegates, and adds that an end which only starts an entry does not count.
+
+The start is an ordinary one. The entry's kind, tools, model, effort, budget and checkout are read
+from the call's own arguments, it passes the delegate gate then, it takes its number then, and its
+share of `total_budget` ([AGENT-11](tools/spawn-agent.md#AGENT-11)) was set aside when the call was
+made.
+Where the ceiling on running delegates is full ([DELEGATE-7](#DELEGATE-7)) the entry waits for one
+of the delegates of the run that made the call to end. Where none of them is working, the entry is
+not started, that run is told, and every entry waiting for it is dropped too.
+
+The delegate is given the report of the one it waited for in a message of its own, after its task,
+with the label the producing delegate's context gave it, as a task of a team is given its
+dependencies' reports ([DELEGATE-40](#DELEGATE-40)): a trusted report is shown with its label
+named, and any other is a reference. The report is never added to the task, and the driver reads
+nothing in it. The planner is still given every report as usual.
+
+When the driver starts a waiting entry it tells the planner in a notice of its own: the entry's
+number in `each`, its delegate's name, what it may spend and whether `total_budget` lowered that
+([AGENT-11](tools/spawn-agent.md#AGENT-11)), and what the call's answer says of an entry that
+started with it, such as what it was started without ([DELEGATE-33](#DELEGATE-33)) and what its
+checkout holds ([CHECKOUT-23](checkouts.md#CHECKOUT-23)).
+
+An entry whose definition gives its answer a shape may not wait, since it is one request that is
+given no earlier report ([DELEGATE-66](#DELEGATE-66)), and the call is refused. An entry of such a
+definition that does not wait may be waited for.
+
+A dependency that did not finish leaves the entry unstarted, and every entry waiting for that one,
+and the planner is told which in the driver's words. "Finished" is the driver's own record of how
+the run ended ([DELEGATE-37](#DELEGATE-37)). Waiting entries are likewise dropped, and said to be,
+when the turn is stopped, has no more tool calls, or has reached a limit a person gave the run.
+A turn that ends in an error does the same for every entry still waiting, one whose dependency has
+just finished included, so the conversation says which did not start.
+A turn does not end while an entry waits to be started. Waiting entries belong to the turn and are
+never saved with the session. None of this uses the swarm board, and it is the same with `swarm` on
+or off.
+
+**Why.** Without it a planner that wants one delegate after another spends a request at each end to
+read a report and make the next call, and copies the report into that call's words.
+
+`verified-by: bravebot_agent::turn::an_entry_after_a_delegate_that_answered_having_spent_its_bound_is_not_started`
+`verified-by: bravebot_agent::turn::an_entry_started_later_tells_the_planner_its_budget`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::entries_refused_beside_waiting_ones_are_named_by_number`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::an_answer_shaped_definition_that_waits_for_an_entry_is_refused_and_starts_none`
+`verified-by: bravebot_agent::turn::an_entry_after_another_starts_at_its_end_with_its_report_and_no_planner_request_between`
+`verified-by: bravebot_agent::turn::an_entry_after_a_delegate_that_did_not_finish_is_not_started_and_the_planner_is_told`
+`verified-by: bravebot_agent::turn::a_waiting_entry_the_ceiling_refuses_starts_when_a_place_frees`
+`verified-by: bravebot_agent::turn::a_waiting_entry_the_ceiling_refuses_with_none_working_is_not_started_and_its_run_is_told`
+`verified-by: bravebot_agent::turn::a_fan_out_of_validated_builders_fires_the_checkout_hook_for_each_checkout`
+`verified-by: bravebot_agent::turn::an_entry_started_later_tells_the_planner_its_number_and_what_it_was_started_without`
+`verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_once_the_run_has_reached_its_limit`
+`verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_with_too_little_of_the_time_limit_left`
+`verified-by: bravebot_agent::turn::a_waiting_entry_is_not_started_once_the_run_has_no_tool_calls_left`
+`verified-by: bravebot_agent::turn::a_stop_as_a_delegate_ends_starts_nothing_that_waited_for_it`
+`verified-by: bravebot_agent::turn::an_end_that_released_an_entry_does_not_count_towards_wake_after`
+`verified-by: bravebot_agent::turn::a_dropped_entry_does_not_count_towards_wake_after`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_call_with_a_waiting_entry_says_when_the_planner_is_asked_again_from_its_count`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::an_entry_after_anything_but_an_earlier_entry_is_refused_and_starts_none`
+`verified-by: bravebot_agent::tools::tests::delegate_offers::a_waiting_entry_is_not_started_or_checked_out_and_keeps_its_share`
+
+<a id="DELEGATE-79"></a>
+### DELEGATE-79: a delegate holds the references its parent handed it, under names of its own, and is not told where they came from
+
+Each delegate a `spawn_agent` call starts holds every reference the call names in `references`
+([AGENT-13](tools/spawn-agent.md#AGENT-13)), a waiting entry's delegate
+([DELEGATE-78](#DELEGATE-78)) included. It holds the parent's slot itself under a name minted in its
+own conversation, not a copy. The bytes, the label, the file the slot stands for, where an answer
+about it may be written and whether it may be an effect's input are the parent's. A handed slot is
+not command output for the delegate, so releasing what a command printed stays with the run that
+ran it.
+
+After its task the delegate is told, for each, its name, "reference N of M that your parent handed
+you", its size, its label and whether it is a file or a picture. It is never told the parent's name
+for the slot, its origin or its path, and a refusal about where an answer may go says "a file your
+parent named".
+
+A kernel gate accepts the ids before any delegate starts. It refuses a private id, a context that
+has met untrusted content, more than `MOST_TEAM_REFERENCES` (8) ids, one named twice, and an id
+under which the parent holds no content, such as a processor's choice or a directory. One bad id
+starts no delegate and hands over nothing, and the refusal names its position. The gate reads what
+kind of slot an id names and no byte of it.
+
+A file the parent holds but has not read is read at the call, into the parent's slot, under the
+rules any read of a slot goes through. The person's line for the call says which files were read,
+whether or not a delegate then started, including those read before a later reference could not
+be.
+
+A delegate that would work in a checkout, by `isolation` or by its definition, is not handed
+references and the call is refused: a handed file is a file of the working directory. Nor is one
+whose definition gives its answer a shape ([DELEGATE-66](#DELEGATE-66)), since it is one request
+that holds no reference.
+
+A delegate reads and writes through a handed reference as it would one of its own, and may hand it on
+to a delegate of its own on the same terms.
+
+**Why.** A parent working in a directory nobody vouched for holds references and no filenames.
+Without the handover the delegate has to list and read its way back to the same file, which costs
+rounds and tokens and can end at a different one.
+
+**Why the slot is shared.** A copy keeps a label and text, which is why a message between tasks
+refuses a picture and an unread file ([DELEGATE-45](#DELEGATE-45)). A parent hands over files, and
+the delegate has to hold them as files.
+
+`verified-by: bravebot_core::policy::a_reference_is_handed_to_a_delegate_without_saying_where_it_came_from`
+`verified-by: bravebot_core::slot::a_handed_slot_is_the_same_bytes_with_the_same_restrictions_under_a_new_name`
+`verified-by: bravebot_core::slot::a_handed_slot_is_not_command_output_and_an_unread_one_is_not_handed`
+`verified-by: bravebot_agent::turn::a_delegate_reads_the_reference_it_was_handed_and_is_not_told_the_files_name`
+`verified-by: bravebot_agent::turn::a_delegate_reads_and_writes_through_the_reference_it_was_handed`
+`verified-by: bravebot_agent::turn::a_delegate_hands_a_reference_on_to_a_delegate_of_its_own`
+`verified-by: bravebot_agent::turn::an_entry_that_waits_is_handed_the_references_of_its_call`
+`verified-by: bravebot_agent::turn::a_call_that_cannot_hand_its_references_starts_no_delegate`
+`verified-by: bravebot_agent::turn::a_definition_asking_for_a_checkout_cannot_be_handed_references`
+`verified-by: bravebot_agent::turn::an_answer_shaped_definition_cannot_be_handed_references`
+`verified-by: bravebot_agent::turn::a_hand_over_that_fails_partway_names_the_files_it_had_read`
+
+## A check after a delegate
+
+<a id="DELEGATE-80"></a>
+### DELEGATE-80: the person may give a definition a check to run after its delegates
+
+The `delegateChecks` setting maps a definition's name to a program and its arguments, such as
+`{"fixer": ["make", "test"]}`. It is read from `~/.bravebot/settings.json` and the file
+`--settings` names only. A project or local file's is ignored and reported. An entry that is not a
+list of strings with a non-blank first word refuses the delegate, and the person is told. A
+definition with no entry has no check: nothing is run after its delegates and nothing is recorded.
+
+**Why.** The entry names a program the driver runs, so a checkout's file would be choosing it.
+
+`verified-by: bravebot_config::settings::delegate_checks_are_the_persons_and_an_unusable_entry_is_kept_as_unusable`
+`verified-by: bravebot_config::lib::delegate_checks_reach_the_configuration`
+`verified-by: bravebot_agent::delegate_checks::an_entry_that_cannot_be_used_starts_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_definition_with_no_entry_is_not_checked`
+
+<a id="DELEGATE-81"></a>
+### DELEGATE-81: the check is run and its result is told and recorded, and nothing is chosen by it
+
+When a delegate whose definition has a check ends, the driver runs the check as a `run` call of that
+delegate at its workspace root: the same rules, confinement and confirmer, so a delegate that holds
+no `run` and a check the person refuses give no result. Every argument is quoted. A delegate the
+person or the planner stopped is not checked, and where it still reports, the check is reported as
+giving no result. One whose turn was stopped is not checked either. A definition that names another
+program's agent ([WORKER-8](external-workers.md#WORKER-8)) is not checked, and the person is told. A delegate that ends with
+an error instead of a report, such as a model request the service refused, is not checked either:
+nothing is run, and no sentence, event or line is written for it. A definition that declares an
+answer shape is not checked, and the person is told. The check is accounted for as any call of the delegate
+is: it is counted among the commands it ran ([GROUND-1](grounding.md#GROUND-1)), a checkout it ran in
+is kept ([CHECKOUT-15](checkouts.md#CHECKOUT-15)), and as the last command that ran it is what the
+failed-command loop reads ([OPEN-1](open-loops.md#OPEN-1)).
+
+Only how the check ended is read ([RUN-13](tools/run.md#RUN-13)). Besides that accounting it goes
+three places: a fixed sentence before the delegate's report, for the planner and the person; a
+`delegate_check` event in the trail; and, where the check ran to its end, one line holding the
+definition's name, the model and `pass`, appended to `delegate-outcomes/` under the person's state
+directory for the working directory. No incognito session writes the line. What the check prints
+is shown to the person as any command's output is, and reaches no planner and no record.
+
+What the person types beside their answer to the check's prompt
+([PROMPT-12](prompting.md#PROMPT-12)) is given to the planner that started the delegate, after its
+report.
+
+The record holds one model, so two runs write no line. One is a delegate that a skill moved to
+another model ([SKILL-15](skills.md#SKILL-15)), which ran on two; the sentence and the event name the
+model it finished on. The other is a delegate answered by a model other than the one it was asked to
+run on, whether a call, a definition or the spawning turn named it
+([DELEGATE-22](#DELEGATE-22)).
+
+**It starts no other attempt and picks no model.** The check runs code the delegate and the checkout
+may have written, so whether it exits zero is something a file nobody vouched for can set.
+[RUN-13](tools/run.md#RUN-13) lets that be said in the driver's words. It does not let it decide
+what the driver does next, which is what [HOOK-6](hooks.md#HOOK-6) refuses a hook for the same
+reason and [LABEL-5](labels.md#LABEL-5) refuses in general. A list of models tried in turn until the
+check passes is therefore not built. Nothing reads the record back.
+
+`verified-by: bravebot_agent::delegate_checks::a_failed_check_is_told_and_recorded_and_starts_nothing_else`
+`verified-by: bravebot_agent::delegate_checks::a_check_that_exits_zero_is_recorded_as_passed`
+`verified-by: bravebot_agent::delegate_checks::what_a_check_prints_changes_no_verdict_and_reaches_no_model`
+`verified-by: bravebot_agent::delegate_checks::the_record_names_the_model_the_delegate_ran_on`
+`verified-by: bravebot_agent::delegate_checks::a_check_the_person_refuses_records_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_record_that_cannot_be_written_is_told_and_keeps_the_report`
+`verified-by: bravebot_agent::delegate_checks::a_check_that_does_not_run_to_its_end_records_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_checkout_only_the_check_ran_in_is_kept_and_the_check_is_counted`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_that_may_not_run_programs_has_no_check_result`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_the_person_stopped_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_the_planner_stopped_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_that_ends_in_an_error_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::the_check_runs_at_the_root_after_the_delegate_ran_elsewhere`
+`verified-by: bravebot_agent::external_worker::a_workers_delegate_check_refuses_it_or_is_said_not_to_apply`
+`verified-by: bravebot_agent::delegate_checks::what_a_check_prints_is_shown_to_the_person`
+`verified-by: bravebot_agent::delegate_checks::a_note_typed_at_the_check_reaches_the_planner`
+`verified-by: bravebot_agent::delegate_checks::a_check_a_rule_allows_runs_with_no_prompt`
+`verified-by: bravebot_agent::delegate_checks::a_cancelled_turn_checks_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_pass_from_a_substituted_model_is_not_recorded`
+`verified-by: bravebot_agent::delegate_checks::a_substitute_for_an_inherited_model_is_not_recorded`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_a_skill_moved_to_another_model_is_not_recorded`
+`verified-by: bravebot_agent::delegate_checks::a_definition_with_a_declared_answer_is_not_checked`
+`verified-by: bravebot_agent::delegate_checks::a_delegate_in_a_checkout_is_checked_there_and_recorded_for_the_repository`
+`verified-by: bravebot_agent::delegate_checks_incognito::an_incognito_session_checks_a_delegate_and_records_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_check_is_written_as_a_line_of_quoted_words`
+`verified-by: bravebot_agent::delegate_checks::outcomes_recorded_at_once_are_all_kept`
+`verified-by: bravebot_agent::delegate_checks::roots_whose_readable_names_collide_have_separate_records`
+`verified-by: bravebot_agent::delegate_checks::a_root_that_is_not_utf8_has_a_record_apart_from_its_lossy_lookalike`
+`verified-by: bravebot_agent::delegate_checks::the_record_is_readable_by_its_owner_only`
+
+<a id="DELEGATE-82"></a>
+### DELEGATE-82: the person may name an organization of delegates, and a run held to it starts no others
+
+The `organizations` setting maps a name to `agents`, a list of delegate definitions and built-in
+kinds, and an optional `maxRunning`, a whole number above zero. It is read from
+`~/.bravebot/settings.json` and the file `--settings` names only. A project or local file's is
+ignored and reported. `--organization <name>` holds a one-shot run to an entry
+([CLI-49](cli.md#CLI-49)).
+
+A held run, and every delegate of it, has only the listed definitions and kinds. A call naming
+another is refused as a call naming no definition is. `maxRunning` lowers the number of delegates
+that may run at once and never raises it. A name that is not defined, an entry that is not of the
+shape above, a name that a record cannot hold (more characters than a word of
+[CLI-49](cli.md#CLI-49) may have, or a control or invisible character), and a listed name that
+matches no definition or kind the run's planner may start (a
+`mode: primary` definition is one it may not, [ADDRESS-14](addressing-a-definition.md#ADDRESS-14))
+are refused before any request is made. The last is not read as a shorter list, since the run would be recorded as an
+organization it was not.
+
+**Why.** A person comparing two arrangements of delegates needs each run to have used the one it is
+labelled with. The list comes from the person's own files and narrows what the run already had, so
+it grants nothing.
+
+`verified-by: bravebot_config::settings::organizations_are_the_persons_and_an_unusable_entry_is_kept_as_unusable`
+`verified-by: bravebot_agent::turn::an_organization_only_lowers_the_running_bound`
+`verified-by: bravebot_agent::swarm_record::a_run_held_to_one_running_delegate_refuses_a_second_beside_it`
+`verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
+`verified-by: bravebot_agent::swarm_record::a_delegate_of_a_held_run_is_refused_a_delegate_outside_the_organization`
+`verified-by: bravebot_cli::organizations::a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request`
+
+<a id="DELEGATE-83"></a>
+### DELEGATE-83: a run held to an organization is recorded from its start
+
+A held run writes a swarm run record ([DELEGATE-64](#DELEGATE-64)) whether or not swarm mode is on
+and whether or not it starts a delegate. The record is made before the first request and holds an
+`organization` line with the name the person typed, and a `request` or `spend` line under the
+delegate `planner` for what the run itself spends. The run says the record's id, or that no record
+could be written. An incognito session writes none.
+
+Nothing reads the record while the run goes on, and no run selects an organization from a record.
+[CLI-49](cli.md#CLI-49) prints a recommendation from what the person confirmed.
+
+**Not built.** Running two organizations on one task at once, and choosing or retrying one by a
+check's result, are not built. A check's exit status can be set by code a delegate or the checkout
+wrote, and [HOOK-6](hooks.md#HOOK-6), [LABEL-5](labels.md#LABEL-5) and
+[LOOP-19](loop.md#LOOP-19) refuse deciding what the driver does next from it
+([DELEGATE-81](#DELEGATE-81)).
+
+`verified-by: bravebot_agent::swarm_record::a_held_runs_check_of_a_server_list_is_a_request_line_under_planner`
+`verified-by: bravebot_agent::swarm_record::a_run_held_to_an_organization_starts_only_its_delegates_and_is_recorded`
+`verified-by: bravebot_agent::swarm_record::a_held_runs_own_processor_call_is_a_request_line_under_planner`
+`verified-by: bravebot_agent::swarm_record::a_held_run_with_swarm_off_takes_no_replay`
+`verified-by: bravebot_agent::organization_incognito::an_incognito_run_held_to_an_organization_writes_no_record`
+`verified-by: bravebot_cli::organizations::two_organizations_are_recorded_and_compared_with_a_recommendation`
 
 ## Known costs
+
+- **An entry that waits for an isolated worker does not see the worker's files.** Each checkout is
+  made from the working directory, and a worker's changes stay in its own checkout until they are
+  applied. The waiting delegate has the worker's report and not its files.
 
 - **A goal is judged from the delegate's transcript and counts, not from the world.** The judge
   cannot run a command or open a file, so a condition the transcript can never show ("the code is
@@ -4051,15 +4446,9 @@ delegate is lost if the session ends, which is not a resume: a delegate that exi
   and the person hears so afterwards. Checking first would mean the driver holding the endpoint's
   roster, which only the interface fetches.
 
-- **A parent cannot hand a reference to a delegate it starts.** A parent working in a directory
-  nobody vouched for holds references and no filenames, and `spawn_agent` has no argument for
-  passing one on: quarantines do not cross, so a name from one would resolve to nothing or, worse,
-  to something else. A delegate has to list and read its way to the same file itself, which costs a
-  round and the tokens of a listing. Sharing one quarantine between the two would fix that and
-  would put a second place for every reference to resolve, which is the more expensive mistake.
-  Between the tasks of one board a message does carry references ([DELEGATE-45](#DELEGATE-45)),
-  by copying the slot into the receiver's quarantine under a name minted there, so the quarantines
-  stay apart. A parent and the delegate it starts have no such message.
+- **A delegate tells handed references apart by their order.** A handed reference carries no name,
+  since the name it had may be a file's, so a task that hands over more than one has to say what each
+  is for by its position ([DELEGATE-79](#DELEGATE-79)).
 
 - **A reference from a sender that met untrusted content is accepted by a gate that accepts a
   fallen context.** The gate that accepts a reference for a tool refuses such a context, because

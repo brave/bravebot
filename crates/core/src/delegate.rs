@@ -224,7 +224,7 @@ impl std::fmt::Display for Kind {
 ///
 /// `spawn_agent` is not here. Whether a delegate may delegate is a question about where it sits,
 /// not about what it is, so it is answered by the turn's depth figure ([`Tree::depth_ceiling`]) rather than by name.
-pub const NEVER_DELEGATED: [&str; 15] = [
+pub const NEVER_DELEGATED: [&str; 16] = [
     "team_board",
     "ask_user",
     "request_path",
@@ -237,6 +237,7 @@ pub const NEVER_DELEGATED: [&str; 15] = [
     "image_generate",
     "vet_content",
     "remember",
+    "remember_ctr",
     "recall",
     "propose_rule",
     "set_link",
@@ -391,6 +392,9 @@ pub struct Definition {
     /// with no round to judge (DELEGATE-66). A later definition of the same name that names none
     /// keeps the one it replaced.
     goal: Option<String>,
+    /// The command its delegate's work is validated by, where the person's own definition file
+    /// declared one (DELEGATE-74). `None` is an ordinary delegate.
+    validation: Option<Validation>,
     /// The shape its delegate's answer is read by, as the canonical text of one shape in the
     /// SERVERS-33 grammar, where the person's own definition file declared one (DELEGATE-65).
     ///
@@ -405,6 +409,11 @@ pub struct Definition {
     /// Taken over with the body by a later definition of the same name, since a memory changes
     /// what a run knows and never what it may do.
     memory: bool,
+    /// Whether it keeps that memory as dated records (MEMORY-16), which a run under it is told.
+    ///
+    /// Set only beside `memory`, and taken over with the body as it is, since it chooses the
+    /// shape of a file and nothing a run may reach.
+    records: bool,
     /// Whether it asked for a delegate of it to be given a checkout of its own.
     ///
     /// Met with the one it replaced, as the kind is, so a later definition can add one and cannot
@@ -439,6 +448,9 @@ pub struct Definition {
     /// is in force. Never read by the kernel, so it decides nothing. A replacement carries its own
     /// file's keys and not those of the definition it replaced.
     unread: Vec<String>,
+    /// The declared external worker its delegate is, by alias, where its `acp:` line named one
+    /// (WORKER-7). Set only from the person's own definition.
+    worker: Option<String>,
     /// The standing part of what a delegate of this name is told about itself.
     ///
     /// Empty where the file had no body. Carried rather than read: the kernel never branches on
@@ -465,14 +477,17 @@ impl Definition {
             rounds: None,
             budget: None,
             goal: None,
+            validation: None,
             answer: None,
             memory: false,
+            records: false,
             checkout: false,
             by_person: true,
             by_planner: true,
             writes: Vec::new(),
             mcp_classes: Vec::new(),
             unread: Vec::new(),
+            worker: None,
             prompt: String::new(),
             origin: "built-in".to_string(),
         }
@@ -500,14 +515,17 @@ impl Definition {
             rounds: None,
             budget: None,
             goal: None,
+            validation: None,
             answer: None,
             memory: false,
+            records: false,
             checkout: false,
             by_person: true,
             by_planner: true,
             writes: Vec::new(),
             mcp_classes: Vec::new(),
             unread: Vec::new(),
+            worker: None,
             prompt: prompt.into(),
             origin: origin.into(),
         }
@@ -660,6 +678,35 @@ impl Definition {
         self
     }
 
+    /// The command its delegate's work is validated by, where it declares one and its delegate
+    /// is a `worker` working in a checkout with an answer of no fixed shape (DELEGATE-74).
+    ///
+    /// Held to those here rather than where it is set, so a definition a later one met down to
+    /// another kind carries none.
+    pub fn validation(&self) -> Option<&Validation> {
+        self.validation
+            .as_ref()
+            .filter(|_| self.kind == Kind::Worker && self.checkout && self.answer.is_none())
+    }
+
+    /// The validation its file declared, whether or not this definition can carry it.
+    pub fn declared_validation(&self) -> Option<&Validation> {
+        self.validation.as_ref()
+    }
+
+    /// Validate its delegate's work. The caller has held the declaration to a definition of the
+    /// person's own.
+    pub fn with_validation(mut self, validation: Validation) -> Self {
+        self.validation = Some(validation);
+        self
+    }
+
+    /// Drop the validation a file declared, for a source that may not declare one.
+    pub fn without_validation(mut self) -> Self {
+        self.validation = None;
+        self
+    }
+
     /// The canonical text of the shape its delegate's answer is read by, where the person's own
     /// definition declared one (DELEGATE-65).
     pub fn answer(&self) -> Option<&str> {
@@ -673,6 +720,19 @@ impl Definition {
         self
     }
 
+    /// The declared external worker its delegate is, by alias (WORKER-7).
+    pub fn worker(&self) -> Option<&str> {
+        self.worker.as_deref()
+    }
+
+    /// Hand its delegate's task to the declared worker `alias`. The caller has held this to a
+    /// definition of the person's own. It is started by the planner alone.
+    pub fn with_worker(mut self, alias: impl Into<String>) -> Self {
+        self.worker = Some(alias.into());
+        self.by_person = false;
+        self
+    }
+
     /// Whether a run under it keeps a memory.
     pub fn keeps_memory(&self) -> bool {
         self.memory
@@ -681,6 +741,17 @@ impl Definition {
     /// Keep a memory for runs under it. The caller has held the name to a slug.
     pub fn with_memory(mut self) -> Self {
         self.memory = true;
+        self
+    }
+
+    /// Whether the memory it keeps is one of dated records.
+    pub fn keeps_records(&self) -> bool {
+        self.records
+    }
+
+    /// Keep that memory as dated records. The caller has given it a memory.
+    pub fn with_records(mut self) -> Self {
+        self.records = true;
         self
     }
 
@@ -893,6 +964,227 @@ impl Definition {
             .map(String::as_str)
             .collect()
     }
+
+    /// The tools of `offered` that a run holding `held` keeps when this definition names its
+    /// tools: the ones whose gating capability is held, that the definition wrote (all of them
+    /// where it wrote none), and `spawn_agent` only where `may_delegate`.
+    ///
+    /// The one place this filter is written. [`crate::policy::Policy::address`] applies it to a
+    /// turn a person addressed, and the preview of a definition's tools reads it too, so what the
+    /// preview says is what the run keeps.
+    pub fn kept_of(
+        &self,
+        held: &CapabilitySet,
+        offered: &[&str],
+        may_delegate: bool,
+    ) -> Vec<String> {
+        offered
+            .iter()
+            .filter(|tool| {
+                gating_capability(tool).is_none_or(|needs| held.contains(&needs))
+                    && self
+                        .tools
+                        .as_deref()
+                        .is_none_or(|named| named.iter().any(|written| written == *tool))
+                    && (may_delegate || **tool != "spawn_agent")
+            })
+            .map(|tool| (*tool).to_string())
+            .collect()
+    }
+}
+
+/// Where a run under a definition writes (ADDRESS-15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WritesTo {
+    /// It holds no capability to write.
+    Nowhere,
+    /// The person's working directory.
+    WorkingDirectory,
+    /// A checkout of its own, which only a delegate is given.
+    OwnCheckout,
+}
+
+/// What one of the two runs of a definition is offered, and where it writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunPreview {
+    /// The tool names the run is offered, or can load and then call.
+    pub tools: Vec<String>,
+    pub writes: WritesTo,
+    /// Whether the run may write only the files its definition's `writes:` lines cover.
+    pub write_limited: bool,
+    /// Whether a run so limited can also have a program run, whose writes the limit does not
+    /// cover (DELEGATE-28): it holds `run`, or its definition declares a validation.
+    pub programs_unlimited: bool,
+}
+
+/// Tools a delegate cannot call, beyond [`NEVER_DELEGATED`]: they act on the person's session,
+/// not on the sub-task.
+pub const NOT_FOR_A_DELEGATE: [&str; 3] = ["advisor", "message_session", "propose_plan"];
+
+/// Why a tool is offered to one run of a definition and not to the other (ADDRESS-15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// The tool acts on the person's session, so no delegate is given it ([`NEVER_DELEGATED`],
+    /// [`NOT_FOR_A_DELEGATE`]).
+    SessionOnly,
+    /// The delegate works in a checkout of its own, where a language server is not called
+    /// (CHECKOUT-20).
+    OwnCheckout,
+    /// The definition declares an `answer:` shape, so its delegate is asked once and is given no
+    /// tools at all (DELEGATE-66).
+    AnswerShape,
+    /// The delegate is neither sent the tool nor can load it: the planner holds it back for
+    /// `load_tool` and has not loaded it. A delegate is sent its parent's list and cannot load
+    /// what only its parent holds back (DELEGATE-35).
+    HeldBack,
+    /// The tool is `load_tool`, and the delegate has nothing it can load with it (DELEGATE-35).
+    NothingToLoad,
+    /// The tool is of an MCP server declared to ask the person about every call, which a delegate
+    /// cannot do, so its call is refused (SERVERS-21).
+    AskedEveryCall,
+    /// Some other rule of the delegate's tool list leaves it out, such as a standing definition
+    /// narrowing the planner's list the delegate is sent.
+    NotOfferedToADelegate,
+}
+
+/// A tool one run is offered and the other is not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Difference {
+    pub tool: String,
+    /// Whether the person's direct run is offered it, which the delegated run is not. A tool only
+    /// the delegated run is offered has no reason and is `false`.
+    pub direct_only: bool,
+    pub why: Option<Why>,
+}
+
+/// What `/agent <name> details` says: the two runs of one definition side by side (ADDRESS-15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Details {
+    pub name: String,
+    pub kind: Kind,
+    pub origin: String,
+    pub direct: RunPreview,
+    /// `None` where the definition is for a person alone, so a planner cannot start it, and where
+    /// the kernel would refuse to start it now, such as under a standing definition whose
+    /// `spawns:` line does not name it.
+    pub delegated: Option<RunPreview>,
+    pub differences: Vec<Difference>,
+    /// The aliases of servers a run holds whose tool list nobody has been asked about yet, so the
+    /// lists above leave their tools out. Set by the caller, which reads the session's servers.
+    pub unsettled_servers: Vec<String>,
+}
+
+impl Definitions {
+    /// What a definition's direct and delegated runs are offered, and what each holds.
+    ///
+    /// The two name lists and the two held sets are the ones the runs themselves are given,
+    /// computed by the caller from the same functions a run uses, so this holds no copy of what a
+    /// run is offered. What it adds is the reason for each difference, read from
+    /// [`NEVER_DELEGATED`], [`NOT_FOR_A_DELEGATE`], the definition's answer shape, its checkout,
+    /// `held_back`, the tools the planner holds back for `load_tool` and has not loaded, and
+    /// `asked_every_call`, the tools of servers that ask about every call; and where each run
+    /// writes. A run that may write files or run programs writes: in a
+    /// checkout of its own where it is given one, else in the working directory.
+    ///
+    /// Reads names and sets only. It starts nothing, contacts nothing and grants nothing
+    /// (ADDRESS-6, ADDRESS-15). `None` where no definition a person may address goes by `name`.
+    pub fn details(
+        &self,
+        name: &str,
+        direct_tools: Vec<String>,
+        direct_held: &CapabilitySet,
+        delegated: Option<(Vec<String>, CapabilitySet)>,
+        held_back: &[String],
+        asked_every_call: &[String],
+    ) -> Option<Details> {
+        let definition = self
+            .get(name)
+            .filter(|definition| definition.startable_by_person())?;
+        let writes_of = |capabilities: &CapabilitySet, own_checkout: bool| match (
+            capabilities.contains(&Capability::FileWrite)
+                || capabilities.contains(&Capability::ShellExec),
+            own_checkout,
+        ) {
+            (false, _) => WritesTo::Nowhere,
+            (true, true) => WritesTo::OwnCheckout,
+            (true, false) => WritesTo::WorkingDirectory,
+        };
+        let direct = RunPreview {
+            tools: direct_tools,
+            // The person's own turn takes no checkout and no `writes:` limit (ADDRESS-8).
+            writes: writes_of(direct_held, false),
+            write_limited: false,
+            programs_unlimited: false,
+        };
+        let answers_once = definition.answer().is_some();
+        let in_checkout = definition.asks_for_checkout();
+        let delegated = delegated.map(|(tools, held)| {
+            let write_limited = !answers_once && !definition.write_limits().is_empty();
+            RunPreview {
+                tools,
+                // A delegate with an answer shape is asked once and cannot write (DELEGATE-66).
+                writes: if answers_once {
+                    WritesTo::Nowhere
+                } else {
+                    writes_of(&held, in_checkout)
+                },
+                write_limited,
+                programs_unlimited: write_limited
+                    && (held.contains(&Capability::ShellExec) || definition.validation().is_some()),
+            }
+        });
+        let reason = |tool: &str| {
+            if answers_once {
+                Why::AnswerShape
+            } else if NEVER_DELEGATED.contains(&tool) || NOT_FOR_A_DELEGATE.contains(&tool) {
+                Why::SessionOnly
+            } else if tool == "lsp" && in_checkout {
+                Why::OwnCheckout
+            } else if asked_every_call.iter().any(|asked| asked == tool) {
+                Why::AskedEveryCall
+            } else if held_back.iter().any(|held| held == tool) {
+                Why::HeldBack
+            } else if tool == "load_tool" {
+                Why::NothingToLoad
+            } else {
+                Why::NotOfferedToADelegate
+            }
+        };
+        let mut differences = Vec::new();
+        if let Some(delegated) = &delegated {
+            for tool in direct
+                .tools
+                .iter()
+                .filter(|tool| !delegated.tools.contains(tool))
+            {
+                differences.push(Difference {
+                    tool: tool.clone(),
+                    direct_only: true,
+                    why: Some(reason(tool)),
+                });
+            }
+            for tool in delegated
+                .tools
+                .iter()
+                .filter(|tool| !direct.tools.contains(tool))
+            {
+                differences.push(Difference {
+                    tool: tool.clone(),
+                    direct_only: false,
+                    why: None,
+                });
+            }
+        }
+        Some(Details {
+            name: definition.name().to_string(),
+            kind: definition.kind(),
+            origin: definition.origin().to_string(),
+            direct,
+            delegated,
+            differences,
+            unsettled_servers: Vec::new(),
+        })
+    }
 }
 
 /// What [`Definitions::insert`] did with a definition.
@@ -916,6 +1208,10 @@ pub enum Admitted {
 /// parts moved rather than a sentence about it. [`Admitted::Narrowed`] is answered only where one
 /// of them did, so a value of this always has something to say.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says whether one separate part of a definition was cut, and any of them may be"
+)]
 pub struct Narrowing {
     /// The kind the file named.
     pub named: Kind,
@@ -945,6 +1241,9 @@ pub struct Narrowing {
     /// The capability classes it is held to that its own file did not name, because the one it
     /// replaced did (SERVERS-34).
     pub mcp_classes_held_to: Vec<String>,
+    /// Whether the merged definition can no longer carry a validation one of the two declared,
+    /// as where it is loaded as a kind that is no `worker` (DELEGATE-74).
+    pub validation_dropped: bool,
     /// Where the definition that cut it down came from.
     pub replaced: String,
 }
@@ -1039,6 +1338,10 @@ impl Definitions {
     /// claim one would be a file renaming the narrowest kind to the widest, and a planner
     /// choosing the narrowest thing that can do the job would be choosing from a list whose order
     /// had stopped being true.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one gate, with each of its refusals written in order"
+    )]
     pub fn insert(&mut self, mut definition: Definition) -> Admitted {
         if !Self::may_be_named(&definition.name) {
             return Admitted::Refused;
@@ -1105,11 +1408,19 @@ impl Definitions {
             (Some(asked), Some(held)) => Some(asked.min(held)),
             (asked, held) => asked.or(held),
         };
+        // A replacement cannot turn a worker back into a delegate of this program, or swap one
+        // worker for another.
+        definition.worker = existing.worker.take().or(definition.worker);
         if definition.answer.is_none() {
             definition.answer = existing.answer.take();
         }
         if definition.goal.is_none() {
             definition.goal = existing.goal.take();
+        }
+        // Kept, as a goal is: a replacement that could drop it would turn an incomplete run into a
+        // completed one.
+        if definition.validation.is_none() {
+            definition.validation = existing.validation.take();
         }
         definition.kind = loaded;
         definition.writes = writes;
@@ -1117,7 +1428,13 @@ impl Definitions {
         definition.tools = tools;
         definition.servers = servers;
         definition.spawns = meet(definition.spawns.as_deref(), existing.spawns.as_deref());
-        definition.checkout |= existing.checkout;
+        // A worker is given no checkout: it writes nothing in the workspace.
+        definition.checkout =
+            definition.worker.is_none() && (definition.checkout || existing.checkout);
+        // Asked once the kind, the checkout and the shape are the merged ones, which decide
+        // whether the validation kept above can still apply.
+        let validation_dropped =
+            definition.declared_validation().is_some() && definition.validation().is_none();
         definition.by_person =
             crate::policy::a_replacement_keeps_a_use(existing.by_person, definition.by_person);
         definition.by_planner =
@@ -1132,6 +1449,7 @@ impl Definitions {
             && !no_longer_for_a_planner
             && writes_confined_to.is_empty()
             && mcp_classes_held_to.is_empty()
+            && !validation_dropped
         {
             return Admitted::AsWritten;
         }
@@ -1145,6 +1463,7 @@ impl Definitions {
             no_longer_for_a_planner,
             writes_confined_to,
             mcp_classes_held_to,
+            validation_dropped,
             replaced,
         })
     }
@@ -1276,6 +1595,7 @@ impl Definitions {
                 cleared.push(entry.name.clone());
             }
             entry.memory = false;
+            entry.records = false;
         }
         cleared
     }
@@ -1401,6 +1721,82 @@ impl DelegateId {
 /// `parse` refuses zero. The word is not `d` and digits, so it is never read back as a delegate's
 /// number.
 pub const TURN_NUMBER: &str = "turn";
+
+/// The most repair rounds a `repairs:` line may allow (DELEGATE-74).
+pub const MOST_REPAIRS: u8 = 5;
+
+/// The repair rounds a definition with a `validate:` line and no `repairs:` line allows.
+pub const DEFAULT_REPAIRS: u8 = 2;
+
+/// The fixed validation a definition declares for its delegate's work (DELEGATE-74): one command
+/// line and the most times a failure of it sends the delegate back.
+///
+/// Every field is read from the person's own definition file before the delegate starts, and
+/// nothing a model writes reaches one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Validation {
+    command: String,
+    repairs: u8,
+}
+
+impl Validation {
+    /// `None` where the command is empty, longer than [`MOST_GOAL_CHARS`] characters or more
+    /// than one line, or `repairs` is over [`MOST_REPAIRS`].
+    pub fn new(command: &str, repairs: u8) -> Option<Self> {
+        let command = command.trim();
+        (is_a_goal(command) && !command.contains(['\n', '\r']) && repairs <= MOST_REPAIRS).then(
+            || Self {
+                command: command.to_string(),
+                repairs,
+            },
+        )
+    }
+
+    /// The command line, as `run` takes one.
+    pub fn command(&self) -> &str {
+        &self.command
+    }
+
+    /// The most times a failed validation sends the delegate back.
+    pub fn repairs(&self) -> u8 {
+        self.repairs
+    }
+}
+
+/// How one validated delegate's work ended. Read off process statuses and counts alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValidationEnded {
+    /// The command succeeded on the delegate's last answer.
+    Passed,
+    /// The command failed on the last answer and no repair round was left.
+    OutOfRepairs,
+    /// The command failed and the delegate had no round or no budget left to repair it.
+    OutOfRounds,
+    /// The command did not run to an exit status: declined, refused, not started, past its
+    /// deadline or cancelled.
+    NotRun,
+    /// The delegate's run ended without handing back a result, so no pass was seen. The command
+    /// may have run and failed in an earlier round.
+    RunEnded,
+}
+
+impl ValidationEnded {
+    /// Whether the work passed. Everything else is an incomplete run.
+    pub fn passed(self) -> bool {
+        self == Self::Passed
+    }
+
+    /// Fixed words for the audit trail.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Passed => "validation passed",
+            Self::OutOfRepairs => "incomplete: validation failed with no repair round left",
+            Self::OutOfRounds => "incomplete: validation failed with no round or budget left",
+            Self::NotRun => "incomplete: the validation command did not run to an exit status",
+            Self::RunEnded => "incomplete: the run ended before the validation passed",
+        }
+    }
+}
 
 /// The most characters a delegate's goal may hold, as a task is held (DELEGATE-70).
 pub const MOST_GOAL_CHARS: usize = 4_000;
@@ -1645,7 +2041,8 @@ impl std::fmt::Debug for Tree {
     }
 }
 
-/// Why a delegate the gate approved was not started, because of the checkout it was to run in.
+/// Why a delegate the gate approved was not started, because of the checkout it was to run in or
+/// of what its definition cannot be given.
 ///
 /// A fixed category chosen by the driver where it refuses, so the trail says which refusal it was
 /// without holding the sentence the planner was told. A directory a person opened is the only
@@ -1660,6 +2057,15 @@ pub enum CheckoutRefusal {
     AlreadyInCheckout,
     /// The sandbox mode is `read-only`, and a checkout writes an entry into the repository.
     ReadOnlySandbox,
+    /// The call hands references, which name what is in the working directory and not in a
+    /// checkout of it.
+    HandedReferences,
+    /// The call hands references or an earlier report to a definition that gives its answer a
+    /// shape, which is one request that holds neither (DELEGATE-66).
+    AnswerShape,
+    /// The call hands references or an earlier report to a definition that runs another
+    /// program's agent, which is sent its instructions and the task alone (WORKER-9).
+    ExternalWorker,
     /// The directory for checkouts would sit inside the working directory.
     InsideWorkingDirectory,
     /// A directory opened beside the working directory holds the working directory.
@@ -1681,6 +2087,9 @@ impl CheckoutRefusal {
             Self::Reader => "reader-has-no-checkout",
             Self::AlreadyInCheckout => "already-in-a-checkout",
             Self::ReadOnlySandbox => "read-only-sandbox",
+            Self::HandedReferences => "handed-references",
+            Self::AnswerShape => "answer-shape",
+            Self::ExternalWorker => "external-worker",
             Self::InsideWorkingDirectory => "inside-working-directory",
             Self::OpenedHoldsWorkingDirectory(_) => "opened-directory-holds-working-directory",
             Self::OpenedHoldsCheckouts(_) => "opened-directory-holds-checkouts",
@@ -1698,12 +2107,22 @@ impl CheckoutRefusal {
     }
 }
 
+/// What the reviewer of validated work is told about itself (DELEGATE-77). Fixed text: nothing
+/// the reviewed delegate wrote or read is part of it.
+pub const REVIEW_BRIEF: &str = "Another delegate was given the task below and worked in the \
+    checkout you are in, and its work passed the validation command. Review that work against the \
+    task: read what changed, and report what is wrong or missing. Change no file.";
+
 /// What the driver fixed about one delegate before it ran.
 ///
 /// Only [`crate::policy::Policy::before_delegate`] constructs one, and nothing here can widen it
 /// afterwards. The delegate never sees this value: what reaches it is a prompt chosen by its
 /// kind, a task, and a tool list derived from the capabilities recorded here.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts the kernel fixed about one delegate, none of which implies another"
+)]
 pub struct DelegateSpec {
     id: DelegateId,
     kind: Kind,
@@ -1734,12 +2153,16 @@ pub struct DelegateSpec {
     prompt: String,
     /// Whether the definition that selected it keeps a memory.
     memory: bool,
+    /// Whether that memory is one of dated records.
+    records: bool,
     /// Whether the definition that selected it gives it a checkout of its own, whatever the call
     /// asked.
     checkout: bool,
     /// The shape its definition gives its answer, as canonical text, where it gives one. Such a
     /// delegate is one request with no tools and no servers (DELEGATE-66).
     answer: Option<String>,
+    /// The external worker this delegate is, by alias (WORKER-7).
+    worker: Option<String>,
     /// The limits on the files it may write, read by the run that started it: those of every
     /// delegate above it and those of its own definition (DELEGATE-28).
     writes: Vec<Permissions>,
@@ -1765,6 +2188,12 @@ pub struct DelegateSpec {
     /// definition in the trusted set, and read by nothing that can write it: no method of the spec
     /// is reachable from the delegate's tools, and nothing it reads is parsed for one.
     goal: Option<String>,
+    /// The fixed validation of its work, from its definition alone (DELEGATE-74). No call sets
+    /// one, and a delegate that carries one is judged against no goal.
+    validation: Option<Validation>,
+    /// Whether the driver's call of its validation line holds `run`, which the delegate itself
+    /// does not (DELEGATE-75).
+    lends_a_run: bool,
     /// The place it holds in its tree, and through it the tree, which is the one the delegates it
     /// spawns draw on.
     ///
@@ -1807,8 +2236,10 @@ impl DelegateSpec {
             spawns: definition.spawns().map(<[String]>::to_vec),
             prompt: definition.prompt().to_string(),
             memory: definition.keeps_memory(),
+            records: definition.keeps_records(),
             checkout: definition.asks_for_checkout(),
             answer: definition.answer().map(str::to_string),
+            worker: definition.worker().map(str::to_string),
             writes: Vec::new(),
             mcp_classes: Vec::new(),
             task: task.into(),
@@ -1819,8 +2250,10 @@ impl DelegateSpec {
             lowered_by_total: false,
             goal: definition
                 .goal()
-                .filter(|_| definition.answer().is_none())
+                .filter(|_| definition.answer().is_none() && definition.validation().is_none())
                 .map(str::to_string),
+            validation: definition.validation().cloned(),
+            lends_a_run: false,
             place: std::sync::Arc::new(place),
             holds: Confidentiality::Public,
         }
@@ -1829,6 +2262,26 @@ impl DelegateSpec {
     pub(crate) fn holding(mut self, held: Confidentiality) -> Self {
         self.holds = held;
         self
+    }
+
+    /// Lend `run` to the driver's call of its validation line. Set by the kernel from its own
+    /// comparison of capability sets (DELEGATE-75).
+    pub(crate) fn lending_a_run(mut self, lends: bool) -> Self {
+        self.lends_a_run = lends;
+        self
+    }
+
+    pub(crate) fn lends_a_run(&self) -> bool {
+        self.lends_a_run
+    }
+
+    /// What the driver's call of its validation line holds: the delegate's own set, and `run`
+    /// where that was lent to the call (DELEGATE-75).
+    pub fn validation_call_holds(&self) -> CapabilitySet {
+        self.capabilities
+            .iter()
+            .chain(self.lends_a_run.then_some(Capability::ShellExec))
+            .collect()
     }
 
     /// Record the capabilities its definition asks for that the run starting it does not hold, so
@@ -1924,6 +2377,24 @@ impl DelegateSpec {
     /// so a list further down can shorten what is above it and never lengthen it (DELEGATE-30).
     pub(crate) fn spawning_within(mut self, above: Option<&[String]>) -> Self {
         self.spawns = meet(self.spawns.as_deref(), above);
+        self
+    }
+
+    /// Take half of this delegate's token budget for the reviewer of its work, leaving it the
+    /// rest, so the pair spends no more than the one was approved for (DELEGATE-77). `None` where
+    /// it has no budget. A budget of one token leaves none to lend, which the gate refuses.
+    pub fn lend_to_a_reviewer(&mut self) -> Option<u64> {
+        let budget = self.budget?;
+        self.budget = Some(budget - budget / 2);
+        Some(budget / 2)
+    }
+
+    /// Make this the reviewer of another delegate's work (DELEGATE-77): the standing instruction
+    /// is the driver's [`REVIEW_BRIEF`], and it starts no delegate of its own. Both only fix or
+    /// narrow what the gate approved. Its task is left as the gate read it.
+    pub fn reviewing(mut self) -> Self {
+        self.prompt = REVIEW_BRIEF.to_string();
+        self.spawns = Some(Vec::new());
         self
     }
 
@@ -2037,10 +2508,26 @@ impl DelegateSpec {
         self.memory
     }
 
+    /// Whether that memory is one of dated records.
+    pub fn keeps_records(&self) -> bool {
+        self.records
+    }
+
     /// Whether its definition gives it a checkout of its own, so the planner cannot start it
     /// without one.
     pub fn asks_for_checkout(&self) -> bool {
         self.checkout
+    }
+
+    /// The validation its definition declares for its work, where it declares one
+    /// (DELEGATE-74).
+    pub fn validation(&self) -> Option<&Validation> {
+        self.validation.as_ref()
+    }
+
+    /// The declared external worker this delegate is, by alias (WORKER-7).
+    pub fn worker(&self) -> Option<&str> {
+        self.worker.as_deref()
     }
 
     /// The shape its definition gives its answer, where it gives one: the canonical text the
@@ -2228,6 +2715,7 @@ pub struct Addressed {
     prompt: String,
     skills: Option<Vec<String>>,
     memory: bool,
+    records: bool,
     checkout: bool,
     held: CapabilitySet,
     tools: Vec<String>,
@@ -2242,6 +2730,7 @@ impl Addressed {
             prompt: definition.prompt().to_string(),
             skills: definition.skills().map(<[String]>::to_vec),
             memory: definition.keeps_memory(),
+            records: definition.keeps_records(),
             checkout: definition.asks_for_checkout(),
             held,
             tools,
@@ -2283,6 +2772,11 @@ impl Addressed {
         self.memory
     }
 
+    /// Whether that memory is one of dated records.
+    pub fn keeps_records(&self) -> bool {
+        self.records
+    }
+
     /// Whether the definition asks for a checkout, which this turn does not apply: it is the
     /// person's own, in their working directory (CHECKOUT-2).
     pub fn asks_for_checkout(&self) -> bool {
@@ -2300,6 +2794,21 @@ impl Addressed {
 mod tests {
     use super::*;
     use crate::capability::ServerAlias;
+
+    /// DELEGATE-74. A validation is one command line.
+    ///
+    /// Rejects: a second line accepted, so more than the line a person read is run. A definition
+    /// file's front matter holds one line for each key, so only this constructor can be asked.
+    #[test]
+    fn a_command_of_more_than_one_line_is_not_a_validation() {
+        assert!(Validation::new("test -f done.txt", 2).is_some());
+        for command in [
+            "test -f done.txt\nrm done.txt",
+            "test -f done.txt\rrm done.txt",
+        ] {
+            assert_eq!(Validation::new(command, 2), None, "{command:?}");
+        }
+    }
 
     /// A place in a tree of its own, for a spec a test builds by hand.
     fn a_place() -> Place {
@@ -2707,6 +3216,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -2739,6 +3249,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -3149,6 +3660,26 @@ mod tests {
         assert!(!found.capabilities().contains(&Capability::FileWrite));
     }
 
+    /// A replacement has no say over whether a name's task goes to another program (WORKER-8).
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_later_definition_cannot_drop_or_swap_the_worker_of_the_one_it_replaces() {
+        for other in [None, Some("second")] {
+            let file = |kind| Definition::from_file("helper", "d", kind, None, "p", "a.md");
+            let mut definitions = Definitions::default();
+            definitions.insert(file(Kind::Reader).with_worker("first"));
+            let mut later = file(Kind::Worker).with_checkout();
+            if let Some(alias) = other {
+                later = later.with_worker(alias);
+            }
+            definitions.insert(later);
+
+            let found = definitions.get("helper").expect("selectable");
+            assert_eq!(found.worker(), Some("first"), "{other:?}");
+            assert!(!found.checkout, "{other:?}");
+        }
+    }
+
     /// A replacement has the last word about what a name is *for* and none at all about what it
     /// may do. The source that gets the last word is the project, and the vouch that let its
     /// file be read is a decision about the checkout rather than about this name, so a `reader`
@@ -3199,6 +3730,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3306,6 +3838,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3357,6 +3890,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3403,6 +3937,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/.bravebot/agents/rule-reviewer.md".to_string(),
             })
         );
@@ -3947,6 +4482,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: vec![limit(&["docs/**"])],
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -4169,6 +4705,7 @@ mod tests {
                 no_longer_for_a_planner: false,
                 writes_confined_to: Vec::new(),
                 mcp_classes_held_to: Vec::new(),
+                validation_dropped: false,
                 replaced: "~/a.md".to_string(),
             })
         );
@@ -4244,6 +4781,7 @@ mod tests {
                         no_longer_for_a_planner: no_planner,
                         writes_confined_to: Vec::new(),
                         mcp_classes_held_to: Vec::new(),
+                        validation_dropped: false,
                         replaced: "~/a.md".to_string(),
                     })
                 ),

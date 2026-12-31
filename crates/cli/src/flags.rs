@@ -30,10 +30,11 @@ pub(crate) const AUTO: &str = "--auto";
 
 /// The flags that begin a one-shot run when one leads the line, so that `main` dispatches on this
 /// list and [`is_a_one_shot`] reads the same one.
-pub(crate) const TASK_FLAGS: [&str; 24] = [
+pub(crate) const TASK_FLAGS: [&str; 27] = [
     "-p",
     "--print",
     "--mode",
+    "--recipe",
     "--model",
     "--advisor",
     "--processor-model",
@@ -49,7 +50,9 @@ pub(crate) const TASK_FLAGS: [&str; 24] = [
     "--trust-input-lines",
     "--approve-input-lines",
     "--output-schema",
+    "--output-repair",
     "--answer-shape",
+    "--organization",
     "--goal",
     "--max-rounds",
     "--max-tokens",
@@ -694,6 +697,7 @@ pub(crate) fn nameable_tools() -> Vec<String> {
     names.push("need_input".to_string());
     names.push("propose_plan".to_string());
     names.push("remember".to_string());
+    names.push("remember_ctr".to_string());
     names.push("propose_rule".to_string());
     names.push("set_link".to_string());
     names.push("recall".to_string());

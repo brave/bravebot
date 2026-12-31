@@ -9466,9 +9466,9 @@ fn a_server_started_by_a_runner_is_held_to_its_registry_hosts_and_another_is_not
         on_unlisted: None,
     };
 
-    let runner = host_list_of_a_server(Path::new("/opt/none/bin/npx"), &hosts).expect("list");
+    let runner = host_list_of_a_server(Some(Path::new("/opt/none/bin/npx")), &hosts).expect("list");
     let plain =
-        host_list_of_a_server(Path::new("/opt/none/bin/weather-mcp"), &hosts).expect("list");
+        host_list_of_a_server(Some(Path::new("/opt/none/bin/weather-mcp")), &hosts).expect("list");
 
     assert!(runner.decide("api.mine.example").is_allowed());
     assert!(plain.decide("api.mine.example").is_allowed());

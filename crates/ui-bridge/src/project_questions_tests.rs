@@ -1088,6 +1088,418 @@ fn a_fork_takes_over_the_directory_question() {
     assert!(bridge.open[&parent].ready_for_work().is_err());
 }
 
+const AGENTS_SKILLS: &str = "~/.agents/skills";
+const CLAUDE_SKILLS: &str = "~/.claude/skills";
+
+/// Make both shared skill directories in this test's own profile.
+fn shared_skill_directories() {
+    let profile = bravebot_agent::home::profile().unwrap();
+    for root in [".agents/skills", ".claude/skills"] {
+        std::fs::create_dir_all(profile.join(root)).unwrap();
+    }
+}
+
+fn answer_shared(bridge: &mut Bridge, session: &str, question: &Value, read: bool) -> Value {
+    call(
+        bridge,
+        "shared-skills.reply",
+        json!({"session": session, "request": question["request"], "read": read}),
+    )
+    .unwrap()
+}
+
+/// The shared skill directories a turn of `session` would read because of an answer.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+fn turns_read(bridge: &Bridge, session: &str) -> Vec<&'static str> {
+    let open = &bridge.open[session];
+    let settings = crate::settings::layers(Some(&open.project), None);
+    let workspace = session_workspace(open, &settings).expect("a turn's workspace");
+    bravebot_agent::skills::shared_directories_allowed(&workspace)
+}
+
+/// A session view has no way to answer the question, so a client that attached one is put none and
+/// takes turns, with the directories left unread.
+#[cfg_attr(
+    windows,
+    ignore = "no home directory can be isolated by HOME on Windows"
+)]
+#[test]
+fn a_session_with_a_view_is_put_no_shared_skill_question() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    shared_skill_directories();
+    let project = test_profile::project("shared-viewed");
+    std::fs::create_dir_all(&project).unwrap();
+    let (mut bridge, events) = hearing();
+    let session = call(
+        &mut bridge,
+        "session.new",
+        json!({"directory": project.to_str().unwrap()}),
+    )
+    .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    call(
+        &mut bridge,
+        "session.view.start",
+        json!({"version": 1, "session": session}),
+    )
+    .unwrap();
+    let settled = call(
+        &mut bridge,
+        "trust.reply",
+        json!({"session": session, "trusted": true}),
+    )
+    .unwrap();
+    assert_eq!(settled["sharedSkillsQuestion"], Value::Null, "{settled}");
+    assert!(sent(&events, "shared-skills.request").is_empty());
+    assert!(bridge.open[&session].ready_for_work().is_ok());
+
+    // The order a kept yes to trusting the directory gives: the question is queued, and the view
+    // attaches after it.
+    let project = test_profile::project("shared-viewed-after");
+    std::fs::create_dir_all(&project).unwrap();
+    let (session, settled) = opened_and_trusted(&mut bridge, &project);
+    assert_ne!(settled["sharedSkillsQuestion"], Value::Null, "{settled}");
+    call(
+        &mut bridge,
+        "session.view.start",
+        json!({"version": 1, "session": session}),
+    )
+    .unwrap();
+    assert!(bridge.open[&session].ready_for_work().is_ok());
+}
+
+/// A view attached while the rules or the folder question is out drops the shared skill questions
+/// behind it, so answering that question leaves the session taking turns. Rejects a drop that
+/// reaches only a shared skill question that is already out.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[cfg_attr(
+    windows,
+    ignore = "no home directory can be isolated by HOME on Windows"
+)]
+#[test]
+fn a_view_attached_before_the_shared_skill_question_is_never_put_it() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    shared_skill_directories();
+    let (mut bridge, events) = hearing();
+    let start_view = |bridge: &mut Bridge, session: &str| {
+        call(
+            bridge,
+            "session.view.start",
+            json!({"version": 1, "session": session}),
+        )
+        .expect("a view");
+    };
+
+    let project = proposing("shared-viewed-rules", &[THE_RULE]);
+    let (session, settled) = opened_and_trusted(&mut bridge, &project);
+    assert_ne!(settled["rulesQuestion"], Value::Null, "{settled}");
+    start_view(&mut bridge, &session);
+    let answered = reply(&mut bridge, &session, &settled["rulesQuestion"], false);
+    assert_eq!(answered["sharedSkillsQuestion"], Value::Null, "{answered}");
+    assert!(bridge.open[&session].ready_for_work().is_ok());
+
+    let (project, _, _) = naming(
+        "shared-viewed-folder",
+        json!({"additionalDirectories": ["../shared-viewed-folder-beside"]}),
+    );
+    let (session, settled) = opened_and_trusted(&mut bridge, &project);
+    assert_ne!(settled["folderQuestion"], Value::Null, "{settled}");
+    start_view(&mut bridge, &session);
+    let answered = answer_folder(&mut bridge, &session, &settled["folderQuestion"], false);
+    assert_eq!(answered["sharedSkillsQuestion"], Value::Null, "{answered}");
+    assert!(bridge.open[&session].ready_for_work().is_ok());
+    assert!(sent(&events, "shared-skills.request").is_empty());
+}
+
+/// INSTR-18: each shared skill directory is a question of its own, put after the rules and the
+/// folders, and turns are refused until the last is answered. Only the yes is read, and the next
+/// session is asked nothing. Rejects one answer covering both directories, the question being put
+/// beside the others, a turn starting with one out, and an answer that is not kept.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[cfg_attr(
+    windows,
+    ignore = "no home directory can be isolated by HOME on Windows"
+)]
+#[test]
+fn each_shared_skill_directory_is_asked_about_after_the_other_questions() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    shared_skill_directories();
+    let (project, _, _) = naming(
+        "shared-order",
+        json!({"allow": [THE_RULE], "additionalDirectories": ["../shared-order-beside"]}),
+    );
+    let (mut bridge, events) = hearing();
+    let (session, settled) = opened_and_trusted(&mut bridge, &project);
+    assert_eq!(settled["sharedSkillsQuestion"], Value::Null, "{settled}");
+    let after_rules = reply(&mut bridge, &session, &settled["rulesQuestion"], false);
+    assert_eq!(
+        after_rules["sharedSkillsQuestion"],
+        Value::Null,
+        "{after_rules}"
+    );
+    assert!(sent(&events, "shared-skills.request").is_empty());
+    let after_folder = answer_folder(&mut bridge, &session, &after_rules["folderQuestion"], false);
+
+    let first = after_folder["sharedSkillsQuestion"].clone();
+    assert_eq!(first["directory"], json!(AGENTS_SKILLS), "{after_folder}");
+    assert_eq!(first["remaining"], json!(1), "{first}");
+    assert!(first["keeping"].is_string(), "{first}");
+    assert!(bridge.open[&session].ready_for_work().is_err());
+
+    let answered = answer_shared(&mut bridge, &session, &first, false);
+    assert_eq!(answered["kept"], json!(true), "{answered}");
+    let second = answered["sharedSkillsQuestion"].clone();
+    assert_eq!(second["directory"], json!(CLAUDE_SKILLS), "{answered}");
+    assert!(bridge.open[&session].ready_for_work().is_err());
+    let stale = call(
+        &mut bridge,
+        "shared-skills.reply",
+        json!({"session": session, "request": first["request"], "read": true}),
+    )
+    .expect_err("the first question's id answered the second");
+    assert_eq!(stale.code, ErrorCode::NoSuchRequest);
+
+    let answered = answer_shared(&mut bridge, &session, &second, true);
+    assert_eq!(answered["sharedSkillsQuestion"], Value::Null, "{answered}");
+    assert!(bridge.open[&session].ready_for_work().is_ok());
+    assert_eq!(turns_read(&bridge, &session), [CLAUDE_SKILLS]);
+    assert_eq!(sent(&events, "shared-skills.request").len(), 2);
+
+    let (next, settled) = opened_and_trusted(&mut bridge, &project);
+    assert_eq!(turns_read(&bridge, &next), [CLAUDE_SKILLS]);
+    assert_eq!(sent(&events, "shared-skills.request").len(), 2, "{settled}");
+}
+
+/// INSTR-18: a yes the answer file cannot take still holds for this session's turns, is reported as
+/// not kept, and is asked about again. Rejects a turn that reads only what is on disk, and a
+/// failed write reported as kept.
+#[test]
+fn a_shared_skill_answer_that_cannot_be_kept_holds_for_the_session() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    shared_skill_directories();
+    let state = bravebot_agent::home::directory().unwrap();
+    std::fs::create_dir_all(state.join("shared-skills.jsonl")).unwrap();
+    let project = test_profile::project("shared-unkept");
+    std::fs::create_dir_all(&project).unwrap();
+    let (mut bridge, _events) = hearing();
+    let (session, settled) = opened_and_trusted(&mut bridge, &project);
+
+    let first = settled["sharedSkillsQuestion"].clone();
+    let answered = answer_shared(&mut bridge, &session, &first, true);
+    assert_eq!(answered["kept"], json!(false), "{answered}");
+    answer_shared(
+        &mut bridge,
+        &session,
+        &answered["sharedSkillsQuestion"],
+        false,
+    );
+    assert_eq!(turns_read(&bridge, &session), [AGENTS_SKILLS]);
+    // The construction compaction, undo, the memory listing and the watches use.
+    let open = &bridge.open[&session];
+    let settings = crate::settings::layers(Some(&open.project), None);
+    let workspace = crate::bridge::workspace_with_answers(open, &settings).unwrap();
+    assert_eq!(
+        bravebot_agent::skills::shared_directories_allowed(&workspace),
+        [AGENTS_SKILLS]
+    );
+
+    let (_, again) = opened_and_trusted(&mut bridge, &project);
+    assert_eq!(
+        again["sharedSkillsQuestion"]["directory"],
+        json!(AGENTS_SKILLS),
+        "{again}"
+    );
+}
+
+/// INSTR-18: a turn sent after a yes the answer file could not take reads that directory, so the
+/// request to the model lists its skill. Rejects a turn whose workspace holds only the answers on
+/// disk.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_turn_reads_a_shared_directory_whose_yes_was_not_kept() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let profile = bravebot_agent::home::profile().unwrap();
+    let skill = profile.join(".agents/skills/borrowed-from-elsewhere");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: borrowed-from-elsewhere\ndescription: d\n---\n\nbody\n",
+    )
+    .unwrap();
+    let state = bravebot_agent::home::directory().unwrap();
+    std::fs::create_dir_all(state.join("shared-skills.jsonl")).unwrap();
+
+    // A service that hands over what it was sent and then refuses, so the turn ends at one request.
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = service.local_addr().unwrap().port();
+    let (heard, requests) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        use std::io::{BufRead as _, Read as _, Write as _};
+        for connection in service.incoming().flatten() {
+            let mut reader = std::io::BufReader::new(connection);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0; length];
+            if reader.read_exact(&mut body).is_ok() {
+                heard.send(String::from_utf8_lossy(&body).into_owned()).ok();
+            }
+            reader
+                .into_inner()
+                .write_all(
+                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .ok();
+        }
+    });
+    let settings = profile.join("turn-settings.json");
+    std::fs::write(
+        &settings,
+        format!(
+            r#"{{"provider":{{"local":{{"options":{{"baseURL":"http://127.0.0.1:{port}/v1","maxRetries":0}},"models":{{"m":{{}}}}}}}},"model":"local/m"}}"#
+        ),
+    )
+    .unwrap();
+    let project = test_profile::project("shared-turn");
+    std::fs::create_dir_all(&project).unwrap();
+    let (bridge, _events) = hearing();
+    let mut bridge = bridge.with_settings(Some(settings));
+    let (session, settled) = opened_and_trusted(&mut bridge, &project);
+    let answered = answer_shared(
+        &mut bridge,
+        &session,
+        &settled["sharedSkillsQuestion"],
+        true,
+    );
+    assert_eq!(answered["kept"], json!(false), "{answered}");
+
+    call(
+        &mut bridge,
+        "turn.send",
+        crate::message_ids::with_fresh(json!({"session": session, "prompt": "say hello"})),
+    )
+    .unwrap();
+
+    let request = requests
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the turn sent a request");
+    assert!(request.contains("borrowed-from-elsewhere"), "{request}");
+}
+
+/// INSTR-18: a fork takes over a shared skill question its parent had not answered, under an id of
+/// its own, and holds no answer of the parent's that was never written. Rejects a fork that drops
+/// the question and one that reads a directory on an answer given for the parent alone.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_fork_takes_over_the_shared_skill_question_and_no_unwritten_answer() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    shared_skill_directories();
+    let state = bravebot_agent::home::directory().unwrap();
+    std::fs::create_dir_all(state.join("shared-skills.jsonl")).unwrap();
+    let project = test_profile::project("shared-fork");
+    std::fs::create_dir_all(&project).unwrap();
+    let project = project.canonicalize().unwrap();
+    let (mut bridge, events) = hearing();
+    let parent = a_parent_asking(&mut bridge, &project);
+    let first = sent(&events, "shared-skills.request").pop().expect("asked");
+    let answered = answer_shared(&mut bridge, &parent, &first, true);
+    let parents = answered["sharedSkillsQuestion"].clone();
+
+    let forked = call(
+        &mut bridge,
+        "session.fork",
+        json!({"session": parent, "prompt": 0, "text": "work"}),
+    )
+    .unwrap();
+    let child = forked["session"].as_str().unwrap().to_string();
+    let question = forked["sharedSkillsQuestion"].clone();
+    assert_eq!(question["directory"], json!(CLAUDE_SKILLS), "{forked}");
+    assert_ne!(question["request"], parents["request"]);
+    assert!(bridge.open[&child].ready_for_work().is_err());
+    assert!(turns_read(&bridge, &child).is_empty());
+    answer_shared(&mut bridge, &child, &question, false);
+    assert!(turns_read(&bridge, &child).is_empty());
+    assert_eq!(turns_read(&bridge, &parent), [AGENTS_SKILLS]);
+}
+
+/// INSTR-18: a client that puts no questions, and a mode that answers for the workspace, are asked
+/// nothing and read neither directory. Rejects a session left waiting on a question nobody can
+/// answer, and bypass reading another agent's directory unasked.
+#[test]
+fn a_session_that_cannot_be_asked_reads_no_shared_skill_directory() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    shared_skill_directories();
+    let project = test_profile::project("shared-unasked");
+    std::fs::create_dir_all(&project).unwrap();
+
+    let (bridge, events) = hearing();
+    let mut silent = bridge.not_putting_project_questions();
+    let (session, settled) = opened_and_trusted(&mut silent, &project);
+    assert!(settled.get("sharedSkillsQuestion").is_none(), "{settled}");
+    assert!(sent(&events, "shared-skills.request").is_empty());
+    assert!(silent.open[&session].ready_for_work().is_ok());
+    assert!(turns_read(&silent, &session).is_empty());
+
+    // A project nobody has answered for yet, so the mode is set before the answer settles the
+    // questions.
+    let project = test_profile::project("shared-bypassed");
+    std::fs::create_dir_all(&project).unwrap();
+    let (mut bridge, events) = hearing();
+    let opened = call(&mut bridge, "session.new", json!({"directory": project})).unwrap();
+    let session = opened["session"].as_str().unwrap().to_string();
+    assert!(opened["remembered"].is_null(), "{opened}");
+    bridge.open[&session]
+        .permission_mode
+        .set(PermissionMode::Bypass);
+    call(
+        &mut bridge,
+        "trust.reply",
+        json!({"session": session, "trusted": true}),
+    )
+    .unwrap();
+    assert!(sent(&events, "shared-skills.request").is_empty());
+    assert!(bridge.open[&session].ready_for_work().is_ok());
+    assert!(turns_read(&bridge, &session).is_empty());
+}
+
 /// CLI-30, PERM-15: `permissions.check` reports a checkout's `allow` rule the person has not
 /// granted as not in force, and once they grant it the rule decides the call as a grant.
 #[test]

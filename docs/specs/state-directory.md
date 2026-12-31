@@ -46,7 +46,7 @@ the update question, the answer to `/caffeinate`'s explanation, session records,
 instructions, the premium key, the ChatGPT and xAI sign-ins, the gateway keys, the command lines somebody asked to be remembered past a
 session, the reach somebody remembered for a command, the command lines a shell hook recorded for the terminal still open ([shell-integration.md](shell-integration.md)), the permission rules somebody granted a checkout, the schedules a person stored, `schedules/` ([schedule.md](schedule.md)), the triggers a person registered with their secrets, `triggers/` ([triggers.md](triggers.md)), and the answers to the startup question
 somebody asked to be kept all live here, and so does the record of the definitions' memories a
-session left untrusted, `untrusted/` ([MEMORY-5](definition-memory.md#MEMORY-5)). The rules and facts a person's sessions remember live here too, as `projects/<id>/` and `facts/` ([recall.md](recall.md)), written readable by their owner alone and refused to programs like the rest of the directory.
+session left untrusted, `untrusted/` ([MEMORY-5](definition-memory.md#MEMORY-5)). The rules and facts a person's sessions remember live here too, as `projects/<id>/` and `facts/` ([recall.md](recall.md)), as do the opt-in condition records, in `ctr/` and `projects/<id>/ctr/` ([ctr-memory.md](ctr-memory.md)), written readable by their owner alone and refused to programs like the rest of the directory. The opt-in procedure records a person writes, and their decisions on them, are in `procedures/` ([procedures.md](procedures.md)), refused to programs the same way.
 The diagnostic logs, `logs/`, are written there too ([diagnostic-log.md](diagnostic-log.md)). Which Bedrock models refused the ask to show thinking is kept there as `bedrock-refusals.json`
 ([BACKEND-63](backends.md#BACKEND-63)). The window a listing last reported for a model is kept there as `model-windows.json` ([BACKEND-64](backends.md#BACKEND-64)). The directories a confined stage may write are kept there as `stage-writes`, one line each, so that a later process leaves them out of the search for programs ([sandboxing.md](sandboxing.md#SANDBOX-30)). `bravebot bug-report` writes into the working directory and adds nothing here.
 An OpenShell sandbox's policy files are written in `openshell-policies/`, a directory of its own
@@ -61,6 +61,9 @@ written readable by their owner alone and are read through the trust map.
 roster of sessions running in the background, `jobs/` ([BG-4](background-sessions.md#BG-4)).
 The Sessions screen keeps three small files there, the grouping of its list, the sessions pinned
 in it and the sessions archived from it, each holding only ids and words ([SCREEN-11](sessions-screen.md#SCREEN-11)).
+The check outcomes of delegates live in `delegate-outcomes/`, one append-only file for each
+working directory ([DELEGATE-81](delegation.md#DELEGATE-81)).
+
 The plugins a person installed live in `plugins/`, one directory and one record for each
 ([plugins.md](plugins.md)), and the answers about them live in two files beside the MCP ones:
 `hooks-approved`, one line for each hook of a plugin the person said yes to, and the `plugin` lines of

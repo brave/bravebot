@@ -131,6 +131,8 @@ planners are precommitted to a context holding the task and the driver's own wor
 both, since its first tick is an ordinary turn; every tick after it sends each marker as the file's
 name, because the file went with the tick that took it. A slash command the driver carries out
 itself has no request for anything to travel in, so every marker in one becomes the file's name.
+`/workflow` is one of those and keeps both all the same, so that it can refuse the line
+([RECIPE-14](recipes.md#RECIPE-14)).
 Waiting changes none of this, so a command the queue reaches when a turn ends carries what one
 dispatched at rest carries.
 

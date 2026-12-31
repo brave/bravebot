@@ -360,6 +360,10 @@ pub(crate) const HUNKS_COMMAND: &str = "/hunks";
 /// when it ends. See `manifest_animated` in `app.rs` and `docs/specs/manifest.md`.
 pub(crate) const MANIFEST_COMMAND: &str = "/manifest";
 
+/// The line that runs one of the person's recipes, as `/workflow run <name> [name=value]`. See
+/// `docs/specs/recipes.md`.
+pub(crate) const WORKFLOW_COMMAND: &str = "/workflow";
+
 /// The line that runs one of the person's own definitions on a task, taking its name and the task.
 ///
 /// One word however many definitions a machine holds: a name is written by whoever wrote the file
@@ -368,6 +372,8 @@ pub(crate) const MANIFEST_COMMAND: &str = "/manifest";
 pub(crate) const AGENT_COMMAND: &str = "/agent";
 /// Lists each definition's memory, where it is kept and whether it is withheld (MEMORY-12).
 pub(crate) const MEMORY_COMMAND: &str = "/memory";
+/// Lists and decides the person's procedure records (PROCMEM-5).
+pub(crate) const PROCEDURES_COMMAND: &str = "/procedures";
 /// Lists every open loop the session leaves, with what to act on (OPEN-5). Reads what the session
 /// keeps and the files on disk, and starts no turn.
 pub(crate) const UNFINISHED_COMMAND: &str = "/unfinished";
@@ -444,6 +450,10 @@ impl Command {
                 format!("[{STAGED} | {SINCE} <ref> | {COMMIT} <ref> | {PULL_REQUEST} <n>] [focus]")
             }
             MCP_COMMAND => format!("[{MCP_LIST} | {MCP_RECONNECT} | {MCP_DISABLE} | {MCP_REMOVE}]"),
+            PROCEDURES_COMMAND => {
+                use bravebot_agent::procedures::{APPROVE, REJECT, REVOKE, SHOW};
+                format!("[{SHOW} | {APPROVE} | {REJECT} | {REVOKE} <name>]")
+            }
             PLUGIN_COMMAND => format!(
                 "[{PLUGIN_ADD} <path> | {PLUGIN_LIST} | {PLUGIN_UPDATE} <name> | {PLUGIN_REMOVE} <name> | {PLUGIN_ENABLE} <name> | {PLUGIN_DISABLE} <name>]"
             ),
@@ -899,6 +909,12 @@ pub fn commands() -> Vec<Command> {
             mid_turn: MidTurn::Waits,
         },
         Command {
+            name: WORKFLOW_COMMAND,
+            argument: "run <name> [name=value]",
+            description: t!(command_workflow),
+            mid_turn: MidTurn::Waits,
+        },
+        Command {
             name: AGENT_COMMAND,
             argument: "<name> <task>",
             description: t!(command_agent),
@@ -906,8 +922,14 @@ pub fn commands() -> Vec<Command> {
         },
         Command {
             name: MEMORY_COMMAND,
-            argument: "[withdraw | restore <name>]",
+            argument: "[<action> <name>]",
             description: t!(command_memory),
+            mid_turn: MidTurn::Waits,
+        },
+        Command {
+            name: PROCEDURES_COMMAND,
+            argument: "[action]",
+            description: t!(command_procedures),
             mid_turn: MidTurn::Waits,
         },
         Command {
@@ -1573,6 +1595,7 @@ const LEAVES_THE_CHOICE_ALONE: &[&str] = &[
     REWIND_COMMAND,
     HUNKS_COMMAND,
     MEMORY_COMMAND,
+    PROCEDURES_COMMAND,
     UNFINISHED_COMMAND,
     REACH_COMMAND,
     BRANCH_COMMAND,
@@ -1609,6 +1632,7 @@ const LEAVES_NOTES_AND_NAME_ALONE: &[&str] = &[
     WATCH_COMMAND,
     ADD_DIR_COMMAND,
     MEMORY_COMMAND,
+    PROCEDURES_COMMAND,
     UNFINISHED_COMMAND,
     REACH_COMMAND,
     MCP_COMMAND,
@@ -1660,6 +1684,7 @@ const LEAVES_THE_STYLE_ALONE: &[&str] = &[
     BTW_COMMAND,
     RECAP_COMMAND,
     MEMORY_COMMAND,
+    PROCEDURES_COMMAND,
     UNFINISHED_COMMAND,
     UNDO_COMMAND,
     REWIND_COMMAND,
@@ -1713,6 +1738,7 @@ const LEAVES_THE_KEPT_ANSWER_ALONE: &[&str] = &[
     BTW_COMMAND,
     RECAP_COMMAND,
     MEMORY_COMMAND,
+    PROCEDURES_COMMAND,
     UNFINISHED_COMMAND,
     ADD_DIR_COMMAND,
     REACH_COMMAND,
@@ -2307,6 +2333,25 @@ mod tests {
         assert!(bravebot_aichat::protocol::Effort::named(EFFORT_SESSION_WORD).is_none());
     }
 
+    /// The hint drawn for `/procedures` after its word names every word the command takes, while
+    /// the table keeps a short argument so the description column stays narrow (CMD-22).
+    #[test]
+    fn the_procedures_hint_names_every_word_the_usage_message_names() {
+        let command = commands()
+            .iter()
+            .find(|candidate| candidate.name == PROCEDURES_COMMAND)
+            .copied();
+        assert_eq!(command.map(|command| command.argument), Some("[action]"));
+        assert_eq!(
+            command.map(|command| command.typed_hint()).as_deref(),
+            Some("[show | approve | reject | revoke <name>]")
+        );
+        let usage = t!(procedures_takes);
+        for word in ["show", "approve", "reject", "revoke"] {
+            assert!(usage.contains(word), "the usage message names {word}");
+        }
+    }
+
     /// The hint drawn for `/mcp` after its word names every subcommand the command takes, in the
     /// order the usage message lists them, while the table keeps a short argument so the
     /// description column stays narrow (CMD-22). The regressions it rejects are a subcommand left
@@ -2486,8 +2531,10 @@ mod tests {
             (SCHEDULE_COMMAND, false, true, true, true, true),
             (PLAN_COMMAND, false, true, true, true, true),
             (MANIFEST_COMMAND, false, true, true, true, true),
+            (WORKFLOW_COMMAND, false, true, true, true, true),
             (AGENT_COMMAND, false, true, true, true, true),
             (MEMORY_COMMAND, false, false, false, false, false),
+            (PROCEDURES_COMMAND, false, false, false, false, false),
             (UNFINISHED_COMMAND, false, false, false, false, false),
             (INIT_COMMAND, false, true, true, true, true),
             (REVIEW_COMMAND, false, true, true, true, true),

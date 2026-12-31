@@ -488,6 +488,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // has its account released as that look was (RUN-22), with the check's cost the turn's.
     let mut stopped = None;
     collect_jobs(
+        &|| procedure_change(workspace),
         state.jobs,
         task.output_cap.unwrap_or(tools::OUTPUT_CAP),
         !task.permission_mode.get().answers_a_run_unasked(),
@@ -855,6 +856,14 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
             reporter
                 .narration("the tool budget was spent, so the last calls were not run".to_string());
         }
+        // Nothing more is started, so what waits for another is dropped and said so
+        // (DELEGATE-78).
+        drop_waiting_entries(
+            state,
+            conversation,
+            reporter,
+            "the turn has spent its tool budget.",
+        );
         // Waited for even here, where the planner will not read what they say. They are
         // writing to a person's workspace, and a turn that reported itself finished while
         // that was still going would be reporting something untrue.
@@ -911,6 +920,7 @@ pub(super) fn after_a_reply<S: Sink, C: Confirmer, R: Reporter>(
                 state.scheduled_target.map(|n| (conversation.board(), n)),
                 state.team_pools.has_tickets(),
                 &|| state.team_pools.granted_since_start_pass(),
+                an_entry_is_ready(state),
             ) {
                 return Ok(AfterReply::Reschedule);
             }
@@ -1617,7 +1627,7 @@ pub(super) fn running_of(
 pub(super) fn start_delegates<'scope, 'env, S, C, R>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
     started: Vec<(DelegateId, crate::delegate::Seeded)>,
-    wake_after: usize,
+    batch: &super::Batch,
     delegates: &mut Vec<Working<'scope>>,
     servers: Option<&crate::lsp::LanguageServers>,
     confirming: &'scope crate::shared::Lent<'_, C>,
@@ -1650,32 +1660,38 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
     // started, which is the one its parent was asking at the time.
     let spawning_model = turn_model.clone();
     let spawning_effort = effort;
-    // One call's delegates are one batch, named by the first of them (DELEGATE-17).
-    let size = started.len();
-    let Some(lead) = started.first().map(|(lead, _)| *lead) else {
-        return;
-    };
-    let batch = super::Batch::of_call(lead, size, wake_after);
+    // One call's delegates are one batch, named by the first of them (DELEGATE-17). An entry
+    // that started late keeps the batch of its call (DELEGATE-78).
     // The first delegate's first request goes out at once and the others' wait for it, so they
-    // read the prefix it wrote (DELEGATE-35). From the call's size alone.
-    let orders = crate::delegate::FirstRequest::for_call(size);
+    // read the prefix it wrote (DELEGATE-35). From how many start together alone.
+    let orders = crate::delegate::FirstRequest::for_call(started.len());
     for ((id, mut seeded), order) in started.into_iter().zip(orders) {
         seeded.first_request = order;
-        // What the turn that started it says its context has met, met with what it starts from:
-        // a constant the caller chose, so nothing here reads a byte of anything a delegate saw.
-        seeded.context = seeded.context.meet(task.delegates_have_met);
-        // The turn's own switch, which only its caller sets, so a delegate holds back what the
-        // turn that started it holds back (TOOL-8).
-        seeded.every_tool_in_full = task.every_tool_in_full;
-        // What the delegate's own commands may name for the list the person reads, from the turn's
-        // own settings (PANEL-16). References only: the session's link is never set from them.
-        seeded.keeps_links = tools::keeps_links(task.keeps_links);
-        seeded.default_repository = task.default_repository.clone();
-        // The one file every delegate of this run writes its lines to.
-        seeded.swarm_record = swarm_record.cloned();
-        // The tool list and system prompt the turn's own next request sends, so this delegate's
-        // request begins with the same bytes (DELEGATE-35). Copied from the turn's lists.
-        seeded.inherited = Some(inherited.clone());
+        // What this turn gives a delegate it starts, and the reviewer of its work alike.
+        let prepare = |seeded: &mut crate::delegate::Seeded| {
+            // What the turn that started it says its context has met, met with what it starts
+            // from: a constant the caller chose, so nothing here reads a byte of anything a
+            // delegate saw.
+            seeded.context = seeded.context.meet(task.delegates_have_met);
+            // The turn's own switch, which only its caller sets, so a delegate holds back what
+            // the turn that started it holds back (TOOL-8).
+            seeded.every_tool_in_full = task.every_tool_in_full;
+            // What the delegate's own commands may name for the list the person reads, from the
+            // turn's own settings (PANEL-16). References only: the session's link is never set
+            // from them.
+            seeded.keeps_links = tools::keeps_links(task.keeps_links);
+            seeded.default_repository = task.default_repository.clone();
+            // The one file every delegate of this run writes its lines to.
+            seeded.swarm_record = swarm_record.cloned();
+            // The tool list and system prompt the turn's own next request sends, so this
+            // delegate's request begins with the same bytes (DELEGATE-35). Copied from the turn's
+            // lists.
+            seeded.inherited = Some(inherited.clone());
+        };
+        prepare(&mut seeded);
+        if let Some(reviewer) = seeded.reviewer.as_mut() {
+            prepare(&mut reviewer.seeded);
+        }
         let vouched = seeded.vouched.clone();
         let checkout = seeded
             .workspace
@@ -1688,9 +1704,17 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         let spawning_model = spawning_model.clone();
         let rounds = seeded.spec.rounds();
         let budget = seeded.spec.budget();
+        let validated = seeded.spec.validation().is_some();
+        let lent = seeded
+            .reviewer
+            .as_ref()
+            .map(|reviewer| (reviewer.seeded.spec.id(), reviewer.seeded.spec.budget()));
         let kind = seeded.spec.definition().to_string();
         let stop = seeded.stop.clone();
-        let stopped_by = stop.clone();
+        // Before the thread starts, so no call sees the delegate without it.
+        if seeded.spec.worker().is_some() {
+            crate::external::mark_a_worker(&stop);
+        }
         // Counted as running from here, where the driver starts the thread, until the thread ends
         // by any route (the guard drops on a return and on an unwind).
         let running = seeded
@@ -1699,83 +1723,124 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
             .map(crate::swarm_record::SwarmRecord::delegate_running);
         let handle = scope.spawn(move || {
             let _running = running;
-            // Made as the delegate starts and removed as this thread ends, whichever way it ends
-            // (the guard drops on a return and on an unwind). Named from the delegate's number,
-            // which the kernel minted, and from nothing a model wrote. A delegate in a checkout
-            // and a delegate of a delegate are given one the same way, each beside the others in
-            // the session's directory. Where it cannot be made the delegate keeps the session's.
-            let parent = seeded.workspace.as_ref().unwrap_or(workspace);
-            let own = parent
-                .scratch_made()
-                .and_then(|session| crate::scratch::DelegateScratch::within(session, id).ok());
-            let delegate_workspace = parent
-                .clone()
-                .with_delegate_scratch(own.as_ref().map(|own| own.directory().clone()));
-            // A first delegate that ends, fails or panics before its first request returns still
-            // lets the others go.
-            let _opens = crate::delegate::OpensWhenDropped(
-                seeded
-                    .first_request
-                    .as_ref()
-                    .and_then(crate::delegate::FirstRequest::lead),
-            );
-            let mut confirmer = confirming.delegate_stoppable(id, stopped_by);
-            let mut reporter = reporting.delegate(id);
-            let mut sink = recording.delegate(id);
-            let mut ended = crate::delegate::run(
-                &seeded,
-                config,
-                egress,
-                &delegate_workspace,
-                task.home.as_deref(),
-                task.profile.as_deref(),
-                spawning_model.as_deref(),
-                spawning_effort,
-                task.permission_mode.clone(),
-                task.auto_vetting,
-                &task.attribution,
-                task.system_prompts.appending.as_deref(),
-                task.output_cap,
-                task.deadlines,
-                task.confine_runs,
-                task.sandbox.clone(),
-                task.mcp.as_ref(),
-                cancel,
-                &mut confirmer,
-                &mut reporter,
-                &mut sink,
-                premium_key,
-                shared,
-            );
-            // Whether the driver made this delegate a directory of its own, which `own` removes as
-            // this thread ends (DELEGATE-34). From the result of making it, not from anything the
-            // delegate did.
-            ended.worked.own_scratch = own.is_some();
-            // What the driver recorded this delegate writing, from its own workspace, so it is the
-            // same for a delegate in a checkout and one in its parent's workspace (GROUND-2).
-            ended.worked.written = delegate_workspace.own_writes();
-            (
-                ended,
-                reporter.last_spent(),
-                reporter.take_inference(),
-                // Every span this delegate (and the delegates it joined) was blocked at the
-                // boundary, each still named by the tool it was blocked inside, for the parent to
-                // clip to its join windows and read by tool (`crate::timing::share_by_tool`).
-                seeded.file_authority.all_waits(),
-            )
-            // `own` is dropped here, after the run and its report are done with the directory.
+            let reviewer = seeded.reviewer.take();
+            let run_one = |seeded: &crate::delegate::Seeded,
+                           id: DelegateId,
+                           shared: Option<crate::lsp::LanguageServers>| {
+                // Made as the delegate starts and removed as this thread ends, whichever way it ends
+                // (the guard drops on a return and on an unwind). Named from the delegate's number,
+                // which the kernel minted, and from nothing a model wrote. A delegate in a checkout
+                // and a delegate of a delegate are given one the same way, each beside the others in
+                // the session's directory. Where it cannot be made the delegate keeps the session's.
+                let parent = seeded.workspace.as_ref().unwrap_or(workspace);
+                let own = parent
+                    .scratch_made()
+                    .and_then(|session| crate::scratch::DelegateScratch::within(session, id).ok());
+                let delegate_workspace = parent
+                    .clone()
+                    .with_delegate_scratch(own.as_ref().map(|own| own.directory().clone()));
+                // A first delegate that ends, fails or panics before its first request returns still
+                // lets the others go.
+                let _opens = crate::delegate::OpensWhenDropped(
+                    seeded
+                        .first_request
+                        .as_ref()
+                        .and_then(crate::delegate::FirstRequest::lead),
+                );
+                let mut confirmer = confirming.delegate_stoppable(id, seeded.stop.clone());
+                let mut reporter = reporting.delegate(id);
+                let mut sink = recording.delegate(id);
+                let mut ended = crate::delegate::run(
+                    seeded,
+                    config,
+                    egress,
+                    &delegate_workspace,
+                    task.home.as_deref(),
+                    task.profile.as_deref(),
+                    spawning_model.as_deref(),
+                    spawning_effort,
+                    task.permission_mode.clone(),
+                    task.auto_vetting,
+                    &task.attribution,
+                    task.system_prompts.appending.as_deref(),
+                    task.output_cap,
+                    task.deadlines,
+                    task.confine_runs,
+                    task.sandbox.clone(),
+                    task.mcp.as_ref(),
+                    cancel,
+                    &mut confirmer,
+                    &mut reporter,
+                    &mut sink,
+                    premium_key,
+                    shared,
+                );
+                // Whether the driver made this delegate a directory of its own, which `own` removes as
+                // this thread ends (DELEGATE-34). From the result of making it, not from anything the
+                // delegate did.
+                ended.worked.own_scratch = own.is_some();
+                // What the driver recorded this delegate writing, from its own workspace, so it is the
+                // same for a delegate in a checkout and one in its parent's workspace (GROUND-2).
+                ended.worked.written = delegate_workspace.own_writes();
+                (
+                    ended,
+                    reporter.last_spent(),
+                    reporter.take_inference(),
+                    // Every span this delegate (and the delegates it joined) was blocked at the
+                    // boundary, each still named by the tool it was blocked inside, for the parent to
+                    // clip to its join windows and read by tool (`crate::timing::share_by_tool`).
+                    seeded.file_authority.all_waits(),
+                )
+                // `own` is dropped here, after the run and its report are done with the directory.
+            };
+            let (mut ended, spent, mut requests, mut blocked) = run_one(&seeded, id, shared);
+            if let Some(reviewer) = reviewer {
+                let crate::delegate::Reviewer {
+                    seeded: review,
+                    announce,
+                } = *reviewer;
+                // Decided by the validation command's exit status, as the driver recorded it, and
+                // by the person's own stop and cancel. Nothing the delegate reported is read.
+                let passed = ended.delegated.as_ref().is_ok_and(|delegated| {
+                    super::delegate_validation::passed(delegated.validation)
+                });
+                let review = if passed && !seeded.stop.is_requested() && !cancel.is_cancelled() {
+                    let reviewer_id = review.spec.id();
+                    reporting.delegate(id).delegate_started(announce);
+                    let (reviewed, reviewer_spent, asked, waited) =
+                        run_one(&review, reviewer_id, None);
+                    requests.extend(asked);
+                    blocked.extend(waited);
+                    crate::delegate::Review::Ran(Box::new(crate::delegate::Reviewed {
+                        id: reviewer_id,
+                        of: id,
+                        seeded: review.vouched.clone(),
+                        rounds: review.spec.rounds(),
+                        budget: review.spec.budget(),
+                        stop: review.stop.clone(),
+                        spent: reviewer_spent,
+                        ended: reviewed,
+                    }))
+                } else {
+                    crate::delegate::Review::NotStarted(review.spec.id())
+                };
+                ended.reviewed = Some(review);
+            }
+            (ended, spent, requests, blocked)
         });
         delegates.push(Working {
+            validated,
             #[cfg(test)]
             join_started: None,
             id,
+            reviewer: lent,
             kind,
             seeded: vouched,
             checkout,
             rounds,
             budget,
             stop,
-            batch,
+            batch: batch.clone(),
             handle,
         });
     }
@@ -1816,6 +1881,9 @@ pub(super) struct Retries {
     /// reply the service had already answered (TURN-19). Cleared by an answered request, so a long
     /// turn can come back from more than one, and a second refusal in a row is the turn's failure.
     pub(super) asked_after_a_reply_refused_it: bool,
+    /// Whether a sign-in has been run for the request now failing (BACKEND-83).
+    /// Cleared by an answered request, so a second refusal in a row is the turn's failure.
+    pub(super) signed_in: bool,
     /// Which kinds of ceiling stop the run of stops this request belongs to has asked about
     /// (TURN-7). Each kind is asked about once, so a run of stops costs at most two more requests.
     pub(super) asked_after_a_ceiling_stop: AskedAfterCeilingStops,
@@ -1850,6 +1918,51 @@ impl AskedAfterCeilingStops {
     }
 }
 
+/// Sign the person in to AWS again where this request's credentials were refused before anything
+/// was sent, and say whether the same request is to be sent again (BACKEND-83).
+///
+/// Decided from the closed values the driver put in the diagnosis and from the configuration, so
+/// nothing the CLI or a service wrote reaches it. A refusal the service sent back counts an attempt
+/// and runs no sign-in.
+fn sign_in_again<C: Confirmer + ?Sized>(
+    completion: &Result<Completion, BackendError>,
+    config: &Config,
+    model: &str,
+    retries: &mut Retries,
+    confirmer: Option<&mut C>,
+    cancel: &Cancel,
+    waited: &mut std::time::Duration,
+) -> Result<bool, TurnError> {
+    let Err(error) = completion else {
+        // The next refusal can be signed in for once a request has been answered, and a long
+        // turn can outlive more than one session.
+        retries.signed_in = false;
+        return Ok(false);
+    };
+    if !retries.signed_in
+        && !cancel.is_cancelled()
+        && let Some(confirmer) = confirmer
+        && confirmer.can_show_a_sign_in()
+        && let diagnosis = error.diagnosis()
+        && diagnosis.aws_sign_in
+        && diagnosis.attempts == Some(0)
+        && let Some(account) = crate::backend::Backend::aws_account_to_sign_in(config, model)
+    {
+        retries.signed_in = true;
+        let started = Instant::now();
+        let finished = confirmer.sign_in(&crate::confirm::SignInRequest {
+            account: account.clone(),
+        });
+        *waited += started.elapsed();
+        // A stop pressed during the sign-in is the person ending the turn.
+        if cancel.is_cancelled() {
+            return Err(TurnError::Cancelled { attempts: Some(0) });
+        }
+        return Ok(finished);
+    }
+    Ok(false)
+}
+
 /// Settle a request's result: retry it after a failure the turn may answer for, fail the turn, or
 /// hand back the completion.
 ///
@@ -1859,7 +1972,7 @@ impl AskedAfterCeilingStops {
     clippy::too_many_arguments,
     reason = "the arguments are the failed completion and request, the turn's collaborators and counters, and three flags"
 )]
-pub(super) fn recover_from_failed_request<S: Sink, R: Reporter>(
+pub(super) fn recover_from_failed_request<S: Sink, R: Reporter, C: Confirmer + ?Sized>(
     completion: Result<Completion, BackendError>,
     request: &ChatRequest,
     config: &Config,
@@ -1872,8 +1985,22 @@ pub(super) fn recover_from_failed_request<S: Sink, R: Reporter>(
     may_fall_back: bool,
     may_compact: bool,
     may_call_tools: bool,
+    confirmer: Option<&mut C>,
+    cancel: &Cancel,
+    waited: &mut std::time::Duration,
 ) -> Result<Recovery, TurnError> {
     let model = turn_model.as_deref().unwrap_or(&config.default_model);
+    if sign_in_again(
+        &completion,
+        config,
+        model,
+        retries,
+        confirmer,
+        cancel,
+        waited,
+    )? {
+        return Ok(Recovery::Retry);
+    }
     // A failure the person's fallback model may answer for: the same request goes to it
     // and the rest of the turn runs on it (BACKEND-53). Decided from the category the
     // driver derived from the status, which no reply wrote.
@@ -2548,12 +2675,25 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     Ok(shortened || masked)
 }
 
+/// A change other than a foreground run's, since each check last failed (PROCMEM-3). A delegate's
+/// writes in its own checkout change nothing the checks here run against.
+fn procedure_change(workspace: &Workspace) {
+    if workspace.checkout().is_none() {
+        workspace.procedure_checks().changed();
+    }
+}
+
 /// What the turn does once its rounds have returned, whatever way they ended: end the jobs it
 /// does not keep, hand the counts to the caller, report what the turn spent, and say when files
 /// changed and no command was run.
 ///
 /// Decided from the turn's own counters and flags. No reply or tool result is read.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the turn's own counters and where they are handed back, each a separate value the caller holds, and the workspace whose checks a stopped job's change counts for"
+)]
 pub(super) fn close_the_rounds<S: Sink, R: Reporter>(
+    workspace: &Workspace,
     policy: &mut Policy<'_, S>,
     reporter: &mut R,
     state: &mut State<'_>,
@@ -2571,6 +2711,7 @@ pub(super) fn close_the_rounds<S: Sink, R: Reporter>(
         // What the stopped jobs left is counted, as each one's end would have been (GROUND-1).
         for _ in 0..state.jobs.stop_all(policy, reporter) {
             state.worked.count_job_write(state.steps);
+            procedure_change(workspace);
         }
     }
     *rounds_taken = state.steps;
@@ -2662,7 +2803,11 @@ pub(super) fn note_substituted_models<R: Reporter>(
 pub(super) fn reserved_by(delegates: &[Working<'_>]) -> u64 {
     delegates
         .iter()
-        .filter_map(|delegate| delegate.budget)
+        .flat_map(|delegate| {
+            let reviewer = delegate.reviewer.and_then(|(_, budget)| budget);
+            [delegate.budget, reviewer]
+        })
+        .flatten()
         .fold(0, u64::saturating_add)
 }
 
@@ -2796,6 +2941,8 @@ pub(super) fn tools_for_a_call<'a>(
             }),
         delegated: task.delegate.is_some(),
         keeping_links: task.keeps_links,
+        ctr: super::setup::keeps_ctr(config.ctr_memory, task),
+        procedures: super::setup::keeps_procedures(config.procedure_memory, task),
         default_repository: task
             .default_repository
             .as_ref()
@@ -3056,7 +3203,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
                 &instruction,
                 &reports,
             ) {
-                tools::TaskStart::Started(seeded) => started.push((at, id, seeded)),
+                tools::TaskStart::Started(seeded, _) => started.push((at, id, seeded)),
                 // The ceiling lifts when a running delegate ends, so the pass stops and the task
                 // and the ones after it keep their places for the next. A task that holds a slot
                 // of a pool keeps it until it starts.
@@ -3079,8 +3226,19 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
     let mail = std::sync::Arc::clone(conversation.mail());
     for (at, task_id, mut seeded) in started {
         if let Some((id, first)) = seeded.first_mut() {
-            let (rounds, tokens) = conversation.board().tasks()[at].remaining();
+            let (rounds, mut tokens) = conversation.board().tasks()[at].remaining();
+            // The checker of its work spends from the same remainder, so each is held to half of
+            // it (DELEGATE-77).
+            if let (Some(left), Some(reviewer)) = (tokens, first.reviewer.as_mut()) {
+                reviewer.seeded.spec.restrict_attempt(None, Some(left / 2));
+                tokens = Some(left - left / 2);
+            }
             first.spec.restrict_attempt(rounds, tokens);
+            // `spawn_agent` says this in its result, which a board's start has no use for, so it
+            // is queued to be said before the next request (DELEGATE-77).
+            if first.spec.validation().is_some() && first.reviewer.is_none() {
+                state.unchecked_tasks.push((task_id.clone(), *id));
+            }
             conversation.board_mut().started(at, *id);
             reporter.save_board(conversation.stored_board());
             policy.record_team_start(&task_id, *id);
@@ -3093,6 +3251,10 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
                 *id,
             ));
         }
+        let Some((lead, _)) = seeded.first().map(|(id, seeded)| (*id, seeded)) else {
+            continue;
+        };
+        let batch = super::Batch::of_call(lead, seeded.len(), 1);
         let record = crate::swarm_record::for_run(
             &mut state.swarm_record,
             &mut state.swarm_record_tried,
@@ -3107,7 +3269,7 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         start_delegates(
             scope,
             seeded,
-            1,
+            &batch,
             delegates,
             state.servers.as_deref(),
             confirming,
@@ -3126,6 +3288,226 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
         );
     }
     reporter.board_changed(conversation.board().snapshot());
+}
+
+/// Whether some entry's dependency has finished and the entry has not started (DELEGATE-78).
+pub(super) fn an_entry_is_ready(state: &State<'_>) -> bool {
+    state.chains.iter().any(|batch| {
+        batch
+            .chain
+            .as_ref()
+            .is_some_and(|chain| chain.borrow().has_ready())
+    })
+}
+
+/// Every entry that still waits for another will not start, for the reason `why`.
+pub(super) fn drop_waiting_entries<R: Reporter>(
+    state: &mut State<'_>,
+    conversation: &mut Conversation,
+    reporter: &mut R,
+    why: &str,
+) -> bool {
+    let mut dropped = false;
+    for batch in &state.chains {
+        let Some(chain) = &batch.chain else {
+            continue;
+        };
+        let count = chain.borrow().unstarted();
+        for said in chain.borrow_mut().drop_waiting(why) {
+            conversation.push_composed_from(
+                Message::user(said),
+                Composed::Notice,
+                Provenance::Driver,
+            );
+            dropped = true;
+        }
+        if count > 0 {
+            reporter.narration(t!(delegation_entries_not_started, count = count).to_string());
+        }
+    }
+    dropped
+}
+
+/// Start each entry of a `spawn_agent` call whose dependency has finished (DELEGATE-78).
+///
+/// The entry goes through the same gate as one started by the call, when it starts, with the
+/// call's own arguments. Where the delegate ceiling is full it waits for one of this run's own
+/// delegates to end; with none working there is nothing to wait for, so it is refused. Returns
+/// whether the planner was told that an entry will not start.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the turn's inputs, plan and state, the two stores and the delegate handles are each a separate borrow of a separate owner"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one waiting entry is gated, started and recorded in order, and much of the length is the argument lists of the calls that take the turn's borrows"
+)]
+pub(super) fn start_waiting_entries<'scope, 'env, S, C, R, P, K>(
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    inputs: Inputs<'scope>,
+    plan: &Plan<'scope>,
+    state: &mut State<'_>,
+    system: &Prompt,
+    policy: &mut Policy<'_, K>,
+    conversation: &mut Conversation,
+    reporter: &mut P,
+    delegates: &mut Vec<Working<'scope>>,
+    confirming: &'scope crate::shared::Lent<'_, C>,
+    reporting: &'scope crate::shared::Lent<'_, R>,
+    recording: &'scope crate::shared::Lent<'_, S>,
+) -> bool
+where
+    S: Sink + ?Sized + Send,
+    C: Confirmer + ?Sized + Send,
+    R: Reporter + ?Sized + Send,
+    P: Reporter,
+    K: Sink,
+{
+    let Inputs {
+        config,
+        egress,
+        workspace,
+        task,
+        cancel,
+        ..
+    } = inputs;
+    // A stopped or cancelled turn starts nothing.
+    if cancel.is_cancelled() || task.stop.as_ref().is_some_and(|stop| stop.is_requested()) {
+        return drop_waiting_entries(state, conversation, reporter, "the turn was stopped.");
+    }
+    // A limit that ends the turn's own work starts no more delegates. The report just collected
+    // may be what reached it.
+    if !state.may_call_tools {
+        return drop_waiting_entries(
+            state,
+            conversation,
+            reporter,
+            "the turn has no more tool calls.",
+        );
+    }
+    if token_limit_reached(task, state)
+        .or_else(|| time_limit_reached(task, state))
+        .is_some()
+    {
+        return drop_waiting_entries(
+            state,
+            conversation,
+            reporter,
+            "the run has reached its limit.",
+        );
+    }
+    let mut refused = false;
+    for batch in state.chains.clone() {
+        let Some(chain) = batch.chain.clone() else {
+            continue;
+        };
+        loop {
+            let Some(ready) = chain.borrow().next_ready() else {
+                break;
+            };
+            let at = ready.at;
+            let outcome = {
+                let delegate_may_delegate = task.delegate.as_ref().is_some_and(|spec| {
+                    super::setup::delegate_may_delegate(spec, policy.delegates())
+                });
+                let (quarantine, reads) = conversation.for_a_tool();
+                let mut tools = tools_for_a_call(
+                    inputs,
+                    plan,
+                    &mut *state,
+                    quarantine,
+                    reads,
+                    &[],
+                    &[],
+                    &crate::interjections::Arrival::never(),
+                    delegate_may_delegate,
+                    false,
+                    None,
+                    reserved_by(delegates),
+                    running_of(delegates),
+                );
+                tools::start_entry(policy, &mut tools, reporter, ready)
+            };
+            let seeded = match outcome {
+                tools::TaskStart::Started(seeded, said) => {
+                    // What the call's own answer says of an entry that started with it: without
+                    // this the planner never learns the number, what the delegate was started
+                    // without, or what its checkout holds (DELEGATE-33, CHECKOUT-23).
+                    conversation.push_composed_from(
+                        Message::user(said),
+                        Composed::Notice,
+                        Provenance::Driver,
+                    );
+                    seeded
+                }
+                tools::TaskStart::WaitsForAPlace if !delegates.is_empty() => break,
+                tools::TaskStart::WaitsForAPlace => {
+                    let said = chain.borrow_mut().refused(
+                        at,
+                        "there is no free place for a delegate and none of yours is working.",
+                    );
+                    conversation.push_composed_from(
+                        Message::user(said),
+                        Composed::Notice,
+                        Provenance::Driver,
+                    );
+                    refused = true;
+                    continue;
+                }
+                tools::TaskStart::Refused(why) => {
+                    let said = chain.borrow_mut().refused(at, &why);
+                    conversation.push_composed_from(
+                        Message::user(said),
+                        Composed::Notice,
+                        Provenance::Driver,
+                    );
+                    refused = true;
+                    continue;
+                }
+            };
+            if let Some((id, _)) = seeded.first() {
+                chain.borrow_mut().started(at, *id);
+            }
+            let inherited = super::Inherited {
+                parent_may_answer: state.kind_may_answer
+                    && super::Inherited::may_answer(&state.offered),
+                tools: state.offered.clone(),
+                system: system.clone().without_trusted("kept facts"),
+            };
+            let record = crate::swarm_record::for_run(
+                &mut state.swarm_record,
+                &mut state.swarm_record_tried,
+                &mut state.swarm_record_unopened,
+                config.swarm,
+                task.delegate.is_some(),
+                workspace.state_directory(),
+                state.swarm_began,
+            )
+            .cloned();
+            crate::swarm_record::trace_an_unopened_record(&mut state.swarm_record_unopened, policy);
+            start_delegates(
+                scope,
+                seeded,
+                &batch,
+                delegates,
+                state.servers.as_deref(),
+                confirming,
+                reporting,
+                recording,
+                config,
+                egress,
+                workspace,
+                task,
+                cancel,
+                plan.premium_key,
+                &state.turn_model,
+                state.effort,
+                &inherited,
+                record.as_ref(),
+            );
+        }
+    }
+    refused
 }
 
 /// A task of a checkpoint as the question names it: its id, the attempt the driver is on and the
@@ -3289,6 +3671,16 @@ pub(super) fn tell_of_refused_tasks(state: &mut State<'_>, conversation: &mut Co
             Provenance::Driver,
         );
     }
+    for (task_id, id) in state.unchecked_tasks.drain(..) {
+        conversation.push_composed_from(
+            Message::user(format!(
+                "No checker could be started to review the work of {id}, the task '{task_id}' of \
+                 your board."
+            )),
+            Composed::Notice,
+            Provenance::Driver,
+        );
+    }
     for (task, refusal) in state.refused_tasks.drain(..) {
         conversation.push_composed_from(
             Message::user(format!(
@@ -3371,6 +3763,11 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     if output.wrote_in_the_session_directory {
         state.worked.count_session_write();
     }
+    // A change made by a call other than a run, or by a job's look, since each check last failed
+    // (PROCMEM-3). A foreground run records its own changes where it records its exit status.
+    if output.changed_a_file && (output.look.is_some() || output.printed_by.is_none()) {
+        procedure_change(workspace);
+    }
     if (output.changed_a_file || output.started_a_program)
         && let Some(checkout) = workspace.checkout()
     {
@@ -3446,26 +3843,43 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
         )
         .cloned(),
     };
-    start_delegates(
-        scope,
-        std::mem::take(&mut output.delegate),
-        output.wake_after,
-        delegates,
-        state.servers.as_deref(),
-        confirming,
-        reporting,
-        recording,
-        config,
-        egress,
-        workspace,
-        task,
-        cancel,
-        plan.premium_key,
-        &state.turn_model,
-        state.effort,
-        &inherited,
-        record.as_ref(),
-    );
+    let started = std::mem::take(&mut output.delegate);
+    // A call with entries that wait counts them in its batch from the start, and the turn keeps
+    // that batch until it ends (DELEGATE-78).
+    let batch = started.first().map(|(lead, _)| {
+        let lead = *lead;
+        match output.chain.take() {
+            Some(call) => {
+                let batch = super::Batch::chained(lead, call);
+                state.chains.push(batch.clone());
+                batch
+            }
+            None => super::Batch::of_call(lead, started.len(), output.wake_after),
+        }
+    });
+    // A call that started nothing has nothing to hand on.
+    if let Some(batch) = batch {
+        start_delegates(
+            scope,
+            started,
+            &batch,
+            delegates,
+            state.servers.as_deref(),
+            confirming,
+            reporting,
+            recording,
+            config,
+            egress,
+            workspace,
+            task,
+            cancel,
+            plan.premium_key,
+            &state.turn_model,
+            state.effort,
+            &inherited,
+            record.as_ref(),
+        );
+    }
     state.spent.stalled += stalled;
     // Blocked at the file-authority boundary, which is neither the call's work nor a person's
     // answer: a call is held there while another effect, or a delegate's, finishes. Clamped to
@@ -3597,6 +4011,205 @@ mod tests {
     use bravebot_core::event::RecordingSink;
     use bravebot_core::policy::{ReleasePlan, Routing};
 
+    /// BACKEND-83: a credential export refused before anything was sent is signed in for, and a
+    /// finished sign-in sends the same request again. Without the limit of one sign-in in a row,
+    /// credentials that stay refused would keep running `aws sso login` and never end the turn. A
+    /// sign-in that did not finish leaves nothing to send with, and a refusal that counted an
+    /// attempt is the service's, where the request was already sent.
+    #[test]
+    fn a_refused_aws_sign_in_before_sending_runs_one_sign_in_and_sends_again() {
+        let config = with_an_opus_account(None);
+        let after = |attempts: u32, finishes: bool, retries: &mut Retries| {
+            after_a_refused_export(
+                &config,
+                refused_export(),
+                attempts,
+                finishes,
+                &Cancel::new(),
+                false,
+                retries,
+            )
+        };
+
+        let mut retries = Retries::default();
+        assert_eq!(after(0, true, &mut retries), (Recovered::SentAgain, 1));
+        assert_eq!(after(0, true, &mut retries), (Recovered::Ended, 0));
+        assert_eq!(
+            after(0, false, &mut Retries::default()),
+            (Recovered::Ended, 1)
+        );
+        assert_eq!(
+            after(1, true, &mut Retries::default()),
+            (Recovered::Ended, 0)
+        );
+    }
+
+    /// BACKEND-83: a stop pressed during the sign-in cancels the turn, where reporting the refusal
+    /// would tell a person who stopped it that the turn failed. A turn already stopped runs no
+    /// sign-in, so no browser opens for it.
+    #[test]
+    fn a_stop_during_or_before_the_aws_sign_in_sends_nothing_again() {
+        let config = with_an_opus_account(None);
+        // A stopped sign-in does not finish, and one can finish as the stop lands.
+        for finishes in [false, true] {
+            assert_eq!(
+                after_a_refused_export(
+                    &config,
+                    refused_export(),
+                    0,
+                    finishes,
+                    &Cancel::new(),
+                    true,
+                    &mut Retries::default()
+                ),
+                (Recovered::Cancelled, 1)
+            );
+        }
+
+        let stopped = Cancel::new();
+        stopped.cancel();
+        let (_, sign_ins) = after_a_refused_export(
+            &config,
+            refused_export(),
+            0,
+            true,
+            &stopped,
+            false,
+            &mut Retries::default(),
+        );
+        assert_eq!(sign_ins, 0);
+    }
+
+    /// BACKEND-83: a profile that does not exist is not mended by signing in, so a sign-in would
+    /// send a person to a browser and leave the request refused.
+    #[test]
+    fn a_refusal_a_sign_in_cannot_mend_runs_no_sign_in() {
+        let config = with_an_opus_account(None);
+        let missing = bravebot_bedrock::credentials::CredentialError::NoSuchProfile {
+            profile: "wrok".to_string(),
+            available: vec!["work".to_string()],
+        };
+        assert_eq!(
+            after_a_refused_export(
+                &config,
+                missing,
+                0,
+                true,
+                &Cancel::new(),
+                false,
+                &mut Retries::default()
+            ),
+            (Recovered::Ended, 0)
+        );
+    }
+
+    /// BACKEND-77, BACKEND-83: an account holding a Bedrock API key has no session to sign in to,
+    /// so no sign-in is run even for a failure marked as one a sign-in mends. Its client runs no
+    /// export and marks no refusal of the key, so the failure is handed to the recovery here.
+    #[test]
+    fn a_bedrock_api_key_account_is_not_signed_in() {
+        let config = with_an_opus_account(Some("a-bedrock-key"));
+        assert_eq!(
+            after_a_refused_export(
+                &config,
+                refused_export(),
+                0,
+                true,
+                &Cancel::new(),
+                false,
+                &mut Retries::default()
+            ),
+            (Recovered::Ended, 0)
+        );
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Recovered {
+        SentAgain,
+        Cancelled,
+        Ended,
+    }
+
+    /// The Opus tier on Bedrock, holding `key` as its Bedrock API key where one is given.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn with_an_opus_account(key: Option<&str>) -> Config {
+        use bravebot_config::env_var;
+        Config::from_lookup(|name| match name {
+            env_var::USE_BEDROCK => Some("1".into()),
+            env_var::AWS_REGION => Some("us-west-2".into()),
+            env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+            env_var::BEDROCK_BEARER_TOKEN => key.map(str::to_string),
+            "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+            "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+            "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9".into()),
+            _ => None,
+        })
+        .expect("config")
+    }
+
+    /// The export the AWS CLI refuses where its session has expired.
+    fn refused_export() -> bravebot_bedrock::credentials::CredentialError {
+        bravebot_bedrock::credentials::CredentialError::Refused {
+            detail: String::new(),
+        }
+    }
+
+    /// Recover from a credential export that failed with `failure` after `attempts`, where the
+    /// sign-in finishes as `finishes` says and `stops` has a stop key cancel `cancel` while it
+    /// runs: what the turn does, and how many sign-ins were run.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn after_a_refused_export(
+        config: &Config,
+        failure: bravebot_bedrock::credentials::CredentialError,
+        attempts: u32,
+        finishes: bool,
+        cancel: &Cancel,
+        stops: bool,
+        retries: &mut Retries,
+    ) -> (Recovered, u32) {
+        let mut routing = Routing::new();
+        routing.insert_trusted("task", "ask a model");
+        let mut sink = RecordingSink::new();
+        let mut policy = Policy::begin(
+            routing,
+            ReleasePlan::new(),
+            CapabilitySet::from_iter([Capability::WebFetch]),
+            &mut sink,
+        )
+        .expect("a policy");
+        let mut confirmer = crate::confirm::AnswersHooks::new(crate::confirm::Decision::Reject);
+        confirmer.signing_in = Some(finishes);
+        if stops {
+            let pressed = cancel.clone();
+            confirmer = confirmer.before_answering(move || pressed.cancel());
+        }
+        let error = BackendError::from(bravebot_bedrock::BedrockError::Credentials(failure))
+            .counted(attempts, None, None);
+        let recovered = recover_from_failed_request(
+            Err(error),
+            &ChatRequest::new("opus-arn", vec![Message::user("hello")]),
+            config,
+            &mut policy,
+            &mut Conversation::new(),
+            &mut RecordingReporter::default(),
+            0,
+            &mut Some("opus-arn".to_string()),
+            retries,
+            false,
+            false,
+            true,
+            Some(&mut confirmer),
+            cancel,
+            &mut std::time::Duration::default(),
+        );
+        let recovered = match recovered {
+            Ok(Recovery::Retry) => Recovered::SentAgain,
+            Err(TurnError::Cancelled { .. }) => Recovered::Cancelled,
+            _ => Recovered::Ended,
+        };
+        (recovered, confirmer.sign_ins)
+    }
+
     /// A reporter that keeps the closed value a move to the fallback model is handed, which is what a
     /// front end with words of its own for it is given.
     #[derive(Default)]
@@ -3650,6 +4263,9 @@ mod tests {
             true,
             false,
             true,
+            None::<&mut crate::confirm::Unattended>,
+            &Cancel::new(),
+            &mut std::time::Duration::default(),
         );
         (turn_model, matches!(recovered, Ok(Recovery::Retry)))
     }
@@ -3772,6 +4388,9 @@ mod tests {
                 false,
                 false,
                 true,
+                None::<&mut crate::confirm::Unattended>,
+                &Cancel::new(),
+                &mut std::time::Duration::default(),
             );
             matches!(recovered, Ok(Recovery::Retry))
         };

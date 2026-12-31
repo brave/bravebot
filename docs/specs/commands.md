@@ -45,7 +45,8 @@ Not what any particular command then does. `/add-dir`, `/cd`, `/forget-trust` an
 trust map's, in [trust-map.md](trust-map.md); `/compact` is [compaction.md](compaction.md)'s;
 `/clear` begins a session, which is [sessions.md](sessions.md)'s; `/btw` asks something the
 conversation never sees, and where its answer is drawn is [watching.md](watching.md)'s;
-`/manifest` starts the other kind of run, which is [manifest.md](manifest.md)'s. The `!` prompt is
+`/manifest` starts the other kind of run, which is [manifest.md](manifest.md)'s, and `/workflow run`
+starts one from a recipe the person wrote, which is [recipes.md](recipes.md)'s. The `!` prompt is
 a different surface entirely and is [shell-mode.md](shell-mode.md). `/copy` has no other spec to
 belong to, so what it copies is CMD-11, and neither has `/caffeinate`, so what it holds is CMD-12. `/init` starts an ordinary turn, but the words that turn is given and
 when it is refused are CMD-13. `/review` is the same kind of turn, and what it is given and what
@@ -314,7 +315,8 @@ cannot carry what it stands for: it is put back before the argument is taken, a 
 ([pasting.md](pasting.md#PASTE-6)) and a dropped file to its name
 ([dropping.md](dropping.md#DROP-4)). Where the argument is sent, which is `/btw`, `/manifest` and
 `/loop`, a marker the request can carry stays in it as it was typed and what it stands for goes with
-it, which is this rule rather than an exception to it.
+it, which is this rule rather than an exception to it. `/workflow` sends nothing and keeps the
+marker as well, so that it can refuse the line ([RECIPE-14](recipes.md#RECIPE-14)).
 
 A file dropped on a `/btw` typed while a turn runs is refused and not carried, because reading it
 records a rule in the map the turn is answering into (CMD-8). That refusal is pinned by the test
@@ -422,7 +424,7 @@ A command typed while a turn is in flight is one of two kinds, and a column of t
 | Kind | Commands | Enter mid-turn |
 |---|---|---|
 | touches nothing the turn holds | `/cost`; `/context`; `/lsp`; `/open`; `/limit` in every form; `/status`; `/copy`; `/export`; `/rename`, `/issue` and `/pr`; `/issues` and `/prs`; `/note`; `/forget-trust`; `/sandbox` in every form; `/model` and `/model session`, `/theme`, `/effort` and `/effort session`, and `/variant` in every form; `/config`; `/language` in every form; `/crash-reports` in every form; `/advisor`, `/image-model` and `/style` in every form; `/watch` in every form but the one that arms a watch on a path ([FSWATCH-13](file-watches.md#FSWATCH-13)); `/jobs` in every form; `/outputs`; `/sessions`; `/panel`; `/layout`; `/sidebar`; `/diff`; `/todos`; `/caffeinate`; `/voice` in every form; `/redraw`; `/thinking`; `/request`; `/changelog`; `/btw <question>`, which asks over the exchange the turn last sent and holds nothing the turn holds; `/loop` and `/goal` in every form but the one that starts a loop or sets a goal; `/schedule` alone and `/schedule list`, `pending` and `history`; `/mcp` alone and `/mcp list` | carried out as it is typed |
-| everything else | every other command, `/loop <interval> <prompt>`, `/goal <condition>`, `/best-of <models...> -- <prompt>`, every other form of `/schedule` and every other form of `/mcp` | waits for the turn to end |
+| everything else | every other command, `/workflow` in every form, `/loop <interval> <prompt>`, `/goal <condition>`, `/best-of <models...> -- <prompt>`, every other form of `/schedule` and every other form of `/mcp` | waits for the turn to end |
 
 `/layout` is carried out as it is typed so that it can refuse while a turn runs, which it does with a
 line saying why and nothing ended. It is never queued, because a layout opened after the turn ended would
@@ -1695,7 +1697,7 @@ refusal for an unknown word in step.
 `verified-by: bravebot_tui::app::tests::commands_effort::tab_leaves_a_line_alone_while_the_caret_is_not_at_its_end`
 
 <a id="CMD-22"></a>
-### CMD-22: `/sandbox`, `/limit`, `/review`, `/reach`, `/mcp` and `/schedule` spell out what they take after the word
+### CMD-22: `/sandbox`, `/limit`, `/review`, `/reach`, `/mcp`, `/procedures` and `/schedule` spell out what they take after the word
 
 Once `/sandbox ` is typed, the box draws the four modes it takes, `strict`, `read-only`,
 `workspace-write` and `off`, after the caret in place of `[<mode>]`. `/sandbox standard` is read
@@ -1708,7 +1710,8 @@ the end of the line, finishes it by the rule CMD-21 gives for `/effort`, so `/sa
 and `credits` as choices. `/review` draws `[staged | since <ref> | commit <ref> | pr <n>] [focus]`,
 the targets its parser reads. `/reach` draws the credential scopes, the `write` and `always`
 words, `remove <n>` and `keys`. `/mcp` draws `[list | reconnect | disable | remove]`, the
-constants its parser reads, where the table and the list keep `[action]`. In each, the words are
+constants its parser reads, and `/procedures` draws `[show | approve | reject | revoke <name>]` the
+same way, where the table and the list keep `[action]` for both. In each, the words are
 the ones the parser compares against, taken
 from the type or constant it reads, so a mode, scope or target added there appears in the hint.
 The completion list and the table keep the short form, so the description column does not move
@@ -1725,6 +1728,7 @@ apart from the parser drifts from it.
 
 `verified-by: bravebot_tui::render::tests::the_sandbox_command_offers_its_modes_after_its_word`
 `verified-by: bravebot_tui::render::tests::the_mcp_command_offers_its_subcommands_after_its_word`
+`verified-by: bravebot_tui::command_table::the_procedures_hint_names_every_word_the_usage_message_names`
 `verified-by: bravebot_tui::render::tests::every_slash_row_shows_its_whole_description_at_120_columns`
 `verified-by: bravebot_tui::app::tests::commands_effort::the_sandbox_hint_lists_every_mode_and_the_list_stays_short`
 `verified-by: bravebot_tui::app::tests::commands_effort::the_limit_review_and_reach_hints_show_forms_their_parsers_take`

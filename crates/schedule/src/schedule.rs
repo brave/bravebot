@@ -4226,7 +4226,15 @@ mod tests {
                 std::fs::read_to_string(alone_store.path().join("1.history")).expect("history");
             for (program, sentence) in &cases {
                 let store = tempfile::tempdir().expect("a directory");
-                let reply = concluded(store.path(), Some(program), ended(code, b"out\n"), SECOND);
+                // The delivery limit is not under test here. A machine can take seconds to start
+                // a script it has not run before, and a short limit would end that start and give
+                // the notice for a destination still running.
+                let reply = concluded(
+                    store.path(),
+                    Some(program),
+                    ended(code, b"out\n"),
+                    Duration::from_secs(60),
+                );
                 assert_eq!(reply.outcome, alone.outcome, "{program:?}");
                 assert_eq!(reply.out, alone.out, "{program:?}");
                 assert_eq!(reply.err, None);

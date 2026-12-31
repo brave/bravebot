@@ -388,11 +388,13 @@ pub struct Workspace {
     ///
     /// [MEMORY-5]: ../../../docs/specs/definition-memory.md
     memories: Option<PathBuf>,
-    /// Where the person's facts and rules are kept, each as the file system resolves it (RECALL-8).
+    /// Where the person's facts, rules, condition records and procedure records are kept, each as
+    /// the file system resolves it (RECALL-8).
     ///
     /// Refused to every file tool whatever else reaches them: a workspace rooted at the home
     /// directory or above holds the state directory inside its root, and the tools may not write
-    /// or read there, because only `remember` and the person put bytes in a fact or a rule.
+    /// or read there, because only `remember`, `remember_ctr`, `propose_rule` and the person put
+    /// bytes in them.
     stores: Vec<PathBuf>,
     /// How many files a search may walk. [`MAX_SEARCH_FILES`] unless the settings named another.
     ///
@@ -492,9 +494,9 @@ pub struct Workspace {
     references: Vec<Referenced>,
     /// The entries of the `references` block that were not opened, and why (REFER-3).
     reference_problems: Vec<(String, ReferenceProblem)>,
-    /// The directories the person's settings named in `sharedSkillDirectories`, as written
-    /// (INSTR-17). Empty until a front end supplies them, which reads none.
-    shared_skills: Vec<String>,
+    /// What the person's settings, or else their kept answers, say about the other agents' skill
+    /// directories (INSTR-17, INSTR-18). Reads none until a front end supplies them.
+    shared_skills: crate::shared_skills::Choices,
     /// The settings file the person named with `--settings`, as typed made absolute and as it lands
     /// after links are followed. Empty where none was named. A write that reaches it asks and is
     /// refused where nobody can be asked, as `.bravebot` is (PERM-9), because the next launch reads
@@ -539,6 +541,8 @@ pub struct KeptBetweenTurns {
     /// between turns because a front end that builds a workspace for each turn would otherwise end
     /// a grant when the turn that made it ends.
     path_reach: Arc<Mutex<Vec<PathReach>>>,
+    /// The checks that are failing in this session (PROCMEM-3). Kept in memory only.
+    procedure_checks: Arc<Mutex<crate::procedures::signal::Checks>>,
 }
 
 impl Default for KeptBetweenTurns {
@@ -552,6 +556,7 @@ impl Default for KeptBetweenTurns {
             touched: Arc::default(),
             reached: Arc::default(),
             path_reach: Arc::default(),
+            procedure_checks: Arc::default(),
         }
     }
 }
@@ -617,7 +622,7 @@ pub struct Backup {
     pub was: Before,
     /// What the map said about the path at the moment these bytes were read.
     pub captured_trust: bravebot_core::label::Integrity,
-    /// Whether this is a write into the person's fact or rule stores (RECALL-5), which a rewind
+    /// Whether this is a write into the person's fact, rule or record stores (RECALL-5), which a rewind
     /// puts back by `rewind::put_back_kept` and not through the workspace,
     /// where those stores are refused. Only [`Workspace::record_home_backup`] sets it.
     pub kept: bool,
@@ -696,7 +701,7 @@ impl Workspace {
             fetch_hosts: Arc::default(),
             references: Vec::new(),
             reference_problems: Vec::new(),
-            shared_skills: Vec::new(),
+            shared_skills: Default::default(),
             named_settings: Vec::new(),
         })
     }
@@ -775,19 +780,43 @@ impl Workspace {
     }
 
     /// Record which of the other agents' skill directories in the person's home they agreed to have
-    /// read (INSTR-17).
+    /// read (INSTR-17, INSTR-18).
     ///
-    /// The names come from the person's own settings and are compared with a fixed set of paths
-    /// when the skills are found. Without them no such directory is read.
+    /// `setting` is `sharedSkillDirectories` from the person's own settings, and `None` where none
+    /// of them holds it, which is when the answers kept in `state` count. The names are compared
+    /// with a fixed set of paths when the skills are found. Without this no such directory is read.
     #[must_use]
-    pub fn with_shared_skill_directories(mut self, named: &[String]) -> Self {
-        self.shared_skills = named.to_vec();
+    pub fn with_shared_skills(mut self, setting: Option<&[String]>, state: Option<&Path>) -> Self {
+        self.shared_skills = crate::shared_skills::Choices::new(setting, state);
         self
     }
 
-    /// The directories the person agreed to have skills read from, as written (INSTR-17).
-    pub(crate) fn shared_skill_directories(&self) -> &[String] {
+    /// [`Workspace::with_shared_skills`] for settings that hold the key, naming `named`.
+    #[must_use]
+    pub fn with_shared_skill_directories(self, named: &[String]) -> Self {
+        self.with_shared_skills(Some(named), None)
+    }
+
+    /// What is held about the other agents' skill directories.
+    pub(crate) fn shared_skills(&self) -> &crate::shared_skills::Choices {
         &self.shared_skills
+    }
+
+    /// Hold `yes` about `directory`, where the settings leave it to the answers. One the record does
+    /// not hold (`written` false) lasts until [`Workspace::end_session`].
+    pub(crate) fn hold_shared_skills_answer(
+        &mut self,
+        directory: PathBuf,
+        yes: bool,
+        written: bool,
+    ) {
+        self.shared_skills.answer(directory, yes, written);
+    }
+
+    /// Take over what `other` was told about the shared skill directories, for a clone made before
+    /// the question and handed on in place of `other` (INSTR-18).
+    pub fn take_shared_skills_answers_from(&mut self, other: &Workspace) {
+        self.shared_skills.take_answers_from(&other.shared_skills);
     }
 
     /// The home directory a leading `~` stands for in this workspace.
@@ -1008,11 +1037,21 @@ impl Workspace {
 
     /// For starting over inside one process (`/clear`, `/resume`): everything the ending session
     /// opened or was let reach goes with it. The directories added by name and the checkouts are
-    /// the session's own, and so are the paths and hosts it was let reach (SANDBOX-24, SANDBOX-28).
+    /// the session's own, and so are the paths and hosts it was let reach (SANDBOX-24, SANDBOX-28),
+    /// and an answer about a shared skill directory that was not written (INSTR-18).
     pub fn end_session(&mut self) {
+        self.shared_skills.end_session();
         self.close_added_directories();
         self.forget_session_checkouts();
         self.forget_reach_and_hosts();
+        *self.procedure_checks() = Default::default();
+    }
+
+    /// The checks that are failing in this session (PROCMEM-3).
+    pub(crate) fn procedure_checks(
+        &self,
+    ) -> std::sync::MutexGuard<'_, crate::procedures::signal::Checks> {
+        locked(&self.kept.procedure_checks)
     }
 
     /// The paths programs were let reach, the hosts answered and the hosts kept for fetching, which
@@ -1069,6 +1108,35 @@ impl Workspace {
                 .then(|| Path::new(named).canonicalize().ok())
                 .flatten()
                 .is_some_and(|landed| self.landed_name_is_denied(policy, &landed))
+    }
+
+    /// Whether `relative` names a regular file inside the workspace, which is what a `repeat`
+    /// block waits for (RECIPE-13). No file is opened and nothing but the answer comes out. A path
+    /// that resolves outside the workspace, or that a `deny` rule about reading covers, is an
+    /// error rather than a no.
+    pub(crate) fn holds_file(
+        &self,
+        permissions: &bravebot_core::permissions::Permissions,
+        relative: &str,
+    ) -> Result<bool, String> {
+        use bravebot_core::permissions::{Decision, Ruling, Subject};
+        let denied =
+            |name: &str| permissions.for_path(Subject::Read, name) == Decision::Ruled(Ruling::Deny);
+        if permissions.denies_any_read() {
+            let landing = self.landing(relative);
+            if denied(relative) || landing.is_not_text() || landing.name().is_some_and(denied) {
+                return Err(format!("a deny rule covers reading {relative}"));
+            }
+        }
+        let resolved = self.resolve(relative).map_err(|e| e.to_string())?;
+        let Ok(lands) = std::fs::canonicalize(resolved) else {
+            return Ok(false);
+        };
+        let root = std::fs::canonicalize(self.root()).map_err(|e| e.to_string())?;
+        if !lands.starts_with(root) {
+            return Err(format!("{relative} is outside the workspace"));
+        }
+        Ok(lands.is_file())
     }
 
     /// Whether a `deny` rule covers reading `name`, as written or as the file lands once its links
@@ -2891,8 +2959,8 @@ impl Workspace {
         self.keep_backup(resolved, captured_trust, false);
     }
 
-    /// Keep what a write into the person's fact or rule stores replaced, so the session's undo can
-    /// take the write apart (RECALL-5). A fact is trusted, and these bytes are put back by
+    /// Keep what a write into the person's fact, rule or record stores replaced, so the session's
+    /// undo can take the write apart (RECALL-5). What is kept there is trusted, and these bytes are put back by
     /// `rewind::put_back_kept` and not through the workspace.
     pub(crate) fn record_home_backup(&self, path: &Path) {
         self.keep_backup(path, bravebot_core::label::Integrity::Trusted, true);
@@ -4902,8 +4970,8 @@ impl Workspace {
             || self.names_a_store(&spelled)
     }
 
-    /// Whether `spelled`, a name relative to the root or absolute, is in the person's fact or rule
-    /// stores, is their home rules file, or is in the session records (RECALL-8). For git, which
+    /// Whether `spelled`, a name relative to the root or absolute, is in the person's fact, rule or
+    /// record stores, is their home rules file, or is in the session records (RECALL-8). For git, which
     /// reads a file's contents from its object store and never through the file tools, so a
     /// repository tracking `~/.bravebot` would otherwise show what the file tools refuse. The file
     /// need not exist on disk, so a name whose destination cannot be found is tested as spelled.
@@ -12410,6 +12478,9 @@ mod tests {
             ".bravebot/facts/new/deeper.md",
             ".bravebot/projects/-repo/rules.md",
             ".bravebot/projects/-repo/new.md",
+            ".bravebot/ctr/0123456789abcdef.md",
+            ".bravebot/ctr/new.md",
+            ".bravebot/projects/-repo/ctr/0123456789abcdef.md",
         ] {
             let error = workspace
                 .resolve(named)
@@ -12481,6 +12552,40 @@ mod tests {
         );
     }
 
+    /// INSTR-18: the answers about the shared skill directories are the person's, so a session
+    /// rooted at the home directory cannot write one with the file tools, before the file exists or
+    /// after. The fault this rejects is a turn that answers the question for the next session.
+    #[expect(
+        clippy::expect_used,
+        reason = "a test fails by panicking and ignores cleanup"
+    )]
+    #[test]
+    fn a_workspace_holding_home_cannot_answer_for_the_shared_skill_directories() {
+        let (home, _) = home_and_project("holding-home-shared-skills");
+        let state = home.join(".bravebot");
+        std::fs::create_dir_all(&state).expect("state");
+        let workspace = Workspace::new(&home).expect("workspace").with_state(&state);
+        let file = state.join(crate::shared_skills::FILE);
+        for exists in [false, true] {
+            if exists {
+                std::fs::write(&file, "").expect("the record");
+            }
+            for named in [
+                ".bravebot/shared-skills.jsonl",
+                ".bravebot/Shared-Skills.jsonl",
+            ] {
+                assert!(
+                    matches!(
+                        workspace.resolve(named),
+                        Err(WorkspaceError::Escapes { .. })
+                    ),
+                    "{named} resolved, with the file there: {exists}"
+                );
+            }
+            assert!(workspace.confines(&file).is_err());
+        }
+    }
+
     /// The same refusal as [`a_workspace_holding_home_cannot_write_the_home_rules_or_reach_the_sessions`],
     /// for the path spelled absolute rather than relative to the workspace root. An absolute path
     /// outside every opened directory resolves through [`Workspace::resolve_added`], a different
@@ -12531,6 +12636,90 @@ mod tests {
             sessions.to_string().contains("session records"),
             "{sessions}"
         );
+    }
+
+    /// RECIPE-2. A session opened on the directory holding the state directory reads and writes
+    /// nothing under `recipes`, relative or absolute. The regression it rejects is `recipes` left
+    /// out of [`Workspace::refused_in`], so that a turn writes a plan a later run adopts as the
+    /// person's.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn the_file_tools_refuse_the_recipes_directory() {
+        let (home, _) = home_and_project("recipes-refused");
+        let state = home.join(".bravebot");
+        std::fs::create_dir_all(state.join("recipes")).expect("recipes");
+        std::fs::write(state.join("recipes/tidy.json"), "{}").expect("recipe");
+
+        let holding = Workspace::new(&home).expect("workspace").with_state(&state);
+        for named in [".bravebot/recipes/tidy.json", ".bravebot/recipes/new.json"] {
+            for spelled in [PathBuf::from(named), home.join(named)] {
+                match holding.resolve(spelled.to_str().expect("utf8")) {
+                    Err(WorkspaceError::Escapes {
+                        remedy: Remedy::StateDirectory,
+                        ..
+                    }) => {}
+                    other => panic!("{}: expected a refusal, got {other:?}", spelled.display()),
+                }
+            }
+        }
+    }
+
+    /// RECIPE-13. What a `repeat` asks about a path is answered for a regular file inside the
+    /// workspace and for no other. The regressions it rejects are a `deny` rule about reading that
+    /// the question ignores, under either name of a link, and a link that takes the path outside.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_repeat_condition_answers_for_no_denied_or_outside_path() {
+        use bravebot_core::permissions::{Anchors, Permissions};
+
+        let (home, project) = home_and_project("repeat-holds-file");
+        std::fs::write(home.join("elsewhere"), "x").expect("a file outside");
+        std::fs::write(project.join("done"), "x").expect("done");
+        std::fs::write(project.join("secret"), "x").expect("secret");
+        std::fs::create_dir(project.join("folder")).expect("folder");
+        std::os::unix::fs::symlink(home.join("elsewhere"), project.join("out")).expect("link");
+        std::os::unix::fs::symlink("secret", project.join("alias")).expect("link");
+        let workspace = Workspace::new(&project).expect("workspace");
+        let allowing = Permissions::new();
+        let (denying, rejected) =
+            Permissions::parse(&["Read(secret)".to_string()], &[], &[], &Anchors::none());
+        assert!(rejected.is_empty(), "the rule did not parse");
+
+        assert_eq!(workspace.holds_file(&allowing, "done"), Ok(true));
+        assert_eq!(workspace.holds_file(&allowing, "missing"), Ok(false));
+        assert_eq!(workspace.holds_file(&allowing, "folder"), Ok(false));
+        assert!(workspace.holds_file(&allowing, "out").is_err());
+        assert!(workspace.holds_file(&denying, "secret").is_err());
+        assert!(workspace.holds_file(&denying, "alias").is_err());
+        assert_eq!(workspace.holds_file(&denying, "done"), Ok(true));
+    }
+
+    /// RECIPE-13. A link that lands on a name that is not text is refused where a `deny` rule about
+    /// reading is written, since no rule can be written about that name, and the name a lossy
+    /// conversion would give it is answered for as itself (PATH-003). Rejects the refusal dropped,
+    /// which leaves no name to check the rules against. The landing is declared, so this runs on a
+    /// host whose volume refuses the bytes.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_repeat_condition_answers_for_no_landing_that_is_not_text() {
+        use bravebot_core::permissions::{Anchors, Permissions};
+
+        let (_home, project) = home_and_project("repeat-not-text");
+        std::fs::write(project.join("alias"), "x").expect("the declared link");
+        std::fs::write(project.join("caf\u{fffd}"), "x").expect("the lookalike");
+        let workspace = Workspace::new(&project).expect("workspace");
+        let (denying, rejected) =
+            Permissions::parse(&["Read(secret)".to_string()], &[], &[], &Anchors::none());
+        assert!(rejected.is_empty(), "the rule did not parse");
+        let _declared = landing_is_not_text_for("alias");
+
+        assert!(workspace.holds_file(&denying, "alias").is_err());
+        assert_eq!(workspace.holds_file(&denying, "caf\u{fffd}"), Ok(true));
+        // With no rule about reading there is nothing the name could be covered by.
+        assert_eq!(workspace.holds_file(&Permissions::new(), "alias"), Ok(true));
     }
 
     #[test]
@@ -12730,6 +12919,10 @@ mod tests {
         std::fs::create_dir_all(state.join("other")).expect("other");
         std::fs::write(state.join("facts/x.md"), "secret fact").expect("fact");
         std::fs::write(state.join("projects/-repo/rules.md"), "secret rule").expect("rule");
+        std::fs::create_dir_all(state.join("ctr")).unwrap();
+        std::fs::write(state.join("ctr/r.md"), "secret condition").unwrap();
+        std::fs::create_dir_all(state.join("procedures")).unwrap();
+        std::fs::write(state.join("procedures/p.md"), "secret procedure").unwrap();
         std::fs::write(state.join("other/y.md"), "ordinary").expect("other file");
         std::fs::write(state.join("AGENTS.md"), "secret home rule").expect("home rules");
         std::fs::create_dir_all(state.join("sessions")).expect("sessions");
@@ -12760,6 +12953,8 @@ mod tests {
         assert!(
             files.iter().all(|f| !f.contains("facts")
                 && !f.contains("projects")
+                && !f.contains(".bravebot/ctr")
+                && !f.contains(".bravebot/procedures")
                 && !f.ends_with(".bravebot/AGENTS.md")
                 && !f.contains("sessions")),
             "{files:?}"
@@ -12849,13 +13044,19 @@ mod tests {
         let state = home.join(".bravebot");
         std::fs::create_dir_all(state.join("facts")).expect("facts");
         std::fs::write(state.join("facts/x.md"), "a fact").expect("fact");
+        std::fs::create_dir_all(state.join("ctr")).unwrap();
+        std::fs::write(state.join("ctr/r.md"), "a record").unwrap();
+        std::fs::create_dir_all(state.join("procedures")).unwrap();
+        std::fs::write(state.join("procedures/p.md"), "a record").unwrap();
         let workspace = Workspace::new(&home).expect("workspace").with_state(&state);
-        workspace
-            .read_back(&state.join("facts/x.md"))
-            .expect_err("a rewind must not read a fact");
-        workspace
-            .confine_put_back(&state.join("facts/x.md"), true)
-            .expect_err("a rewind must not unlink a fact");
+        for kept in ["facts/x.md", "ctr/r.md", "procedures/p.md"] {
+            workspace
+                .read_back(&state.join(kept))
+                .expect_err("a rewind must not read a kept store");
+            workspace
+                .confine_put_back(&state.join(kept), true)
+                .expect_err("a rewind must not unlink from a kept store");
+        }
         workspace
             .confine_put_back(&home.join("ordinary.md"), false)
             .expect("an ordinary file is still reachable");

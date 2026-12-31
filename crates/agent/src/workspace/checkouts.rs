@@ -486,6 +486,21 @@ impl Workspace {
         self.checkout.clone()
     }
 
+    /// Record the delegate this checkout is for, once the gate has numbered it. Called before the
+    /// workspace is given to that delegate, while nothing else holds its record.
+    pub(crate) fn assign_checkout(&mut self, delegate: bravebot_core::delegate::DelegateId) {
+        let Some(checkout) = self.checkout.as_mut().and_then(Arc::get_mut) else {
+            return;
+        };
+        checkout.made.delegate = delegate;
+        if let Some(made) = locked(&self.kept.session_checkouts)
+            .iter_mut()
+            .find(|made| made.id == checkout.made.id)
+        {
+            made.delegate = delegate;
+        }
+    }
+
     /// The checkouts the session made and has not removed, oldest first (CHECKOUT-21). One whose
     /// directory is gone, removed by hand or only half removed, is not among them.
     pub fn session_checkouts(&self) -> Vec<SessionCheckout> {

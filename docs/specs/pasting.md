@@ -182,7 +182,8 @@ same line however long it runs. A command the driver carries out itself has no t
 travel in, so a marker in one is put back to words, whether the command is dispatched at rest or the
 queue reaches it when the turn ends. Those words say a picture was pasted and cannot be shown, which
 is what a picture on a line queued mid-turn becomes ([dropping.md](dropping.md#DROP-8)), and the
-person is told it did not go. A picture over 10 MB is decoded, scaled so its longest side is at most
+person is told it did not go. `/workflow` is carried out by the driver and keeps the picture, so that
+it can refuse the line ([RECIPE-14](recipes.md#RECIPE-14)). A picture over 10 MB is decoded, scaled so its longest side is at most
 2048 pixels, re-encoded as PNG and sent in that form when the result is under 10 MB. A dropped
 picture is scaled by the same function, `bravebot_agent::picture::downscaled`
 ([DROP-4](dropping.md#DROP-4)). The two limits are separate constants and are not the same number:

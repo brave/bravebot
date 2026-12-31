@@ -1098,6 +1098,18 @@ mutation: paging::within lets a page pass its bound by one byte
 file: crates/core/src/paging.rs
 replace: if used > most || more > most - used { => if used > most || more > most - used + 1 {
 
+mutation: paging::keeps takes a chunk after an earlier one was left out, so what is held has a gap
+file: crates/core/src/paging.rs
+replace: !cut && within(held, more, most).is_some() => within(held, more, most).is_some()
+
+mutation: paging::keeps takes a chunk that passes the cap, so a worker decides how much is held
+file: crates/core/src/paging.rs
+replace: !cut && within(held, more, most).is_some() => !cut
+
+mutation: ask::is_the_question_that_sends takes the last question of any form, so the only question of a worker's form, made of the worker's words, is drawn as this program's own
+file: crates/core/src/ask.rs
+replace: confirms && total > 0 && at == total - 1 => total > 0 && at == total - 1
+
 mutation: counts::saturating_token_sum adds the counts without asking whether they fit, so a sum past u64 panics a debug build and wraps in a release build to a number below both counts
 file: crates/core/src/counts.rs
 replace: if a > u64::MAX - b { => if false {
@@ -1554,6 +1566,14 @@ mutation: a_reference_may_be_carried carries an id whose name is private
 file: crates/core/src/policy.rs
 replace: held && name.confidentiality == Confidentiality::Public => held
 
+mutation: a_slot_may_be_handed hands a name that holds no text
+file: crates/core/src/policy.rs
+replace: text && !directory => !directory
+
+mutation: a_slot_may_be_handed hands a directory
+file: crates/core/src/policy.rs
+replace: text && !directory => text
+
 mutation: a_reference_list_fits lets a list one reference over the cap through
 file: crates/core/src/policy.rs
 replace: count <= most => count <= most + 1
@@ -1561,6 +1581,14 @@ replace: count <= most => count <= most + 1
 mutation: a_reference_list_fits refuses a list of exactly the cap
 file: crates/core/src/policy.rs
 replace: count <= most => count < most
+
+mutation: names_an_earlier_entry lets an entry wait for itself, which never starts it
+file: crates/core/src/policy.rs
+replace: 1 <= after && after <= at => 1 <= after && after <= at + 1
+
+mutation: names_an_earlier_entry accepts position zero, which names no entry
+file: crates/core/src/policy.rs
+replace: 1 <= after && after <= at => after <= at
 
 mutation: a_reference_is_new accepts an id that repeats an earlier one
 file: crates/core/src/policy.rs
@@ -1662,6 +1690,18 @@ mutation: a_slot_may_be_an_effects_input refuses a slot that is neither a decodi
 file: crates/core/src/slot.rs
 replace: !decoded && !carried => false
 
+mutation: a_goal_meets_a_validation lets a goal through to a delegate that validates its work
+file: crates/core/src/policy.rs
+replace: goal_named && validates => false
+
+mutation: a_goal_meets_a_validation refuses a goal for a delegate that validates nothing
+file: crates/core/src/policy.rs
+replace: goal_named && validates => goal_named
+
+mutation: a_slot_may_be_offered_as_output offers a handed slot as command output, which read_output may release
+file: crates/core/src/slot.rs
+replace: !handed => true
+
 mutation: share_of_total gives each delegate of a call the whole total, so the delegates carry the total once each
 file: crates/core/src/policy.rs
 replace: total / count as u64 => total
@@ -1681,6 +1721,10 @@ replace: earlier && later => later
 mutation: a_replacement_keeps_a_use gives a use the later definition did not ask for
 file: crates/core/src/policy.rs
 replace: earlier && later => earlier
+
+mutation: a_worker_is_asked_for_what_it_cannot_take lets a goal through that nothing will judge
+file: crates/core/src/policy.rs
+replace: worker && (model || effort || temperature || budget || goal || mcp_servers) => worker && (model || effort || temperature || budget || mcp_servers)
 
 mutation: a_definition_may_be_started lets a planner start a definition kept for a person
 file: crates/core/src/policy.rs
@@ -1737,3 +1781,47 @@ replace: listed(self.tools.as_slice(), alias, tool) => listed(self.ask.as_slice(
 mutation: McpClass::asks reads the list of tools as the ask list
 file: crates/core/src/mcp_class.rs
 replace: listed(self.ask.as_slice(), alias, tool) => listed(self.tools.as_slice(), alias, tool)
+
+mutation: a_validation_is_lent_a_run lends a run to a delegate that validates nothing
+file: crates/core/src/policy.rs
+replace: validates && !delegate_holds && starter_holds => !delegate_holds && starter_holds
+
+mutation: a_validation_is_lent_a_run lends a run the starting run does not hold
+file: crates/core/src/policy.rs
+replace: validates && !delegate_holds && starter_holds => validates && !delegate_holds
+
+mutation: block_rules::kind_of reads a command as a read, so a branch or a repeat can hold one
+file: crates/core/src/block_rules.rs
+replace: Kind::Other => Kind::Read
+
+mutation: block_rules::written_within looks past no step, so a branch reads what a sibling writes
+file: crates/core/src/block_rules.rs
+replace: while at < to { => while at < from {
+
+mutation: block_rules::reads_from answers that a branch reads nothing from its siblings
+file: crates/core/src/block_rules.rs
+replace: if written_within(held, from, to, &reads[at]) { => if false {
+
+mutation: block_rules::branch_refused lets a branch hold a write
+file: crates/core/src/block_rules.rs
+replace: if !(held[at].kind == Kind::Read || held[at].kind == Kind::Transform) { => if held[at].kind == Kind::Other {
+
+mutation: block_rules::branch_refused asks only about what the branch itself wrote, so a branch reads a sibling's slot
+file: crates/core/src/block_rules.rs
+replace: if reads_from(held, block, start, at) { => if reads_from(held, start, start, at) {
+
+mutation: block_rules::parallel_refused takes a branch that runs past the plan, so a recipe's range indexes out of bounds
+file: crates/core/src/block_rules.rs
+replace: if start != next || end <= start || end > held.len() { => if start != next || end <= start {
+
+mutation: block_rules::parallel_refused takes branches with a gap between them, so a step between two is in neither and is not checked
+file: crates/core/src/block_rules.rs
+replace: if start != next || end <= start || end > held.len() { => if start < next || end <= start || end > held.len() {
+
+mutation: block_rules::repeat_refused takes a repeat that runs past the plan
+file: crates/core/src/block_rules.rs
+replace: if end < start || end > held.len() { => if end < start {
+
+mutation: block_rules::repeat_refused lets a repeat hold any action
+file: crates/core/src/block_rules.rs
+replace: if held[at].kind == Kind::Other { => if false {

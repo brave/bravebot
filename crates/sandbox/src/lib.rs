@@ -465,6 +465,40 @@ mod tests {
         assert_eq!(confinement_works_here(), started);
     }
 
+    /// A caller ends the programs a confined process started by signalling its group, which reaches
+    /// them only where the process leads a group of its own.
+    #[cfg(unix)]
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_confined_process_leads_a_process_group_of_its_own() {
+        if !confinement_works_here() {
+            return;
+        }
+        let sandbox = for_current_platform().expect("confinement works here");
+        let policy = SandboxPolicy::strict()
+            .allow_network_egress()
+            .allow_subprocesses()
+            .allow_read("/usr")
+            .allow_read("/bin");
+        let mut child = sandbox
+            .spawn(
+                OsStr::new("/bin/sleep"),
+                &["30".into()],
+                &policy,
+                nothing_attached(),
+                Environment::Inherited,
+            )
+            .expect("a confined sleep starts");
+        let id = i32::try_from(child.id())
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+            .expect("a process number");
+        let group = rustix::process::getpgid(Some(id));
+        child.kill().expect("the sleep can be ended");
+        child.wait().expect("the sleep can be waited for");
+        assert_eq!(group.expect("a running process has a group"), id);
+    }
+
     #[test]
     fn errors_explain_the_refusal() {
         let err = SandboxError::PolicyTooPermissive;

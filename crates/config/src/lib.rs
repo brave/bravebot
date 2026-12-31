@@ -28,6 +28,7 @@ pub mod env_var {
     include!("env_var.rs");
 }
 
+pub mod acp_workers;
 pub mod background_idle;
 pub mod brave_key;
 pub mod connectors;
@@ -87,10 +88,10 @@ pub use settings::{
     DEFAULT_SWARM_MESSAGE_CHARACTERS, DEFAULT_SWARM_MESSAGES_HELD_UNREAD,
     DEFAULT_SWARM_MESSAGES_PER_TASK, MOST_MAX_DELEGATE_DEPTH, MOST_MAX_DELEGATE_ROUNDS,
     MOST_SWARM_MESSAGE_CHARACTERS, MOST_SWARM_MESSAGES_HELD_UNREAD, MOST_SWARM_MESSAGES_PER_TASK,
-    Narrowing, NotADocument, PermissionLists, Reference, ReferenceFault, Retention, RuleSources,
-    RunDeadlines, Settings, check_document, disable_quarantine, local_settings_file, lock, locked,
-    name_a_settings_file, named_settings_file, processor_model_named, project_settings_file,
-    quarantine_disabled, user_settings_file,
+    Narrowing, NotADocument, Organization, PermissionLists, Reference, ReferenceFault, Retention,
+    RuleSources, RunDeadlines, Settings, check_document, disable_quarantine, local_settings_file,
+    lock, locked, name_a_settings_file, named_settings_file, processor_model_named,
+    project_settings_file, quarantine_disabled, user_settings_file,
 };
 
 pub mod bedrock;
@@ -1527,6 +1528,13 @@ pub struct Config {
     /// file `--settings` names can state. `false` leaves delegation as it was without the setting
     /// (`delegation.md` DELEGATE-36).
     pub swarm: bool,
+    /// Whether condition-transition-reasoning records are kept and recalled, from the `ctrMemory`
+    /// setting, which only the person's own file and the file `--settings` names can state
+    /// (`ctr-memory.md` CTR-1).
+    pub ctr_memory: bool,
+    /// Whether approved procedure records are offered, from the `procedureMemory` setting
+    /// (`procedures.md` PROCMEM-1).
+    pub procedure_memory: bool,
     /// How many messages the board of a swarm accepts in all, from the `swarmMessageAllowance`
     /// setting, which only the person's own file and the file `--settings` names can state. `None`
     /// leaves the board with the bounds of `delegation.md` DELEGATE-46 alone (DELEGATE-54).
@@ -1553,10 +1561,23 @@ pub struct Config {
     /// which only the person's own file and the file `--settings` names can state. Empty names no
     /// pool (`delegation.md` DELEGATE-63).
     pub resource_pools: std::collections::BTreeMap<String, u32>,
+    /// The `delegateChecks` setting, by definition name, which only the person's own file and the
+    /// file `--settings` names can state. `None` is an entry that cannot be used
+    /// (`delegation.md` DELEGATE-80).
+    pub delegate_checks: std::collections::BTreeMap<String, Option<Vec<String>>>,
+    /// The `organizations` setting, by name, which only the person's own file and the file
+    /// `--settings` names can state. `None` is an entry that cannot be used (`delegation.md`
+    /// DELEGATE-82).
+    pub organizations: std::collections::BTreeMap<String, Option<settings::Organization>>,
+    /// The organization this run is held to. Set only by the command line, from an entry of
+    /// [`Config::organizations`] (`delegation.md` DELEGATE-82).
+    pub organization: Option<settings::Organization>,
     /// The names the `modelNames` setting maps to models, which only the person's own file and the
     /// file `--settings` names can state. [`Config::model_named`] reads a key here as the model it
     /// maps to, and a `spawn_agent` call may name one (`tools/spawn-agent.md` AGENT-9).
     pub model_names: std::collections::BTreeMap<String, String>,
+    /// The external agent workers the person declared (WORKER-7).
+    pub acp_workers: std::collections::BTreeMap<String, crate::acp_workers::Worker>,
     /// The model the settings in force name for a turn to move to when its own keeps failing, as
     /// the file spelled it.
     ///
@@ -1987,6 +2008,8 @@ impl Config {
         config.defer_mcp_tools_above = settings.defer_mcp_tools_above();
         config.max_running_delegates = settings.max_running_delegates();
         config.swarm = settings.swarm();
+        config.ctr_memory = settings.ctr_memory();
+        config.procedure_memory = settings.procedure_memory();
         config.swarm_message_allowance = settings.swarm_message_allowance();
         config.max_delegate_depth = settings
             .max_delegate_depth()
@@ -2004,7 +2027,10 @@ impl Config {
             .swarm_message_characters()
             .unwrap_or(DEFAULT_SWARM_MESSAGE_CHARACTERS);
         config.resource_pools = settings.resource_pools().clone();
+        config.delegate_checks = settings.delegate_checks().clone();
+        config.organizations = settings.organizations().clone();
         config.model_names = settings.model_names().clone();
+        config.acp_workers = settings.acp_workers().clone();
         config.fallback_model = settings.fallback_model().map(str::to_string);
         config.summary_model = settings.summary_model().map(str::to_string);
         config.plan_model = settings.plan_model().map(str::to_string);
@@ -2177,6 +2203,8 @@ impl Config {
             max_running_delegates: None,
             delegate_answers: Vec::new(),
             swarm: false,
+            ctr_memory: false,
+            procedure_memory: false,
             swarm_message_allowance: None,
             max_delegate_depth: DEFAULT_MAX_DELEGATE_DEPTH,
             max_delegate_rounds: DEFAULT_MAX_DELEGATE_ROUNDS,
@@ -2184,7 +2212,11 @@ impl Config {
             swarm_messages_held_unread: DEFAULT_SWARM_MESSAGES_HELD_UNREAD,
             swarm_message_characters: DEFAULT_SWARM_MESSAGE_CHARACTERS,
             resource_pools: std::collections::BTreeMap::new(),
+            delegate_checks: std::collections::BTreeMap::new(),
+            organizations: std::collections::BTreeMap::new(),
+            organization: None,
             model_names: std::collections::BTreeMap::new(),
+            acp_workers: std::collections::BTreeMap::new(),
             fallback_model: None,
             summary_model: None,
             plan_model: None,
@@ -5976,6 +6008,32 @@ mod tests {
         }
     }
 
+    /// CTR-1: the `ctrMemory` setting reaches the configuration only from the person's own file;
+    /// absent, it is off.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn ctr_memory_reaches_the_configuration_off_unless_the_persons_file_says_on() {
+        let on = Settings::parse(r#"{"ctrMemory": true}"#);
+        let config = resolved(&on, |_| None, complete_env).expect("configured");
+        assert!(config.ctr_memory);
+        let none = Settings::default();
+        let config = resolved(&none, |_| None, complete_env).expect("configured");
+        assert!(!config.ctr_memory);
+    }
+
+    /// PROCMEM-1: the `procedureMemory` setting reaches the configuration only from the person's
+    /// own file; absent, it is off.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn procedure_memory_reaches_the_configuration_off_unless_the_persons_file_says_on() {
+        let on = Settings::parse(r#"{"procedureMemory": true}"#);
+        let config = resolved(&on, |_| None, complete_env).expect("configured");
+        assert!(config.procedure_memory);
+        let none = Settings::default();
+        let config = resolved(&none, |_| None, complete_env).expect("configured");
+        assert!(!config.procedure_memory);
+    }
+
     /// DELEGATE-36: the `swarm` setting reaches the configuration only from the person's own file;
     /// absent, it is off.
     #[test]
@@ -5987,6 +6045,29 @@ mod tests {
         let none = Settings::default();
         let config = resolved(&none, |_| None, complete_env).expect("configured");
         assert!(!config.swarm);
+    }
+
+    /// DELEGATE-80: the `delegateChecks` setting reaches the configuration, an entry that cannot be
+    /// used included, and a configuration naming none has none.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn delegate_checks_reach_the_configuration() {
+        let named =
+            Settings::parse(r#"{"delegateChecks": {"fixer": ["make", "test"], "broken": []}}"#);
+        let config = resolved(&named, |_| None, complete_env).expect("configured");
+        assert_eq!(
+            config.delegate_checks.into_iter().collect::<Vec<_>>(),
+            [
+                ("broken".to_string(), None),
+                (
+                    "fixer".to_string(),
+                    Some(vec!["make".to_string(), "test".to_string()])
+                ),
+            ]
+        );
+        let none = Settings::default();
+        let config = resolved(&none, |_| None, complete_env).expect("configured");
+        assert!(config.delegate_checks.is_empty());
     }
 
     /// DELEGATE-63: the `resourcePools` setting reaches the configuration as pool names with whole

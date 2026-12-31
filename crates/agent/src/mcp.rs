@@ -2274,7 +2274,7 @@ fn arguments_of(typed: &str) -> Result<Vec<(String, String)>, Unparsed> {
 }
 
 /// A value up to its closing quote, and what follows the quote. `None` where it never closes.
-fn quoted_value(text: &str) -> Option<(String, &str)> {
+pub(crate) fn quoted_value(text: &str) -> Option<(String, &str)> {
     let mut value = String::new();
     let mut characters = text.char_indices();
     while let Some((at, character)) = characters.next() {
@@ -2612,6 +2612,7 @@ fn form<S: Sink>(
             required,
             numbers,
             opening,
+            confirms: true,
         }),
     }
 }
@@ -4082,7 +4083,8 @@ pub(crate) mod tests {
     /// so an interface can read a number typed as only spaces as left empty and keep a text's
     /// spaces. The question that sends is not a number. Rejects: every question marked as text or
     /// as a number, the marks taken from the position of another field, and none for the question
-    /// that sends.
+    /// that sends. It also says that a question of this form confirms, so the last one is drawn as
+    /// this program's own, which rejects a server's form marked as one a pick answers at once.
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_form_marks_the_questions_whose_fields_are_numbers() {
@@ -4093,6 +4095,7 @@ pub(crate) mod tests {
         // An integer, a boolean, a one-of, and the question that sends.
         assert_eq!(server.numbers, [true, false, false, false]);
         assert_eq!(server.numbers.len(), form.prompts.len());
+        assert!(server.confirms);
     }
 
     /// SERVERS-28: the time a call is not charged for is the time a form was open for a person. A

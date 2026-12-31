@@ -4,6 +4,7 @@
 //! specifies, so a contract holds the code to the meaning. docs/development/verification.md says
 //! how a contract is written and run.
 
+use crate::block_rules::{Held, Kind};
 use crate::capability::Capability;
 use crate::command::{Asked, Expansion, Plan, Route, Step, Steps, ValuePart};
 use crate::device::{Grant, Operation, Standing, Verdict};
@@ -20,10 +21,59 @@ use crate::remembered::{
 };
 use crate::scope::{Approvals, Confinement, Field, Reads, Scope, Writes};
 use crate::value::{Labelled, spec_label_of};
+use std::ops::Range;
 use std::path::PathBuf;
 use vstd::prelude::*;
 
 verus! {
+
+/// What a plan step that uses `tool` does, as far as a block's rules ask (RECIPE-10, RECIPE-12).
+pub(crate) open spec fn kind_of_tool(tool: Seq<char>) -> Kind {
+    if tool == "read_file"@ || tool == "list_files"@ || tool == "search"@ {
+        Kind::Read
+    } else if tool == "process"@ {
+        Kind::Transform
+    } else if tool == "write_file"@ {
+        Kind::Write
+    } else {
+        Kind::Other
+    }
+}
+
+pub(crate) open spec fn fills(step: Held, slot: Seq<char>) -> bool {
+    step.out is Some && step.out->Some_0@ == slot
+}
+
+pub(crate) open spec fn written_within(held: Seq<Held>, from: int, to: int, slot: Seq<char>) -> bool {
+    exists|j: int| from <= j < to && fills(#[trigger] held[j], slot)
+}
+
+/// Step `i` reads a slot a step in `held[from..to]` fills.
+pub(crate) open spec fn reads_within(held: Seq<Held>, from: int, to: int, i: int) -> bool {
+    exists|k: int| 0 <= k < held[i].reads@.len() && written_within(held, from, to,
+        #[trigger] held[i].reads@[k]@)
+}
+
+/// Step `i` may stand in a branch starting at `start` of a block starting at `block`: it only reads
+/// or transforms, and reads no slot an earlier branch of the block fills.
+pub(crate) open spec fn in_a_branch(held: Seq<Held>, block: int, start: int, i: int) -> bool {
+    &&& held[i].kind == Kind::Read || held[i].kind == Kind::Transform
+    &&& !reads_within(held, block, start, i)
+}
+
+/// Branch `b` of a block starting at `block` follows the one before it, is not empty, lies inside
+/// the plan, and holds only steps a branch may hold.
+pub(crate) open spec fn branch_accepted(
+    held: Seq<Held>,
+    block: int,
+    branches: Seq<Range<usize>>,
+    b: int,
+) -> bool {
+    &&& branches[b].start as int == (if b == 0 { block } else { branches[b - 1].end as int })
+    &&& block <= branches[b].start < branches[b].end <= held.len()
+    &&& forall|i: int| branches[b].start <= i < branches[b].end ==>
+        #[trigger] in_a_branch(held, block, branches[b].start as int, i)
+}
 
 pub open spec fn trusted_public() -> Label {
     Label { integrity: Integrity::Trusted, confidentiality: Confidentiality::Public }

@@ -44,15 +44,18 @@ use serde_json::{Value, json};
 use crate::lsp::LanguageServers;
 use crate::workspace::{Listing, Page, Paging, Workspace};
 
+mod ctr;
 mod image_generate;
 mod link;
 mod message;
 mod need_input;
+mod procedures;
 mod recall;
 mod team_board;
 mod wait_for_message;
 mod web_search;
 mod work_items;
+use ctr::remember_ctr;
 use image_generate::image_generate;
 use link::set_link;
 use recall::{propose_rule, recall, remember};
@@ -65,8 +68,8 @@ use offered::state_withheld;
 pub use offered::{
     Beside, CORE, Deferred, Named, Running, Scheduling, available, delegate_may_call, for_delegate,
     for_planner, offer_advisor, offer_image_generate, offer_message_session, offer_need_input,
-    offer_propose_plan, offer_propose_rule, offer_recall, offer_remember, offer_set_link,
-    offer_team_board, offer_team_message, offer_team_tools, offer_tool_loader,
+    offer_propose_plan, offer_propose_rule, offer_recall, offer_remember, offer_remember_ctr,
+    offer_set_link, offer_team_board, offer_team_message, offer_team_tools, offer_tool_loader,
     offer_wait_for_message, offer_web_search, offer_work_items, state_confinement,
     state_read_output_answer, state_run_expansions, state_vet_content_answer, state_watching_route,
     state_what_is_beside, state_what_is_held, state_withheld_variables, team_may_call,
@@ -272,6 +275,13 @@ pub struct Output {
     /// Whether the program this call ran ended badly: a stage exited with a status other than 0,
     /// or the line was stopped. False where no program ran (OPEN-1).
     pub command_failed: bool,
+    /// The procedure record the person approved for the check this call newly failed, which the
+    /// turn appends to the result (PROCMEM-4). The person's own words, never the program's.
+    pub advice: Option<Labelled<String>>,
+    /// Whether the line this call ran exited zero, where it ran to its end. `None` where no program
+    /// ran, or one was stopped, ended by a signal or left running, so no exit status says how it
+    /// went (DELEGATE-81).
+    pub(crate) verdict: Option<bool>,
     /// Whether the program this call ran was left running in the background, so the call ended
     /// without an exit status. False for a line that ran to its end.
     pub left_running: bool,
@@ -369,6 +379,9 @@ pub struct Output {
     /// Where `read_file` read a file under another spelling of the name it was given (READ-11).
     /// The turn words it beside the result from the two names, both the planner's own.
     pub respelled: Option<Respelled>,
+    /// Whether `read_file` held a file back because a `run` redirection made it untrusted
+    /// (READ-12). The turn words it beside the reference.
+    pub redirected: bool,
     /// A picture `vet_content` promoted, which the turn attaches to the planner's next request in a
     /// message of its own after the round's results (VET-4). Never carried in `text`.
     pub attached: Option<bravebot_core::vetting::Attached>,
@@ -409,6 +422,8 @@ pub struct Output {
     /// How many of `delegate` have to end before the planner is asked again: the call's own
     /// `wake_after`, or 1 where it named none (DELEGATE-17).
     pub wake_after: usize,
+    /// The entries of this call that wait for another, where it has any (DELEGATE-78).
+    pub(crate) chain: Option<crate::chain::Call>,
     /// The skill the planner loaded and how its file asks the rounds after it to run.
     ///
     /// Travels back for the reason a wakeup does: what it changes is the next request rather than
@@ -711,6 +726,12 @@ pub struct Tools<'a> {
     /// Read by dispatch as well as by the tool list, for the reason `messaging` is: a call to a tool
     /// this turn was not offered is answered as an unknown name rather than recorded and dropped.
     pub keeping_links: bool,
+    /// Whether this turn keeps condition records (CTR-2): the person's settings turn them on and
+    /// this is their own planner, not a delegate's or a definition's.
+    pub ctr: bool,
+    /// Whether this turn notes failed checks and offers approved procedure records (PROCMEM-1):
+    /// the person's settings turn it on and this is their own planner.
+    pub procedures: bool,
     /// The repository a bare issue or pull request number in a command belongs to, from the
     /// person's own `/pr` or `/issue` link, where the session has one (PANEL-16).
     pub default_repository: Option<(&'a str, &'a str)>,
@@ -2214,6 +2235,10 @@ struct Produced {
     ran_a_program: bool,
     /// Whether the program it ran ended badly (OPEN-1).
     command_failed: bool,
+    /// See [`Output::advice`].
+    advice: Option<Labelled<String>>,
+    /// As [`Output::verdict`].
+    verdict: Option<bool>,
     /// Whether the program it ran was left running in the background.
     left_running: bool,
     /// Whether a program was started, including a call that was then refused or failed.
@@ -2307,8 +2332,9 @@ struct Produced {
     pictures: Vec<bravebot_mcp::Picture>,
     /// How many parts of a server's tool result its transport left out, as [`Output::left_out`].
     left_out: usize,
-    /// Which spelling of the planner's name a read used, as [`Output::respelled`].
     respelled: Option<Respelled>,
+    /// Whether a redirection is why a read was held back, as [`Output::redirected`].
+    redirected: bool,
     /// A picture `vet_content` promoted, for the turn to attach after the round's results.
     attached: Option<bravebot_core::vetting::Attached>,
     /// The delegates the kernel has approved and nobody has started yet.
@@ -2321,6 +2347,8 @@ struct Produced {
     delegate: Vec<(crate::report::DelegateId, crate::delegate::Seeded)>,
     /// How many of `delegate` have to end before the planner is asked again (DELEGATE-17).
     wake_after: usize,
+    /// The entries of the call that wait for another (DELEGATE-78).
+    chain: Option<crate::chain::Call>,
     /// The skill the planner loaded and how its file asks the rounds after it to run.
     ///
     /// Settled by the turn rather than here, because what it changes is the next request rather
@@ -2377,6 +2405,8 @@ impl Produced {
             wrote_in_the_session_directory: false,
             ran_a_program: false,
             command_failed: false,
+            advice: None,
+            verdict: None,
             left_running: false,
             started_a_program: false,
             run_may_change_files: false,
@@ -2406,6 +2436,7 @@ impl Produced {
             pictures: Vec::new(),
             left_out: 0,
             respelled: None,
+            redirected: false,
             attached: None,
             wakeup: None,
             watch: None,
@@ -2414,6 +2445,7 @@ impl Produced {
             created: None,
             delegate: Vec::new(),
             wake_after: 1,
+            chain: None,
             loaded: None,
             skill: None,
             message_sent: None,
@@ -2742,6 +2774,12 @@ impl Produced {
         self
     }
 
+    /// Say a read was held back for what a `run` redirection wrote, as [`Output::redirected`].
+    fn written_by_a_redirection(mut self, redirected: bool) -> Self {
+        self.redirected = redirected;
+        self
+    }
+
     /// Say when the tool waited on the model for this.
     fn waiting(mut self, interval: Option<crate::timing::Interval>) -> Self {
         self.inference_interval = interval;
@@ -2941,6 +2979,7 @@ fn is_a_dispatched_tool_name(name: &str) -> bool {
             | "watch_file"
             | "advisor"
             | "remember"
+            | "remember_ctr"
             | "propose_rule"
             | "set_link"
             | "recall"
@@ -2980,6 +3019,7 @@ fn target_key(tool: &str) -> Option<&'static str> {
         "advisor" => Some("question"),
         "message_session" => Some("target"),
         "remember" => Some("key"),
+        "remember_ctr" => Some("condition"),
         "propose_rule" => Some("text"),
         "set_link" => Some("url"),
         _ => None,
@@ -4304,6 +4344,9 @@ pub(crate) fn dispatch_with<S: Sink, C: Confirmer, R: Reporter>(
         // from a planner, and what a planner keeps is for the person to have asked for (RECALL-5).
         // Refused here as well as absent from the list.
         "remember" if !tools.delegated => remember(policy, tools, &arguments),
+        // Offered only where the settings turn condition records on, and refused inside for a
+        // delegate or a definition's run (CTR-2).
+        "remember_ctr" if !tools.delegated && tools.ctr => remember_ctr(policy, tools, &arguments),
         "propose_rule" if !tools.delegated => propose_rule(policy, tools, confirmer, &arguments).0,
         // Offered to the planner of a session the person has typed to, and never to a delegate:
         // the address has to be one the person wrote, and a delegate's task is the driver's
@@ -4527,6 +4570,8 @@ fn output_of(
         wrote_in_the_session_directory: produced.wrote_in_the_session_directory,
         ran_a_program: produced.ran_a_program,
         command_failed: produced.command_failed,
+        advice: produced.advice,
+        verdict: produced.verdict,
         left_running: produced.left_running,
         started_a_program: produced.started_a_program,
         run_may_change_files: produced.run_may_change_files,
@@ -4547,6 +4592,7 @@ fn output_of(
         pictures: produced.pictures,
         left_out: produced.left_out,
         respelled: produced.respelled,
+        redirected: produced.redirected,
         attached: produced.attached,
         wakeup: produced.wakeup,
         watch: produced.watch,
@@ -4555,6 +4601,7 @@ fn output_of(
         created: produced.created,
         delegate: produced.delegate,
         wake_after: produced.wake_after,
+        chain: produced.chain,
         loaded: produced.loaded,
         skill: produced.skill,
         message_sent: produced.message_sent,
@@ -5600,14 +5647,19 @@ fn read_file<S: Sink, C: Confirmer, R: Reporter>(
     // moment the planner asked, which is the one thing this branch exists to avoid. The reference
     // is of the file, and what is read from it is read when something needs the bytes.
     if policy.read_is_quarantined(&keyed) {
+        // Why, where the reason is a line this session ran (READ-12). Said of a name the planner
+        // typed and not of one behind a reference, which would tell it that a file it may not
+        // name was a redirection's target.
+        let redirected =
+            destination != Destination::Reference && policy.quarantined_by_a_redirection(&keyed);
         return priced(match workspace.survey(&proposed_path) {
             // Deferred under the keyed name as well. The slot carries the map's answer about this
             // file, and the answer that quarantined it is the one it has to carry: keyed one way
             // and labelled the other, a file held back for being untrusted would arrive in the
             // slot as trusted.
-            Ok(bytes) => {
-                Produced::deferring(Labelled::trusted(keyed), shown_path, bytes).of_content()
-            }
+            Ok(bytes) => Produced::deferring(Labelled::trusted(keyed), shown_path, bytes)
+                .of_content()
+                .written_by_a_redirection(redirected),
             // A path that names nothing is said so now, exactly as an eager read would have.
             Err(e) => read_file_problem(policy, workspace, destination, &typed, &e, &shown_path),
         });
@@ -14837,15 +14889,16 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                     if fresh.is_empty() {
                         return Ok(());
                     }
-                    return policy.capture_files(|_, capture| {
+                    return policy.capture_files(|policy, capture| {
                         let names: Vec<&str> = fresh.iter().map(String::as_str).collect();
+                        let readable = !names.iter().any(|name| policy.read_is_quarantined(name));
                         let effect = capture.begin_all(&names).ok_or_else(|| {
                             crate::exec::ExecError::Io(
                                 "another file effect is still writing this destination".to_string(),
                             )
                         })?;
                         entered.extend(fresh.iter().cloned());
-                        gained.push((effect, fresh.clone()));
+                        gained.push((effect.by_a_redirection(readable), fresh.clone()));
                         Ok(())
                     });
                 }
@@ -14894,7 +14947,15 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
                         resolved: path.to_path_buf(),
                         prior,
                     });
-                    effects.insert(key, (effect, prior));
+                    effects.insert(
+                        key,
+                        (
+                            effect.by_a_redirection(
+                                prior == bravebot_core::label::Integrity::Trusted,
+                            ),
+                            prior,
+                        ),
+                    );
                     Ok(())
                 })
             },
@@ -15187,6 +15248,26 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             produced.ran_a_program = true;
             produced.changed_a_file = changed_a_file;
             produced.command_failed = !ran.succeeded();
+            // PROCMEM-3: the line as the planner wrote it, its exit status and the driver's own
+            // record of what changed. A line stopped at its deadline or by a stopped stage did not
+            // finish, so it says nothing about the check. A cancelled one does not get here.
+            if tools.procedures && ran.stopped.is_none() {
+                let check = crate::procedures::signal::Ran {
+                    directory: plan.directory.clone(),
+                    line: line.clone(),
+                    passed: ran.succeeded(),
+                };
+                produced.advice =
+                    procedures::after_a_check(policy, tools, reporter, &check, changed_a_file);
+            } else if changed_a_file && tools.workspace.checkout().is_none() {
+                // A delegate's run or a stopped one changes files all the same.
+                tools.workspace.procedure_checks().changed();
+            }
+            // Read off how the processes ended and never off what they printed (RUN-13).
+            let exited = ran.stopped.is_none()
+                && ran.stopped_by_signal.is_none()
+                && ran.codes.iter().all(Option::is_some);
+            produced.verdict = exited.then(|| ran.succeeded());
             // What the line created, from its own words and only where it ran and exited cleanly
             // (PANEL-18). The line is the one the planner wrote, which the gate above released.
             if ran.succeeded() && tools.keeping_links && !tools.delegated {
@@ -16079,10 +16160,15 @@ fn about_a_running_delegate<S: Sink>(
         if asked {
             policy.record_delegate_stop_by_planner(id, ran_for);
         }
+        let ends = if crate::external::is_a_worker(stop) {
+            "Its program is ended and none of its answer is returned."
+        } else {
+            "It finishes the round it is in and then answers with what it has."
+        };
         let said = if asked {
             format!(
-                "You asked {id} to stop. It finishes the round it is in and then answers with \
-                 what it has. {counts} Its report reaches you on its own, saying you stopped it.{waiting}"
+                "You asked {id} to stop. {ends} {counts} Its report reaches you on its own, \
+                 saying you stopped it.{waiting}"
             )
         } else {
             format!(
@@ -16143,6 +16229,12 @@ fn send_to_a_delegate<S: Sink>(
             format!("error: {name} is not a delegate you started, so nothing was sent")
         });
     };
+    if crate::external::is_a_worker(stop) {
+        return Produced::problem(format!(
+            "error: nothing was sent to {id}: it runs another program's agent, which takes no \
+             messages after its task"
+        ));
+    }
     match stop.send_by_planner(&text, policy.context_confidentiality()) {
         Ok(()) => {
             policy.record_delegate_message_by_planner(*id);
@@ -16941,6 +17033,19 @@ fn spawn_agent<S: Sink, R: Reporter>(
     arguments: &Value,
     spawned_by: Option<CallId>,
 ) -> Produced {
+    spawn_entries(policy, tools, reporter, arguments, spawned_by, None)
+}
+
+/// A call's delegates: every entry that starts as the call is made, or with `late` the one waiting
+/// entry it names (DELEGATE-78).
+fn spawn_entries<S: Sink, R: Reporter>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    reporter: &mut R,
+    arguments: &Value,
+    spawned_by: Option<CallId>,
+    late: Option<&crate::chain::Ready>,
+) -> Produced {
     let Some(kind) = argument(arguments, "kind") else {
         return Produced::problem(format!(
             "error: 'kind' is required and must be one of {}",
@@ -16968,15 +17073,34 @@ fn spawn_agent<S: Sink, R: Reporter>(
         Ok(goal) => goal,
         Err(refusal) => return Produced::problem(refusal),
     };
-    // One value per delegate, in the order of `tasks` (AGENT-9).
+    // One value per delegate, in the order of `tasks` (AGENT-9). A value an entry of `each` names
+    // for itself replaces the call's for that delegate (AGENT-5).
     let models = match model_asked(arguments, tasks.len()) {
-        Ok(models) => models,
+        Ok(models) => with_own_choices(models, tasks.iter().map(|entry| &entry.model)),
         Err(refusal) => return Produced::problem(refusal),
     };
     let efforts = match effort_asked(arguments, tasks.len()) {
-        Ok(efforts) => efforts,
+        Ok(efforts) => with_own_choices(efforts, tasks.iter().map(|entry| &entry.effort)),
         Err(refusal) => return Produced::problem(refusal),
     };
+    let entry_budgets: Vec<Option<Labelled<u64>>> = tasks
+        .iter()
+        .map(|entry| entry.budget.clone().or_else(|| budget.clone()))
+        .collect();
+    // What each entry of `each` names for itself. A call with no `each` hands the gate no entries,
+    // so a refusal of it names none (AGENT-5).
+    let entries: &[Entry] = match arguments.get("each") {
+        Some(_) => &tasks,
+        None => &[],
+    };
+    let kinds: Vec<Option<Labelled<String>>> =
+        entries.iter().map(|entry| entry.kind.clone()).collect();
+    let own_models: Vec<Option<Labelled<String>>> = entries
+        .iter()
+        .map(|entry| entry.model.clone().flatten())
+        .collect();
+    let own_budgets: Vec<Option<Labelled<u64>>> =
+        entries.iter().map(|entry| entry.budget.clone()).collect();
     let temperatures = match temperature_asked(arguments, tasks.len()) {
         Ok(temperatures) => temperatures,
         Err(refusal) => return Produced::problem(refusal),
@@ -16988,10 +17112,26 @@ fn spawn_agent<S: Sink, R: Reporter>(
     // What the run has left is shared by the delegates of one call, so a fan-out divides it
     // rather than giving each the whole of it (DELEGATE-29). Fewer tokens than delegates leaves a
     // share of zero, which the kernel refuses like a run with nothing left, so the delegates
-    // never carry more between them than the parent had.
+    // never carry more between them than the parent had. A waiting entry shares what is left
+    // with the entries of its call that have not started.
     let parent_left = tools
         .budget_left
-        .map(|left| left / tasks.len().max(1) as u64);
+        .map(|left| left / late.map_or(tasks.len(), |late| late.unstarted).max(1) as u64);
+    // An entry naming `after` is gated and started when the one it names finishes, not here
+    // (DELEGATE-78).
+    let starts_now = |at: usize| match late {
+        Some(late) => at == late.at,
+        None => tasks.get(at).is_some_and(|entry| entry.after.is_none()),
+    };
+    // Accepted, read and handed before any delegate starts, so a bad id starts none (DELEGATE-79).
+    let (handed, read_to_hand) = match hand_over(policy, tools, arguments) {
+        Ok(handed) => handed,
+        Err((refusal, read)) => {
+            return refused_after_reading(Produced::problem(refusal), &read);
+        }
+    };
+    // The position and number of each delegate started here.
+    let mut positions: Vec<(usize, crate::report::DelegateId)> = Vec::new();
 
     let mut produced = Produced::new(
         Labelled::trusted(String::new()),
@@ -17008,13 +17148,33 @@ fn spawn_agent<S: Sink, R: Reporter>(
     // Each checkout's number, the commit it holds and what was carried into it, in the order they
     // were made.
     let mut checkouts: Vec<(String, String, Option<crate::workspace::Carried>)> = Vec::new();
+    // Each started delegate as the result names it, by its definition and number, in the order
+    // they started, and split by whether it was given a checkout, since the entries of one call
+    // may name definitions that differ in that (CHECKOUT-1).
+    let mut started_as: Vec<String> = Vec::new();
+    let mut in_a_checkout: Vec<String> = Vec::new();
+    let mut in_the_working_directory: Vec<String> = Vec::new();
     // Read once for the call and put into each checkout it makes (CHECKOUT-23).
     let mut plan: Option<crate::workspace::CarryPlan> = None;
-    let mut kind_name = String::new();
-    let mut without: Vec<bravebot_core::capability::Capability> = Vec::new();
+    // The definitions the delegates started under, in the order they were started and each once,
+    // since the entries of one call may name different kinds (AGENT-5).
+    let mut kind_names: Vec<String> = Vec::new();
+    // For each definition the call started, how many delegates it started and what each was
+    // started without, in the order the definitions first started (DELEGATE-33).
+    let mut without: Vec<StartedWithout> = Vec::new();
+    // Which delegates were given a reviewer, and which should have one and could not.
+    let mut reviewers: Vec<String> = Vec::new();
+    let mut unreviewed: Vec<String> = Vec::new();
     let mut rest_refused: Option<String> = None;
+    // The checkout made for each entry of the call, in the order of `tasks`, taken as its delegate
+    // starts. One left when the loop ends belongs to a delegate that did not start.
+    let mut prepared: Vec<Option<crate::workspace::Workspace>> = Vec::new();
 
-    for (n, task) in tasks.iter().enumerate() {
+    for (n, entry) in tasks.iter().enumerate() {
+        if !starts_now(n) {
+            continue;
+        }
+        let task = &entry.task;
         // Numbered by the kernel, beneath this run's own number in the order this run started
         // them, when it approves the delegate. Everything recorded or reported about this
         // delegate carries the number, which is the only thing saying whose a line is: the
@@ -17028,11 +17188,11 @@ fn spawn_agent<S: Sink, R: Reporter>(
         // Gated once per delegate rather than once per call. A fan-out is several runs, and a
         // gate that saw one of them would be approving the others on the strength of a sibling.
         let spec = match policy.before_delegate_or_wait(
-            &kind,
+            entry.kind.as_ref().unwrap_or(&kind),
             task,
             keeping.as_ref(),
             bravebot_core::policy::DelegateChoices {
-                budget: budget.as_ref(),
+                budget: entry_budgets[n].as_ref(),
                 total_budget: total_budget.as_ref(),
                 delegates_of_the_call: tasks.len(),
                 goal: goal.as_ref(),
@@ -17051,6 +17211,10 @@ fn spawn_agent<S: Sink, R: Reporter>(
                     .and_then(|temperatures| temperatures.get(n))
                     .and_then(Option::as_ref),
                 temperatures_of_the_call: temperatures.as_deref().unwrap_or_default(),
+                kind_of_the_call: Some(&kind),
+                kinds_of_the_entries: &kinds,
+                models_of_the_entries: &own_models,
+                budgets_of_the_entries: &own_budgets,
             },
             parent_left,
             // Read for each delegate, not once for the call: a fan-out takes time of its own.
@@ -17060,10 +17224,11 @@ fn spawn_agent<S: Sink, R: Reporter>(
         ) {
             Ok(spec) => spec,
             Err(unapproved) if started.is_empty() => {
-                return Produced {
+                let refused = Produced {
                     tree_is_full: unapproved.tree_is_full,
                     ..Produced::problem(format!("refused: {}", unapproved.denial))
                 };
+                return refused_after_reading(refused, &read_to_hand);
             }
             // Only what changes from one delegate to the next can refuse partway through a
             // fan-out: the tree filling up, and the time left running down to the reserve. The
@@ -17078,83 +17243,122 @@ fn spawn_agent<S: Sink, R: Reporter>(
         };
         let id = spec.id();
 
-        // Compared only once the gate above has passed, which is when this run has met nothing a
-        // name could be steered by (CHECKOUT-1).
-        let wanted = match wants_checkout(arguments, &spec, tools) {
-            Ok(wanted) => wanted,
-            // Approved by the gate and refused here, so it starts nothing and takes no place
-            // under the turn's ceiling (DELEGATE-7).
-            Err((cause, refusal)) => {
-                policy.withdraw_delegate(spec, &cause, tasks.len() - started.len());
-                if started.is_empty() {
-                    return Produced::problem(refusal);
-                }
-                rest_refused = Some(refusal);
-                break;
+        // Every entry's checkout rule is settled once the first delegate is approved and before
+        // any starts, and every checkout needed by an entry that starts now is made then, so such
+        // an entry refused for it (a reader asked to be isolated, a repository that cannot be
+        // checked out) starts none rather than leaving the entries before it running (AGENT-5,
+        // CHECKOUT-1, CHECKOUT-4). A waiting entry can still be refused when it starts.
+        // The rule is read after the gate, which has compared every kind an entry names. A later
+        // entry's checkout is made before its delegate has a number, so each checkout is recorded
+        // for its delegate once the gate has approved that delegate, below.
+        if started.is_empty() {
+            let wanted =
+                match checkouts_wanted_by_every_entry(arguments, policy, tools, tasks.len()) {
+                    Ok(wanted) => wanted,
+                    Err((cause, refusal)) => {
+                        policy.withdraw_delegate(spec, &cause, tasks.len());
+                        return refused_after_reading(Produced::problem(refusal), &read_to_hand);
+                    }
+                };
+            // A delegate with an answer shape is one request built from its definition and task
+            // (DELEGATE-66), so it would hold no handed reference and be given no earlier report.
+            if let Some(refusal) =
+                an_answer_shape_given_more(arguments, policy, &tasks, !handed.is_empty())
+            {
+                let cause = bravebot_core::delegate::CheckoutRefusal::AnswerShape;
+                policy.withdraw_delegate(spec, &cause, tasks.len());
+                return refused_after_reading(Produced::problem(refusal), &read_to_hand);
             }
-        };
-        let with_changes = wanted.as_ref().is_some_and(|wanted| wanted.with_changes);
-        let made = match wanted.map(|wanted| wanted.place) {
-            None => None,
-            Some(place) => match match place {
-                CheckoutPlace::State(state) => tools.workspace.checkout_for_cause_as(
-                    policy,
-                    state,
-                    id,
-                    checkout_reader(tools.beside),
-                ),
-                CheckoutPlace::Temporary => {
-                    tools.workspace.checkout_in_temporary_directory_cause_as(
-                        policy,
-                        id,
-                        checkout_reader(tools.beside),
-                    )
-                }
-            } {
-                Ok(made) => {
-                    if let Some(checkout) = made.checkout() {
-                        crate::workspace::record_checkout(
-                            policy.sink(),
-                            crate::workspace::Happened::Made,
-                            checkout.path(),
-                        );
-                    }
-                    if with_changes {
-                        let plan = plan.get_or_insert_with(|| tools.workspace.plan_carry(policy));
-                        tools.workspace.carry_into(
-                            policy,
-                            plan,
-                            &made,
-                            crate::workspace::CarryBound::FIXED,
-                        );
-                    }
-                    Some(made)
-                }
-                Err((cause, refusal)) => {
-                    // Said as the definition's, since the call that met the refusal may not have
-                    // asked.
-                    let refusal = match spec.asks_for_checkout() {
-                        true => format!(
-                            "The {} definition asks for a checkout of its own. {refusal}",
-                            spec.definition()
-                        ),
-                        false => refusal,
-                    };
-                    policy.withdraw_delegate(spec, &cause, tasks.len() - started.len());
-                    if started.is_empty() {
+            // Another program's agent is sent its instructions and the task alone (WORKER-9).
+            if let Some(refusal) =
+                a_worker_given_more(arguments, policy, &tasks, !handed.is_empty())
+            {
+                let cause = bravebot_core::delegate::CheckoutRefusal::ExternalWorker;
+                policy.withdraw_delegate(spec, &cause, tasks.len());
+                return refused_after_reading(Produced::problem(refusal), &read_to_hand);
+            }
+            // A handed reference names what is in the working directory: its address and whether
+            // a write would leave the file as it was are both about that tree.
+            if !handed.is_empty() && wanted.iter().any(Option::is_some) {
+                let cause = bravebot_core::delegate::CheckoutRefusal::HandedReferences;
+                policy.withdraw_delegate(spec, &cause, tasks.len());
+                let refused = Produced::problem(
+                    "error: 'references' cannot be given to a delegate that works in a checkout. \
+                     Leave out isolation, or leave out references and let the delegate find its \
+                     files in the checkout.",
+                );
+                return refused_after_reading(refused, &read_to_hand);
+            }
+            for (at, wanted) in wanted.into_iter().enumerate() {
+                // A waiting entry's checkout is made when it starts, so it holds what was
+                // written while the entry waited.
+                let Some(wanted) = wanted.filter(|_| starts_now(at)) else {
+                    prepared.push(None);
+                    continue;
+                };
+                match make_checkout(policy, tools, &wanted, id, &mut plan) {
+                    Ok(made) => prepared.push(Some(made)),
+                    Err((cause, refusal)) => {
+                        for made in prepared.iter().flatten() {
+                            discard_checkout(policy, made);
+                        }
+                        let refusal = match arguments.get("each") {
+                            Some(_) => format!("{refusal} This is entry {} of 'each'.", at + 1),
+                            None => refusal,
+                        };
+                        policy.withdraw_delegate(spec, &cause, tasks.len());
                         return Produced::problem(refusal);
                     }
-                    rest_refused = Some(refusal);
-                    break;
                 }
-            },
-        };
+            }
+        }
+        let mut made = prepared.get_mut(n).and_then(Option::take);
+        // A reviewer of validated work takes a number between two entries, so the number is
+        // only known here.
+        if let Some(made) = made.as_mut() {
+            made.assign_checkout(id);
+        }
 
         // The task is released for a screen the way the target of any other call is. A person
         // watching several delegates has nothing else to tell them apart by.
         let asked = {
             let proof = policy.authorise_display_release("what a delegate was asked to do");
             task.clone().declassify(&proof)
+        };
+        // The reviewer of validated work, approved now, on the planner's side and before any
+        // delegate has run, by the same gate as a delegate of the call: the built-in checker,
+        // which writes nothing, given the task the planner wrote (DELEGATE-77). Nothing about
+        // it waits for, or is taken from, what the builder does. It takes half of the
+        // builder's budget, and it is numbered after the builder's checkout was made, since a
+        // builder that cannot start is withdrawn while it is still the last one numbered.
+        let mut spec = spec;
+        let mut no_reviewer = None;
+        let reviewer_spec = match spec.validation() {
+            None => None,
+            Some(_) => {
+                // Lent from a copy, so a delegate that gets no reviewer keeps its whole budget.
+                let mut lending = spec.clone();
+                let share = lending.lend_to_a_reviewer();
+                match policy.before_delegate_or_wait(
+                    &Labelled::trusted(bravebot_core::delegate::Kind::Checker.as_str().to_string()),
+                    task,
+                    None,
+                    bravebot_core::policy::DelegateChoices::default(),
+                    share,
+                    tools.deadline.map(|deadline| {
+                        deadline.saturating_duration_since(std::time::Instant::now())
+                    }),
+                ) {
+                    Ok(reviewer) => {
+                        spec = lending;
+                        Some(reviewer.reviewing())
+                    }
+                    Err(unapproved) => {
+                        no_reviewer = Some(unapproved.denial.to_string());
+                        None
+                    }
+                }
+            }
         };
         let stop = bravebot_core::cancel::DelegateStop::new();
         reporter.delegate_started(crate::report::Delegation {
@@ -17169,18 +17373,34 @@ fn spawn_agent<S: Sink, R: Reporter>(
             // and the call dispatch gave this `spawn_agent`. Neither is read from the call's text.
             holds: spec.kind(),
             spawned_by,
-            task: asked,
+            task: asked.clone(),
         });
 
-        kind_name = spec.definition().to_string();
+        let definition = spec.definition().to_string();
+        started_as.push(format!("the {definition} delegate {id}"));
+        if !kind_names.contains(&definition) {
+            kind_names.push(definition);
+        }
         started.push(id.to_string());
+        positions.push((n, id));
         budgets.push(spec.budget());
         if spec.lowered_by_total() {
             lowered.push(n + 1);
         }
-        // Every delegate of one call names one kind and starts from this run's one set, so what
-        // one was started without is what each was (DELEGATE-33).
-        without = spec.without().to_vec();
+        // What each kind of delegate in the call was started without, since the entries of one
+        // call may name kinds that hold different capabilities, and the planner is told which
+        // kind lacked what, not what all of them lacked (DELEGATE-33).
+        match without
+            .iter_mut()
+            .find(|started| started.definition == spec.definition())
+        {
+            Some(started) => started.delegates += 1,
+            None => without.push(StartedWithout {
+                definition: spec.definition().to_string(),
+                delegates: 1,
+                without: spec.without().to_vec(),
+            }),
+        }
 
         // Everything the kernel settled, taken off the policy here on the turn's own thread. From
         // this point the delegate needs nothing further from the run that spawned it, which is
@@ -17189,6 +17409,12 @@ fn spawn_agent<S: Sink, R: Reporter>(
             crate::delegate::seed(policy, spec, tools.remembering.filter(|_| made.is_none()));
         seeded.stop = stop;
         seeded.deadline = tools.deadline;
+        seeded.handed = handed.clone();
+        let named = started_as.last().cloned().unwrap_or_default();
+        match made.as_ref().is_some_and(|made| made.checkout().is_some()) {
+            true => in_a_checkout.push(named),
+            false => in_the_working_directory.push(named),
+        }
         if let Some(made) = made {
             if let Some(checkout) = made.checkout() {
                 seeded.file_authority = seeded.file_authority.rooted_at(checkout.key());
@@ -17207,15 +17433,85 @@ fn spawn_agent<S: Sink, R: Reporter>(
             }
             seeded.workspace = Some(made);
         }
+        if let Some(reviewer_spec) = reviewer_spec {
+            let reviewer_id = reviewer_spec.id();
+            let announce = crate::report::Delegation {
+                // Stopping the builder stops its reviewer.
+                stop: seeded.stop.following(),
+                id: reviewer_id,
+                kind: reviewer_spec.definition().to_string(),
+                holds: reviewer_spec.kind(),
+                spawned_by,
+                task: asked,
+            };
+            // The turn answers no question of a delegate it did not start itself, so the
+            // reviewer is refused one instead of being parked on it.
+            announce.stop.close_questions();
+            let mut reviewer = crate::delegate::seed(policy, reviewer_spec, None);
+            reviewer.stop = announce.stop.clone();
+            reviewer.deadline = seeded.deadline;
+            // The builder's checkout, under the one set of file decisions both write and read
+            // by, so a file the builder wrote carries its label to the reviewer.
+            reviewer.file_authority = seeded.file_authority.with_own_waits();
+            reviewer.permissions = seeded.permissions.clone();
+            reviewer.workspace = seeded.workspace.clone();
+            seeded.reviewer = Some(Box::new(crate::delegate::Reviewer {
+                seeded: reviewer,
+                announce,
+            }));
+            reviewers.push(format!("{id} by {reviewer_id}"));
+        }
+        if let Some(why) = no_reviewer {
+            unreviewed.push(format!("{id}: {why}"));
+        }
         produced = produced.delegating(id, seeded);
+    }
+    for made in prepared.iter().flatten() {
+        discard_checkout(policy, made);
+    }
+
+    // The entries that wait for one started here, or for another that waits. One waiting for an
+    // entry the gate refused above is refused with it.
+    let mut waiting: Vec<(usize, usize)> = Vec::new();
+    if late.is_none() {
+        for (at, entry) in tasks.iter().enumerate() {
+            let Some(after) = entry.after else { continue };
+            if positions.iter().any(|&(held, _)| held == after)
+                || waiting.iter().any(|&(held, _)| held == after)
+            {
+                waiting.push((at, after));
+            }
+        }
     }
 
     // Started rather than finished. The turn hears about the report when there is one, and in the
     // meantime the planner has its round back: a turn that had to sit still until a delegate
     // answered could only ever have one working.
     let named = started.join(", ");
-    let asked_again = when_asked_again(started.len(), produced.wake_after, !tools.delegated);
-    let body = if started.len() == 1 {
+    let kind_name = delegates_named(&kind_names);
+    // A waiting entry counts among the call's delegates, and an end that only starts one counts
+    // towards no figure (DELEGATE-78).
+    let mut asked_again = when_asked_again(
+        started.len() + waiting.len(),
+        produced.wake_after,
+        !tools.delegated,
+    );
+    if !waiting.is_empty() {
+        asked_again.push_str(
+            " An end that only starts a waiting entry does not count towards that and does not \
+             ask you.",
+        );
+    }
+    let body = if let Some(late) = late {
+        // The call's own answer covered the entries that started with it. This is the answer for
+        // one the driver starts later, which the turn gives the planner as a notice
+        // (DELEGATE-78).
+        format!(
+            "Entry {} of 'each' of your spawn_agent call has started: the {kind_name} delegate \
+             {named}. Its report will reach you when it is ready.",
+            late.at + 1
+        )
+    } else if started.len() == 1 {
         format!(
             "the {kind_name} delegate {named} has started. Its report will reach you when it is \
              ready, and you do not have to wait for it: carry on, or spawn another. When it is all \
@@ -17233,21 +17529,85 @@ fn spawn_agent<S: Sink, R: Reporter>(
             stopping = offered::STOPPING_A_DELEGATE
         )
     };
-    let body = match budget_sentence(
-        budget_figure(arguments, "total_budget").ok().flatten(),
-        tasks.len(),
-        &lowered,
-        &budgets,
-        tools.budget_left.is_some(),
-    ) {
+    let total = budget_figure(arguments, "total_budget").ok().flatten();
+    let parent_has_budget = tools.budget_left.is_some();
+    let said_of_the_budget = if late.is_some() {
+        late_budget_sentence(
+            total.is_some(),
+            !lowered.is_empty(),
+            budgets.first().copied().flatten(),
+            parent_has_budget,
+        )
+    } else if waiting.is_empty() {
+        budget_sentence(
+            total,
+            tasks.len(),
+            arguments.get("each").is_some(),
+            &lowered,
+            &budgets,
+            parent_has_budget,
+        )
+    } else {
+        waiting_budget_sentence(total, tasks.len(), &lowered, &budgets, parent_has_budget)
+    };
+    let body = match said_of_the_budget {
         Some(said) => format!("{body} {said}"),
         None => body,
     };
-    let body = match started_without_sentence(&without, started.len()) {
+    let body = match started_without_sentences(&without) {
         Some(said) => format!("{body} {said}"),
         None => body,
+    };
+    let body = match reviewers.is_empty() {
+        true => body,
+        false => format!(
+            "{body} If its validation passes, a checker reviews the work of {}; its report \
+             comes with that delegate's.",
+            reviewers.join(", ")
+        ),
+    };
+    let body = match unreviewed.is_empty() {
+        true => body,
+        false => format!(
+            "{body} No checker could be started to review the work of {}.",
+            unreviewed.join("; ")
+        ),
     };
     let body = match checkouts.first() {
+        // Some started delegates were given a checkout and some were not, as one call may name a
+        // definition that asks for one beside a kind that does not. The planner is told which
+        // is which, so it does not take the others for isolated (CHECKOUT-1).
+        Some((_, commit, carried)) if checkouts.len() != started.len() => {
+            let (works, are) = match in_a_checkout.len() {
+                1 => ("works", "is"),
+                _ => ("work", "are"),
+            };
+            let others = match in_the_working_directory.len() {
+                1 => "works",
+                _ => "work",
+            };
+            let carried = match carried {
+                None => format!(
+                    "which has no changes that are not committed and {are} not your working \
+                     directory"
+                ),
+                Some(_) => format!(
+                    "which {are} not your working directory. The driver tried to carry your \
+                     working directory's uncommitted changes into each checkout as they were \
+                     when it was made. {}",
+                    carried_summaries(&checkouts)
+                ),
+            };
+            format!(
+                "{body} Only some of them were given a checkout: {} {works} in a checkout of \
+                 commit {commit}, {carried}, and {} {others} in your working directory. A \
+                 delegate in a checkout keeps no memory between conversations{}. {}",
+                delegates_named(&in_a_checkout),
+                delegates_named(&in_the_working_directory),
+                lsp_clause(tools.beside, false),
+                checkouts_share_refs(tools.running)
+            )
+        }
         Some((_, commit, None)) if started.len() == 1 => format!(
             "{body} It works in a checkout of commit {commit}, which has no changes that are not \
              committed and is not your working directory. It keeps no memory between \
@@ -17282,29 +17642,74 @@ fn spawn_agent<S: Sink, R: Reporter>(
         ),
         None => body,
     };
-    let body = match (rest_refused, tasks.len() - started.len()) {
+    let not_started = tasks.len() - started.len() - waiting.len();
+    let body = match (rest_refused, not_started) {
+        // A waiting entry may follow a refused one, so the refused are not the last ones.
+        (Some(denial), _) if !waiting.is_empty() => {
+            let refused: Vec<usize> = (0..tasks.len())
+                .filter(|at| positions.iter().all(|(held, _)| held != at))
+                .filter(|at| waiting.iter().all(|(held, _)| held != at))
+                .map(|at| at + 1)
+                .collect();
+            match refused.as_slice() {
+                [] => body,
+                [one] => format!("{body} Entry {one} of 'each' was not started, refused: {denial}"),
+                several => format!(
+                    "{body} Entries {} of 'each' were not started, refused: {denial}",
+                    numbers(several)
+                ),
+            }
+        }
         (Some(denial), 1) => format!("{body} The last one was not started, refused: {denial}"),
         (Some(denial), left) => {
             format!("{body} The other {left} were not started, refused: {denial}")
         }
         (None, _) => body,
     };
+    let body = waiting.iter().fold(body, |body, &(at, after)| {
+        let named = positions
+            .iter()
+            .find(|&&(held, _)| held == after)
+            .map(|(_, id)| format!(", delegate {id},"))
+            .unwrap_or_default();
+        format!(
+            "{body} Entry {} has not started: the driver starts it when entry {}{named} \
+             finishes, without asking you first, and tells you if it cannot.",
+            at + 1,
+            after + 1
+        )
+    });
     let note = if started.len() == 1 {
         format!("a {kind_name} delegate started")
     } else {
         format!("{} {kind_name} delegates started", started.len())
     };
+    let note = note_after_reading(note, &read_to_hand);
 
     produced.text = Labelled::trusted(body);
     produced.origin = format!("a {kind_name} delegate");
     produced.note = note;
+    if !waiting.is_empty() {
+        produced.chain = Some(crate::chain::Call::new(
+            arguments.clone(),
+            spawned_by,
+            produced.wake_after,
+            tasks.len(),
+            &positions,
+            &waiting,
+        ));
+    }
     produced
 }
 
 /// How the start of one board task came out (DELEGATE-38).
 pub(crate) enum TaskStart {
-    /// The delegate was started.
-    Started(Vec<(crate::report::DelegateId, crate::delegate::Seeded)>),
+    /// The delegate was started, with what the driver says of the start: its number, what it
+    /// was started without (DELEGATE-33) and what its checkout holds (CHECKOUT-23).
+    Started(
+        Vec<(crate::report::DelegateId, crate::delegate::Seeded)>,
+        String,
+    ),
     /// The turn already has as many delegates running as its ceiling allows. The task keeps its
     /// place and starts when a running delegate ends.
     WaitsForAPlace,
@@ -17333,17 +17738,72 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
     instruction: &str,
     reports: &[(String, Labelled<String>)],
 ) -> TaskStart {
+    // A board's task is told the reports of the tasks it depends on, and another program's agent is
+    // sent its instructions and the task alone, so no task is one (WORKER-9).
+    if policy
+        .delegates()
+        .get(kind)
+        .is_some_and(|definition| definition.worker().is_some())
+    {
+        return TaskStart::Refused(format!(
+            "'{kind}' runs another program's agent, which a board's task cannot be. Start it with \
+             spawn_agent."
+        ));
+    }
     let mut arguments = json!({ "kind": kind, "task": instruction });
     if let Some(isolation) = isolation {
         arguments["isolation"] = json!(isolation);
     }
     let produced = spawn_agent(policy, tools, reporter, &arguments, None);
+    let reports = reports
+        .iter()
+        .map(|(id, report)| (format!("task {id}"), "team_board", report.clone()))
+        .collect::<Vec<_>>();
+    started_with(produced, &reports)
+}
+
+/// Start the one waiting entry `ready` names, of a `spawn_agent` call made earlier in this turn,
+/// and give it the report of the delegate it waited for (DELEGATE-78).
+///
+/// The call's own arguments are read again, so the gate the entry passes now is the one it would
+/// have passed then, and its kind, model, budget and checkout come from the call. The report is
+/// carried with the label it has and is never read here.
+pub(crate) fn start_entry<S: Sink, R: Reporter>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    reporter: &mut R,
+    ready: crate::chain::Ready,
+) -> TaskStart {
+    let produced = spawn_entries(
+        policy,
+        tools,
+        reporter,
+        &ready.arguments,
+        ready.spawned_by,
+        Some(&ready),
+    );
+    started_with(
+        produced,
+        &[(
+            format!("delegate {}", ready.from),
+            "spawn_agent",
+            ready.report,
+        )],
+    )
+}
+
+/// What a start the driver makes came to, with `reports` given to the delegate it started.
+fn started_with(
+    produced: Produced,
+    reports: &[(String, &'static str, Labelled<String>)],
+) -> TaskStart {
     if produced.delegate.is_empty() {
         return match produced.tree_is_full {
             true => TaskStart::WaitsForAPlace,
             false => TaskStart::Refused(produced.text.into_trusted().unwrap_or_default()),
         };
     }
+    let said = produced.text.into_trusted().unwrap_or_default();
     TaskStart::Started(
         produced
             .delegate
@@ -17353,6 +17813,7 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
                 (id, seeded)
             })
             .collect(),
+        said,
     )
 }
 
@@ -17360,13 +17821,15 @@ pub(crate) fn start_task<S: Sink, R: Reporter>(
 /// nothing to add (DELEGATE-69).
 ///
 /// With a `total_budget` it names the cap, the share each delegate got and the 1-based entries of
-/// `each` whose bound the share lowered. With none, and a run that holds no budget of its own to
+/// `each` whose bound the share lowered, or, where the call has no `each`, that it lowered the
+/// delegate's. With none, and a run that holds no budget of its own to
 /// bound them, it gives the sum of the figures the delegates were left carrying, or says that
 /// some carries none so the sum is not bounded. Built from the figures the kernel left each
 /// delegate with, and from nothing a delegate or a definition file wrote.
 fn budget_sentence(
     total: Option<u64>,
     asked: usize,
+    has_each: bool,
     lowered: &[usize],
     budgets: &[Option<u64>],
     parent_has_budget: bool,
@@ -17376,14 +17839,11 @@ fn budget_sentence(
             let share = bravebot_core::policy::share_of_total(total, asked);
             let which = match lowered {
                 [] => "It lowered no delegate's bound.".to_string(),
+                _ if !has_each => "It lowered the delegate's bound.".to_string(),
                 [one] => format!("It lowered the bound of entry {one} of 'each'."),
                 several => format!(
                     "It lowered the bounds of entries {} of 'each'.",
-                    several
-                        .iter()
-                        .map(usize::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    numbers(several)
                 ),
             };
             Some(format!(
@@ -17410,19 +17870,100 @@ fn budget_sentence(
     }
 }
 
-/// One sentence naming what the delegates of a call were started without, or nothing where they
-/// were started with all their definition asked for (DELEGATE-33).
-///
-/// Built from the capabilities the kernel compared when it approved them, and from nothing a
-/// delegate, a definition file or the planner wrote.
-fn started_without_sentence(
-    without: &[bravebot_core::capability::Capability],
-    started: usize,
+/// The numbers of entries of `each`, as a list in a sentence.
+fn numbers(entries: &[usize]) -> String {
+    entries
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// [`budget_sentence`] for a call with entries that wait: what it can say of the delegates started
+/// now, since a waiting entry has not been gated (DELEGATE-78).
+fn waiting_budget_sentence(
+    total: Option<u64>,
+    asked: usize,
+    lowered: &[usize],
+    budgets: &[Option<u64>],
+    parent_has_budget: bool,
 ) -> Option<String> {
-    use bravebot_core::capability::Capability;
-    if without.is_empty() {
+    match total {
+        Some(total) => {
+            let share = bravebot_core::policy::share_of_total(total, asked);
+            let which = match lowered {
+                [] => "Of those started now, it lowered no delegate's bound.".to_string(),
+                [one] => format!("Of those started now, it lowered the bound of entry {one}."),
+                several => format!(
+                    "Of those started now, it lowered the bounds of entries {}.",
+                    numbers(several)
+                ),
+            };
+            Some(format!(
+                "The call's total_budget of {total} tokens was divided equally among its {asked} \
+                 delegates, those waiting included, a share of {share} tokens each. {which}"
+            ))
+        }
+        None if parent_has_budget => None,
+        None => match budgets
+            .iter()
+            .try_fold(0_u64, |sum, each| each.map(|each| sum.saturating_add(each)))
+        {
+            Some(sum) => Some(format!(
+                "Between them the delegates started now may spend at most {sum} tokens, the sum \
+                 of their budgets. You are told what each waiting delegate may spend when it \
+                 starts."
+            )),
+            None => Some(
+                "At least one of the delegates started now has no token budget, so what the \
+                 call's delegates may spend between them is not bounded. Pass budget or \
+                 total_budget to bound a call."
+                    .to_string(),
+            ),
+        },
+    }
+}
+
+/// What the planner is told of the budget of an entry the driver starts later (DELEGATE-78).
+fn late_budget_sentence(
+    has_total: bool,
+    lowered: bool,
+    budget: Option<u64>,
+    parent_has_budget: bool,
+) -> Option<String> {
+    let may_spend = budget.map(|budget| format!("It may spend at most {budget} tokens."));
+    if has_total {
+        let which = if lowered {
+            "The call's total_budget lowered its bound."
+        } else {
+            "The call's total_budget did not lower its bound."
+        };
+        return Some(match may_spend {
+            Some(may_spend) => format!("{which} {may_spend}"),
+            None => which.to_string(),
+        });
+    }
+    if parent_has_budget {
         return None;
     }
+    Some(may_spend.unwrap_or_else(|| {
+        "It has no token budget, so what the call's delegates may spend between them is not \
+         bounded."
+            .to_string()
+    }))
+}
+
+/// What the delegates of one definition in a `spawn_agent` call were started without, and how many
+/// of them there were (DELEGATE-33).
+struct StartedWithout {
+    definition: String,
+    delegates: usize,
+    without: Vec<bravebot_core::capability::Capability>,
+}
+
+/// The capabilities in the driver's words, and the pronoun the sentence uses for them.
+fn lacked_words(without: &[bravebot_core::capability::Capability]) -> (String, &'static str) {
+    use bravebot_core::capability::Capability;
     let names: Vec<String> = without
         .iter()
         .map(|capability| match capability {
@@ -17432,18 +17973,80 @@ fn started_without_sentence(
             other => other.to_string(),
         })
         .collect();
+    let pronoun = match without.len() {
+        1 => "it",
+        _ => "them",
+    };
+    (names.join(", "), pronoun)
+}
+
+/// One sentence naming what the delegates of a call were started without, or nothing where they
+/// were started with all their definition asked for (DELEGATE-33).
+///
+/// Built from the capabilities the kernel compared when it approved them, and from nothing a
+/// delegate, a definition file or the planner wrote.
+fn started_without_sentence(
+    without: &[bravebot_core::capability::Capability],
+    started: usize,
+) -> Option<String> {
+    if without.is_empty() {
+        return None;
+    }
+    let (names, pronoun) = lacked_words(without);
     let subject = match started {
         1 => "It was",
         _ => "Each was",
     };
     Some(format!(
-        "{subject} started without {}, because the run that started it does not hold {}.",
-        names.join(", "),
-        match without.len() {
-            1 => "it",
-            _ => "them",
-        }
+        "{subject} started without {names}, because the run that started it does not hold \
+         {pronoun}."
     ))
+}
+
+/// What the result of a call says the delegates it started were started without (DELEGATE-33).
+///
+/// Where every delegate lacked the same capabilities, the one sentence of
+/// [`started_without_sentence`], said once for the call. Where the kinds the entries named lacked
+/// different ones, one sentence for each kind that lacked something, naming the kind, so that the
+/// planner is not told a reader was started without writing files because a worker was. A kind
+/// that lacked nothing has no sentence.
+fn started_without_sentences(by_kind: &[StartedWithout]) -> Option<String> {
+    let first = by_kind.first()?;
+    if by_kind.iter().all(|kind| kind.without == first.without) {
+        let started = by_kind.iter().map(|kind| kind.delegates).sum();
+        return started_without_sentence(&first.without, started);
+    }
+    let said: Vec<String> = by_kind
+        .iter()
+        .filter(|kind| !kind.without.is_empty())
+        .map(|kind| {
+            let (names, pronoun) = lacked_words(&kind.without);
+            let (subject, verb) = match kind.delegates {
+                1 => ("delegate", "was"),
+                _ => ("delegates", "were"),
+            };
+            format!(
+                "The {} {subject} {verb} started without {names}, because the run that started \
+                 {} does not hold {pronoun}.",
+                kind.definition,
+                match kind.delegates {
+                    1 => "it",
+                    _ => "them",
+                }
+            )
+        })
+        .collect();
+    Some(said.join(" ")).filter(|said| !said.is_empty())
+}
+
+/// The delegates a result names, as "a", "a and b" or "a, b and c".
+fn delegates_named(names: &[String]) -> String {
+    match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, [one])) => format!("{one} and {last}"),
+        Some((last, first)) => format!("{} and {last}", first.join(", ")),
+        None => String::new(),
+    }
 }
 
 /// What the planner is told was carried into the checkouts a call made (CHECKOUT-23): one account
@@ -17476,7 +18079,9 @@ fn carried_summaries(checkouts: &[(String, String, Option<crate::workspace::Carr
 /// planner cannot start that definition's delegate in the working directory.
 fn wants_checkout<'a>(
     arguments: &Value,
-    spec: &bravebot_core::delegate::DelegateSpec,
+    definition: &str,
+    kind: bravebot_core::delegate::Kind,
+    asks_for_checkout: bool,
     tools: &Tools<'a>,
 ) -> Result<Option<Wanted<'a>>, (CheckoutRefusal, String)> {
     let (called, with_changes) = match arguments.get("isolation") {
@@ -17493,10 +18098,10 @@ fn wants_checkout<'a>(
             ));
         }
     };
-    if !called && !spec.asks_for_checkout() {
+    if !called && !asks_for_checkout {
         return Ok(None);
     }
-    if spec.kind() == bravebot_core::delegate::Kind::Reader {
+    if kind == bravebot_core::delegate::Kind::Reader {
         return Err((
             CheckoutRefusal::Reader,
             "refused: a reader writes nothing, so a checkout separates it from nobody, and a \
@@ -17505,11 +18110,8 @@ fn wants_checkout<'a>(
         ));
     }
     // Said as the definition's, since the call that met the refusal may not have asked.
-    let whose = match spec.asks_for_checkout() {
-        true => format!(
-            "the {} definition asks for a checkout of its own, and ",
-            spec.definition()
-        ),
+    let whose = match asks_for_checkout {
+        true => format!("the {definition} definition asks for a checkout of its own, and "),
         false => String::new(),
     };
     if tools.workspace.checkout().is_some() {
@@ -17541,7 +18143,194 @@ fn wants_checkout<'a>(
     Ok(Some(Wanted {
         place,
         with_changes,
+        asked_by: None,
     }))
+}
+
+/// The checkout rule of [`wants_checkout`] read for every delegate of the call, in the order of
+/// its entries, before the first delegate starts (AGENT-5, CHECKOUT-1).
+///
+/// An entry names its own kind, so a reader after a worker is refused here and not after the
+/// worker has started. A kind the policy holds no definition for is skipped, but never one the
+/// call could start: the gate has compared every kind an entry names and the call's own kind
+/// whenever an entry inherits it, and refused an unknown one by name already. A refusal says which
+/// entry it is for where the call has `each`, whether the entry names its kind or takes the call's,
+/// except a value of `isolation` that is not one: that is the call's own and the same for every
+/// entry.
+fn checkouts_wanted_by_every_entry<'a, S: Sink>(
+    arguments: &Value,
+    policy: &Policy<'_, S>,
+    tools: &Tools<'a>,
+    delegates: usize,
+) -> Result<Vec<Option<Wanted<'a>>>, (CheckoutRefusal, String)> {
+    let entries = arguments
+        .get("each")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let call_kind = arguments.get("kind").and_then(Value::as_str);
+    let mut wanted = Vec::with_capacity(delegates);
+    for at in 0..delegates {
+        let named = entries
+            .get(at)
+            .and_then(|entry| entry.get("kind"))
+            .and_then(Value::as_str)
+            .map_or(call_kind, Some);
+        let Some(definition) = named.and_then(|name| policy.delegates().get(name)) else {
+            wanted.push(None);
+            continue;
+        };
+        let asked = wants_checkout(
+            arguments,
+            definition.name(),
+            definition.kind(),
+            definition.asks_for_checkout(),
+            tools,
+        )
+        .map_err(|(cause, said)| match cause {
+            CheckoutRefusal::UnknownIsolation => (cause, said),
+            cause if entries.is_empty() => (cause, said),
+            cause => (cause, format!("{said}; this is entry {} of 'each'", at + 1)),
+        })?;
+        wanted.push(asked.map(|mut asked| {
+            asked.asked_by = definition
+                .asks_for_checkout()
+                .then(|| definition.name().to_string());
+            asked
+        }));
+    }
+    Ok(wanted)
+}
+
+/// The first entry of a call that would be handed a reference or an earlier report although its
+/// definition, which `takes_neither` picks, can be given neither: the definition's name, and the
+/// words saying which entry of `each` it is. Read after the gate has approved a delegate of the
+/// call, which has compared every kind.
+fn first_entry_given_more<S: Sink>(
+    arguments: &Value,
+    policy: &Policy<'_, S>,
+    tasks: &[Entry],
+    hands: bool,
+    takes_neither: fn(&bravebot_core::delegate::Definition) -> bool,
+) -> Option<(String, String)> {
+    let entries = arguments.get("each").and_then(Value::as_array);
+    let call_kind = arguments.get("kind").and_then(Value::as_str);
+    tasks.iter().enumerate().find_map(|(at, task)| {
+        let named = entries
+            .and_then(|entries| entries.get(at))
+            .and_then(|entry| entry.get("kind"))
+            .and_then(Value::as_str)
+            .map_or(call_kind, Some)?;
+        let definition = policy
+            .delegates()
+            .get(named)
+            .filter(|definition| takes_neither(definition))?;
+        if !hands && task.after.is_none() {
+            return None;
+        }
+        let which = match entries {
+            Some(_) => format!("; this is entry {} of 'each'", at + 1),
+            None => String::new(),
+        };
+        Some((definition.name().to_string(), which))
+    })
+}
+
+/// The refusal of a call that would hand a reference or an earlier report to a delegate whose
+/// definition gives its answer a shape, naming the first such entry (DELEGATE-78, DELEGATE-79).
+fn an_answer_shape_given_more<S: Sink>(
+    arguments: &Value,
+    policy: &Policy<'_, S>,
+    tasks: &[Entry],
+    hands: bool,
+) -> Option<String> {
+    let (name, which) = first_entry_given_more(arguments, policy, tasks, hands, |definition| {
+        definition.answer().is_some()
+    })?;
+    Some(format!(
+        "error: {name} gives its answer a shape, so it is one request that holds no references \
+         and is given no earlier report. Leave out 'references' and 'after' for it, or start a \
+         delegate without an answer shape{which}"
+    ))
+}
+
+/// The refusal of a call that would hand a reference or an earlier report to another program's
+/// agent, which is sent its definition's instructions and the task alone, naming the first such
+/// entry (WORKER-9).
+fn a_worker_given_more<S: Sink>(
+    arguments: &Value,
+    policy: &Policy<'_, S>,
+    tasks: &[Entry],
+    hands: bool,
+) -> Option<String> {
+    let (name, which) = first_entry_given_more(arguments, policy, tasks, hands, |definition| {
+        definition.worker().is_some()
+    })?;
+    Some(format!(
+        "error: {name} runs another program's agent, which is sent its instructions and the task \
+         alone, so it holds no references and is given no earlier report. Leave out 'references' \
+         and 'after' for it, or start a delegate of another definition{which}"
+    ))
+}
+
+/// Make the checkout `wanted` for the delegate `id`, and carry the working directory's uncommitted
+/// changes into it where the call asked (CHECKOUT-23). `plan` is read once for the call.
+fn make_checkout<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    tools: &Tools<'_>,
+    wanted: &Wanted<'_>,
+    id: bravebot_core::delegate::DelegateId,
+    plan: &mut Option<crate::workspace::CarryPlan>,
+) -> Result<Workspace, (CheckoutRefusal, String)> {
+    let made = match wanted.place {
+        CheckoutPlace::State(state) => {
+            tools
+                .workspace
+                .checkout_for_cause_as(policy, state, id, checkout_reader(tools.beside))
+        }
+        CheckoutPlace::Temporary => tools.workspace.checkout_in_temporary_directory_cause_as(
+            policy,
+            id,
+            checkout_reader(tools.beside),
+        ),
+    }
+    .map_err(|(cause, refusal)| {
+        // Said as the definition's, since the call that met the refusal may not have asked.
+        match &wanted.asked_by {
+            Some(definition) => (
+                cause,
+                format!("The {definition} definition asks for a checkout of its own. {refusal}"),
+            ),
+            None => (cause, refusal),
+        }
+    })?;
+    if let Some(checkout) = made.checkout() {
+        crate::workspace::record_checkout(
+            policy.sink(),
+            crate::workspace::Happened::Made,
+            checkout.path(),
+        );
+    }
+    if wanted.with_changes {
+        let plan = plan.get_or_insert_with(|| tools.workspace.plan_carry(policy));
+        tools
+            .workspace
+            .carry_into(policy, plan, &made, crate::workspace::CarryBound::FIXED);
+    }
+    Ok(made)
+}
+
+/// Remove a checkout made for a delegate that did not start, which nothing was done in (CHECKOUT-15).
+fn discard_checkout<S: Sink>(policy: &mut Policy<'_, S>, made: &Workspace) {
+    let Some(checkout) = made.checkout() else {
+        return;
+    };
+    if checkout.retire(&policy.file_authority()) == crate::workspace::Retired::Removed {
+        crate::workspace::record_checkout(
+            policy.sink(),
+            crate::workspace::Happened::Removed,
+            checkout.path(),
+        );
+    }
 }
 
 /// A checkout a delegate is to be given.
@@ -17549,6 +18338,8 @@ struct Wanted<'a> {
     place: CheckoutPlace<'a>,
     /// Whether the working directory's uncommitted changes are carried into it (CHECKOUT-23).
     with_changes: bool,
+    /// The definition whose own request this is, where the call did not ask.
+    asked_by: Option<String>,
 }
 
 /// Where a checkout is made (CHECKOUT-6).
@@ -17567,28 +18358,59 @@ enum CheckoutPlace<'a> {
 /// and a field that turns one sentence into forty runs is a field worth a ceiling.
 const MAX_FANOUT: usize = 8;
 
-/// The tasks one `spawn_agent` call asks for, one per delegate.
+/// One delegate a `spawn_agent` call asks for: its task and what its entry of `each` names for
+/// itself, each labelled as the planner's argument (AGENT-5).
+///
+/// `model` and `effort` are three-valued: `None` where the entry says nothing and the call's value
+/// applies, `Some(None)` for `inherit`, which keeps the definition's value, and `Some(Some(_))`
+/// for a word. `kind` and `budget` are `None` where the entry says nothing.
+struct Entry {
+    /// The position, counting from 0, of the earlier entry this one waits for (DELEGATE-78).
+    after: Option<usize>,
+    task: Labelled<String>,
+    kind: Option<Labelled<String>>,
+    model: Option<Option<Labelled<String>>>,
+    effort: Option<Option<Labelled<String>>>,
+    budget: Option<Labelled<u64>>,
+}
+
+/// What an entry of `each` may name for itself (AGENT-5). Nothing else is read, so an entry has no
+/// field for a tool, a server, a checkout, a goal or a stop.
+const ENTRY_FIELDS: [&str; 6] = ["task", "kind", "model", "effort", "budget", "after"];
+
+/// The delegates one `spawn_agent` call asks for, one per delegate.
 ///
 /// Without `each` that is the task itself. With it, the task is what they share and each entry is
 /// what one of them is additionally told, composed here before anything is labelled: both halves
 /// are the same model output out of the same call, so joining them settles nothing about either.
-fn tasks_in(arguments: &Value) -> Result<Vec<Labelled<String>>, String> {
+/// An entry is a string, which is its additional text, or an object naming the fields in
+/// [`ENTRY_FIELDS`]. Every entry is read here, before the first delegate is gated, so a malformed
+/// one starts none and is refused with its position.
+fn tasks_in(arguments: &Value) -> Result<Vec<Entry>, String> {
     let Some(task) = arguments.get("task").and_then(Value::as_str) else {
         return Err(
             "error: 'task' is required and must be a string saying what the delegate has to do"
                 .to_string(),
         );
     };
+    let public =
+        |text: String| Labelled::new(text, bravebot_core::label::Label::untrusted_public());
 
     let Some(each) = arguments.get("each") else {
-        return Ok(vec![Labelled::new(
-            task.to_string(),
-            bravebot_core::label::Label::untrusted_public(),
-        )]);
+        return Ok(vec![Entry {
+            after: None,
+            task: public(task.to_string()),
+            kind: None,
+            model: None,
+            effort: None,
+            budget: None,
+        }]);
     };
 
     let Some(entries) = each.as_array() else {
-        return Err("error: 'each' must be an array of strings, one per delegate".to_string());
+        return Err(
+            "error: 'each' must be an array with one string or object per delegate".to_string(),
+        );
     };
     if entries.is_empty() {
         return Err(
@@ -17606,20 +18428,129 @@ fn tasks_in(arguments: &Value) -> Result<Vec<Labelled<String>>, String> {
 
     entries
         .iter()
-        .map(|entry| {
-            let Some(entry) = entry.as_str() else {
-                return Err(
-                    "error: every entry in 'each' must be a string saying what that one \
-                     delegate is additionally told"
-                        .to_string(),
-                );
-            };
-            Ok(Labelled::new(
-                format!("{task}\n\n{entry}"),
-                bravebot_core::label::Label::untrusted_public(),
-            ))
-        })
+        .enumerate()
+        .map(|(at, entry)| entry_in(task, at, entry))
         .collect()
+}
+
+/// The delegate one entry of `each` asks for, `at` being its position from zero (AGENT-5). A
+/// refusal names the position as a person counts it.
+fn entry_in(task: &str, at: usize, entry: &Value) -> Result<Entry, String> {
+    let public =
+        |text: String| Labelled::new(text, bravebot_core::label::Label::untrusted_public());
+    let refusal = |said: &str| format!("error: entry {} of 'each' {said}", at + 1);
+    let (own, fields) = match entry {
+        Value::String(own) => (own.as_str(), None),
+        Value::Object(fields) => {
+            if let Some(unknown) = fields
+                .keys()
+                .find(|key| !ENTRY_FIELDS.contains(&key.as_str()))
+            {
+                return Err(refusal(&format!(
+                    "names '{unknown}', which an entry may not set; an entry may set {}",
+                    ENTRY_FIELDS.join(", ")
+                )));
+            }
+            let own = match fields.get("task") {
+                None | Some(Value::Null) => "",
+                Some(Value::String(own)) => own.as_str(),
+                Some(_) => return Err(refusal("must give 'task' as a string")),
+            };
+            (own, Some(fields))
+        }
+        _ => {
+            return Err(refusal(&format!(
+                "must be a string saying what that one delegate is additionally told, or \
+                         an object with {}",
+                ENTRY_FIELDS.join(", ")
+            )));
+        }
+    };
+    let told = match (fields, own.is_empty()) {
+        (Some(_), true) => task.to_string(),
+        _ => format!("{task}\n\n{own}"),
+    };
+    let mut made = Entry {
+        task: public(told),
+        kind: None,
+        model: None,
+        effort: None,
+        budget: None,
+        after: None,
+    };
+    let Some(fields) = fields else {
+        return Ok(made);
+    };
+    let field = |key: &str| match fields.get(key) {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(value),
+    };
+    // A position in the planner's own list, and only an earlier one, so no cycle can be written
+    // (DELEGATE-78).
+    made.after = match field("after") {
+        None => None,
+        Some(named) => Some(
+            named
+                .as_u64()
+                .filter(|&named| bravebot_core::policy::names_an_earlier_entry(named, at as u64))
+                .and_then(|named| usize::try_from(named - 1).ok())
+                .ok_or_else(|| {
+                    refusal(
+                        "must give 'after' as the position in 'each', counting from 1, of an \
+                         earlier entry",
+                    )
+                })?,
+        ),
+    };
+    made.kind = match field("kind") {
+        None => None,
+        Some(Value::String(named)) if !named.trim().is_empty() => Some(public(named.clone())),
+        Some(_) => return Err(refusal("must give 'kind' as the name of a kind")),
+    };
+    made.model = match field("model") {
+        None => None,
+        Some(given) => Some(
+            chosen_word(given, model_word)
+                .map_err(|()| refusal("must give 'model' as the name of a model"))?,
+        ),
+    };
+    made.effort = match field("effort") {
+        None => None,
+        Some(given) => Some(chosen_word(given, effort_word).map_err(|()| {
+            refusal(&format!(
+                "must give 'effort' as one of {}",
+                effort_levels().join(", ")
+            ))
+        })?),
+    };
+    made.budget = budget_figure(&Value::Object(fields.clone()), "budget")
+        .map_err(|said| {
+            refusal(&format!(
+                "has a bad 'budget': {}",
+                said.trim_start_matches("error: ")
+            ))
+        })?
+        .map(|figure| Labelled::new(figure, bravebot_core::label::Label::untrusted_public()));
+    Ok(made)
+}
+
+/// A call's `model` or `effort` values with the ones its entries of `each` name for themselves put
+/// in the place of their delegates, in the order of `each` (AGENT-5, AGENT-9). An entry that names
+/// nothing leaves the call's value, and `inherit` leaves none.
+fn with_own_choices<'a>(
+    called: Option<Vec<Option<Labelled<String>>>>,
+    own: impl Iterator<Item = &'a Option<Option<Labelled<String>>>> + Clone,
+) -> Option<Vec<Option<Labelled<String>>>> {
+    if called.is_none() && own.clone().all(Option::is_none) {
+        return None;
+    }
+    let mut chosen = called.unwrap_or_else(|| own.clone().map(|_| None).collect());
+    for (value, own) in chosen.iter_mut().zip(own) {
+        if let Some(own) = own {
+            value.clone_from(own);
+        }
+    }
+    Some(chosen)
 }
 
 /// The MCP servers a `spawn_agent` call's delegates keep, where it names them (AGENT-6).
@@ -17699,12 +18630,24 @@ fn model_asked(
     arguments: &Value,
     delegates: usize,
 ) -> Result<Option<Vec<Option<Labelled<String>>>>, String> {
-    chosen_for_each(arguments, "model", delegates, |word| Some(word.to_string())).map_err(|()| {
+    chosen_for_each(arguments, "model", delegates, model_word).map_err(|()| {
         format!(
             "error: 'model' must be the name of a model, such as \"sonnet\", or a list of \
              {delegates} names, one for each delegate in the order of 'each'"
         )
     })
+}
+
+/// The model a word names, which is the word.
+fn model_word(word: &str) -> Option<String> {
+    Some(word.to_string())
+}
+
+/// The level a word names, or nothing where it names none of the levels. The level's own word is
+/// labelled, not the spelling the planner wrote, so the start record and the end record name it
+/// the same way (DELEGATE-13, TRACE-8).
+fn effort_word(word: &str) -> Option<String> {
+    bravebot_aichat::protocol::Effort::named(word).map(|level| level.as_str().to_string())
 }
 
 /// The effort level a `spawn_agent` call names for each of its `delegates`, where it names one
@@ -17716,12 +18659,8 @@ fn effort_asked(
     // A word that names none of the levels is refused here, before anything starts (AGENT-9). A
     // definition's such word is reported and its file still loads (DELEGATE-27), because the
     // person wrote that file before the turn and is told about it, while the planner is told now
-    // and can call again. The level's own word is labelled, not the spelling the planner wrote, so
-    // the start record and the end record name it the same way (DELEGATE-13, TRACE-8).
-    let level = |word: &str| {
-        bravebot_aichat::protocol::Effort::named(word).map(|level| level.as_str().to_string())
-    };
-    chosen_for_each(arguments, "effort", delegates, level).map_err(|()| {
+    // and can call again.
+    chosen_for_each(arguments, "effort", delegates, effort_word).map_err(|()| {
         format!(
             "error: 'effort' must be one of {}, or a list of {delegates} of them, one for each \
              delegate in the order of 'each'",
@@ -17795,7 +18734,26 @@ fn chosen_for_each(
     delegates: usize,
     value: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<Vec<Option<Labelled<String>>>>, ()> {
-    let named = |given: &Value| match given {
+    match arguments.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(entries)) if entries.len() == delegates => entries
+            .iter()
+            .map(|given| chosen_word(given, &value))
+            .collect::<Result<Vec<_>, ()>>()
+            .map(Some),
+        Some(given @ Value::String(_)) => Ok(Some(vec![chosen_word(given, &value)?; delegates])),
+        Some(_) => Err(()),
+    }
+}
+
+/// The value one string names, labelled as the planner's argument, or `None` for `inherit`, which
+/// names no value for its delegate. A value that is not a non-empty string, or that `value` takes
+/// for no word, is `Err`. Read for a call's `model` and `effort` and for an entry of `each`.
+fn chosen_word(
+    given: &Value,
+    value: impl Fn(&str) -> Option<String>,
+) -> Result<Option<Labelled<String>>, ()> {
+    match given {
         Value::String(named) if named.trim().eq_ignore_ascii_case("inherit") => Ok(None),
         Value::String(named) if !named.trim().is_empty() => match value(named) {
             Some(taken) => Ok(Some(Labelled::new(
@@ -17805,16 +18763,6 @@ fn chosen_for_each(
             None => Err(()),
         },
         _ => Err(()),
-    };
-    match arguments.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Array(entries)) if entries.len() == delegates => entries
-            .iter()
-            .map(named)
-            .collect::<Result<Vec<_>, ()>>()
-            .map(Some),
-        Some(given @ Value::String(_)) => Ok(Some(vec![named(given)?; delegates])),
-        Some(_) => Err(()),
     }
 }
 
@@ -17846,6 +18794,87 @@ fn when_asked_again(started: usize, wake_after: usize, typed_lines_wake: bool) -
          again as each of the rest reports."
             .to_string()
     }
+}
+
+/// The ids a call hands its delegates, each as the planner wrote it (DELEGATE-79).
+fn references_asked(arguments: &Value) -> Result<Vec<Labelled<String>>, String> {
+    let refusal = || "error: 'references' must be a list of reference ids, as in [\"ref:0\"]";
+    match arguments.get("references") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(ids)) => ids
+            .iter()
+            .map(|id| {
+                let id = id.as_str().ok_or_else(|| refusal().to_string())?;
+                Ok(Labelled::new(
+                    id.to_string(),
+                    bravebot_core::label::Label::untrusted_public(),
+                ))
+            })
+            .collect(),
+        Some(_) => Err(refusal().to_string()),
+    }
+}
+
+/// What [`hand_over`] returns: the handed slots, and the files read to fill them.
+type HandedOver = (Vec<bravebot_core::HandedSlot>, Vec<String>);
+
+/// The slots a call hands its delegates, and the files read to fill them.
+///
+/// The kernel accepts the ids. A file still waiting to be read is read here, into this run's own
+/// slot and through the gates any consumer of a slot goes through, so there is one copy of it and
+/// every holder of the name finds the same bytes.
+///
+/// A refusal comes with the files already read, which the person is still told of.
+fn hand_over<S: Sink>(
+    policy: &mut Policy<'_, S>,
+    tools: &mut Tools<'_>,
+    arguments: &Value,
+) -> Result<HandedOver, (String, Vec<String>)> {
+    let named = references_asked(arguments).map_err(|refusal| (refusal, Vec::new()))?;
+    if named.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let accepted = policy
+        .accept_references_for_delegate(&named, tools.slots)
+        .map_err(|denial| (format!("refused: {denial}"), Vec::new()))?;
+    // One at a time, so the files read before one that cannot be are still named.
+    let mut opened = Vec::new();
+    for slot in accepted.slots() {
+        match materialise(
+            policy,
+            tools.workspace,
+            tools.slots,
+            "spawn_agent",
+            std::slice::from_ref(slot),
+        ) {
+            Ok(read) => opened.extend(read),
+            Err(refusal) => return Err((refusal, opened)),
+        }
+    }
+    match policy.hand_references(&accepted, tools.slots) {
+        Ok(handed) => Ok((handed, opened)),
+        Err(denial) => Err((format!("refused: {denial}"), opened)),
+    }
+}
+
+/// The person's line for a `spawn_agent` call, naming the files read to hand them over. A read is
+/// theirs to know of whether or not a delegate then started (DELEGATE-79).
+fn note_after_reading(note: String, read: &[String]) -> String {
+    if read.is_empty() {
+        return note;
+    }
+    let read = format!("after reading {} to hand over", read.join(", "));
+    if note.is_empty() {
+        read
+    } else {
+        format!("{note}, {read}")
+    }
+}
+
+/// A `spawn_agent` refusal made after the files it hands over were read.
+fn refused_after_reading(mut refused: Produced, read: &[String]) -> Produced {
+    refused.note = note_after_reading(refused.note, read);
+    refused
 }
 
 /// How many of a `spawn_agent` call's delegates have to end before the planner is asked again
@@ -19691,6 +20720,9 @@ mod tests {
     /// RECALL-4 to RECALL-8: the `remember` tool, called against a state directory of its own.
     #[cfg(unix)]
     mod remember;
+    /// CTR-3 to CTR-6: the `remember_ctr` tool.
+    #[cfg(unix)]
+    mod remember_ctr;
 
     /// TURN-10: reads of one round that run beside each other.
     mod reading_together;
@@ -19727,6 +20759,9 @@ mod tests {
     mod references;
 
     mod private_values;
+
+    /// PROCMEM-4: the label a given procedure record leaves on the context.
+    mod procedures;
 
     /// The failure sentences a `run` line gets, and how each failed step is named.
     mod failed_run_lines;

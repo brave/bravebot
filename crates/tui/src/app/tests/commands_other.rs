@@ -1850,10 +1850,11 @@ fn a_command_word_typed_in_full_still_offers_the_skills_extending_it() {
     let crate::state::Offered::Slash { commands, skills } = session.offered() else {
         panic!("nothing was offered");
     };
-    // `/prs` is a longer command the word is the start of, listed before the skill.
+    // `/prs` and `/procedures` are longer commands the word is the start of, listed before the
+    // skill.
     assert_eq!(
         commands.iter().map(|c| c.name).collect::<Vec<_>>(),
-        [PR_COMMAND, PRS_COMMAND]
+        [PR_COMMAND, PRS_COMMAND, PROCEDURES_COMMAND]
     );
     assert_eq!(skill_names(&skills), ["pr-fix"]);
     assert_eq!(
@@ -1867,6 +1868,7 @@ fn a_command_word_typed_in_full_still_offers_the_skills_extending_it() {
         handle_key(&mut session, key(KeyCode::Char(c)));
         session.settle_skills(held);
     }
+    handle_key(&mut session, key(KeyCode::Down));
     handle_key(&mut session, key(KeyCode::Down));
     handle_key(&mut session, key(KeyCode::Down));
     assert_eq!(handle_key(&mut session, key(KeyCode::Tab)), Action::Redraw);
@@ -1892,7 +1894,8 @@ fn enter_takes_a_skill_row_the_arrows_moved_onto_instead_of_the_typed_command() 
         handle_key(&mut session, key(KeyCode::Char(c)));
         session.settle_skills(held);
     }
-    // Past `/pr` and the longer command `/prs`.
+    // Past `/pr` and the longer commands `/prs` and `/procedures`.
+    handle_key(&mut session, key(KeyCode::Down));
     handle_key(&mut session, key(KeyCode::Down));
     handle_key(&mut session, key(KeyCode::Down));
     assert_eq!(
@@ -3131,7 +3134,7 @@ fn issues_and_prs_are_commands_of_their_own_beside_issue_and_pr() {
     };
     assert_eq!(names("/issue"), [ISSUE_COMMAND, ISSUES_COMMAND]);
     assert_eq!(names("/issues"), [ISSUES_COMMAND]);
-    assert_eq!(names("/pr"), [PR_COMMAND, PRS_COMMAND]);
+    assert_eq!(names("/pr"), [PR_COMMAND, PRS_COMMAND, PROCEDURES_COMMAND]);
     assert_eq!(names("/prs"), [PRS_COMMAND]);
 }
 

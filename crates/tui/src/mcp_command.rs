@@ -907,11 +907,30 @@ pub(crate) mod tests {
     /// A session holding `weather` with its list put to a person who answered `yes`, so its list
     /// stands as offered, or as declined.
     pub(crate) fn holding_a_list_answered(yes: bool) -> Session {
+        answered(holding(&["weather"]), yes)
+    }
+
+    /// `holding_a_list_answered(true)`, with `weather` declared to ask about every call
+    /// (SERVERS-21).
+    pub(crate) fn holding_a_server_asking_every_call() -> Session {
+        let mut session = Session::new("none");
+        session.servers.session = Some(bravebot_agent::mcp::Session::new(
+            vec![reached("weather").asking_every_call(true)],
+            std::env::temp_dir(),
+            None,
+            false,
+            bravebot_config::Managed::default(),
+        ));
+        refresh(&mut session.servers);
+        answered(session, true)
+    }
+
+    /// `session` once the list of its server `weather` was put to a person who answered `yes`.
+    fn answered(session: Session, yes: bool) -> Session {
         use bravebot_agent::confirm::Unattended;
         use bravebot_core::capability::{Capability, CapabilitySet, ServerAlias};
         use bravebot_core::event::RecordingSink;
         use bravebot_core::policy::{Policy, ReleasePlan, Routing};
-        let session = holding(&["weather"]);
         let config = bravebot_config::Config::from_lookup(|name| match name {
             "SERVICES_KEY_AICHAT" => Some("test-key".into()),
             "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),

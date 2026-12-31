@@ -249,6 +249,62 @@ fn a_yes_to_the_proposed_rules_holds_for_the_session_alone() {
     );
 }
 
+/// INCOG-5, INSTR-18: a yes about a shared skill directory reads it for this session alone. Rejects
+/// writing the answer down, and dropping it because nothing was written.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_yes_about_a_shared_skill_directory_is_not_written_down() {
+    use bravebot_agent::opening::{Whence, answer_shared_skills, shared_skills_to_ask};
+    let scratch = Scratch::new("shared-skills-not-kept");
+    let profile = scratch.home.join("profile");
+    std::fs::create_dir_all(profile.join(".claude/skills")).expect("a shared directory");
+    let state = profile.join(".bravebot");
+    let open = || {
+        bravebot_agent::workspace::Workspace::new(&scratch.home)
+            .expect("workspace")
+            .with_home(Some(profile.clone()))
+            .with_shared_skills(None, Some(&state))
+    };
+
+    let mut workspace = open();
+    assert_eq!(
+        bravebot_agent::opening::shared_skills_record(Some(&state)),
+        None,
+        "the question would have said the answer is kept"
+    );
+    assert_eq!(
+        answer_shared_skills(&mut workspace, "~/.claude/skills", true, Some(&state)),
+        None
+    );
+    assert_eq!(
+        bravebot_agent::skills::shared_directories_allowed(&workspace),
+        ["~/.claude/skills"],
+        "the yes did not hold for this session"
+    );
+    assert!(
+        !state.join("shared-skills.jsonl").exists(),
+        "an incognito session kept an answer"
+    );
+    // `/clear` and `/resume` end the session in the same workspace.
+    workspace.end_session();
+    assert!(
+        bravebot_agent::skills::shared_directories_allowed(&workspace).is_empty(),
+        "the yes outlived its session"
+    );
+    assert_eq!(
+        shared_skills_to_ask(Whence::Asked, &workspace),
+        ["~/.claude/skills"]
+    );
+    assert_eq!(
+        shared_skills_to_ask(Whence::Asked, &open()),
+        ["~/.claude/skills"],
+        "the next session was not asked again"
+    );
+}
+
 /// INCOG-5, PERM-15: reading is unchanged here too. A rule an earlier ordinary session granted in
 /// this workspace still stops the asking, so a private session is not one that has to answer every
 /// question its user already answered.
@@ -549,6 +605,55 @@ fn a_memory_left_untrusted_is_still_recorded() {
     );
 }
 
+/// MEMORY-17. A deletion writes the project's own file, which an incognito session goes on doing,
+/// unlike a withdrawal, whose record is under the person's home (MEMORY-15).
+///
+/// Rejects: `/memory delete` refused because the session is private.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_record_is_deleted_in_an_incognito_session() {
+    use bravebot_agent::memory::records::Person;
+    use bravebot_agent::memory::{Listed, Standing};
+    use bravebot_agent::workspace::Workspace;
+    use bravebot_core::event::RecordingSink;
+    use bravebot_core::permissions::Permissions;
+    use bravebot_core::trust::TrustStore;
+
+    let scratch = Scratch::new("deletes-a-memory-record");
+    assert!(bravebot_core::incognito::engaged());
+    let root = scratch.home.join("work");
+    std::fs::create_dir_all(root.join(".bravebot/memory")).expect("a project");
+    let text = "<!-- record valid_from=2026-01-01 -->\nthe port is 8000\n";
+    std::fs::write(root.join(".bravebot/memory/notes.md"), text).expect("a memory");
+    let workspace = Workspace::new(&root)
+        .expect("workspace")
+        .keeping_memories(Some(scratch.home.clone()));
+    let mut trust = TrustStore::new(workspace.root());
+    trust.trust(".");
+    let listed = Listed {
+        name: "notes".to_string(),
+        path: workspace.root().join(".bravebot/memory/notes.md"),
+        standing: Standing::Kept,
+        recorded: false,
+        records: true,
+    };
+    let person = Person {
+        workspace: &workspace,
+        home: Some(&scratch.home),
+        permissions: Permissions::default(),
+    };
+
+    let chosen = person.choose(&trust, &listed, 1).expect("record 1");
+    person
+        .delete(&trust, &listed, &chosen, &mut RecordingSink::default())
+        .expect("an incognito session refused to delete a record");
+
+    assert_eq!(
+        std::fs::read_to_string(root.join(".bravebot/memory/notes.md")).expect("the memory"),
+        format!("{text}<!-- deleted id=1 -->\n")
+    );
+}
+
 /// MEMORY-5, INCOG-8: a write of model output into a memory, made while incognito is engaged,
 /// records the memory in the state directory before it lands and leaves it untrusted for the
 /// session's own reads. The record is kept there by the write path itself, which is the route a
@@ -676,6 +781,69 @@ fn a_private_session_goes_on_creating_and_editing_files_in_the_project() {
         ["work"],
         "the edits left something in the state directory"
     );
+}
+
+/// CTR-7, INCOG-1: an incognito session is given the records an earlier session kept and keeps
+/// none, whether it asks to or not. Rejects: recall skipped because nothing may be written, a save
+/// that writes, and a recalled record copied or marked on disk.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_private_session_recalls_a_condition_record_and_keeps_none() {
+    let scratch = Scratch::new("condition-records");
+    let records = scratch.home.join("ctr");
+    std::fs::create_dir_all(&records).expect("ctr");
+    let kept = "---\nlabel: public\nverified: 2026-10-01\n\
+                condition: the linux build fails to link\ntransition: a clean build passed\n---\n\
+                the cache was stale\n";
+    std::fs::write(records.join("seeded.md"), kept).expect("record");
+    let work = scratch.home.join("work");
+    std::fs::create_dir_all(&work).expect("create the working directory");
+    let workspace = bravebot_agent::Workspace::new(&work).expect("workspace");
+    let (endpoint, received) = mock_model::serve_sequence(vec![
+        mock_model::tool_request("load_tool", r#"{"name":"remember_ctr","why":"keep it"}"#),
+        mock_model::tool_request(
+            "remember_ctr",
+            r#"{"scope":"everywhere","condition":"the macos build fails","transition":"ran again","reasoning":"a flake","why":"keep it"}"#,
+        ),
+        mock_model::reply_with("done"),
+    ]);
+    let mut config = mock_model::config_for(&endpoint);
+    config.ctr_memory = true;
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &bravebot_agent::turn::Task::new("the linux build fails to link")
+            .with_home(Some(scratch.home.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut bravebot_core::event::RecordingSink::new(),
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let bodies: Vec<String> = received.try_iter().collect();
+    assert!(bodies[0].contains("the cache was stale"), "{}", bodies[0]);
+    assert!(
+        bodies[2].contains("remember_ctr kept nothing"),
+        "the save was not refused: {}",
+        bodies[2]
+    );
+    let held: Vec<String> = std::fs::read_dir(&records)
+        .expect("ctr")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(held, ["seeded.md"]);
+    assert_eq!(
+        std::fs::read_to_string(records.join("seeded.md")).expect("record"),
+        kept
+    );
+    assert!(!scratch.home.join("projects").exists());
 }
 
 /// One reply as the SSE stream the turn loop reads: `content`, or a call to `spawn_agent`.

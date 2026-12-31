@@ -172,6 +172,7 @@ impl Jobs {
         request: &Request,
         emitter: &Emitter,
         sessions: Vec<AccountSession>,
+        settings: Option<&Path>,
     ) -> Result<Value, Failure> {
         let home = writable_state()?;
         let source = request.string("source")?;
@@ -187,7 +188,7 @@ impl Jobs {
             ));
         }
         // The home directory is the root, though no relative path reaches it.
-        self.spawn(home.clone(), emitter, move |asker| {
+        self.spawn(home.clone(), settings, emitter, move |asker| {
             added(&source, &home, &home, asker, &sessions)
         })
     }
@@ -198,10 +199,11 @@ impl Jobs {
         request: &Request,
         emitter: &Emitter,
         sessions: Vec<AccountSession>,
+        settings: Option<&Path>,
     ) -> Result<Value, Failure> {
         let home = writable_state()?;
         let name = request.string("name")?;
-        self.spawn(home.clone(), emitter, move |asker| {
+        self.spawn(home.clone(), settings, emitter, move |asker| {
             updated(&name, &home, asker, &sessions)
         })
     }
@@ -209,6 +211,7 @@ impl Jobs {
     fn spawn(
         &mut self,
         home: PathBuf,
+        settings: Option<&Path>,
         emitter: &Emitter,
         work: impl FnOnce(&mut WindowAsker) -> Ended + Send + 'static,
     ) -> Result<Value, Failure> {
@@ -235,6 +238,7 @@ impl Jobs {
             emitter: emitter.clone(),
             replies: receiver,
             home: home.clone(),
+            settings: settings.map(Path::to_path_buf),
         };
         // Not joined at shutdown: the bridge ending drops the reply channel, so a question open
         // then reads no and the job writes nothing it was waiting to write.
@@ -321,6 +325,8 @@ struct WindowAsker {
     replies: Receiver<Reply>,
     /// The state directory, whose own skills and definitions the shadow marks are checked against.
     home: PathBuf,
+    /// The settings file the desktop named, whose `sharedSkillDirectories` the shadow marks follow.
+    settings: Option<PathBuf>,
 }
 
 impl WindowAsker {
@@ -356,6 +362,12 @@ impl WindowAsker {
         let Ok(workspace) = bravebot_agent::workspace::Workspace::new(&self.home) else {
             return (Catalogue::default(), Definitions::default());
         };
+        // The directories a session would read: the setting's, or else the kept answers (INSTR-18).
+        let settings = crate::settings::layers(None, self.settings.as_deref());
+        let workspace = workspace.with_shared_skills(
+            settings.shared_skill_setting(),
+            bravebot_agent::home::directory().as_deref(),
+        );
         let trust = || bravebot_core::trust::TrustStore::new(&self.home);
         let permissions = bravebot_core::permissions::Permissions::default;
         let mut trail = bravebot_session::audit::Trail::default();
@@ -556,9 +568,61 @@ mod tests {
                 emitter,
                 replies,
                 home: PathBuf::new(),
+                settings: None,
             },
             put,
         )
+    }
+
+    /// PLUGIN-12, INSTR-18: the window's install and update question marks a plugin skill that a
+    /// shared directory the settings name, or a kept yes allows, would shadow. Rejects marks checked
+    /// without the setting, or without the kept answers.
+    #[test]
+    fn the_window_marks_what_a_named_shared_skill_directory_shadows() {
+        if !crate::bridge::test_profile::in_isolated_profile() {
+            return;
+        }
+        let profile = bravebot_agent::home::profile().expect("a profile directory");
+        let skill = profile.join(".agents/skills/borrowed");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: borrowed\ndescription: Theirs.\n---\n\nBody.\n",
+        )
+        .unwrap();
+        let settings = profile.join("named-settings.json");
+        std::fs::write(
+            &settings,
+            r#"{"sharedSkillDirectories": ["~/.agents/skills"]}"#,
+        )
+        .unwrap();
+        let state = bravebot_agent::home::directory().expect("a state directory");
+        std::fs::create_dir_all(&state).unwrap();
+        let offered = |settings| {
+            let (mut asker, _) = window(yes);
+            asker.home = state.clone();
+            asker.settings = settings;
+            asker
+                .offered()
+                .0
+                .iter()
+                .any(|skill| skill.name == "borrowed")
+        };
+
+        assert!(!offered(None));
+        assert!(offered(Some(settings)));
+
+        let mut answering = bravebot_agent::workspace::Workspace::new(&state)
+            .unwrap()
+            .with_shared_skills(None, Some(&state));
+        let kept = bravebot_agent::opening::answer_shared_skills(
+            &mut answering,
+            "~/.agents/skills",
+            true,
+            Some(&state),
+        );
+        assert_eq!(kept, Some(true));
+        assert!(offered(None));
     }
 
     fn yes(question: u64) -> Option<Reply> {

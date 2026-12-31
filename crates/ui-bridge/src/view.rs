@@ -300,7 +300,10 @@ impl View {
             // The questions a session opens with are put before any turn and answered on their
             // own methods, so they are no approval a turn waits on.
             name if name.ends_with(".request")
-                && !matches!(name, "trust.request" | "rules.request" | "folder.request") =>
+                && !matches!(
+                    name,
+                    "trust.request" | "rules.request" | "folder.request" | "shared-skills.request"
+                ) =>
             {
                 // The request id and event name are written by BridgeConfirmer, never by content.
                 let request = event.data["request"].as_u64()?;
@@ -389,6 +392,23 @@ mod tests {
             assert!(resolved.rows[0].resolved);
             assert!(resolved.pending.is_none());
             assert!(view.answered(7, Acting::Nobody).is_none());
+        }
+    }
+
+    /// The questions put before the first turn are answered on their own methods, so none of them
+    /// is an approval a turn waits on.
+    #[test]
+    fn a_question_the_session_opens_with_is_not_pending_in_the_view() {
+        for name in [
+            "trust.request",
+            "rules.request",
+            "folder.request",
+            "shared-skills.request",
+        ] {
+            let mut view = View::new(true);
+            let asked = Event::new(name, "s1", json!({"request": 7}));
+            assert!(view.event(&asked).is_none(), "{name} changed the view");
+            assert!(view.snapshot().pending.is_none(), "{name}");
         }
     }
 

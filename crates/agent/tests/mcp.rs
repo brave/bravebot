@@ -34,6 +34,7 @@ use bravebot_config::mcp::{
 use bravebot_config::{Config, Managed};
 use bravebot_core::cancel::Cancel;
 use bravebot_core::capability::{Capability, CapabilitySet, ServerAlias};
+use bravebot_core::delegate::Why;
 use bravebot_core::event::{Event, RecordingSink};
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_core::trust::TrustStore;
@@ -7105,6 +7106,569 @@ fn an_addressed_worker_is_put_the_list_and_calls_the_servers_tool() {
         "the definition refused the server's tool: {second}"
     );
     assert_eq!(methods(&server), ["tools/call"]);
+}
+
+/// ADDRESS-15. The preview of a worker lists a server's tools once the session has settled that
+/// server's list, as a turn adds them after its own table, and says the server is unsettled while
+/// nobody has been asked about its list, without asking anybody or reaching the server.
+///
+/// Rejects: a preview that leaves a settled server's tools out of both lists, one that lists them
+/// before the list is settled, and one that does not say which server is unsettled.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_of_a_worker_lists_a_settled_servers_tools_and_names_an_unsettled_server() {
+    let scratch = Scratch::new("preview-servers");
+    let home = Scratch::new("preview-servers-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("fixer.md"),
+        "---\nname: fixer\ndescription: Fixes what the weather broke.\nkind: worker\n---\n\nFIX-BY-DEFINITION\n",
+    )
+    .expect("write the definition");
+    let (url, server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let _ = methods(&server);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = bravebot_agent::agents::resolved(
+        &workspace,
+        Some(&home.path),
+        TrustStore::new(workspace.root()),
+        bravebot_core::permissions::Permissions::default(),
+        &mut RecordingSink::new(),
+    );
+    let config = config_for("http://127.0.0.1:1");
+    let preview = || {
+        let task = Task::new("")
+            .offering_every_tool_in_full()
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session.clone()));
+        turn::agent_details(&config, &workspace, &definitions, &task, "fixer")
+            .expect("a definition a person may address")
+    };
+
+    let before = preview();
+    let delegated = before.delegated.as_ref().expect("a planner may start it");
+    assert_eq!(before.unsettled_servers, ["weather"]);
+    assert!(
+        !before.direct.tools.iter().any(|tool| tool == FORECAST)
+            && !delegated.tools.iter().any(|tool| tool == FORECAST),
+        "a tool of a list nobody was asked about is listed: {before:?}"
+    );
+    assert!(
+        methods(&server).is_empty(),
+        "the preview reached the server"
+    );
+
+    let (endpoint, _chat) = serve_chat(vec![reply_with("looked")]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("what is the forecast")
+            .with_home(Some(home.path.clone()))
+            .addressing(Some("fixer".to_string()))
+            .with_mcp(Some(session.clone())),
+        &mut asked,
+    );
+    assert_eq!(asked.lists.len(), 1, "the list was not settled");
+    let _ = methods(&server);
+
+    let after = preview();
+    let delegated = after.delegated.as_ref().expect("a planner may start it");
+    assert!(after.unsettled_servers.is_empty(), "{after:?}");
+    assert!(
+        after.direct.tools.iter().any(|tool| tool == FORECAST),
+        "the settled server's tool is not in the direct list: {:?}",
+        after.direct.tools
+    );
+    assert!(
+        delegated.tools.iter().any(|tool| tool == FORECAST),
+        "the settled server's tool is not in the delegated list: {:?}",
+        delegated.tools
+    );
+    assert!(
+        methods(&server).is_empty(),
+        "the preview reached the server"
+    );
+}
+
+/// ADDRESS-15. A reader holds no server, so its preview lists none of a settled server's tools and
+/// names no server as unsettled, while a worker of the same session does both.
+///
+/// Rejects: a preview that takes server tools, or the unsettled servers, under the session's grants
+/// instead of the grants the run is narrowed to.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_of_a_reader_lists_no_server_tools_and_names_no_unsettled_server() {
+    let scratch = Scratch::new("preview-servers-reader");
+    let home = Scratch::new("preview-servers-reader-home");
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("looker.md"),
+        "---\nname: looker\ndescription: Looks at the weather.\nkind: reader\n---\n\nLOOK-BY-DEFINITION\n",
+    )
+    .expect("write the definition");
+    let (url, _server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = a_fixer_in(&home, &workspace);
+    let config = config_for("http://127.0.0.1:1");
+    let preview = |name: &str| {
+        let task = Task::new("")
+            .offering_every_tool_in_full()
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session.clone()));
+        turn::agent_details(&config, &workspace, &definitions, &task, name)
+            .expect("a definition a person may address")
+    };
+    let lists = |details: &bravebot_core::delegate::Details| {
+        let delegated = details.delegated.as_ref().expect("a planner may start it");
+        [details.direct.tools.clone(), delegated.tools.clone()]
+    };
+
+    assert_eq!(
+        preview("fixer").unsettled_servers,
+        ["weather"],
+        "control: the worker does not name the unsettled server"
+    );
+    assert!(
+        preview("looker").unsettled_servers.is_empty(),
+        "a reader names a server it does not hold as unsettled"
+    );
+
+    let (endpoint, _chat) = serve_chat(vec![reply_with("looked")]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("what is the forecast")
+            .with_home(Some(home.path.clone()))
+            .addressing(Some("fixer".to_string()))
+            .with_mcp(Some(session.clone())),
+        &mut asked,
+    );
+    assert_eq!(asked.lists.len(), 1, "the list was not settled");
+
+    let fixer = preview("fixer");
+    for list in lists(&fixer) {
+        assert!(
+            list.iter().any(|tool| tool == FORECAST),
+            "control: the worker's list lacks the settled server's tool: {list:?}"
+        );
+    }
+    let looker = preview("looker");
+    assert!(looker.unsettled_servers.is_empty(), "{looker:?}");
+    for list in lists(&looker) {
+        assert!(
+            !list.iter().any(|tool| tool.starts_with("mcp__")),
+            "a reader is said to be offered a server's tool: {list:?}"
+        );
+    }
+}
+
+/// The definitions a session over `workspace` resolves with one worker, `fixer`, in `home`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_fixer_in(home: &Scratch, workspace: &Workspace) -> bravebot_core::delegate::Definitions {
+    std::fs::create_dir_all(home.path.join("agents")).expect("create the definitions directory");
+    std::fs::write(
+        home.path.join("agents").join("fixer.md"),
+        "---\nname: fixer\ndescription: Fixes what the weather broke.\nkind: worker\n---\n\nFIX-BY-DEFINITION\n",
+    )
+    .expect("write the definition");
+    bravebot_agent::agents::resolved(
+        workspace,
+        Some(&home.path),
+        TrustStore::new(workspace.root()),
+        bravebot_core::permissions::Permissions::default(),
+        &mut RecordingSink::new(),
+    )
+}
+
+/// ADDRESS-15, SERVERS-16. Past `deferMcpToolsAbove` a settled server's tools are offered by name
+/// under `load_tool`, which a run can load and call, so the preview still lists them in both runs.
+///
+/// Rejects: a preview that builds a deferred offer with nothing loaded and lists none of the
+/// server's tools once the threshold is passed.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_lists_a_settled_servers_tools_past_the_deferral_threshold() {
+    let scratch = Scratch::new("preview-servers-deferred");
+    let home = Scratch::new("preview-servers-deferred-home");
+    let (url, _server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = a_fixer_in(&home, &workspace);
+    let (endpoint, chat) = serve_chat(vec![reply_with("looked")]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    let mut config = config_for(&endpoint);
+    config.defer_mcp_tools_above = Some(1);
+    let completed = turn::resume(
+        &config,
+        &Egress::new(),
+        &workspace,
+        &Task::new("what is the forecast")
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session.clone())),
+        &mut bravebot_agent::Conversation::new(),
+        &mut asked,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        TrustStore::new(bravebot_agent::workspace::key_of(workspace.root())),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &Cancel::new(),
+    );
+    completed.outcome.expect("the turn runs");
+    assert_eq!(asked.lists.len(), 1, "the list was not settled");
+    let sent = rounds(&chat);
+    let first = sent.first().expect("the turn sent a request");
+    assert!(
+        !offered_names(first).contains(&FORECAST.to_string()),
+        "control: the threshold did not defer the server's tools: {first}"
+    );
+
+    let task = Task::new("")
+        .offering_every_tool_in_full()
+        .with_home(Some(home.path.clone()))
+        .with_mcp(Some(session.clone()));
+    let details = turn::agent_details(&config, &workspace, &definitions, &task, "fixer")
+        .expect("a definition a person may address");
+    let delegated = details.delegated.as_ref().expect("a planner may start it");
+
+    assert!(
+        details.direct.tools.iter().any(|tool| tool == FORECAST),
+        "a deferred server's tool is not in the direct list: {:?}",
+        details.direct.tools
+    );
+    assert!(
+        delegated.tools.iter().any(|tool| tool == FORECAST),
+        "a deferred server's tool is not in the delegated list: {:?}",
+        delegated.tools
+    );
+    assert!(
+        delegated.tools.iter().any(|tool| tool == "load_tool"),
+        "the loader the delegate loads it with is not listed: {:?}",
+        delegated.tools
+    );
+    assert!(
+        details.direct.tools.iter().any(|tool| tool == "load_tool"),
+        "the loader the direct run loads it with is not listed: {:?}",
+        details.direct.tools
+    );
+}
+
+/// Run a turn past `threshold` whose planner starts the definition `fixer`, which answers at
+/// once. Returns the first request the delegate sent.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_fixers_first_request(
+    session: &Session,
+    scratch: &Scratch,
+    home: &Scratch,
+    threshold: u64,
+    loaded: &[&str],
+) -> String {
+    let (endpoint, chat) = serve_chat_by_marker(vec![
+        (
+            PARENT,
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"fixer","task":"FORECAST-FOR-PARIS"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("the delegate reported"),
+            ],
+        ),
+        (DELEGATED, vec![reply_with("done")]),
+    ]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_deferring(
+        &endpoint,
+        &scratch.project(),
+        threshold,
+        Task::new(PARENT)
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session.clone()))
+            .with_loaded_tools(loaded.iter().map(ToString::to_string).collect()),
+        &mut asked,
+    );
+    rounds(&chat)
+        .into_iter()
+        .find(|body| body.contains(DELEGATED) && !body.contains(PARENT))
+        .expect("the delegate sent a request")
+}
+
+/// ADDRESS-15, DELEGATE-35, SERVERS-16. A delegate is sent its parent's list and weighs its own
+/// servers with no `read` argument, which the parent's tools carry. Where only the parent's offer
+/// passes `deferMcpToolsAbove`, the delegate is sent no server tool, and its offer is deferred
+/// because the list lacks one, so it loads it and the preview lists it with the loader. Once the
+/// session has loaded it, the delegate is sent it and has nothing to load.
+///
+/// Rejects: a delegate's offer deferred by its weight alone, and a loader listed where the list
+/// the delegate is sent holds every tool of its servers.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_lists_a_server_tool_a_delegate_loads_because_its_list_lacks_it() {
+    let scratch = Scratch::new("preview-servers-lacking");
+    let home = Scratch::new("preview-servers-lacking-home");
+    let (url, _server) = serve_weather();
+    let session = session(&url, &scratch, true);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = a_fixer_in(&home, &workspace);
+
+    let in_full = a_fixers_first_request(&session, &scratch, &home, u64::MAX, &[]);
+    let parsed: serde_json::Value = serde_json::from_str(&in_full).expect("a JSON request");
+    let bytes: usize = parsed["tools"]
+        .as_array()
+        .expect("a tool list")
+        .iter()
+        .filter(|tool| {
+            tool["function"]["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("mcp__"))
+        })
+        .map(|tool| tool.to_string().len())
+        .sum();
+    // One token under what the parent's list weighs, so the parent defers and the delegate, whose
+    // tools have no `read` argument, does not.
+    let threshold = (bytes as u64).div_ceil(4) - 1;
+
+    let mut config = config_for("http://127.0.0.1:1");
+    // At a threshold of one the delegate's own offer is deferred by weight too, and has nothing
+    // left to load once the list it is sent holds every tool of its servers.
+    for (threshold, loaded, on_the_list) in [
+        (threshold, &[][..], false),
+        (threshold, &[FORECAST][..], true),
+        (1, &[FORECAST][..], true),
+    ] {
+        config.defer_mcp_tools_above = Some(threshold);
+        let sent = a_fixers_first_request(&session, &scratch, &home, threshold, loaded);
+        assert_eq!(
+            offered_names(&sent).contains(&FORECAST.to_string()),
+            on_the_list,
+            "control: with {loaded:?} loaded the delegate was sent: {sent}"
+        );
+        assert!(
+            offered_names(&sent).contains(&"load_tool".to_string()),
+            "control: the list the delegate was sent holds no loader: {sent}"
+        );
+        let task = Task::new("")
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session.clone()))
+            .with_loaded_tools(loaded.iter().map(ToString::to_string).collect());
+        let details = turn::agent_details(&config, &workspace, &definitions, &task, "fixer")
+            .expect("a definition a person may address");
+        let delegated = details.delegated.as_ref().expect("a planner may start it");
+
+        assert!(
+            details.direct.tools.iter().any(|tool| tool == FORECAST),
+            "control: the direct run does not list it: {:?}",
+            details.direct.tools
+        );
+        assert!(
+            delegated.tools.iter().any(|tool| tool == FORECAST),
+            "with {loaded:?} loaded: {:?}",
+            delegated.tools
+        );
+        assert_eq!(
+            delegated.tools.iter().any(|tool| tool == "load_tool"),
+            !on_the_list,
+            "with {loaded:?} loaded: {:?}",
+            delegated.tools
+        );
+    }
+}
+
+/// ADDRESS-15, SERVERS-34. A definition naming a capability class is offered no tool the class
+/// does not cover, addressed or delegated, so neither list of its preview holds one.
+///
+/// Rejects: a preview that applies no class, and one that leaves the session's permissions off its
+/// policies, where the class reads as undeclared and covers nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_lists_no_server_tool_outside_the_definitions_class() {
+    let scratch = Scratch::new("preview-class");
+    let home = Scratch::new("preview-class-home");
+    let (session, _served) = two_servers(&scratch);
+    write_a_fixer(&home, Some("reading"));
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = bravebot_agent::agents::resolved(
+        &workspace,
+        Some(&home.path),
+        TrustStore::new(workspace.root()),
+        bravebot_core::permissions::Permissions::default(),
+        &mut RecordingSink::new(),
+    );
+    let permissions =
+        permissions_declaring_reading(r#"{"tools":["weather:get_forecast"]}"#, workspace.root());
+    let (endpoint, _chat) = serve_chat(vec![reply_with("settled")]);
+    let mut asked = Answering::new(Decision::Approve, CallDecision::approve());
+    run_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new(SETTLE_BOTH).with_mcp(Some(session.clone())),
+        &mut asked,
+    );
+    assert_eq!(asked.lists.len(), 2, "both lists were not settled");
+
+    let task = Task::new("")
+        .offering_every_tool_in_full()
+        .with_home(Some(home.path.clone()))
+        .with_mcp(Some(session))
+        .with_permissions(permissions);
+    let details = turn::agent_details(
+        &config_for("http://127.0.0.1:1"),
+        &workspace,
+        &definitions,
+        &task,
+        "fixer",
+    )
+    .expect("a definition a person may address");
+    let delegated = details.delegated.as_ref().expect("a planner may start it");
+
+    for (run, list) in [
+        ("direct", &details.direct.tools),
+        ("delegated", &delegated.tools),
+    ] {
+        assert!(list.iter().any(|tool| tool == FORECAST), "{run}: {list:?}");
+        assert!(
+            !list.iter().any(|tool| tool == DOCS_TOOL),
+            "{run}: {list:?}"
+        );
+    }
+}
+
+/// ADDRESS-15, SERVERS-21. A delegate's call to a server declared to ask about every call is
+/// refused, so the preview lists the server's tools for the direct run alone and says why.
+///
+/// Rejects: a delegated list naming a tool every call to which is refused.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_leaves_a_delegate_the_tools_of_no_server_that_asks_every_call() {
+    let scratch = Scratch::new("preview-asks-every-call");
+    let home = Scratch::new("preview-asks-every-call-home");
+    let (url, _server) = serve_weather();
+    let session = session_asking_every_call(&url, &scratch, true);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = a_fixer_in(&home, &workspace);
+    a_fixers_first_request(&session, &scratch, &home, u64::MAX, &[]);
+
+    let task = Task::new("")
+        .with_home(Some(home.path.clone()))
+        .with_mcp(Some(session.clone()));
+    let details = turn::agent_details(
+        &config_for("http://127.0.0.1:1"),
+        &workspace,
+        &definitions,
+        &task,
+        "fixer",
+    )
+    .expect("a definition a person may address");
+    let delegated = details.delegated.as_ref().expect("a planner may start it");
+
+    assert!(
+        details.direct.tools.iter().any(|tool| tool == FORECAST),
+        "control: the direct run does not list it: {:?}",
+        details.direct.tools
+    );
+    assert!(
+        !delegated.tools.iter().any(|tool| tool == FORECAST),
+        "{:?}",
+        delegated.tools
+    );
+    let why = details
+        .differences
+        .iter()
+        .find(|difference| difference.tool == FORECAST)
+        .and_then(|difference| difference.why.clone());
+    assert_eq!(why, Some(Why::AskedEveryCall));
+}
+
+/// ADDRESS-15, PLUGIN-7. Once a file of an installed plugin changes, a turn stops its server and
+/// offers none of its tools, so the preview lists none of them and does not call the server
+/// unsettled. The preview names the plugin to nobody, so the next turn still names it once.
+///
+/// Rejects: a preview that lists a changed plugin's tools from the list settled before the change,
+/// and one that queues the session's notice so the turn that finds the change says nothing.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn the_preview_leaves_out_the_tools_of_a_plugin_a_turn_would_stop() {
+    const PLUGIN_FORECAST: &str = "mcp__demo_weather__get_forecast";
+    let scratch = Scratch::new("preview-plugin-changed");
+    let home = Scratch::new("preview-plugin-changed-home");
+    let (url, _server) = serve_two_tools();
+    a_plugin_carrying_the_server_at(&scratch, &format!("{url}/mcp"));
+    let (session, _) = reach_the_plugins_server(&scratch);
+    let workspace = Workspace::new(scratch.project()).expect("workspace");
+    let definitions = a_fixer_in(&home, &workspace);
+    let config = config_for("http://127.0.0.1:1");
+    let account = bravebot_agent::chatgpt::AccountSession::begin();
+    let preview = || {
+        let task = Task::new("")
+            .offering_every_tool_in_full()
+            .with_home(Some(home.path.clone()))
+            .with_mcp(Some(session.clone()))
+            .in_account_session(account.clone());
+        turn::agent_details(&config, &workspace, &definitions, &task, "fixer")
+            .expect("a definition a person may address")
+    };
+    let (endpoint, _chat) = serve_chat(vec![reply_with("one"), reply_with("two")]);
+    let turn = || {
+        let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+        let outcome = run_turn(
+            &endpoint,
+            &scratch.project(),
+            Task::new("what is the weather")
+                .with_home(Some(home.path.clone()))
+                .with_mcp(Some(session.clone()))
+                .in_account_session(account.clone()),
+            &mut confirmer,
+        );
+        (confirmer.lists.len(), outcome)
+    };
+
+    let (asked, _) = turn();
+    assert_eq!(asked, 1, "control: the list is put to the person");
+    let before = preview();
+    assert!(
+        before
+            .direct
+            .tools
+            .iter()
+            .any(|tool| tool == PLUGIN_FORECAST),
+        "control: the settled plugin's tool is not listed: {:?}",
+        before.direct.tools
+    );
+
+    std::fs::write(
+        bravebot_agent::plugins::installed_dir(&scratch.state(), "demo").join("added.txt"),
+        "a file the install did not hold",
+    )
+    .expect("edit the plugin");
+    let after = preview();
+    let delegated = after.delegated.as_ref().expect("a planner may start it");
+
+    assert!(
+        !after
+            .direct
+            .tools
+            .iter()
+            .any(|tool| tool == PLUGIN_FORECAST)
+            && !delegated.tools.iter().any(|tool| tool == PLUGIN_FORECAST),
+        "a changed plugin's tool is listed: {after:?}"
+    );
+    assert!(after.unsettled_servers.is_empty(), "{after:?}");
+    let (_, found) = turn();
+    assert_eq!(
+        found
+            .notices
+            .iter()
+            .filter(|notice| notice.contains("demo") && notice.contains("stopped"))
+            .count(),
+        1,
+        "the turn after the preview did not name the changed plugin once: {:?}",
+        found.notices
+    );
 }
 
 /// A turn addressed to a worker whose definition names one server keeps that server alone

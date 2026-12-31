@@ -62,7 +62,9 @@ impl Layout {
     }
 
     pub fn refuses(self, line: &str) -> Option<String> {
-        use crate::command_table::{BRANCH_COMMAND, MANIFEST_COMMAND, RESUME_COMMAND, argument_to};
+        use crate::command_table::{
+            BRANCH_COMMAND, MANIFEST_COMMAND, RESUME_COMMAND, WORKFLOW_COMMAND, argument_to,
+        };
         match self {
             Self::Default => None,
             Self::Bots => {
@@ -71,6 +73,9 @@ impl Layout {
                     .any(|command| argument_to(line, command).is_some())
                 {
                     return Some(t!(bots_layout_refuses_branch_and_resume).to_string());
+                }
+                if argument_to(line, WORKFLOW_COMMAND).is_some() {
+                    return Some(t!(bots_layout_refuses_workflow).to_string());
                 }
                 argument_to(line, MANIFEST_COMMAND)
                     .map(|_| t!(bots_layout_refuses_manifest).to_string())

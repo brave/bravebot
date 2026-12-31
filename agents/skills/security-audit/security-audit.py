@@ -510,6 +510,11 @@ WALKS_LISTED = {
         1,
         "this process's own `PATH`, to choose the read rows of a step; it finds no program and starts none",
     ),
+    "crates/agent/src/external.rs": (
+        1,
+        "the `PATH` a worker's declaration passes on, to choose the read rows of the worker; its "
+        "program is an absolute path, so this finds no program and starts none",
+    ),
     "crates/agent/src/programs.rs": (
         1,
         "the planner-side `find_in`, which the preamble's `gh` and `jk` probes read (counted in "

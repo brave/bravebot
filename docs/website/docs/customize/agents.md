@@ -121,6 +121,8 @@ note counts the rest. A fork does not list the turns it copied.
 | `budget` | no | the most tokens this delegate may spend before it has to answer, as `500000`, `500k` or `2m`; absent or empty means none, and only its rounds bound it |
 | `memory` | no | `project` or `local` keeps [a memory](#memory), a file its runs read and write themselves; absent or empty means none |
 | `isolation` | no | `checkout` or `worktree` gives each of its delegates [a checkout of its own](#a-checkout-of-its-own) to work in; absent or empty means none |
+| `validate` | no | one command line that [checks a delegate's work](#checking-a-delegates-work); read only from your own directory, and only for a `worker` with `isolation: checkout` |
+| `repairs` | no | how many times a failed `validate` line sends the delegate back, 0 to 5; absent or empty means 2 |
 | `mode` | no | who may start it: `primary` for you only (`/agent`, `--agent`, the `agent` setting, `@`), `subagent` for a planner only (`spawn_agent`), or `all`; absent means `all`. Any other word means the file is not loaded, and a project's file cannot restore a use your own file of the same name took away |
 | body | no | the standing instruction |
 
@@ -325,6 +327,36 @@ recorded there is refused.
 [`/memory`](../reference/commands.md#memory) lists each memory with its path and whether it is
 withheld, without reading any of them.
 
+### Records
+
+Add `memoryRecords: true` beside the `memory` line to keep the memory as dated records, so that a
+correction does not erase what was true before it:
+
+```markdown
+memory: project
+memoryRecords: true
+```
+
+The run is told the format and writes records into the same file:
+
+```markdown
+<!-- record valid_from=2026-01-01 -->
+The staging server listens on port 8000.
+<!-- record valid_from=2026-03-01 supersedes=1 -->
+The staging server listens on port 9000.
+```
+
+`valid_from` is the first date a record holds on. `invalid_at=<date>` is the first date it no longer
+does, and `supersedes=<number>` replaces an earlier record from the new one's `valid_from`. Records
+are numbered from 1 in the order they appear. A deleted record replaces nothing, so the record it
+replaced holds again. Notes written before the first record or after a deletion line have no dates
+and always hold.
+
+[`/memory show` and `/memory delete`](../reference/commands.md#memory) read the records as of a date
+and mark one deleted. bravebot does not filter what the run reads: the run sees the whole file and is
+told to apply the dates itself, and nothing stops it, or a program it runs, from editing an earlier
+record.
+
 ## A checkout of its own
 
 A `checker` or `worker` definition with `isolation: checkout` has each of its delegates work in a
@@ -396,6 +428,56 @@ questions. A file a program wrote other than through a redirection is not found.
 where it is until you remove it with
 [`/checkouts remove`](../reference/commands.md#checkouts-apply-n--remove-n), and
 [`/status`](../reference/commands.md#status) and `/checkouts` list each one the session has kept.
+
+## Checking a delegate's work
+
+A definition can name a command that decides whether its delegate's work is finished:
+
+```markdown
+---
+name: builder
+description: Makes a change and has it tested. Use for a fix that the tests can confirm.
+kind: worker
+isolation: checkout
+validate: make test
+repairs: 2
+---
+
+Make the change you are given.
+```
+
+When the delegate answers, bravebot runs the `validate` line in the delegate's checkout. It is a
+command like any the delegate runs itself, so your [permission rules](configuration.md#permissions)
+and the same confinement apply, and you are asked before it runs wherever you would be asked about a
+`run`. It is not a [hook](hooks.md). Only its exit status decides what happens next. Nothing the
+command printed and nothing the delegate reported is read to decide it.
+
+The definition's `tools:` line does not apply to this command. A definition that leaves `run` out has
+its `validate` line run all the same, and its delegate still cannot run a program itself.
+
+- **It succeeds:** the delegate's work is finished.
+- **It fails:** the delegate is sent back with the command's output as a reference, at most `repairs`
+  times, within its own `rounds` and `budget`. Work that still fails is reported as incomplete.
+- **It does not reach an exit status,** because you declined it, a rule refused it or it was stopped:
+  it is not run again, and the work is reported as incomplete.
+
+You and the planner are told how the validation ended. On the [task board](../reference/tools.md),
+incomplete work is marked `stopped`, so no task that depends on it starts. The delegate's report is
+held as a reference, so the planner does not read it directly.
+
+When the work passes, a `checker` reviews it in the same checkout, on the task the planner gave the
+delegate. It gets half of the delegate's token budget where there is one, it cannot write files or
+start delegates, and a question it puts to the planner is not answered. Stopping the delegate stops
+it too. Its report is also held as a reference, and it changes nothing: it does not send the
+delegate back or mark the work incomplete. Where no checker can be started, for example because too
+many delegates are already running, the delegate still runs on its whole budget and the planner is
+told its work will not be reviewed.
+
+`validate` and `repairs` are read only from `~/.bravebot/agents`. A project's or a plugin's
+definition that writes them loads without them and says so. A `goal` beside `validate` is not used,
+and a call that names a goal for such a delegate is refused. A
+`validate` value that is not one line, or a `repairs` value outside 0 to 5, means the file does not
+load.
 
 ## Which one wins
 

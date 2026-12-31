@@ -887,6 +887,11 @@ mod tests {
                 "facts/prefers-tabs.md",
                 "projects",
                 "projects/-repo/rules.md",
+                "ctr",
+                "ctr/0123456789abcdef.md",
+                "procedures",
+                "procedures/schema.md",
+                "procedures/decisions",
             ] {
                 assert!(
                     !state_path_is_read(&policy, &state.join(name)),

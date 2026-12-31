@@ -98,7 +98,8 @@ prompt whose own sentence uses either word is the prompt it is.
 
 A one-shot option given as a word of its own after the prompt is refused by name, the first that
 appears, rather than joined into it: `--model`, `--effort`, `--advisor`, `--file`, `--session-ref`,
-`--add-dir`, `--trust-workspace`, `--trace`, `--json`, `--json-stream`, `--output-schema`, `--mode`,
+`--add-dir`, `--trust-workspace`, `--trace`, `--recipe`, `--json`, `--json-stream`, `--output-schema`,
+`--output-repair`, `--mode`,
 `--max-rounds`, `--max-tokens`, `--max-seconds` and `--goal`. Before the prompt, only `--model` and
 `--effort` are read, and every other one of them is refused as it is after it. None of the others
 reaches the session; the match is the word standing alone, so a prompt whose own sentence uses one

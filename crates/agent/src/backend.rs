@@ -24,7 +24,9 @@ use bravebot_aichat::{
     Subscription, XaiFailure,
 };
 pub use bravebot_bedrock::credentials::CredentialError;
-pub use bravebot_bedrock::credentials::{Stop as AwsStop, Stopped as AwsStopped};
+pub use bravebot_bedrock::credentials::{
+    CredentialError as AwsCredentialError, Stop as AwsStop, Stopped as AwsStopped,
+};
 use bravebot_bedrock::{BedrockClient, BedrockError};
 use bravebot_config::Config;
 use bravebot_config::ModelRefusal;
@@ -1029,6 +1031,9 @@ pub enum Backend<'a> {
         wire_model: String,
         egress: &'a Egress,
         cancel: Option<Cancel>,
+        /// Whether a refused credential export is reported to a caller that shows the sign-in
+        /// ([`Backend::reporting_refused_sign_in`]).
+        reports_refused_sign_in: bool,
     },
     /// A configured gateway.
     ///
@@ -1749,6 +1754,7 @@ impl<'a> Backend<'a> {
                 wire_model: model.to_string(),
                 egress,
                 cancel: None,
+                reports_refused_sign_in: false,
             },
             Serves::Gateway(route) => Self::Gateway {
                 config,
@@ -2027,6 +2033,31 @@ impl<'a> Backend<'a> {
         self
     }
 
+    /// Report a refused AWS credential export before the first request as its own failure, in
+    /// place of running `aws sso login` with nothing to show its code on, for a caller that shows
+    /// the sign-in (BACKEND-83). Ignored by every backend but Bedrock.
+    pub fn reporting_refused_sign_in(mut self, reports: bool) -> Self {
+        if let Self::Bedrock {
+            reports_refused_sign_in,
+            ..
+        } = &mut self
+        {
+            *reports_refused_sign_in = reports;
+        }
+        self
+    }
+
+    /// The AWS account a sign-in would mend a failed request to `model` for: the one serving it,
+    /// where it is signed for with a session and not with a Bedrock API key (BACKEND-77).
+    pub fn aws_account_to_sign_in<'c>(
+        config: &'c Config,
+        model: &str,
+    ) -> Option<&'c bravebot_config::bedrock::Bedrock> {
+        config
+            .bedrock_for(model)
+            .filter(|account| account.bearer_token().is_none())
+    }
+
     /// Stop reading a streamed reply as soon as this says to.
     pub fn with_cancel(mut self, stop: Cancel) -> Self {
         match &mut self {
@@ -2145,9 +2176,11 @@ impl<'a> Backend<'a> {
                 wire_model,
                 egress,
                 cancel,
+                reports_refused_sign_in,
             } => {
                 let mut client =
-                    bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref());
+                    bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref())
+                        .reporting_refused_sign_in(*reports_refused_sign_in);
                 counted!(client, client.complete(policy, request))
             }
             Self::Gateway {
@@ -2266,12 +2299,14 @@ impl<'a> Backend<'a> {
                 wire_model,
                 egress,
                 cancel,
+                reports_refused_sign_in,
             } => {
                 // What an earlier session found the model to refuse is put back before the first
                 // stream, and what this one found is kept after it (BACKEND-63).
                 crate::bedrock_refusals::around(wire_model, || {
                     let mut client =
-                        bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref());
+                        bedrock_client(config, *provider_id, wire_model, egress, cancel.as_ref())
+                            .reporting_refused_sign_in(*reports_refused_sign_in);
                     counted!(client, client.complete_streaming(policy, request, progress))
                 })
             }

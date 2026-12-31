@@ -176,6 +176,9 @@ impl Session {
 
     /// The workspace a bot session should leave behind. A typed `/cd` keeps the directory it
     /// confirmed. The move into the bot's folder does not.
+    ///
+    /// The answers about the shared skill directories go with whichever is handed back, since the
+    /// workspace from before the move was set aside before the question was asked (INSTR-18).
     pub fn workspace_to_leave_with(
         &self,
         current: bravebot_agent::Workspace,
@@ -183,7 +186,11 @@ impl Session {
         if self.root_was_confirmed(current.root()) {
             return current;
         }
-        self.before_the_bot.clone().unwrap_or(current)
+        let Some(mut before) = self.before_the_bot.clone() else {
+            return current;
+        };
+        before.take_shared_skills_answers_from(&current);
+        before
     }
 
     /// Whether a typed `/cd` confirmed `root`. A `\\?\` drive path of any length and a `\\?\UNC`

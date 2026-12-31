@@ -251,6 +251,24 @@ impl std::error::Error for Denial {}
 /// `temperature` and `temperatures_of_the_call` are the same for the sampling temperature, as the
 /// figure the planner wrote, already checked by the driver to be a number from 0 to 2. A private
 /// one starts none either.
+///
+/// An entry of `each` may name a kind and a model of its own (AGENT-5). `kinds_of_the_entries` and
+/// `models_of_the_entries` are what each entry names for itself, in the order of `each`, with
+/// `None` for an entry that names none; the model an entry names is also in `models_of_the_call`.
+/// The gate compares every kind for each delegate, so an entry naming a kind that is not offered
+/// starts none, and a refusal of what an entry named says which entry.
+///
+/// `kind_of_the_call` is the kind the call itself names, which every entry that names none
+/// starts under. The gate compares it whenever any entry inherits it, or the call has no entries,
+/// so the delegate asked about being an entry with a kind of its own does not let an inherited
+/// kind that is not offered, or is private, through to a later entry after earlier ones started.
+/// `None` leaves it to the kind of the delegate asked about.
+///
+/// `budgets_of_the_entries` is the budget each entry names for itself, not the call's figure it
+/// would otherwise carry, in the order of `each`, with `None` for an entry that names none. The
+/// gate checks every one for each delegate, as it does the models, so a private figure in a later
+/// entry starts none and the refusal says which entry; a private figure of the call's own is
+/// refused as `budget`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DelegateChoices<'a> {
     pub budget: Option<&'a Labelled<u64>>,
@@ -269,6 +287,10 @@ pub struct DelegateChoices<'a> {
     pub efforts_of_the_call: &'a [Option<Labelled<String>>],
     pub temperature: Option<&'a Labelled<String>>,
     pub temperatures_of_the_call: &'a [Option<Labelled<String>>],
+    pub kind_of_the_call: Option<&'a Labelled<String>>,
+    pub kinds_of_the_entries: &'a [Option<Labelled<String>>],
+    pub models_of_the_entries: &'a [Option<Labelled<String>>],
+    pub budgets_of_the_entries: &'a [Option<Labelled<u64>>],
 }
 
 /// The field a `spawn_agent` call chose a private value for, with that value's label.
@@ -364,6 +386,31 @@ fn private_delegate_choice(
         at += 1;
     }
     None
+}
+
+/// Whether the delegate gate refuses a call because it names a goal for a delegate whose definition
+/// validates its work with a command (DELEGATE-74). Such a delegate ends on the command's exit
+/// status, so no judge's word is taken beside it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (goal_named && validates),
+))]
+fn a_goal_meets_a_validation(goal_named: bool, validates: bool) -> bool {
+    goal_named && validates
+}
+
+/// Whether the delegate gate lends `run` to the driver's call of a delegate's validation line
+/// (DELEGATE-75): the definition validates its work, its delegate holds no `run` of its own, as
+/// one whose `tools:` line leaves out every tool that runs a program, and the run starting it
+/// holds it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (validates && !delegate_holds && starter_holds),
+))]
+fn a_validation_is_lent_a_run(validates: bool, delegate_holds: bool, starter_holds: bool) -> bool {
+    validates && !delegate_holds && starter_holds
 }
 
 /// What each delegate of a call gets of its `total_budget`: the total divided by the number of
@@ -1877,6 +1924,17 @@ pub(crate) fn output_label(facts: OutputFacts, opaque: Label) -> (Label, OutputR
     (opaque, OutputRoad::Opaque)
 }
 
+/// The ids [`Policy::accept_references_for_delegate`] let through, and only that method makes one.
+#[derive(Debug)]
+pub struct AcceptedReferences(Vec<SlotId>);
+
+impl AcceptedReferences {
+    /// The names, for reading the file behind one that is still waiting on it.
+    pub fn slots(&self) -> &[SlotId] {
+        &self.0
+    }
+}
+
 /// The reference monitor for exactly one turn.
 ///
 /// Not `Clone`. [`Policy::finish`] takes `self`, so a policy cannot outlive its turn. The one copy
@@ -2003,6 +2061,9 @@ pub struct Policy<'sink, S: Sink> {
     /// that started it did not hold them (DELEGATE-33). Taken from the spec and never from a word
     /// a delegate or a file wrote.
     started_without: Vec<Capability>,
+    /// Whether this run, a delegate with a validation that holds no `run` of its own, is lent it
+    /// for the driver's call of the validation line and for nothing else (DELEGATE-75).
+    lends_a_run: bool,
     /// Whether the run is offered `vet_content`, which a reference it is handed says to use.
     vetting_offered: bool,
     /// Whether the run is offered `spawn_processor`, which a reference it is handed says to use.
@@ -2204,6 +2265,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             at: None,
             named_out_delegating: false,
             started_without: Vec::new(),
+            lends_a_run: false,
             vetting_offered: true,
             spawning_offered: true,
             writing_offered: true,
@@ -2354,6 +2416,24 @@ impl<'sink, S: Sink> Policy<'sink, S> {
     /// action somebody asked for and noise for one the driver was only considering.
     pub fn holds_capability(&self, capability: Capability) -> bool {
         self.capabilities.contains(&capability)
+    }
+
+    /// Make the driver's own call of this delegate's validation line, holding `run` for as long
+    /// as `call` takes where the delegate gate lent it (DELEGATE-75). The delegate holds it
+    /// neither before nor after, so none of its own calls and nothing it starts is given it.
+    pub fn during_the_validation_line<T>(&mut self, call: impl FnOnce(&mut Self) -> T) -> T {
+        if !self.lends_a_run {
+            return call(self);
+        }
+        let lent = self
+            .capabilities
+            .iter()
+            .chain(std::iter::once(Capability::ShellExec))
+            .collect();
+        let own = std::mem::replace(&mut self.capabilities, lent);
+        let done = call(self);
+        self.capabilities = own;
+        done
     }
 
     /// Check that a capability was granted before it is exercised.
@@ -3809,6 +3889,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             at: self.at,
             named_out_delegating: self.named_out_delegating,
             started_without: self.started_without.clone(),
+            lends_a_run: self.lends_a_run,
             vetting_offered: self.vetting_offered,
             spawning_offered: self.spawning_offered,
             writing_offered: self.writing_offered,
@@ -4283,6 +4364,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.at = Some(spec.id());
         self.named_out_delegating = spec.named_out_delegating();
         self.started_without = spec.without().to_vec();
+        self.lends_a_run = spec.lends_a_run();
         self.spawns = spec.spawns().map(<[String]>::to_vec);
         self.write_limits = spec.write_limits().to_vec();
         self.mcp_classes = spec.mcp_classes().to_vec();
@@ -6642,6 +6724,13 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         !matches!(self.integrity_in_force(path), Some(Integrity::Trusted))
     }
 
+    /// Whether a read of `path` is quarantined because a `run` redirection made the file untrusted
+    /// (TRUST-4). Answered from the driver's own record of the lines it ran, which holds no file's
+    /// contents and nothing a program printed.
+    pub fn quarantined_by_a_redirection(&self, path: &str) -> bool {
+        self.read_is_quarantined(path) && self.trust.distrusted_by_a_redirection(&self.keyed(path))
+    }
+
     /// Record that a slot will hold a file, without reading it.
     ///
     /// The planner gets the reference it would have got anyway, and the file stays on disk until
@@ -8588,6 +8677,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             efforts_of_the_call,
             temperature,
             temperatures_of_the_call,
+            kind_of_the_call,
+            kinds_of_the_entries,
+            models_of_the_entries,
+            budgets_of_the_entries,
         } = chosen;
         let Left {
             tokens: parent_left,
@@ -8677,6 +8770,27 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             ));
         }
 
+        // Every figure an entry of `each` names for itself is checked here, not only this
+        // delegate's, so a private one for a later entry refuses the first and nothing starts,
+        // and the refusal says which entry (AGENT-5).
+        for (at, named) in budgets_of_the_entries.iter().enumerate() {
+            if let Some(label) = named
+                .as_ref()
+                .map(Labelled::label)
+                .filter(|label| !label.is_public())
+            {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Confinement,
+                    format!(
+                        "budget of entry {} of 'each' is {label}, and private content must not \
+                         decide how much a delegate may spend; name a figure rather than \
+                         pasting what was read",
+                        at + 1
+                    ),
+                ));
+            }
+        }
         if let Some(label) = budget
             .map(Labelled::label)
             .filter(|label| !label.is_public())
@@ -8777,6 +8891,78 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         // to select anything at all. Comparing it decides nothing an attacker steers, because
         // this run has met nothing an attacker wrote.
         let proof = Declassification::authorise("a delegate kind the planner named");
+        // Every kind an entry names is compared here, not only this delegate's, so an entry that
+        // names a kind that is not offered refuses the first delegate and nothing starts (AGENT-5).
+        for (at, named) in kinds_of_the_entries.iter().enumerate() {
+            let Some(named) = named else { continue };
+            if !named.label().is_public() {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Confinement,
+                    format!(
+                        "kind of entry {} of 'each' is {}, and private content must not decide \
+                         what a delegate holds; name the kind rather than pasting what was read",
+                        at + 1,
+                        named.label()
+                    ),
+                ));
+            }
+            let named = named.clone().declassify(&proof);
+            // Compared with the set a planner may start, as the kind below is, so a definition kept
+            // for a person is refused here too and is not listed (ADDRESS-14, DELEGATE-3).
+            let offered = self.delegates.for_a_planner();
+            if offered.get(&named).is_none() {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Capability,
+                    format!(
+                        "entry {} of 'each' names no kind of delegate called '{named}'; the kinds \
+                         are {}; {NEXT_TURN}",
+                        at + 1,
+                        offered.names().join(", ")
+                    ),
+                ));
+            }
+        }
+        // The call's own kind is what every entry that names none starts under, and the delegate
+        // asked about may be an entry with a kind of its own, so it is compared here as well
+        // whenever any entry inherits it (or the call has no entries), and a call whose kind is
+        // not offered starts none (AGENT-5).
+        if let Some(call_kind) = kind_of_the_call
+            && (kinds_of_the_entries.is_empty() || kinds_of_the_entries.iter().any(Option::is_none))
+        {
+            if !call_kind.label().is_public() {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Confinement,
+                    format!(
+                        "kind is {}, and private content must not decide what a delegate \
+                         holds; name the kind rather than pasting what was read",
+                        call_kind.label()
+                    ),
+                ));
+            }
+            let called = call_kind.clone().declassify(&proof);
+            // The same refusal as the one below for the kind asked about, which this one comes
+            // first for whenever an entry inherits the call's kind (DELEGATE-3, ADDRESS-14).
+            let offered = self.delegates.for_a_planner();
+            if offered.get(&called).is_none() {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Capability,
+                    match offered.is_empty() {
+                        true => "this run's definition names no delegate it may start; do the \
+                                 work yourself or say in the report what is left"
+                            .to_string(),
+                        false => format!(
+                            "there is no kind of delegate called '{called}'; the kinds are {}; \
+                             {NEXT_TURN}",
+                            offered.names().join(", ")
+                        ),
+                    },
+                ));
+            }
+        }
         let name = kind.clone().declassify(&proof);
         // A definition that is for a person alone is not in the set a planner selects from, so
         // its name is refused as one nothing goes by (ADDRESS-14).
@@ -8811,6 +8997,63 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             ));
         };
 
+        // The kind each entry of `each` starts under, which the checks below compare for every
+        // entry and not only this delegate's. The kinds were compared with the offered set above.
+        let entry_kinds: Vec<(usize, String)> = kinds_of_the_entries
+            .iter()
+            .enumerate()
+            .filter_map(|(at, named)| {
+                named
+                    .as_ref()
+                    .or(kind_of_the_call)
+                    .map(|named| (at, named.clone().declassify(&proof)))
+            })
+            .collect();
+
+        // A definition naming an external worker sends the task to another program, which runs no
+        // model or round here. What the call chose for one would be dropped, so it is refused
+        // before anything starts (WORKER-9). Every entry's definition is compared, so a later
+        // entry that starts a worker refuses the first delegate (AGENT-5). Only whether each
+        // choice was named is looked at.
+        let worker = entry_kinds
+            .iter()
+            .find_map(|(at, named)| {
+                self.delegates
+                    .get(named)
+                    .filter(|spec| spec.worker().is_some())
+                    .map(|spec| {
+                        let entry = format!("entry {} of 'each' starts ", at + 1);
+                        (entry, spec.name().to_string())
+                    })
+            })
+            .or_else(|| {
+                selected
+                    .worker()
+                    .map(|_| (String::new(), selected.name().to_string()))
+            });
+        if a_worker_is_asked_for_what_it_cannot_take(
+            worker.is_some(),
+            model.is_some() || models_of_the_call.iter().any(Option::is_some),
+            effort.is_some() || efforts_of_the_call.iter().any(Option::is_some),
+            temperature.is_some() || temperatures_of_the_call.iter().any(Option::is_some),
+            budget.is_some()
+                || total_budget.is_some()
+                || budgets_of_the_entries.iter().any(Option::is_some),
+            goal.is_some(),
+            keeping.is_some(),
+        ) && let Some((entry, name)) = worker
+        {
+            return Err(self.deny(
+                "delegate",
+                Principle::Capability,
+                format!(
+                    "{entry}{name}, which sends its task to another program, so the call takes no \
+                     model, effort, temperature, budget, total_budget, goal or mcp_servers; leave \
+                     them out and call again"
+                ),
+            ));
+        }
+
         // Read now and not before the integrity gate, as the task is. Where the delegate's
         // definition gives its answer a shape it is one request with no round to judge, so a goal
         // for it is refused with the form that is accepted (DELEGATE-66, DELEGATE-70).
@@ -8818,6 +9061,55 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             let proof = Declassification::authorise("the condition a delegate is judged against");
             named.clone().declassify(&proof).trim().to_string()
         });
+        if a_goal_meets_a_validation(goal.is_some(), selected.validation().is_some()) {
+            return Err(self.deny(
+                "delegate",
+                Principle::Capability,
+                format!(
+                    "{} validates its work with a command, so it takes no goal; leave goal out",
+                    selected.name()
+                ),
+            ));
+        }
+        // Every entry's definition is compared, not only this delegate's, so a later entry whose
+        // definition gives its answer a shape, or validates its work with a command, refuses the
+        // first delegate and nothing starts (AGENT-5, AGENT-12, DELEGATE-74). The kinds were
+        // compared with the offered set above.
+        if goal.is_some() {
+            for (at, named) in &entry_kinds {
+                if let Some(validated) = self.delegates.get(named).filter(|definition| {
+                    a_goal_meets_a_validation(true, definition.validation().is_some())
+                }) {
+                    return Err(self.deny(
+                        "delegate",
+                        Principle::Capability,
+                        format!(
+                            "entry {} of 'each' starts {}, which validates its work with a \
+                             command, so it takes no goal; leave goal out",
+                            at + 1,
+                            validated.name()
+                        ),
+                    ));
+                }
+                if let Some(shaped) = self
+                    .delegates
+                    .get(named)
+                    .filter(|spec| spec.answer().is_some())
+                {
+                    return Err(self.deny(
+                        "delegate",
+                        Principle::Capability,
+                        format!(
+                            "entry {} of 'each' starts {}, which gives its answer a shape, so it \
+                             is one request with no rounds to judge and takes no goal; leave goal \
+                             out or start a delegate without an answer shape",
+                            at + 1,
+                            shaped.name()
+                        ),
+                    ));
+                }
+            }
+        }
         if goal.is_some() && selected.answer().is_some() {
             return Err(self.deny(
                 "delegate",
@@ -8878,6 +9170,26 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             named.clone().declassify(&proof).trim().to_string()
         };
         let model = model.map(read);
+        // A model an entry of `each` names is compared first, so the refusal says which entry
+        // named it (AGENT-5).
+        let allowed = self.model_names_a_call_may_name();
+        for (at, named) in models_of_the_entries.iter().enumerate() {
+            let Some(named) = named.as_ref().map(read) else {
+                continue;
+            };
+            if !allowed.contains(&named) {
+                return Err(self.deny(
+                    "delegate",
+                    Principle::Capability,
+                    format!(
+                        "entry {} of 'each' names no model that a call may name, '{named}'; the \
+                         names are {}",
+                        at + 1,
+                        allowed.join(", ")
+                    ),
+                ));
+            }
+        }
         let named_by_the_call: Vec<String> = model
             .iter()
             .cloned()
@@ -9099,7 +9411,19 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         let who = format!("{id}: {}", selected.name());
         let classes = self.classes_with(&selected, &who, "delegate");
 
+        let lends_a_run = a_validation_is_lent_a_run(
+            selected.validation().is_some(),
+            held.contains(&Capability::ShellExec),
+            self.capabilities.contains(&Capability::ShellExec),
+        );
+        if lends_a_run {
+            self.allow(
+                "delegate",
+                format!("{id}: holds run for its validation line alone"),
+            );
+        }
         let spec = crate::delegate::DelegateSpec::new(id, &selected, task, held, rounds, place)
+            .lending_a_run(lends_a_run)
             .holding(self.context.confidentiality())
             .limited_to(limits)
             .classed(classes)
@@ -9169,15 +9493,39 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             Some(dir) => format!(" ('{dir}')"),
             None => String::new(),
         };
+        let refused_for = match cause {
+            crate::delegate::CheckoutRefusal::AnswerShape
+            | crate::delegate::CheckoutRefusal::ExternalWorker => "for what its definition holds",
+            _ => "for its checkout",
+        };
         let _ = self.deny(
             "delegate",
             Principle::Confinement,
             format!(
-                "{}: withdrawn before it started, refused for its checkout: {}{named}; \
+                "{}: withdrawn before it started, refused {refused_for}: {}{named}; \
                  {unstarted} of this call's delegates were not started",
                 spec.id(),
                 cause.name()
             ),
+        );
+    }
+
+    /// Record that a reviewer the tree counts was never started (DELEGATE-77), so the trail
+    /// accounts for every delegate it approved.
+    pub fn record_reviewer_not_started(&mut self, id: crate::delegate::DelegateId) {
+        self.allow(
+            "delegate",
+            format!("{id}: not started, the work it was to review did not pass or was stopped"),
+        );
+    }
+
+    /// Record that nothing came back for a reviewer because the thread it shares with the
+    /// delegate it was to review died (DELEGATE-77). The driver does not know whether it had
+    /// started, so the entry says neither.
+    pub fn record_reviewer_lost(&mut self, id: crate::delegate::DelegateId) {
+        self.allow(
+            "delegate",
+            format!("{id}: no review came back, the thread of the delegate it reviews stopped"),
         );
     }
 
@@ -9267,6 +9615,35 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                 took.as_secs_f64()
             ),
         );
+    }
+
+    /// Record one attempt of a delegate's fixed validation: the attempt's number and whether the
+    /// command passed, failed or did not run, all of them from the process status and a count
+    /// (DELEGATE-76). Nothing the command printed and nothing a model wrote is in it.
+    pub fn record_validation_attempt(
+        &mut self,
+        id: crate::delegate::DelegateId,
+        attempt: u32,
+        passed: Option<bool>,
+    ) {
+        let said = match passed {
+            Some(true) => "passed",
+            Some(false) => "failed",
+            None => "did not run to an exit status",
+        };
+        self.allow(
+            "delegate",
+            format!("{id}: validation attempt {attempt} {said}"),
+        );
+    }
+
+    /// Record how a delegate's validated work ended (DELEGATE-76).
+    pub fn record_validation_ended(
+        &mut self,
+        id: crate::delegate::DelegateId,
+        ended: crate::delegate::ValidationEnded,
+    ) {
+        self.allow("delegate", format!("{id}: {}", ended.words()));
     }
 
     /// Record how a delegate's goal ended, beside its end record: the fixed kind and the number of
@@ -9449,16 +9826,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         // enumeration (DELEGATE-30).
         let may_delegate = !self.delegates.for_a_planner().is_empty();
         let named = selected.tools();
-        let kept: Vec<String> = offered
-            .iter()
-            .filter(|tool| {
-                crate::delegate::gating_capability(tool)
-                    .is_none_or(|needs| self.capabilities.contains(&needs))
-                    && named.is_none_or(|named| named.iter().any(|written| written == *tool))
-                    && (may_delegate || **tool != "spawn_agent")
-            })
-            .map(|tool| tool.to_string())
-            .collect();
+        let kept = selected.kept_of(&self.capabilities, offered, may_delegate);
         let dropped: Vec<&str> = named
             .unwrap_or_default()
             .iter()
@@ -11403,7 +11771,7 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         self.allow(
             "declassify",
             format!(
-                "{tool}: what the planner wrote, {from}, released into {path}, which is inside \
+                "{tool}: the text to be written, {from}, released into {path}, which is inside \
                  the workspace, as {to}"
             ),
         );
@@ -11475,13 +11843,16 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         ))
     }
 
-    /// [`Policy::declassify_into_workspace`], for what the planner wrote rather than a slot.
+    /// [`Policy::declassify_into_workspace`], for text the caller holds rather than a slot.
     ///
     /// A planner shown private content writes private text ([`Policy::label_model_output`]), and a
     /// file it writes is that text going into the workspace, the one move that lowers
     /// confidentiality. Integrity is untouched, so the write is decided exactly as it was before
     /// the planner was shown anything. A public value comes back as it went in and records
     /// nothing.
+    ///
+    /// `/memory delete` (MEMORY-17) is the caller the planner has no part in: a definition's
+    /// memory goes back into the file it was read from with one line added, on a person's yes.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             crate::value::spec_label_of(&r) == crate::spec::released(
@@ -12936,6 +13307,14 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         );
     }
 
+    /// Record whether the other agent's skill directory `directory` was read, and why (INSTR-18).
+    ///
+    /// Both are fixed strings: the directory is one of two the program names itself, and the reason
+    /// is from a fixed set. Nothing the directory holds is in the line.
+    pub fn record_shared_skills(&mut self, directory: &'static str, decision: &'static str) {
+        self.allow("shared_skills", format!("{directory} {decision}"));
+    }
+
     /// Record the words a person typed beside their answer to a write, a run or a call, and keep
     /// them for the result of that call ([PROMPT-12]).
     ///
@@ -13830,6 +14209,133 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         Ok(SlotId::new(name))
     }
 
+    /// Accept the reference ids a `spawn_agent` call named in `references`, for the delegates it
+    /// starts to hold (DELEGATE-79).
+    ///
+    /// Each id passes [`Policy::accept_reference`], so the name is public and the context has met
+    /// nothing untrusted. It must name text `own` holds: a processor's choice is not text, and a
+    /// directory a listing stopped at has nothing behind it. A list longer than a message's, or
+    /// one naming an id twice, is refused. All or nothing, and a refusal names the position of an
+    /// id and nothing about the slot.
+    pub fn accept_references_for_delegate(
+        &mut self,
+        named: &[Labelled<String>],
+        own: &crate::slot::SlotStore,
+    ) -> Gated<AcceptedReferences> {
+        let refused = |policy: &mut Self, why: String| {
+            policy.deny(
+                "reference",
+                Principle::Confinement,
+                format!("spawn_agent.references: {why}, so no delegate was started"),
+            )
+        };
+        if !a_reference_list_fits(named.len(), crate::message::MOST_TEAM_REFERENCES) {
+            let most = crate::message::MOST_TEAM_REFERENCES;
+            return Err(refused(
+                self,
+                format!("a call hands at most {most} references"),
+            ));
+        }
+        let mut accepted: Vec<SlotId> = Vec::with_capacity(named.len());
+        for (index, name) in named.iter().enumerate() {
+            let place = index + 1;
+            let slot = self.accept_reference("spawn_agent", "references", name)?;
+            if !a_reference_is_new(accepted.contains(&slot)) {
+                return Err(refused(
+                    self,
+                    format!("reference {place} repeats an earlier one"),
+                ));
+            }
+            if !a_slot_may_be_handed(own.holds_text(&slot), own.names_a_directory(&slot)) {
+                return Err(refused(
+                    self,
+                    format!(
+                        "reference {place} names no content you hold that can be handed over (a \
+                         processor's choice and a directory are not content)"
+                    ),
+                ));
+            }
+            accepted.push(slot);
+        }
+        Ok(AcceptedReferences(accepted))
+    }
+
+    /// The accepted slots themselves, for the delegates of the call to hold. Each must be filled
+    /// by now: the caller reads the file behind one that was not, through the gates any consumer
+    /// of a slot goes through.
+    pub fn hand_references(
+        &mut self,
+        accepted: &AcceptedReferences,
+        own: &crate::slot::SlotStore,
+    ) -> Gated<Vec<crate::slot::HandedSlot>> {
+        accepted
+            .0
+            .iter()
+            .map(|slot| {
+                let handed = own.hand(slot).ok_or_else(|| {
+                    self.deny(
+                        "reference",
+                        Principle::Confinement,
+                        format!("spawn_agent.references: {slot} holds nothing yet"),
+                    )
+                })?;
+                self.allow(
+                    "reference",
+                    format!("{slot} may be held by the delegates of this spawn_agent call"),
+                );
+                Ok(handed)
+            })
+            .collect()
+    }
+
+    /// Hold a slot this run's parent handed over, under a name minted here, and describe it for
+    /// the opening of the run (DELEGATE-79).
+    ///
+    /// The description is fixed words, the new name, the slot's place in the call's list, the counts,
+    /// the label, and whether the reference is a file or a picture, with a picture's media type. It
+    /// never says where the slot came from: its origin and path may be a file's name out of a
+    /// listing nobody vouched for.
+    pub fn receive_reference(
+        &mut self,
+        slot: SlotId,
+        handed: &crate::slot::HandedSlot,
+        place: usize,
+        of: usize,
+        slots: &mut crate::slot::SlotStore,
+    ) -> Gated<crate::reference::Reference> {
+        let measured = slots.receive(slot.clone(), handed).map_err(|e| Denial {
+            principle: Principle::Confinement,
+            message: format!("{slot} could not be handed over: {e}"),
+        })?;
+        let Some(label) = slots.label_of(&slot) else {
+            return Err(self.deny(
+                "reference",
+                Principle::Confinement,
+                format!("{slot} holds nothing"),
+            ));
+        };
+        self.sink.emit(Event::SlotWritten {
+            slot: slot.clone(),
+            label,
+        });
+        let is_a_file = slots.path_of(&slot, &PathAuthority::mint()).is_some();
+        let media = slots.picture_of(&slot).map(str::to_string);
+        let mut reference = crate::reference::Reference::new(
+            slot,
+            format!("reference {place} of {of} that your parent handed you"),
+            measured.lines,
+            measured.bytes,
+            label,
+        );
+        if is_a_file {
+            reference.kind = crate::reference::Kind::File;
+        }
+        if let Some(media) = media {
+            reference = reference.of_a_picture(media);
+        }
+        Ok(self.made_here(reference))
+    }
+
     /// Accept the reference ids a delegate of a team named in a message's `refs` field, and resolve
     /// each, once and now, to a copy of the slot it names in the sender's own quarantine `own`
     /// (DELEGATE-45).
@@ -14310,6 +14816,30 @@ pub(crate) fn a_replacement_keeps_a_use(earlier: bool, later: bool) -> bool {
     earlier && later
 }
 
+/// Whether a call starting a definition that names an external worker chose something only a
+/// delegate of this program takes (WORKER-9). Each argument after the first says whether the call
+/// named that choice, for this delegate or for another of the same call.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "each flag says whether the call names one argument a worker cannot take"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == (worker && (model || effort || temperature || budget || goal || mcp_servers)),
+))]
+pub(crate) fn a_worker_is_asked_for_what_it_cannot_take(
+    worker: bool,
+    model: bool,
+    effort: bool,
+    temperature: bool,
+    budget: bool,
+    goal: bool,
+    mcp_servers: bool,
+) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    worker && (model || effort || temperature || budget || goal || mcp_servers)
+}
+
 /// Whether a definition may be started by the one asking (ADDRESS-14): a person's start reads the
 /// flag for a person and a planner's start reads the flag for a planner, and neither reads the
 /// other's.
@@ -14381,6 +14911,19 @@ fn a_team_message_fits(text: usize, fields: usize, most: usize) -> bool {
     fields <= most && text <= most - fields
 }
 
+/// Whether `after`, the position an entry of `each` names counting from one, is that of an entry
+/// before the one at `at`, counting from zero (DELEGATE-78). Both are positions in the planner's
+/// own list. An entry that may only wait for an earlier one cannot be part of a cycle.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> 1 <= after && after <= at,
+        (1 <= after && after <= at) ==> r,
+))]
+pub fn names_an_earlier_entry(after: u64, at: u64) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    1 <= after && after <= at
+}
+
 /// Whether a message of `count` reference ids fits the cap of `most` (DELEGATE-45). The count is
 /// the length of the planner's own list, which is not read for anything else here.
 ///
@@ -14393,6 +14936,19 @@ fn a_team_message_fits(text: usize, fields: usize, most: usize) -> bool {
 fn a_reference_list_fits(count: usize, most: usize) -> bool {
     // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
     count <= most
+}
+
+/// Whether a slot may be handed to a delegate: it holds text, and it does not stand for a
+/// directory (DELEGATE-79).
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> text,
+        r ==> !directory,
+        (text && !directory) ==> r,
+))]
+fn a_slot_may_be_handed(text: bool, directory: bool) -> bool {
+    // A line of its own, so the mutations in verify/mutations.txt can rewrite it.
+    text && !directory
 }
 
 /// Whether an id is new to its message: it does not repeat an earlier one, so a slot is copied
@@ -31072,6 +31628,150 @@ five
             crate::message::CarriedReferences::new(named.to_vec())
         }
 
+        /// DELEGATE-79. A `spawn_agent` call's ids are accepted only for text the caller's own
+        /// store holds, at most a message's count of them and none twice, and only while the context
+        /// has met nothing untrusted. What the receiver is told of one is its place, a name minted
+        /// there, the counts and the label.
+        ///
+        /// Rejects: a gate that accepts an unknown name, a choice, a repeat, a longer list, a
+        /// private name or a tainted context, one that accepts a list in part, a refusal that says
+        /// anything of the slot, and a description built from where the slot came from.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        #[expect(clippy::too_many_lines, reason = "one hand-over through every refusal")]
+        fn a_reference_is_handed_to_a_delegate_without_saying_where_it_came_from() {
+            let mut own = a_store_holding(Label::untrusted_public(), "THE-SENDERS-PAGE");
+            own.defer(
+                SlotId::new("ref:1"),
+                "NAME-FROM-A-LISTING.md",
+                Label::untrusted_private(),
+            )
+            .expect("reserved");
+            own.store_choice(
+                SlotId::new("ref:2"),
+                Labelled::new(1u8, Label::untrusted_public()),
+            )
+            .expect("a choice");
+            own.defer_directory(
+                SlotId::new("ref:3"),
+                "NAME-FROM-A-LISTING",
+                Label::untrusted_public(),
+            )
+            .expect("a directory");
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+
+            let accepted = policy
+                .accept_references_for_delegate(&[argument("ref:0"), argument("ref:1")], &own)
+                .expect("text the sender holds, read or not");
+            assert_eq!(accepted.slots().len(), 2);
+            assert!(
+                policy.hand_references(&accepted, &own).is_err(),
+                "a slot with no bytes yet was handed"
+            );
+
+            let too_many = vec![argument("ref:0"); crate::message::MOST_TEAM_REFERENCES + 1];
+            for (named, said) in [
+                (
+                    vec![argument("ref:0"), argument("ref:9")],
+                    "reference 2 names no",
+                ),
+                (vec![argument("ref:2")], "reference 1 names no"),
+                (vec![argument("ref:3")], "reference 1 names no"),
+                (
+                    vec![argument("ref:0"), argument("ref:0")],
+                    "reference 2 repeats",
+                ),
+                (too_many, "at most"),
+            ] {
+                let refused = policy
+                    .accept_references_for_delegate(&named, &own)
+                    .expect_err("refused");
+                assert!(refused.to_string().contains(said), "{refused}");
+                assert!(!refused.to_string().contains("NAME-FROM"), "{refused}");
+            }
+            let private = Labelled::new("ref:0".to_string(), Label::untrusted_private());
+            assert!(
+                policy
+                    .accept_references_for_delegate(&[private], &own)
+                    .is_err()
+            );
+
+            // Read by now, under a path the sender's own planner was never shown.
+            let mut filled = crate::slot::SlotStore::new();
+            filled
+                .writer_for(SlotId::new("ref:1"), Label::untrusted_private())
+                .expect("a writer")
+                .write("BODY")
+                .expect("written");
+            filled.set_home(
+                &SlotId::new("ref:1"),
+                crate::slot::Home::Only {
+                    path: "NAME-FROM-A-LISTING.md".to_string(),
+                    named_by: SlotId::new("ref:1"),
+                },
+            );
+            let accepted = policy
+                .accept_references_for_delegate(&[argument("ref:1")], &filled)
+                .expect("accepted");
+            let handed = policy.hand_references(&accepted, &filled).expect("handed");
+            let mut receiver = crate::slot::SlotStore::new();
+            let told = policy
+                .receive_reference(SlotId::new("ref:0"), &handed[0], 1, 1, &mut receiver)
+                .expect("received")
+                .describe();
+            assert!(
+                told.starts_with(
+                    "[ref:0] reference 1 of 1 that your parent handed you (1 lines, 4 bytes, \
+                     (U,priv))"
+                ),
+                "{told}"
+            );
+            assert!(!told.contains("NAME-FROM"), "{told}");
+
+            // The answer may still go over that file only, and a refusal does not say the name the
+            // sender had for it.
+            let home = receiver.home_of(&SlotId::new("ref:0"), &PathAuthority::mint());
+            assert!(
+                matches!(&home, crate::slot::Home::Only { named_by, .. } if *named_by != SlotId::new("ref:1")),
+                "where the answer may be written was lost, or names the sender's slot"
+            );
+
+            // A decoding's home names a slot too, and that name is replaced the same way.
+            filled
+                .writer_for(SlotId::new("ref:2"), Label::untrusted_private())
+                .expect("a writer")
+                .write("DECODED")
+                .expect("written");
+            filled.set_home(
+                &SlotId::new("ref:2"),
+                crate::slot::Home::Decoded {
+                    path: "page.md".to_string(),
+                    named_by: SlotId::new("ref:1"),
+                },
+            );
+            let accepted = policy
+                .accept_references_for_delegate(&[argument("ref:2")], &filled)
+                .expect("accepted");
+            let handed = policy.hand_references(&accepted, &filled).expect("handed");
+            policy
+                .receive_reference(SlotId::new("ref:1"), &handed[0], 1, 1, &mut receiver)
+                .expect("received");
+            let home = receiver.home_of(&SlotId::new("ref:1"), &PathAuthority::mint());
+            assert!(
+                matches!(&home, crate::slot::Home::Decoded { named_by, .. } if *named_by != SlotId::new("ref:1")),
+                "a decoding's home names the sender's slot"
+            );
+
+            policy.absorb(Integrity::Untrusted);
+            assert!(
+                policy
+                    .accept_references_for_delegate(&[argument("ref:0")], &own)
+                    .is_err(),
+                "a tainted context chose what a delegate holds"
+            );
+        }
+
         /// DELEGATE-45. A reference id is accepted for a message only through
         /// `accept_reference_for_message` and only where the sender's own store holds text under
         /// it: a slot of another delegate's store, a name nothing was written under, and a private
@@ -32535,7 +33235,173 @@ five
                 efforts_of_the_call: &[],
                 temperature: None,
                 temperatures_of_the_call: &[],
+                kind_of_the_call: None,
+                kinds_of_the_entries: &[],
+                models_of_the_entries: &[],
+                budgets_of_the_entries: &[],
             }
+        }
+
+        /// A choice by name, the call's choices, and the servers it kept.
+        type Chosen<'a> = (
+            &'a str,
+            DelegateChoices<'a>,
+            Option<&'a Labelled<Vec<String>>>,
+        );
+
+        /// WORKER-9. A call that chose a model, effort, temperature, budget, goal or MCP servers
+        /// for a definition that names an external worker is refused in words, since the program it
+        /// is sent to takes none of them. Rejects: a gate that starts the worker and drops the
+        /// choice, one that refuses a call that chose nothing, and one that starts the entries of
+        /// `each` before the worker's and refuses only the worker's.
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        #[expect(
+            clippy::too_many_lines,
+            reason = "one case for each argument a worker cannot take, over one fixture"
+        )]
+        #[test]
+        fn a_call_choosing_what_a_worker_cannot_take_is_refused() {
+            let word = argument("a-word");
+            let figure = a_public_figure(1_000_000);
+            let servers = Labelled::new(vec!["weather".to_string()], Label::untrusted_public());
+            let none = [None];
+            let one = [Some(word.clone())];
+            let choices: [Chosen; 10] = [
+                ("goal", goaling(&word), None),
+                (
+                    "a budget for another of the call",
+                    DelegateChoices {
+                        budgets_of_the_entries: &[None, Some(a_public_figure(1_000_000))],
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                (
+                    "an effort for another of the call",
+                    DelegateChoices {
+                        efforts_of_the_call: &one,
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                (
+                    "a temperature for another of the call",
+                    DelegateChoices {
+                        temperatures_of_the_call: &one,
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                (
+                    "budget",
+                    DelegateChoices {
+                        budget: Some(&figure),
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                (
+                    "total_budget",
+                    DelegateChoices {
+                        total_budget: Some(&figure),
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                (
+                    "a model for another of the call",
+                    DelegateChoices {
+                        models_of_the_call: &one,
+                        efforts_of_the_call: &none,
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                ("effort", choosing(None, Some(&word)), None),
+                (
+                    "temperature",
+                    DelegateChoices {
+                        temperature: Some(&word),
+                        ..choosing(None, None)
+                    },
+                    None,
+                ),
+                ("mcp_servers", choosing(None, None), Some(&servers)),
+            ];
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "helper",
+                    "an outside agent",
+                    Kind::Reader,
+                    None,
+                    "do it",
+                    "home",
+                )
+                .with_worker("stand-in"),
+            );
+            for (named, chosen, keeping) in choices {
+                let mut sink = RecordingSink::new();
+                let mut policy = open_policy(&mut sink);
+                policy.install_delegates(definitions.clone());
+                let err = policy
+                    .before_delegate_or_wait(
+                        &argument("helper"),
+                        &argument("fix it"),
+                        keeping,
+                        chosen,
+                        None,
+                        None,
+                    )
+                    .expect_err(named)
+                    .denial;
+                assert!(
+                    format!("{err}").contains("sends its task to another program"),
+                    "{named}: {err}"
+                );
+                assert_eq!(policy.delegates_started().count(), 0, "{named}");
+            }
+            // A reader is the delegate being approved and the worker is another entry of the call.
+            let reader = argument("reader");
+            let kinds = [None, Some(argument("helper"))];
+            let choice = [Some(word.clone())];
+            for (named, goal, models) in [
+                ("goal", Some(&word), &none),
+                ("a model for the reader alone", None, &choice),
+            ] {
+                let mut sink = RecordingSink::new();
+                let mut policy = open_policy(&mut sink);
+                policy.install_delegates(definitions.clone());
+                let mixed = DelegateChoices {
+                    goal,
+                    kind_of_the_call: Some(&reader),
+                    kinds_of_the_entries: &kinds,
+                    models_of_the_call: models,
+                    ..choosing(None, None)
+                };
+                let err = policy
+                    .before_delegate_or_wait(&reader, &argument("fix it"), None, mixed, None, None)
+                    .expect_err(named)
+                    .denial;
+                assert!(
+                    format!("{err}").contains("entry 2 of 'each' starts helper"),
+                    "{named}: {err}"
+                );
+                assert_eq!(policy.delegates_started().count(), 0, "{named}");
+            }
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+            policy
+                .before_delegate_or_wait(
+                    &argument("helper"),
+                    &argument("fix it"),
+                    None,
+                    choosing(None, None),
+                    None,
+                    None,
+                )
+                .expect("a call that chose nothing starts the worker's delegate");
         }
 
         /// AGENT-9, ROUTE-7. A call may name a model only from the names a person wrote before
@@ -33128,6 +33994,172 @@ five
             assert!(!said.contains("total_budget"), "{said}");
         }
 
+        /// DELEGATE-74. A delegate with a validation is given no goal: the one its definition
+        /// holds is left off, and a call that names one is refused with the form that is accepted.
+        ///
+        /// Rejects: a call's goal carried onto a validated delegate, which then ends on a judge's
+        /// word as well as the command's exit status, and a definition's goal carried the same way.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_validated_delegate_takes_no_goal() {
+            let definition = crate::delegate::Definition::from_file(
+                "builder",
+                "Builds.",
+                crate::delegate::Kind::Worker,
+                None,
+                "Build it.",
+                "",
+            )
+            .with_checkout()
+            .with_goal("the file exists")
+            .with_validation(
+                crate::delegate::Validation::new("test -f done.txt", 2).expect("a validation"),
+            );
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(definition);
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+
+            let goal = argument("the file exists");
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("builder"),
+                    &argument("build"),
+                    None,
+                    DelegateChoices {
+                        goal: Some(&goal),
+                        ..DelegateChoices::default()
+                    },
+                    None,
+                    None,
+                )
+                .expect_err("a validated delegate is judged by its command")
+                .denial;
+            assert_eq!(refused.principle, Principle::Capability);
+            assert!(format!("{refused}").contains("leave goal out"), "{refused}");
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refusal took a number"
+            );
+
+            let spec = policy
+                .before_delegate_or_wait(
+                    &argument("builder"),
+                    &argument("build"),
+                    None,
+                    DelegateChoices::default(),
+                    None,
+                    None,
+                )
+                .expect("started without a goal");
+            assert_eq!(spec.goal(), None);
+            assert!(spec.validation().is_some());
+        }
+
+        /// DELEGATE-75. A validated delegate whose `tools:` line runs no program is lent `run` for
+        /// the driver's call of its validation line and for nothing else: neither it nor a delegate
+        /// it starts holds it, and a delegate that validates nothing is lent nothing.
+        ///
+        /// Rejects: a validation line refused for a capability the definition's `tools:` line left
+        /// out, the capability given to the delegate and so to whatever it starts, one still held
+        /// after the call, and one lent by a run that holds none.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_validation_line_alone_is_lent_a_run_the_tools_line_left_out() {
+            let definition = || {
+                crate::delegate::Definition::from_file(
+                    "builder",
+                    "Builds.",
+                    crate::delegate::Kind::Worker,
+                    Some(vec!["read_file".to_string(), "edit_file".to_string()]),
+                    "Build it.",
+                    "",
+                )
+                .with_checkout()
+            };
+            let validated = definition().with_validation(
+                crate::delegate::Validation::new("test -f done.txt", 2).expect("a validation"),
+            );
+            let spawned = |policy: &mut Policy<'_, RecordingSink>| {
+                policy
+                    .before_delegate_or_wait(
+                        &argument("builder"),
+                        &argument("build"),
+                        None,
+                        DelegateChoices::default(),
+                        None,
+                        None,
+                    )
+                    .expect("started")
+            };
+            let held_during = |spec: &crate::delegate::DelegateSpec| {
+                let mut sink = RecordingSink::new();
+                let mut inner = Policy::begin(
+                    routing_with("task", "build it"),
+                    ReleasePlan::new(),
+                    spec.capabilities().clone(),
+                    &mut sink,
+                )
+                .expect("begins")
+                .within(spec);
+                assert!(!inner.holds_capability(Capability::ShellExec));
+                let during = inner.during_the_validation_line(|inner| {
+                    inner.holds_capability(Capability::ShellExec)
+                });
+                assert!(!inner.holds_capability(Capability::ShellExec));
+                during
+            };
+
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(validated.clone());
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+            let spec = spawned(&mut policy);
+            assert!(!spec.capabilities().contains(&Capability::ShellExec));
+            assert!(
+                spec.validation_call_holds()
+                    .contains(&Capability::ShellExec)
+            );
+            assert!(held_during(&spec));
+
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(definition());
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+            let spec = spawned(&mut policy);
+            assert!(
+                !spec
+                    .validation_call_holds()
+                    .contains(&Capability::ShellExec)
+            );
+            assert!(!held_during(&spec));
+
+            let mut definitions = crate::delegate::Definitions::default();
+            definitions.insert(validated);
+            let mut sink = RecordingSink::new();
+            let mut policy = Policy::begin(
+                routing_with("task", "build it"),
+                ReleasePlan::new(),
+                crate::capability::CapabilitySet::from_iter([
+                    Capability::FileRead,
+                    Capability::FileWrite,
+                ]),
+                &mut sink,
+            )
+            .expect("begins");
+            policy.install_delegates(definitions);
+            let spec = spawned(&mut policy);
+            assert!(
+                !spec
+                    .validation_call_holds()
+                    .contains(&Capability::ShellExec)
+            );
+        }
+
         /// DELEGATE-66, DELEGATE-70. A goal for a definition that gives its answer a shape is
         /// refused with the form that is accepted and takes no number, and the same definition
         /// started without a goal still starts. Rejects: a gate that carries a goal onto a
@@ -33234,6 +34266,427 @@ five
                 policy.delegates_started().count(),
                 0,
                 "a refused figure took a number"
+            );
+        }
+
+        /// AGENT-5. A figure an entry of `each` names for itself is checked with the first
+        /// delegate, so a private figure in a later entry starts none, and the refusal names the
+        /// entry by its position. Rejects: a gate that reads only the gated delegate's figure, so
+        /// the delegates before the private entry start, and a refusal that does not say which
+        /// entry named it.
+        #[test]
+        fn a_private_budget_in_an_entry_refuses_the_call_naming_the_entry() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let public = Labelled::new(5_000, Label::untrusted_public());
+            let private = Labelled::new(7_000, Label::untrusted_private());
+            let entries = [Some(public.clone()), Some(private)];
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        budgets_of_the_entries: &entries,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| refusal.denial);
+            assert_eq!(
+                refused.as_ref().map(|denial| &denial.principle),
+                Some(&Principle::Confinement),
+                "a private figure in a later entry must refuse the first"
+            );
+            let said = refused
+                .map(|denial| format!("{denial}"))
+                .unwrap_or_default();
+            assert!(said.contains("entry 2 of 'each'"), "{said}");
+            assert!(said.contains("budget"), "{said}");
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refused figure took a number"
+            );
+        }
+
+        /// AGENT-5, ADDRESS-14, DELEGATE-3. A definition kept for a person, named by a later entry
+        /// or by the call's kind that an entry inherits, is refused before any delegate starts,
+        /// with the refusal the kind asked about gets: the kinds a planner may start, with the
+        /// one kept for a planner and without the one kept for a person, and the line on
+        /// definitions written during the turn. Rejects: a
+        /// pre-check that looks names up in every definition, which lets the first delegate start
+        /// and refuses the second, and one that lists a definition kept for a person or leaves out
+        /// the closing line.
+        #[test]
+        fn a_kind_kept_for_a_person_in_an_entry_or_the_call_is_refused_before_any_starts() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let mut definitions = crate::delegate::Definitions::default();
+            for (name, by_person, by_planner) in
+                [("person-only", true, false), ("planner-only", false, true)]
+            {
+                definitions.insert(
+                    crate::delegate::Definition::from_file(
+                        name,
+                        "d",
+                        Kind::Reader,
+                        None,
+                        "",
+                        format!(".bravebot/agents/{name}.md"),
+                    )
+                    .startable_by(by_person, by_planner),
+                );
+            }
+            policy.install_delegates(definitions);
+            let public = |name: &str| Labelled::new(name.to_string(), Label::untrusted_public());
+
+            let in_an_entry = [Some(public("planner-only")), Some(public("person-only"))];
+            let inherited = [Some(public("planner-only")), None];
+            let person_only = public("person-only");
+            for (kinds, call, wanted) in [
+                (
+                    &in_an_entry,
+                    None,
+                    "entry 2 of 'each' names no kind of delegate called 'person-only'",
+                ),
+                (
+                    &inherited,
+                    Some(&person_only),
+                    "there is no kind of delegate called 'person-only'",
+                ),
+            ] {
+                let said = policy
+                    .before_delegate_or_wait(
+                        &argument("planner-only"),
+                        &argument("fix it"),
+                        None,
+                        DelegateChoices {
+                            kind_of_the_call: call,
+                            kinds_of_the_entries: kinds,
+                            ..choosing(None, None)
+                        },
+                        None,
+                        None,
+                    )
+                    .err()
+                    .map(|refusal| format!("{}", refusal.denial))
+                    .unwrap_or_default();
+                assert!(said.contains(wanted), "{said}");
+                assert!(said.contains(super::super::NEXT_TURN), "{said}");
+                let listed: Vec<&str> = said
+                    .split("the kinds are ")
+                    .nth(1)
+                    .and_then(|rest| rest.split(';').next())
+                    .unwrap_or_default()
+                    .split(", ")
+                    .collect();
+                assert!(listed.contains(&"planner-only"), "{said}");
+                assert!(!listed.contains(&"person-only"), "{said}");
+                assert_eq!(
+                    policy.delegates_started().count(),
+                    0,
+                    "a refused kind took a number"
+                );
+            }
+        }
+
+        /// AGENT-5, AGENT-12. With a goal, a later entry whose definition gives its answer a
+        /// shape, by its own kind or by the call's kind it inherits, is refused before any
+        /// delegate starts, naming the entry. Rejects: a gate that compares the goal with the
+        /// definition of the delegate asked about only, which starts the first entry and refuses
+        /// the second.
+        #[test]
+        fn a_goal_with_a_later_entry_whose_definition_has_an_answer_shape_starts_none() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(goal_definitions());
+            let public = |name: &str| Labelled::new(name.to_string(), Label::untrusted_public());
+            let goal = argument("every test passes");
+            let own = [Some(public("auditor")), Some(public("shaper"))];
+            let inherited = [Some(public("auditor")), None];
+            let shaper = public("shaper");
+            for (kinds, call) in [(&own, None), (&inherited, Some(&shaper))] {
+                let said = policy
+                    .before_delegate_or_wait(
+                        &argument("auditor"),
+                        &argument("fix it"),
+                        None,
+                        DelegateChoices {
+                            kind_of_the_call: call,
+                            kinds_of_the_entries: kinds,
+                            ..goaling(&goal)
+                        },
+                        None,
+                        None,
+                    )
+                    .err()
+                    .map(|refusal| format!("{}", refusal.denial))
+                    .unwrap_or_default();
+                assert!(
+                    said.contains("entry 2 of 'each' starts shaper")
+                        && said.contains("takes no goal"),
+                    "{said}"
+                );
+                assert_eq!(
+                    policy.delegates_started().count(),
+                    0,
+                    "a refused goal took a number"
+                );
+            }
+        }
+
+        /// AGENT-5, DELEGATE-74. With a goal, a later entry whose definition validates its work
+        /// with a command is refused before any delegate starts, naming the entry. Rejects: a
+        /// gate that asks only the definition of the delegate asked about, which starts the
+        /// first entry and refuses the second.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_goal_with_a_later_entry_whose_definition_validates_its_work_starts_none() {
+            let mut definitions = goal_definitions();
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "prover",
+                    "builds and is validated",
+                    Kind::Worker,
+                    None,
+                    "",
+                    ".bravebot/agents/prover.md",
+                )
+                .with_checkout()
+                .with_validation(
+                    crate::delegate::Validation::new("test -f done.txt", 2).expect("a validation"),
+                ),
+            );
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+            let goal = argument("every test passes");
+            let kinds = [Some(argument("auditor")), Some(argument("prover"))];
+            let said = policy
+                .before_delegate_or_wait(
+                    &argument("auditor"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        kinds_of_the_entries: &kinds,
+                        ..goaling(&goal)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| format!("{}", refusal.denial))
+                .unwrap_or_default();
+            assert!(
+                said.contains("entry 2 of 'each' starts prover") && said.contains("takes no goal"),
+                "{said}"
+            );
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refused goal took a number"
+            );
+        }
+
+        /// AGENT-5. An entry of `each` whose kind is private is refused at the gate, even when it
+        /// is a later entry and the delegate asked about names a public kind, and the refusal
+        /// names the entry by its position. Rejects: a gate that reads only the delegate's own
+        /// kind, one that passes a private kind an entry names, and a refusal without the entry.
+        #[test]
+        fn an_entry_whose_kind_is_private_is_refused_naming_the_entry() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let public = Labelled::new("worker".to_string(), Label::untrusted_public());
+            let private = Labelled::new("reader".to_string(), Label::untrusted_private());
+            let kinds = [Some(public), Some(private)];
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        kinds_of_the_entries: &kinds,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| refusal.denial);
+            assert_eq!(
+                refused.as_ref().map(|denial| &denial.principle),
+                Some(&Principle::Confinement),
+                "a private kind in an entry must refuse the call"
+            );
+            let said = refused
+                .map(|denial| format!("{denial}"))
+                .unwrap_or_default();
+            assert!(said.contains("kind of entry 2 of 'each'"), "{said}");
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refused kind took a number"
+            );
+        }
+
+        /// AGENT-5. The kind of the call is what entries without a kind of their own start as, so
+        /// the gate compares it when any entry inherits it, though the delegate asked about is an
+        /// entry naming a good kind of its own, and the refusal names the kind. Rejects: a gate
+        /// that reads only the delegate's own kind and the entries' kinds, which starts the first
+        /// and refuses the entry that inherits.
+        #[test]
+        fn an_unoffered_kind_of_the_call_inherited_by_an_entry_is_refused_before_any_starts() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let own = Labelled::new("worker".to_string(), Label::untrusted_public());
+            let kinds = [Some(own), None];
+            let unoffered = Labelled::new("nonesuch".to_string(), Label::untrusted_public());
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        kind_of_the_call: Some(&unoffered),
+                        kinds_of_the_entries: &kinds,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| refusal.denial);
+            assert_eq!(
+                refused.as_ref().map(|denial| &denial.principle),
+                Some(&Principle::Capability),
+                "an unoffered kind an entry inherits must refuse the call"
+            );
+            let said = refused
+                .map(|denial| format!("{denial}"))
+                .unwrap_or_default();
+            assert!(said.contains("'nonesuch'"), "{said}");
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refused kind took a number"
+            );
+
+            // The same call where every entry names a kind never uses the call's, so it is not
+            // compared and the call goes on.
+            let kinds = [
+                Some(Labelled::new(
+                    "worker".to_string(),
+                    Label::untrusted_public(),
+                )),
+                Some(Labelled::new(
+                    "worker".to_string(),
+                    Label::untrusted_public(),
+                )),
+            ];
+            let allowed = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        kind_of_the_call: Some(&unoffered),
+                        kinds_of_the_entries: &kinds,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| refusal.denial);
+            assert_eq!(
+                allowed.map(|denial| format!("{denial}")),
+                None,
+                "no entry inherits the call's kind"
+            );
+        }
+
+        /// AGENT-5. A private kind of the call that an entry inherits is refused as `kind`, and
+        /// nothing starts, even where the delegate asked about names a public kind of its own.
+        #[test]
+        fn a_private_kind_of_the_call_inherited_by_an_entry_is_refused_before_any_starts() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let own = Labelled::new("worker".to_string(), Label::untrusted_public());
+            let kinds = [Some(own), None];
+            let private = Labelled::new("reader".to_string(), Label::untrusted_private());
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        kind_of_the_call: Some(&private),
+                        kinds_of_the_entries: &kinds,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| refusal.denial);
+            assert_eq!(
+                refused.as_ref().map(|denial| &denial.principle),
+                Some(&Principle::Confinement),
+                "a private kind an entry inherits must refuse the call"
+            );
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refused kind took a number"
+            );
+        }
+
+        /// AGENT-5. A model an entry of `each` names that a call may not name is refused at the
+        /// gate, naming the entry by its position and listing the names, and nothing starts.
+        /// Rejects: a gate that passes an entry's model unchecked, and a refusal that does not say
+        /// which entry named it.
+        #[test]
+        fn an_entry_naming_an_unlisted_model_is_refused_naming_the_entry() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_model_names(vec!["opus".to_string()]);
+            let listed = Labelled::new("opus".to_string(), Label::untrusted_public());
+            let unlisted = Labelled::new("gpt-9".to_string(), Label::untrusted_public());
+            let models = [Some(listed), Some(unlisted)];
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument("worker"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        models_of_the_entries: &models,
+                        ..choosing(None, None)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| refusal.denial);
+            assert_eq!(
+                refused.as_ref().map(|denial| &denial.principle),
+                Some(&Principle::Capability),
+                "an unlisted model in an entry must refuse the call"
+            );
+            let said = refused
+                .map(|denial| format!("{denial}"))
+                .unwrap_or_default();
+            assert!(
+                said.contains("entry 2 of 'each'") && said.contains("'gpt-9'"),
+                "{said}"
+            );
+            assert!(said.contains("opus"), "the names are not listed: {said}");
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refused model took a number"
             );
         }
 
@@ -33562,6 +35015,27 @@ five
                 )
                 .unwrap_err();
             assert_eq!(err.principle, Principle::IntegrityGate);
+        }
+
+        /// DELEGATE-2 and DELEGATE-77. The reviewer of validated work is approved by the gate any
+        /// delegate is, so a run that has met something untrusted gets none.
+        ///
+        /// Rejects a reviewer minted past the integrity gate because the driver chose its kind.
+        #[test]
+        fn an_untrusted_run_is_approved_no_reviewer() {
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink).resuming(Integrity::Untrusted);
+            let refused = policy
+                .before_delegate_or_wait(
+                    &argument(crate::delegate::Kind::Checker.as_str()),
+                    &argument("review it"),
+                    None,
+                    DelegateChoices::default(),
+                    None,
+                    None,
+                )
+                .unwrap_err();
+            assert_eq!(refused.denial.principle, Principle::IntegrityGate);
         }
 
         /// DELEGATE-29. The trail names which bound ended the run: the token budget, the round
@@ -35996,7 +37470,7 @@ five
         use crate::delegate::{ADDRESSED, Definition, Definitions, Kind};
 
         /// Every tool name a turn might be offered that the tests below turn on.
-        const OFFERED: [&str; 21] = [
+        const OFFERED: [&str; 22] = [
             "team_board",
             "read_file",
             "list_files",
@@ -36014,6 +37488,7 @@ five
             "image_generate",
             "vet_content",
             "remember",
+            "remember_ctr",
             "recall",
             "propose_rule",
             "set_link",
@@ -36057,6 +37532,7 @@ five
                         "image_generate",
                         "vet_content",
                         "remember",
+                        "remember_ctr",
                         "recall",
                         "propose_rule",
                         "set_link",

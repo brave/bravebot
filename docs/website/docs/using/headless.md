@@ -294,6 +294,14 @@ and the answers.
 with no model anywhere in the control path. [Plan first, then execute](manifest-mode.md) covers how
 a plan is put to you, what a plan cannot use, and what comes back.
 
+## Running a stored plan
+
+`bravebot --recipe tidy note=notes.md` runs a [recipe](./recipes.md) in place of a planned run. It
+refuses piped input, `--file` and `--session-ref`, and it asks for no input: a missing one is
+refused. The plan still needs a person's yes, read from a terminal, so a run with no terminal stops
+before its first step. `--dangerously-skip-permissions` is the exception: it approves the plan
+unasked, so the steps run with no terminal and nobody sees them first.
+
 ## Which model a run asks for
 
 A run with no flag asks for the model a session opening in the same directory would: a `model` key
@@ -392,6 +400,7 @@ the wrong thing to search for.
 | `--trust-input-lines` | treat those lines as your own words and not a program's |
 | `--approve-input-lines` | let the program sending those lines approve or decline each write, run or fetch |
 | `--output-schema <path>` | hold the reply to a JSON Schema; a reply off it ends on status 6, one that conforms is also `structured` under `--json` |
+| `--output-repair <0\|1>` | allow one request, with no tools, to rewrite a reply that is off the schema; default 0 |
 | `--goal <condition>` | keep working until a judge says the condition holds; a condition that never does ends on status 7 |
 | `--max-rounds <n>` | stop the run when the agent asks for a round of tool calls past this many; ends on status 8 |
 | `--max-tokens <n>` | stop the run before a request once this many tokens are spent; ends on status 8, as does a run that answers on a last request without tools because it was about to pass it |

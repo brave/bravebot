@@ -110,6 +110,8 @@ pub(super) fn arming_under(task: &Task, watch_file_allowed: bool) -> crate::watc
 ///
 /// `offers_web_search` is whether a variable `webSearch.env` names holds text or a key file is
 /// configured, which is what puts `web_search` on the planner's list (WEBSEARCH-4).
+///
+/// `ctr` is [`keeps_ctr`]'s answer for the turn, which puts `remember_ctr` on it (CTR-2).
 #[expect(
     clippy::too_many_arguments,
     reason = "each argument is a value the turn has already resolved, and turn.rs is its only caller"
@@ -124,6 +126,7 @@ pub(super) fn offered_tools<S: Sink>(
     arming: crate::watch::Arming,
     policy: &mut Policy<'_, S>,
     offers_web_search: bool,
+    ctr: bool,
 ) -> Result<(Option<Addressed>, Vec<Tool>), Denial> {
     let Some(spec) = &task.delegate else {
         // What the command line took away is decided before the table is written, for the
@@ -145,6 +148,7 @@ pub(super) fn offered_tools<S: Sink>(
             running,
             policy.swarm(),
             &policy.pool_names(),
+            ctr,
         );
         let names: Vec<&str> = offered
             .iter()
@@ -179,6 +183,7 @@ pub(super) fn offered_tools<S: Sink>(
                     running,
                     policy.swarm(),
                     &policy.pool_names(),
+                    ctr,
                 );
             }
             offered.retain(|tool| addressed.tools().contains(&tool.function.name));
@@ -187,21 +192,7 @@ pub(super) fn offered_tools<S: Sink>(
     };
     if let Some(inherited) = &task.inherited {
         let mut offered = inherited.tools.clone();
-        // The inherited list is the parent's own, so it may hold `need_input` where the parent was
-        // offered it. It is taken out, and given back only to a definition that names it and whose
-        // parent can answer with `job_output` (DELEGATE-72).
-        let names_need_input = spec
-            .tools()
-            .is_some_and(|named| named.iter().any(|tool| tool == "need_input"));
-        offered.retain(|tool| tool.function.name != "need_input");
-        // A command line's `--tools` that leaves `need_input` out takes it away here as it does on
-        // every other list (DELEGATE-35), so the delegate is not offered a tool dispatch refuses.
-        if names_need_input
-            && inherited.parent_may_answer
-            && bravebot_core::tool_set::allows("need_input")
-        {
-            tools::offer_need_input(&mut offered);
-        }
+        inherit_need_input(&mut offered, spec, inherited.parent_may_answer);
         return Ok((None, offered));
     }
     let mut offered = tools::for_delegate(
@@ -215,6 +206,18 @@ pub(super) fn offered_tools<S: Sink>(
     }
     without_processor_tools(task, &mut offered);
     Ok((None, offered))
+}
+
+/// Whether this turn keeps condition records: the person's settings turn them on, and the turn is
+/// their own planner's, neither a delegate's nor a definition's run (CTR-2).
+pub(super) fn keeps_ctr(setting: bool, task: &Task) -> bool {
+    setting && task.delegate.is_none() && task.addressing.is_none()
+}
+
+/// Whether this turn notes failed checks and offers approved procedure records (PROCMEM-1), under
+/// the same terms as condition records.
+pub(super) fn keeps_procedures(setting: bool, task: &Task) -> bool {
+    setting && task.delegate.is_none() && task.addressing.is_none()
 }
 
 /// The planner's list: what `for_planner` offers, then each tool the turn adds, then what the
@@ -239,6 +242,7 @@ fn planner_table(
     running: tools::Running,
     swarm: bool,
     pools: &[String],
+    ctr: bool,
 ) -> Vec<Tool> {
     let mut offered = tools::for_planner(scheduling, arming, reached, task.deadlines, running);
     if advisor {
@@ -248,6 +252,9 @@ fn planner_table(
         tools::offer_image_generate(&mut offered);
     }
     tools::offer_remember(&mut offered);
+    if ctr {
+        tools::offer_remember_ctr(&mut offered);
+    }
     tools::offer_propose_rule(&mut offered);
     if tools::keeps_links(task.keeps_links) && task.delegate.is_none() {
         tools::offer_set_link(&mut offered);
@@ -263,11 +270,13 @@ fn planner_table(
     // planner that cannot use it is not offered it (DELEGATE-36, TEAMBOARD-4). From the person's
     // settings and the definitions, never content.
     if swarm && !reached.for_a_planner().is_empty() {
+        // Without the definitions that run another program's agent, which no task can be
+        // (WORKER-9).
         let kinds: Vec<String> = reached
             .for_a_planner()
-            .names()
-            .into_iter()
-            .map(str::to_string)
+            .iter()
+            .filter(|definition| definition.worker().is_none())
+            .map(|definition| definition.name().to_string())
             .collect();
         tools::offer_team_board(&mut offered, &kinds, pools);
     }
@@ -290,6 +299,64 @@ const QUARANTINE_TOOLS: [&str; 3] = ["vet_content", "read_output", "spawn_proces
 fn without_processor_tools(task: &Task, offered: &mut Vec<Tool>) {
     if task.quarantine_off {
         offered.retain(|tool| !QUARANTINE_TOOLS.contains(&tool.function.name.as_str()));
+    }
+}
+
+/// The built-ins outside the core list that a turn offers in full rather than holding back for
+/// `load_tool` (TOOL-8). A name a definition's `tools:` line or `--tools` named is offered in full,
+/// since a person wrote it. A tick of a self-paced loop is asked by its preamble and by the `loop`
+/// skill to call `schedule_next` on every tick, so that tick is offered it in full. A turn in plan
+/// mode is asked by its preamble to call `propose_plan` once the plan is settled (MODE-14), so that
+/// turn is offered it in full. Decided by those lines, the scheduling mode and the permission mode,
+/// and by nothing a file, a result or a server holds.
+pub(super) fn named_in_full(
+    task: &Task,
+    delegates: &Definitions,
+    addressed: Option<&Addressed>,
+    scheduling: tools::Scheduling,
+) -> Vec<String> {
+    match (&task.delegate, addressed) {
+        (Some(spec), _) => spec.tools().map(<[String]>::to_vec),
+        (None, Some(addressed)) => delegates
+            .get(addressed.name())
+            .and_then(bravebot_core::delegate::Definition::tools)
+            .map(<[String]>::to_vec),
+        (None, None) => None,
+    }
+    .into_iter()
+    .flatten()
+    .chain(
+        bravebot_core::tool_set::settled()
+            .only
+            .into_iter()
+            .flatten(),
+    )
+    .chain(
+        matches!(scheduling, tools::Scheduling::PacingALoop).then(|| "schedule_next".to_string()),
+    )
+    .chain(
+        (task.permission_mode.get() == crate::PermissionMode::Plan)
+            .then(|| "propose_plan".to_string()),
+    )
+    .collect()
+}
+
+/// `need_input` on a list a delegate inherited, which is its parent's own and so may hold it where
+/// the parent was offered it. It is taken out, and given back only to a definition that names it and
+/// whose parent can answer with `job_output` (DELEGATE-72).
+pub(super) fn inherit_need_input(
+    offered: &mut Vec<Tool>,
+    spec: &bravebot_core::delegate::DelegateSpec,
+    parent_may_answer: bool,
+) {
+    let names_need_input = spec
+        .tools()
+        .is_some_and(|named| named.iter().any(|tool| tool == "need_input"));
+    offered.retain(|tool| tool.function.name != "need_input");
+    // A command line's `--tools` that leaves `need_input` out takes it away here as it does on
+    // every other list (DELEGATE-35), so the delegate is not offered a tool dispatch refuses.
+    if names_need_input && parent_may_answer && bravebot_core::tool_set::allows("need_input") {
+        tools::offer_need_input(offered);
     }
 }
 
@@ -503,7 +570,7 @@ pub(super) fn system_prompt(
     processors: crate::delegate::Processors,
     beside: crate::tools::Beside,
     may_ask: bool,
-    memory: impl Fn(bool, &str) -> String,
+    memory: impl Fn(bool, bool, &str) -> String,
 ) -> Prompt {
     let mode = started_in.instruction().unwrap_or_default();
     if let (Some(_), Some(inherited)) = (&task.delegate, &task.inherited) {
@@ -517,7 +584,7 @@ pub(super) fn system_prompt(
                 crate::delegate::prompt_for_asking(
                     spec.capabilities(),
                     spec.prompt(),
-                    &memory(spec.keeps_memory(), spec.definition()),
+                    &memory(spec.keeps_memory(), spec.keeps_records(), spec.definition()),
                     delegate_may_delegate(spec, delegates),
                     processors,
                     spec.budget().is_some(),
@@ -577,7 +644,11 @@ pub(super) fn system_prompt(
                     Provenance::Trusted("agent definition"),
                     crate::delegate::addressed_prompt(
                         addressed,
-                        &memory(addressed.keeps_memory(), addressed.name()),
+                        &memory(
+                            addressed.keeps_memory(),
+                            addressed.keeps_records(),
+                            addressed.name(),
+                        ),
                         processors,
                     ),
                 );

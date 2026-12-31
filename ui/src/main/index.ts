@@ -662,6 +662,7 @@ const ALLOWED = new Set([
   'trust.reply',
   'rules.reply',
   'folder.reply',
+  'shared-skills.reply',
   'permissions.list',
   'permissions.check',
   'permissions.revoke',

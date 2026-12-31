@@ -5,6 +5,7 @@
 use crate::continued;
 use crate::flags::{OTHER_STARTS, TASK_FLAGS, flag_named, is_a_value};
 use bravebot_agent::Mode;
+use bravebot_agent::recipe;
 use bravebot_agent::turn::{MAX_TOOL_ROUNDS, RunLimits, SystemPrompts};
 use bravebot_i18n::t;
 
@@ -45,6 +46,9 @@ pub(crate) fn prompt_to_open_on(
 #[derive(Debug)]
 pub(crate) struct Invocation {
     pub(crate) prompt: String,
+    /// The stored recipe the line named with `--recipe`, with its input values. `prompt` is then
+    /// its name and those values, and `mode` is manifest.
+    pub(crate) recipe: Option<recipe::Request>,
     pub(crate) files: Vec<String>,
     /// The past sessions of this directory named with `--session-ref`, by id (NAME-10).
     pub(crate) session_refs: Vec<String>,
@@ -77,9 +81,14 @@ pub(crate) struct Invocation {
     pub(crate) resume: Option<continued::Resume>,
     /// The file holding the JSON Schema the reply must match (CLI-28).
     pub(crate) output_schema: Option<String>,
+    /// Whether `--output-repair 1` asked for the one repair request (CLI-48).
+    pub(crate) output_repair: bool,
     /// Each `--answer-shape name=path`: a delegate definition's name and the file holding the
     /// answer shape the person declares for it (CLI-45).
     pub(crate) answer_shapes: Vec<(String, String)>,
+    /// `--organization <name>`: the entry of the `organizations` setting this run is held to
+    /// (CLI-49).
+    pub(crate) organization: Option<String>,
     /// The condition the run works towards until a judge says it holds (CLI-35).
     pub(crate) goal: Option<String>,
     /// Whether stdin carries lines that start turns, steer them and answer their questions
@@ -172,12 +181,18 @@ pub(crate) fn background_choice(
 }
 
 /// Parse `<prompt> [--file path]... [--add-dir path]... [--mode name] [--model name]
-/// [--processor-model name] [--effort level] [--trace] [--json] [-p]`.
+/// [--processor-model name] [--effort level] [--trace] [--json] [-p]`, or in place of the prompt
+/// `--recipe name [input=value]...`.
 pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
     let mut prompt = String::new();
     let mut files = Vec::new();
     let mut session_refs: Vec<String> = Vec::new();
     let mut mode = Mode::default();
+    let mut mode_named = false;
+    let mut recipe_name: Option<String> = None;
+    // The words after the first one that is no flag or flag's value. A run of a recipe takes its
+    // inputs from them, and every other run refuses the first.
+    let mut further = Vec::new();
     let mut model = None;
     let mut advisor = None;
     let mut processor_model = None;
@@ -190,7 +205,9 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
     let mut stream = false;
     let mut resume = None;
     let mut output_schema = None;
+    let mut output_repair = false;
     let mut answer_shapes = Vec::new();
+    let mut organization = None;
     let mut goal = None;
     let mut input_lines = false;
     let mut trust_input_lines = false;
@@ -214,6 +231,7 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
             "--mode" => match args.get(index + 1).map(|name| name.parse::<Mode>()) {
                 Some(Ok(chosen)) => {
                     mode = chosen;
+                    mode_named = true;
                     index += 2;
                 }
                 Some(Err(complaint)) => return Err(complaint),
@@ -221,6 +239,16 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                     return Err(t!(cli_mode_needs_a_name, names = Mode::NAMES.join(", ")));
                 }
             },
+            // A second one is refused rather than replacing the first, which would run a plan the
+            // line does not lead a reader to expect.
+            "--recipe" if recipe_name.is_none() => match args.get(index + 1) {
+                Some(name) if is_a_value(name) => {
+                    recipe_name = Some(name.clone());
+                    index += 2;
+                }
+                _ => return Err(t!(cli_recipe_needs_a_name).to_string()),
+            },
+            "--recipe" => return Err(t!(cli_unexpected_argument, argument = "--recipe")),
             "--model" => {
                 model = Some(model_name(args.get(index + 1))?);
                 index += 2;
@@ -305,6 +333,22 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                     index += 2;
                 }
                 _ => return Err(t!(cli_output_schema_needs_a_path).to_string()),
+            },
+            // None or one, and nothing else: the most repair requests a reply can get is fixed
+            // here, before anything is read (CLI-48).
+            "--output-repair" => match args.get(index + 1).map(|count| count.trim()) {
+                Some(count @ ("0" | "1")) => {
+                    output_repair = count == "1";
+                    index += 2;
+                }
+                _ => return Err(t!(cli_output_repair_needs_a_count).to_string()),
+            },
+            "--organization" => match args.get(index + 1) {
+                Some(name) if !name.trim().is_empty() && !name.starts_with('-') => {
+                    organization = Some(name.trim().to_string());
+                    index += 2;
+                }
+                _ => return Err(t!(cli_organization_needs_a_name).to_string()),
             },
             // Refused unless it is a name, `=` and a path, both non-blank, for the reason a blank
             // `--output-schema` is: a script that computed an empty variable asked for a shape and
@@ -421,11 +465,48 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
                 prompt = other.to_string();
                 index += 1;
             }
-            other => return Err(t!(cli_unexpected_argument, argument = other)),
+            other => {
+                further.push(other.to_string());
+                index += 1;
+            }
         }
     }
 
+    let recipe = match recipe_name {
+        None => {
+            if let Some(other) = further.first() {
+                return Err(t!(cli_unexpected_argument, argument = other.as_str()));
+            }
+            None
+        }
+        // The inputs are the person's words on this line and nothing else: no pipe and no file
+        // reaches them (RECIPE-7).
+        Some(name) => {
+            if mode_named && mode != Mode::Manifest {
+                return Err(t!(cli_recipe_is_a_manifest_run).to_string());
+            }
+            // A recipe asks no planner, so an attached file or session would be read and reach
+            // nothing.
+            let attached = (!files.is_empty())
+                .then_some("--file")
+                .or_else(|| (!session_refs.is_empty()).then_some("--session-ref"));
+            if let Some(flag) = attached {
+                return Err(t!(cli_not_with_a_recipe, flag = flag));
+            }
+            mode = Mode::Manifest;
+            let words: Vec<String> = std::iter::once(std::mem::take(&mut prompt))
+                .filter(|word| !word.is_empty())
+                .chain(further)
+                .collect();
+            let request =
+                recipe::Request::parse(&name, &words).map_err(|refused| refused.to_string())?;
+            prompt = request.line();
+            Some(request)
+        }
+    };
+
     Ok(Invocation {
+        recipe,
         prompt,
         files,
         session_refs,
@@ -442,7 +523,9 @@ pub(crate) fn parse_invocation(args: &[String]) -> Result<Invocation, String> {
         stream,
         resume,
         output_schema,
+        output_repair,
         answer_shapes,
+        organization,
         goal,
         input_lines,
         trust_input_lines,
@@ -464,12 +547,71 @@ pub(crate) struct Given {
     pub(crate) advisor: bool,
     pub(crate) output_schema: bool,
     pub(crate) answer_shapes: bool,
+    pub(crate) organization: bool,
     pub(crate) goal: bool,
 }
 
+/// The sentence refusing `--organization` beside a flag that would leave part of its run unmeasured
+/// (CLI-49): `--goal`, whose judge is asked outside the turn the record covers,
+/// `--output-repair 1`, whose request is made after that turn, and `--input-format lines`, which
+/// runs more than one turn.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "each parameter is one flag's presence, named at the one call site"
+)]
+pub(crate) fn organization_conflict(
+    organization: bool,
+    goal: bool,
+    output_repair: bool,
+    input_lines: bool,
+) -> Option<String> {
+    if !organization {
+        return None;
+    }
+    [
+        (goal, "--goal"),
+        (output_repair, "--output-repair 1"),
+        (input_lines, "--input-format lines"),
+    ]
+    .into_iter()
+    .find(|(given, _)| *given)
+    .map(|(_, flag)| t!(cli_organization_not_with, flag = flag))
+}
+
+/// The sentence refusing `--organization` for a run that works under the definition `agent`,
+/// whether `--agent`, the `agent` setting or the record it continues named it (CLI-49). That
+/// definition is the run itself and not one of its delegates, so the organization would not describe
+/// what ran.
+pub(crate) fn organization_beside_a_definition(
+    organization: bool,
+    agent: Option<&str>,
+) -> Option<String> {
+    let name = agent.filter(|_| organization)?;
+    Some(t!(cli_organization_not_under_a_definition, name = name))
+}
+
+/// The organization `name` selects from the person's settings, or the sentence refusing the run: a
+/// name a record cannot hold, no entry goes by that name, or the entry cannot be used (CLI-49).
+pub(crate) fn chosen_organization(
+    organizations: &std::collections::BTreeMap<String, Option<bravebot_config::Organization>>,
+    name: &str,
+) -> Result<bravebot_config::Organization, String> {
+    // The record is read back under the rule every word of a confirmation passes, and a name that
+    // rule refuses would be written and then read as no organization (DELEGATE-83).
+    if bravebot_session::recorded::word(name).is_none() {
+        let most = bravebot_session::recorded::LONGEST_WORD;
+        return Err(t!(cli_organization_name_unrecordable, most = most));
+    }
+    match organizations.get(name) {
+        Some(Some(organization)) => Ok(organization.clone()),
+        Some(None) => Err(t!(cli_organization_unusable, name = name)),
+        None => Err(t!(cli_organization_unknown, name = name)),
+    }
+}
+
 /// The first of the flags a manifest run cannot take that this invocation gave, as the sentence that
-/// refuses it, in the order the checks run: agent, advisor, output schema, answer shapes, goal,
-/// tools, system prompts, resume. `None` for any other mode.
+/// refuses it, in the order the checks run: agent, advisor, output schema, answer shapes,
+/// organization, goal, tools, system prompts, resume. `None` for any other mode.
 pub(crate) fn manifest_conflict(
     mode: Mode,
     given: Given,
@@ -499,6 +641,11 @@ pub(crate) fn manifest_conflict(
     // so a shape declared for a definition's answer would be taken and hold nothing (CLI-45).
     if given.answer_shapes {
         return Some(t!(cli_answer_shape_not_with_a_manifest).to_string());
+    }
+    // A manifest run is planned once and starts no delegate from the set an organization narrows,
+    // so the run would be recorded as an organization it was not (CLI-49).
+    if given.organization {
+        return Some(t!(cli_organization_not_with_a_manifest).to_string());
     }
     // A manifest run is planned once and run from the plan, so there is no conversation to send
     // the work back into when a judge says the condition is not met.

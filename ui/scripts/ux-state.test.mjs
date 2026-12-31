@@ -833,8 +833,9 @@ test('Send is allowed once the trust question has been answered', () => {
 test('submit lists every field it tests', () => {
   const source = readFileSync('src/renderer/use-turn.ts', 'utf8')
   const body = source.slice(source.indexOf('const submit = useCallback('))
-  const deps = body.slice(0, body.indexOf('\n  }, [')+ 200).match(/\n  \}, \[([^\]]*)\]/)[1]
+  const deps = body.match(/\n  \}, \[([^\]]*)\]/)[1]
   assert.match(deps, /live\?\.askingTrust/, 'submit must depend on live?.askingTrust')
+  assert.match(deps, /live\?\.sharedSkillsQuestion/, 'submit must depend on live?.sharedSkillsQuestion')
   assert.match(deps, /live\?\.running/, 'submit must depend on live?.running')
 })
 
@@ -868,11 +869,11 @@ test('settledBy lands each field the bridge settled unchanged, and gives null fo
   const rules = [{ path: '/d', integrity: 'high' }]
   assert.deepEqual(
     settledBy({ remembered: kept, keeping: '/k', shownKeeping: '~/k', confinedLines: 'also', autoVetting: true, permissionMode: 'plan', bypassReachable: true, sandboxMode: 'off', settingsRules: rules }),
-    { rulesQuestion: null, folderQuestion: null, foldersRefused: [], keepingTrust: '/k', shownKeepingTrust: '~/k', confinedLinesNotice: 'also', trustRemembered: kept, autoVetting: true, permissionMode: 'plan', bypassReachable: true, sandboxMode: 'off', rules },
+    { rulesQuestion: null, folderQuestion: null, sharedSkillsQuestion: null, foldersRefused: [], keepingTrust: '/k', shownKeepingTrust: '~/k', confinedLinesNotice: 'also', trustRemembered: kept, autoVetting: true, permissionMode: 'plan', bypassReachable: true, sandboxMode: 'off', rules },
   )
   assert.deepEqual(
     settledBy({ autoVetting: false, permissionMode: 'ask', sandboxMode: 'on' }),
-    { rulesQuestion: null, folderQuestion: null, foldersRefused: [], keepingTrust: null, shownKeepingTrust: null, confinedLinesNotice: null, trustRemembered: null, autoVetting: false, permissionMode: 'ask', bypassReachable: false, sandboxMode: 'on', rules: null },
+    { rulesQuestion: null, folderQuestion: null, sharedSkillsQuestion: null, foldersRefused: [], keepingTrust: null, shownKeepingTrust: null, confinedLinesNotice: null, trustRemembered: null, autoVetting: false, permissionMode: 'ask', bypassReachable: false, sandboxMode: 'on', rules: null },
   )
   // The questions asked after trust, and the folders a bypass opened, land as the bridge put them.
   const question = { request: 3, rules: [], grantedBefore: [], keeping: null, shownKeeping: null }

@@ -22,8 +22,8 @@
 use bravebot_agent::confirm::{
     CallDecision, Confirmer, Decision, ExposureRequest, FetchRequest, HookRequest, HostRequest,
     ManifestRequest, McpCallRequest, MoveRequest, OutputRequest, PathRequest, RunDecision,
-    RunRequest, ServerRequest, ToolListRequest, VetRequest, VouchRequest, WriteDecision,
-    WriteRequest,
+    RunRequest, ServerRequest, SignInRequest, ToolListRequest, VetRequest, VouchRequest,
+    WriteDecision, WriteRequest,
 };
 use bravebot_agent::report::{
     Activity, DelegateId, Delegation, Landing, Phase, Printed, Reported, Reporter, Returned, Shown,
@@ -80,6 +80,9 @@ pub enum ToMain {
     /// A remote MCP server's reply pointed somewhere it is not declared. The main thread must
     /// reply.
     Move(MoveRequest),
+    /// The turn's AWS credentials were refused before its request was sent. The main thread runs
+    /// the sign-in and must reply with whether it finished (BACKEND-83).
+    SignIn(SignInRequest),
     /// The planner is asking for programs to reach one more path. The main thread must reply.
     Path(PathRequest),
     /// Programs a line started asked for hosts the allowed-hosts list does not cover. The main
@@ -178,6 +181,7 @@ pub enum Reply {
     McpCall(CallDecision),
     Apply(bravebot_agent::confirm::ApplyDecision),
     Move(Decision),
+    SignIn(bool),
     Path(Decision),
     Host(Decision),
     Hook(Decision),
@@ -337,6 +341,19 @@ impl Confirmer for RemoteConfirmer {
     /// The terminal draws an apply step's list and takes the person's ticks.
     fn can_put_apply_lists(&mut self) -> bool {
         true
+    }
+
+    fn can_show_a_sign_in(&self) -> bool {
+        true
+    }
+
+    /// The main thread runs the sign-in, where what it prints is drawn and a stop key reaches it
+    /// (BACKEND-83). This thread waits for how it ended.
+    fn sign_in(&mut self, request: &SignInRequest) -> bool {
+        matches!(
+            self.exchange(ToMain::SignIn(request.clone())),
+            Some(Reply::SignIn(true))
+        )
     }
 
     fn confirm_path(&mut self, request: &PathRequest) -> Decision {
@@ -779,6 +796,61 @@ mod tests {
             Decision::Reject,
             "consent to a write was taken as consent to a whole plan"
         );
+        responder.join().expect("responder finished");
+    }
+
+    /// BACKEND-83: the sign-in crosses to the terminal from a delegate's handle on the confirmer
+    /// as well as from the turn's own, and a yes to a path is not a finished sign-in.
+    #[expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "a test fails by panicking"
+    )]
+    #[test]
+    fn the_sign_in_crosses_and_takes_only_its_own_answer() {
+        let (outbound, inbound) = channel::<ToMain>();
+        let (answer_tx, answer_rx) = channel();
+
+        let responder = thread::spawn(move || {
+            for answer in [
+                Reply::SignIn(true),
+                Reply::Path(Decision::Approve),
+                Reply::SignIn(true),
+            ] {
+                match inbound.recv().expect("a message arrived") {
+                    ToMain::SignIn(request) => assert_eq!(request.command(), "aws sso login"),
+                    other => panic!("not the sign-in: {other:?}"),
+                }
+                answer_tx.send(answer).expect("answered");
+            }
+        });
+
+        let request = SignInRequest {
+            account: bravebot_config::Config::from_lookup(|key| match key {
+                bravebot_config::env_var::USE_BEDROCK => Some("1".into()),
+                bravebot_config::env_var::AWS_REGION => Some("us-west-2".into()),
+                bravebot_config::env_var::BEDROCK_OPUS_MODEL => Some("opus-arn".into()),
+                "SERVICES_KEY_AICHAT" => Some("test-key".into()),
+                "BRAVE_SERVICES_KEY_ID" => Some("test-id".into()),
+                "BRAVE_AI_CHAT_ENDPOINT" => Some("http://127.0.0.1:9".into()),
+                _ => None,
+            })
+            .expect("config")
+            .bedrock_for("opus-arn")
+            .expect("an account")
+            .clone(),
+        };
+        let mut confirmer = RemoteConfirmer::new(outbound, answer_rx, Interjections::new());
+        assert!(confirmer.can_show_a_sign_in());
+        assert!(confirmer.sign_in(&request));
+        assert!(!confirmer.sign_in(&request));
+
+        {
+            let lent = bravebot_agent::shared::Lent::confirming(&mut confirmer);
+            let mut delegate = lent.delegate(DelegateId::nth(1));
+            assert!(delegate.can_show_a_sign_in());
+            assert!(delegate.sign_in(&request));
+        }
         responder.join().expect("responder finished");
     }
 
@@ -1389,6 +1461,7 @@ mod tests {
                     ToMain::McpCall(_) => seen.push("mcp call"),
                     ToMain::Apply(_) => seen.push("apply"),
                     ToMain::Move(_) => seen.push("move"),
+                    ToMain::SignIn(_) => seen.push("sign in"),
                     ToMain::Path(_) => seen.push("path"),
                     ToMain::Host(_) => seen.push("host"),
                     ToMain::Hook(_) => seen.push("hook"),

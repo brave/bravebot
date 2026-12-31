@@ -22,6 +22,7 @@ bravebot-i18n = { path = "../i18n" }
 bravebot-lsp = { path = "../lsp" }
 bravebot-mcp = { path = "../mcp" }
 bravebot-net = { path = "../net" }
+bravebot-peer = { path = "../peer" }
 bravebot-sandbox = { path = "../sandbox" }
 bravebot-skus = { path = "../skus" }
 # Whether a PDF needs a password to open (ISO 32000-1 algorithms 2, 4 and 5, ISO 32000-2 algorithm

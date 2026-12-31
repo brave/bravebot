@@ -365,6 +365,23 @@ pub fn resolve(profile: Option<&str>) -> Result<Credentials, CredentialError> {
     })
 }
 
+/// [`resolve`] for a caller that shows the sign-in itself (BACKEND-83): a refused export drops the
+/// kept answer and is reported, and no browser opens here. A profile the machine
+/// does not have is still named as one, since no sign-in mends it.
+pub fn resolve_without_signing_in(profile: Option<&str>) -> Result<Credentials, CredentialError> {
+    resolve_with(known_good(), profile, export, |profile| {
+        Err(unsigned(profile, profiles()))
+    })
+}
+
+/// What [`resolve_without_signing_in`] answers in place of a sign-in. [`resolve_with`] reports the
+/// export's own refusal for anything but an unknown profile, so the detail here is never read.
+fn unsigned(profile: Option<&str>, known: Option<Vec<String>>) -> CredentialError {
+    absent_from(profile, known).unwrap_or(CredentialError::Refused {
+        detail: String::new(),
+    })
+}
+
 /// [`resolve`] with the kept answers and the two commands passed in, so the order of what it does
 /// can be tested without an AWS CLI.
 fn resolve_with(
@@ -2739,6 +2756,21 @@ mod tests {
         );
         assert!(good.is_ok());
         assert!(known.holds(Some("personal"), now()));
+    }
+
+    /// BACKEND-83: a profile the machine does not have is reported as unknown. Reported as a
+    /// refused sign-in, it would hold the turn for a sign-in that cannot mend a mistyped name.
+    #[test]
+    fn an_unknown_profile_is_not_reported_as_a_refused_sign_in() {
+        let known = || Some(vec!["work".to_string()]);
+        assert!(matches!(
+            unsigned(Some("wrok"), known()),
+            CredentialError::NoSuchProfile { profile, .. } if profile == "wrok"
+        ));
+        assert!(matches!(
+            unsigned(Some("work"), known()),
+            CredentialError::Refused { .. }
+        ));
     }
 
     /// Forgetting one profile must not forget another: a session is signed in to one and not the

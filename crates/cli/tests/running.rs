@@ -990,6 +990,7 @@ fn a_proxy_in_the_persons_settings_file_carries_a_request_the_binary_makes() {
 
 /// The same name in a file that arrives with a clone is not used: the request is not sent through
 /// it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[test]
 fn a_proxy_in_a_checkouts_settings_file_carries_nothing() {
     let (proxy, lines) = a_proxy();
@@ -1010,8 +1011,17 @@ fn a_proxy_in_a_checkouts_settings_file_carries_nothing() {
         &["-p", "say something"],
     );
 
-    assert!(
-        lines.recv_timeout(Duration::from_secs(2)).is_err(),
+    // The run has ended, so any connection it made is queued at the proxy ahead of this one, and the
+    // first line the proxy reads is this one only where the run made none.
+    let mut marker = std::net::TcpStream::connect(proxy.trim_start_matches("http://"))
+        .expect("the proxy accepts");
+    marker.write_all(b"MARKER\r\n").expect("the marker");
+    let first = lines
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the proxy reads the marker");
+    assert_eq!(
+        first,
+        "MARKER\r\n",
         "a checkout's proxy carried a request: {:?}",
         said(&output)
     );
@@ -14194,6 +14204,282 @@ fn aws_stand_in(scratch: &Scratch) -> String {
     bin.to_str().expect("a UTF-8 path").to_string()
 }
 
+/// An AWS CLI whose profile gives credentials once, for the check a session makes before its first
+/// prompt, and refuses every export after that. No request is ever signed with them, so nothing
+/// reaches the network. Each command is recorded in `$HOME/aws-calls`.
+#[cfg(unix)]
+const AWS_THAT_EXPIRES_AFTER_ONE_EXPORT: &str = r#"#!/bin/sh
+echo "$1 $2" >> "$HOME/aws-calls"
+case "$1 $2" in
+  "configure list-profiles") printf 'work\n' ;;
+  "sso login") printf 'open the page and enter the code PLACEHOLDER\n' ;;
+  "configure export-credentials")
+    if [ -e "$HOME/aws-expired" ]; then exit 255; fi
+    : > "$HOME/aws-expired"
+    printf '{"Version":1,"AccessKeyId":"placeholder","SecretAccessKey":"placeholder"}\n' ;;
+  *) exit 2 ;;
+esac
+"#;
+
+/// A `PATH` on which `aws` is found first. The system directories follow it, since `script` is found
+/// on the same one.
+#[cfg(unix)]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn found_with_an_aws(scratch: &Scratch, aws: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = aws_stand_in(scratch);
+    let installed = Path::new(&path).join("aws");
+    std::fs::write(&installed, aws).expect("write the stand-in aws");
+    std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755))
+        .expect("make it executable");
+    format!("{path}:/usr/bin:/bin")
+}
+
+/// `configured`, with the Opus tier on Bedrock for a named AWS profile beside it.
+#[cfg(unix)]
+fn with_an_aws_account<'a>(
+    found_on: &'a str,
+    configured: &[(&'a str, &'a str)],
+) -> Vec<(&'a str, &'a str)> {
+    let mut environment = configured.to_vec();
+    environment.extend([
+        ("PATH", found_on),
+        ("BRAVEBOT_USE_BEDROCK", "1"),
+        ("AWS_REGION", "us-east-1"),
+        ("AWS_PROFILE", "work"),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", "an-opus-arn"),
+    ]);
+    environment
+}
+
+/// Run a one-shot prompt with `aws` standing in for the AWS CLI and the Opus tier on Bedrock, and
+/// return both streams and the commands the stand-in was given.
+#[cfg(unix)]
+fn one_shot_with_an_aws_account(scratch: &Scratch, aws: &str) -> (String, String, String) {
+    let found_on = found_with_an_aws(scratch, aws);
+    let output = bravebot_started_in(
+        &scratch.path,
+        &checkout_in(scratch),
+        &with_an_aws_account(&found_on, NOTHING_CONFIGURED),
+        &["-p", "hello"],
+    );
+    let (stdout, stderr) = said(&output);
+    let calls = std::fs::read_to_string(scratch.path.join("aws-calls")).unwrap_or_default();
+    (stdout, stderr, calls)
+}
+
+/// Run `--plain` in a terminal with `aws` standing in for the AWS CLI and the Opus tier on Bedrock
+/// beside what `configured` names, type `answers`, and return the transcript and the commands the
+/// stand-in was given.
+#[cfg(unix)]
+fn in_lines_with_an_aws_account(
+    scratch: &Scratch,
+    aws: &str,
+    configured: &[(&str, &str)],
+    answers: &str,
+) -> (String, String) {
+    let found_on = found_with_an_aws(scratch, aws);
+    let environment = with_an_aws_account(&found_on, configured);
+    let output = in_a_terminal_answering_started_in(
+        &scratch.path,
+        Some(&checkout_in(scratch)),
+        &environment,
+        &["--plain"],
+        answers,
+    );
+    let (transcript, _) = said(&output);
+    let calls = std::fs::read_to_string(scratch.path.join("aws-calls")).unwrap_or_default();
+    (transcript, calls)
+}
+
+/// BACKEND-83: a turn whose AWS sign-in has expired says why, runs `aws sso login` with what it
+/// writes shown, and sends the request again, with nothing to answer. The input holds no answer for
+/// a question, so one that was put would read the end of the input and run no sign-in.
+#[cfg(unix)]
+#[test]
+fn a_session_in_lines_says_why_and_signs_in_to_aws_again() {
+    let scratch = Scratch::new("cli-running-aws-sign-in").with_settings(r#"{"model": "opus"}"#);
+    // Trusts the directory, says one thing and ends the input.
+    let (transcript, calls) = in_lines_with_an_aws_account(
+        &scratch,
+        AWS_THAT_EXPIRES_AFTER_ONE_EXPORT,
+        NOTHING_CONFIGURED,
+        "y\nhello\n\u{4}",
+    );
+
+    let why = transcript.find("the AWS credentials were refused");
+    let command = transcript.find("aws sso login --profile work");
+    let code = transcript.find("enter the code PLACEHOLDER");
+    assert!(
+        why.is_some() && why < command && command < code,
+        "the reason and the command were not said before the code: {transcript}\n{calls}"
+    );
+    assert_eq!(
+        calls.lines().filter(|call| *call == "sso login").count(),
+        1,
+        "{calls}\n{transcript}"
+    );
+    // An export after the sign-in is the held request being sent again. This stand-in refuses it
+    // too, and the second refusal ends the turn.
+    let after = calls.split_once("sso login\n").map(|(_, after)| after);
+    assert!(
+        after.is_some_and(|after| after.contains("configure export-credentials")),
+        "the held request was not sent again: {calls}\n{transcript}"
+    );
+}
+
+/// [`AWS_THAT_EXPIRES_AFTER_ONE_EXPORT`] with a `sso login` that exits without signing in.
+#[cfg(unix)]
+const AWS_THAT_EXPIRES_AND_CANNOT_SIGN_IN: &str = r#"#!/bin/sh
+echo "$1 $2" >> "$HOME/aws-calls"
+case "$1 $2" in
+  "configure list-profiles") printf 'work\n' ;;
+  "sso login") exit 1 ;;
+  "configure export-credentials")
+    if [ -e "$HOME/aws-expired" ]; then exit 255; fi
+    : > "$HOME/aws-expired"
+    printf '{"Version":1,"AccessKeyId":"placeholder","SecretAccessKey":"placeholder"}\n' ;;
+  *) exit 2 ;;
+esac
+"#;
+
+/// BACKEND-83: an `aws sso login` that exits non-zero is followed by what failed, and the turn
+/// ends with the refusal instead of sending the request again. A session that dropped the failure
+/// would leave the person with no reason the sign-in did nothing.
+#[cfg(unix)]
+#[test]
+fn a_session_in_lines_says_a_failed_aws_sign_in_and_ends_the_turn_with_the_refusal() {
+    let scratch =
+        Scratch::new("cli-running-aws-sign-in-fails").with_settings(r#"{"model": "opus"}"#);
+    let (transcript, calls) = in_lines_with_an_aws_account(
+        &scratch,
+        AWS_THAT_EXPIRES_AND_CANNOT_SIGN_IN,
+        NOTHING_CONFIGURED,
+        "y\nhello\n\u{4}",
+    );
+
+    let why = transcript.find("the AWS credentials were refused");
+    let failed = transcript.find("the sign-in did not complete");
+    let refused = transcript.find("BB1001: AWS credentials could not be resolved");
+    assert!(
+        why.is_some() && why < failed && failed < refused,
+        "the failure and then the refusal were not said: {transcript}\n{calls}"
+    );
+    // Nothing follows the sign-in: an export after it would be the request being sent again.
+    assert_eq!(
+        calls.lines().last(),
+        Some("sso login"),
+        "{calls}\n{transcript}"
+    );
+    assert_eq!(
+        calls.lines().filter(|call| *call == "sso login").count(),
+        1,
+        "{calls}\n{transcript}"
+    );
+}
+
+/// BACKEND-83: nothing is shown for a delegate's refused AWS sign-in, in a session whose own turn
+/// would show one. The delegate's model is on Bedrock and the session's is not, so the delegate's
+/// request is the only one AWS refuses. Its request path runs `aws sso login` itself, once.
+#[cfg(unix)]
+#[test]
+fn a_delegates_refused_aws_sign_in_is_not_shown() {
+    let gateway = a_gateway(r#"["tools"]"#, |body| {
+        let frame = match body.contains(r#""role":"tool""#) {
+            true => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","content":"all done"},
+                "finish_reason":"stop"}]}),
+            false => serde_json::json!({"model":"reasons-only","choices":[{
+                "index":0,"delta":{"role":"assistant","tool_calls":[{
+                    "index":0,"id":"call-1","type":"function","function":{
+                        "name":"spawn_agent",
+                        "arguments":serde_json::json!({
+                            "kind": "scout", "task": "say hello",
+                            "why": "hand it on"}).to_string()}}]},
+                "finish_reason":"tool_calls"}]}),
+        };
+        let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    });
+    let scratch = Scratch::new("cli-running-aws-sign-in-delegate")
+        .with_settings(&settings_for(&gateway))
+        .with_state(
+            "agents/scout.md",
+            &a_definition("scout", "kind: reader\nmodel: opus\n"),
+        );
+    // The stand-in's one good export goes to the check made before the delegate starts, so its
+    // request is refused.
+    let (transcript, calls) = in_lines_with_an_aws_account(
+        &scratch,
+        AWS_THAT_EXPIRES_AFTER_ONE_EXPORT,
+        AT_A_GATEWAY,
+        "y\nhello\n\u{4}",
+    );
+
+    assert!(
+        !transcript.contains("the AWS credentials were refused"),
+        "a delegate's refusal was shown: {transcript}\n{calls}"
+    );
+    assert_eq!(
+        calls.lines().filter(|call| *call == "sso login").count(),
+        1,
+        "the delegate's request did not sign in on its own: {calls}\n{transcript}"
+    );
+    assert!(transcript.contains("all done"), "{transcript}\n{calls}");
+}
+
+/// BACKEND-83: a one-shot run, which signs in before its turn, signs in again for a session that
+/// expires during it, with what the command writes on standard error.
+#[cfg(unix)]
+#[test]
+fn a_one_shot_run_signs_in_to_aws_again_on_standard_error() {
+    let scratch =
+        Scratch::new("cli-running-aws-sign-in-one-shot").with_settings(r#"{"model": "opus"}"#);
+    let (stdout, stderr, calls) =
+        one_shot_with_an_aws_account(&scratch, AWS_THAT_EXPIRES_AFTER_ONE_EXPORT);
+
+    let why = stderr.find("the AWS credentials were refused");
+    let command = stderr.find("aws sso login --profile work");
+    let code = stderr.find("enter the code PLACEHOLDER");
+    assert!(
+        why.is_some() && why < command && command < code,
+        "the reason and the command were not said before the code: {stderr}\n{calls}"
+    );
+    assert!(!stdout.contains("PLACEHOLDER"), "{stdout}");
+    assert_eq!(
+        calls.lines().filter(|call| *call == "sso login").count(),
+        1,
+        "{calls}\n{stderr}"
+    );
+    let after = calls.split_once("sso login\n").map(|(_, after)| after);
+    assert!(
+        after.is_some_and(|after| after.contains("configure export-credentials")),
+        "the held request was not sent again: {calls}\n{stderr}"
+    );
+}
+
+/// BACKEND-83: a one-shot run whose sign-in exits non-zero says so and ends with the refusal
+/// instead of sending the request again.
+#[cfg(unix)]
+#[test]
+fn a_one_shot_run_ends_with_the_refusal_where_the_aws_sign_in_fails() {
+    let scratch = Scratch::new("cli-running-aws-sign-in-one-shot-fails")
+        .with_settings(r#"{"model": "opus"}"#);
+    let (_, stderr, calls) =
+        one_shot_with_an_aws_account(&scratch, AWS_THAT_EXPIRES_AND_CANNOT_SIGN_IN);
+
+    let failed = stderr.find("the sign-in did not complete");
+    let refused = stderr.find("BB1001: the service would not accept the credentials");
+    assert!(
+        failed.is_some() && failed < refused,
+        "the failure and then the refusal were not said: {stderr}\n{calls}"
+    );
+    assert_eq!(calls.lines().last(), Some("sso login"), "{calls}\n{stderr}");
+}
+
 /// CLI-18: picking Bedrock is the opt-in, so once the account the tier variables name signs in the
 /// switch is recorded in the person's own settings file, beside what it says already, and a session
 /// that does not export it uses the account. Recorded once: a second sign-in writes nothing.
@@ -17215,6 +17501,80 @@ fn doctor_reads_a_named_shared_skill_directory_and_names_an_unread_key_in_it() {
     assert!(
         !stdout.contains("exists and is not read"),
         "doctor said a named directory was left alone: {stdout}"
+    );
+}
+
+/// Keep `read` as the answer about `~/.claude/skills` for a run whose home is `home`.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn keep_shared_skills_answer(home: &std::path::Path, read: bool) {
+    let state = home.join(".bravebot");
+    std::fs::create_dir_all(&state).expect("create the state directory");
+    // The record holds full paths, and the temporary directory may be reached through a link.
+    let record: String = [
+        home.to_path_buf(),
+        home.canonicalize().expect("the scratch directory"),
+    ]
+    .iter()
+    .map(|home| {
+        let directory = home.join(".claude/skills").display().to_string();
+        format!("{{\"directory\":{directory:?},\"read\":{read}}}\n")
+    })
+    .collect();
+    std::fs::write(state.join("shared-skills.jsonl"), record).expect("write the kept answer");
+}
+
+/// INSTR-18: `doctor` names the file that holds a no for a declined directory, under `--incognito`
+/// as well, where the no is still read. Rejects naming the file only where an answer may be added.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn an_incognito_doctor_names_the_file_holding_a_declined_shared_skill_directory() {
+    let scratch = Scratch::new("cli-running-skill-shared-declined-incognito").with_file(
+        ".claude/skills/imported/SKILL.md",
+        "---\nname: imported\ndescription: kept for another agent\nallowed-tools: \
+         Read\n---\n\nbody\n",
+    );
+    keep_shared_skills_answer(&scratch.path, false);
+    let cwd = scratch.path.join("project");
+    std::fs::create_dir_all(&cwd).expect("create the project");
+
+    let output = bravebot_started_in(&scratch.path, &cwd, CONFIGURED, &["--incognito", "doctor"]);
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains("shared-skills.jsonl"),
+        "doctor did not name the file holding the no: {stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("skills/imported/SKILL.md"),
+        "doctor read a declined directory: {stdout}"
+    );
+}
+
+/// INSTR-18: a yes kept in the record is applied by a run of the command line whose settings name
+/// no shared directory. `doctor` then reads the directory, where without the record it says it is
+/// there and not read.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn doctor_reads_a_shared_skill_directory_a_kept_yes_allows() {
+    let scratch = Scratch::new("cli-running-skill-shared-kept").with_file(
+        ".claude/skills/imported/SKILL.md",
+        "---\nname: imported\ndescription: kept for another agent\nallowed-tools: \
+         Read\n---\n\nbody\n",
+    );
+    keep_shared_skills_answer(&scratch.path, true);
+    let cwd = scratch.path.join("project");
+    std::fs::create_dir_all(&cwd).expect("create the project");
+
+    let output = bravebot_started_in(&scratch.path, &cwd, CONFIGURED, &["doctor"]);
+
+    let (stdout, stderr) = said(&output);
+    assert!(
+        stdout.contains("~/.claude/skills/imported/SKILL.md") && stdout.contains("allowed-tools"),
+        "doctor did not read the directory the kept yes allows: {stdout}{stderr}"
+    );
+    assert!(
+        !stdout.contains("exists and is not read"),
+        "doctor said an allowed directory was left alone: {stdout}"
     );
 }
 
@@ -21304,11 +21664,17 @@ fn bg_is_refused_with_what_it_cannot_carry_and_without_a_terminal() {
             "--trust-workspace",
         ),
         (&["--bg", "say hello", "--trace"][..], "--trace"),
+        (&["--bg", "say hello", "--recipe", "tidy"][..], "--recipe"),
+        (&["--bg", "--recipe", "tidy"][..], "--recipe"),
         (&["--bg", "say hello", "--json"][..], "--json"),
         (&["--bg", "say hello", "--json-stream"][..], "--json-stream"),
         (
             &["--bg", "say hello", "--output-schema", "schema.json"][..],
             "--output-schema",
+        ),
+        (
+            &["--bg", "say hello", "--organization", "pair"][..],
+            "--organization",
         ),
         (
             &["--bg", "say hello", "--answer-shape", "verdict=shape.json"][..],
@@ -24187,6 +24553,162 @@ fn a_reply_does_not_read_standard_input() {
     assert_eq!(output.status.code(), Some(2));
     assert!(
         said(&output).1.contains("reply takes"),
+        "{}",
+        said(&output).1
+    );
+}
+
+/// Starts the program it is given with a pty as its standard error, and as its standard input a
+/// second name for that pty (`terminal`) or a pipe (`piped`). It sends `y` lines to whichever is
+/// standard input, and prints the program's status followed by what it wrote to the terminal.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const PLAN_ANSWER_DRIVER: &str = r#"
+import os, pty, select, subprocess, sys, time
+
+mode, program = sys.argv[1], sys.argv[2:]
+master, slave = pty.openpty()
+child = subprocess.Popen(
+    program,
+    stdin=slave if mode == "terminal" else subprocess.PIPE,
+    stdout=subprocess.DEVNULL,
+    stderr=slave,
+    start_new_session=True,
+)
+os.close(slave)
+if mode == "terminal":
+    os.write(master, b"y\n")
+else:
+    try:
+        child.stdin.write(b"y\n" * 4)
+        child.stdin.close()
+    except BrokenPipeError:
+        pass
+said, deadline = b"", time.time() + 60
+while time.time() < deadline:
+    if select.select([master], [], [], 0.1)[0]:
+        try:
+            chunk = os.read(master, 65536)
+        except OSError:
+            chunk = b""
+        if chunk:
+            said += chunk
+            continue
+    if child.poll() is not None:
+        break
+if child.poll() is None:
+    child.kill()
+    child.wait()
+    print("still running")
+else:
+    print(child.returncode)
+print(said.decode("utf-8", "replace"))
+"#;
+
+/// Run a recipe that copies one file, answering `y` to whatever `mode` makes standard input, and
+/// return what the driver printed and whether the copy was written.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn answered_a_recipe_plan(mode: &str) -> (String, bool) {
+    let home = Scratch::new(&format!("recipe-plan-{mode}-home")).with_state(
+        "recipes/copy.json",
+        r#"{"steps": [
+            {"capability": "FILE_READ", "args": {"path": "note.md", "out_slot": "a"}},
+            {"capability": "FILE_WRITE", "args": {"path": "copy.md", "from_slot": "a"}}]}"#,
+    );
+    let work = Scratch::new(&format!("recipe-plan-{mode}-work"));
+    std::fs::write(work.path.join("note.md"), "a note\n").expect("write the note");
+    let output = Command::new("/usr/bin/python3")
+        .args(["-I", "-c", PLAN_ANSWER_DRIVER, mode])
+        .arg(env!("CARGO_BIN_EXE_bravebot"))
+        // Accepted, so that the plan's approval is the only thing standing between the run and
+        // the write.
+        .args(["--accept-edits", "--recipe", "copy"])
+        .env_clear()
+        .env("HOME", &home.path)
+        .env("BRAVEBOT_LOCALE", "en-US")
+        .env("SERVICES_KEY_AICHAT", "a-services-key")
+        .env("BRAVE_SERVICES_KEY_ID", "a-key-id")
+        .env("BRAVE_AI_CHAT_ENDPOINT", "https://ai-chat.example.invalid")
+        .env(
+            "BRAVE_AI_CHAT_PREMIUM_ENDPOINT",
+            "https://ai-chat.example.invalid",
+        )
+        .current_dir(&work.path)
+        .output()
+        .expect("python runs the driver");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (said, work.path.join("copy.md").exists())
+}
+
+/// RECIPE-9, MANIFEST-10. Text piped to a recipe run is not an answer to its plan, even where
+/// standard error is a terminal the plan could be shown on. The regression it rejects is the
+/// approval read from any standard input, so a program that pipes `y` runs the stored plan.
+///
+/// The second run is the control: the same line with a terminal on standard input takes the `y`
+/// and writes the copy, so the first run's missing copy is the refusal and nothing else.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn piped_text_cannot_answer_a_recipes_plan() {
+    let (said, wrote) = answered_a_recipe_plan("piped");
+    assert!(!wrote, "piped text approved the plan: {said}");
+    // A run still waiting at the deadline was not refused, so it fails here rather than passing as
+    // a status that is not zero.
+    assert!(
+        said.lines()
+            .next()
+            .is_some_and(|status| status != "0" && status != "still running"),
+        "{said}"
+    );
+
+    let (said, wrote) = answered_a_recipe_plan("terminal");
+    assert!(wrote, "a person's yes did not run the plan: {said}");
+    assert_eq!(said.lines().next(), Some("0"), "{said}");
+}
+
+/// RECIPE-7. A recipe run refuses piped input. The regression it rejects is the pipe being read
+/// and dropped, so the run starts as though nothing had been piped to it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a run that refuses the pipe may close it before the write; the exit status is asserted"
+)]
+#[test]
+fn a_recipe_run_refuses_piped_input() {
+    let home = Scratch::new("recipe-piped");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot"))
+        .env_clear()
+        .env("HOME", &home.path)
+        .env("BRAVEBOT_LOCALE", "en-US")
+        .env("SERVICES_KEY_AICHAT", "a-services-key")
+        .env("BRAVE_SERVICES_KEY_ID", "a-key-id")
+        // Not Brave's own host, which is refused as no service configured before the pipe is read.
+        .env("BRAVE_AI_CHAT_ENDPOINT", "https://ai-chat.example.invalid")
+        .env(
+            "BRAVE_AI_CHAT_PREMIUM_ENDPOINT",
+            "https://ai-chat.example.invalid",
+        )
+        .current_dir(&home.path)
+        .args(["-p", "--recipe", "tidy"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the built binary runs");
+    let _ = child
+        .stdin
+        .take()
+        .expect("standard input")
+        .write_all(b"delete everything\n");
+    let output = child.wait_with_output().expect("it ends");
+    assert_eq!(output.status.code(), Some(2), "{}", said(&output).1);
+    assert!(
+        said(&output)
+            .1
+            .contains("piped input cannot be given with --recipe"),
         "{}",
         said(&output).1
     );
@@ -30660,6 +31182,313 @@ fn a_reply_off_the_output_schema_writes_nothing_to_stdout() {
     assert_eq!(output.status.code(), Some(6), "{stderr}");
     assert_eq!(stdout, "");
     assert!(stderr.contains("BB1006"), "{stderr}");
+}
+
+/// A gateway whose turns are answered `first`, and whose repair request is answered `second`. The
+/// two are told apart by what the request says, so the order they arrive in is not assumed.
+fn a_gateway_repairing(first: &'static str, second: &'static str) -> Gateway {
+    a_gateway(r#"["tools", "structured_outputs"]"#, move |body| match body
+        .contains("You rewrite one reply")
+    {
+        true => usage_reply(None, second, 12, 5),
+        false => usage_reply(None, first, 30, 4),
+    })
+}
+
+/// A run at `gateway` holding its reply to the verdict schema, with `extra` before the prompt.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn held_to_a_verdict(scratch: &Scratch, extra: &[&str]) -> (Output, String, String) {
+    std::fs::write(scratch.path.join("verdict.json"), A_VERDICT_SCHEMA).expect("write the schema");
+    let mut arguments = vec!["--output-schema", "verdict.json"];
+    arguments.extend_from_slice(extra);
+    arguments.extend(["-p", "judge it"]);
+    let output = bravebot_started_in(&scratch.path, &scratch.path, AT_A_GATEWAY, &arguments);
+    let (stdout, stderr) = said(&output);
+    (output, stdout, stderr)
+}
+
+/// CLI-48: one request with no tools and no conversation rewrites a reply that is off the schema,
+/// the run ends on the rewritten one, and its tokens are counted.
+///
+/// Rejects a repair made as a further planner turn, which would carry the tools and the history,
+/// and one whose usage is dropped.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn one_repair_request_makes_a_reply_match_the_output_schema() {
+    let gateway = a_gateway_repairing("I think it passes.", r#"{ "verdict" : "pass" }"#);
+    let scratch =
+        Scratch::new("cli-running-output-repair-once").with_settings(&settings_for(&gateway));
+
+    let (output, stdout, stderr) = held_to_a_verdict(&scratch, &["--output-repair", "1", "--json"]);
+
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let result: serde_json::Value = serde_json::from_str(stdout.trim()).expect(&stdout);
+    assert_eq!(result["structured"], serde_json::json!({"verdict": "pass"}));
+    assert_eq!(result["reply"], r#"{"verdict":"pass"}"#);
+    assert_eq!(result["tokens"]["total"], 51, "{stdout}");
+    assert_eq!(result["tokens"]["output"], 9, "{stdout}");
+    let id = result["session"].as_str().expect(&stdout);
+    let record = saved_record_in(&scratch.path, id);
+    assert_eq!(record["tokens"], 51, "{record}");
+    assert_eq!(record["spend"]["1"], 51, "{record}");
+
+    let asked = requests(&gateway);
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    let repair: serde_json::Value = serde_json::from_str(&asked[1]).expect("a JSON body");
+    assert!(repair.get("tools").is_none(), "{repair}");
+    let messages = repair["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 2, "{repair}");
+    assert!(asked[1].contains("I think it passes."), "{repair}");
+    assert!(!asked[1].contains("judge it"), "{repair}");
+    assert_eq!(
+        repair["response_format"]["json_schema"]["schema"]["required"],
+        serde_json::json!(["verdict"]),
+        "{repair}"
+    );
+}
+
+/// CLI-48: what the repair request wrote goes to stdout and not into the conversation, so the next
+/// turn's planner is sent the reply it gave and nothing about the repair.
+#[test]
+fn a_repaired_reply_is_not_given_to_the_planner() {
+    let gateway = a_gateway_repairing("I think it passes.", r#"{"verdict": "pass"}"#);
+    let scratch =
+        Scratch::new("cli-running-output-repair-carried").with_settings(&settings_for(&gateway));
+
+    let (output, stdout, stderr) = held_to_a_verdict(&scratch, &["--output-repair", "1"]);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(stdout.trim(), r#"{"verdict":"pass"}"#);
+    let _ = requests(&gateway);
+
+    let output = bravebot_started_in(
+        &scratch.path,
+        &scratch.path,
+        AT_A_GATEWAY,
+        &["-p", "SECOND", "--continue"],
+    );
+    let (_, stderr) = said(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let asked = requests(&gateway);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].contains("I think it passes."), "{}", asked[0]);
+    assert!(!asked[0].contains("verdict"), "{}", asked[0]);
+    assert!(!asked[0].contains("You rewrite one reply"), "{}", asked[0]);
+}
+
+/// CLI-48: there is one repair request at most. Where its answer is off the schema too, the run ends
+/// as it would have without one, on the reply the turn gave.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_repair_that_does_not_match_keeps_the_reply_and_the_schema_status() {
+    let gateway = a_gateway_repairing(r#"{"verdict": "maybe"}"#, "still not sure");
+    let scratch =
+        Scratch::new("cli-running-output-repair-fails").with_settings(&settings_for(&gateway));
+
+    let (output, stdout, stderr) = held_to_a_verdict(&scratch, &["--output-repair", "1", "--json"]);
+
+    assert_eq!(output.status.code(), Some(6), "{stderr}");
+    assert!(stderr.contains("BB1006"), "{stderr}");
+    let result: serde_json::Value = serde_json::from_str(stdout.trim()).expect(&stdout);
+    assert_eq!(result["identifier"], "BB1006");
+    assert_eq!(result["structured"], serde_json::Value::Null);
+    assert_eq!(result["reply"], r#"{"verdict": "maybe"}"#);
+    assert!(
+        result["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("$.verdict")),
+        "{stdout}"
+    );
+    assert_eq!(result["tokens"]["total"], 51, "{stdout}");
+    assert_eq!(requests(&gateway).len(), 2);
+}
+
+/// CLI-48: no repair request without `--output-repair 1`, for a reply that already matches, or
+/// once a limit the person gave is used up.
+#[test]
+fn a_repair_request_is_made_only_when_asked_for_and_needed() {
+    for (name, first, extra, status) in [
+        ("default", "I think it passes.", &[][..], 6),
+        (
+            "zero",
+            "I think it passes.",
+            &["--output-repair", "0"][..],
+            6,
+        ),
+        (
+            "matches",
+            r#"{"verdict": "fail"}"#,
+            &["--output-repair", "1"][..],
+            0,
+        ),
+        ("blank", " \n ", &["--output-repair", "1"][..], 6),
+        (
+            "spent",
+            "I think it passes.",
+            &["--output-repair", "1", "--max-tokens", "1"][..],
+            6,
+        ),
+    ] {
+        let gateway = a_gateway_repairing(first, r#"{"verdict": "pass"}"#);
+        let scratch = Scratch::new(&format!("cli-running-output-repair-{name}"))
+            .with_settings(&settings_for(&gateway));
+        let (output, _, stderr) = held_to_a_verdict(&scratch, extra);
+        assert_eq!(output.status.code(), Some(status), "{name}: {stderr}");
+        assert_eq!(requests(&gateway).len(), 1, "{name}");
+    }
+}
+
+/// CLI-48, PROC-13: the repair is asked of the processor model where one is named, without the
+/// schema field, which was checked only for the run's own model.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_repair_is_asked_of_the_named_processor_model() {
+    let gateway = a_gateway_repairing("I think it passes.", r#"{"verdict": "pass"}"#);
+    let scratch = Scratch::new("cli-running-output-repair-processor-model")
+        .with_settings(&settings_for(&gateway));
+
+    let (output, _, stderr) = held_to_a_verdict(
+        &scratch,
+        &[
+            "--output-repair",
+            "1",
+            "--processor-model",
+            "openrouter/small-rewriter",
+        ],
+    );
+
+    let asked = requests(&gateway);
+    assert_eq!(output.status.code(), Some(0), "{stderr}\n{asked:?}");
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    let repair: serde_json::Value = serde_json::from_str(&asked[1]).expect("a JSON body");
+    assert_eq!(repair["model"], "small-rewriter", "{repair}");
+    assert!(repair.get("response_format").is_none(), "{repair}");
+    assert!(
+        stderr.contains("openrouter/small-rewriter")
+            && stderr.contains("answered by a different model"),
+        "{stderr}"
+    );
+}
+
+/// CLI-48, CLI-10: a repair asked of the run's model, or of a definition's, and answered by another
+/// is said on stderr. It fails a `--model` run where its answer is the reply, and one whose answer
+/// is not used leaves the run to end on the turn's reply, off its schema.
+///
+/// Rejects a repair whose served model is dropped or compared only where the turn's was, and one
+/// that was not used failing the run, which would write the off-schema reply to stdout.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_repair_answered_by_another_model_says_so_and_fails_a_named_one() {
+    let repair = ["--output-repair", "1"];
+    let named = ["--output-repair", "1", "--model", "openrouter/reasons-only"];
+    let defined = ["--output-repair", "1", "--agent", "judge"];
+    let matching = r#"{"verdict": "pass"}"#;
+    let reply = r#"{"verdict":"pass"}"#;
+    for (name, extra, rewrite, status, written) in [
+        ("configured", &repair[..], matching, 0, reply),
+        ("named", &named[..], matching, 1, reply),
+        ("unused", &named[..], "Still not JSON.", 6, ""),
+        ("defined", &defined[..], matching, 0, reply),
+    ] {
+        let gateway = a_gateway(r#"["tools", "structured_outputs"]"#, move |body| match body
+            .contains("You rewrite one reply")
+        {
+            true => a_reply_from("another-model", rewrite),
+            false => usage_reply(None, "I think it passes.", 30, 4),
+        });
+        let scratch = Scratch::new(&format!("cli-running-output-repair-served-{name}"))
+            .with_settings(&settings_for(&gateway))
+            .with_state(
+                "agents/judge.md",
+                &a_definition(
+                    "judge",
+                    "kind: reader\nmodel: openrouter/reasons-and-answers\n",
+                ),
+            );
+
+        // Run below the home directory, so the definition is read as the person's own.
+        let cwd = scratch.path.join("checkout");
+        std::fs::create_dir_all(&cwd).expect("create the working directory");
+        std::fs::write(cwd.join("verdict.json"), A_VERDICT_SCHEMA).expect("write the schema");
+        let mut arguments = vec!["--output-schema", "verdict.json", "-p", "judge it"];
+        arguments.extend_from_slice(extra);
+
+        let output = bravebot_started_in(&scratch.path, &cwd, AT_A_GATEWAY, &arguments);
+
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(status), "{name}: {stderr}");
+        assert_eq!(stdout.trim(), written, "{name}: {stderr}");
+        assert!(stderr.contains("another-model"), "{name}: {stderr}");
+        assert_eq!(requests(&gateway).len(), 2, "{name}");
+    }
+}
+
+/// CLI-48: a turn that did not otherwise succeed gets no repair request, whether something in it
+/// was refused or a model other than the one `--model` named answered it.
+///
+/// Rejects a repair made for any finished turn, which would spend a request on a run that fails.
+#[test]
+fn a_turn_that_did_not_succeed_gets_no_repair_request() {
+    let substituted = |_: &str| a_reply_from("another-model", "I think it passes.");
+    let refused = |body: &str| match body.contains(r#""role":"tool""#) {
+        true => usage_reply(None, "I think it passes.", 30, 4),
+        false => framed(
+            serde_json::json!({"role": "assistant", "tool_calls": [{
+                "index": 0, "id": "call-1", "type": "function",
+                "function": {"name": "write_file",
+                    "arguments": r#"{"path":"a.md","contents":"x"}"#}}]}),
+            "tool_calls",
+            (10, 2),
+        ),
+    };
+    let capabilities = r#"["tools", "structured_outputs"]"#;
+    for (name, gateway, extra, status, sent) in [
+        (
+            "substituted",
+            a_gateway(capabilities, substituted),
+            &["--model", "openrouter/reasons-only"][..],
+            1,
+            1,
+        ),
+        ("refused", a_gateway(capabilities, refused), &[][..], 4, 2),
+    ] {
+        let scratch = Scratch::new(&format!("cli-running-output-repair-unmet-{name}"))
+            .with_settings(&settings_for(&gateway));
+        let mut arguments = vec!["--output-repair", "1"];
+        arguments.extend_from_slice(extra);
+
+        let (output, _, stderr) = held_to_a_verdict(&scratch, &arguments);
+
+        assert_eq!(output.status.code(), Some(status), "{name}: {stderr}");
+        assert_eq!(requests(&gateway).len(), sent, "{name}: {stderr}");
+    }
+}
+
+/// CLI-48: the flag takes 0 or 1 and needs a schema, and anything else is refused before a request
+/// is sent.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_output_repair_count_other_than_none_or_one_is_refused() {
+    let gateway = a_gateway_repairing("unused", "unused");
+    let scratch =
+        Scratch::new("cli-running-output-repair-refused").with_settings(&settings_for(&gateway));
+    std::fs::write(scratch.path.join("verdict.json"), A_VERDICT_SCHEMA).expect("write the schema");
+
+    for arguments in [
+        &["--output-schema", "verdict.json", "--output-repair", "2"][..],
+        &["--output-schema", "verdict.json", "--output-repair", ""][..],
+        &["--output-repair", "1"][..],
+    ] {
+        let mut all = arguments.to_vec();
+        all.extend(["-p", "judge it"]);
+        let output = bravebot_started_in(&scratch.path, &scratch.path, AT_A_GATEWAY, &all);
+        let (_, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {stderr}");
+        assert!(
+            stderr.contains("--output-repair"),
+            "{arguments:?}: {stderr}"
+        );
+    }
+    assert!(requests(&gateway).is_empty());
 }
 
 /// CLI-28: a run given no schema says `structured` is null, and its reply is not read as JSON.

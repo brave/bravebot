@@ -21,11 +21,14 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [vetting.md](vetting.md) | `CHECK` | 16 | checking quarantined content for an injection attempt before every prompt that would promote it, so a person deciding has a second opinion |
 | [quarantine-off.md](quarantine-off.md) | `QUARANTINE` | 7 | a person turning quarantine off for the sessions they start: the key in the home settings file and the launch flag, a value fixed when the session starts, what the planner then receives and what stays in force, delegates, and how the session says so |
 | [grounding.md](grounding.md) | `GROUND` | 7 | counting what a delegate or a goal's turns actually ran and wrote, and telling the planner and the goal judge |
-| [delegation.md](delegation.md) | `DELEGATE` | 73 | a second planner, narrower than the first, and what crosses back from one |
-| [addressing-a-definition.md](addressing-a-definition.md) | `ADDRESS` | 14 | running one of those definitions yourself, in place of describing the work and hoping the planner picks it |
-| [definition-memory.md](definition-memory.md) | `MEMORY` | 15 | what a definition keeps between conversations, which checkout it works in, and the desktop's bots as definitions (the desktop's bots proposed, not built) |
+| [delegation.md](delegation.md) | `DELEGATE` | 83 | a second planner, narrower than the first, and what crosses back from one |
+| [addressing-a-definition.md](addressing-a-definition.md) | `ADDRESS` | 15 | running one of those definitions yourself, in place of describing the work and hoping the planner picks it |
+| [definition-memory.md](definition-memory.md) | `MEMORY` | 17 | what a definition keeps between conversations, which checkout it works in, and the desktop's bots as definitions (the desktop's bots proposed, not built) |
 | [bots.md](bots.md) | `BOT` | 18 | how the terminal gets the bots the GUI has: one set of rows both read and write, one module that holds the code, the writes a window cannot reach, where a turn runs, the memory view, and a second layout for bots (proposed, the memory view built, the consolidation turns built, a live terminal `/compact` not run) |
+| [recipes.md](recipes.md) | `RECIPE` | 14 | a plan the person saved in their state directory, run as a manifest run with no planning call: where it is loaded from, its format, and how inputs are put into it |
 | [recall.md](recall.md) | `RECALL` | 11 | what a person's sessions remember across projects: rules loaded in full every turn, facts ranked and recalled, and how neither lets untrusted content in (proposed: built, thresholds not yet measured on a bravebot store) |
+| [ctr-memory.md](ctr-memory.md) | `CTR` | 8 | opt-in records of a condition, what followed and why: who may keep them, how duplicates and competing outcomes are kept, their labels and what a turn recalls |
+| [procedures.md](procedures.md) | `PROCMEM` | 5 | opt-in records a person writes of how a failing check is repaired: what a record is, approval and revocation, when one is given to the planner, and the failed-then-passed signal |
 | [checkouts.md](checkouts.md) | `CHECKOUT` | 23 | a delegate given a checkout of its own, so workers stop editing and building in one tree, and how its work comes back (partly built) |
 | [worktrees.md](worktrees.md) | `WORKTREE` | 10 | a session working in a worktree the driver made for it: asking for one, its name, what the session keeps of it, resuming into it and leaving it (proposed, nothing built) |
 | [turns.md](turns.md) | `TURN` | 19 | how long a turn may go on, what happens when it does not stop, what is said when it produces nothing, checks nothing or runs into its output ceiling, what a session does when it has spent its limit, what is done about the same call three times running (it is refused and nobody is asked), how the reads of one round are run together, what the note under a finished turn says about refusals, what is done about the planner's task list when a turn answers with tasks still open, what the planner is told when a turn ends in a failure, and what a limit a person gave a run does to it |
@@ -42,8 +45,8 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [skills.md](skills.md) | `SKILL` | 20 | `AGENTS.md` and skills: what a skill file is and what each source is trusted for, and what a skill kept as a mode adds to every turn |
 | [skill-evals.md](skill-evals.md) | `SKILLEVAL` | 11 | `bravebot skill eval <name>`: a skill's saved cases run with the skill and without it, graded from the driver's own record of each run, and the two scores set side by side, an offline benchmark of accumulated approved rules and skills against a pinned suite, and an offline benchmark of conflicting trusted `AGENTS.md` instructions |
 | [adaptive-adversarial-tests.md](adaptive-adversarial-tests.md) | `ADAPT` | 8 | a bounded, fixed-seed generator of hostile strings run through the policy functions for checks, processors, registered private values and release, and a table of counterexamples replayed on every run |
-| [instructions.md](instructions.md) | `INSTR` | 17 | which instruction files are looked for, where, in what order, and where what they say ends up |
-| [cli.md](cli.md) | `CLI` | 47 | running without the interactive interface: one-shot tasks, piped input, `doctor` and `auth`, and opening it on a task |
+| [instructions.md](instructions.md) | `INSTR` | 18 | which instruction files are looked for, where, in what order, and where what they say ends up |
+| [cli.md](cli.md) | `CLI` | 49 | running without the interactive interface: one-shot tasks, piped input, `doctor` and `auth`, and opening it on a task |
 | [schedule.md](schedule.md) | `SCHEDULE` | 15 | what a stored `bravebot schedule` entry does with nobody there: pausing it, stopping at a question, skipping an overlapping firing, which expressions and flags it may hold, what `edit` replaces, where a run's result goes, `/schedule` in a session, opt-in quiet runs, bounded outcome history, 3-strikes escalation, and the desktop Schedules view |
 | [manifest.md](manifest.md) | `MANIFEST` | 17 | plan the whole run first, then execute it with no model in the control path |
 | [terminal-input.md](terminal-input.md) | `INPUT` | 55 | what the user types into: the box, the keys, and where a terminal's own limits show through |
@@ -72,7 +75,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [browser.md](browser.md) | `BROWSER` | 46 | reaching a Brave extension from a session: the relay between them, who starts each half, and how each trusts the other |
 | [hooks.md](hooks.md) | `HOOK` | 11 | a command a person asked to have run when something happens, and the question before a plugin's hook first fires |
 | [network-egress.md](network-egress.md) | `NET` | 16 | every request that leaves this process, and what comes back |
-| [backends.md](backends.md) | `BACKEND` | 82 | which service answers a request, and what a person may choose between |
+| [backends.md](backends.md) | `BACKEND` | 83 | which service answers a request, and what a person may choose between |
 | [import.md](import.md) | `IMPORT` | 12 | a first start with nothing configured: what Claude Code and opencode set up, or a running Ollama, LM Studio or llama-server serves, and what of it may be copied here |
 | [compaction.md](compaction.md) | `COMPACT` | 20 | shortening a long conversation into a summary of itself, in the request only |
 | [retrieval.md](retrieval.md) | `RETRIEVE` | 23 | retrieving earlier excerpts of a long bot conversation instead of summarising it: the setting, what is embedded, the file the vectors are kept in, the request a retrieving turn sends, and what an administrator may pin |
@@ -96,6 +99,7 @@ wrong rather than describing it, and a person reads the drafts and says which ge
 | [trace.md](trace.md) | `TRACE` | 14 | what is recorded about every decision the system makes, what that record may contain, and the view of the request a turn built |
 | [localization.md](localization.md) | `LOCALE` | 9 | every word said to a person, which of them change with the reader's language, and the phone's words written once and said in Rust |
 | [acp.md](acp.md) | `ACP` | 23 | an editor hosting a session over the Agent Client Protocol: what a prompt, an attachment and an answer may carry, what a failed turn says, the settings keys a new session names, how a waiting task is shown, what a finished write and command send the editor, the two commands an editor may run where the person turned them on, the model, mode and effort level an editor picks as the session's options, the ways to sign in it is offered as authentication methods, a compaction and the program's notices sent as such to a client that advertised them, what a usage update and the session's title send, the kind and the path a started call names, the retry status of a request waiting to be sent again, the session's agents sent as a list to a client that advertised them, and the kind and spawning call of a delegate's call |
+| [external-workers.md](external-workers.md) | `WORKER` | 11 | a delegated task handed to another program over the Agent Client Protocol: what that program is offered, what is read of what it writes, how its answer is labelled, and how a request is ended |
 | [layering.md](layering.md) | `LAYER` | 6 | which crate is allowed to do what |
 | [releases.md](releases.md) | `RELEASE` | 22 | what names a version, what starts a release, and what an installer trusts about what it fetched |
 | [updates.md](updates.md) | `UPDATE` | 12 | learning that a newer version is out, and the line or link that installs it |
@@ -111,7 +115,7 @@ the routing-versus-content split they share.
 | Spec | Id | Clauses | Tool |
 |---|---|---|---|
 | [tools/tool-surface.md](tools/tool-surface.md) | `TOOL` | 8 | the surface every tool shares |
-| [tools/read-file.md](tools/read-file.md) | `READ` | 11 | `read_file` |
+| [tools/read-file.md](tools/read-file.md) | `READ` | 12 | `read_file` |
 | [tools/list-files.md](tools/list-files.md) | `LIST` | 8 | `list_files` |
 | [tools/search.md](tools/search.md) | `SEARCH` | 16 | `search` |
 | [tools/repo-map.md](tools/repo-map.md) | `MAP` | 6 | `repo_map` |
@@ -120,8 +124,8 @@ the routing-versus-content split they share.
 | [tools/write-file.md](tools/write-file.md) | `WRITE` | 10 | `write_file` |
 | [tools/edit-file.md](tools/edit-file.md) | `EDIT` | 9 | `edit_file` |
 | [tools/spawn-processor.md](tools/spawn-processor.md) | `SPAWN` | 7 | `spawn_processor` |
-| [tools/spawn-agent.md](tools/spawn-agent.md) | `AGENT` | 12 | `spawn_agent` |
-| [tools/run.md](tools/run.md) | `RUN` | 30 | `run` |
+| [tools/spawn-agent.md](tools/spawn-agent.md) | `AGENT` | 13 | `spawn_agent` |
+| [tools/run.md](tools/run.md) | `RUN` | 31 | `run` |
 | [tools/command-line.md](tools/command-line.md) | `CMDLINE` | 18 | `run`'s command line, compiled rather than interpreted |
 | [tools/read-output.md](tools/read-output.md) | `OUTPUT` | 6 | `read_output` |
 | [tools/vet-content.md](tools/vet-content.md) | `VET` | 6 | `vet_content` |
@@ -139,6 +143,7 @@ the routing-versus-content split they share.
 | [tools/request-path.md](tools/request-path.md) | `PATHREQ` | 7 | `request_path` |
 | [tools/advisor.md](tools/advisor.md) | `ADVISOR` | 9 | `advisor` |
 | [tools/remember.md](tools/remember.md) | `REMEMBER` | 3 | `remember` |
+| [tools/remember-ctr.md](tools/remember-ctr.md) | `REMEMBERCTR` | 2 | `remember_ctr` |
 | [tools/propose-rule.md](tools/propose-rule.md) | `RULE` | 3 | `propose_rule` |
 | [tools/set-link.md](tools/set-link.md) | `SETLINK` | 3 | `set_link` |
 | [tools/recall.md](tools/recall.md) | `RECALLTOOL` | 4 | `recall` |

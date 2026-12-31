@@ -16,6 +16,7 @@ governs:
   - crates/agent/src/turn/task.rs
   - crates/agent/src/turn/sentences.rs
   - crates/agent/src/memory.rs
+  - crates/agent/src/memory/records.rs
   - crates/agent/src/workspace.rs
   - crates/agent/src/tools.rs
   - crates/agent/src/tools/offered.rs
@@ -872,8 +873,9 @@ left it untrusted where the record [MEMORY-5](#MEMORY-5) keeps names it. Where n
 memory, it says so. Where a session left definitions without one because its working directory is
 the home directory or inside it ([MEMORY-2](#MEMORY-2)), it names them in one note. A memory the
 person withdrew ([MEMORY-15](#MEMORY-15)) says so and names `/memory restore`. The bare word lists,
-`withdraw <name>` and `restore <name>` are [MEMORY-15](#MEMORY-15), and any other words after it
-are answered by saying what the command takes ([CMD-2](commands.md#CMD-2)).
+`withdraw <name>` and `restore <name>` are [MEMORY-15](#MEMORY-15), `show <name>` and
+`delete <name> <number>` are [MEMORY-17](#MEMORY-17), and any other words after it are answered by
+saying what the command takes ([CMD-2](commands.md#CMD-2)).
 
 The desktop lists the same thing from a conversation's More menu: "Memories…" opens a window that
 asks the bridge's `memory.list` for the session and draws one row for each definition, with its
@@ -974,6 +976,92 @@ writes, and the withdrawal has to be the person's.
 `verified-by: bravebot_ui_bridge::memories::each_standing_is_listed_with_its_path`
 `verified-by: by-construction (the desktop has no command that changes it; ui/scripts/memory-listing.test.mjs holds the standing to its sentence)`
 
+<a id="MEMORY-16"></a>
+### MEMORY-16: a definition may keep its memory as dated records
+
+`memoryRecords: true` beside `memory: project` or `memory: local` asks for the memory to be kept as
+records. An empty value or `false` asks for nothing and nothing is said. Any other value than `true`,
+or `true` on a definition keeping no memory, is ignored and the turn says so. It adds no file, tool or
+reach. A definition without it is told nothing of the format, and `/memory show` and `/memory delete`
+refuse its memory.
+
+Where the memory is offered ([MEMORY-4](#MEMORY-4)), the sentence naming it is followed by fixed
+words describing the format. They are the same whatever the file holds, and they are not added where
+the memory is withheld, withdrawn or not read. The run reads and writes the file itself and applies
+the dates itself: nothing filters what it reads, and nothing enforces that it only adds.
+
+A record starts at a line of its own, and what follows it is its text:
+
+```
+<!-- record valid_from=2026-01-01 invalid_at=2026-06-01 supersedes=2 -->
+```
+
+`valid_from` is required. `invalid_at` is the first date the record no longer holds on and has to be
+later than `valid_from`. `supersedes` is the number of an earlier record. Dates are `YYYY-MM-DD`
+days the calendar holds. A record's number is which record line of the file starts it, counting
+from 1, so no record's text is read to make one. A line `<!-- deleted id=N -->` marks record N
+deleted and ends the record above it.
+
+A record holds on a date where it is not deleted, the date is inside its interval, and no record
+that is not deleted and supersedes it has started by that date. A record stays superseded after
+the one superseding it ends.
+
+Text before the first record line, or after a deletion line, belongs to no record. It has no dates
+and always holds, so a memory written without records is kept as it is. A line starting `<!-- record`
+or `<!-- deleted` that cannot be read takes no number, deletes nothing, is counted, and is kept as
+text with the lines under it.
+
+**Why the run is only told.** Selecting records for a run would mean the driver reading the memory
+into what the run is given, which [MEMORY-4](#MEMORY-4) rules out, and a record tool would be a
+tool [MEMORY-6](#MEMORY-6) says a memory does not add.
+
+`verified-by: bravebot_agent::memory::only_an_offered_memory_kept_as_records_is_told_the_format`
+`verified-by: bravebot_agent::memory::records::a_date_is_one_the_calendar_holds`
+`verified-by: bravebot_agent::memory::records::a_memory_with_no_record_lines_is_one_note`
+`verified-by: bravebot_agent::memory::records::a_date_selects_the_records_holding_on_it`
+`verified-by: bravebot_agent::memory::records::a_replacement_that_ends_leaves_the_record_replaced_and_a_deleted_one_replaces_nothing`
+`verified-by: bravebot_agent::memory::records::a_line_that_cannot_be_read_is_kept_as_text`
+`verified-by: bravebot_agent::agents::a_definition_keeps_records_only_beside_a_memory`
+`verified-by: bravebot_agent::turn::a_run_under_a_definition_keeping_records_is_told_the_format`
+
+<a id="MEMORY-17"></a>
+### MEMORY-17: a person may read a record memory as of a date and delete a record
+
+`/memory show <name>` writes the records holding today, and with `--as-of <date>` those holding on
+that date, followed by the text that belongs to no record. It is for the person: it is drawn in the
+transcript and is no part of the conversation. The date is today's in UTC.
+
+`/memory delete <name> <number>` shows that record's text and asks. On a yes it adds the deletion
+line at the end of the file and changes no other byte, so the text stays in the file. The file is
+read again after the answer, and nothing is written unless the record of that number is the one that
+was shown. The write goes through the gates of any file write ([MEMORY-5](#MEMORY-5) among them),
+is recorded in the audit trail, and leaves no rewind point, in the session or in its record, since
+rewinding to one would put the file back without the line. An incognito session deletes too, since the file is the project's own
+and not the state directory [MEMORY-15](#MEMORY-15) keeps a withdrawal in.
+
+Both parse the file only where the standing of [MEMORY-4](#MEMORY-4) is that a file is kept, and
+only where the bytes read are trusted, so the records are read from trusted content. A memory that is
+withheld, withdrawn or not read is not parsed and the command says where it stands. A definition
+that does not keep records, and a `deny` rule covering the file, refuse it too. Only the typed line
+names the definition, the date and the number ([CMD-1](commands.md#CMD-1)). Nothing in a record
+selects any of them.
+
+The desktop has neither command.
+
+`verified-by: bravebot_agent::memory::records::a_memory_a_run_would_not_be_offered_is_not_parsed`
+`verified-by: bravebot_agent::memory::records::a_memory_that_is_a_link_is_not_parsed`
+`verified-by: bravebot_agent::memory::records::a_memory_with_a_distrusted_other_name_is_not_parsed`
+`verified-by: bravebot_agent::memory::records::a_memory_kept_as_text_or_denied_is_left_alone`
+`verified-by: bravebot_agent::memory::records::a_deletion_adds_one_line_and_keeps_the_text`
+`verified-by: bravebot_agent::memory::records::a_record_changed_since_it_was_shown_is_not_deleted`
+`verified-by: bravebot_agent::incognito::a_record_is_deleted_in_an_incognito_session`
+`verified-by: bravebot_tui::app::tests::instructions::the_memory_command_shows_the_records_holding_on_a_date`
+`verified-by: bravebot_tui::app::tests::instructions::the_memory_command_deletes_a_record_only_on_a_yes`
+`verified-by: bravebot_tui::app::tests::instructions::the_memory_command_lists_and_takes_withdraw_and_restore`
+`verified-by: bravebot_tui::confirm::grants::a_record_deletion_prompt_shows_the_record_and_that_its_text_stays`
+`verified-by: bravebot_tui::confirm::a_record_deletion_takes_no_yes_before_every_row_of_the_record_is_drawn`
+`verified-by: bravebot_tui::confirm::a_record_with_no_text_says_so_and_takes_a_yes`
+
 ## Open questions
 
 - **Whether a memory may live in the person's own directory.** `memory: user` needs a run to write
@@ -988,6 +1076,11 @@ writes, and the withdrawal has to be the person's.
   the person's own directory, as a checked-in `AGENTS.md` is that project's instructions. The run
   reads it as it reads any file there, and it decides nothing about what the run may reach
   ([MEMORY-6](#MEMORY-6)), which is the bound a definition's body has too.
+
+- **Records are what was written, not what is checked.** A run, or a program that writes where the
+  map cannot see, can edit an earlier record, change its dates, or add or remove a line, which also
+  renumbers the records after it. `/memory show` then reports what the file says. A deletion is bound
+  to the record that was shown, so a change made while the question is open is refused.
 
 - **A program writes a memory where the map cannot see.** [trust-map.md](trust-map.md) records this
   for every file: a `git pull`, an editor, or a program a run was let start, `curl -o` to the

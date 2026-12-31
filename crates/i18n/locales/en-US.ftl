@@ -195,6 +195,7 @@ cli-option-system-prompt =
 cli-option-append-system-prompt =
     Add this text to the planner's standing instructions for every turn, after AGENTS.md
 cli-option-mode = turn (default) decides step by step; manifest plans the whole run first
+cli-option-recipe = Run a stored recipe, with its inputs given as name=value words after it
 cli-option-model = The model this run asks for, in place of the remembered or configured one
 cli-option-advisor = A model the agent may put a question to, offered to it as the advisor tool
 cli-option-processor-model = The model processors run on, in place of the processorModel setting. inherit runs them on this run's model
@@ -210,8 +211,10 @@ cli-option-input-format = Read turns from stdin as JSON lines when given lines (
 cli-option-trust-input-lines = Treat the lines on stdin as your own words and not a program's (needs --input-format lines)
 cli-option-approve-input-lines = Let the program sending the lines approve or decline each write, run or fetch after it is shown the call (needs --input-format lines)
 cli-option-output-schema = Require the reply to match the JSON Schema in this file; with --json the value is in "structured"
+cli-option-output-repair = With --output-schema, 1 allows one request with no tools to rewrite a reply that does not match it (default 0)
 # The usage line for --answer-shape. "name=path" is typed and stays as it is.
 cli-option-answer-shape = Give the delegate definition called name the answer shape in the file at path, so it answers once with no tools and only what fits the shape reaches the planner
+cli-option-organization = Hold this run to the organization of that name in the organizations setting: only its delegates may be started, and the run is recorded for stats compare
 cli-option-goal = Work towards this condition: after each turn a judge says whether it holds, and the work goes back until it does; exits with status 7 if it never does
 cli-option-max-rounds = Stop the run when the agent asks for more than this many rounds of tool calls, ending on status 8
 cli-option-max-tokens = Stop the run before a request once this many tokens are spent, ending on status 8; a run projected to pass it answers on its last request without tools, also ending on status 8
@@ -375,6 +378,10 @@ cli-sandbox-refused-network-file =
     sandbox.mode { $asked } in { $asked_in } is refused: { $pinned_in } pins run.network to closed, and
     a program started with no sandbox is not held to that. Change it there, or remove it.
 cli-mode-needs-a-name = --mode requires one of { $names }
+cli-recipe-needs-a-name = --recipe requires the name of a recipe
+cli-recipe-is-a-manifest-run = --recipe runs a stored plan, so it takes no --mode other than manifest
+cli-no-pipe-with-a-recipe = piped input cannot be given with --recipe: a recipe asks no planner, so nothing would read it. A recipe takes its inputs as name=value words on the command line.
+cli-not-with-a-recipe = { $flag } cannot be given with --recipe: a recipe asks no planner, so nothing would read it
 cli-model-needs-a-name = --model requires the name of a model
 cli-advisor-needs-a-name = --advisor requires the name of a model
 cli-processor-model-needs-a-name = --processor-model requires the name of a model
@@ -391,6 +398,9 @@ cli-goal-stalled =
     the goal has sent the work back without a turn making a tool call, and has stopped sending it
 cli-goal-failed = the goal could not be checked: { $problem }
 cli-output-schema-needs-a-path = --output-schema requires the path of a JSON Schema file
+# "--output-repair" and "--output-schema" are typed and stay as they are.
+cli-output-repair-needs-a-count = --output-repair requires 0 or 1
+cli-output-repair-needs-a-schema = --output-repair requires --output-schema, which says what a reply has to match
 # --answer-shape takes a definition's name, then "=", then the path of a file holding the shape.
 # "--answer-shape" is typed and stays as it is.
 cli-answer-shape-needs-a-value = --answer-shape requires a definition's name and the path of a shape file, as name=path
@@ -398,6 +408,18 @@ cli-answer-shape-needs-a-value = --answer-shape requires a definition's name and
 cli-answer-shape-unreadable = --answer-shape could not read { $path }: { $problem }
 # The file --answer-shape named does not hold a shape the result-shape grammar reads. The path is as typed.
 cli-answer-shape-not-a-shape = { $path } is not an answer shape: it must be a JSON object of fields, each an enum, a number or integer in a range, a boolean, an id, or a short list of these
+cli-organization-needs-a-name = --organization requires the name of an organization in the organizations setting
+# The name is as typed.
+cli-organization-unknown = --organization names { $name }, which the organizations setting does not define
+# The name itself is not repeated, since it may hold characters a terminal would act on. $most is a
+# count of characters.
+cli-organization-name-unrecordable = --organization names an organization a record cannot hold: a name is at most { $most } characters, with no control or invisible characters
+cli-organization-unusable = --organization names { $name }, whose entry in the organizations setting is not a list of delegate names under agents, with no maxRunning or one above zero
+# $flag is a command-line flag.
+cli-organization-not-with = --organization cannot be used with { $flag }
+# The name is a delegate definition's.
+cli-organization-not-under-a-definition = --organization cannot be used in a run that works under the definition { $name }, named by --agent, the agent setting or the session it continues
+cli-organization-not-with-a-manifest = --organization cannot be used with --mode manifest, which is not run as a turn that starts delegates
 cli-input-format-unknown = --input-format takes lines
 cli-trust-input-lines-needs-lines = --trust-input-lines requires --input-format lines
 cli-approve-input-lines-needs-lines = --approve-input-lines requires --input-format lines
@@ -972,6 +994,8 @@ doctor-settings-retrieval-ignored =
     retrieval in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-mcp-classes-ignored =
     mcpClasses in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so a checkout cannot declare or change a capability class
+doctor-settings-acp-workers-ignored =
+    acpWorkers in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only, so a checkout cannot declare a program to hand tasks to
 doctor-settings-ask-idle-ignored =
     askIdleSeconds in { $path } is not obeyed: it is read from ~/.bravebot/settings.json and from the file --settings names only
 doctor-settings-private-values-ignored =
@@ -1068,6 +1092,11 @@ doctor-settings-prompt-cache-ttl-ignored =
 # that share a task board; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-ignored =
     swarm in { $path } is not obeyed: a team of delegates is started only by ~/.bravebot/settings.json and the file --settings names
+# A checkout's file cannot turn on records that later prompts carry.
+doctor-settings-ctr-memory-ignored =
+    ctrMemory in { $path } is not obeyed: condition records are turned on only by ~/.bravebot/settings.json and the file --settings names
+doctor-settings-procedure-memory-ignored =
+    procedureMemory in { $path } is not obeyed: procedure records are turned on only by ~/.bravebot/settings.json and the file --settings names
 # A checkout's file arrives with the clone and is content, so it cannot choose how many messages a
 # team's board accepts; only the person's own settings and the file --settings names can.
 doctor-settings-swarm-message-allowance-ignored =
@@ -1097,6 +1126,14 @@ doctor-settings-swarm-message-characters-ignored =
 # --settings names can.
 doctor-settings-resource-pools-ignored =
     resourcePools in { $path } is not obeyed: the pools that limit how many tasks run at once are declared only by ~/.bravebot/settings.json and the file --settings names
+# Said by doctor when a checkout's settings file names delegateChecks, which names a program run
+# after a delegate; only the person's own settings and the file --settings names can.
+doctor-settings-delegate-checks-ignored =
+    delegateChecks in { $path } is not obeyed: the check run after a delegate definition is set only by ~/.bravebot/settings.json and the file --settings names
+# Said by doctor when a checkout's settings file names organizations, which are the named sets of
+# delegates a run can be held to; only the person's own settings and the file --settings names can.
+doctor-settings-organizations-ignored =
+    organizations in { $path } is not obeyed: a delegate organization is defined only by ~/.bravebot/settings.json and the file --settings names
 # Said by doctor when a checkout's settings file names modelNames, which maps the names a
 # spawn_agent call may give a delegate's model; only the person's own settings and the file
 # --settings names can.
@@ -1326,6 +1363,30 @@ doctor-network-file-detail = { $names } from { $path }
 doctor-network-file-ignored = ignored
 doctor-network-file-ignored-detail = { $name } in { $path } is a checkout's file, so it decides nothing
 
+
+## Procedure records (PROCMEM). Every line is shown to the person and none reaches the planner.
+
+procedures-off = Procedure records are off. Set "procedureMemory": true in ~/.bravebot/settings.json to use them.
+procedures-takes = /procedures takes no argument, or show, approve, reject or revoke followed by a record's name.
+procedures-no-home = There is no state directory, so there are no procedure records.
+procedures-incognito = This session writes nothing to the state directory, so nothing was decided.
+procedures-none = No procedure records. A record is a Markdown file you write in { $directory }.
+procedures-missing = { $name }: no record file by that name.
+procedures-not-a-record = { $name }: not a record. It needs a front matter block with a check: line, a body, and at most { $most } bytes of UTF-8 text.
+procedures-taken = { $name }: not approved, because { $other } is already approved for the same check. Revoke that one first.
+procedures-not-approved = { $name }: not approved in this project, so there is nothing to revoke.
+procedures-failed = { $name }: the decision could not be saved: { $problem }
+procedures-approved = Approved { $name }. It is offered when this check fails in this project: { $check }
+procedures-rejected = Rejected { $name }. It is not offered.
+procedures-revoked = Revoked { $name }. It is no longer offered.
+procedures-state-approved = approved
+procedures-state-changed = approved, then changed or removed; not offered until approved again
+procedures-state-rejected = rejected
+procedures-state-revoked = revoked
+procedures-state-unapproved = not approved
+procedures-offered = Offered the procedure record { $name } after a failed check.
+procedures-changed-notice = The procedure record { $name } changed since you approved it, so it was not offered. /procedures show { $name } prints it.
+procedures-transition = A failed check passed after a change: { $check }. You can write how it was repaired in { $directory } and approve it with /procedures approve.
 
 ## A permission rule this build could not act on
 
@@ -2496,6 +2557,14 @@ delegate-stopped-by-planner-narration = the planner stopped this delegate, so it
 # set: it loses its tools and answers with what it has. The figure is a count of tokens.
 delegate-budget-narration = this delegate has spent its budget of { $budget } tokens, so it has to finish with what it has
 
+# Said among a turn's own lines when delegates that were waiting for another one to finish are
+# dropped before they start: the turn has no more tool calls, a person stopped them, the run has
+# reached a limit, or the turn ended with an error. The figure is how many.
+delegation-entries-not-started = { $count ->
+    [one] { $count } delegate that was waiting for another was not started
+   *[other] { $count } delegates that were waiting for another were not started
+    }
+
 # Said among a turn's own lines when the service refused a request that held pictures or PDFs and the
 # turn sends it again with the older ones left out. A fixed sentence: it names no file and no count,
 # and says nothing the service wrote.
@@ -2558,6 +2627,20 @@ delegate-answered = { $rounds ->
 # tokens.
 delegate-budget-answered = it spent its budget of { $budget } tokens, so it may not be finished
 delegate-budget-spent = having spent its budget of { $budget } tokens
+
+# About the check `delegateChecks` gives a definition: why none ran or was recorded, and how one
+# ended on the model the delegate ran on.
+delegate-check-unusable =
+    delegateChecks for { $definition } cannot be used, so it did not run. An entry is a list holding a program and its arguments
+delegate-check-not-for-an-answer =
+    delegateChecks does not apply to { $definition }, which answers in a declared shape and runs nothing a check could follow
+delegate-check-not-for-a-worker =
+    delegateChecks does not apply to { $definition }, whose task another program's agent runs
+delegate-check-not-recorded =
+    what the check said about { $definition } could not be recorded
+delegate-check-passed = its check passed on { $model }
+delegate-check-failed = its check failed on { $model }
+delegate-check-no-result = its check gave no result on { $model }
 
 # Added to the note where the delegate had a goal, one for each way the goal ended. `rounds` is how
 # many times the work was sent back, a count. The judge's own words are not in any of them: they go
@@ -3064,6 +3147,30 @@ trust-directory-remember-too-small = y trusts nothing: what it keeps is taller t
 quit = quit
 trust-quit-again = again
 
+
+## Reading another agent's skills from your home directory, asked once for each directory
+
+shared-skills-question-title = read these skills?
+shared-skills-question = Read skills from
+shared-skills-question-explained =
+    Another agent keeps skills here. Reading them puts each skill's name and description in front
+    of the model and lets it load the skill.
+shared-skills-question-kept = Your answer is kept in { $path }, and you are not asked again.
+shared-skills-question-not-kept = Nothing is written in this session, so the answer holds for this session alone.
+shared-skills-question-regardless =
+    sharedSkillDirectories in ~/.bravebot/settings.json answers this in advance.
+shared-skills-question-yes = read them
+shared-skills-question-no = leave them unread
+# Said in the row above the keys while `y` is not yet taken: a part of the question has not been on
+# the screen, or is taller than the box.
+shared-skills-question-unseen = ↑↓ y reads nothing yet: what it does is not shown yet
+shared-skills-question-too-small = y reads nothing: what it says is taller than this box
+# A `y` that came too close behind the question, or another `y`, to be told from a held key.
+shared-skills-question-too-soon = y came too soon to count: press it again
+# The answer to the question above could not be written.
+shared-skills-answer-not-kept =
+    The answer about { $directory } could not be written to { $path }, so it holds for this session
+    and a later one asks again.
 
 ## Opening a directory a settings file named, asked once for each when a session starts
 
@@ -4882,7 +4989,8 @@ command-schedule = List, add, edit, pause, resume, remove or run scheduled entri
 command-plan = Enter plan mode, and start on a task if you give one
 command-manifest = Plan one task in full, show you the plan, then run it with nothing re-planned
 command-agent = Run one of your definitions on a task, by its name
-command-memory = List each definition's memory and its standing, or withdraw or restore one
+command-memory = List definition memories, read or delete records, withdraw or restore one
+command-procedures = List your procedure records, or show, approve, reject or revoke one
 command-init = Have the planner draft an AGENTS.md for this project
 command-review = Have the planner review local changes or a pull request
 command-help = Ask a question about bravebot, answered from its own documentation
@@ -5201,6 +5309,9 @@ session-using-model-from = using { $model } from { $service }
 # Said before the screen is handed to the AWS CLI, so a terminal filling with its output, and a
 # browser opening, are accounted for rather than looking like something having gone wrong.
 session-signing-in = signing in to AWS; follow the instructions below, and this returns when it is done
+# Said during a turn whose request was not sent because AWS refused the credentials, above the
+# command the sign-in runs.
+sign-in-again-explained = the AWS credentials were refused, so the request was not sent; signing in runs this command and then sends it:
 session-context-budget = compacting above { $budget } tokens, as this model advertises
 session-models-unavailable = could not list models: { $problem }
 # Said when the picker opens with a ChatGPT sign-in stored and its listing could not be had. The first
@@ -6183,8 +6294,10 @@ remove-checkout-yes = remove it
 remove-checkout-no = keep it
 
 memory-command-takes =
-    /memory lists each definition's memory, /memory withdraw <name> stops offering the memory of
-    the definition with that name, and /memory restore <name> offers it again
+    /memory lists each definition's memory, /memory show <name> [--as-of YYYY-MM-DD] shows the
+    records of one holding on a date, /memory delete <name> <number> deletes one of them,
+    /memory withdraw <name> stops offering the memory of the definition with that name, and
+    /memory restore <name> offers it again
 memory-withdraw-unknown = no definition loaded here keeps a memory named { $name }
 memory-withdraw-done = the memory of { $name } is withdrawn
 memory-restore-not-withdrawn = the memory of { $name } is not withdrawn
@@ -6192,6 +6305,49 @@ memory-restore-done = the memory of { $name } is offered again
 memory-withdraw-failed = could not record the change to the memory of { $name }
 memory-withdraw-no-home = no state directory is kept for this session, so a withdrawal would not last
 memory-withdraw-incognito = an incognito session writes nothing, so a withdrawal would not last
+
+## The dated records of one definition's memory, shown and deleted with /memory
+
+# The date is written YYYY-MM-DD. $count is how many records hold on that date.
+memory-records-heading =
+    { $count ->
+        [0] memory of { $name } on { $date }: no record holds
+        [one] memory of { $name } on { $date }: 1 record holds
+       *[other] memory of { $name } on { $date }: { $count } records hold
+    }
+# The number is what /memory delete takes. The date is the first day the record holds.
+memory-record = record { $id }, from { $from }
+# The second date is the first day the record no longer holds.
+memory-record-until = record { $id }, from { $from } until { $until }
+# Heads the text of the file that belongs to no record.
+memory-records-notes = text outside any record, which has no date and cannot be deleted here
+memory-records-unread =
+    { $count ->
+        [one] 1 line looks like a record line and cannot be read, so it is shown as text
+       *[other] { $count } lines look like record lines and cannot be read, so they are shown as text
+    }
+# "memoryRecords: true" is a line of the definition's file.
+memory-records-not-kept = { $name } does not keep its memory as dated records, which a memoryRecords: true line in its definition asks for
+# The value is what the person typed after --as-of.
+memory-records-bad-date = { $date } is not a date written YYYY-MM-DD
+memory-records-denied = a deny rule in your settings covers the memory of { $name }, so nothing was done
+# The error is the operating system's or the workspace's own words.
+memory-records-failed = could not do that to the memory of { $name }: { $error }
+memory-delete-no-record = the memory of { $name } has no record { $id }
+memory-delete-already = record { $id } of the memory of { $name } is already deleted
+memory-delete-kept = record { $id } of the memory of { $name } is kept
+# The path is the memory's file.
+memory-delete-done = record { $id } of the memory of { $name } is marked deleted. Its text is still in { $path }
+memory-delete-changed = the memory of { $name } is not what you were shown, so nothing was deleted
+delete-record-title = delete this record?
+delete-record-which = record { $id } of the memory of { $name }, from { $from }
+# Stands where the record's text would, for a record with nothing written in it.
+delete-record-empty = (this record has no text)
+delete-record-explained =
+    A line marking it deleted is added to the file, so /memory show leaves it out and a run is told
+    it is deleted. Its text stays in the file.
+delete-record-yes = delete it
+delete-record-no = keep it
 
 ## Where a line sent while something runs is going, beside the mark under it
 
@@ -6382,6 +6538,38 @@ manifest-failed = the run stopped: { $problem }
 manifest-run-result = the run's result
 manifest-recorded = recorded as { $id }; read it again with bravebot --resume { $id }
 
+# What a session says about running a recipe, a plan the person wrote and kept in their state
+# directory: the question for an input the line left out, the line that says the run began, and
+# what /workflow says of itself.
+recipe-ask-title = your recipe is asking
+recipe-ask-header = recipe input
+recipe-ask-input = { $recipe } needs a value for { $input }
+recipe-began = running the recipe { $name }; the session waits here until the run ends
+command-workflow = Run one of your recipes: a plan you wrote and kept
+workflow-usage = /workflow run takes a recipe's name and its inputs, as in /workflow run tidy note=notes.md
+workflow-takes-no-pictures = /workflow takes no pictures or files: a recipe asks no planner, so nothing would read them
+bots-layout-refuses-workflow = /workflow is not available in the bots layout.
+
+# Why a recipe did not run. A recipe is run with --recipe { $name } or with /workflow run. Nothing
+# has run when one of these is printed.
+recipe-bad-name = "{ $name }" is not a recipe name. A name is lowercase letters, digits and hyphens, and does not start with a hyphen.
+recipe-not-an-input-word = a recipe takes its inputs as name=value, and "{ $word }" is not one
+recipe-input-given-twice = the input { $input } was given twice
+recipe-input-quote = the value of the input { $input } has a double quote that does not end it: close the quote and leave a space after it
+recipe-no-state-directory = recipes are read from the state directory, and this run keeps none
+recipe-not-found = there is no recipe named { $name } in { $directory }
+recipe-names = your recipes: { $names }
+recipe-reached-through-the-workspace = { $path } is not run: it is reached through the workspace, where the file tools can write it. A recipe is a file in the state directory, outside the workspace and not a link into it.
+recipe-unreadable = { $path } could not be read: { $why }
+recipe-too-large = { $path } is too large to be a recipe
+recipe-malformed = the recipe is not the JSON a recipe is: { $detail }
+recipe-too-many-steps = the recipe has more than { $most } steps
+recipe-bad-input-name = "{ $input }" is not an input name. A name is letters, digits, underscores and hyphens, and starts with a letter or an underscore.
+recipe-input-undeclared = the recipe declares no input named { $input }
+recipe-inputs-missing = the recipe needs a value for: { $inputs }
+recipe-placeholder-unknown = the recipe has a placeholder for { $input } and declares no input of that name
+recipe-input-not-a-file = the input { $input } names a file, and "{ $value }" is not a relative path to a file in the workspace
+
 # What /init says when the project already has the file it would write.
 init-already-there = { $file } already exists here, so /init leaves it alone
 
@@ -6402,6 +6590,33 @@ changelog-none = No release notes are carried in this build
 # as a completion.
 agent-needs-a-task = /agent { $name } takes the task to do, as in /agent { $name } review the diff
 agent-resolved = this session resolved { $names }; address one with /agent <name> <task>
+# What `/agent <name> details` says about one definition: the two runs side by side. It starts no run
+# and sends nothing. The tool names are the program's own, and a server's tools are named as a turn
+# offers them (mcp__<server>__<tool>), from a list the session settled; the definition's name and
+# origin are the ones the driver matched.
+agent-details-heading = { $name } ({ $kind }, from { $origin })
+agent-details-direct = addressed by you, it is offered: { $tools }
+agent-details-delegated = started by a planner, it is offered: { $tools }
+agent-details-no-delegated-run = a planner does not start it, so there is no delegated run to compare
+agent-details-no-tools = no tools
+agent-details-writes-nowhere = it writes nowhere
+agent-details-writes-working-directory = it writes in your working directory
+agent-details-writes-working-directory-limited = it writes in your working directory, only the files its writes lines cover
+agent-details-writes-working-directory-limited-programs = it writes in your working directory, only the files its writes lines cover, a limit that does not cover what programs write
+agent-details-writes-own-checkout = it writes in a checkout of its own
+agent-details-writes-own-checkout-limited = it writes in a checkout of its own, only the files its writes lines cover
+agent-details-writes-own-checkout-limited-programs = it writes in a checkout of its own, only the files its writes lines cover, a limit that does not cover what programs write
+agent-details-difference-direct = { $tool } is offered when you address it and not to a delegate: { $why }
+agent-details-difference-delegated = { $tool } is offered to a delegate and not when you address it
+agent-details-why-session-only = it acts on your session, so no delegate is given it
+agent-details-why-own-checkout = a delegate given a checkout of its own does not call a language server
+agent-details-why-answer-shape = its definition declares an answer shape, so a delegate of it is asked once and is given no tools
+agent-details-why-held-back = your session has not loaded it, and a delegate is sent your session's tool list and cannot load it itself
+agent-details-why-asked-every-call = its server is declared to ask you about every call, and a delegate cannot ask you
+agent-details-why-nothing-to-load = a delegate of it has nothing it can load with it
+agent-details-why-other = a delegate's tool list leaves it out
+agent-details-servers-unsettled = the tools of { $servers } are not listed, since nobody has been asked about that server's tools yet
+agent-details-unavailable = { $name } cannot be shown: nothing could be worked out about what it would be offered
 agent-no-such-definition = there is no definition called { $name }; this session resolved { $names }
 # Drawn above a reply from an addressed turn. The name is the one the driver matched, never
 # anything the reply says about itself.
@@ -6565,6 +6780,9 @@ verb-work-items = Work
 verb-wait-for-message = Wait
 verb-need-input = Ask
 verb-remember = Remember
+verb-remember-ctr = Remember record
+# The line under a save of a condition record, naming what it was kept for and what followed.
+ctr-remembered = remembered condition: { $condition } -> { $transition }
 verb-propose-rule = Propose
 verb-set-link = Link
 verb-recall = Recall
@@ -6748,9 +6966,63 @@ delegate-answer-not-a-shape = { $definition } loaded with no answer shape: its a
 # answer shape, so the file did not load. The definition is its file's path. "answer" and the path
 # are typed and stay as they are.
 delegate-answer-not-owned = { $definition } was skipped: an answer shape is read only from a definition in ~/.bravebot/agents
+# A definition outside the person's own ~/.bravebot/agents (a plugin's or the project's) had an
+# "acp" line, which hands a task to an external agent, so the file did not load. The definition is
+# its file's path. "acp" and the path are typed and stay as they are.
+delegate-worker-not-owned = { $definition } was skipped: an acp line is read only from a definition in ~/.bravebot/agents
+# A definition with an "acp" line that cannot be used. The definition is its file's path. "acp",
+# "kind" and "reader" are typed in the file and stay as they are.
+delegate-worker-not-a-worker = { $definition } was skipped: a definition with an acp line names one declared worker, has kind: reader, and has no line that only a delegate of this program can follow
+# A delegate that runs another program's agent did not run or did not finish. In each message the
+# definition is the name the person gave it and the alias is the agent's name in their settings.
+# "acpWorkers" is a settings key and stays as it is.
+delegate-worker-not-declared = the { $definition } delegate did not run: no external agent called { $alias } is declared under acpWorkers in your settings
+delegate-worker-not-for-a-delegate = the { $definition } delegate did not run: only the turn itself can send a task to { $alias }
+delegate-worker-not-approved = the { $definition } delegate did not run: sending its task to { $alias } was not approved
+delegate-worker-cannot-ask = the { $definition } delegate did not run: this client cannot ask you about sending its task to { $alias }, so run it from the terminal client
+# The reason is a short sentence from this program or from the operating system.
+delegate-worker-not-started = the { $definition } delegate did not run: { $alias } was not started: { $reason }
+delegate-worker-not-confined-here = this machine cannot confine an external agent the way one has to be confined
+delegate-worker-directory-not-text = the working directory's name is not text the protocol can carry
+delegate-worker-workspace-holds-scratch = the workspace contains the directory the agent would write
+delegate-worker-workspace-holds-credentials = the agent reads the workspace, and this one holds credentials
+delegate-worker-error-reply = the { $definition } delegate did not finish: { $alias } answered with an error
+delegate-worker-exited = the { $definition } delegate did not finish: { $alias } exited or closed its output before answering
+delegate-worker-timed-out = the { $definition } delegate did not finish: { $alias } took longer than its time limit
+delegate-worker-stopped = the { $definition } delegate was stopped before { $alias } answered
+delegate-worker-unusable = the { $definition } delegate did not finish: what { $alias } sent was not the Agent Client Protocol this version speaks
+# The limit is a number of bytes.
+delegate-worker-cut = the answer from { $alias } was longer than { $limit } bytes, and the rest was left out
+# Shown on the question asked before a task is sent to an external agent, above the text it is sent.
+delegate-worker-describes = Sends the task of the { $definition } delegate to this external agent. The agent runs as its own program, confined to what your settings declare for it.
+# A form drawing what an external agent asked permission for, in the agent's own words. Picking
+# one of its options answers the agent; skipping or closing the form refuses the request.
+delegate-worker-asks-header = { $alias } asks for permission
 # --answer-shape on the command line named a definition this run does not have, so the shape applies
 # to nothing. The definition is the name typed after the flag. "--answer-shape" is typed and stays.
 delegate-answer-names-no-definition = --answer-shape names { $definition }, which is not a definition this run has, so no answer shape was set for it
+# A run held to an organization that lists a delegate the run does not have. Both names are settings words.
+organization-agent-unknown = the organization { $organization } lists { $agent }, which is not a delegate definition or kind this run has
+# The record is the id stats compare and stats confirm take.
+organization-recorded = this run is held to the organization { $organization } and recorded as { $record }
+organization-not-recorded = this run is held to the organization { $organization }, but no record of it could be written
+# A definition wrote a validate line but is no worker working in a checkout, so it loaded with no
+# validation. The definition is its file's path. "validate", "kind: worker" and "isolation: checkout"
+# are typed and stay as they are.
+delegate-validation-not-a-builder = { $definition } loaded with no validation: validate needs kind: worker and isolation: checkout
+# A definition wrote a validate line and gave its answer a shape, so it loaded with no validation.
+# The definition is its file's path.
+delegate-validation-with-answer = { $definition } loaded with no validation: a definition that gives its answer a shape is one request with no rounds to repair in
+# A definition outside the person's own ~/.bravebot/agents (a plugin's or the project's) wrote a
+# validate line, so it loaded without it. The definition is its file's path. "validate" and the path
+# are typed and stay as they are.
+delegate-validation-not-owned = { $definition } loaded with no validation: a validate line is read only from a definition in ~/.bravebot/agents
+# A definition's validate or repairs line cannot be read, so the file did not load. The definition is
+# its file's path and the figure is a number. "validate" and "repairs" are typed and stay as they are.
+delegate-validation-not-read = { $definition } was skipped: validate must be one command line, and repairs a whole number from 0 to { $most }
+# A definition wrote both a goal and a validate line, so it loaded with the validation and no goal.
+# The definition is its file's path. "goal" and "validate" are typed and stay as they are.
+delegate-goal-with-validation = { $definition } loaded with no goal: a validated definition is judged by its validate command alone
 # A definition asked for more rounds than its kind may make. The kind is its key's value (reader,
 # checker or worker), left as written because it is typed.
 delegate-rounds-held = { $definition } asks for { $asked } rounds, more than the { $most } a { $kind } may make, so its delegate is given { $most }
@@ -6762,6 +7034,12 @@ delegate-memory-not-kept = { $definition } keeps no memory: its memory line says
 # A definition asked to keep a memory and its name is not one its memory file can be named after.
 # The definition is its file's path.
 delegate-memory-not-a-slug = { $definition } keeps no memory: a definition keeping one needs a name of lowercase letters and digits in runs joined by single hyphens, 64 characters at most
+# A definition's memoryRecords line, which asks for its memory to be kept as dated records, has a
+# value that is neither word. The definition is its file's path and the value is what that file says.
+delegate-memory-records-not-read = { $definition } keeps no dated records: its memoryRecords line says { $value }, and only true and false are read
+# A definition asked for dated records and keeps no memory to write them in. The definition is its
+# file's path. "memory: project" and "memory: local" are lines of that file.
+delegate-memory-records-without-memory = { $definition } keeps no dated records: it keeps no memory to write them in, which a memory: project or memory: local line gives it
 # Definitions asked to keep a memory in a working directory where the memory would fall inside the
 # person's own ~/.bravebot, as it does for a session in the home directory or in ~/.bravebot
 # itself. One message for all of them, and $count is how many. The cause is said as the working
@@ -6888,9 +7166,11 @@ shared-skills-reached-through-the-workspace =
         [one] 1 skill in { $directory } was not loaded: the way to its file goes through a directory this session can write to
        *[other] { $count } skills in { $directory } were not loaded: the way to their files goes through a directory this session can write to
     }
-# Shown by doctor for a directory of another agent's skills that exists and that the person did not
-# name in sharedSkillDirectories, so nothing in it is read.
+# Shown by doctor for a directory of another agent's skills that exists, that the person did not
+# name in sharedSkillDirectories and has not allowed at the question, so nothing in it is read.
 doctor-skills-shared-not-read = { $directory } exists and is not read: name it in sharedSkillDirectories in ~/.bravebot/settings.json to load the skills in it
+# The same, where the person said no at the question.
+doctor-skills-shared-declined = { $directory } exists and is not read, as you answered: delete its lines from { $path } to be asked again
 # The person's own ~/.bravebot/AGENTS.md when it was not read, because the way to the file goes
 # through the working directory or a directory opened beside it, where a turn can write.
 home-agents-file-reached-through-the-workspace = ~/.bravebot/AGENTS.md was not read: the way to it goes through a directory this session can write to
@@ -7170,6 +7450,12 @@ compare-no-baseline = no run is called { $id }
 compare-scope = Runs of { $task } on { $model } at { $revision } towards { $milestone }, compared with { $baseline }. Times are seconds from the start of setup to the moment the milestone was confirmed.
 compare-column-run = Run
 compare-column-workers = Workers
+compare-column-organization = Organization
+# One line under the table for each organization: how many of its confirmed runs reached the milestone.
+compare-organization-met = { $organization }: { $met } of { $runs } confirmed runs reached the milestone
+# Said from the person's confirmations alone. Nothing acts on it.
+compare-recommended = Recommended: { $organization }, by the share of runs that reached the milestone and then by median time
+compare-no-recommendation = No organization is recommended: that needs a confirmed baseline, two organizations to compare and no tie
 # Seconds before the first worker started, and seconds including setup until the person confirmed
 # the milestone.
 compare-column-setup = Setup
@@ -7849,9 +8135,22 @@ ui-project-folder-remaining = { $count ->
 ui-project-folder-open = Open folder
 ui-project-folder-decline = Don't open
 ui-project-folder-not-opened = { $path } was not opened: { $problem }
+ui-project-skills-title = Read these skills?
+ui-project-skills-about = Another agent keeps skills in { $directory }. Reading them puts each skill's name and description in front of the model and lets it load the skill.
+ui-project-skills-kept = Your answer is kept in { $path }, and you are not asked again.
+ui-project-skills-this-chat = Your answer lasts for this chat only and is not written down.
+ui-project-skills-regardless = sharedSkillDirectories in ~/.bravebot/settings.json answers this in advance.
+ui-project-skills-remaining = { $count ->
+    [one] { $count } more skills folder to ask about after this one.
+   *[other] { $count } more skills folders to ask about after this one.
+    }
+ui-project-skills-read = Read them
+ui-project-skills-decline = Leave them unread
+ui-project-skills-not-kept = The answer about { $directory } could not be written to { $path }, so it holds for this chat only and a later one asks again.
 ui-project-questions-waiting-trust = Answer the trust question before sending.
 ui-project-questions-waiting-rules = Answer the question about this project's rules before sending.
 ui-project-questions-waiting-folder = Answer the question about a folder this project names before sending.
+ui-project-questions-waiting-skills = Answer the question about another agent's skills before sending.
 ui-project-questions-stale = That question had been answered already, so the answer was not used. What is waiting now is shown.
 # The folded note above a chat about what its settings files wrote, for the parts the questions
 # above changed.
@@ -8249,3 +8548,9 @@ layout-refused-form = /layout does not end a session while a form or a confirmat
 cli-layout-needs-a-name = --layout needs the name of a layout: { $names }
 cli-layout-unknown = there is no layout named { $name }; the layouts are { $names }
 cli-layout-not-with = --layout opens the interface with no session begun, so it does not go with { $other }
+delegate-validation-why = Running the definition's validation
+delegate-validation-passed = validation passed after { $repairs } repair rounds
+delegate-validation-out-of-repairs = incomplete: the validation still failed after { $repairs } repair rounds
+delegate-validation-out-of-rounds = incomplete: the validation failed and no rounds or tokens were left for a repair
+delegate-validation-not-run = incomplete: the validation did not run to an exit status
+delegate-validation-run-ended = incomplete: the run ended before the validation passed

@@ -334,7 +334,7 @@ one thing leaves everything else in force:
 | `sandbox.filesystem.allowRead`, `sandbox.filesystem.allowWrite` | your own file's entries and the file `--settings` names; a project or local file's are ignored and reported |
 | `git.identities` | your own file and the file `--settings` names, the later one's entry for an owner replacing the earlier one's; a project or local file's are ignored and reported |
 | `quarantine.enabled` | your own file alone; every other file naming it is ignored and reported. A managed file's `enabled: true` is read and keeps it on, and its `false` is ignored and reported |
-| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `imageGif`, `swarm`, `swarmMessageAllowance`, `maxDelegateDepth`, `maxDelegateRounds`, `swarmMessagesPerTask`, `swarmMessagesHeldUnread`, `swarmMessageCharacters`, `resourcePools`, `modelNames` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto`, `acp.slashCommands` and `autoMode.environment` are not read |
+| `askIdleSeconds`, `permissions.startInAuto`, `acp.slashCommands`, `autoMode.environment`, `imageGif`, `ctrMemory`, `procedureMemory`, `swarm`, `swarmMessageAllowance`, `maxDelegateDepth`, `maxDelegateRounds`, `swarmMessagesPerTask`, `swarmMessagesHeldUnread`, `swarmMessageCharacters`, `resourcePools`, `modelNames`, `delegateChecks`, `organizations` | your own file and the file `--settings` names; a project or local file's is ignored and reported, and a managed file's `permissions.startInAuto`, `acp.slashCommands` and `autoMode.environment` are not read |
 | `limit` | your own file and the file `--settings` names; a project or local file may state one where you stated none, or lower yours in the same unit, and a value that removes yours, raises it or counts in the other unit is ignored and reported |
 | `updateCheck`, `deepLinks`, `suggestions`, `awaySummaryEnabled`, `tui.mouse`, `tui.contextMenu`, `deferMcpToolsAbove`, `promptCacheTtl` | your own file and the file `--settings` names decide them as they do `limit`: a project or local file may only move the key the safer way (turn the check, links, suggestions, the recap, the mouse or the menu off, lower the deferral size, ask for the `5m` cache lifetime) and a value that moves it the other way is ignored and reported |
 | anything else | the closest file that set it wins, in either direction: for example `effort`, `editorMode`, `terminalTitle`, `maxRunningDelegates`, `tui.wheelRows`, `search.maxFiles`, `run.maxOutput`, `run.maxSeconds` and `download.maxBytes` |
@@ -404,10 +404,12 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `language` | the language the interface is in: a locale tag such as `fr`, or `auto`. Read from your own file only ([details](language.md)) |
 | `style` | the output style a session starts in: `concise`, `explanatory`, `proactive` or a file in `~/.bravebot/styles`. Read from your own file and the file `--settings` names only, and it cannot name a project's style from `.bravebot/styles` (pick that with `/style`) |
 | `mcpClasses` | named limits on the MCP tools a delegate may call, such as `{"reading": {"tools": ["weather:get_forecast", "docs:*"], "ask": ["docs:*"]}}`. A delegate definition names one with `mcpClass: reading`. A tool outside `tools` is refused, and one in `ask` is asked about every time. A class never allows a call. Read from your own file and the file `--settings` names only |
-| `sharedSkillDirectories` | the directories of skills kept for other agents to read: `~/.agents/skills`, `~/.claude/skills`, or both. Neither is read until named. Read from your own file and the file `--settings` names only ([details](skills.md#trust)) |
+| `sharedSkillDirectories` | the directories of skills kept for other agents to read: `~/.agents/skills`, `~/.claude/skills`, or both. Unset, you are asked once about each; empty, neither is read. Read from your own file and the file `--settings` names only ([details](skills.md#trust)) |
 | `limit` | the most tokens or premium requests a session may spend before it asks ([below](#limit)) |
 | `limitAskPercentLeft` | the share of the limit left at which a session asks once, before the limit ([below](#limitaskpercentleft)) |
 | `maxRunningDelegates` | the most delegates one turn may have running at once ([below](#maxrunningdelegates)) |
+| `ctrMemory` | `true` lets sessions keep records of a condition and what followed it, off by default; your own file and the file `--settings` names only ([details](../reference/tools.md#remember_ctr)) |
+| `procedureMemory` | `true` gives the planner the procedure record you approved for a check when that check fails, off by default; your own file and the file `--settings` names only ([details](../reference/commands.md#procedures)) |
 | `swarm` | `true` turns on swarm mode, off by default ([below](#swarm)) |
 | `swarmMessageAllowance` | the most messages a swarm's board accepts in all ([below](#swarmmessageallowance)) |
 | `maxDelegateDepth` | how many levels of delegates a turn may have, 3 by default and at most 8 ([below](#maxdelegatedepth)) |
@@ -416,6 +418,8 @@ These keys are read, and anything else in the file is ignored rather than refuse
 | `swarmMessagesHeldUnread` | the most messages one task of a swarm may hold unread, 8 by default and at most 64 ([below](#swarmmessagesheldunread)) |
 | `swarmMessageCharacters` | the most characters in one message between a swarm's tasks, 4,000 by default and at most 16,000 ([below](#swarmmessagecharacters)) |
 | `resourcePools` | named pools of slots that tasks of every board share, such as `{"build": 2}` ([below](#resourcepools)) |
+| `delegateChecks` | for a delegate definition, a check run when its delegate ends ([below](#delegatechecks)) |
+| `organizations` | named lists of delegates a one-shot run can be held to ([below](#organizations)) |
 | `modelNames` | names a `spawn_agent` call or a definition may give a model by, each mapped to a model, such as `{"astra": "astra-6.3"}` ([below](#modelnames)) |
 | `env` | variables, in Claude Code's own shape |
 | `permissions` | which actions to refuse, and which to ask about ([below](#permissions)); `permissions.startInAuto` opens sessions in the auto mode ([below](#permissionsstartinauto)) |
@@ -1062,6 +1066,41 @@ waiting task holds back no task that names another pool or none. The slot goes b
 delegate ends for any reason. A task waiting when its turn is stopped never starts, and an unknown
 pool name refuses the whole board. A pool grants no permission and does not lift
 [`maxRunningDelegates`](#maxrunningdelegates) or a dependency.
+
+### `delegateChecks`
+
+```json
+{ "delegateChecks": { "fixer": ["make", "test"] } }
+```
+
+For the delegate definition `fixer`, give a program and its arguments. When a `fixer` delegate
+finishes, bravebot runs that check in its workspace and says before the delegate's report whether it
+passed or failed, and on which model. It does not retry the delegate or change its model. A delegate
+that was stopped, or that ended with an error, is not checked.
+
+The check is an ordinary command of the delegate: your permission rules apply, and you are asked
+where you would be asked for any command. A one-shot run needs an allow rule for it. A check that
+is refused or does not finish counts as neither pass nor failure.
+
+The check runs code the delegate may have written, so treat a pass as that code's result and not as
+a review of the work.
+
+Outcomes are kept in `~/.bravebot/delegate-outcomes/`, one file per working directory, so you can
+compare models. Delete a file to start it again. No outcome is kept for a delegate that a skill moved
+to another model, or that a model other than the one asked for answered.
+
+### `organizations`
+
+```json
+{ "organizations": {
+  "solo": { "agents": ["worker"] },
+  "pair": { "agents": ["worker", "checker"], "maxRunning": 1 }
+} }
+```
+
+`bravebot -p "…" --organization pair` holds the run and its delegates to the listed definitions and
+kinds. `maxRunning` can only lower how many run at once. A listed name that matches nothing stops the
+run before any request. See [`--organization`](../reference/cli.md#--organization-name).
 
 ### `modelNames`
 

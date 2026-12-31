@@ -23,7 +23,7 @@ import { Diff } from './Diff'
 import { BackendTray, Composer, ProjectMenu, type ComposerFooterProps, type QueuedRow } from './Composer'
 import { BotView } from './BotView'
 import type { BotConversation } from '../../shared/bot-history'
-import type { FolderQuestion, RefusedFolder, RulesQuestion, SessionSummary } from '../../shared/protocol'
+import type { FolderQuestion, RefusedFolder, RulesQuestion, SessionSummary, SharedSkillsQuestion } from '../../shared/protocol'
 import { unopened, waitingOn as firstAsked, waitingWords } from '../project-questions'
 import { Toasts } from './Toasts'
 import { ForkIcon } from './ForkIcon'
@@ -91,6 +91,7 @@ interface Live {
   /** The questions asked after trust, while one is out, and the directories that could not be opened. */
   rulesQuestion?: RulesQuestion | null
   folderQuestion?: FolderQuestion | null
+  sharedSkillsQuestion?: SharedSkillsQuestion | null
   foldersRefused?: RefusedFolder[]
   /** The points this session can be put back to, newest first. */
   rewind?: RewindPoint[]

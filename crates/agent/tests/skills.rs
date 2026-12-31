@@ -3,6 +3,7 @@
 //! No test here touches `HOME`. The home root is an argument, which is exactly what keeps the
 //! rest of the suite from depending on whatever the developer happens to have installed.
 
+use bravebot_agent::opening::{self, Whence};
 use bravebot_agent::skills;
 use bravebot_agent::workspace::Workspace;
 use bravebot_core::capability::{Capability, CapabilitySet};
@@ -1958,6 +1959,487 @@ fn a_named_shared_skill_directory_is_read_and_the_other_is_not() {
     assert_eq!(
         skills::shared_directories_not_read(&workspace),
         ["~/.agents/skills"]
+    );
+}
+
+/// INSTR-18: with the setting absent, a directory is read only after the person's yes, a yes reads
+/// that directory alone, and a later session in the same state directory reads it again and asks
+/// nothing about either. Rejects reading before the answer, a yes that reads both, a no that is not
+/// kept, and an answer that lasts only as long as the session.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn an_allowed_shared_skill_directory_is_read_now_and_later_and_a_declined_one_is_not() {
+    let scratch = Scratch::new("shared-asked");
+    let profile = scratch.home();
+    let state = profile.join(".bravebot");
+    for (root, name) in [(".agents", "agents-one"), (".claude", "claude-one")] {
+        write_skill(&profile.join(root), name, name, "d", "b");
+    }
+    let open = || {
+        Workspace::new(scratch.workspace())
+            .expect("workspace")
+            .with_home(Some(profile.clone()))
+            .with_shared_skills(None, Some(&state))
+    };
+    let offered = |workspace: &Workspace| {
+        let mut sink = RecordingSink::new();
+        let (catalogue, _) = {
+            let mut policy = policy(&mut sink, &["."]);
+            skills::discover(&mut policy, workspace, Some(&state))
+        };
+        let names: Vec<String> = from_disk(&catalogue)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let traced: Vec<String> = sink
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                Event::GatePassed { gate, detail } if *gate == "shared_skills" => {
+                    Some(detail.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        (names, traced)
+    };
+
+    let mut first = open();
+    assert_eq!(
+        opening::shared_skills_to_ask(Whence::Asked, &first),
+        ["~/.agents/skills", "~/.claude/skills"]
+    );
+    let (names, traced) = offered(&first);
+    assert!(names.is_empty(), "read before anybody answered: {names:?}");
+    assert_eq!(
+        traced,
+        [
+            "~/.agents/skills not read: nobody has answered the question",
+            "~/.claude/skills not read: nobody has answered the question",
+        ]
+    );
+
+    let kept = |workspace: &mut Workspace, root, yes| {
+        opening::answer_shared_skills(workspace, root, yes, Some(&state))
+    };
+    assert_eq!(kept(&mut first, "~/.agents/skills", false), Some(true));
+    assert_eq!(kept(&mut first, "~/.claude/skills", true), Some(true));
+
+    for (workspace, when) in [(first, "in the session that answered"), (open(), "later")] {
+        let (names, traced) = offered(&workspace);
+        assert_eq!(names, ["claude-one"], "{when}");
+        assert_eq!(
+            traced,
+            [
+                "~/.agents/skills not read: the person declined it at the question",
+                "~/.claude/skills read: the person allowed it at the question",
+            ],
+            "{when}"
+        );
+        assert!(
+            opening::shared_skills_to_ask(Whence::Asked, &workspace).is_empty(),
+            "asked again {when}"
+        );
+        assert_eq!(
+            skills::shared_directories_not_read(&workspace),
+            ["~/.agents/skills"],
+            "{when}"
+        );
+        assert_eq!(
+            skills::shared_directories_allowed(&workspace),
+            ["~/.claude/skills"],
+            "{when}"
+        );
+        assert!(skills::shared_directory_declined(
+            &workspace,
+            "~/.agents/skills"
+        ));
+        assert!(!skills::shared_directory_declined(
+            &workspace,
+            "~/.claude/skills"
+        ));
+    }
+}
+
+/// INSTR-17, INSTR-18: a session in the home directory finds the two shared directories among the
+/// project's skill roots, and reads one there only after a yes. Rejects a declined or unanswered
+/// directory offered as the project's own.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_shared_skill_directory_in_the_sessions_own_folder_is_read_only_after_a_yes() {
+    let scratch = Scratch::new("shared-in-the-home-folder");
+    let profile = scratch.home();
+    let state = profile.join(".bravebot");
+    for (root, name) in [(".agents", "agents-one"), (".claude", "claude-one")] {
+        write_skill(&profile.join(root), name, name, "d", "b");
+    }
+    let mut workspace = Workspace::new(&profile)
+        .expect("workspace")
+        .with_home(Some(profile.clone()))
+        .with_shared_skills(None, Some(&state));
+    let offered = |workspace: &Workspace| {
+        let mut sink = RecordingSink::new();
+        let mut policy = policy(&mut sink, &["."]);
+        let (catalogue, _) = skills::discover(&mut policy, workspace, Some(&state));
+        from_disk(&catalogue)
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+
+    assert!(
+        offered(&workspace).is_empty(),
+        "read before anybody answered"
+    );
+    for (root, yes) in [("~/.agents/skills", false), ("~/.claude/skills", true)] {
+        opening::answer_shared_skills(&mut workspace, root, yes, Some(&state));
+    }
+    assert_eq!(offered(&workspace), ["claude-one"]);
+
+    // A declined directory linked to the person's own leaves their own skills offered.
+    #[cfg(unix)]
+    {
+        write_skill(&state, "own-one", "own-one", "d", "b");
+        std::fs::remove_dir_all(profile.join(".agents/skills")).expect("the agents directory");
+        std::os::unix::fs::symlink(state.join("skills"), profile.join(".agents/skills"))
+            .expect("a link to the person's own");
+        assert_eq!(offered(&workspace), ["own-one", "claude-one"]);
+    }
+}
+
+/// INSTR-18: ending a session drops the answer that could not be written and no other. Rejects
+/// keeping a yes past `/clear` after a failed write, and forgetting the written one with it.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn ending_a_session_drops_the_unwritten_shared_skill_answer_and_keeps_the_written_one() {
+    let scratch = Scratch::new("shared-ended");
+    let profile = scratch.home();
+    let state = profile.join(".bravebot");
+    for root in [".agents/skills", ".claude/skills"] {
+        std::fs::create_dir_all(profile.join(root)).expect("a shared directory");
+    }
+    let mut workspace = Workspace::new(scratch.workspace())
+        .expect("workspace")
+        .with_home(Some(profile.clone()))
+        .with_shared_skills(None, Some(&state));
+
+    assert_eq!(
+        opening::answer_shared_skills(&mut workspace, "~/.agents/skills", true, Some(&state)),
+        Some(true)
+    );
+    // A directory where the record is expected, so the next answer cannot be appended to it.
+    let record = state.join("shared-skills.jsonl");
+    std::fs::remove_file(&record).expect("the record");
+    std::fs::create_dir(&record).expect("a directory in the record's place");
+    assert_eq!(
+        opening::answer_shared_skills(&mut workspace, "~/.claude/skills", true, Some(&state)),
+        Some(false)
+    );
+    assert_eq!(
+        skills::shared_directories_allowed(&workspace),
+        ["~/.agents/skills", "~/.claude/skills"]
+    );
+
+    workspace.end_session();
+    assert_eq!(
+        skills::shared_directories_allowed(&workspace),
+        ["~/.agents/skills"]
+    );
+    assert_eq!(
+        opening::shared_skills_to_ask(Whence::Asked, &workspace),
+        ["~/.claude/skills"]
+    );
+}
+
+/// INSTR-18: a question is put only about a directory that exists, to a person who has just answered
+/// for where the session is, and only where the settings do not hold the key. Rejects asking about a
+/// missing directory, asking on a resume or under a mode that answers for the workspace, and asking
+/// past a setting, an empty one included.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_shared_skill_directory_is_asked_about_only_where_there_is_something_to_answer() {
+    let scratch = Scratch::new("shared-not-asked");
+    let profile = scratch.home();
+    let state = profile.join(".bravebot");
+    let open = |setting: Option<&[String]>| {
+        Workspace::new(scratch.workspace())
+            .expect("workspace")
+            .with_home(Some(profile.clone()))
+            .with_shared_skills(setting, Some(&state))
+    };
+    assert!(
+        opening::shared_skills_to_ask(Whence::Asked, &open(None)).is_empty(),
+        "asked about directories that are not there"
+    );
+
+    write_skill(
+        &profile.join(".claude"),
+        "claude-one",
+        "claude-one",
+        "d",
+        "b",
+    );
+    assert_eq!(
+        opening::shared_skills_to_ask(Whence::Asked, &open(None)),
+        ["~/.claude/skills"]
+    );
+    for whence in [Whence::Resumed, Whence::Unasked] {
+        assert!(
+            opening::shared_skills_to_ask(whence, &open(None)).is_empty(),
+            "{whence:?}"
+        );
+    }
+    for setting in [Vec::new(), vec!["~/.agents/skills".to_string()]] {
+        assert!(
+            opening::shared_skills_to_ask(Whence::Asked, &open(Some(&setting))).is_empty(),
+            "{setting:?}"
+        );
+    }
+}
+
+/// A named directory is traced as read because of the setting, and an unnamed one as not read for
+/// the same reason (INSTR-18). Rejects a trail that says a person answered a question that was
+/// never put.
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_shared_skill_directory_the_settings_decide_is_traced_as_theirs() {
+    let scratch = Scratch::new("shared-traced-setting");
+    let profile = scratch.home();
+    for (root, name) in [(".agents", "agents-one"), (".claude", "claude-one")] {
+        write_skill(&profile.join(root), name, name, "d", "b");
+    }
+    let workspace = Workspace::new(scratch.workspace())
+        .expect("workspace")
+        .with_home(Some(profile.clone()))
+        .with_shared_skill_directories(&["~/.claude/skills".to_string()]);
+    let mut sink = RecordingSink::new();
+    {
+        let mut policy = policy(&mut sink, &["."]);
+        skills::discover(&mut policy, &workspace, None);
+    }
+    let traced: Vec<&str> = sink
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed { gate, detail } if *gate == "shared_skills" => Some(detail.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        traced,
+        [
+            "~/.agents/skills not read: not named in sharedSkillDirectories",
+            "~/.claude/skills read: named in sharedSkillDirectories",
+        ]
+    );
+}
+
+/// Where one shared directory is a link to the other and only one is allowed, a session in the home
+/// directory reads it among the project's skills under either name (INSTR-18). Rejects a root
+/// skipped because the name that was not allowed matches it too.
+#[cfg(unix)]
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_shared_directory_linked_to_the_other_is_read_at_home_where_either_name_is_allowed() {
+    for (real, link) in [(".claude", ".agents"), (".agents", ".claude")] {
+        for named in [".agents", ".claude"] {
+            let scratch = Scratch::new(&format!("shared-linked{real}{named}"));
+            let profile = scratch.home();
+            write_skill(&profile.join(real), "borrowed", "borrowed", "d", "b");
+            std::fs::create_dir_all(profile.join(link)).expect("directory");
+            std::os::unix::fs::symlink(
+                profile.join(real).join("skills"),
+                profile.join(link).join("skills"),
+            )
+            .expect("link");
+            let workspace = Workspace::new(&profile)
+                .expect("workspace")
+                .with_home(Some(profile.clone()))
+                .with_shared_skill_directories(&[format!("~/{named}/skills")]);
+            let mut sink = RecordingSink::new();
+            let catalogue = {
+                let mut policy = policy(&mut sink, &["."]);
+                skills::discover(&mut policy, &workspace, None).0
+            };
+            let at_home: Vec<&str> = catalogue
+                .iter()
+                .filter(|skill| skill.name == "borrowed")
+                .map(|skill| skill.origin.as_str())
+                .collect();
+            // The project's copy shadows the shared one, so the origin says which was offered.
+            assert!(
+                matches!(at_home[..], [origin] if !origin.starts_with('~')),
+                "{real} {named}: {at_home:?}"
+            );
+        }
+    }
+}
+
+/// INSTR-18: where a link makes the two shared directories one, the person is asked once, and the
+/// answer is kept under both names. Rejects a second question about the same folder, and an answer
+/// that leaves the other name to be asked about in a later session.
+#[cfg(unix)]
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn two_names_for_one_shared_skill_directory_are_one_question() {
+    for (real, link) in [(".claude", ".agents"), (".agents", ".claude")] {
+        for yes in [true, false] {
+            let scratch = Scratch::new(&format!("shared-one{real}{yes}"));
+            let profile = scratch.home();
+            let state = profile.join(".bravebot");
+            write_skill(&profile.join(real), "borrowed", "borrowed", "d", "b");
+            std::fs::create_dir_all(profile.join(link)).expect("directory");
+            std::os::unix::fs::symlink(
+                profile.join(real).join("skills"),
+                profile.join(link).join("skills"),
+            )
+            .expect("link");
+            let open = || {
+                Workspace::new(scratch.workspace())
+                    .expect("workspace")
+                    .with_home(Some(profile.clone()))
+                    .with_shared_skills(None, Some(&state))
+            };
+
+            let mut first = open();
+            assert_eq!(
+                opening::shared_skills_to_ask(Whence::Asked, &first),
+                ["~/.agents/skills"],
+                "{real}"
+            );
+            assert_eq!(
+                opening::answer_shared_skills(&mut first, "~/.agents/skills", yes, Some(&state)),
+                Some(true)
+            );
+
+            for (workspace, when) in [(first, "in the session that answered"), (open(), "later")] {
+                assert!(
+                    opening::shared_skills_to_ask(Whence::Asked, &workspace).is_empty(),
+                    "{real} {yes}: asked again {when}"
+                );
+                let allowed = skills::shared_directories_allowed(&workspace);
+                let not_read = skills::shared_directories_not_read(&workspace);
+                let both = ["~/.agents/skills", "~/.claude/skills"];
+                if yes {
+                    assert_eq!(allowed, both, "{real} {when}");
+                    assert!(not_read.is_empty(), "{real} {when}: {not_read:?}");
+                } else {
+                    assert!(allowed.is_empty(), "{real} {when}: {allowed:?}");
+                    assert_eq!(not_read, both, "{real} {when}");
+                }
+            }
+        }
+    }
+}
+
+/// INSTR-18: a no already kept about one name outlasts a yes given later about another name that a
+/// link has since made the same directory. Rejects the second answer overwriting the first.
+#[cfg(unix)]
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_yes_about_a_linked_name_leaves_the_no_kept_about_the_other() {
+    let scratch = Scratch::new("shared-one-declined");
+    let profile = scratch.home();
+    let state = profile.join(".bravebot");
+    write_skill(&profile.join(".claude"), "borrowed", "borrowed", "d", "b");
+    let open = || {
+        Workspace::new(scratch.workspace())
+            .expect("workspace")
+            .with_home(Some(profile.clone()))
+            .with_shared_skills(None, Some(&state))
+    };
+    let answer = |name, yes| {
+        assert_eq!(
+            opening::answer_shared_skills(&mut open(), name, yes, Some(&state)),
+            Some(true)
+        );
+    };
+
+    answer("~/.claude/skills", false);
+    let link = profile.join(".agents/skills");
+    std::fs::create_dir_all(profile.join(".agents")).expect("directory");
+    std::os::unix::fs::symlink(profile.join(".claude/skills"), &link).expect("link");
+    answer("~/.agents/skills", true);
+    std::fs::remove_file(&link).expect("unlink");
+
+    assert_eq!(
+        skills::shared_directories_not_read(&open()),
+        ["~/.claude/skills"]
+    );
+}
+
+/// The trail says a directory was read only for skills that were read as the person's own
+/// (INSTR-18). Rejects "read" for a directory whose skills were all passed over.
+#[cfg(unix)]
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_shared_skill_directory_passed_over_is_not_traced_as_read() {
+    let scratch = Scratch::new("shared-traced-passed");
+    let profile = scratch.home();
+    let project = scratch.workspace();
+    write_skill(&project.join("kept"), "linked", "linked", "d", "b");
+    std::fs::create_dir_all(profile.join(".agents")).expect("directory");
+    std::os::unix::fs::symlink(project.join("kept/skills"), profile.join(".agents/skills"))
+        .expect("link");
+    write_skill(&profile.join(".claude"), "own", "own", "d", "b");
+    std::os::unix::fs::symlink(
+        project.join("kept/skills/linked"),
+        profile.join(".claude/skills/linked"),
+    )
+    .expect("link");
+    let workspace = Workspace::new(&project)
+        .expect("workspace")
+        .with_home(Some(profile.clone()))
+        .with_shared_skill_directories(&[
+            "~/.agents/skills".to_string(),
+            "~/.claude/skills".to_string(),
+        ]);
+    let mut sink = RecordingSink::new();
+    {
+        let mut policy = policy(&mut sink, &["."]);
+        skills::discover(&mut policy, &workspace, None);
+    }
+    let traced: Vec<&str> = sink
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            Event::GatePassed { gate, detail } if *gate == "shared_skills" => Some(detail.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        traced,
+        [
+            "~/.agents/skills not read: reached through the working directory",
+            "~/.claude/skills read in part: some skills are reached through the working directory",
+        ]
     );
 }
 

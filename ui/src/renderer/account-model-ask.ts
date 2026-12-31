@@ -16,6 +16,7 @@ export interface AskedConversation {
   askingTrust?: string | null
   rulesQuestion?: unknown
   folderQuestion?: unknown
+  sharedSkillsQuestion?: unknown
 }
 
 /**
@@ -29,7 +30,7 @@ export function shouldAsk(live: AskedConversation | null | undefined, declined: 
   if (!live) return false
   if (live.bot) return false
   if (live.running) return false
-  if (live.askingTrust || live.rulesQuestion || live.folderQuestion) return false
+  if (live.askingTrust || live.rulesQuestion || live.folderQuestion || live.sharedSkillsQuestion) return false
   if (live.modelPicked) return false
   return !declinedKeys(live).some((key) => declined.has(key))
 }
