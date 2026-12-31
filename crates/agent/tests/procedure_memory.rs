@@ -12,7 +12,7 @@ use std::path::PathBuf;
 #[path = "../test-support/mock_model.rs"]
 mod mock_model;
 #[cfg(unix)]
-#[allow(
+#[expect(
     dead_code,
     reason = "repository/mod.rs is shared with other tests, which use what this one does not"
 )]
