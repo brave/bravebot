@@ -858,7 +858,8 @@ under one, holds no more than the session does ([ADDRESS-7](#ADDRESS-7)).
 
 `memory` and `isolation` are refused, since each names a path on disk. An `answer` shape is refused,
 as one in a project's file is, since a definition file declares one only in `~/.bravebot/agents`
-([DELEGATE-65](delegation.md#DELEGATE-65)). The value is read and checked
+([DELEGATE-65](delegation.md#DELEGATE-65)). A `validate` line is dropped and said, as a project's is
+([DELEGATE-74](delegation.md#DELEGATE-74)). The value is read and checked
 once, before any turn, by the loader a file goes through, and one bad entry ends the run with the
 sentence a file gets for the same fault. A value of a JSON type a key does not take is such a fault,
 since dropping it would drop a limit. So is an array element that would not be read as one name, such
@@ -887,6 +888,7 @@ definition its author believes it has.
 `verified-by: bravebot_cli::running::an_agents_file_in_the_working_directory_is_refused`
 `verified-by: bravebot_agent::agents::a_bad_entry_of_agents_is_refused`
 `verified-by: bravebot_agent::agents::an_entry_declaring_a_server_inline_selects_none_and_says_so`
+`verified-by: bravebot_agent::agents::an_entry_declaring_a_validation_loads_without_it_and_says_so`
 `verified-by: bravebot_agent::tools::tests::named_settings::the_file_agents_named_is_held_beside_the_named_settings_file`
 `verified-by: bravebot_cli::given_agents::a_file_a_stage_could_rewrite_is_refused`
 `verified-by: bravebot_cli::running::a_run_does_not_let_the_model_write_the_file_agents_named`

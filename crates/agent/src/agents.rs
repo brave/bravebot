@@ -1402,7 +1402,9 @@ fn owned_only(read: Read) -> Read {
             mut no_validation,
             goal_with_validation: _,
         } => {
-            if definition.declared_validation().is_some() {
+            // Also where the line was dropped already for want of a checkout: an entry of
+            // `--agents` may not set `isolation`, so naming that as what is missing misleads.
+            if no_validation.is_some() || definition.declared_validation().is_some() {
                 no_validation = Some(NoValidation::NotOwned);
             }
             Read::Definition {

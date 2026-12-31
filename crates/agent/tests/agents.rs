@@ -1640,6 +1640,27 @@ fn an_entry_declaring_a_server_inline_selects_none_and_says_so() {
     }
 }
 
+/// ADDRESS-16, DELEGATE-74: a validation is read only from the person's own directory, so an entry
+/// loads without the command and says so. An entry may not set `isolation`, so the sentence must not
+/// ask for one.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_entry_declaring_a_validation_loads_without_it_and_says_so() {
+    let scratch = Scratch::new("given-validation");
+    let given = r#"{"x": {"description": "d", "kind": "worker", "validate": "test -f done.txt"}}"#;
+    let (definitions, said) = discovered_with(&scratch, given, &[], None);
+
+    let found = definitions.get("x").expect("selectable");
+    assert!(found.declared_validation().is_none());
+    assert_eq!(
+        said,
+        [
+            "--agents x loaded with no validation: a validate line is read only from a \
+          definition in ~/.bravebot/agents"
+        ]
+    );
+}
+
 /// ADDRESS-16: an entry has the last word on a name and is narrowed by the files of that name, so
 /// it widens neither what a person's own file named nor what a project's did.
 #[test]
