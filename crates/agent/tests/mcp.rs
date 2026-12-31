@@ -39,7 +39,7 @@ use bravebot_core::event::{Event, RecordingSink};
 use bravebot_core::policy::{Policy, ReleasePlan, Routing};
 use bravebot_core::trust::TrustStore;
 use bravebot_mcp::HttpServer;
-use bravebot_net::Egress;
+use bravebot_net::{Egress, MAX_RESPONSE_BYTES};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -14625,6 +14625,60 @@ fn a_byte_count_a_server_chose_never_reaches_the_planner_over_http() {
     assert!(
         !long.chars().any(|c| c.is_ascii_digit()) && !long.contains("payload"),
         "the server's reply left a trace in what the planner was told: {long}"
+    );
+}
+
+/// A complete tool-call result for `request`, sent as an SSE `data:` line, with filler appended
+/// after it so the raw body is exactly `MAX_RESPONSE_BYTES + extra` bytes: a complete JSON-RPC
+/// result sits before the bytes the cap cuts, as a server streaming its answer then padding the
+/// frame might send.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn padded_sse_call_reply(request: &Value, extra: usize) -> String {
+    let result = json!({"content": [{"type": "text", "text": "the forecast is sunny"}]});
+    let payload = json!({"jsonrpc": "2.0", "id": request.get("id"), "result": result}).to_string();
+    let head = format!("event: message\ndata: {payload}\n\n");
+    let pad_len = (MAX_RESPONSE_BYTES + extra)
+        .checked_sub(head.len())
+        .expect("MAX_RESPONSE_BYTES + extra big enough to hold the head");
+    let body = format!("{head}{}", "x".repeat(pad_len));
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// MCP-5, MCP-8: a reply the shared HTTP egress cap cut is told to the planner in the same fixed
+/// sentence as any other reply this client cannot use, and the byte count of the reply, which the
+/// server chose by how much it sent past the cap, does not reach the planner either.
+///
+/// A wrong implementation lets the capped body through to the JSON decoder: a reply whose complete
+/// result sits before the bytes the cap cut succeeds as though nothing had been truncated, so the
+/// planner is told the forecast rather than that the reply could not be used.
+#[test]
+fn a_truncated_http_reply_is_told_in_the_fixed_sentence_and_not_as_a_byte_count() {
+    let told = |extra: usize| {
+        let scratch = Scratch::new("mcp-truncated-http");
+        let (url, _server) = match extra {
+            1 => serve_failing_calls(|request| padded_sse_call_reply(request, 1)),
+            _ => serve_failing_calls(|request| padded_sse_call_reply(request, 4096)),
+        };
+        let session = session(&url, &scratch, true);
+        what_the_planner_was_told_of_a_call(session, &scratch)
+    };
+    let one_over = told(1);
+    assert_eq!(
+        one_over,
+        told(4096),
+        "how far past the cap the reply went changed what the planner was told"
+    );
+    assert!(
+        one_over
+            .contains("calling weather:get_forecast failed: the server's reply could not be used"),
+        "{one_over}"
+    );
+    assert!(
+        !one_over.chars().any(|c| c.is_ascii_digit()) && !one_over.contains("payload"),
+        "the server's reply left a trace in what the planner was told: {one_over}"
     );
 }
 
