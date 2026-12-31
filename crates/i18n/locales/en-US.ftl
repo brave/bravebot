@@ -2538,6 +2538,9 @@ servers-paths-left-out =
     is not on disk: { $paths }
 servers-no-handshake = { $alias } was started and did not complete its handshake: { $reason }
 servers-too-slow = { $alias } did not complete its handshake within { $seconds } seconds
+servers-program-passed-over =
+    { $alias } ran { $program }. { $earlier } comes first on its PATH, but a name is not looked up
+    where commands may write. To use it anyway, declare the server with that full path
 servers-prompts-not-listed = { $alias } offers no prompt in this session: { $reason }
 servers-prompts-refused = { $count ->
     [one] { $alias } listed { $count } prompt it cannot offer: a name is letters, digits, - and _, listed once, and so is the name of each argument

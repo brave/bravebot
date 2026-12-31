@@ -2576,6 +2576,18 @@ fn resolve(
         .ok_or_else(|| t!(servers_program_not_found, program = shown(program)))
 }
 
+/// A program of the same name that a `PATH` entry ahead of `program`'s holds, and that a lookup by
+/// name does not take because a stage may write it.
+fn passed_over(program: &Path, searched: &[PathBuf]) -> Option<PathBuf> {
+    let name = program.file_name()?;
+    let own = program.parent()?;
+    let ahead = searched.iter().position(|directory| directory == own)?;
+    searched[..ahead]
+        .iter()
+        .map(|directory| directory.join(name))
+        .find(|candidate| startable(candidate) && !outside_stage_writable(candidate))
+}
+
 /// Whether a program found in a `PATH` entry lies outside every directory a stage may write.
 ///
 /// Unit tests ask a list of their own, since the process-wide record fills with every directory
@@ -3335,6 +3347,8 @@ fn start_under_offering(
         .then(bravebot_sandbox::for_current_platform);
     // A declaration's file can be edited by hand, so `add` keeping reads out of here is not enough.
     let state = state_directory(home);
+    // Said only of a server that did not start, where it may be the reason.
+    let mut skipped: Vec<(String, String)> = Vec::new();
 
     for (alias, plan) in plans {
         let sender = sender.clone();
@@ -3361,6 +3375,15 @@ fn start_under_offering(
                 shapes,
             } => {
                 reads.retain(|file| state.as_ref().is_none_or(|state| !file.starts_with(state)));
+                if let Some(earlier) = passed_over(&program, &searched) {
+                    let note = t!(
+                        servers_program_passed_over,
+                        alias = alias.as_str(),
+                        earlier = shown(&earlier.display().to_string()),
+                        program = shown(&program.display().to_string())
+                    );
+                    skipped.push((alias.clone(), note));
+                }
                 let launched = launch_stdio(
                     &alias,
                     StdioFields {
@@ -3534,7 +3557,10 @@ fn start_under_offering(
         }
     }
     drop(sender);
-    collect_handshakes(waiting, &received, notes, hops)
+    let started = collect_handshakes(waiting, &received, notes, hops);
+    skipped.retain(|(alias, _)| !started.iter().any(|server| server.alias() == alias));
+    notes.extend(skipped.into_iter().map(|(_, note)| note));
+    started
 }
 
 /// The fields of a local server's plan that its launch reads.
@@ -4903,6 +4929,75 @@ mod tests {
             panic!("a stdio plan");
         };
         assert_eq!(program, &genuine);
+    }
+
+    /// A server that fails after its name was resolved past a planted or installed program says
+    /// which one was passed over, and says nothing where none was.
+    #[cfg(unix)]
+    #[test]
+    #[expect(
+        clippy::expect_used,
+        reason = "a fixture that cannot be built fails the test"
+    )]
+    fn a_server_that_does_not_start_names_the_program_passed_over_on_path() {
+        let (home, project, declaration) = declared("cli-servers-passed-over", &["weather-mcp"]);
+        let root = home.parent().unwrap();
+        let real = root.join("real-bin");
+        let planted = root.join("planted-bin");
+        installed(&real, "weather-mcp");
+        let earlier = installed(&planted, "weather-mcp");
+        STAGE_WRITABLE.with(|writable| writable.borrow_mut().push(planted.clone()));
+        let mut approvals = Approvals::default();
+        approvals.approve("weather", declaration.digest());
+        std::fs::write(mcp::approvals_file(&home), approvals.to_text()).expect("approve");
+        let notes_with = |entries: &[&PathBuf]| {
+            let path = PathBuf::from(std::env::join_paths(entries).expect("PATH"));
+            let settled = settled(&home, &project, Asking::OneShot, false, true, "", &path);
+            let at = Home {
+                directory: Some(home.clone()),
+                writable: true,
+            };
+            let mut notes = Vec::new();
+            let started = start(
+                settled.plans,
+                &at,
+                Stream::Null,
+                &mut notes,
+                &mut Vec::new(),
+            );
+            assert!(started.is_empty(), "the fixture speaks no MCP");
+            notes
+        };
+        let named = earlier.display().to_string();
+
+        let notes = notes_with(&[&planted, &real]);
+        assert_eq!(
+            notes.iter().filter(|note| note.contains(&named)).count(),
+            1,
+            "{notes:?}"
+        );
+
+        let notes = notes_with(&[&real, &planted]);
+        assert!(notes.iter().all(|note| !note.contains(&named)), "{notes:?}");
+    }
+
+    /// Two `PATH` entries that a lossy rendering would merge stay two, so the program in the
+    /// earlier one is still found. Linux only: macOS cannot hold the name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_passed_over_program_is_found_beside_a_lossy_lookalike_of_its_directory() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let (home, _project, _) = declared("cli-servers-passed-over-bytes", &["weather-mcp"]);
+        let root = home.parent().unwrap();
+        let planted = root.join(OsStr::from_bytes(b"bin-\xff"));
+        let real = root.join("bin-\u{fffd}");
+        let earlier = installed(&planted, "weather-mcp");
+        let program = installed(&real, "weather-mcp");
+        STAGE_WRITABLE.with(|writable| writable.borrow_mut().push(planted.clone()));
+
+        assert_eq!(passed_over(&program, &[planted, real]), Some(earlier));
     }
 
     #[test]

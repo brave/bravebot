@@ -634,6 +634,8 @@ recorded as ones a stage may write ([SANDBOX-30](sandboxing.md#SANDBOX-30)). The
 name, so an approval of the name must not start a file a confined stage wrote into an activated
 virtualenv's `bin`, a `node_modules/.bin` or the `bin` of the checkout ahead of the installation the
 person was shown. A name found only in such a directory is not found, as for any absent program.
+Where a server does not start and an earlier `PATH` entry holds a program of the same name that
+was left out for this reason, the session names that program.
 
 **Why.** Same reason [CMDLINE-3](tools/command-line.md#CMDLINE-3) binds an endorsement to the
 compiled plan rather than the line: the thing a person read has to be the thing that runs, and an

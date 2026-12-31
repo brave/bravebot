@@ -1899,6 +1899,10 @@ servers-paths-left-out =
     nommant aucun chemin absent du disque : { $paths }
 servers-no-handshake = { $alias } a été démarré et n'a pas terminé sa poignée de main : { $reason }
 servers-too-slow = { $alias } n'a pas terminé sa poignée de main en { $seconds } secondes
+servers-program-passed-over =
+    { $alias } a exécuté { $program }. { $earlier } vient avant dans son PATH, mais un nom n'est pas
+    cherché là où les commandes peuvent écrire. Pour l'utiliser quand même, déclarez le serveur avec ce
+    chemin complet
 servers-prompts-not-listed = { $alias } ne propose aucune invite dans cette session : { $reason }
 servers-prompts-refused = { $count ->
     [one] { $alias } a listé { $count } invite qu'il ne peut pas proposer : un nom est fait de lettres, de chiffres, de - et de _, listé une seule fois, et il en va de même du nom de chaque argument
