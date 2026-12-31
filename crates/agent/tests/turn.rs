@@ -84723,7 +84723,7 @@ fn a_listed_deletion_still_in_the_checkout_is_left_and_refused_by_name() {
             }
             Err(refused) => {
                 assert!(!paths.is_empty(), "{refused}");
-                refused.to_string()
+                refused
             }
         };
 
