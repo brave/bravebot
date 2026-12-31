@@ -469,7 +469,8 @@ fn a_picture_pasted_onto_a_workflow_line_is_refused() {
     assert_eq!(said, t!(workflow_takes_no_pictures));
 }
 
-/// RECIPE-14. The words after `/workflow` go to the recipe runner whole.
+/// RECIPE-14. The words after `/workflow` go to the recipe runner whole. The regression it rejects
+/// is the line sent as a prompt, where a model would act on it in place of the saved plan being run.
 #[test]
 fn a_workflow_line_is_carried_out_and_not_sent() {
     let mut session = Session::new("none");
