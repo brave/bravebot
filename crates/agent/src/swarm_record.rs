@@ -53,7 +53,8 @@ pub struct SwarmRecord {
 }
 
 /// What a request or spend line of the run itself, not of a delegate, names under `delegate`
-/// (DELEGATE-83). A delegate's id is digits and dots, so no delegate has it.
+/// (DELEGATE-83). A delegate's id is `d` and digits, with dots between levels, so no delegate has
+/// it.
 pub const PLANNER: &str = "planner";
 
 impl std::fmt::Debug for SwarmRecord {
