@@ -218,10 +218,6 @@ enum NoRecords {
 ///
 /// Every refusal here is a narrowing: what comes back is either a definition naming one of the
 /// three kinds, or nothing at all.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one declaration's fields, each read and refused in turn"
-)]
 fn read_definition(text: &str, origin: &str) -> Read {
     let Some(declared) = crate::skills::declarations(text) else {
         return Read::NotOne;
