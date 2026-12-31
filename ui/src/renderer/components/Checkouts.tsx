@@ -60,19 +60,25 @@ export function Checkouts({ session, running, onClose }: { session: string; runn
   const [shown, setShown] = useState<string | null>(null)
   const [diff, setDiff] = useState<CheckoutDiff | null>(null)
   const [problem, setProblem] = useState('')
+  /** Why the list could not be read, held apart so reading it again clears no other error. */
+  const [listProblem, setListProblem] = useState('')
   const [applying, setApplying] = useState(false)
   // Only the latest read of changes may draw, so one given up on cannot replace a later one.
   const reading = useRef(0)
-  const loading = !problem && (shown === null ? rows === null : diff === null)
+  const failure = problem || (shown === null ? listProblem : '')
+  const loading = !failure && (shown === null ? rows === null && !running : diff === null)
   const showLoading = useDelayedFlag(loading)
 
+  // The bridge refuses a read while a turn runs, so the list is read when none does.
   useEffect(() => {
+    if (running) return
     let current = true
+    setListProblem('')
     call<CheckoutList>('checkouts.list', { session })
       .then((list) => { if (current) setRows(list.checkouts) })
-      .catch((error) => { if (current) setProblem(sentence(error)) })
+      .catch((error) => { if (current) setListProblem(sentence(error)) })
     return () => { current = false }
-  }, [session])
+  }, [session, running])
 
   const show = (id: string) => {
     const read = ++reading.current
@@ -117,7 +123,7 @@ export function Checkouts({ session, running, onClose }: { session: string; runn
         <Button kind="outline" onClick={onClose}>Close</Button>
         <Button kind="filled" isDisabled={disabled || !diff || diff.files.length === 0} onClick={() => void apply(shown)} data-test="checkout-apply">Apply</Button>
       </>}>
-    {problem && <Alert type="error" size="small" role="alert">{problem}</Alert>}
+    {failure && <Alert type="error" size="small" role="alert">{failure}</Alert>}
     {running && <p className="grant-note" role="status">Wait for the current turn to finish before reading or applying a checkout.</p>}
     {loading && <Skeleton label={shown === null ? 'Loading checkouts…' : 'Reading changes…'} count={2} delayed={!showLoading} />}
     {shown === null && rows && <CheckoutRows rows={rows} disabled={disabled} onShow={show} onApply={(id) => void apply(id)} />}

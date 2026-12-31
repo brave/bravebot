@@ -200,6 +200,37 @@ test('the dialog closes only once an apply is accepted, and a read given up on d
   await until(() => closed === 1, 'the dialog to close')
 })
 
+test('a dialog opened during a turn reads the list once no turn runs, and drops an earlier refusal', async () => {
+  const calls = []
+  globalThis.__checkoutCall = (method) => new Promise((resolve, reject) => calls.push({ method, resolve, reject }))
+  const { Host } = await loadHooked({ contents: `import { useState } from 'react'
+    import { Checkouts } from './src/renderer/components/Checkouts'
+    export function Host({ held }) {
+      const [running, setRunning] = useState(true)
+      held.setRunning = setRunning
+      return <Checkouts session="s-1" running={running} onClose={() => {}} />
+    }` }, [dialogStubs, plainNala])
+  const held = {}
+  let skeleton = false
+  const view = mount(() => React.createElement(Host, { held }), (type) => {
+    if (type.name === 'Skeleton') skeleton = true
+    return ['Host', 'Checkouts', 'CheckoutRows', 'Modal', 'Alert'].includes(type.name)
+  })
+  assert.equal(calls.length, 0, 'the list was read while a turn ran')
+  assert.equal(skeleton, false, 'a list that is not being read was drawn as loading')
+
+  held.setRunning(false)
+  assert.deepEqual(calls.map((each) => each.method), ['checkouts.list'])
+  calls[0].reject(new Error('this session is busy'))
+  await until(() => view.find('alert'), 'the refusal')
+
+  held.setRunning(true)
+  held.setRunning(false)
+  assert.equal(view.find('alert'), undefined)
+  calls[1].resolve({ checkouts: [ROW] })
+  await until(() => view.find('checkout-show-c1'), 'the rows')
+})
+
 test('the methods are allowed, the dialog is opened from the header, and it closes once an apply starts', () => {
   const main = readFileSync('src/main/index.ts', 'utf8')
   for (const method of ['checkouts.list', 'checkouts.diff', 'checkouts.apply']) assert.ok(main.includes(`'${method}',`), method)

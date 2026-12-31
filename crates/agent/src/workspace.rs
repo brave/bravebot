@@ -3090,8 +3090,8 @@ impl Workspace {
     }
 
     /// Drop the directories standing at `path` that held only the files of `absent`, which a
-    /// restore has just removed, so the file that was there can be written again. A directory with
-    /// anything left in it stays, and the write of the file is then refused.
+    /// rewind or an apply of a checkout has just removed, so a file can be written at `path`. A
+    /// directory with anything left in it stays, and the write of the file is then refused.
     pub(crate) fn clear_emptied_directories(&self, path: &Path, absent: &[PathBuf]) {
         for inside in absent.iter().filter(|inside| inside.starts_with(path)) {
             for directory in inside.ancestors().skip(1) {
