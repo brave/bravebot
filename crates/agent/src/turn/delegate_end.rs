@@ -759,6 +759,8 @@ pub(super) struct Joined {
     pub scratch_removed: bool,
     /// The reviewer of its work, run or not, where it had one (DELEGATE-77).
     pub review: Option<crate::delegate::Review>,
+    /// Whether its definition declares a validation (DELEGATE-76).
+    pub validated: bool,
     /// The checkout it worked in, and what retiring it did.
     pub retired: Option<(
         crate::workspace::Retired,
@@ -956,6 +958,7 @@ pub(super) fn join_delegate<S: Sink, R: Reporter>(
     let retired = retire_checkout(working.checkout.as_ref(), policy);
 
     Joined {
+        validated: working.validated,
         id,
         limit: Limit {
             rounds: working.rounds,

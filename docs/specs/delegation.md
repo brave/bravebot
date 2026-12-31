@@ -4057,9 +4057,11 @@ Nothing the command printed and nothing the delegate answered is read to decide 
 
 A delegate whose validation did not pass, including one that ended before the command ran, is
 recorded `stopped` on the board, so no dependent task starts, and the person and the planner are
-told its work is incomplete. The report of a delegate with a validation is held as a reference
+told its work is incomplete. A delegate with a validation whose run fails, or whose thread is
+lost, is one that ended before the command ran. The report of a delegate with a validation is held as a reference
 whatever its label. The trail records each attempt and how the validation ended.
 
+`verified-by: bravebot_agent::turn::a_validated_delegate_that_fails_is_recorded_incomplete`
 `verified-by: bravebot_agent::turn::delegate_validation::only_a_pass_leaves_the_work_finished`
 `verified-by: bravebot_agent::turn::a_delegate_whose_validation_did_not_pass_leaves_its_task_stopped`
 
@@ -4087,6 +4089,7 @@ the two share stops without handing anything back, the trail records that no rev
 `verified-by: bravebot_agent::turn::a_builder_stopped_before_its_checker_starts_has_none`
 `verified-by: bravebot_agent::turn::stopping_the_builder_stops_its_checker`
 `verified-by: bravebot_agent::turn::a_builder_whose_checker_is_refused_keeps_its_budget_and_says_so`
+`verified-by: bravebot_agent::turn::a_board_task_whose_checker_is_refused_says_so`
 `verified-by: bravebot_agent::turn::a_stopped_delegate_and_a_lost_one_are_each_recorded_as_what_they_were`
 `verified-by: bravebot_core::policy::an_untrusted_run_is_approved_no_reviewer`
 

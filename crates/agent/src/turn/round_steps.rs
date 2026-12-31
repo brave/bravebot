@@ -1698,6 +1698,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
         let spawning_model = spawning_model.clone();
         let rounds = seeded.spec.rounds();
         let budget = seeded.spec.budget();
+        let validated = seeded.spec.validation().is_some();
         let lent = seeded
             .reviewer
             .as_ref()
@@ -1818,6 +1819,7 @@ pub(super) fn start_delegates<'scope, 'env, S, C, R>(
             (ended, spent, requests, blocked)
         });
         delegates.push(Working {
+            validated,
             #[cfg(test)]
             join_started: None,
             id,
@@ -3144,6 +3146,18 @@ pub(super) fn start_ready_tasks<'scope, 'env, S, C, R, P, K>(
                 tokens = Some(left - left / 2);
             }
             first.spec.restrict_attempt(rounds, tokens);
+            // `spawn_agent` says this in its result, which a board's start has no use for, so it
+            // is said here (DELEGATE-77).
+            if first.spec.validation().is_some() && first.reviewer.is_none() {
+                conversation.push_composed_from(
+                    Message::user(format!(
+                        "No checker could be started to review the work of {id}, the task \
+                         '{task_id}' of your board."
+                    )),
+                    Composed::Notice,
+                    Provenance::Driver,
+                );
+            }
             conversation.board_mut().started(at, *id);
             reporter.save_board(conversation.stored_board());
             policy.record_team_start(&task_id, *id);

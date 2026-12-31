@@ -69751,6 +69751,144 @@ fn a_checker_that_spent_its_budget_is_said_to_have() {
     }
 }
 
+/// DELEGATE-76. A validated delegate whose run fails, here on a request the service refuses, is
+/// recorded as not validated and its task as stopped, and the planner is told it is incomplete.
+///
+/// Rejects: a failed run that leaves no validation record, a task recorded `failed`, and a notice
+/// that says nothing about the validation.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_validated_delegate_that_fails_is_recorded_incomplete() {
+    let project = Scratch::new("validated-failed");
+    let home = Scratch::new("validated-failed-home");
+    define(
+        &home,
+        "builder",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\n",
+        "BUILD-TO-THE-LINE",
+    );
+    repository::commit_files(&project.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&project.path).expect("workspace");
+    let board = r#"{"tasks":[{"id":"first","title":"build","instruction":"MAKE-THE-MARKER-FILE","kind":"builder"}]}"#;
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "HAVE-IT-BUILT",
+            vec![
+                tool_request("team_board", board),
+                reply_with("waiting"),
+                reply_with("the turn is over"),
+            ],
+        ),
+        ("MAKE-THE-MARKER-FILE", Vec::new()),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    let mut conversation = bravebot_agent::Conversation::new();
+    let mut sink = RecordingSink::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("HAVE-IT-BUILT")
+            .with_home(Some(home.path.clone()))
+            .offering_every_tool_in_full(),
+        &mut conversation,
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trust,
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .outcome
+    .expect("turn runs");
+
+    let recorded = sink.events().iter().any(|event| {
+        matches!(event, Event::GatePassed { gate: "delegate", detail }
+            if detail.contains("d1: incomplete: the validation command did not run"))
+    });
+    assert!(recorded, "{:?}", sink.events());
+    assert_eq!(
+        conversation.board().tasks()[0].status(),
+        bravebot_core::board::Status::Stopped
+    );
+    let told = every_request(&received);
+    assert!(
+        told.iter().any(|body| body.contains("HAVE-IT-BUILT")
+            && body.contains("Its work is incomplete: do not treat it as done.")),
+        "the planner was not told the work is incomplete"
+    );
+}
+
+/// DELEGATE-77. A board task whose checker cannot be approved, here because one delegate may run
+/// at a time, starts on its whole budget and the planner is told it goes unreviewed.
+///
+/// Rejects: a refusal carried only in a `spawn_agent` result, which a board's start drops.
+#[cfg(unix)]
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_board_task_whose_checker_is_refused_says_so() {
+    let project = Scratch::new("validated-board-unreviewed");
+    let home = Scratch::new("validated-board-unreviewed-home");
+    define(
+        &home,
+        "builder",
+        "kind: worker\nisolation: checkout\nvalidate: test -f done.txt\nbudget: 1000\n",
+        "BUILD-TO-THE-LINE",
+    );
+    repository::commit_files(&project.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&project.path).expect("workspace");
+    let board = r#"{"tasks":[{"id":"first","title":"build","instruction":"MAKE-THE-MARKER-FILE","kind":"builder"}]}"#;
+    let (endpoint, received) = serve_by_marker(vec![
+        (
+            "HAVE-IT-BUILT",
+            vec![
+                tool_request("team_board", board),
+                reply_with("waiting"),
+                reply_with("the turn is over"),
+            ],
+        ),
+        (
+            "MAKE-THE-MARKER-FILE",
+            vec![
+                tool_request("write_file", r#"{"path":"done.txt","contents":"ok"}"#),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let mut config = config_for(&endpoint);
+    config.swarm = true;
+    config.max_running_delegates = Some(1);
+    let mut sink = RecordingSink::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    turns::run_cancellable(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("HAVE-IT-BUILT")
+            .with_home(Some(home.path.clone()))
+            .offering_every_tool_in_full(),
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()),
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut sink,
+        trust,
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    let told = every_request(&received);
+    assert!(
+        told.iter()
+            .any(|body| body.contains("No checker could be started to review the work of d1")),
+        "the planner was not told the work goes unreviewed"
+    );
+}
+
 /// DELEGATE-77. A board task's budget covers its builder and the checker: both spends are charged to
 /// it, and on a later attempt each is held to half of what is left.
 ///

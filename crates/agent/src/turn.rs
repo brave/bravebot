@@ -1352,6 +1352,8 @@ struct Working<'scope> {
     /// The reviewer approved for its work and the budget set aside for it, which is unspent until
     /// that has run (DELEGATE-77).
     reviewer: Option<(DelegateId, Option<u64>)>,
+    /// Whether its definition declares a validation, which a run that failed does not say.
+    validated: bool,
     /// The name of its kind or definition, which the notice that it stopped to ask is said with.
     kind: String,
     /// What it started from, so only what a person answered inside it is taken back.
@@ -2306,6 +2308,7 @@ fn collect_delegates<S: Sink, R: Reporter>(
             scratch_removed,
             review,
             retired,
+            validated,
         } = delegate_end::join_delegate(
             working, policy, reporter, waits, spent, notices, worked, round,
         );
@@ -2502,7 +2505,9 @@ fn collect_delegates<S: Sink, R: Reporter>(
             }
             Err(_) => {
                 conversation.mail().ended(id);
-                let settled = match stop.was_honoured() {
+                // A validated delegate that failed is `stopped` rather than `failed`, as one
+                // whose command did not pass is (DELEGATE-76).
+                let settled = match stop.was_honoured() || validated {
                     true => conversation.board_mut().stopped(id),
                     false => conversation.board_mut().failed(id),
                 };
@@ -2537,6 +2542,16 @@ fn collect_delegates<S: Sink, R: Reporter>(
                         (delegate_end::joined_by_semicolon(note, &said), told)
                     }
                     None => (note, String::new()),
+                };
+                let (note, done) = match validated {
+                    true => {
+                        let (said, told) = delegate_validation::ended_in_error(id, policy);
+                        (
+                            delegate_end::joined_by_semicolon(note, &said),
+                            format!("{done}{told}"),
+                        )
+                    }
+                    false => (note, done),
                 };
                 // Said whichever way it ended, since the directory went with it (DELEGATE-34).
                 let (note, done) = match delegate_end::scratch_sentences(scratch_removed) {
@@ -7355,6 +7370,7 @@ mod tests {
         let working = Working {
             join_started: None,
             reviewer: None,
+            validated: false,
             kind: kind.to_string(),
             id: DelegateId::nth(id),
             seeded,
@@ -8385,6 +8401,7 @@ mod tests {
             let mut delegates = vec![Working {
                 join_started: Some(joining_tx),
                 reviewer: None,
+                validated: false,
                 kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded,
@@ -8473,6 +8490,7 @@ mod tests {
                 Working {
                     join_started: None,
                     reviewer: None,
+                    validated: false,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -8486,6 +8504,7 @@ mod tests {
                 Working {
                     join_started: None,
                     reviewer: Some((DelegateId::nth(3), None)),
+                    validated: false,
                     kind: String::new(),
                     id: DelegateId::nth(2),
                     seeded: seeded.clone(),
@@ -8673,6 +8692,7 @@ mod tests {
             let mut delegates = vec![Working {
                 join_started: None,
                 reviewer: None,
+                validated: false,
                 kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
@@ -9261,6 +9281,7 @@ mod tests {
             let mut delegates = vec![Working {
                 join_started: None,
                 reviewer: None,
+                validated: false,
                 kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
@@ -9391,6 +9412,7 @@ mod tests {
                 let mut delegates = vec![Working {
                     join_started: None,
                     reviewer: None,
+                    validated: false,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -9513,6 +9535,7 @@ mod tests {
                 let mut delegates = vec![Working {
                     join_started: None,
                     reviewer: None,
+                    validated: false,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -9794,6 +9817,7 @@ mod tests {
                 let mut delegates = vec![Working {
                     join_started: None,
                     reviewer: None,
+                    validated: false,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -9939,6 +9963,7 @@ mod tests {
                 let mut delegates = vec![Working {
                     join_started: None,
                     reviewer: None,
+                    validated: false,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -10064,6 +10089,7 @@ mod tests {
                 let mut delegates = vec![Working {
                     join_started: None,
                     reviewer: None,
+                    validated: false,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -10217,6 +10243,7 @@ mod tests {
             let mut delegates = vec![Working {
                 join_started: None,
                 reviewer: None,
+                validated: false,
                 kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),
@@ -10327,6 +10354,7 @@ mod tests {
                     Working {
                         join_started: None,
                         reviewer: None,
+                        validated: false,
                         kind: String::new(),
                         id: DelegateId::nth(1 + at as u32),
                         seeded: seeded.clone(),
@@ -10456,6 +10484,7 @@ mod tests {
                         Working {
                             join_started: None,
                             reviewer: None,
+                            validated: false,
                             kind: String::new(),
                             id: DelegateId::nth(1 + at as u32),
                             seeded: seeded.clone(),
@@ -10630,6 +10659,7 @@ mod tests {
                 Working {
                     join_started: None,
                     reviewer: None,
+                    validated: false,
                     kind: String::new(),
                     id: DelegateId::nth(n),
                     seeded: seeded.clone(),
@@ -10808,6 +10838,7 @@ mod tests {
                 let mut delegates = vec![Working {
                     join_started: None,
                     reviewer: None,
+                    validated: false,
                     kind: String::new(),
                     id: DelegateId::nth(1),
                     seeded: seeded.clone(),
@@ -10975,6 +11006,7 @@ mod tests {
             let mut delegates = vec![Working {
                 join_started: None,
                 reviewer: None,
+                validated: false,
                 kind: String::new(),
                 id: DelegateId::nth(1),
                 seeded: seeded.clone(),

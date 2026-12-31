@@ -113,13 +113,29 @@ pub(super) fn sentences(validated: Validated) -> (String, String) {
     };
     let rest = match validated.ended.passed() {
         true => "",
-        false => " Its work is incomplete: do not treat it as done.",
+        false => INCOMPLETE,
     };
     let told = format!(
         " {}, after {repairs} repair rounds.{rest}",
         validated.ended.words()
     );
     (said, told)
+}
+
+const INCOMPLETE: &str = " Its work is incomplete: do not treat it as done.";
+
+/// Record and tell how the validation of a delegate whose run failed ended: it handed back no
+/// result, so it did not pass, and no count of repair rounds came back to say (DELEGATE-76).
+pub(super) fn ended_in_error<S: Sink>(
+    id: bravebot_core::delegate::DelegateId,
+    policy: &mut Policy<'_, S>,
+) -> (String, String) {
+    let ended = ValidationEnded::NotRun;
+    policy.record_validation_ended(id, ended);
+    (
+        t!(delegate_validation_not_run).to_string(),
+        format!(" {}.{INCOMPLETE}", ended.words()),
+    )
 }
 
 /// Validate a delegate's work when it answers, where its definition declares a validation.
