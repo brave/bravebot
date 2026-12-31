@@ -4361,6 +4361,7 @@ mod tests {
         /// A submodule's directory is its own repository's to list, so a status that names every
         /// untracked file names none of the files in it.
         #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
         fn status_listing_every_untracked_file_lists_none_in_a_submodule() {
             let repo = Repo::new("status-submodule");
             let one = repo.blob("one\n");
