@@ -231,6 +231,10 @@ fn read_definition(text: &str, origin: &str) -> Read {
 
 /// [`read_definition`] once the keys and the body are apart, which is where a file and an entry of
 /// `--agents` meet, so both are held to the same rules.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one declaration's fields, each read and refused in turn"
+)]
 fn read_declared(declared: &BTreeMap<String, String>, body: &str, origin: &str) -> Read {
     let Some(name) = declared.get("name").filter(|name| !name.is_empty()) else {
         return Read::NotOne;
