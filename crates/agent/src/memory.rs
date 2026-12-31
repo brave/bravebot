@@ -1172,8 +1172,8 @@ mod tests {
     }
 
     /// MEMORY-16. A definition keeping records is told the format after the sentence naming its
-    /// memory, where the memory is offered to it, and a definition that does not is told what it
-    /// was before. Neither sentence holds anything the file does.
+    /// memory, where the memory is offered to it, and a definition that does not is told only the
+    /// sentence naming its memory. Neither sentence holds anything the file does.
     ///
     /// Rejects: the format told to a definition that did not ask for it, told of a memory that is
     /// withheld, left out for an empty memory that is about to be written, a sentence that
@@ -1219,6 +1219,30 @@ mod tests {
         }
         assert_eq!(said(true, false), said(false, false));
         assert!(!said(true, false).contains("valid_from"));
+
+        // A memory that is not read: the path is a directory.
+        std::fs::remove_file(&memory).expect("the memory");
+        std::fs::create_dir(&memory).expect("a directory at the memory's path");
+        assert_eq!(said(true, true), said(false, true));
+        assert!(!said(true, true).contains("valid_from"));
+        std::fs::remove_dir(&memory).expect("the directory");
+
+        // A memory the person withdrew.
+        let home = Scratch::new("bravebot-memory-told-records-home");
+        std::fs::write(&memory, "a note").expect("a memory");
+        let workspace = Workspace::new(root).expect("a workspace");
+        withdraw(&workspace, &home.path, "notes").expect("a withdrawal");
+        let withdrawn = |records: bool| {
+            asked_with(
+                root,
+                Some(&home.path),
+                |trust| trust.trust("."),
+                |policy, workspace| told(policy, workspace, "notes", records),
+            )
+        };
+        assert!(withdrawn(true).contains("which the person withdrew"));
+        assert_eq!(withdrawn(true), withdrawn(false));
+        assert!(!withdrawn(true).contains("valid_from"));
     }
 
     /// `ask`ed of a policy over `root`, under a map made by `rules`.

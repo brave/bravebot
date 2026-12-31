@@ -982,7 +982,8 @@ writes, and the withdrawal has to be the person's.
 `memoryRecords: true` beside `memory: project` or `memory: local` asks for the memory to be kept as
 records. An empty value or `false` asks for nothing and nothing is said. Any other value than `true`,
 or `true` on a definition keeping no memory, is ignored and the turn says so. It adds no file, tool or
-reach. A definition without it is told and treated as before.
+reach. A definition without it is told nothing of the format, and `/memory show` and `/memory delete`
+refuse its memory.
 
 Where the memory is offered ([MEMORY-4](#MEMORY-4)), the sentence naming it is followed by fixed
 words describing the format. They are the same whatever the file holds, and they are not added where
@@ -1034,8 +1035,8 @@ transcript and is no part of the conversation. The date is today's in UTC.
 line at the end of the file and changes no other byte, so the text stays in the file. The file is
 read again after the answer, and nothing is written unless the record of that number is the one that
 was shown. The write goes through the gates of any file write ([MEMORY-5](#MEMORY-5) among them),
-is recorded in the audit trail, and leaves no rewind point, since rewinding to one would put the
-file back without the line. An incognito session deletes too, since the file is the project's own
+is recorded in the audit trail, and leaves no rewind point, in the session or in its record, since
+rewinding to one would put the file back without the line. An incognito session deletes too, since the file is the project's own
 and not the state directory [MEMORY-15](#MEMORY-15) keeps a withdrawal in.
 
 Both parse the file only where the standing of [MEMORY-4](#MEMORY-4) is that a file is kept, and
