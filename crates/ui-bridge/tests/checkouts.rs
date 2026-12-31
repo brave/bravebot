@@ -893,6 +893,61 @@ fn an_apply_from_the_window_with_no_rewind_point_is_not_rewindable() {
     assert!(project.join("out.txt").exists());
 }
 
+/// CHECKOUT-24: `paths` limits an apply to the files it names, and a `paths` that is not a list of
+/// strings is refused, since reading it as empty would ask about every file.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn an_apply_from_the_window_is_limited_to_the_paths_it_names() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (project, mut window, session) =
+        with_a_kept_checkout("checkout-window-paths", &["out.txt", "other.txt"]);
+
+    for paths in [json!(["out.txt", 1]), json!("out.txt")] {
+        let refused = window.dispatch(
+            "checkouts.apply",
+            json!({"session": session, "id": "c1", "paths": paths}),
+        );
+        assert!(refused.is_err(), "{paths}: {refused:?}");
+    }
+    assert!(
+        window
+            .events
+            .try_iter()
+            .all(|event| event.name != "checkouts.started"),
+        "an apply was started"
+    );
+
+    window.call(
+        "checkouts.apply",
+        json!({"session": session, "id": "c1", "paths": ["other.txt"]}),
+    );
+    let until = std::time::Instant::now() + endpoint::LIMIT;
+    loop {
+        assert!(std::time::Instant::now() < until, "the apply never ended");
+        let Ok(event) = window
+            .events
+            .recv_timeout(std::time::Duration::from_millis(10))
+        else {
+            continue;
+        };
+        match event.name {
+            "confirm.request" => {
+                window.call(
+                    "confirm.reply",
+                    json!({"session": session, "request": event.data["request"], "decision": "approve"}),
+                );
+            }
+            "checkouts.done" => break,
+            "checkouts.error" => panic!("{:?}", event.data),
+            _ => {}
+        }
+    }
+    assert!(!project.join("out.txt").exists(), "an unnamed file");
+    std::fs::read_to_string(project.join("other.txt")).expect("the named file");
+}
+
 /// CHECKOUT-24: an id the session does not keep is refused before anything starts.
 #[test]
 fn an_apply_of_a_checkout_the_session_does_not_keep_is_refused() {
