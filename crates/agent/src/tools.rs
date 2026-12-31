@@ -49,6 +49,7 @@ mod image_generate;
 mod link;
 mod message;
 mod need_input;
+mod procedures;
 mod recall;
 mod team_board;
 mod wait_for_message;
@@ -274,6 +275,9 @@ pub struct Output {
     /// Whether the program this call ran ended badly: a stage exited with a status other than 0,
     /// or the line was stopped. False where no program ran (OPEN-1).
     pub command_failed: bool,
+    /// The procedure record the person approved for the check this call newly failed, which the
+    /// turn appends to the result (PROCMEM-4). The person's own words, never the program's.
+    pub advice: Option<Labelled<String>>,
     /// Whether the program this call ran was left running in the background, so the call ended
     /// without an exit status. False for a line that ran to its end.
     pub left_running: bool,
@@ -721,6 +725,9 @@ pub struct Tools<'a> {
     /// Whether this turn keeps condition records (CTR-2): the person's settings turn them on and
     /// this is their own planner, not a delegate's or a definition's.
     pub ctr: bool,
+    /// Whether this turn notes failed checks and offers approved procedure records (PROCMEM-1):
+    /// the person's settings turn it on and this is their own planner.
+    pub procedures: bool,
     /// The repository a bare issue or pull request number in a command belongs to, from the
     /// person's own `/pr` or `/issue` link, where the session has one (PANEL-16).
     pub default_repository: Option<(&'a str, &'a str)>,
@@ -2224,6 +2231,8 @@ struct Produced {
     ran_a_program: bool,
     /// Whether the program it ran ended badly (OPEN-1).
     command_failed: bool,
+    /// See [`Output::advice`].
+    advice: Option<Labelled<String>>,
     /// Whether the program it ran was left running in the background.
     left_running: bool,
     /// Whether a program was started, including a call that was then refused or failed.
@@ -2390,6 +2399,7 @@ impl Produced {
             wrote_in_the_session_directory: false,
             ran_a_program: false,
             command_failed: false,
+            advice: None,
             left_running: false,
             started_a_program: false,
             run_may_change_files: false,
@@ -4553,6 +4563,7 @@ fn output_of(
         wrote_in_the_session_directory: produced.wrote_in_the_session_directory,
         ran_a_program: produced.ran_a_program,
         command_failed: produced.command_failed,
+        advice: produced.advice,
         left_running: produced.left_running,
         started_a_program: produced.started_a_program,
         run_may_change_files: produced.run_may_change_files,
@@ -15229,6 +15240,21 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
             produced.ran_a_program = true;
             produced.changed_a_file = changed_a_file;
             produced.command_failed = !ran.succeeded();
+            // PROCMEM-3: the line as the planner wrote it, its exit status and the driver's own
+            // record of what changed. A line stopped at its deadline or by a stopped stage did not
+            // finish, so it says nothing about the check. A cancelled one does not get here.
+            if tools.procedures && ran.stopped.is_none() {
+                let check = crate::procedures::signal::Ran {
+                    directory: plan.directory.clone(),
+                    line: line.clone(),
+                    passed: ran.succeeded(),
+                };
+                produced.advice =
+                    procedures::after_a_check(policy, tools, reporter, &check, changed_a_file);
+            } else if changed_a_file && tools.workspace.checkout().is_none() {
+                // A delegate's run or a stopped one changes files all the same.
+                tools.workspace.procedure_checks().changed();
+            }
             // What the line created, from its own words and only where it ran and exited cleanly
             // (PANEL-18). The line is the one the planner wrote, which the gate above released.
             if ran.succeeded() && tools.keeping_links && !tools.delegated {
@@ -20655,6 +20681,9 @@ mod tests {
     mod references;
 
     mod private_values;
+
+    /// PROCMEM-4: the label a given procedure record leaves on the context.
+    mod procedures;
 
     /// The failure sentences a `run` line gets, and how each failed step is named.
     mod failed_run_lines;

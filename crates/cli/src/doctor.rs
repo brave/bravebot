@@ -327,6 +327,7 @@ fn home_only_line(key: &str, path: String) -> String {
         "deferMcpToolsAbove" => t!(doctor_settings_defer_mcp_tools_ignored, path = path),
         "promptCacheTtl" => t!(doctor_settings_prompt_cache_ttl_ignored, path = path),
         "ctrMemory" => t!(doctor_settings_ctr_memory_ignored, path = path),
+        "procedureMemory" => t!(doctor_settings_procedure_memory_ignored, path = path),
         "swarm" => t!(doctor_settings_swarm_ignored, path = path),
         "swarmMessageAllowance" => {
             t!(doctor_settings_swarm_message_allowance_ignored, path = path)

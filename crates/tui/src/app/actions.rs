@@ -659,6 +659,21 @@ impl Held<'_> {
         self.workspace.is_trusted_in(&self.recorded_trust())
     }
 
+    /// `/procedures`: what it says goes on the person's screen and into no turn (PROCMEM-5).
+    pub(super) fn procedures_command(&mut self, config: &Config, argument: &str) {
+        let trusted = self.workspace_trusted();
+        for line in crate::procedures_command::run(
+            config.procedure_memory,
+            bravebot_agent::home::directory().as_deref(),
+            bravebot_agent::home::writable().is_some(),
+            self.workspace,
+            trusted,
+            argument,
+        ) {
+            self.session.note(line);
+        }
+    }
+
     /// The session's map with the record of untrusted memories applied, as a turn starts from it.
     fn recorded_trust(&self) -> TrustStore {
         bravebot_agent::memory::with_recorded(

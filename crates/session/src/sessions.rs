@@ -10144,6 +10144,18 @@ mod tests {
         assert!(super::in_the_stores(Path::new("/state"), path));
     }
 
+    /// PROCMEM-2. No file tool or turn writes a procedure record or a decision on one, so no kept
+    /// backup read from a session record may name either.
+    #[test]
+    fn a_session_record_cannot_put_back_a_procedure_record() {
+        for name in ["procedures/schema.md", "procedures/decisions"] {
+            assert!(
+                !super::in_the_stores(Path::new("/state"), &Path::new("/state").join(name)),
+                "{name}"
+            );
+        }
+    }
+
     /// TRUST-2, RECALL-5. A backup that is not marked kept but names a path with a `..` is not
     /// put back: the trust map keys a rule under the spelling, and the file the path lands on
     /// would keep its trust. The same file named without the `..` goes back. The fault this

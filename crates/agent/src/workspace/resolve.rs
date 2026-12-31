@@ -469,9 +469,9 @@ impl Workspace {
         Ok(resolved)
     }
 
-    /// The remedy for a path in the person's facts, rules, condition records or home rules file, or
-    /// in the session records specifically, which get their own wording since a program a `run` starts still
-    /// reads them (RECALL-8, SANDBOX-12). Chosen only to word a refusal [`Workspace::in_the_stores`]
+    /// The remedy for a path in the person's facts, rules, condition records, procedure records or
+    /// home rules file, or in the session records specifically, which get their own wording since a
+    /// program a `run` starts still reads them (RECALL-8, SANDBOX-12). Chosen only to word a refusal [`Workspace::in_the_stores`]
     /// already decided; it never widens or narrows what is refused.
     pub(super) fn state_directory_remedy(&self, resolved: &Path) -> Remedy {
         match self.in_the_sessions_store(resolved) {
@@ -521,20 +521,23 @@ impl Workspace {
 
     /// What under `state` the file tools refuse, as a path lands on it: the fact, rule and
     /// condition record stores of
-    /// [`Workspace::stores_in`], the one file `~/.bravebot/AGENTS.md` that holds the person's rules
-    /// for every project, and `sessions`, which holds every session's record (RECALL-8).
+    /// [`Workspace::stores_in`], `procedures`, which holds the person's procedure records and their
+    /// decisions on them, the one file `~/.bravebot/AGENTS.md` that holds the person's rules for
+    /// every project, and `sessions`, which holds every session's record (RECALL-8, PROCMEM-2).
+    /// A rewind writes back into `stores_in` alone, since nothing in bravebot writes a procedure
+    /// record.
     pub(crate) fn refused_in(state: &Path) -> Vec<PathBuf> {
         let mut refused = Self::stores_in(state);
         refused.extend(
-            [crate::preamble::AGENTS_FILE, "sessions"]
+            ["procedures", crate::preamble::AGENTS_FILE, "sessions"]
                 .into_iter()
                 .map(|name| destination(&state.join(name)).unwrap_or_else(|| state.join(name))),
         );
         refused
     }
 
-    /// Whether a resolved path is in the person's fact, rule or condition record stores, is their
-    /// home rules file, or is in the session records (RECALL-8).
+    /// Whether a resolved path is in the person's fact, rule, condition record or procedure record
+    /// stores, is their home rules file, or is in the session records (RECALL-8).
     pub(crate) fn in_the_stores(&self, resolved: &Path) -> bool {
         within_stores(&self.stores, resolved)
     }

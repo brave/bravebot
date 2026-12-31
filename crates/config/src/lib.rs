@@ -1531,6 +1531,9 @@ pub struct Config {
     /// setting, which only the person's own file and the file `--settings` names can state
     /// (`ctr-memory.md` CTR-1).
     pub ctr_memory: bool,
+    /// Whether approved procedure records are offered, from the `procedureMemory` setting
+    /// (`procedures.md` PROCMEM-1).
+    pub procedure_memory: bool,
     /// How many messages the board of a swarm accepts in all, from the `swarmMessageAllowance`
     /// setting, which only the person's own file and the file `--settings` names can state. `None`
     /// leaves the board with the bounds of `delegation.md` DELEGATE-46 alone (DELEGATE-54).
@@ -1992,6 +1995,7 @@ impl Config {
         config.max_running_delegates = settings.max_running_delegates();
         config.swarm = settings.swarm();
         config.ctr_memory = settings.ctr_memory();
+        config.procedure_memory = settings.procedure_memory();
         config.swarm_message_allowance = settings.swarm_message_allowance();
         config.max_delegate_depth = settings
             .max_delegate_depth()
@@ -2183,6 +2187,7 @@ impl Config {
             delegate_answers: Vec::new(),
             swarm: false,
             ctr_memory: false,
+            procedure_memory: false,
             swarm_message_allowance: None,
             max_delegate_depth: DEFAULT_MAX_DELEGATE_DEPTH,
             max_delegate_rounds: DEFAULT_MAX_DELEGATE_ROUNDS,
@@ -5993,6 +5998,19 @@ mod tests {
         let none = Settings::default();
         let config = resolved(&none, |_| None, complete_env).expect("configured");
         assert!(!config.ctr_memory);
+    }
+
+    /// PROCMEM-1: the `procedureMemory` setting reaches the configuration only from the person's
+    /// own file; absent, it is off.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn procedure_memory_reaches_the_configuration_off_unless_the_persons_file_says_on() {
+        let on = Settings::parse(r#"{"procedureMemory": true}"#);
+        let config = resolved(&on, |_| None, complete_env).expect("configured");
+        assert!(config.procedure_memory);
+        let none = Settings::default();
+        let config = resolved(&none, |_| None, complete_env).expect("configured");
+        assert!(!config.procedure_memory);
     }
 
     /// DELEGATE-36: the `swarm` setting reaches the configuration only from the person's own file;

@@ -488,6 +488,7 @@ pub(super) fn before_a_request<S: Sink, C: Confirmer, R: Reporter>(
     // has its account released as that look was (RUN-22), with the check's cost the turn's.
     let mut stopped = None;
     collect_jobs(
+        &|| procedure_change(workspace),
         state.jobs,
         task.output_cap.unwrap_or(tools::OUTPUT_CAP),
         !task.permission_mode.get().answers_a_run_unasked(),
@@ -2670,12 +2671,25 @@ pub(super) fn compact_if_due<S: Sink, R: Reporter, T: Subscription>(
     Ok(shortened || masked)
 }
 
+/// A change other than a foreground run's, since each check last failed (PROCMEM-3). A delegate's
+/// writes in its own checkout change nothing the checks here run against.
+fn procedure_change(workspace: &Workspace) {
+    if workspace.checkout().is_none() {
+        workspace.procedure_checks().changed();
+    }
+}
+
 /// What the turn does once its rounds have returned, whatever way they ended: end the jobs it
 /// does not keep, hand the counts to the caller, report what the turn spent, and say when files
 /// changed and no command was run.
 ///
 /// Decided from the turn's own counters and flags. No reply or tool result is read.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the turn's own counters and where they are handed back, each a separate value the caller holds, and the workspace whose checks a stopped job's change counts for"
+)]
 pub(super) fn close_the_rounds<S: Sink, R: Reporter>(
+    workspace: &Workspace,
     policy: &mut Policy<'_, S>,
     reporter: &mut R,
     state: &mut State<'_>,
@@ -2693,6 +2707,7 @@ pub(super) fn close_the_rounds<S: Sink, R: Reporter>(
         // What the stopped jobs left is counted, as each one's end would have been (GROUND-1).
         for _ in 0..state.jobs.stop_all(policy, reporter) {
             state.worked.count_job_write(state.steps);
+            procedure_change(workspace);
         }
     }
     *rounds_taken = state.steps;
@@ -2923,6 +2938,7 @@ pub(super) fn tools_for_a_call<'a>(
         delegated: task.delegate.is_some(),
         keeping_links: task.keeps_links,
         ctr: super::setup::keeps_ctr(config.ctr_memory, task),
+        procedures: super::setup::keeps_procedures(config.procedure_memory, task),
         default_repository: task
             .default_repository
             .as_ref()
@@ -3742,6 +3758,11 @@ pub(super) fn after_a_call<'scope, 'env, S, C, R, P>(
     }
     if output.wrote_in_the_session_directory {
         state.worked.count_session_write();
+    }
+    // A change made by a call other than a run, or by a job's look, since each check last failed
+    // (PROCMEM-3). A foreground run records its own changes where it records its exit status.
+    if output.changed_a_file && (output.look.is_some() || output.printed_by.is_none()) {
+        procedure_change(workspace);
     }
     if (output.changed_a_file || output.started_a_program)
         && let Some(checkout) = workspace.checkout()

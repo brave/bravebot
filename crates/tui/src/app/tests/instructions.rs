@@ -1085,6 +1085,22 @@ fn the_memory_command_lists_and_takes_withdraw_and_restore() {
     );
 }
 
+/// PROCMEM-5. `/procedures` with a change and a name asks for that change.
+///
+/// Rejects: `/procedures approve <name>` sent to the model as a prompt, or dispatched without its
+/// words.
+#[test]
+fn the_procedures_command_is_dispatched_with_its_words() {
+    let mut session = Session::new("none");
+    for c in "/procedures approve schema".chars() {
+        handle_key(&mut session, key(KeyCode::Char(c)));
+    }
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Procedures("approve schema".to_string())
+    );
+}
+
 /// MEMORY-15. A withdrawal is recorded as typed, only for a memory the listing shows, and only
 /// where a state directory is written; restoring a memory that is not withdrawn records nothing
 /// and takes a withdrawn one back.

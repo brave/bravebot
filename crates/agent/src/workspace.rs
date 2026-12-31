@@ -388,8 +388,8 @@ pub struct Workspace {
     ///
     /// [MEMORY-5]: ../../../docs/specs/definition-memory.md
     memories: Option<PathBuf>,
-    /// Where the person's facts, rules and condition records are kept, each as the file system
-    /// resolves it (RECALL-8).
+    /// Where the person's facts, rules, condition records and procedure records are kept, each as
+    /// the file system resolves it (RECALL-8).
     ///
     /// Refused to every file tool whatever else reaches them: a workspace rooted at the home
     /// directory or above holds the state directory inside its root, and the tools may not write
@@ -541,6 +541,8 @@ pub struct KeptBetweenTurns {
     /// between turns because a front end that builds a workspace for each turn would otherwise end
     /// a grant when the turn that made it ends.
     path_reach: Arc<Mutex<Vec<PathReach>>>,
+    /// The checks that are failing in this session (PROCMEM-3). Kept in memory only.
+    procedure_checks: Arc<Mutex<crate::procedures::signal::Checks>>,
 }
 
 impl Default for KeptBetweenTurns {
@@ -554,6 +556,7 @@ impl Default for KeptBetweenTurns {
             touched: Arc::default(),
             reached: Arc::default(),
             path_reach: Arc::default(),
+            procedure_checks: Arc::default(),
         }
     }
 }
@@ -1015,6 +1018,14 @@ impl Workspace {
         self.close_added_directories();
         self.forget_session_checkouts();
         self.forget_reach_and_hosts();
+        *self.procedure_checks() = Default::default();
+    }
+
+    /// The checks that are failing in this session (PROCMEM-3).
+    pub(crate) fn procedure_checks(
+        &self,
+    ) -> std::sync::MutexGuard<'_, crate::procedures::signal::Checks> {
+        locked(&self.kept.procedure_checks)
     }
 
     /// The paths programs were let reach, the hosts answered and the hosts kept for fetching, which
@@ -12737,6 +12748,8 @@ mod tests {
         std::fs::write(state.join("projects/-repo/rules.md"), "secret rule").expect("rule");
         std::fs::create_dir_all(state.join("ctr")).unwrap();
         std::fs::write(state.join("ctr/r.md"), "secret condition").unwrap();
+        std::fs::create_dir_all(state.join("procedures")).unwrap();
+        std::fs::write(state.join("procedures/p.md"), "secret procedure").unwrap();
         std::fs::write(state.join("other/y.md"), "ordinary").expect("other file");
         std::fs::write(state.join("AGENTS.md"), "secret home rule").expect("home rules");
         std::fs::create_dir_all(state.join("sessions")).expect("sessions");
@@ -12768,6 +12781,7 @@ mod tests {
             files.iter().all(|f| !f.contains("facts")
                 && !f.contains("projects")
                 && !f.contains(".bravebot/ctr")
+                && !f.contains(".bravebot/procedures")
                 && !f.ends_with(".bravebot/AGENTS.md")
                 && !f.contains("sessions")),
             "{files:?}"
@@ -12859,8 +12873,10 @@ mod tests {
         std::fs::write(state.join("facts/x.md"), "a fact").expect("fact");
         std::fs::create_dir_all(state.join("ctr")).unwrap();
         std::fs::write(state.join("ctr/r.md"), "a record").unwrap();
+        std::fs::create_dir_all(state.join("procedures")).unwrap();
+        std::fs::write(state.join("procedures/p.md"), "a record").unwrap();
         let workspace = Workspace::new(&home).expect("workspace").with_state(&state);
-        for kept in ["facts/x.md", "ctr/r.md"] {
+        for kept in ["facts/x.md", "ctr/r.md", "procedures/p.md"] {
             workspace
                 .read_back(&state.join(kept))
                 .expect_err("a rewind must not read a kept store");

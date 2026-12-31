@@ -686,6 +686,7 @@ pub fn apply_checkout_asked_for<S: Sink, C: Confirmer>(
             messaging: None,
             keeping_links: false,
             ctr: false,
+            procedures: false,
             default_repository: None,
             found: Vec::new(),
             delegated: false,
@@ -2800,6 +2801,7 @@ const LIVE_LINES: usize = 200;
     reason = "the jobs, the cap, the mode's answer, who answers a read and the list's tools are separate inputs, and the release is the turn's read_output path lent for a job whose look asked to read"
 )]
 fn collect_jobs<S: Sink, R: Reporter>(
+    changed: &dyn Fn(),
     jobs: &mut tools::Jobs,
     output_cap: usize,
     runs_asked: bool,
@@ -2820,6 +2822,7 @@ fn collect_jobs<S: Sink, R: Reporter>(
     for ended in &finished {
         if ended.changed_a_file {
             worked.count_job_write(round);
+            changed();
         }
         // Here with the count and before anything below can fail, for the same reason (TRACE-14).
         crate::tools::record_changed_paths(policy, ended.changed_paths.clone());
@@ -5258,6 +5261,7 @@ where
             .record_into(policy, task.quarantine_off);
     }
     round_steps::close_the_rounds(
+        workspace,
         policy,
         reporter,
         &mut state,
@@ -7404,6 +7408,28 @@ where
             };
             let body = match note {
                 Some(note) => format!("{body}{note}"),
+                None => body,
+            };
+
+            // The record the person approved for the check that just failed (PROCMEM-4), after the
+            // result, through the same gate as their note above.
+            let advice = match &output.advice {
+                Some(advice) => match policy.present(
+                    "tool_result",
+                    bravebot_core::SlotId::new("procedure"),
+                    "the user's procedure record",
+                    advice,
+                    conversation.quarantine(),
+                ) {
+                    Ok(presented) if presented.is_visible() => {
+                        Some(format!("\n\n{}", presented.for_context()))
+                    }
+                    _ => None,
+                },
+                None => None,
+            };
+            let body = match advice {
+                Some(advice) => format!("{body}{advice}"),
                 None => body,
             };
 
@@ -11488,6 +11514,7 @@ mod tests {
                 .write_measured(earlier)
                 .unwrap();
             collect_jobs(
+                &|| (),
                 &mut jobs,
                 tools::OUTPUT_CAP,
                 true,
@@ -11580,6 +11607,7 @@ mod tests {
             )
             .unwrap();
             collect_jobs(
+                &|| (),
                 &mut jobs,
                 tools::OUTPUT_CAP,
                 true,

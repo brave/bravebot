@@ -1202,6 +1202,24 @@ mod tests {
         }
     }
 
+    /// PROCMEM-2. A rewind writes nothing under `procedures`: neither a record nor a decision.
+    #[test]
+    fn a_kept_backup_is_not_put_back_into_the_procedure_records() {
+        let home = crate::testutil::scratch_dir("undo-procedure-home");
+        std::fs::create_dir_all(home.join("procedures")).unwrap();
+        for name in ["schema.md", "decisions"] {
+            let backup = Backup {
+                path: home.join("procedures").join(name),
+                was: Before::Bytes(b"forged".to_vec()),
+                captured_trust: Integrity::Trusted,
+                kept: true,
+            };
+            assert!(put_back_kept(&home, &backup, false).is_err(), "{name}");
+            assert!(!backup.path.exists(), "{name}");
+        }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
     /// A store name in another case is not the store on a volume that tells the two apart.
     #[test]
     fn a_differently_cased_store_name_is_not_put_back_on_a_case_sensitive_volume() {
