@@ -169,11 +169,12 @@ fn the_commands_an_answer_names_come_beside_its_lines() {
     );
 }
 
-/// DROP-4. Rejects a dropped file's marker left in the armed path instead of the file's name, and
-/// a malformed `files` param taken rather than refused.
+/// FSWATCH-13. Rejects a dropped file watched at another path than its own: its marker, its
+/// basename, or what the parser makes of a path starting with `@`, `~` or `stop`. Rejects a
+/// malformed `files` param, or a file that is gone, taken rather than refused.
 #[test]
-fn a_dropped_files_marker_is_armed_as_its_name_and_a_malformed_list_is_refused() {
-    let (mut bridge, handle, _project) = a_chat();
+fn a_dropped_file_is_armed_at_its_own_path_and_a_malformed_list_is_refused() {
+    let (mut bridge, handle, project) = a_chat();
     let request = |files: Value| {
         Request::parse(
             &json!({"id": 1, "method": "watch.command", "params": {
@@ -183,24 +184,35 @@ fn a_dropped_files_marker_is_armed_as_its_name_and_a_malformed_list_is_refused()
         )
         .unwrap()
     };
-    let answer = bridge
-        .dispatch(&request(
-            json!([{"marker": "[File #1]", "name": "notes.md"}]),
-        ))
-        .unwrap();
-    assert_eq!(answer["number"], 1, "{answer}");
-    assert_eq!(
-        bridge.open[&handle].watches.lock().unwrap().live()[0].path(),
-        "notes.md"
-    );
+    let dropped = [
+        ("src/notes.md", "src/notes.md"),
+        ("@types/notes.md", "./@types/notes.md"),
+        ("~/notes.md", "./~/notes.md"),
+        ("stop it/notes.md", "./stop it/notes.md"),
+    ];
+    for (at, watched) in dropped {
+        let file = project.path().join(at);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        let answer = bridge
+            .dispatch(&request(json!([{"marker": "[File #1]", "path": file}])))
+            .unwrap();
+        assert_eq!(answer["refused"], false, "{answer}");
+        let watches = bridge.open[&handle].watches.lock().unwrap();
+        assert_eq!(watches.live().last().unwrap().path(), watched);
+    }
 
-    let failure = bridge
-        .dispatch(&request(json!([{"marker": "[File #1]"}])))
-        .unwrap_err();
-    assert_eq!(failure.code, ErrorCode::BadRequest);
-    let failure = bridge.dispatch(&request(json!("notes.md"))).unwrap_err();
-    assert_eq!(failure.code, ErrorCode::BadRequest);
-    assert_eq!(live(&bridge, &handle), [1]);
+    for files in [
+        json!([{"marker": "[File #1]"}]),
+        json!([{"marker": "[File #1]", "name": "notes.md"}]),
+        json!([{"marker": "[File #1]", "path": "notes.md"}]),
+        json!([{"marker": "[File #1]", "path": project.path().join("gone.md")}]),
+        json!("notes.md"),
+    ] {
+        let failure = bridge.dispatch(&request(files.clone())).unwrap_err();
+        assert_eq!(failure.code, ErrorCode::BadRequest, "{files}");
+    }
+    assert_eq!(live(&bridge, &handle).len(), dropped.len());
 }
 
 /// Rejects a watch armed while the question about the project's settings waits.

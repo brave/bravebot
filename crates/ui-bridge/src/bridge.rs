@@ -5215,8 +5215,9 @@ impl Bridge {
 
     /// `watch.command`: `/watch <argument>` typed into the composer of a session (FSWATCH-13).
     ///
-    /// Takes `files` and `pictures` as `loop.command` does (DROP-4). The window sends it only for a
-    /// line a person typed (CMD-1). Listing and stopping are answered at any time. Arming is
+    /// Takes `pictures` as `loop.command` does (DROP-4), and `files` as the marker and absolute path
+    /// of each file dropped on the line. The window sends it only for a line a person typed
+    /// (CMD-1). Listing and stopping are answered at any time. Arming is
     /// refused with `TurnInFlight` while a turn, a goal's check or compaction runs, as
     /// `Open::ready_for_work` refuses a turn, so the window holds the line until it ends
     /// (CMD-8), and its first look is the one `poll_watches_at` takes (FSWATCH-7).
@@ -5224,11 +5225,11 @@ impl Bridge {
         let handle = request.string("session")?;
         self.reap(&handle);
         let argument = request.string("argument")?;
-        let argument = crate::attached::in_words_for_a_command(request, &argument)?;
         let open = self
             .open
             .get(&handle)
             .ok_or_else(Failure::no_such_session)?;
+        let argument = crate::attached::in_words_for_a_watch(request, &argument, &open.project)?;
         let ready = if !open.answered_trust {
             Err(Failure::bad_request(
                 "Answer the project trust question first.",

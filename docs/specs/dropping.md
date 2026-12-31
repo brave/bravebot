@@ -492,11 +492,11 @@ which the bridge writes as the file's name, so the planner gets what the termina
 grants and sends them when the queue reaches it.
 
 A file dropped on a `/watch` line is the file to watch, and its name alone would say another one. The
-window sends the grant behind each marker, and the main process checks the grant and fills in the
-path the terminal writes there: relative to the project for a file inside it, and absolute otherwise.
-A grant that fails refuses the line with the file's name. The page still names no path, and learns
-this one only from the answer, which says what is watched
-([FSWATCH-13](file-watches.md#FSWATCH-13)).
+window sends the grant behind each marker, and the main process checks the grant and sends the bridge
+the path it holds. The bridge writes the path into the line with the functions the terminal uses:
+relative to the project for a file inside it, and absolute otherwise. A grant that fails refuses the
+line with the file's name. The page still names no path, and learns this one only from the answer,
+which says what is watched ([FSWATCH-13](file-watches.md#FSWATCH-13)).
 
 One part does not follow. A message queued while a turn runs keeps its grants and sends them as
 its own turn when the running one ends, where [DROP-8](#DROP-8) names the file instead. The
@@ -511,7 +511,7 @@ the case DROP-8 already says carries its files.
 `verified-by: bravebot_ui_bridge::manifest::a_text_file_dropped_onto_the_task_is_its_name`
 `verified-by: bravebot_ui_bridge::manifest::a_run_that_cannot_be_what_was_asked_for_is_refused`
 `verified-by: by-construction (the main process and the renderer are not crates this workspace compiles, so ui/scripts/drops.test.mjs pins that a manifest run carries its granted drops as attachments and refuses a path where a grant id goes or another session's grant, ui/scripts/manifest-command.test.mjs pins that the composer sends a /manifest line's dropped pictures and PDFs as grant ids and its text files as markers, and keeps them while the line waits in the queue, and ui/scripts/drive-manifest-drop.mjs drives a dropped picture on a /manifest line through the real app and bridge to a stub planner; make check-ui runs the tests)`
-`verified-by: by-construction (the main process and the renderer are not crates this workspace compiles, so ui/scripts/watch-command.test.mjs pins that a /watch line's dropped file is forwarded as the path its grant holds, relative inside the project and absolute outside it, and that a file that is gone or another session's grant refuses the line; make check-ui runs the test)`
+`verified-by: by-construction (the main process and the renderer are not crates this workspace compiles, so ui/scripts/watch-command.test.mjs pins that a /watch line's dropped file is forwarded as the path its grant holds and never as a name the page sent, and that a file that is gone or another session's grant refuses the line; make check-ui runs the test)`
 `verified-by: by-construction (the preload and the renderer are not crates this workspace compiles, so ui/scripts/drops.test.mjs pins the markers and the main process's grants against a stub bridge whose nouns, cap and notes the agent does not use, so a rule, a number or a wording of the window's own would fail it; ui/scripts/drive-drop.mjs drives a trusted drag into the real app and bridge against a stub model, asserting the markers, the path written for a type nothing takes, the bridge's note for a picture over the cap at the drop and at the send, and that a page-dispatched drop stages nothing; make check-ui runs the test)`
 
 ## Known costs

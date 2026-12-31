@@ -161,12 +161,23 @@ pub(super) fn put_back_to_words(line: &str, carried: &[AttachedImage], why: &str
 ///
 /// Unlike a picture there is no sentence to write, because the name is the honest answer rather than
 /// a report that the honest answer is missing.
+///
+/// On a `/watch` line the name is the command's argument, so it is written as the command's parser
+/// reads it back (`file-watches.md` FSWATCH-13).
 pub(super) fn put_back_to_names(line: &str, dropped: &[Attached]) -> String {
+    use crate::command_table::{WATCH_COMMAND, argument_to};
+    let watched = argument_to(line, WATCH_COMMAND).is_some();
+    let names: Vec<String> = dropped
+        .iter()
+        .map(|file| match watched {
+            true => bravebot_agent::watch::argument_for(&file.name),
+            false => file.name.clone(),
+        })
+        .collect();
+    let markers = dropped.iter().map(|file| file.marker.as_str());
     bravebot_filetype::markers::put_back_to_names(
         line,
-        dropped
-            .iter()
-            .map(|file| (file.marker.as_str(), file.name.as_str())),
+        markers.zip(names.iter().map(String::as_str)),
     )
 }
 
@@ -407,10 +418,7 @@ impl Session {
     /// durable text that stands for a screenshot and the words around it are what the person
     /// meant. Somebody recalling that prompt pastes the picture they mean now.
     pub(super) fn recallable(&self, line: &str) -> String {
-        let mut line = line.to_string();
-        for attached in &self.attached {
-            line = line.replace(&attached.marker, &attached.name);
-        }
+        let mut line = put_back_to_names(line, &self.attached);
         for pasted in &self.pasted {
             line = line.replace(&format!("{} ", pasted.marker), "");
             line = line.replace(&format!(" {}", pasted.marker), "");

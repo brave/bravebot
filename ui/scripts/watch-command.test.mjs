@@ -103,28 +103,18 @@ const drop = async (session, path) => {
 }
 const forwarded = (session, drops) => main.sanitised('watch.command', { session, argument: '[File #1]', drops })
 
-test('a file dropped on a /watch line is sent as its path in the project, not as its basename (FSWATCH-13)', async () => {
+test('a file dropped on a /watch line is sent as the path its grant holds, not as its basename (FSWATCH-13)', async () => {
   const file = await drop('s1', join(project, 'src', 'notes.md'))
   const { drops, pictures } = interjecting.watchMarkersOf([{ marker: '[File #1]', via: 'drop', file }, { marker: '[Image #2]', via: 'paste', picture: {} }])
   assert.deepEqual(drops, [{ marker: '[File #1]', id: file.id }], 'the page names the grant and no path')
   assert.deepEqual(pictures, ['[Image #2]'])
-  assert.deepEqual(forwarded('s1', drops).files, [{ marker: '[File #1]', name: join('src', 'notes.md') }])
-  // A name that starts with two dots is still inside the project.
-  const dotted = await drop('s1', join(project, '..notes.md'))
-  assert.equal(forwarded('s1', [{ marker: '[File #1]', id: dotted.id }]).files[0].name, '..notes.md')
+  assert.deepEqual(forwarded('s1', drops).files, [{ marker: '[File #1]', path: join(project, 'src', 'notes.md') }])
 })
 
 test('a file dropped on a /watch line from outside the project is sent as its absolute path', async () => {
   const path = join(outside, 'project-two', 'notes.md')
   const file = await drop('s1', path)
-  assert.deepEqual(forwarded('s1', [{ marker: '[File #1]', id: file.id }]).files, [{ marker: '[File #1]', name: path }])
-})
-
-test('a dropped path the /watch parser would read as something else is written from ./', async () => {
-  for (const name of ['@types/notes.md', '~/notes.md', 'stop it/notes.md', ' lead.md']) {
-    const file = await drop('s1', join(project, name))
-    assert.equal(forwarded('s1', [{ marker: '[File #1]', id: file.id }]).files[0].name, `./${name}`)
-  }
+  assert.deepEqual(forwarded('s1', [{ marker: '[File #1]', id: file.id }]).files, [{ marker: '[File #1]', path }])
 })
 
 test('a dropped file that is gone, a path where a grant id goes, or another session’s grant refuses the /watch line', async () => {
@@ -150,7 +140,7 @@ test('the main process passes watch.command the session, the line, the markers a
     attachments: ['/secret'],
     images: [],
   })
-  assert.deepEqual(held, { session: 's1', argument: '[File #1]', files: [{ marker: '[File #1]', name: join('docs', 'notes.md') }], pictures: ['[Image #2]'] })
+  assert.deepEqual(held, { session: 's1', argument: '[File #1]', files: [{ marker: '[File #1]', path: join(project, 'docs', 'notes.md') }], pictures: ['[Image #2]'] })
 })
 
 test('each of the three places the box sends a line from hands a /watch exit to watchCommand, never to send', () => {

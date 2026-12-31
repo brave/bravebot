@@ -20,7 +20,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { lstatSync, realpathSync } from 'node:fs'
-import { basename, isAbsolute, relative, sep } from 'node:path'
+import { basename, isAbsolute } from 'node:path'
 import type { DropKind, DropOutcome } from '../shared/drops'
 import { rootForSession } from './files'
 
@@ -155,40 +155,21 @@ function liveGrant(session: string, id: unknown): Grant {
 }
 
 /**
- * The marker and path of each file dropped on a `/watch` line, for the bridge to put back into the
- * line (FSWATCH-13). `drops` is the window's list of `{ marker, id }`.
+ * The marker and granted path of each file dropped on a `/watch` line (FSWATCH-13). `drops` is the
+ * window's list of `{ marker, id }`. The bridge writes each path into the line, spelled as the
+ * terminal spells it.
  *
  * The basename names another file, or none, wherever the dropped one is not at the project's root,
  * so the path is read from the grant, checked again. A name the window sent is ignored.
  */
-export function droppedPaths(session: string, drops: unknown): { marker: string; name: string }[] {
+export function droppedPaths(session: string, drops: unknown): { marker: string; path: string }[] {
   if (drops === undefined || drops === null) return []
   if (!Array.isArray(drops) || drops.length > MOST_IN_ONE_DROP) throw new SendRefused('The dropped files could not be read. Drop them again.')
   return drops.map((drop: { marker?: unknown; id?: unknown } | null) => {
     const marker = drop?.marker
     if (typeof marker !== 'string' || marker === '') throw new SendRefused('The dropped files could not be read. Drop them again.')
-    return { marker, name: pathInWords(session, liveGrant(session, drop?.id).path) }
+    return { marker, path: liveGrant(session, drop?.id).path }
   })
-}
-
-/**
- * A granted path as the terminal's `name_for` spells one: relative to the session's project where
- * the file is inside it, and absolute otherwise.
- *
- * A relative path the `/watch` parser would read as something other than itself (a leading `@`,
- * `~` or space, or the word `stop`) is written from `./`.
- */
-function pathInWords(session: string, real: string): string {
-  const root = rootForSession(session)
-  if (root === undefined) return real
-  let within: string
-  try {
-    within = relative(realpathSync(root), real)
-  } catch {
-    return real
-  }
-  if (within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within)) return real
-  return /^(?:[@~\s]|stop\s)/.test(within) ? `.${sep}${within}` : within
 }
 
 /**

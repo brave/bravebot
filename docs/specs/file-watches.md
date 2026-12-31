@@ -473,7 +473,9 @@ number is not read as a path, since it is almost always `/watch stop <n>` mistyp
 a control character is not read at all. A path starting with `~` is armed as the absolute path it
 stands for, as a turn's is ([FSWATCH-7](#FSWATCH-7)). A file dropped onto the line stands for its
 own path, relative to the working directory where the file is inside it and absolute otherwise, in
-the terminal and in the desktop window ([DROP-12](dropping.md#DROP-12)).
+the terminal and in the desktop window ([DROP-12](dropping.md#DROP-12)). A relative one the command
+would read as something else, such as `@types/notes.md`, `stop it/notes.md` or a file named `3`, is
+written from `./`.
 
 The gate is the first look every later pass takes ([FSWATCH-7](#FSWATCH-7)), asked the same way: a
 path inside the working directory is reached, a path outside it is reached only under bypass in a
@@ -542,7 +544,9 @@ channel opened on a path nobody named.
 `verified-by: bravebot_ui_bridge::watch_command_tests::arming_waits_for_the_goals_check`
 `verified-by: bravebot_ui_bridge::watch_command_tests::arming_waits_for_the_trust_question`
 `verified-by: bravebot_ui_bridge::watch_command_tests::arming_waits_for_the_settings_question`
-`verified-by: bravebot_ui_bridge::watch_command_tests::a_dropped_files_marker_is_armed_as_its_name_and_a_malformed_list_is_refused`
+`verified-by: bravebot_ui_bridge::watch_command_tests::a_dropped_file_is_armed_at_its_own_path_and_a_malformed_list_is_refused`
+`verified-by: bravebot_agent::watch::a_path_the_parser_would_read_as_something_else_is_written_from_the_directory`
+`verified-by: bravebot_tui::app::tests::dropping::a_file_dropped_onto_a_watch_line_is_watched_at_its_own_path`
 `verified-by: bravebot_ui_bridge::watch_command_tests::an_unreadable_argument_says_what_the_command_takes`
 `verified-by: bravebot_ui_bridge::watch_command_tests::the_commands_an_answer_names_come_beside_its_lines`
 

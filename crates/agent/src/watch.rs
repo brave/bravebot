@@ -211,6 +211,21 @@ pub fn parse_typed(argument: &str) -> Typed {
     Typed::Arm(path.to_string())
 }
 
+/// The argument [`parse_typed`] reads as a watch on `path`, for a path nobody typed, such as a
+/// dropped file's (FSWATCH-13).
+///
+/// A relative path that would be read as something else is written from `./`: one starting with
+/// `@`, `~` or a space, one whose first word is `stop`, and a bare number. An absolute path is
+/// always read as itself. The end of a line is trimmed, so a name ending in a space has no form
+/// here.
+pub fn argument_for(path: &str) -> String {
+    let itself = !path.starts_with('~') && parse_typed(path) == Typed::Arm(path.to_string());
+    match itself || Path::new(path).is_absolute() {
+        true => path.to_string(),
+        false => format!("./{path}"),
+    }
+}
+
 /// How long a watch lives before it ends itself.
 ///
 /// The number a loop already uses. A session left open for a week is one nobody is sitting at, and
@@ -693,6 +708,29 @@ mod tests {
         for argument in ["stop", "stop all", "3", "stop three", "@", "a\u{7}b.md"] {
             assert_eq!(parse_typed(argument), Typed::Unreadable, "{argument}");
         }
+    }
+
+    /// Rejects a dropped file's path read as another file, as `stop` or as a watch's number.
+    #[test]
+    fn a_path_the_parser_would_read_as_something_else_is_written_from_the_directory() {
+        for path in [
+            "@types/notes.md",
+            "~/notes.md",
+            " lead.md",
+            "stop it/notes.md",
+            "stop",
+            "3",
+        ] {
+            let argument = argument_for(path);
+            assert_eq!(argument, format!("./{path}"));
+            assert_eq!(parse_typed(&argument), Typed::Arm(argument.clone()));
+        }
+        for path in ["src/notes.md", "..notes.md", "stopwatch.md", "my notes.md"] {
+            assert_eq!(argument_for(path), path);
+        }
+        let absolute = std::env::temp_dir().join("notes.md");
+        let absolute = absolute.to_str().unwrap();
+        assert_eq!(argument_for(absolute), absolute);
     }
 
     fn saw(token: &str) -> Looked {

@@ -177,6 +177,33 @@ fn a_file_dropped_onto_a_command_line_is_carried_out_as_its_name() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+/// FSWATCH-13. Rejects a dropped file whose path starts with `@` or the word `stop` watched as
+/// another file or answered as unreadable, whether the line is sent or recalled from the history.
+#[test]
+fn a_file_dropped_onto_a_watch_line_is_watched_at_its_own_path() {
+    for (at, watched) in [
+        ("src/notes.md", "src/notes.md"),
+        ("@types/notes.md", "./@types/notes.md"),
+        ("stop it/notes.md", "./stop it/notes.md"),
+    ] {
+        let (mut session, directory, _) = a_session_with("watch", "shot.png");
+        let file = directory.join(at);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        type_line(&mut session, "/watch ");
+        assert!(session.drop_files(&format!("'{}'", file.display())));
+
+        assert_eq!(
+            handle_key(&mut session, key(KeyCode::Enter)),
+            Action::ArmWatch(watched.to_string())
+        );
+        handle_key(&mut session, key(KeyCode::Up));
+        assert_eq!(session.input(), format!("/watch {watched}"));
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+}
+
 /// A command line reaches the shell as it stands, so a marker in it would be run as the text
 /// `[Image #1]`. The path is written instead, and nothing is staged behind a line that is
 /// about to leave the box.
