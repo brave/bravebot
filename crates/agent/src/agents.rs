@@ -3058,6 +3058,14 @@ mod tests {
         let definition = definition_of(named);
         assert_eq!(definition.worker(), Some("stand-in"));
         assert!(definition.unread_keys().is_empty());
+        // `mode:` says who starts a delegate, and a worker is the planner's to start whatever it
+        // says, so a person cannot start one past its start question.
+        for mode in ["", "mode: all\n"] {
+            let spoken = format!(
+                "---\nname: helper\ndescription: d\nkind: reader\n{mode}acp: stand-in\n---\n"
+            );
+            assert!(!definition_of(&spoken).startable_by_person(), "{mode:?}");
+        }
         assert!(matches!(
             owned_only(read_definition(named, ".bravebot/agents/helper.md")),
             Read::WorkerNotOwned
