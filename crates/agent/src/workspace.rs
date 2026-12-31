@@ -5401,14 +5401,16 @@ impl Workspace {
     }
 
     /// Remove a file whose path a person endorsed, under the gates a write of it takes: the
-    /// endorsement, the deny rules, the stamp the question was drawn on, and a backup first so a
-    /// rewind puts it back. The path is distrusted afterwards, so whatever is made there next is
+    /// endorsement, the deny rules, the stamp and the change token the question was drawn on, and a
+    /// backup first so a rewind puts it back. The stamp moves only on what this program does, so
+    /// the token is what keeps a file saved by another program while the question was up. The path is distrusted afterwards, so whatever is made there next is
     /// not vouched for by what was removed (CHECKOUT-14).
     pub(crate) fn remove_endorsed_at_revision<S: Sink>(
         &self,
         policy: &mut Policy<'_, S>,
         path: &Labelled<String>,
         expected: Prepared,
+        seen: Option<&str>,
         asked: &Aimed,
     ) -> Result<PathBuf, WorkspaceError> {
         policy.before_capability(Capability::FileWrite)?;
@@ -5430,7 +5432,10 @@ impl Workspace {
         crate::memory::record_before_write(self.memories(), &written, &case).map_err(recorded)?;
         let (effect, captured_trust) = policy.capture_files(|policy, capture| {
             let key = self.trust_key(&relative);
-            if !expected.holds_at(capture.stamp_of(&key)) {
+            if !expected.holds_at(capture.stamp_of(&key))
+                || seen.is_none()
+                || seen != self.file_change_token(&relative).as_deref()
+            {
                 return Err(expected.stale(relative.clone()));
             }
             let captured_trust =

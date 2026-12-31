@@ -8402,16 +8402,20 @@ fn remove_from_the_workspace<S: Sink, C: Confirmer>(
     if let Err(why) = workspace.removable(&proposed_path) {
         return Produced::problem(format!("{shown_path}: not removed, since {why}"));
     }
-    let (existing, pre_image, old_was_text, approved_at) = policy.capture_files_shared(|policy| {
-        let key = workspace.trust_key(&proposed_path);
-        let peeks = workspace.peek_labelled_for_write(policy, &proposed_path);
-        (
-            peeks.0,
-            peeks.1,
-            peeks.3,
-            policy.file_authority().stamp_of(&key),
-        )
-    });
+    let (existing, pre_image, old_was_text, approved_at, seen) =
+        policy.capture_files_shared(|policy| {
+            let key = workspace.trust_key(&proposed_path);
+            // As in READ-7, sample metadata before reading the bytes it describes.
+            let token = workspace.file_change_token(&proposed_path);
+            let peeks = workspace.peek_labelled_for_write(policy, &proposed_path);
+            (
+                peeks.0,
+                peeks.1,
+                peeks.3,
+                policy.file_authority().stamp_of(&key),
+                token,
+            )
+        });
     // A file that is not UTF-8 text peeks as empty, which would draw its removal as that of an
     // empty file. The sentence saying so takes its place inside the reshape, so nothing here
     // learns which file this is.
@@ -8486,6 +8490,7 @@ fn remove_from_the_workspace<S: Sink, C: Confirmer>(
         policy,
         &path,
         crate::workspace::Prepared::new(approved_at, person_asked),
+        seen.as_deref(),
         &reach,
     ) {
         Ok(landed) => {

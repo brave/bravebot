@@ -980,7 +980,9 @@ in the checkout, as `git rm --cached` leaves it, or a link stands there or on th
 named and left, and asking for it by `paths` is refused.
 
 A removal takes what a write of the path takes: the deny rules, the single question and the stamp
-the question was drawn on, so a file changed while the question is up stays. The question says the
+the question was drawn on. The removal also compares the file's change token, taken when the
+question was drawn, so a file that another program saved while the question was up stays, as does
+one with no modification time. The question says the
 file is deleted and shows every line it holds now as removed. A file that is not UTF-8 text, or
 that could not be read, has no lines to show, and the question says that what it holds is not
 shown. No rule, standing answer or mode that answers writes unasked answers it: a person is asked
@@ -1024,6 +1026,7 @@ that is not text, is named and left.
 `verified-by: bravebot_agent::permission_mode::a_removal_is_not_answered_by_a_mode_that_answers_writes`
 `verified-by: bravebot_agent::turn::a_removal_of_a_file_that_is_not_text_says_its_contents_are_not_shown`
 `verified-by: bravebot_agent::turn::a_file_a_checkout_turned_into_a_directory_is_applied_and_rewound`
+`verified-by: bravebot_agent::turn::a_file_saved_while_its_removal_is_asked_about_is_not_removed`
 `verified-by: bravebot_tui::confirm::write::a_removal_is_asked_in_the_words_of_a_deletion`
 `verified-by: bravebot_ui_bridge::phone_reads::a_removal_reads_on_the_phone_as_a_removal`
 `verified-by: bravebot_cli::one_shot::a_removal_is_not_put_to_a_program_that_approves_everything`

@@ -7444,6 +7444,9 @@ struct RecordingConfirmer {
     /// Cancels this token as it answers a write, the way a person stopping the turn while the
     /// question is on screen does. The answer it gives is still the one it was built with.
     cancelling: Option<bravebot_core::cancel::Cancel>,
+    /// Writes these contents to this path as it answers a write, the way the person's editor
+    /// saving a file while the question is on screen does.
+    saving: Option<(std::path::PathBuf, &'static str)>,
 }
 
 impl RecordingConfirmer {
@@ -7473,6 +7476,7 @@ impl RecordingConfirmer {
             switching: None,
             runs_approved: false,
             cancelling: None,
+            saving: None,
         }
     }
 
@@ -7484,6 +7488,7 @@ impl RecordingConfirmer {
             switching: None,
             runs_approved: false,
             cancelling: None,
+            saving: None,
         }
     }
 
@@ -7497,6 +7502,7 @@ impl RecordingConfirmer {
             switching: None,
             runs_approved: false,
             cancelling: None,
+            saving: None,
         }
     }
 }
@@ -7525,6 +7531,9 @@ impl bravebot_agent::Confirmer for RecordingConfirmer {
         }
         if let Some(cancel) = &self.cancelling {
             cancel.cancel();
+        }
+        if let Some((path, contents)) = &self.saving {
+            std::fs::write(path, contents).expect("the save");
         }
         answer
     }
@@ -84415,6 +84424,88 @@ fn a_file_a_checkout_turned_into_a_directory_is_applied_and_rewound() {
         std::fs::read_to_string(scratch.path.join("a")).ok(),
         Some("one\n".to_string()),
         "a rewind did not put the file back"
+    );
+}
+
+/// CHECKOUT-14. A file another program saves while its removal is being asked about stays. Rejects
+/// a removal that compares only the stamp, which an editor's save does not move.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_file_saved_while_its_removal_is_asked_about_is_not_removed() {
+    let scratch = Scratch::new("checkout-removal-saved");
+    let home = Scratch::new("checkout-removal-saved-home");
+    let committed = [("README", "committed\n"), ("edited.txt", "one\n")];
+    repository::commit_files(&scratch.path, &committed, "first");
+    repository::check_out(&scratch.path, &committed);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, _received) = serve_by_marker(vec![
+        (
+            "PARENT-OF-A-SAVED-REMOVAL",
+            vec![
+                tool_request(
+                    "spawn_agent",
+                    r#"{"kind":"worker","task":"DELETE-THE-EDITED","isolation":"checkout"}"#,
+                ),
+                reply_with("waiting"),
+                reply_with("done"),
+            ],
+        ),
+        (
+            "DELETE-THE-EDITED",
+            vec![
+                tool_request("run", r#"{"command":"rm edited.txt"}"#),
+                reply_with("done"),
+            ],
+        ),
+    ]);
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    let task = Task::new("PARENT-OF-A-SAVED-REMOVAL").with_home(Some(home.path.clone()));
+    let outcome = turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        &mut AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes(),
+        &mut RecordingSink::new(),
+        trust,
+    )
+    .expect("turn runs");
+
+    let edited = scratch.path.join("edited.txt");
+    let mut confirmer = RecordingConfirmer {
+        saving: Some((edited.clone(), "one\nsaved while asked\n")),
+        ..RecordingConfirmer::approving()
+    };
+    let done = turn::apply_checkout_asked_for(
+        &config,
+        &egress,
+        &workspace,
+        &task,
+        "c1",
+        &[],
+        &mut confirmer,
+        &mut RecordingSink::new(),
+        outcome.trust.clone(),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("an apply");
+
+    assert_eq!(confirmer.seen.len(), 1, "{}", done.text);
+    assert!(!done.applied, "{}", done.text);
+    assert_eq!(
+        std::fs::read_to_string(&edited).ok(),
+        Some("one\nsaved while asked\n".to_string()),
+        "{}",
+        done.text
+    );
+    assert!(
+        done.text
+            .contains("may have changed while the user was being asked"),
+        "{}",
+        done.text
     );
 }
 
