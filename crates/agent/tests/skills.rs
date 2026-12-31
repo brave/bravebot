@@ -2353,6 +2353,45 @@ fn two_names_for_one_shared_skill_directory_are_one_question() {
     }
 }
 
+/// INSTR-18: a no already kept about one name outlasts a yes given later about another name that a
+/// link has since made the same directory. Rejects the second answer overwriting the first.
+#[cfg(unix)]
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking and ignores cleanup"
+)]
+#[test]
+fn a_yes_about_a_linked_name_leaves_the_no_kept_about_the_other() {
+    let scratch = Scratch::new("shared-one-declined");
+    let profile = scratch.home();
+    let state = profile.join(".bravebot");
+    write_skill(&profile.join(".claude"), "borrowed", "borrowed", "d", "b");
+    let open = || {
+        Workspace::new(scratch.workspace())
+            .expect("workspace")
+            .with_home(Some(profile.clone()))
+            .with_shared_skills(None, Some(&state))
+    };
+    let answer = |name, yes| {
+        assert_eq!(
+            opening::answer_shared_skills(&mut open(), name, yes, Some(&state)),
+            Some(true)
+        );
+    };
+
+    answer("~/.claude/skills", false);
+    let link = profile.join(".agents/skills");
+    std::fs::create_dir_all(profile.join(".agents")).expect("directory");
+    std::os::unix::fs::symlink(profile.join(".claude/skills"), &link).expect("link");
+    answer("~/.agents/skills", true);
+    std::fs::remove_file(&link).expect("unlink");
+
+    assert_eq!(
+        skills::shared_directories_not_read(&open()),
+        ["~/.claude/skills"]
+    );
+}
+
 /// The trail says a directory was read only for skills that were read as the person's own
 /// (INSTR-18). Rejects "read" for a directory whose skills were all passed over.
 #[cfg(unix)]

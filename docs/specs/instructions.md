@@ -1116,6 +1116,7 @@ asked once.
 `verified-by: bravebot_agent::skills::a_shared_skill_directory_passed_over_is_not_traced_as_read`
 `verified-by: bravebot_agent::skills::a_shared_directory_linked_to_the_other_is_read_at_home_where_either_name_is_allowed`
 `verified-by: bravebot_agent::skills::two_names_for_one_shared_skill_directory_are_one_question`
+`verified-by: bravebot_agent::skills::a_yes_about_a_linked_name_leaves_the_no_kept_about_the_other`
 `verified-by: bravebot_agent::safe::a_safe_session_asks_nothing_about_a_shared_skill_directory`
 `verified-by: bravebot_agent::incognito::a_yes_about_a_shared_skill_directory_is_not_written_down`
 `verified-by: bravebot_agent::skills::ending_a_session_drops_the_unwritten_shared_skill_answer_and_keeps_the_written_one`
