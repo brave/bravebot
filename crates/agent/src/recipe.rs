@@ -148,6 +148,8 @@ pub enum RecipeError {
     NotFound {
         name: String,
         directory: PathBuf,
+        /// The recipes the directory does hold, as [`names`] lists them.
+        stored: Vec<String>,
     },
     /// The file is reached through the workspace, where the file tools could have written it.
     ReachedThroughWorkspace(PathBuf),
@@ -176,10 +178,17 @@ impl std::fmt::Display for RecipeError {
             Self::BadQuote(input) => t!(recipe_input_quote, input = input),
             Self::GivenTwice(input) => t!(recipe_input_given_twice, input = input),
             Self::NoStateDirectory => t!(recipe_no_state_directory).to_string(),
-            Self::NotFound { name, directory } => t!(
-                recipe_not_found,
-                name = name,
-                directory = directory.display().to_string()
+            Self::NotFound {
+                name,
+                directory,
+                stored,
+            } => with_names(
+                t!(
+                    recipe_not_found,
+                    name = name,
+                    directory = directory.display().to_string()
+                ),
+                stored,
             ),
             Self::ReachedThroughWorkspace(path) => t!(
                 recipe_reached_through_the_workspace,
@@ -315,13 +324,15 @@ pub(crate) fn read(
     if !is_name(name) {
         return Err(RecipeError::BadName(name.to_string()));
     }
-    let directory = home.ok_or(RecipeError::NoStateDirectory)?.join(DIRECTORY);
+    let home = home.ok_or(RecipeError::NoStateDirectory)?;
+    let directory = home.join(DIRECTORY);
     let path = directory.join(format!("{name}.json"));
     // Asked before the link walk, which answers "through the workspace" for a path it cannot
     // follow, and a recipe that is not there is a different thing to be told.
     if std::fs::symlink_metadata(&path).is_err() {
         return Err(RecipeError::NotFound {
             name: name.to_string(),
+            stored: names(Some(home), workspace),
             directory,
         });
     }
@@ -342,6 +353,45 @@ pub(crate) fn read(
     }
     let text = std::fs::read_to_string(&path).map_err(unreadable)?;
     Ok((path, text))
+}
+
+/// The names of the recipes in the state directory `home`, sorted (RECIPE-14).
+///
+/// The directory is listed and no file in it is opened. A directory or an entry reached through the
+/// workspace is left out before its name is used, as [`read`] refuses it: what the file tools or a
+/// checkout can write may hold a name the person did not choose (RECIPE-3).
+pub fn names(home: Option<&Path>, workspace: &Workspace) -> Vec<String> {
+    let Some(directory) = home.map(|home| home.join(DIRECTORY)) else {
+        return Vec::new();
+    };
+    if crate::skills::goes_through_the_workspace(workspace, &directory) {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(&directory) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let path = entry.path();
+            if crate::skills::goes_through_the_workspace(workspace, &path) || !path.is_file() {
+                return None;
+            }
+            let file = entry.file_name().into_string().ok()?;
+            let name = file.strip_suffix(".json")?;
+            is_name(name).then(|| name.to_string())
+        })
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// `said`, followed by a line naming the stored recipes where there are any.
+pub fn with_names(said: String, names: &[String]) -> String {
+    if names.is_empty() {
+        return said;
+    }
+    format!("{said}\n{}", t!(recipe_names, names = names.join(", ")))
 }
 
 /// A recipe's text, parsed, once the names it declares and the names given to it agree.
@@ -871,6 +921,90 @@ mod tests {
         assert!(asks_for_inputs(&own));
         assert!(!asks_for_inputs(&ordinary));
         assert!(!asks_for_inputs(&empty));
+    }
+
+    /// RECIPE-14. The stored recipes are the `.json` files whose names may name a recipe, sorted.
+    /// The regressions it rejects are a file that is no recipe listed as one, a directory listed,
+    /// and the order the file system gives them in shown as it comes.
+    #[test]
+    fn the_stored_recipes_are_the_named_json_files_in_order() {
+        let home = scratch("names-home");
+        let workspace = Workspace::new(scratch("names-work")).expect("open");
+        assert!(names(None, &workspace).is_empty());
+        assert!(names(Some(&home), &workspace).is_empty(), "no directory");
+        let directory = home.join(DIRECTORY);
+        std::fs::create_dir(&directory).expect("recipes");
+        assert!(names(Some(&home), &workspace).is_empty(), "empty directory");
+
+        for file in [
+            "tidy.json",
+            "b-2.json",
+            "a.json",
+            "Upper.json",
+            "-dash.json",
+            "two.dots.json",
+            "notes.txt",
+            "old.json.bak",
+            "bare",
+        ] {
+            std::fs::write(directory.join(file), "{}").expect("seed");
+        }
+        std::fs::create_dir(directory.join("folder.json")).expect("folder");
+
+        assert_eq!(names(Some(&home), &workspace), words(&["a", "b-2", "tidy"]));
+    }
+
+    /// RECIPE-3, RECIPE-14. A name the workspace could have chosen is not listed. The regressions
+    /// it rejects are listing a `recipes` directory or an entry linked into the workspace, and a
+    /// state directory the workspace holds.
+    #[test]
+    #[cfg(unix)]
+    fn a_recipe_reached_through_the_workspace_is_not_listed() {
+        let root = scratch("listed-work");
+        std::fs::create_dir(root.join(DIRECTORY)).expect("recipes");
+        std::fs::write(root.join(DIRECTORY).join("planted.json"), "{}").expect("seed");
+        let workspace = Workspace::new(&root).expect("open");
+        assert!(names(Some(&root), &workspace).is_empty(), "held");
+
+        let linked = scratch("listed-linked");
+        std::os::unix::fs::symlink(root.join(DIRECTORY), linked.join(DIRECTORY)).expect("link");
+        assert!(names(Some(&linked), &workspace).is_empty(), "directory");
+
+        let home = scratch("listed-home");
+        std::fs::create_dir(home.join(DIRECTORY)).expect("recipes");
+        std::fs::write(home.join(DIRECTORY).join("own.json"), "{}").expect("seed");
+        std::os::unix::fs::symlink(
+            root.join(DIRECTORY).join("planted.json"),
+            home.join(DIRECTORY).join("planted.json"),
+        )
+        .expect("link");
+        assert_eq!(names(Some(&home), &workspace), words(&["own"]));
+    }
+
+    /// RECIPE-14. A name no recipe has is answered with the names there are. The regression it
+    /// rejects is a refusal that leaves the person to list the directory to find a spelling.
+    #[test]
+    fn a_recipe_that_is_not_found_names_the_stored_ones() {
+        let home = scratch("missing-home");
+        let workspace = Workspace::new(scratch("missing-work")).expect("open");
+        std::fs::create_dir(home.join(DIRECTORY)).expect("recipes");
+        let refused = |name: &str| match read(Some(&home), &workspace, name) {
+            Ok(_) => panic!("{name} was read"),
+            Err(refused) => refused.to_string(),
+        };
+        let plain = t!(
+            recipe_not_found,
+            name = "tidi",
+            directory = home.join(DIRECTORY).display().to_string()
+        );
+        assert_eq!(refused("tidi"), plain);
+
+        std::fs::write(home.join(DIRECTORY).join("tidy.json"), "{}").expect("seed");
+        std::fs::write(home.join(DIRECTORY).join("poll.json"), "{}").expect("seed");
+        assert_eq!(
+            refused("tidi"),
+            format!("{plain}\n{}", t!(recipe_names, names = "poll, tidy"))
+        );
     }
 
     /// RECIPE-8. A `file` input names a regular file inside the workspace. The regressions it

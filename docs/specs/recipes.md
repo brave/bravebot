@@ -197,6 +197,11 @@ unanswered leaves the input missing, and the run stops with nothing run. The lin
 picture or file on it, and in the bots layout. `--recipe` asks for nothing and refuses a missing
 input.
 
+A `/workflow` line that names no recipe to run, and a run of a name no recipe has, `--recipe`
+included, name the stored recipes: each `recipes/<name>.json` file whose name
+[RECIPE-7](#RECIPE-7) allows, sorted. One reached through the workspace ([RECIPE-3](#RECIPE-3)) is
+left out, and no file is opened.
+
 `verified-by: bravebot_agent::manifest::a_recipe_run_from_a_session_asks_for_the_inputs_it_was_not_given`
 `verified-by: bravebot_agent::manifest::a_stop_while_an_input_is_asked_for_ends_the_run_before_the_plan_is_put`
 `verified-by: bravebot_tui::app::actions::a_workflow_line_builds_a_run_that_asks_for_what_it_left_out`
@@ -205,3 +210,7 @@ input.
 `verified-by: bravebot_tui::app::tests::pasting::a_workflow_line_is_carried_out_and_not_sent`
 `verified-by: bravebot_tui::app::tests::pasting::a_picture_pasted_onto_a_workflow_line_is_refused`
 `verified-by: bravebot_tui::app::tests::dropping::a_file_dropped_onto_a_workflow_line_is_refused`
+`verified-by: bravebot_agent::recipe::the_stored_recipes_are_the_named_json_files_in_order`
+`verified-by: bravebot_agent::recipe::a_recipe_reached_through_the_workspace_is_not_listed`
+`verified-by: bravebot_agent::recipe::a_recipe_that_is_not_found_names_the_stored_ones`
+`verified-by: bravebot_tui::app::actions::a_workflow_line_that_is_not_a_run_names_the_stored_recipes`

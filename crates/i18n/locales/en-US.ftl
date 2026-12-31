@@ -6452,6 +6452,7 @@ recipe-input-given-twice = the input { $input } was given twice
 recipe-input-quote = the value of the input { $input } has a double quote that does not end it: close the quote and leave a space after it
 recipe-no-state-directory = recipes are read from the state directory, and this run keeps none
 recipe-not-found = there is no recipe named { $name } in { $directory }
+recipe-names = your recipes: { $names }
 recipe-reached-through-the-workspace = { $path } is not run: it is reached through the workspace, where the file tools can write it. A recipe is a file in the state directory, outside the workspace and not a link into it.
 recipe-unreadable = { $path } could not be read: { $why }
 recipe-too-large = { $path } is too large to be a recipe

@@ -4487,6 +4487,7 @@ command-workflow = Exécuter l'une de vos recettes : un plan que vous avez écri
 workflow-usage = /workflow run prend le nom d'une recette et ses entrées, comme /workflow run tidy note=notes.md
 workflow-takes-no-pictures = /workflow ne prend ni image ni fichier : une recette ne consulte aucun planificateur, donc rien ne les lirait
 bots-layout-refuses-workflow = /workflow n'est pas disponible dans la disposition bots.
+recipe-names = vos recettes : { $names }
 
 # Ce que /init dit quand le projet a déjà le fichier qu'il écrirait.
 init-already-there = { $file } existe déjà ici, donc /init n'y touche pas

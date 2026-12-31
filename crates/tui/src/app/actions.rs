@@ -870,7 +870,8 @@ impl Held<'_> {
         config: &Config,
         rest: &str,
     ) -> io::Result<()> {
-        match workflow_request(rest) {
+        let home = bravebot_agent::home::directory();
+        match workflow_request(rest, home.as_deref(), self.workspace) {
             Ok(request) => {
                 let task = request.line();
                 self.plan_run(terminal, config, &task, &[], &[], Some(request))
@@ -1343,9 +1344,19 @@ impl Held<'_> {
 }
 
 /// The recipe run the words after `/workflow` ask for, or what to tell the person about them
-/// (RECIPE-14).
-fn workflow_request(rest: &str) -> Result<bravebot_agent::recipe::Request, String> {
-    let usage = || t!(workflow_usage).to_string();
+/// (RECIPE-14). A line that names no recipe to run is answered with the usage and the names of the
+/// recipes stored in the state directory `home`.
+fn workflow_request(
+    rest: &str,
+    home: Option<&std::path::Path>,
+    workspace: &bravebot_agent::Workspace,
+) -> Result<bravebot_agent::recipe::Request, String> {
+    let usage = || {
+        bravebot_agent::recipe::with_names(
+            t!(workflow_usage).to_string(),
+            &bravebot_agent::recipe::names(home, workspace),
+        )
+    };
     let Some(("run", rest)) = rest.trim_start().split_once(char::is_whitespace) else {
         return Err(usage());
     };
@@ -2560,6 +2571,9 @@ mod tests {
     fn a_workflow_line_builds_a_run_that_asks_for_what_it_left_out() {
         use bravebot_agent::recipe::Request;
 
+        let workspace = Workspace::new(env!("CARGO_MANIFEST_DIR")).expect("open");
+        let workflow_request = |rest| workflow_request(rest, None, &workspace);
+
         let built = workflow_request("run tidy  target=notes.md").expect("a run");
         let expected = Request::parse("tidy", &["target=notes.md".to_string()]).expect("parses");
         assert_eq!(built, expected.asking_for_missing());
@@ -2569,18 +2583,51 @@ mod tests {
         assert_eq!(built, expected.asking_for_missing());
     }
 
+    /// RECIPE-14. A line that names no recipe is answered with the ones there are. The regression
+    /// it rejects is the usage alone, which leaves the person to list the directory for a name.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn a_workflow_line_that_is_not_a_run_names_the_stored_recipes() {
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let home =
+            std::env::temp_dir().join(format!("bravebot-workflow-names-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("recipes")).expect("recipes");
+        std::fs::write(home.join("recipes/tidy.json"), "{}").expect("seed");
+        std::fs::write(home.join("recipes/poll.json"), "{}").expect("seed");
+        let workspace = Workspace::new(env!("CARGO_MANIFEST_DIR")).expect("open");
+        let expected = format!(
+            "{}\n{}",
+            t!(workflow_usage),
+            t!(recipe_names, names = "poll, tidy")
+        );
+
+        for rest in ["", "run"] {
+            assert_eq!(
+                workflow_request(rest, Some(&home), &workspace),
+                Err(expected.clone()),
+                "{rest:?}"
+            );
+        }
+        std::fs::remove_dir_all(&home).expect("remove");
+    }
+
     /// RECIPE-14. Words that are not `run <name> [name=value]` say what to type and start no run.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn a_workflow_line_that_is_not_a_run_is_refused() {
+        let workspace = Workspace::new(env!("CARGO_MANIFEST_DIR")).expect("open");
         for rest in ["", "run", "list", "tidy", "start tidy"] {
             assert_eq!(
-                workflow_request(rest),
+                workflow_request(rest, None, &workspace),
                 Err(t!(workflow_usage).to_string()),
                 "{rest:?}"
             );
         }
         for rest in ["run ../tidy", "run tidy notes.md"] {
-            assert!(workflow_request(rest).is_err(), "{rest:?}");
+            assert!(
+                workflow_request(rest, None, &workspace).is_err(),
+                "{rest:?}"
+            );
         }
     }
 }

@@ -44,7 +44,7 @@ exception is `--dangerously-skip-permissions`, which approves the plan without s
 
 In the terminal client, `/workflow run tidy note=notes.md` runs the same recipe. A value that holds a
 space goes in double quotes, as in `note="my notes.md"`. It asks you for any input the line leaves
-out.
+out. `/workflow run` with no name, or with a name you have no recipe for, lists your recipes.
 
 ## Steps that run side by side
 
