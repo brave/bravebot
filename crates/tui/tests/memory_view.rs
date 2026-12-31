@@ -438,6 +438,7 @@ fn undo_memory(
     bravebot_agent::rewind::restore(
         workspace,
         vec![bravebot_agent::workspace::Backup {
+            mode: None,
             kept: false,
             path: memory.to_path_buf(),
             was: bravebot_agent::workspace::Before::Bytes(b"old untrusted notes".to_vec()),

@@ -2982,7 +2982,12 @@ fn every_other_message_given() -> Vec<(String, Message)> {
     ] {
         add(format!("{note:?}"), pairing_message(note));
     }
-    for intent in [Intent::Create, Intent::Overwrite, Intent::Edit] {
+    for intent in [
+        Intent::Create,
+        Intent::Overwrite,
+        Intent::Edit,
+        Intent::Remove,
+    ] {
         add(format!("{intent:?}"), intent_message(intent));
     }
     for label in Label::ALL {

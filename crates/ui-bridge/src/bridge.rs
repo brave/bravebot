@@ -705,6 +705,9 @@ impl Bridge {
             "server.reply" => self.reply_decision(request, Reply::Server),
             "manifest.run" => self.start_manifest(request),
             "manifest.read" => crate::manifest::read(request),
+            "checkouts.list" => self.list_checkouts(request),
+            "checkouts.diff" => self.diff_checkout(request),
+            "checkouts.apply" => self.apply_checkout(request),
             "manifest.reply" => self.reply_decision(request, Reply::Manifest),
             "exposure.reply" => self.reply_decision(request, Reply::Exposure),
             "host.reply" => self.reply_decision(request, Reply::Host),
@@ -3805,6 +3808,153 @@ impl Bridge {
         Ok(json!({ "run": run, "target": target }))
     }
 
+    /// The open session a checkout method names, ready for work, with its workspace given the
+    /// checkouts the session keeps.
+    fn checkouts_of(&mut self, handle: &str) -> Result<(&Open, Settings, Workspace), Failure> {
+        self.reap(handle);
+        let open = ready_session(&self.open, handle)?;
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        let workspace = with_session_checkouts(open, session_workspace(open, &settings)?);
+        Ok((open, settings, workspace))
+    }
+
+    /// The checkouts the session keeps, as `/checkouts` lists them (CHECKOUT-24).
+    fn list_checkouts(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        let (_, _, workspace) = self.checkouts_of(&handle)?;
+        Ok(json!({
+            "checkouts": workspace
+                .session_checkouts()
+                .iter()
+                .map(crate::checkouts::row)
+                .collect::<Vec<_>>(),
+        }))
+    }
+
+    /// What bringing a checkout back would ask, file by file, with nothing written (CHECKOUT-24).
+    ///
+    /// The bodies are released to the person who asked, as each question of an apply releases
+    /// them, and the releases go in the session's audit record.
+    fn diff_checkout(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        let id = request.string("id")?;
+        let paths = checkout_paths(request)?;
+        self.reap(&handle);
+        let open = ready_session(&self.open, &handle)?;
+        let (_, config) = chosen_for_session(None, open, self.settings.as_deref())?;
+        let (open, settings, workspace) = self.checkouts_of(&handle)?;
+        let state = open
+            .state
+            .lock()
+            .map_err(|_| Failure::new(ErrorCode::Internal, "session state is poisoned"))?;
+        let task = crate::checkouts::task(
+            &state,
+            &id,
+            open.permission_mode.clone(),
+            open.auto_vetting,
+            bravebot_agent::exec::Deadlines::from_settings(&settings),
+        );
+        let mut trail = bravebot_session::audit::Trail::new();
+        let looked = bravebot_agent::turn::look_at_checkout_asked_for(
+            &config,
+            &Egress::new(),
+            &workspace,
+            &task,
+            &id,
+            &paths,
+            &mut trail,
+            state.answers.trust.clone(),
+        )
+        .map_err(Failure::bad_request)?;
+        if let Some(stored) = state.handle.as_ref() {
+            stored.append_audit(state.turns, trail.events());
+        }
+        Ok(json!({
+            "id": id,
+            "files": looked
+                .questions
+                .iter()
+                .enumerate()
+                .map(|(index, question)| wire::write_request(index as u64, question))
+                .collect::<Vec<_>>(),
+            "left": looked.left.lines().collect::<Vec<_>>(),
+        }))
+    }
+
+    /// Bring a checkout back on a worker, each file asked about as a turn's write is
+    /// (CHECKOUT-14, CHECKOUT-24).
+    fn apply_checkout(&mut self, request: &Request) -> Result<Value, Failure> {
+        let handle = request.string("session")?;
+        let id = request.string("id")?;
+        let paths = checkout_paths(request)?;
+        self.reap(&handle);
+        let open = ready_session(&self.open, &handle)?;
+        let (_, config) = chosen_for_session(None, open, self.settings.as_deref())?;
+        let settings = crate::settings::layers(Some(&open.project), self.settings.as_deref());
+        // Past every refusal of the apply, and before anything reads its mode (PERM-17).
+        self.hold_to_bypass_settings(&handle, &settings, &bravebot_config::Managed::load());
+        let (open, settings, workspace) = self.checkouts_of(&handle)?;
+        if !workspace
+            .session_checkouts()
+            .iter()
+            .any(|checkout| checkout.id == id)
+        {
+            return Err(Failure::bad_request(
+                "This session keeps no checkout with that id.",
+            ));
+        }
+        let permission_mode = open.permission_mode.clone();
+        let auto_vetting = open.auto_vetting;
+        let project = open.project.clone();
+        let state = Arc::clone(&open.state);
+        let deadlines = bravebot_agent::exec::Deadlines::from_settings(&settings);
+
+        let crate::running::Started {
+            mut running,
+            cancel,
+            pending,
+            answers,
+            finished,
+            target,
+            interjections: _,
+            actors: _,
+        } = Running::start();
+        // No model is in this conversation with the person, so a typed line would reach nobody.
+        running.interjections = None;
+        self.emitter.send(Event::new(
+            "checkouts.started",
+            &handle,
+            json!({ "id": id }),
+        ));
+        if let Some(open) = self.open.get_mut(&handle) {
+            open.running = Some(running);
+        }
+        let emitter = self.emitter.clone();
+        let session = handle.clone();
+        let answerers = self.answerers_of(&handle);
+        self.workers_of(&handle).spawn(move || {
+            crate::checkouts::apply(crate::checkouts::Apply {
+                emitter,
+                session,
+                project,
+                state,
+                config,
+                workspace,
+                id,
+                paths,
+                permission_mode,
+                auto_vetting,
+                deadlines,
+                cancel,
+                pending,
+                answerers,
+                answers,
+                finished,
+            });
+        });
+        Ok(json!({ "started": true, "target": target }))
+    }
+
     /// Keep a note the person typed on the session's record, on the last finished turn, as the
     /// terminal's `/note` does (SESSION-36). The note is not part of the conversation.
     ///
@@ -6154,6 +6304,22 @@ pub fn turn_workspace(
         .with_named_settings_file(settings.named_settings_file()))
 }
 
+/// The `paths` a checkout method names, empty where it names none, which is every file.
+fn checkout_paths(request: &Request) -> Result<Vec<String>, Failure> {
+    match request.params.get("paths") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(given) => given
+            .as_array()
+            .and_then(|paths| {
+                paths
+                    .iter()
+                    .map(|path| path.as_str().map(str::to_string))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .ok_or_else(|| Failure::bad_request("`paths` must be a list of strings")),
+    }
+}
+
 /// The open session for `handle`, which is ready to take a turn or a manifest run now.
 ///
 /// Takes the map and not the bridge, so a handler goes on reading the bridge's other fields and
@@ -6661,7 +6827,7 @@ fn prompt_ordinal(conversation: &bravebot_agent::Conversation, prompt: &str) -> 
 /// `prompt` is the ordinal `session.fork` uses, found after the prompts the point's snapshot
 /// already held, so a prompt asked twice anchors on the turn that asked it. `null` where the
 /// conversation no longer holds it.
-fn rewind_json(state: &State, project: &Path) -> Vec<Value> {
+pub(crate) fn rewind_json(state: &State, project: &Path) -> Vec<Value> {
     let recounted = state.conversation.recounted();
     let prompts = crate::fork::prompts(&recounted);
     state
@@ -8802,6 +8968,7 @@ mod coverage_tests {
         let workspace = Workspace::new(&directory).unwrap();
         open_rewind_point(&mut state, &workspace, "change the submodules");
         let backup = |path: &Path| bravebot_agent::workspace::Backup {
+            mode: None,
             path: path.to_path_buf(),
             was: bravebot_agent::workspace::Before::Bytes(b"original".to_vec()),
             captured_trust: bravebot_core::label::Integrity::Trusted,

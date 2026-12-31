@@ -823,10 +823,17 @@ impl Held<'_> {
                 self.settings,
             ));
         let mut trail = Trail::new();
+        // Ctrl-C at one of the questions leaves the files not yet asked about where they are.
+        let cancel = bravebot_core::cancel::Cancel::new();
         let mut asking =
-            crate::confirm::TerminalConfirmer::new(terminal, self.session.wheel_rows());
+            crate::confirm::TerminalConfirmer::new(terminal, self.session.wheel_rows())
+                .stopping(cancel.clone());
         let mut confirmer =
             bravebot_agent::Confining::new(&mut asking, permission_mode, task.auto_vetting);
+        // A turn discards these before it opens its point, and the journal keeps only the first
+        // copy of a path, so anything left over would stand in for what this apply replaces.
+        let _ = self.workspace.take_backups();
+        let mut written = false;
         match turn::apply_checkout_asked_for(
             config,
             &Egress::new(),
@@ -837,6 +844,7 @@ impl Held<'_> {
             &mut confirmer,
             &mut trail,
             self.answers.trust.clone(),
+            &cancel,
         ) {
             Ok(done) => {
                 self.answers.trust = done.trust;
@@ -845,6 +853,7 @@ impl Held<'_> {
                     false => t!(checkouts_not_applied, id = id),
                 };
                 self.session.note(format!("{heading}\n{}", done.text));
+                written = done.applied;
             }
             Err(_)
                 if !self
@@ -857,7 +866,18 @@ impl Held<'_> {
             }
             Err(refusal) => self.session.note(refusal),
         }
+        // What was written joins the newest point, for `/undo` (CHECKOUT-17). A write that failed
+        // took a copy too, so this does not turn on whether one is reported as written.
+        let backups = self.workspace.take_backups();
+        if !backups.is_empty() && !self.session.rewind.add_backups(backups) {
+            self.session.note(t!(checkouts_applied_not_rewound));
+        }
         self.stored.append_audit(self.session.turns, trail.events());
+        // The record holds the point and the map, both of which the apply may have changed.
+        if written && self.session.turns > 0 {
+            let title = self.stored.title().to_string();
+            self.save(&title);
+        }
     }
 
     pub(super) fn compact(

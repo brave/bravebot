@@ -72,7 +72,7 @@ guards:
       - crates/agent/src/processor.rs: 1
       - crates/agent/src/saturation.rs: 1
       - crates/agent/src/servers.rs: 1
-      - crates/agent/src/tools.rs: 30
+      - crates/agent/src/tools.rs: 31
       - crates/agent/src/tools/image_generate.rs: 1
       - crates/agent/src/tools/recall.rs: 1
       - crates/agent/src/tools/tests/arguments.rs: 1
@@ -121,7 +121,7 @@ guards:
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5
       - crates/agent/src/styles.rs: 1
-      - crates/agent/src/tools.rs: 22
+      - crates/agent/src/tools.rs: 23
       - crates/agent/src/tools/tests/activity.rs: 3
       - crates/agent/src/tools/tests/arguments.rs: 3
       - crates/agent/src/tools/tests/editing.rs: 9
@@ -229,7 +229,7 @@ guards:
       - crates/core/src/policy.rs: 7
   - symbol: Policy::render_pair_in_place
     sites:
-      - crates/agent/src/tools.rs: 2
+      - crates/agent/src/tools.rs: 3
       - crates/core/src/policy.rs: 1
   - symbol: note_for
     sites:

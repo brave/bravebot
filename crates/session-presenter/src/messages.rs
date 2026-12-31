@@ -310,6 +310,7 @@ specs! {
     INTENT_CREATE = IntentCreate "phone-intent-create" [];
     INTENT_OVERWRITE = IntentOverwrite "phone-intent-overwrite" [];
     INTENT_EDIT = IntentEdit "phone-intent-edit" [];
+    INTENT_REMOVE = IntentRemove "phone-intent-remove" [];
     WRITE_PATH = WritePath "phone-write-path" [];
     WRITE_EFFECT = WriteEffect "phone-write-effect" [];
     WRITE_EFFECT_EXISTING = WriteEffectExisting "phone-write-effect-existing" [];
@@ -615,6 +616,7 @@ impl Intent {
             Self::Create => INTENT_CREATE.plain(),
             Self::Overwrite => INTENT_OVERWRITE.plain(),
             Self::Edit => INTENT_EDIT.plain(),
+            Self::Remove => INTENT_REMOVE.plain(),
         }
     }
 }
@@ -1145,7 +1147,12 @@ mod tests {
         ] {
             given.push(note.message());
         }
-        for intent in [Intent::Create, Intent::Overwrite, Intent::Edit] {
+        for intent in [
+            Intent::Create,
+            Intent::Overwrite,
+            Intent::Edit,
+            Intent::Remove,
+        ] {
             given.push(intent.message());
         }
         given
@@ -1449,13 +1456,19 @@ mod tests {
                 "phone-call-failed",
             ]
         );
-        let intents = [Intent::Create, Intent::Overwrite, Intent::Edit];
+        let intents = [
+            Intent::Create,
+            Intent::Overwrite,
+            Intent::Edit,
+            Intent::Remove,
+        ];
         assert_eq!(
             ids(intents.map(Intent::message)),
             [
                 "phone-intent-create",
                 "phone-intent-overwrite",
                 "phone-intent-edit",
+                "phone-intent-remove",
             ]
         );
         assert_eq!(

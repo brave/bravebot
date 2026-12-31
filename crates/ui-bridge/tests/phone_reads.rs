@@ -52,6 +52,30 @@ fn write(remark: Option<Remark>) -> WriteRequest {
     }
 }
 
+/// CHECKOUT-14. The question before a checkout's deletion reaches the phone as a removal, with the
+/// lines that would go. Rejects a presenter that reads the intent as any write, or not at all.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_removal_reads_on_the_phone_as_a_removal() {
+    let removal = WriteRequest {
+        contents: String::new(),
+        diff: Diff::compute("mine\n", ""),
+        intent: Intent::Remove,
+        credentials: Vec::new(),
+        ..write(None)
+    };
+    let data = wire::write_request(1, &removal);
+    assert_eq!(data["intent"], "remove");
+    let Asked::Card(question) = questions::asked("confirm", &data) else {
+        panic!("the phone could not read the removal: {data}");
+    };
+    let questions::Question::Write(write) = *question else {
+        panic!("the removal did not read as a write question: {data}");
+    };
+    assert_eq!(write.intent, questions::Intent::Remove);
+    assert_eq!((write.added, write.removed), (0, 1));
+}
+
 /// The writes, commands, fetches and questions of the agent, the four kinds a device may be
 /// offered, as the bridge writes them, read completely on the phone, with the remark and the
 /// redirect a device is never offered among them.

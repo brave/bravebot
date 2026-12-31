@@ -258,11 +258,12 @@ fn every_task_and_every_backend_the_code_builds_is_in_a_session_or_listed_as_not
         ("crates/cli/src/main.rs", "Task::new", BeginsOwn, 1),
         // The sessions that hold one, which they name in every task they build: a plain or
         // background session, the terminal's turns and its `/checkouts apply`, and the desktop's
-        // turns and manifest runs.
+        // turns, manifest runs and checkout applies.
         ("crates/cli/src/plain.rs", "Task::new", Says, 1),
         ("crates/tui/src/app.rs", "Task::new", Says, 1),
         ("crates/tui/src/app/actions.rs", "Task::new", Says, 1),
         ("crates/ui-bridge/src/bridge.rs", "Task::new", Says, 1),
+        ("crates/ui-bridge/src/checkouts.rs", "Task::new", Says, 1),
         ("crates/ui-bridge/src/manifest.rs", "Task::new", Says, 1),
         // Every request the agent makes names the session of the task or the chat it is made for,
         // and the places that only ask what a model is, or which service it is sent to, send

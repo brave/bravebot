@@ -55,6 +55,7 @@ pub fn intent(intent: Intent) -> &'static str {
         Intent::Create => "create",
         Intent::Overwrite => "overwrite",
         Intent::Edit => "edit",
+        Intent::Remove => "remove",
     }
 }
 

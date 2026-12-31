@@ -760,6 +760,15 @@ impl Unasked {
         &self,
         request: &WriteRequest,
     ) -> Option<(WriteDecision, &'static str)> {
+        // A removal is answered only by planning and bypassing, which answer it as a write.
+        if request.intent == crate::confirm::Intent::Remove
+            && !matches!(
+                self.mode.get(),
+                PermissionMode::Plan | PermissionMode::Bypass
+            )
+        {
+            return None;
+        }
         let creates_a_credential = !request.credentials.is_empty();
         match self.mode.get() {
             mode @ PermissionMode::Plan => Some((WriteDecision::reject(), mode.name())),
@@ -1394,6 +1403,43 @@ mod tests {
             may_edit: false,
             outgoing: None,
         }
+    }
+
+    /// CHECKOUT-14, MODE-2. A removal is put to the person in every mode that answers a write
+    /// unasked, and is refused under planning and approved under bypassing as a write is. Rejects a
+    /// removal answered by accepting edits or auto because it is not protected and holds no secret.
+    #[test]
+    fn a_removal_is_not_answered_by_a_mode_that_answers_writes() {
+        let removal = WriteRequest {
+            intent: Intent::Remove,
+            contents: String::new(),
+            diff: crate::diff::Diff::compute("fn main() {}\n", ""),
+            existing: Some("fn main() {}\n".to_string()),
+            ..a_write()
+        };
+        let answered = |mode: PermissionMode, request: &WriteRequest| {
+            Unasked {
+                mode: mode.into(),
+                auto_vetting: false,
+                sandbox: crate::LiveSandbox::default(),
+            }
+            .write(request)
+            .map(|decision| decision.approved())
+        };
+        for mode in [
+            PermissionMode::AcceptEdits,
+            PermissionMode::AcceptRuns,
+            PermissionMode::Auto,
+        ] {
+            assert_eq!(answered(mode, &removal), None, "{mode:?}");
+        }
+        assert_eq!(answered(PermissionMode::Plan, &removal), Some(false));
+        assert_eq!(answered(PermissionMode::Bypass, &removal), Some(true));
+        // The same request as a write is answered by accepting edits, so the removal is what asks.
+        assert_eq!(
+            answered(PermissionMode::AcceptEdits, &a_write()),
+            Some(true)
+        );
     }
 
     /// A write the policy layer found a value in that only a person may decide about. The finding

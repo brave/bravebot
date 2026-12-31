@@ -354,20 +354,49 @@ pub fn open_file(resolved: &Path) -> std::io::Result<(std::fs::File, std::fs::Me
 /// holds the new bytes (TRUST-4, WRITE-10), or 1.
 /// Elsewhere the file is written by path, and such a link is followed (TRUST-10, Known costs).
 pub fn write_file(path: &Path, contents: &[u8], known_names: u64) -> std::io::Result<()> {
+    write_file_made_as(path, contents, known_names, None)
+}
+
+/// [`write_file`], giving a file this call creates the permission bits of `mode`. A file that is
+/// already there keeps its own, and no set-id or sticky bit is taken from `mode`. Ignored off
+/// Unix.
+pub fn write_file_made_as(
+    path: &Path,
+    contents: &[u8],
+    known_names: u64,
+    mode: Option<u32>,
+) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use rustix::fs::{Mode, OFlags};
         use std::io::Write as _;
+        use std::os::unix::fs::PermissionsExt as _;
         let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
             return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
         };
         let held = directory(parent)?;
-        let mut file = std::fs::File::from(rustix::fs::openat(
-            &held,
-            name,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::from_raw_mode(0o666),
-        )?);
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let mode = mode.map(|mode| mode & 0o777);
+        // Created owner-only, so the file is never more open to others than `mode` says.
+        let made = mode.and_then(|mode| {
+            let owner = Mode::RUSR | Mode::WUSR;
+            let opened = rustix::fs::openat(&held, name, flags | OFlags::EXCL, owner);
+            Some((mode, opened.ok()?))
+        });
+        let mut file = match made {
+            Some((mode, opened)) => {
+                let file = std::fs::File::from(opened);
+                file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+                file
+            }
+            None => std::fs::File::from(rustix::fs::openat(
+                &held,
+                name,
+                flags,
+                Mode::from_raw_mode(0o666),
+            )?),
+        };
         let found = file.metadata()?;
         if !found.is_file() {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
@@ -378,7 +407,7 @@ pub fn write_file(path: &Path, contents: &[u8], known_names: u64) -> std::io::Re
     }
     #[cfg(not(unix))]
     {
-        let _ = known_names;
+        let _ = (known_names, mode);
         std::fs::write(path, contents)
     }
 }
@@ -406,6 +435,26 @@ pub fn remove_file(path: &Path) -> std::io::Result<()> {
     #[cfg(not(unix))]
     {
         std::fs::remove_file(path)
+    }
+}
+
+/// Remove the directory at `path` where it is empty, reached as [`remove_file`] reaches a name.
+pub fn remove_empty_directory(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        };
+        let held = directory(parent)?;
+        Ok(rustix::fs::unlinkat(
+            &held,
+            name,
+            rustix::fs::AtFlags::REMOVEDIR,
+        )?)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::remove_dir(path)
     }
 }
 
@@ -672,6 +721,23 @@ mod tests {
         aside.push(".moved");
         std::fs::rename(place, aside).expect("moved aside");
         symlink(target, place).expect("link");
+    }
+
+    /// CHECKOUT-14. A mode from a saved record gives a file it creates its permission bits and no
+    /// set-id or sticky bit, and is not applied to a file already there. Rejects a write that takes
+    /// the mode unmasked, and one that sets it on an existing file.
+    #[test]
+    fn a_mode_gives_only_permission_bits_and_only_to_a_new_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let made = trees("made-as");
+        let file = made.0.join("made.sh");
+        let mode = |path: &Path| std::fs::metadata(path).map(|found| found.permissions().mode());
+
+        write_file_made_as(&file, b"first", 1, Some(0o7755)).expect("a new file");
+        assert_eq!(mode(&file).expect("made") & 0o7777, 0o755);
+        write_file_made_as(&file, b"second", 1, Some(0o600)).expect("an existing file");
+        assert_eq!(mode(&file).expect("kept") & 0o7777, 0o755);
+        remove(&made);
     }
 
     /// CHECKOUT-23. A directory on the way that is replaced with a link to a directory outside the

@@ -650,6 +650,12 @@ const ALLOWED = new Set([
   'manifest.run',
   'manifest.read',
   'manifest.reply',
+  // The checkouts delegates left in a session: listing them, reading what one changed, and writing
+  // that into the project, where each write is asked as a `confirm.request`. A checkout is named by
+  // the id the bridge listed it under.
+  'checkouts.list',
+  'checkouts.diff',
+  'checkouts.apply',
   'exposure.reply',
   'mcp-server.reply',
   'mcp-tools.reply',

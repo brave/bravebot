@@ -6014,6 +6014,7 @@ fn the_checkouts_report_names_what_was_done_in_each() {
 
     let idle = SessionCheckout {
         applied: false,
+        never_held: Default::default(),
         id: "c1".into(),
         path: "/state/checkouts/work/c1".into(),
         repository: "/work/.git".into(),
@@ -6025,6 +6026,7 @@ fn the_checkouts_report_names_what_was_done_in_each() {
     };
     let written = SessionCheckout {
         applied: false,
+        never_held: Default::default(),
         id: "c2".into(),
         path: "/state/checkouts/work/c2".into(),
         worked_in: true,
@@ -6036,6 +6038,7 @@ fn the_checkouts_report_names_what_was_done_in_each() {
     };
     let ran = SessionCheckout {
         applied: false,
+        never_held: Default::default(),
         id: "c3".into(),
         path: "/state/checkouts/work/c3".into(),
         worked_in: true,
@@ -6091,6 +6094,7 @@ fn the_checkouts_report_says_what_each_takes_and_whether_it_is_pushed() {
     const MEGABYTE: u64 = 1024 * 1024;
     let checkout = |id: &str, size: Option<Size>| SessionCheckout {
         applied: false,
+        never_held: Default::default(),
         id: id.into(),
         path: format!("/state/checkouts/work/{id}").into(),
         repository: "/work/.git".into(),

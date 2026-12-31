@@ -885,6 +885,27 @@ flight errors `turn_in_flight`. Different sessions run concurrently.
 
 Says what the session answered the `turn.send` with that id: `{ "state": "accepted", "turn": 5, "target": 12 }`, `{ "state": "refused", "error": { "code": "turn_in_flight", "message": "..." } }`, or `{ "state": "not_received" }`. It does not depend on the view's rows, and it says whether a turn started, not how it ended. An unknown handle, which is what a session closed or a bridge restarted leaves, is refused with `no_such_session`; a client takes that as unknown, not as not sent (RPCVIEW-11).
 
+#### `checkouts.list`, `checkouts.diff`, `checkouts.apply`
+
+The checkouts a session keeps (CHECKOUT-24). All three take `session`, and are refused while a turn
+or run is going and before `trust.reply`. The host and paired devices are offered none of them.
+
+`checkouts.list` returns `{ "checkouts": [...] }`, each row holding `id` (`"c1"`), `path`,
+`commit`, `workedIn`, `written` (at most 20 names the delegate wrote), `writtenMore`,
+`referenced` (files written through a reference, which have no name), `sizeBytes` (or `null`),
+`sizeWhole` and `applied`.
+
+`checkouts.diff` takes `id` and optional `paths`, and returns `{ id, files, left }`. Each of
+`files` has the shape of a `confirm.request` payload for a write or a removal. `left` is the
+driver's sentences about what an apply would not bring back. Nothing is written.
+
+`checkouts.apply` takes `id` and optional `paths`, and returns `{ "started": true, "target": 12 }`
+at once. It then emits `checkouts.started { id }`, one `confirm.request` per file, answered by
+`confirm.reply`, and last either `checkouts.done { id, applied, text, rewindable, trust, rewind }` or
+`checkouts.error { id, message, trust, rewind }`. `text` is one line per file. `rewindable` is false
+where `session.rewind` does not cover the writes. `rewind` lists the points as `turn.done` does.
+`turn.cancel` stops it.
+
 #### `turn.cancel`
 
 ```json

@@ -3392,9 +3392,12 @@ prompt-too-long-to-approve = This is too long to approve. Answer no.
 ## Approving a write
 
 write-title = approve this write?
+# The title of the same question where it deletes a file.
+write-remove-title = delete this file?
 write-create = Create
 write-overwrite = Overwrite
 write-edit = Edit
+write-remove = Delete
 write-tally = +{ $added } -{ $removed }
 write-too-large-to-show =
     the change is too large to show: { $added } lines replace { $removed }
@@ -3422,6 +3425,8 @@ write-since-checkout =
 write-line-endings-kept = line endings: { $ending } kept
 write-line-endings-changed = line endings: { $from } to { $to }
 write-line-endings-new = line endings: { $ending }
+# Stands where the lines of a file to be deleted would be, where they cannot be shown.
+write-remove-not-text = (the file is not UTF-8 text or could not be read, so what it holds is not shown here)
 write-unchanged = { $count ->
     [one] … { $count } unchanged line
    *[other] … { $count } unchanged lines
@@ -3439,6 +3444,9 @@ write-always = always this session
 write-remember = remember it
 write-edit-first = edit it first
 write-no = leave it alone
+# The same two answers where the question deletes a file.
+write-remove-yes = delete it
+write-remove-no = keep it
 
 
 ## Approving a command
@@ -6290,6 +6298,7 @@ checkouts-command-takes =
 # Followed by a line for each file, as the write gate worded it.
 checkouts-applied = files from checkout { $id } were brought back:
 checkouts-not-applied = nothing from checkout { $id } was brought back:
+checkouts-applied-not-rewound = /undo does not cover these files, since there is no turn it can go back to.
 checkouts-removed = checkout { $id } at { $path } is removed
 checkouts-not-removed = checkout { $id } at { $path } could not be removed, and is still kept
 checkouts-worked-from =
@@ -8469,6 +8478,7 @@ phone-card-lent = Asks to be lent
 phone-intent-create = Create a file
 phone-intent-overwrite = Replace a file
 phone-intent-edit = Edit a file
+phone-intent-remove = Delete a file
 phone-write-path = Path
 phone-write-effect = Effect
 phone-write-effect-existing = Changes a file that exists

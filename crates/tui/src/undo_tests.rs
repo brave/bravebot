@@ -331,12 +331,14 @@ fn complete_and_failed_restores_keep_files_trust_programs_and_history_aligned() 
                 let first = if index == 1 { "original" } else { "middle" };
                 session.rewind.keep_backups(vec![
                     Backup {
+                        mode: None,
                         kept: false,
                         path: root.join("blocked"),
                         was: Before::Bytes(first.as_bytes().to_vec()),
                         captured_trust: Integrity::Trusted,
                     },
                     Backup {
+                        mode: None,
                         kept: false,
                         path: root.join("restorable"),
                         was: Before::Bytes(first.as_bytes().to_vec()),
@@ -711,18 +713,21 @@ fn undo_refuses_the_paths_a_directory_since_linked_out_of_the_workspace_would_ca
         session.record_turn(start, &conversation);
         session.rewind.keep_backups(vec![
             Backup {
+                mode: None,
                 kept: false,
                 path: root.join("redirect/controlled.txt"),
                 was: Before::Bytes(b"what the checkout held".to_vec()),
                 captured_trust: Integrity::Trusted,
             },
             Backup {
+                mode: None,
                 kept: false,
                 path: root.join("redirect/fresh.txt"),
                 was: Before::Nothing,
                 captured_trust: Integrity::Trusted,
             },
             Backup {
+                mode: None,
                 kept: false,
                 path: root.join("restorable"),
                 was: Before::Bytes(b"original".to_vec()),
@@ -1895,6 +1900,7 @@ fn a_point_over_file(
     session
         .rewind
         .keep_backups(vec![bravebot_agent::workspace::Backup {
+            mode: None,
             kept: false,
             path,
             was: before,

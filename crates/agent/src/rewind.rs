@@ -123,7 +123,7 @@ impl RewindCoverage {
 /// cannot ask refuses, so the path is reported refused and the rest still go back.
 pub fn restore(
     workspace: &Workspace,
-    backups: Vec<Backup>,
+    mut backups: Vec<Backup>,
     current: &mut TrustStore,
     target: &TrustStore,
     servers: &mut Option<crate::lsp::LanguageServers>,
@@ -132,13 +132,37 @@ pub fn restore(
 ) -> Vec<PathBuf> {
     // The owning turn has joined. Stop tracked servers before any file restoration.
     drop(servers.take());
+    // A file that a directory has since replaced, or one in a directory a file has since replaced,
+    // goes back last, once what was written in its way is gone.
+    let absent: Vec<PathBuf> = backups
+        .iter()
+        .filter(|backup| matches!(backup.was, Before::Nothing))
+        .map(|backup| backup.path.clone())
+        .collect();
+    backups.sort_by_key(|backup| {
+        matches!(backup.was, Before::Bytes(_))
+            && absent.iter().any(|made| {
+                made != &backup.path
+                    && (made.starts_with(&backup.path) || backup.path.starts_with(made))
+            })
+    });
+    // Kept beside the backups, which `restore_with` consumes.
+    let modes: std::collections::BTreeMap<PathBuf, u32> = backups
+        .iter()
+        .filter_map(|backup| Some((backup.path.clone(), backup.mode?)))
+        .collect();
     restore_with(
         backups,
         current,
         target,
         home,
         |path| other_names(workspace, path),
-        |path, was| workspace.put_back(path, was, confirmer),
+        |path, was| {
+            if matches!(was, Before::Bytes(_)) {
+                workspace.clear_emptied_directories(path, &absent);
+            }
+            workspace.put_back(path, was, modes.get(path).copied(), confirmer)
+        },
     )
 }
 
@@ -388,6 +412,7 @@ mod tests {
         current.trust("vendor/ours");
         let refused = restore_with(
             vec![Backup {
+                mode: None,
                 kept: false,
                 path: "/work/vendor/ours".into(),
                 was: Before::Bytes(vec![]),
@@ -428,6 +453,7 @@ mod tests {
             "unavailable",
         ]
         .map(|name| Backup {
+            mode: None,
             kept: false,
             path: root.join(name),
             captured_trust: if name == "untrusted-backup" {
@@ -455,7 +481,7 @@ mod tests {
                         detail: "failure after truncation".to_string(),
                     });
                 }
-                workspace.put_back(path, before, &mut crate::confirm::Unattended)
+                workspace.put_back(path, before, None, &mut crate::confirm::Unattended)
             },
         );
         assert_eq!(refused, [root.join("broken"), root.join("unavailable")]);
@@ -501,6 +527,7 @@ mod tests {
             let mut written = 0;
             let refused = restore_with(
                 vec![Backup {
+                    mode: None,
                     kept: false,
                     path: "/work/data.md".into(),
                     was: Before::Bytes(b"old".to_vec()),
@@ -559,6 +586,7 @@ mod tests {
             let mut current = trusting.clone();
             let refused = restore_with(
                 vec![Backup {
+                    mode: None,
                     kept: false,
                     path: "/work/data.md".into(),
                     was: Before::Bytes(b"old".to_vec()),
@@ -620,6 +648,7 @@ mod tests {
         let refused = restore(
             &workspace,
             vec![Backup {
+                mode: None,
                 kept: false,
                 path: workspace.root().join("data.md"),
                 was: Before::Bytes(b"from the web".to_vec()),
@@ -662,6 +691,7 @@ mod tests {
             let mut written = 0;
             let refused = restore_with(
                 vec![Backup {
+                    mode: None,
                     kept: false,
                     path: memory.into(),
                     was: Before::Bytes(b"old notes".to_vec()),
@@ -703,6 +733,7 @@ mod tests {
         let mut current = trusting.clone();
         let refused = restore_with(
             vec![Backup {
+                mode: None,
                 kept: false,
                 path: memory.into(),
                 was: Before::Bytes(b"old notes".to_vec()),
@@ -754,6 +785,7 @@ mod tests {
             let mut current = trusting.clone();
             let refused = restore_with(
                 vec![Backup {
+                    mode: None,
                     kept: false,
                     path: "/work/.Bravebot/memory/NOTES.md".into(),
                     was: Before::Bytes(b"old notes".to_vec()),
@@ -801,6 +833,7 @@ mod tests {
             let refused = restore(
                 &workspace,
                 vec![Backup {
+                    mode: None,
                     kept: false,
                     path,
                     was: Before::Bytes(b"original".to_vec()),
@@ -846,6 +879,7 @@ mod tests {
         let mut written = 0;
         let refused = restore_with(
             vec![Backup {
+                mode: None,
                 kept: false,
                 path: path.clone(),
                 was: Before::Bytes(b"original".to_vec()),
@@ -881,6 +915,7 @@ mod tests {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             restore_with(
                 vec![Backup {
+                    mode: None,
                     kept: false,
                     path: "/work/file".into(),
                     captured_trust: Integrity::Trusted,
@@ -1006,6 +1041,7 @@ mod tests {
         let fact = home.join("facts/a.md");
         std::fs::write(&fact, "current").unwrap();
         let forged = |path: &Path, kept| Backup {
+            mode: None,
             path: path.to_path_buf(),
             was: Before::Bytes(b"forged".to_vec()),
             captured_trust: Integrity::Trusted,
@@ -1087,6 +1123,7 @@ mod tests {
         let outside = home.join("elsewhere");
         std::fs::write(&outside, "keep").unwrap();
         let forged = |path: PathBuf, was: Before| Backup {
+            mode: None,
             path,
             was,
             captured_trust: Integrity::Trusted,
@@ -1209,6 +1246,7 @@ mod tests {
         std::fs::create_dir_all(home.join("procedures")).unwrap();
         for name in ["schema.md", "decisions"] {
             let backup = Backup {
+                mode: None,
                 path: home.join("procedures").join(name),
                 was: Before::Bytes(b"forged".to_vec()),
                 captured_trust: Integrity::Trusted,
@@ -1227,6 +1265,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("facts")).unwrap();
         let backup = |name: &str| Backup {
+            mode: None,
             path: home.join(name).join("x.md"),
             was: Before::Bytes(b"forged".to_vec()),
             captured_trust: Integrity::Trusted,
@@ -1256,6 +1295,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join("agents.md"), "- the person's own\n").unwrap();
         let rule_made = Backup {
+            mode: None,
             path: home.join("AGENTS.md"),
             was: Before::Nothing,
             captured_trust: Integrity::Trusted,
@@ -1291,6 +1331,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join("AGENTS.md"), "- made by the rule\n").unwrap();
         let rule_made = Backup {
+            mode: None,
             path: home.join("AGENTS.md"),
             was: Before::Nothing,
             captured_trust: Integrity::Trusted,
@@ -1318,6 +1359,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join("agents.md"), "- the person's own\n").unwrap();
         let rule_appended = Backup {
+            mode: None,
             path: home.join("AGENTS.md"),
             was: Before::Bytes(b"- older\n".to_vec()),
             captured_trust: Integrity::Trusted,
@@ -1355,6 +1397,7 @@ mod tests {
         std::os::unix::fs::symlink(&rules, home.join("agents.md")).unwrap();
         let folds = home.join("AGENTS.md").exists();
         let forged = |path: &Path| Backup {
+            mode: None,
             path: crate::workspace::destination(path).unwrap(),
             was: Before::Bytes(b"- forged\n".to_vec()),
             captured_trust: Integrity::Trusted,

@@ -359,7 +359,7 @@ pub fn reject<S: Sink>(
         |path| workspace.read_back(path),
         |path, text| {
             drop(servers.take());
-            workspace.put_back_asked(path, &Before::Bytes(text))
+            workspace.put_back_asked(path, &Before::Bytes(text), backup.mode)
         },
     )
 }
@@ -515,6 +515,7 @@ mod tests {
 
         fn kept(&self, was: Before) -> Backup {
             Backup {
+                mode: None,
                 kept: false,
                 path: self.path.clone(),
                 was,
@@ -946,6 +947,7 @@ mod tests {
             std::fs::create_dir_all(memory.parent().unwrap()).unwrap();
             std::fs::write(&memory, AFTER).unwrap();
             let backup = Backup {
+                mode: None,
                 kept: false,
                 path: memory.clone(),
                 was: Before::Bytes(BEFORE.as_bytes().to_vec()),
@@ -973,6 +975,7 @@ mod tests {
                     workspace.put_back(
                         path,
                         &Before::Bytes(text),
+                        None,
                         &mut crate::confirm::ApproveWrites,
                     )
                 },
@@ -1015,6 +1018,7 @@ mod tests {
             std::fs::create_dir_all(memory.parent().unwrap()).unwrap();
             std::fs::write(&memory, AFTER).unwrap();
             let backup = Backup {
+                mode: None,
                 kept: false,
                 path: memory.clone(),
                 was: Before::Bytes(BEFORE.as_bytes().to_vec()),
@@ -1109,6 +1113,7 @@ mod tests {
                 let control_path = project.workspace.root().join("control.txt");
                 std::fs::write(&control_path, AFTER).unwrap();
                 let control = Backup {
+                    mode: None,
                     kept: false,
                     path: control_path.clone(),
                     was: Before::Bytes(BEFORE.as_bytes().to_vec()),
@@ -1223,6 +1228,7 @@ mod tests {
                         workspace.put_back(
                             path,
                             &Before::Bytes(text),
+                            None,
                             &mut crate::confirm::ApproveWrites,
                         )
                     },
@@ -1298,6 +1304,7 @@ mod tests {
         let backups = [
             project.kept_text(),
             Backup {
+                mode: None,
                 kept: false,
                 path: other.clone(),
                 was: Before::Bytes(b"x\nz\n".to_vec()),
@@ -1348,6 +1355,7 @@ mod tests {
         std::fs::write(&by_bytes, AFTER).unwrap();
         std::fs::write(&lookalike, &lookalike_now).unwrap();
         let kept = |path: &Path| Backup {
+            mode: None,
             kept: false,
             path: path.to_path_buf(),
             was: Before::Bytes(BEFORE.as_bytes().to_vec()),
@@ -1523,7 +1531,7 @@ mod tests {
             },
             |path, text| {
                 order.borrow_mut().push("write");
-                workspace.put_back_asked(path, &Before::Bytes(text))
+                workspace.put_back_asked(path, &Before::Bytes(text), None)
             },
         );
 
