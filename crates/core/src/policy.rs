@@ -9015,8 +9015,9 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             ));
         }
         // Every entry's definition is compared, not only this delegate's, so a later entry whose
-        // definition gives its answer a shape refuses the first delegate and nothing starts
-        // (AGENT-5, AGENT-12). The kinds were compared with the offered set above.
+        // definition gives its answer a shape, or validates its work with a command, refuses the
+        // first delegate and nothing starts (AGENT-5, AGENT-12, DELEGATE-74). The kinds were
+        // compared with the offered set above.
         if goal.is_some() {
             let entry_kinds = kinds_of_the_entries
                 .iter()
@@ -9028,6 +9029,20 @@ impl<'sink, S: Sink> Policy<'sink, S> {
                         .map(|named| (at, named.clone().declassify(&proof)))
                 });
             for (at, named) in entry_kinds {
+                if let Some(validated) = self.delegates.get(&named).filter(|definition| {
+                    a_goal_meets_a_validation(true, definition.validation().is_some())
+                }) {
+                    return Err(self.deny(
+                        "delegate",
+                        Principle::Capability,
+                        format!(
+                            "entry {} of 'each' starts {}, which validates its work with a \
+                             command, so it takes no goal; leave goal out",
+                            at + 1,
+                            validated.name()
+                        ),
+                    ));
+                }
                 if let Some(shaped) = self
                     .delegates
                     .get(&named)
@@ -34187,6 +34202,59 @@ five
                     "a refused goal took a number"
                 );
             }
+        }
+
+        /// AGENT-5, DELEGATE-74. With a goal, a later entry whose definition validates its work
+        /// with a command is refused before any delegate starts, naming the entry. Rejects: a
+        /// gate that asks only the definition of the delegate asked about, which starts the
+        /// first entry and refuses the second.
+        #[test]
+        #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+        fn a_goal_with_a_later_entry_whose_definition_validates_its_work_starts_none() {
+            let mut definitions = goal_definitions();
+            definitions.insert(
+                crate::delegate::Definition::from_file(
+                    "prover",
+                    "builds and is validated",
+                    Kind::Worker,
+                    None,
+                    "",
+                    ".bravebot/agents/prover.md",
+                )
+                .with_checkout()
+                .with_validation(
+                    crate::delegate::Validation::new("test -f done.txt", 2).expect("a validation"),
+                ),
+            );
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            policy.install_delegates(definitions);
+            let goal = argument("every test passes");
+            let kinds = [Some(argument("auditor")), Some(argument("prover"))];
+            let said = policy
+                .before_delegate_or_wait(
+                    &argument("auditor"),
+                    &argument("fix it"),
+                    None,
+                    DelegateChoices {
+                        kinds_of_the_entries: &kinds,
+                        ..goaling(&goal)
+                    },
+                    None,
+                    None,
+                )
+                .err()
+                .map(|refusal| format!("{}", refusal.denial))
+                .unwrap_or_default();
+            assert!(
+                said.contains("entry 2 of 'each' starts prover") && said.contains("takes no goal"),
+                "{said}"
+            );
+            assert_eq!(
+                policy.delegates_started().count(),
+                0,
+                "a refused goal took a number"
+            );
         }
 
         /// AGENT-5. An entry of `each` whose kind is private is refused at the gate, even when it
