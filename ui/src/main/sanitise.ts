@@ -1,4 +1,4 @@
-import { withDrops } from './drops'
+import { droppedPaths, withDrops } from './drops'
 import { attachmentPaths } from './files'
 import { withPastes } from './pastes'
 
@@ -151,6 +151,13 @@ export function sanitised(method: string, params: unknown): Record<string, unkno
       ? held.files.map((file: { marker?: unknown; name?: unknown }) => ({ marker: file?.marker, name: file?.name }))
       : undefined
     return { session: held.session, argument: held.argument, files, pictures: held.pictures }
+  }
+  // A `/watch` line is carried out by the driver too, but a file dropped on it is the file to
+  // watch, which its basename does not say. The window names the grant behind each marker and the
+  // path is filled in here from the grant (FSWATCH-13), so a name the window sent is not forwarded.
+  if (method === 'watch.command') {
+    const session = typeof held.session === 'string' ? held.session : ''
+    return { session: held.session, argument: held.argument, files: droppedPaths(session, held.drops), pictures: held.pictures }
   }
   // Structured schedule management from the Settings > Schedules page: only the entry id crosses.
   if (method === 'schedule.list') return {}

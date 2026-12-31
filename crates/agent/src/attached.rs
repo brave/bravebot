@@ -28,7 +28,8 @@ use bravebot_core::trust::TrustStore;
 use bravebot_core::value::Labelled;
 
 use crate::turn::{Attachment, TurnError};
-use crate::workspace::Workspace;
+use crate::workspace::{Workspace, leads_to_a_network_path};
+use std::path::Path;
 
 /// One dropped file, read and settled before the request that carries it exists.
 ///
@@ -84,6 +85,36 @@ impl Carried {
             }],
         }
     }
+}
+
+/// The name to give a task for a dropped file, or `None` for something that is not a file.
+///
+/// A drop hands over an absolute path, and it is nearly always `~/Downloads` or `~/Desktop`. That
+/// is the case the feature exists for, so it is named as it is and carried: what makes an
+/// attachment safe is that a person made the gesture, not where the file happens to sit.
+///
+/// A file inside the workspace is named relative to it instead. Not a restriction, a tidiness: the
+/// trust map and everything a user reads are in workspace-relative terms, and an absolute path for
+/// a file two directories away would be the odd one out.
+///
+/// The terminal names every dropped file with this, and the desktop's bridge the file dropped on a
+/// `/watch` line. A network path, or one that goes through a link to one, is `None` and is not
+/// followed (DROP-7).
+pub fn name_for(root: &Path, path: &str) -> Option<String> {
+    if leads_to_a_network_path(Path::new(path)) {
+        return None;
+    }
+    let canonical = Path::new(path).canonicalize().ok()?;
+    if !canonical.is_file() {
+        return None;
+    }
+
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    if let Ok(relative) = canonical.strip_prefix(&root) {
+        return Some(relative.to_string_lossy().to_string());
+    }
+
+    Some(canonical.to_string_lossy().to_string())
 }
 
 /// Read what a person dropped onto the line, before the planner that will be sent it exists.

@@ -146,6 +146,32 @@ function regularFile(real: string): number | 'folder' | null {
   }
 }
 
+/** The grant `id` names in `session`, checked again. Throws `SendRefused` where it no longer holds. */
+function liveGrant(session: string, id: unknown): Grant {
+  const grant = typeof id === 'string' ? grants.get(session)?.get(id) : undefined
+  if (!grant) throw new SendRefused('A dropped file is no longer available. Drop it again.')
+  if (typeof regularFile(grant.path) !== 'number') throw new SendRefused(`${grant.name} is no longer there. Drop it again.`)
+  return grant
+}
+
+/**
+ * The marker and granted path of each file dropped on a `/watch` line (FSWATCH-13). `drops` is the
+ * window's list of `{ marker, id }`. The bridge writes each path into the line, spelled as the
+ * terminal spells it.
+ *
+ * The basename names another file, or none, wherever the dropped one is not at the project's root,
+ * so the path is read from the grant, checked again. A name the window sent is ignored.
+ */
+export function droppedPaths(session: string, drops: unknown): { marker: string; path: string }[] {
+  if (drops === undefined || drops === null) return []
+  if (!Array.isArray(drops) || drops.length > MOST_IN_ONE_DROP) throw new SendRefused('The dropped files could not be read. Drop them again.')
+  return drops.map((drop: { marker?: unknown; id?: unknown } | null) => {
+    const marker = drop?.marker
+    if (typeof marker !== 'string' || marker === '') throw new SendRefused('The dropped files could not be read. Drop them again.')
+    return { marker, path: liveGrant(session, drop?.id).path }
+  })
+}
+
 /**
  * The paths `ids` grant in `session`, split the way `turn.send` takes them: text files in
  * `dropped`, pictures and PDFs in `attachments`, each in the order the ids were given.
@@ -157,12 +183,8 @@ export function dropsFor(session: string, ids: unknown): { dropped: string[]; at
   const composed = { dropped: [] as string[], attachments: [] as string[] }
   if (ids === undefined || ids === null) return composed
   if (!Array.isArray(ids) || ids.length > MOST_IN_ONE_DROP) throw new SendRefused('The dropped files could not be read. Drop them again.')
-  const held = grants.get(session)
   for (const id of ids) {
-    const grant = typeof id === 'string' ? held?.get(id) : undefined
-    if (!grant) throw new SendRefused('A dropped file is no longer available. Drop it again.')
-    const size = regularFile(grant.path)
-    if (typeof size !== 'number') throw new SendRefused(`${grant.name} is no longer there. Drop it again.`)
+    const grant = liveGrant(session, id)
     if (grant.kind === 'text') composed.dropped.push(grant.path)
     else composed.attachments.push(grant.path)
   }

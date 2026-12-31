@@ -75,7 +75,7 @@ test('the row is plain text that keeps its line breaks and is not an entry the m
   const drawn = readFileSync('src/renderer/components/Transcript.tsx', 'utf8')
   // A mode's notice is the one narration drawn by a component of its own, which draws it as text too.
   assert.match(drawn, /function ModeNotice\([^)]*\)[^{]*\{\s*return \(\s*<p [^>]*>\s*<Icon [^>]*\/>\s*<span className="notice-text">\{text\}<\/span>\s*<\/p>/)
-  assert.match(drawn, /case 'narration':\s*if \(entry\.modeNotice\) return <ModeNotice text=\{entry\.text\} \/>\s*return <div className=\{entry\.refused \? 'narration refused' : 'narration'\}><Icon name=\{entry\.refused \? 'warning-triangle-outline' : 'file-text'\} \/><span><FailureSentence/)
+  assert.match(drawn, /case 'narration':\s*if \(entry\.modeNotice\) return <ModeNotice text=\{entry\.text\} \/>\s*(?:\/\/[^\n]*\n\s*)?return <div className=\{`narration\$\{entry\.refused \? ' refused' : ''\}\$\{entry\.watch \? ' watch-answer' : ''\}`\}><Icon name=\{entry\.refused \? 'warning-triangle-outline' : entry\.watch \? 'eye-on' : 'file-text'\} \/><span><FailureSentence/)
 })
 
 test('the composer asks for the command only from the text a person typed, through one function', () => {

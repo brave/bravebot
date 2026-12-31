@@ -13,6 +13,7 @@
 //! about to see on their own screen, and asks the filesystem whether they exist. What kind of file
 //! each name is comes from `bravebot_filetype::by_name`, which the desktop window asks as well.
 
+pub use bravebot_agent::attached::name_for;
 use bravebot_filetype::by_name::{Kind, kind_of};
 use bravebot_filetype::network_path::{is_network_path, reaches_a_network_path};
 use std::path::Path;
@@ -266,32 +267,6 @@ fn percent_decoded_exactly(text: &str) -> Option<String> {
     }
 
     String::from_utf8(out).ok()
-}
-
-/// The name to give a task for a dropped file, or `None` for something that is not a file.
-///
-/// A drop hands over an absolute path, and it is nearly always `~/Downloads` or `~/Desktop`. That
-/// is the case the feature exists for, so it is named as it is and carried: what makes an
-/// attachment safe is that a person made the gesture, not where the file happens to sit.
-///
-/// A file inside the workspace is named relative to it instead. Not a restriction, a tidiness: the
-/// trust map and everything a user reads are in workspace-relative terms, and an absolute path for
-/// a file two directories away would be the odd one out.
-pub fn name_for(root: &Path, path: &str) -> Option<String> {
-    if leads_to_a_network_path(path) {
-        return None;
-    }
-    let canonical = Path::new(path).canonicalize().ok()?;
-    if !canonical.is_file() {
-        return None;
-    }
-
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    if let Ok(relative) = canonical.strip_prefix(&root) {
-        return Some(relative.to_string_lossy().to_string());
-    }
-
-    Some(canonical.to_string_lossy().to_string())
 }
 
 #[cfg(test)]

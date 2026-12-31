@@ -20,6 +20,7 @@ import { goalArgument } from '../shared/goal'
 import { scheduleArgument } from '../shared/schedule'
 import type { Taken } from '../shared/mentions'
 import { afterArgument, loopArgument, type LoopKind } from '../shared/loop'
+import { watchArgument } from '../shared/watch'
 
 /** A bot picked from the `@` list for one message (MEMORY-14). */
 export interface SummonedBot {
@@ -188,7 +189,8 @@ export function leaving(staging: Staging | undefined, draft: string): { words: s
 
 /**
  * Where a draft goes when it leaves the composer, and what it carries there: a `/schedule`,
- * `/goal` or `/loop` argument, a `/btw` or `/recap` question, or a prompt to send, queue or put into the turn. Each is
+ * `/goal`, `/loop`, `/after` or `/watch` argument, a `/btw` or `/recap` question, or a prompt to
+ * send, queue or put into the turn. Each is
  * read from the words, with every folded paste put back, so no exit carries a marker (PASTE-1).
  * `line` is the words, which is also what goes back into the composer when the exit fails.
  */
@@ -197,6 +199,7 @@ export type Exit =
   | { to: 'loop'; kind: LoopKind; argument: string; line: string; staged: Staged[] }
   | { to: 'aside'; kind: 'btw' | 'recap'; question: string; line: string; staged: Staged[] }
   | { to: 'goal'; argument: string; line: string; staged: Staged[] }
+  | { to: 'watch'; argument: string; line: string; staged: Staged[] }
   | { to: 'prompt'; line: string; staged: Staged[] }
 
 /** The exit `draft` takes, or null for a blank draft. */
@@ -211,6 +214,8 @@ export function exitOf(staging: Staging | undefined, draft: string): Exit | null
   if (repeated !== null) return { to: 'loop', kind: 'loop', argument: repeated, line, staged }
   const later = afterArgument(line)
   if (later !== null) return { to: 'loop', kind: 'after', argument: later, line, staged }
+  const watched = watchArgument(line)
+  if (watched !== null) return { to: 'watch', argument: watched, line, staged }
   const question = btwQuestion(line)
   if (question !== null) return { to: 'aside', kind: 'btw', question, line, staged }
   if (isRecap(line)) return { to: 'aside', kind: 'recap', question: '', line, staged }

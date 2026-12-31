@@ -7,7 +7,9 @@
 
 use crate::protocol::{Failure, Request};
 use base64::Engine;
+use bravebot_agent::attached::name_for;
 use bravebot_agent::turn::{MAX_PASTED_IMAGE_BYTES, PASTED_IMAGE_MEDIA, PastedImage};
+use bravebot_agent::watch::argument_for;
 use bravebot_agent::workspace::{MAX_SCALABLE_PICTURE_BYTES, dropped_size_limit};
 use bravebot_filetype::by_name::{Kind, kind_of, media_for};
 use bravebot_filetype::network_path::is_network_path;
@@ -174,35 +176,74 @@ pub fn in_words_for_a_command(request: &Request, line: &str) -> Result<String, F
     )
 }
 
+/// The argument of a `/watch` line, with each dropped file's marker replaced by the path to watch
+/// (FSWATCH-13).
+///
+/// `files` is a list of `{ marker, path }`, the path absolute. It is spelled by the functions the
+/// terminal's line goes through: [`name_for`] against the project at `root`, then
+/// [`argument_for`]. A path that no longer names a file refuses the line. `pictures` is as in
+/// [`in_words`].
+pub fn in_words_for_a_watch(request: &Request, line: &str, root: &Path) -> Result<String, Failure> {
+    let mut named = Vec::new();
+    for (marker, path) in marked(request, "path")? {
+        if !Path::new(path).is_absolute() {
+            return Err(malformed("files"));
+        }
+        let name = name_for(root, path)
+            .ok_or_else(|| Failure::bad_request(format!("{path} names no file to watch")))?;
+        named.push((marker, argument_for(&name)));
+    }
+    settled(
+        request,
+        line,
+        named.iter().map(|(marker, name)| (*marker, name.as_str())),
+        bravebot_filetype::markers::A_PICTURE_CANNOT_JOIN_A_COMMAND,
+    )
+}
+
+fn malformed(what: &str) -> Failure {
+    Failure::bad_request(format!("`{what}` is malformed"))
+}
+
 /// `line` with each marker in `files` replaced by the file's name, and each marker in `pictures`
 /// by a sentence saying the picture cannot be shown, for the reason `why`.
 fn in_words_because(request: &Request, line: &str, why: &str) -> Result<String, Failure> {
-    let refused = |what: &str| Failure::bad_request(format!("`{what}` is malformed"));
-    let mut named = Vec::new();
+    settled(request, line, marked(request, "name")?, why)
+}
+
+/// Each entry of `files` as its marker and the string it holds under `key`.
+fn marked<'a>(request: &'a Request, key: &str) -> Result<Vec<(&'a str, &'a str)>, Failure> {
     match request.params.get("files") {
-        None | Some(Value::Null) => {}
-        Some(Value::Array(files)) => {
-            for file in files {
-                let (Some(marker), Some(name)) = (
-                    file.get("marker").and_then(Value::as_str),
-                    file.get("name").and_then(Value::as_str),
-                ) else {
-                    return Err(refused("files"));
-                };
-                named.push((marker, name));
-            }
-        }
-        Some(_) => return Err(refused("files")),
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(files)) => files
+            .iter()
+            .map(|file| {
+                let marker = file.get("marker").and_then(Value::as_str);
+                let held = file.get(key).and_then(Value::as_str);
+                marker.zip(held).ok_or_else(|| malformed("files"))
+            })
+            .collect(),
+        Some(_) => Err(malformed("files")),
     }
+}
+
+/// `line` with each marker in `named` replaced by the name beside it, and each marker in the
+/// request's `pictures` by a sentence saying the picture cannot be shown, for the reason `why`.
+fn settled<'a>(
+    request: &Request,
+    line: &str,
+    named: impl IntoIterator<Item = (&'a str, &'a str)>,
+    why: &str,
+) -> Result<String, Failure> {
     let mut pictures = Vec::new();
     match request.params.get("pictures") {
         None | Some(Value::Null) => {}
         Some(Value::Array(markers)) => {
             for marker in markers {
-                pictures.push(marker.as_str().ok_or_else(|| refused("pictures"))?);
+                pictures.push(marker.as_str().ok_or_else(|| malformed("pictures"))?);
             }
         }
-        Some(_) => return Err(refused("pictures")),
+        Some(_) => return Err(malformed("pictures")),
     }
     let line = bravebot_filetype::markers::put_back_to_names(line, named);
     Ok(bravebot_filetype::markers::put_back_to_words(
