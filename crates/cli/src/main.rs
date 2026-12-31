@@ -1343,9 +1343,12 @@ fn prepare_the_run(
     ) {
         return Err(stopped_before_the_turn(as_json, Ending::Argument, conflict));
     }
-    if let Some(conflict) =
-        organization_conflict(organization.is_some(), goal.is_some(), input_lines)
-    {
+    if let Some(conflict) = organization_conflict(
+        organization.is_some(),
+        goal.is_some(),
+        output_repair,
+        input_lines,
+    ) {
         return Err(stopped_before_the_turn(as_json, Ending::Argument, conflict));
     }
     if let Some(conflict) = limit_not_with_a_manifest(mode, limits)

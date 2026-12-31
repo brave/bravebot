@@ -552,20 +552,30 @@ pub(crate) struct Given {
 }
 
 /// The sentence refusing `--organization` beside a flag that would leave part of its run unmeasured
-/// (CLI-49): `--goal`, whose judge is asked outside the turn the record covers, and
-/// `--input-format lines`, which runs more than one turn.
+/// (CLI-49): `--goal`, whose judge is asked outside the turn the record covers,
+/// `--output-repair 1`, whose request is made after that turn, and `--input-format lines`, which
+/// runs more than one turn.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "each parameter is one flag's presence, named at the one call site"
+)]
 pub(crate) fn organization_conflict(
     organization: bool,
     goal: bool,
+    output_repair: bool,
     input_lines: bool,
 ) -> Option<String> {
     if !organization {
         return None;
     }
-    [(goal, "--goal"), (input_lines, "--input-format lines")]
-        .into_iter()
-        .find(|(given, _)| *given)
-        .map(|(_, flag)| t!(cli_organization_not_with, flag = flag))
+    [
+        (goal, "--goal"),
+        (output_repair, "--output-repair 1"),
+        (input_lines, "--input-format lines"),
+    ]
+    .into_iter()
+    .find(|(given, _)| *given)
+    .map(|(_, flag)| t!(cli_organization_not_with, flag = flag))
 }
 
 /// The sentence refusing `--organization` for a run that works under the definition `agent`,

@@ -3810,8 +3810,9 @@ history, and a count the person fixed before the run is one nothing the run read
 ([DELEGATE-80](delegation.md#DELEGATE-80)) and records it
 ([DELEGATE-81](delegation.md#DELEGATE-81)). It is refused before anything is sent with a name the
 setting does not define or a record cannot hold, or an unusable entry, with `--mode manifest`,
-`--goal` or `--input-format lines`, and for a run that works under a definition, since that run
-starts no delegate of its own choosing.
+`--goal`, `--output-repair 1` or `--input-format lines`, and for a run that works under a
+definition, since that run starts no delegate of its own choosing. The requests of `--goal`'s judge
+and of an output repair are made outside the turn the record covers.
 
 `stats compare` ([CLI-44](#CLI-44)) reads such a record's `organization` line and, for the model,
 the model of the run's own `request` lines, so organizations whose delegates use different models

@@ -309,6 +309,7 @@ fn a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request()
     let gateway = gateway();
     scratch.settings(&gateway);
     let (home, project) = (scratch.path.clone(), scratch.project());
+    std::fs::write(project.join("shape.json"), r#"{"type":"object"}"#).expect("write a schema");
 
     for (arguments, expected) in [
         (
@@ -340,6 +341,17 @@ fn a_run_that_cannot_be_held_to_its_organization_is_refused_before_any_request()
         (
             &["--organization", "pair", "--goal", "done"],
             "cannot be used with --goal",
+        ),
+        (
+            &[
+                "--organization",
+                "pair",
+                "--output-schema",
+                "shape.json",
+                "--output-repair",
+                "1",
+            ],
+            "cannot be used with --output-repair 1",
         ),
         (
             &["--organization", "pair", "--mode", "manifest"],
