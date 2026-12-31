@@ -8884,6 +8884,7 @@ mod coverage_tests {
         let workspace = Workspace::new(&directory).unwrap();
         open_rewind_point(&mut state, &workspace, "change the submodules");
         let backup = |path: &Path| bravebot_agent::workspace::Backup {
+            mode: None,
             path: path.to_path_buf(),
             was: bravebot_agent::workspace::Before::Bytes(b"original".to_vec()),
             captured_trust: bravebot_core::label::Integrity::Trusted,

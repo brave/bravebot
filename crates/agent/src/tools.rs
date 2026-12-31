@@ -9027,7 +9027,11 @@ fn bring_back_files<S: Sink, C: Confirmer>(
     let (removals, writes): (Vec<&String>, Vec<&String>) = paths
         .iter()
         .partition(|path| offered.removed.contains(*path));
-    for relative in removals.into_iter().chain(writes) {
+    let absent: Vec<std::path::PathBuf> = removals
+        .iter()
+        .map(|removal| workspace.root().join(removal))
+        .collect();
+    for &relative in removals.iter().chain(&writes) {
         // A stop leaves the rest where they are, including the ones a permission mode would have
         // answered without asking.
         if tools.cancel.is_cancelled() {
@@ -9052,7 +9056,20 @@ fn bring_back_files<S: Sink, C: Confirmer>(
         // A path the working directory does not reach, which a directory made a link since the
         // checkout was made can be, is refused before its file is read out of the checkout and
         // released into the path, and before the person is asked (TRUST-10).
-        let produced = if let Err(unreachable) = workspace.resolve(&found.released) {
+        // A look removes nothing, so a file that becomes a directory still stands in the way of
+        // the paths under it. The apply removes it first and asks about them, so a look does too
+        // (CHECKOUT-24).
+        let under_a_removal = confirmer.only_looks()
+            && !offered.removed.contains(relative)
+            && removals.iter().any(|removal| {
+                std::path::Path::new(relative).starts_with(removal)
+                    && workspace.removable(removal).is_ok()
+            });
+        let unreachable = match workspace.resolve(&found.released) {
+            Err(why) if !under_a_removal => Some(why),
+            _ => None,
+        };
+        let produced = if let Some(unreachable) = unreachable {
             write_refused(
                 policy,
                 tools,
@@ -9090,6 +9107,11 @@ fn bring_back_files<S: Sink, C: Confirmer>(
                 &found.shown,
                 body,
             );
+            // A directory that becomes a file is left empty by the removals, and the file cannot
+            // be written until it is gone.
+            if !confirmer.only_looks() {
+                workspace.clear_emptied_directories(&workspace.root().join(relative), &absent);
+            }
             put_in_the_workspace(
                 policy,
                 tools,
@@ -15245,7 +15267,12 @@ fn run_line<S: Sink, C: Confirmer, R: Reporter>(
     for destination in &left.refused_at {
         if tools
             .workspace
-            .put_back(&destination.resolved, &destination.held, &mut *confirmer)
+            .put_back(
+                &destination.resolved,
+                &destination.held,
+                None,
+                &mut *confirmer,
+            )
             .is_err()
         {
             stuck.push(destination.told.clone());

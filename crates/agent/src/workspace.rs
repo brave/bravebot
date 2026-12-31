@@ -632,6 +632,9 @@ pub struct Backup {
     /// puts back by `rewind::put_back_kept` and not through the workspace,
     /// where those stores are refused. Only [`Workspace::record_home_backup`] sets it.
     pub kept: bool,
+    /// The permission bits of the file `was` holds the bytes of, which a rewind gives a file it
+    /// has to make again. `None` where there was no file or the platform has no such bits.
+    pub mode: Option<u32>,
 }
 
 /// What a path held before a turn wrote to it.
@@ -3013,8 +3016,13 @@ impl Workspace {
         #[cfg(test)]
         self.hold_while_backing_up(resolved);
         let was = kept(resolved, room);
+        let mode = match was {
+            Before::Bytes(_) => permission_bits(resolved),
+            _ => None,
+        };
 
         let backup = Backup {
+            mode,
             captured_trust,
             path: resolved.to_path_buf(),
             was,
@@ -3074,10 +3082,11 @@ impl Workspace {
         &self,
         path: &Path,
         was: &Before,
+        mode: Option<u32>,
         confirmer: &mut dyn crate::confirm::Confirmer,
     ) -> Result<(), WorkspaceError> {
         self.ask_before_put_back(path, was, confirmer)?;
-        self.put_back_asked(path, was)
+        self.put_back_asked(path, was, mode)
     }
 
     /// Drop the directories standing at `path` that held only the files of `absent`, which a
@@ -3121,7 +3130,12 @@ impl Workspace {
     /// Written where the confinement found the path lands, beneath the directory holding it opened
     /// with no link at any component, so a directory on the way replaced by a link after the
     /// confinement is refused rather than written or removed through (TRUST-10).
-    pub(crate) fn put_back_asked(&self, path: &Path, was: &Before) -> Result<(), WorkspaceError> {
+    pub(crate) fn put_back_asked(
+        &self,
+        path: &Path,
+        was: &Before,
+        mode: Option<u32>,
+    ) -> Result<(), WorkspaceError> {
         let lands = self.confine_put_back(path, matches!(was, Before::Nothing))?;
         let failed = |detail: String| WorkspaceError::Io {
             path: path.display().to_string(),
@@ -3131,8 +3145,17 @@ impl Workspace {
         self.hold_while_descending(&self.relative_display(path));
         match was {
             Before::Bytes(bytes) => {
-                bravebot_sandbox::beneath::write_file(&lands, bytes, self.names_known_of(&lands))
-                    .map_err(|e| failed(e.to_string()))
+                // A directory removed with the last file in it is made again.
+                if let Some(parent) = lands.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| failed(e.to_string()))?;
+                }
+                bravebot_sandbox::beneath::write_file_made_as(
+                    &lands,
+                    bytes,
+                    self.names_known_of(&lands),
+                    mode,
+                )
+                .map_err(|e| failed(e.to_string()))
             }
             Before::Nothing => match bravebot_sandbox::beneath::remove_file(&lands) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -3299,6 +3322,22 @@ pub(crate) fn kept(resolved: &Path, room: usize) -> Before {
             Some(bytes) => Before::Bytes(bytes),
             None => Before::NotKept,
         },
+    }
+}
+
+/// The permission bits of the file at `path`, or `None` where the platform has none.
+fn permission_bits(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(path)
+            .ok()
+            .map(|found| found.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
     }
 }
 
@@ -9913,6 +9952,7 @@ mod tests {
                 By::PutBack => workspace.put_back_asked(
                     &workspace.root().join("linked.txt"),
                     &Before::Bytes(b"OVERWRITTEN\n".to_vec()),
+                    None,
                 ),
             };
 
@@ -15174,7 +15214,7 @@ mod tests {
         ] {
             let (scratch, workspace) = read_with_sub_swapped(name);
             let path = workspace.root().join("sub").join("f.txt");
-            let put = workspace.put_back_asked(&path, &was);
+            let put = workspace.put_back_asked(&path, &was, None);
             assert!(workspace.root().join("sub").is_symlink(), "never swapped");
             let outside = std::fs::read(scratch.join("outside").join("f.txt"));
             assert_eq!(
@@ -15193,15 +15233,15 @@ mod tests {
         let workspace = Workspace::new(&scratch).expect("workspace");
         let path = workspace.root().join("sub").join("f.txt");
         workspace
-            .put_back_asked(&path, &Before::Bytes(b"put back\n".to_vec()))
+            .put_back_asked(&path, &Before::Bytes(b"put back\n".to_vec()), None)
             .expect("written");
         assert_eq!(std::fs::read(&path).expect("read"), b"put back\n");
         workspace
-            .put_back_asked(&path, &Before::Nothing)
+            .put_back_asked(&path, &Before::Nothing, None)
             .expect("removed");
         assert!(!path.exists());
         workspace
-            .put_back_asked(&path, &Before::Nothing)
+            .put_back_asked(&path, &Before::Nothing, None)
             .expect("already gone counts as removed");
         std::fs::remove_dir_all(scratch).ok();
     }

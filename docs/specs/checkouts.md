@@ -989,7 +989,10 @@ shown. No rule, standing answer or mode that answers writes unasked answers it: 
 in every mode but plan and bypass ([MODE-2](permission-modes.md#MODE-2)). Bypass answers it as it
 answers every write, one that empties a file included
 ([MODE-4](permission-modes.md#MODE-4)). The file is backed up first, within the bound a write's
-backup has, so a rewind and `/undo` put it back, and its path is distrusted afterwards. A link in
+backup has, so a rewind and `/undo` put it back with the permission bits it had, and its path is
+distrusted afterwards. A file the checkout turned into a directory, or a directory it turned into
+a file, is removed before what replaces it is written, and a rewind puts it back in the same
+order. A link in
 the file's place or on the way to it, a directory, a file over 16 MiB and a path that already holds
 nothing are named and nothing is asked. In a one-shot run a removal is not put to the program that
 approves writes, since that program is told a path and contents and a removal would read to it as
@@ -1026,6 +1029,10 @@ that is not text, is named and left.
 `verified-by: bravebot_agent::permission_mode::a_removal_is_not_answered_by_a_mode_that_answers_writes`
 `verified-by: bravebot_agent::turn::a_removal_of_a_file_that_is_not_text_says_its_contents_are_not_shown`
 `verified-by: bravebot_agent::turn::a_file_a_checkout_turned_into_a_directory_is_applied_and_rewound`
+`verified-by: bravebot_agent::turn::a_directory_a_checkout_turned_into_a_file_is_applied_and_rewound`
+`verified-by: bravebot_agent::turn::a_removed_file_comes_back_with_its_permission_bits`
+`verified-by: bravebot_session::sessions::a_backups_permission_bits_survive_a_resume`
+`verified-by: bravebot_agent::turn::a_listed_deletion_still_in_the_checkout_is_left_and_refused_by_name`
 `verified-by: bravebot_agent::turn::a_file_saved_while_its_removal_is_asked_about_is_not_removed`
 `verified-by: bravebot_tui::confirm::write::a_removal_is_asked_in_the_words_of_a_deletion`
 `verified-by: by-construction (the desktop window is not a crate this workspace compiles; ui/scripts/removal-card.test.mjs holds the approval card to the buttons and the answered line of a removal; make check-ui runs it)`
@@ -1419,6 +1426,8 @@ showing a checkout sends file bytes and applying one writes them ([HOST-3](local
 `verified-by: bravebot_agent::turn::looking_at_a_checkout_shows_what_the_apply_would_ask_and_writes_nothing`
 `verified-by: bravebot_agent::turn::looking_at_a_removal_leaves_the_file_where_it_is`
 `verified-by: bravebot_agent::turn::a_stopped_apply_brings_back_nothing_more`
+`verified-by: bravebot_agent::turn::looking_at_a_checkout_records_no_credential_finding`
+`verified-by: bravebot_tui::app::tests::commands_other::a_typed_checkouts_apply_is_undone_by_undo`
 `verified-by: bravebot_ui_bridge::checkouts::the_window_lists_a_kept_checkout_and_shows_its_diff_without_writing`
 `verified-by: bravebot_ui_bridge::checkouts::an_apply_from_the_window_writes_what_was_approved_and_a_rewind_takes_it_back`
 `verified-by: bravebot_ui_bridge::checkouts::a_declined_file_of_an_apply_from_the_window_is_not_written`

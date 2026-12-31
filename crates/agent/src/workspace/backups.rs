@@ -71,6 +71,7 @@ mod tests {
 
     fn backup(path: &str, was: Before) -> Backup {
         Backup {
+            mode: None,
             path: PathBuf::from(path),
             was,
             captured_trust: Integrity::Trusted,

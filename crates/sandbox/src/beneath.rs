@@ -354,20 +354,49 @@ pub fn open_file(resolved: &Path) -> std::io::Result<(std::fs::File, std::fs::Me
 /// holds the new bytes (TRUST-4, WRITE-10), or 1.
 /// Elsewhere the file is written by path, and such a link is followed (TRUST-10, Known costs).
 pub fn write_file(path: &Path, contents: &[u8], known_names: u64) -> std::io::Result<()> {
+    write_file_made_as(path, contents, known_names, None)
+}
+
+/// [`write_file`], giving a file this call creates the permission bits of `mode`. A file that is
+/// already there keeps its own, and no set-id or sticky bit is taken from `mode`. Ignored off
+/// Unix.
+pub fn write_file_made_as(
+    path: &Path,
+    contents: &[u8],
+    known_names: u64,
+    mode: Option<u32>,
+) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use rustix::fs::{Mode, OFlags};
         use std::io::Write as _;
+        use std::os::unix::fs::PermissionsExt as _;
         let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
             return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
         };
         let held = directory(parent)?;
-        let mut file = std::fs::File::from(rustix::fs::openat(
-            &held,
-            name,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::from_raw_mode(0o666),
-        )?);
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let mode = mode.map(|mode| mode & 0o777);
+        // Created owner-only, so the file is never more open to others than `mode` says.
+        let made = mode.and_then(|mode| {
+            let owner = Mode::RUSR | Mode::WUSR;
+            let opened = rustix::fs::openat(&held, name, flags | OFlags::EXCL, owner);
+            Some((mode, opened.ok()?))
+        });
+        let mut file = match made {
+            Some((mode, opened)) => {
+                let file = std::fs::File::from(opened);
+                file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+                file
+            }
+            None => std::fs::File::from(rustix::fs::openat(
+                &held,
+                name,
+                flags,
+                Mode::from_raw_mode(0o666),
+            )?),
+        };
         let found = file.metadata()?;
         if !found.is_file() {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
@@ -378,7 +407,7 @@ pub fn write_file(path: &Path, contents: &[u8], known_names: u64) -> std::io::Re
     }
     #[cfg(not(unix))]
     {
-        let _ = known_names;
+        let _ = (known_names, mode);
         std::fs::write(path, contents)
     }
 }
