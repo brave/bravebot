@@ -80,16 +80,14 @@ impl Request {
         let mut words = Vec::new();
         let mut rest = typed.trim_start();
         while !rest.is_empty() {
-            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            let quoted = rest[..end]
-                .split_once('=')
-                .filter(|(_, value)| value.starts_with('"'))
-                .map(|(input, _)| input);
+            // An opening quote counts only straight after the first `=` of the next word.
+            let quoted = rest
+                .split_once("=\"")
+                .filter(|(input, _)| !input.contains(|c: char| c == '=' || c.is_whitespace()));
             let tail = match quoted {
-                Some(input) => {
+                Some((input, opened)) => {
                     let unended = || RecipeError::BadQuote(input.to_string());
-                    let (value, tail) =
-                        crate::mcp::quoted_value(&rest[input.len() + 2..]).ok_or_else(unended)?;
+                    let (value, tail) = crate::mcp::quoted_value(opened).ok_or_else(unended)?;
                     if !tail.is_empty() && !tail.starts_with(char::is_whitespace) {
                         return Err(unended());
                     }
@@ -97,8 +95,9 @@ impl Request {
                     tail
                 }
                 None => {
-                    words.push(rest[..end].to_string());
-                    &rest[end..]
+                    let (word, tail) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+                    words.push(word.to_string());
+                    tail
                 }
             };
             rest = tail.trim_start();
