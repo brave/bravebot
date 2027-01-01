@@ -1027,14 +1027,23 @@ fn a_proxy_in_a_checkouts_settings_file_carries_nothing() {
     );
 }
 
-/// The connections an Ollama has taken, read once the run that made them has ended.
+/// The connections a server from [`a_server_listing`] has taken, read once the run that made them
+/// has ended.
 ///
-/// The listener counts on a thread of its own, so a request the run made just before it exited may
-/// not be counted yet. The wait is for that thread, and a run that opened a connection had it
-/// open before it ended.
-fn connections_to(ollama: &Arc<AtomicUsize>) -> usize {
-    std::thread::sleep(Duration::from_millis(500));
-    ollama.load(Ordering::SeqCst)
+/// The server counts on a thread of its own, so a connection the run made just before it exited
+/// may not be counted yet. One more connection is made here and its answer read. The server takes
+/// connections one at a time in the order they were made, so by then it has counted every earlier
+/// one.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn connections_to(address: &str, taken: &Arc<AtomicUsize>) -> usize {
+    let mut last = std::net::TcpStream::connect(address).expect("the server accepts");
+    last.set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("a read timeout");
+    last.write_all(b"GET /counted HTTP/1.1\r\n\r\n")
+        .expect("the request");
+    let mut answer = String::new();
+    std::io::Read::read_to_string(&mut last, &mut answer).expect("the answer");
+    taken.load(Ordering::SeqCst) - 1
 }
 
 /// The configuration a released binary arrives with: Brave's own hosts and nothing imported.
@@ -1066,7 +1075,7 @@ fn a_start_with_no_service_asks_the_ollama_on_this_machine_for_its_listing_and_w
 
     let (_, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{stderr}");
-    assert_eq!(connections_to(&ollama), 2, "{stderr}");
+    assert_eq!(connections_to(&address, &ollama), 2, "{stderr}");
 }
 
 /// IMPORT-10: an incognito start opens no connection to Ollama.
@@ -1088,7 +1097,7 @@ fn an_incognito_start_opens_no_connection_to_ollama() {
     let (_, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{stderr}");
     assert_eq!(
-        connections_to(&ollama),
+        connections_to(&address, &ollama),
         0,
         "an incognito start asked Ollama: {stderr}"
     );
@@ -1130,7 +1139,7 @@ fn a_start_with_a_service_configured_asks_ollama_nothing() {
     assert_eq!(output.status.code(), Some(3), "{stderr}");
     assert!(stderr.contains("`model` key"), "{stderr}");
     assert_eq!(
-        connections_to(&ollama),
+        connections_to(&address, &ollama),
         0,
         "a configured start asked Ollama: {stderr}"
     );
@@ -17065,7 +17074,7 @@ fn a_first_run_whose_settings_file_cannot_be_imported_into_asks_ollama_one_round
         transcript.contains("does not hold a settings document"),
         "{transcript}"
     );
-    assert_eq!(asked.load(Ordering::SeqCst), 2, "{transcript}");
+    assert_eq!(connections_to(&ollama, &asked), 2, "{transcript}");
 }
 
 /// IMPORT-8 and IMPORT-10: a one-shot run has nobody to ask, so a running Ollama puts the command
@@ -17266,8 +17275,13 @@ fn a_start_with_no_service_asks_lm_studio_and_llama_server_once_each() {
 
     let (_, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{stderr}");
-    assert_eq!(connections_to(&lm_studio_taken), 1, "{stderr}");
-    assert_eq!(connections_to(&llama_server_taken), 1, "{stderr}");
+    assert_eq!(connections_to(&lm_studio, &lm_studio_taken), 1, "{stderr}");
+    let llama_server = format!("127.0.0.1:{port}");
+    assert_eq!(
+        connections_to(&llama_server, &llama_server_taken),
+        1,
+        "{stderr}"
+    );
 }
 
 /// IMPORT-12: an incognito start opens no connection to LM Studio or llama-server, for the reason
@@ -17294,8 +17308,13 @@ fn an_incognito_start_opens_no_connection_to_lm_studio_or_llama_server() {
 
     let (_, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{stderr}");
-    assert_eq!(connections_to(&lm_studio_taken), 0, "{stderr}");
-    assert_eq!(connections_to(&llama_server_taken), 0, "{stderr}");
+    assert_eq!(connections_to(&lm_studio, &lm_studio_taken), 0, "{stderr}");
+    let llama_server = format!("127.0.0.1:{port}");
+    assert_eq!(
+        connections_to(&llama_server, &llama_server_taken),
+        0,
+        "{stderr}"
+    );
 }
 
 /// IMPORT-12: a start with a service configured asks neither, though nothing configured serves the
@@ -17335,8 +17354,13 @@ fn a_start_with_a_service_configured_asks_lm_studio_and_llama_server_nothing() {
     let (_, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(3), "{stderr}");
     assert!(stderr.contains("`model` key"), "{stderr}");
-    assert_eq!(connections_to(&lm_studio_taken), 0, "{stderr}");
-    assert_eq!(connections_to(&llama_server_taken), 0, "{stderr}");
+    assert_eq!(connections_to(&lm_studio, &lm_studio_taken), 0, "{stderr}");
+    let llama_server = format!("127.0.0.1:{port}");
+    assert_eq!(
+        connections_to(&llama_server, &llama_server_taken),
+        0,
+        "{stderr}"
+    );
 }
 
 /// SKILL-16's report, from the process that reads the file: a skill declaring a key nothing here
