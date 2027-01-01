@@ -118,8 +118,8 @@ with anything. The yes promotes them, as it promotes a tool server's move, and t
 checked as a declaration is ([REMOTE-4](#REMOTE-4), [REMOTE-6](#REMOTE-6)).
 
 No permission mode answers this question. Where a mode would skip it, or nobody can be asked, a
-definition with no approval is refused before the card is fetched. An incognito session asks and
-records nothing.
+definition with no approval is refused before the card is fetched. An incognito session asks, records
+nothing, and holds a yes for the rest of that session as the line would hold it.
 
 **Why.** The person agrees to a destination, and the card names it. A mode that answered would send
 the task wherever the card says.
