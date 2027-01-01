@@ -808,10 +808,11 @@ fn a_gateway_that_answers_once(release: std::sync::mpsc::Receiver<()>, id: &'sta
 /// something to draw while the slow one is still in flight.
 ///
 /// The regression this rejects is a background asker built on the whole-roster `ask`, which would
-/// send nothing until both gateways, and Brave's never-asked slot, have all answered. The slow
+/// send nothing until both gateways have answered. The slow
 /// gateway answers only once the fast one's row has arrived, so such an asker sends that row only
 /// after it has given up on the slow gateway, and the slow gateway's row is then missing.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_picker_shows_a_fast_gateways_rows_before_a_slower_one_answers() {
     use crate::model_prompt::Listed;
 
@@ -846,12 +847,19 @@ fn the_picker_shows_a_fast_gateways_rows_before_a_slower_one_answers() {
     }
     drop(release);
 
-    assert!(
-        receive
-            .iter()
-            .any(|message| lists(&message, "one/slow-model")),
-        "the fast gateway's row waited until the slow one was given up on"
-    );
+    loop {
+        let message = receive
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the slow gateway's row arrived once it was released");
+        // Finishing without it means the slow gateway was given up on before the release.
+        assert!(
+            !matches!(message, Listed::Done),
+            "the fast gateway's row waited until the slow one was given up on"
+        );
+        if lists(&message, "one/slow-model") {
+            break;
+        }
+    }
 }
 
 /// BACKEND-64: asking for the window of the model a session opened on adopts nothing by
