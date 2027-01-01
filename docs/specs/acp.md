@@ -9,6 +9,7 @@ governs:
   - crates/ui-bridge/src/bin/bravebot-acp.rs
   - crates/ui-bridge/src/acp_loop.rs
   - crates/ui-bridge/src/acp_auth.rs
+  - crates/ui-bridge/src/acp_envelope.rs
   - crates/ui-bridge/src/acp_form.rs
   - crates/agent/src/sign_in.rs
   - crates/cli/src/acp.rs
@@ -120,9 +121,11 @@ its fields hold whole files and an approval given on them is not one anybody rea
 side has no lines for is refused without being put to the editor. The options are the single allow and the refusal, and a standing allow only where the question
 offers something to record. An answer approves only when it selects an approving option the question
 offered. A cancelled outcome, an error from a client that cannot answer, a refusing option, an
-option never offered and a selection with no option all refuse. A client that selects the standing
+option never offered and a selection with no option all refuse. An answer that holds an `error`
+refuses whatever `result` is beside it. A client that selects the standing
 option for a question that offered none gets the single allow, which is among the options it was
-shown.
+shown. Only a line [ACP-25](#ACP-25) reads as an answer is one: any other leaves the question
+waiting, neither approved nor refused.
 
 **Why.** An approval is the one thing that must never be produced by accident, so an answer that is
 unreadable has the same effect as no answer.
@@ -130,6 +133,7 @@ unreadable has the same effect as no answer.
 `verified-by: bravebot_ui_bridge::acp::a_write_the_editor_approves_lands`
 `verified-by: bravebot_ui_bridge::acp::a_client_that_cannot_answer_a_permission_request_refuses_it`
 `verified-by: bravebot_ui_bridge::acp::a_cancelled_or_refusing_or_unlisted_answer_is_a_refusal`
+`verified-by: bravebot_ui_bridge::acp::an_answer_with_an_error_beside_an_approval_refuses`
 `verified-by: bravebot_ui_bridge::acp::a_standing_answer_to_a_question_that_offers_none_is_the_single_yes`
 `verified-by: bravebot_ui_bridge::acp::every_question_the_bridge_raises_is_shown_in_words`
 `verified-by: bravebot_ui_bridge::acp::a_write_question_reads_to_the_editor_as_it_reads_in_the_terminal`
@@ -642,7 +646,8 @@ a window's is and a form that gave no answer is not, so the same question is put
 carries answers. A `decline`, a `cancel`, a JSON-RPC `error` from a client that cannot answer (also
 one that holds a `result` beside it), an `action` that is missing or any other word, and a reply of
 any other shape give no answer, which is what a session where nobody can be asked gives
-([ASK-7](tools/ask-user.md#ASK-7)). An accepted form is read for each question in order. A choice
+([ask-user.md](tools/ask-user.md)). A reply is a line [ACP-25](#ACP-25) reads as an answer: any
+other line leaves the form waiting. An accepted form is read for each question in order. A choice
 is read only when its value is one of the indexes this side listed, so a label, another way of
 writing a number (`01`, `+1`, ` 1`) and an index that was not offered answer nothing, and the
 bridge never compares a person's words with a planner's. Every pick of a multiple choice is kept,
@@ -928,3 +933,74 @@ prompt.
 `verified-by: bravebot_ui_bridge::acp::a_cancel_request_stops_every_prompt_waiting_under_its_id`
 `verified-by: bravebot_ui_bridge::acp::a_cancel_request_matches_a_string_id_and_one_with_no_id_does_not_match_null`
 `verified-by: bravebot_ui_bridge::acp::cancelling_a_compact_prompt_request_stops_the_summary`
+
+<a id="ACP-25"></a>
+### ACP-25: a line reaches a handler only as a well-formed message of ACP version 1
+
+What a line from the editor is, and which handler it may reach, is decided from its structure and
+from the two tables below, before any handler sees it. This check compares two values with fixed
+text, `jsonrpc` and `method`, and of every other member it reads only whether it is there and its
+JSON type. No text in a line adds a method or a route to the tables.
+
+A line with a `method` member, of any type, is a request where it has an `id` member (a null one
+included) and a notification where it has none. A line with no `method` and any of `id`, `result`
+and `error` is an answer or nothing. Every message says `"jsonrpc": "2.0"`, and an id is a string,
+an integer or null.
+
+- **A request** or a notification has a string `method`, no `result` and no `error`, and `params`
+  that are an object, absent or null. Absent and null `params` are read as `{}`.
+- **An answer** has an id and a `result` or an `error`, and no `method`. One with both an `error`
+  and a `result` is an answer, which refuses ([ACP-3](#ACP-3)) or gives a form no answer
+  ([ACP-16](#ACP-16)).
+
+The methods an editor may send, with the members of `params` each one takes. A member marked
+optional may be left out. A null there passes this check and is left to the method's handler. A
+member the table does not name is not checked, so `_meta` and other additions pass.
+
+| Method | Class | Required | Optional |
+|---|---|---|---|
+| `initialize` | request | `protocolVersion` integer | `clientCapabilities` object |
+| `authenticate` | request | `methodId` string | |
+| `session/new` | request | `cwd` string | `mcpServers` list, `additionalDirectories` list |
+| `session/set_mode` | request | `sessionId`, `modeId` strings | |
+| `session/set_config_option` | request | `sessionId`, `configId`, `value` strings | |
+| `session/prompt` | request | `sessionId` string, `prompt` list | |
+| `session/cancel` | notification | `sessionId` string | |
+| `$/cancel_request` | notification | `requestId` id | |
+
+A method the agent sends, such as `session/update` or `session/request_permission`, is in neither
+table, so it is unknown from an editor.
+
+**What is answered.** A line that is not JSON gets the error -32700. A request, or a line that is
+neither a message with a `method` nor an answer (a batch, a value that is not an object, an object
+with none of `method`, `id`, `result` and `error`), gets one error: -32600 for a bad envelope,
+-32601 for a method the request table does not have (a notification's method sent with an id
+included), and -32602 for `params` that are a list or a parameter that is missing or of another
+type. The error is under the line's `id` where that is an id, and under null where it is not.
+
+A notification or an answer that fails these checks has no effect and no reply. A question it
+names is still waiting, and `session/cancel`, `$/cancel_request` and the end of the input refuse it
+as they refuse any other ([ACP-4](#ACP-4)).
+
+**Why.** An editor's answer can approve a write, so what counts as one is a shape checked in one
+place and not whatever a handler can read out of a line. A bad answer gets no reply because an
+error under its id would be read as the answer to the editor's own request of that number. It
+leaves its question waiting because it says nothing about what the person decided.
+
+`verified-by: bravebot_ui_bridge::acp_envelope::a_line_that_is_no_object_or_names_nothing_is_an_invalid_request`
+`verified-by: bravebot_ui_bridge::acp_envelope::a_request_with_a_bad_envelope_is_refused_under_its_own_id_where_that_id_is_one`
+`verified-by: bravebot_ui_bridge::acp_envelope::a_string_an_integer_and_null_are_ids`
+`verified-by: bravebot_ui_bridge::acp_envelope::a_notification_with_a_bad_envelope_is_ignored`
+`verified-by: bravebot_ui_bridge::acp_envelope::a_method_of_the_wrong_class_is_unknown`
+`verified-by: bravebot_ui_bridge::acp_envelope::each_method_takes_the_params_its_row_names`
+`verified-by: bravebot_ui_bridge::acp_envelope::absent_and_null_params_are_an_empty_object`
+`verified-by: bravebot_ui_bridge::acp_envelope::the_listed_notifications_are_read`
+`verified-by: bravebot_ui_bridge::acp_envelope::only_a_versioned_line_with_an_id_and_an_outcome_is_an_answer`
+`verified-by: bravebot_ui_bridge::acp::a_bad_envelope_is_answered_only_where_the_line_is_a_request`
+`verified-by: bravebot_ui_bridge::acp::a_prompt_with_a_bad_envelope_starts_no_turn`
+`verified-by: bravebot_ui_bridge::acp::a_line_that_is_not_an_answer_leaves_the_question_waiting`
+`verified-by: bravebot_ui_bridge::acp::a_question_left_waiting_by_a_bad_answer_is_refused_by_a_cancel`
+`verified-by: bravebot_ui_bridge::acp::a_question_left_waiting_by_a_bad_answer_is_refused_by_the_end_of_the_input`
+`verified-by: bravebot_ui_bridge::acp::a_cancel_with_a_bad_envelope_stops_nothing_and_is_not_answered`
+`verified-by: bravebot_ui_bridge::acp::a_form_waits_past_a_line_that_is_not_an_answer`
+`verified-by: bravebot_ui_bridge::acp::the_binary_writes_only_protocol_messages_to_stdout`

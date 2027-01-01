@@ -1639,6 +1639,17 @@ fn the_binary_writes_only_protocol_messages_to_stdout() {
         "params": {}})
     )
     .unwrap();
+    // ACP-25: a batch and a request of another version are each answered, and a notification and
+    // an answer without the version are not.
+    for line in [
+        json!([{"jsonrpc": "2.0", "id": 9, "method": "initialize"}]),
+        json!({"jsonrpc": "1.0", "id": 3, "method": "initialize",
+            "params": {"protocolVersion": 1}}),
+        json!({"method": "session/cancel", "params": {"sessionId": "s"}}),
+        json!({"id": 4, "result": {}}),
+    ] {
+        writeln!(stdin, "{line}").unwrap();
+    }
     drop(stdin);
     let lines: Vec<String> = BufReader::new(child.stdout.take().unwrap())
         .lines()
@@ -1652,7 +1663,7 @@ fn the_binary_writes_only_protocol_messages_to_stdout() {
         .iter()
         .map(|line| serde_json::from_str(line).expect("a line that is not JSON"))
         .collect();
-    assert_eq!(messages.len(), 3, "{lines:?}");
+    assert_eq!(messages.len(), 5, "{lines:?}");
     assert_eq!(messages[0]["result"]["protocolVersion"], 1);
     // ACP-15: this program has no `--login` to run `auth login` from, so it offers no method even
     // to a client that runs terminals. The regression it rejects: methods advertised whose
@@ -1660,6 +1671,10 @@ fn the_binary_writes_only_protocol_messages_to_stdout() {
     assert_eq!(messages[0]["result"]["authMethods"], json!([]));
     assert_eq!(messages[1]["error"]["code"], -32700);
     assert_eq!(messages[2]["error"]["code"], -32601);
+    assert_eq!(messages[3]["error"]["code"], -32600);
+    assert_eq!(messages[3].get("id"), Some(&Value::Null));
+    assert_eq!(messages[4]["error"]["code"], -32600);
+    assert_eq!(messages[4]["id"], 3);
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -3608,4 +3623,400 @@ fn an_acp_session_with_quarantine_off_says_so_in_its_opening_notes_and_an_ordina
             .count();
         assert_eq!(said, usize::from(says), "{name}: {:?}", editor.texts());
     }
+}
+
+/// Everything the adapter writes on reading `line`, for a line that starts no turn.
+fn written_for(editor: &mut Editor, line: &Value) -> Vec<Value> {
+    editor.send(line.clone());
+    editor.written.try_iter().collect()
+}
+
+/// ACP-25: a request with a bad envelope or bad parameters is answered with one error, under its
+/// own id where that is an id and null where not. A notification or an answer that is not one is
+/// written nothing at all.
+///
+/// Rejects: any of these reaching a handler, which for `initialize` answers with a result; a
+/// `result` sent beside the error; an id that is no id echoed back; and a dropped line answered.
+#[test]
+fn a_bad_envelope_is_answered_only_where_the_line_is_a_request() {
+    let mut editor = offering(&[]);
+    let init = |id: Value| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "initialize",
+            "params": {"protocolVersion": 1}})
+    };
+    let with = |member: &str, value: Value| {
+        let mut line = init(json!(7));
+        line[member] = value;
+        line
+    };
+    for (line, code, id) in [
+        (
+            json!({"id": 7, "method": "initialize", "params": {"protocolVersion": 1}}),
+            -32600,
+            json!(7),
+        ),
+        (with("jsonrpc", json!("1.0")), -32600, json!(7)),
+        (with("jsonrpc", json!(2.0)), -32600, json!(7)),
+        (with("method", json!(7)), -32600, json!(7)),
+        (with("params", json!("oops")), -32600, json!(7)),
+        (with("result", json!({})), -32600, json!(7)),
+        (
+            with("error", json!({"code": 1, "message": "no"})),
+            -32600,
+            json!(7),
+        ),
+        (init(json!({"a": 1})), -32600, Value::Null),
+        (init(json!([7])), -32600, Value::Null),
+        (init(json!(true)), -32600, Value::Null),
+        (init(json!(1.5)), -32600, Value::Null),
+        (with("params", json!([1])), -32602, json!(7)),
+        (with("params", Value::Null), -32602, json!(7)),
+        (
+            with("params", json!({"protocolVersion": "1"})),
+            -32602,
+            json!(7),
+        ),
+        (with("method", json!("session/cancel")), -32601, json!(7)),
+        (with("method", json!("session/update")), -32601, json!(7)),
+        (
+            with("method", json!("session/request_permission")),
+            -32601,
+            json!(7),
+        ),
+        (json!([init(json!(7))]), -32600, Value::Null),
+        (json!(42), -32600, Value::Null),
+        (json!({}), -32600, Value::Null),
+    ] {
+        let wrote = written_for(&mut editor, &line);
+        assert_eq!(wrote.len(), 1, "{line}: {wrote:#?}");
+        assert_eq!(wrote[0]["jsonrpc"], "2.0", "{line}: {wrote:#?}");
+        assert_eq!(wrote[0]["error"]["code"], code, "{line}: {wrote:#?}");
+        assert_eq!(wrote[0].get("id"), Some(&id), "{line}: {wrote:#?}");
+        assert!(wrote[0].get("result").is_none(), "{line}: {wrote:#?}");
+    }
+    for id in [json!("a"), json!(-3), Value::Null] {
+        let wrote = written_for(&mut editor, &init(id.clone()));
+        assert_eq!(wrote.len(), 1, "{id}: {wrote:#?}");
+        assert_eq!(wrote[0].get("id"), Some(&id), "{wrote:#?}");
+        assert_eq!(wrote[0]["result"]["protocolVersion"], 1, "{wrote:#?}");
+    }
+    for line in [
+        json!({"method": "initialize", "params": {"protocolVersion": 1}}),
+        json!({"jsonrpc": "2.0", "method": "initialize", "params": {"protocolVersion": 1}}),
+        json!({"jsonrpc": "2.0", "method": "no/such", "params": {}}),
+        json!({"jsonrpc": "2.0", "method": 7}),
+        json!({"id": 1, "result": {}}),
+        json!({"jsonrpc": "2.0", "id": 1}),
+        json!({"jsonrpc": "2.0", "id": {}, "result": {}}),
+        json!({"jsonrpc": "2.0", "result": {}}),
+    ] {
+        let wrote = written_for(&mut editor, &line);
+        assert!(wrote.is_empty(), "{line}: {wrote:#?}");
+    }
+}
+
+/// ACP-25: a `session/prompt` whose envelope is bad starts no turn. The editor is put no trust
+/// question and the model is sent nothing, and the next good prompt runs.
+///
+/// Rejects: the request handled and an error sent as well, or handled with the version unread.
+#[test]
+fn a_prompt_with_a_bad_envelope_starts_no_turn() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("envelope-prompt");
+    let (config, requests, server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    editor.next = 100;
+    let session = editor.session(&project);
+    let params = json!({"sessionId": session, "prompt": text("zyzzyva")});
+    for (id, line) in [
+        json!({"id": 201, "method": "session/prompt", "params": params}),
+        json!({"jsonrpc": "1.0", "id": 202, "method": "session/prompt", "params": params}),
+        json!({"jsonrpc": "2.0", "id": 203, "method": "session/prompt", "params": params,
+            "result": {}}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        editor.send(line);
+        let refused = editor.response(201 + id as u64);
+        assert_eq!(refused["error"]["code"], -32600, "{refused}");
+    }
+    assert!(
+        editor
+            .seen
+            .iter()
+            .all(|message| message.get("method") != Some(&json!("session/request_permission"))),
+        "{:#?}",
+        editor.seen
+    );
+    let prompt = editor.prompt(&session, text("hello"));
+    editor.answer_next(selected("reject-once"));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 1, "{sent:#?}");
+    assert!(!sent[0].contains("zyzzyva"), "{}", sent[0]);
+}
+
+/// Lines that would approve the question `id` but are each not an answer to it. The last two name a
+/// `method`, which makes them requests, and they are refused as requests.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn not_answers(id: &Value) -> Vec<Value> {
+    let result = json!({"outcome": selected("allow-once")});
+    let number = id.as_u64().expect("a question id");
+    // A reader that does not check `jsonrpc` would approve the first, so the question must not
+    // move on it.
+    vec![
+        json!({"id": id, "result": result}),
+        json!({"jsonrpc": "2.0", "id": id}),
+        json!({"jsonrpc": "1.0", "id": id, "result": result}),
+        json!({"jsonrpc": 2.0, "id": id, "result": result}),
+        json!({"jsonrpc": "2.0", "id": number.to_string(), "result": result}),
+        json!({"jsonrpc": "2.0", "id": number as f64, "result": result}),
+        json!({"jsonrpc": "2.0", "id": id, "method": 7, "result": result}),
+        json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+            "result": result}),
+    ]
+}
+
+/// ACP-25, ACP-3: a line that is not an answer neither approves nor refuses. Each question is put
+/// every such line and then answered properly, and the proper answer is the one that counts.
+///
+/// Rejects: an approval taken from a line without `jsonrpc` or of another version, which writes
+/// `first.txt`; and a bad answer consumed as a refusal, which leaves `second.txt` unwritten.
+#[test]
+fn a_line_that_is_not_an_answer_leaves_the_question_waiting() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("envelope-answers");
+    let write =
+        |path: &str| endpoint::tool("write_file", json!({"path": path, "contents": "written"}));
+    let (config, _requests, server) = endpoint::endpoint(
+        vec![write("first.txt"), write("second.txt"), endpoint::answer()],
+        None,
+    );
+    let mut editor = Editor::on(&config.endpoint, &project);
+    // The agent numbers its questions from 1, so a high start keeps the two sets of ids apart.
+    editor.next = 100;
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("write both"));
+    let reject = |question: &Value| {
+        json!({"jsonrpc": "2.0", "id": question["id"],
+            "result": {"outcome": selected("reject-once")}})
+    };
+    let trust = editor.next_question();
+    for line in not_answers(&trust["id"]) {
+        editor.send(line);
+    }
+    editor.send(reject(&trust));
+    // A write is asked about, so the directory was not trusted.
+    let first = editor.next_question();
+    for line in not_answers(&first["id"]) {
+        editor.send(line);
+    }
+    editor.send(reject(&first));
+    let second = editor.next_question();
+    for line in not_answers(&second["id"]) {
+        editor.send(line);
+    }
+    editor.approve(&second);
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    assert!(
+        !project.join("first.txt").exists(),
+        "a line that is not an answer approved a write"
+    );
+    assert!(
+        project.join("second.txt").exists(),
+        "a line that is not an answer refused a write"
+    );
+}
+
+/// Send every line of [`not_answers`] to `question`, and see that the turn stays where it is: the
+/// model, sent one request so far, is sent no other.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn sent_no_answer(editor: &mut Editor, question: &Value, requests: &mpsc::Receiver<String>) {
+    requests.recv_timeout(endpoint::LIMIT).expect("a request");
+    for line in not_answers(&question["id"]) {
+        editor.send(line);
+    }
+    assert!(
+        requests.recv_timeout(Duration::from_millis(500)).is_err(),
+        "the turn went on past a question nobody answered"
+    );
+}
+
+/// ACP-4, ACP-25: a question that was sent only lines that are not answers is still waiting, so
+/// `session/cancel` refuses it.
+///
+/// Rejects: such a line consumed as a refusal or taken as an approval, either of which lets the turn
+/// go on to the model.
+#[test]
+fn a_question_left_waiting_by_a_bad_answer_is_refused_by_a_cancel() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("envelope-then-cancel");
+    let (config, requests, _server) = endpoint::endpoint(writing(), None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    editor.next = 100;
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("write it"));
+    editor.answer_next(selected("reject-once"));
+    let question = editor.next_question();
+    sent_no_answer(&mut editor, &question, &requests);
+    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": session}}));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    assert!(!project.join("output.txt").exists());
+}
+
+/// ACP-4, ACP-25: and the end of the input refuses it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_question_left_waiting_by_a_bad_answer_is_refused_by_the_end_of_the_input() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("envelope-then-end");
+    let (config, requests, server) = endpoint::endpoint(writing(), None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    editor.next = 100;
+    let session = editor.session(&project);
+    editor.prompt(&session, text("write it"));
+    editor.answer_next(selected("reject-once"));
+    let question = editor.next_question();
+    sent_no_answer(&mut editor, &question, &requests);
+    drop(editor);
+    requests
+        .recv_timeout(endpoint::LIMIT)
+        .expect("the turn never went on past the refused write");
+    server.join().unwrap();
+    assert!(!project.join("output.txt").exists());
+}
+
+/// ACP-25: a cancel of either kind whose envelope or parameters are bad stops nothing and is not
+/// replied to: the write it arrived during is still asked about, and lands once approved.
+///
+/// Rejects: a notification carried out without the version, and one answered with an error.
+#[test]
+fn a_cancel_with_a_bad_envelope_stops_nothing_and_is_not_answered() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("envelope-cancels");
+    let (config, _requests, server) = endpoint::endpoint(writing(), None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    editor.next = 100;
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("write it"));
+    editor.answer_next(selected("reject-once"));
+    let question = editor.next_question();
+    for (method, params) in [
+        ("session/cancel", json!({"sessionId": session})),
+        ("$/cancel_request", json!({"requestId": prompt})),
+    ] {
+        for line in [
+            json!({"method": method, "params": params}),
+            json!({"jsonrpc": "1.0", "method": method, "params": params}),
+            json!({"jsonrpc": "2.0", "method": method, "params": [params]}),
+            json!({"jsonrpc": "2.0", "method": method, "params": params, "result": {}}),
+            json!({"jsonrpc": "2.0", "method": method, "params": params,
+                "error": {"code": 1, "message": "no"}}),
+        ] {
+            editor.send(line);
+        }
+    }
+    editor.approve(&question);
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    assert!(project.join("output.txt").exists());
+    assert!(
+        editor
+            .seen
+            .iter()
+            .all(|message| message.get("error").is_none()),
+        "{:#?}",
+        editor.seen
+    );
+}
+
+/// ACP-3: an answer that holds an `error` refuses, whatever `result` is beside it, for the trust
+/// question and for a write. A null `error` is still an `error` member.
+///
+/// Rejects: the `result` read without looking for the `error`, which trusts the directory or
+/// writes the file.
+#[test]
+fn an_answer_with_an_error_beside_an_approval_refuses() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    for (name, error) in [
+        (
+            "envelope-error-and-result",
+            json!({"code": -32601, "message": "method not found"}),
+        ),
+        ("envelope-null-error-and-result", Value::Null),
+    ] {
+        let project = project(name);
+        let (config, _requests, server) = endpoint::endpoint(writing(), None);
+        let mut editor = Editor::on(&config.endpoint, &project);
+        editor.next = 100;
+        let session = editor.session(&project);
+        let prompt = editor.prompt(&session, text("write it"));
+        let failed = |question: &Value| {
+            json!({"jsonrpc": "2.0", "id": question["id"], "error": error,
+                "result": {"outcome": selected("allow-once")}})
+        };
+        let trust = editor.next_question();
+        editor.send(failed(&trust));
+        // A write is asked about, so the directory was not trusted.
+        let write = editor.next_question();
+        editor.send(failed(&write));
+        let done = editor.response(prompt);
+        assert_eq!(done["result"]["stopReason"], "end_turn", "{name}: {done}");
+        server.join().unwrap();
+        assert!(!project.join("output.txt").exists(), "{name}");
+    }
+}
+
+/// ACP-16, ACP-25: a form is not answered by a line that is not an answer, and the answer that
+/// follows is the one the planner is told.
+#[test]
+fn a_form_waits_past_a_line_that_is_not_an_answer() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, _session, prompt, requests, server) = asking(
+        "acp-form-envelope",
+        json!({"elicitation": {"form": {}}}),
+        cache_question(),
+    );
+    let asked = editor.until(|message| message["method"] == "elicitation/create");
+    let first = json!({"action": "accept", "content": {"q1": "0"}});
+    for line in [
+        json!({"id": asked["id"], "result": first}),
+        json!({"jsonrpc": "1.0", "id": asked["id"], "result": first}),
+        json!({"jsonrpc": "2.0", "id": asked["id"]}),
+    ] {
+        editor.send(line);
+    }
+    editor.send(json!({"jsonrpc": "2.0", "id": asked["id"],
+        "result": {"action": "accept", "content": {"q1": "1"}}}));
+    let done = editor.response(prompt);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert!(
+        told(&sent[1]).ends_with("The user chose: Query"),
+        "{}",
+        told(&sent[1])
+    );
 }

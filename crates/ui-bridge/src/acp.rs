@@ -6,12 +6,14 @@
 //! turn engine, the trust map and every prompt are the ones the desktop window uses. This module
 //! owns no decision of its own, and no model output or tool result is ever read as a protocol
 //! message: everything leaving here is built with `json!` from fields the bridge sent, as a string
-//! value, and everything arriving is a line the editor wrote.
+//! value, and everything arriving is a line the editor wrote, which [`crate::acp_envelope`] reads
+//! before any handler does.
 //!
 //! Nothing here reads stdin, writes stdout or ends the process. The transport hands lines to
 //! [`Acp::handle_line`] and supplies a writer and a waker, which is what keeps this file under the
 //! crate's rule about the standard streams.
 
+use crate::acp_envelope::{self, Call, Line, Notice};
 use crate::acp_form::Field;
 use crate::bridge::Bridge;
 use crate::protocol::{Event, Request};
@@ -29,7 +31,6 @@ pub type Writer = Box<dyn FnMut(Value) + Send>;
 const INVALID_PARAMS: i64 = -32602;
 /// The code ACP gives an error that says the person has to authenticate first.
 const AUTH_REQUIRED: i64 = -32000;
-const METHOD_NOT_FOUND: i64 = -32601;
 const INTERNAL: i64 = -32603;
 const PARSE: i64 = -32700;
 
@@ -450,37 +451,32 @@ impl Acp {
                 .reply(Value::Null, Err((PARSE, "not JSON".into())));
             return;
         };
-        match (
-            message.get("method").and_then(Value::as_str),
-            message.get("id"),
-        ) {
-            (Some(method), Some(id)) => {
-                let params = message.get("params").cloned().unwrap_or(Value::Null);
-                self.request(id.clone(), method, params);
+        // What the line is, and which handler it may reach, is settled here and nowhere else
+        // (ACP-25).
+        match acp_envelope::read(&message) {
+            Line::Request { id, call, params } => self.request(id, call, params),
+            Line::Notification { notice, params } => self.notification(notice, &params),
+            Line::Answer => self.answer(&message),
+            Line::Refused { id, code, message } => {
+                self.lock().reply_error(id, code, message, None);
             }
-            (Some(method), None) => {
-                let params = message.get("params").cloned().unwrap_or(Value::Null);
-                self.notification(method, &params);
-            }
-            (None, Some(_)) => self.answer(&message),
-            (None, None) => {}
+            Line::Ignored => {}
         }
         self.drain();
     }
 
-    fn request(&mut self, id: Value, method: &str, params: Value) {
-        let outcome = match method {
-            "initialize" => Ok(self.initialize(&params)),
-            "authenticate" => self.authenticate(&params),
-            "session/new" => self.new_session(&params),
-            "session/set_mode" => self.set_mode(&params),
-            "session/set_config_option" => self.set_config_option(&params),
-            "session/prompt" => {
+    fn request(&mut self, id: Value, call: Call, params: Value) {
+        let outcome = match call {
+            Call::Initialize => Ok(self.initialize(&params)),
+            Call::Authenticate => self.authenticate(&params),
+            Call::NewSession => self.new_session(&params),
+            Call::SetMode => self.set_mode(&params),
+            Call::SetConfigOption => self.set_config_option(&params),
+            Call::Prompt => {
                 // Answered when the turn ends, or here if it cannot start.
                 self.prompt(id, &params);
                 return;
             }
-            other => Err((METHOD_NOT_FOUND, format!("unknown method `{other}`"))),
         };
         // The editor learns a session's id from this reply, so the list follows it, once for the
         // session and only with the setting on (ACP-13).
@@ -488,7 +484,7 @@ impl Acp {
             .as_ref()
             .ok()
             .and_then(|result| result["sessionId"].as_str())
-            .filter(|_| method == "session/new" && self.slash_commands)
+            .filter(|_| call == Call::NewSession && self.slash_commands)
             .map(str::to_string);
         let mut shared = self.lock();
         shared.reply(id, outcome);
@@ -531,15 +527,14 @@ impl Acp {
         }
     }
 
-    fn notification(&mut self, method: &str, params: &Value) {
-        match method {
-            "session/cancel" => {
+    fn notification(&mut self, notice: Notice, params: &Value) {
+        match notice {
+            Notice::Cancel => {
                 if let Some(session) = params.get("sessionId").and_then(Value::as_str) {
                     self.stop(session);
                 }
             }
-            "$/cancel_request" => self.cancel_request(params),
-            _ => {}
+            Notice::CancelRequest => self.cancel_request(params),
         }
     }
 
@@ -1031,8 +1026,12 @@ impl Acp {
 /// The option the editor selected, if it selected one that approves.
 ///
 /// Anything else is a refusal: no outcome, a cancelled one, an error from a client that cannot
-/// answer, an option this side never offered, or a selection of the refusing option.
+/// answer, even beside a `result` that approves, an option this side never offered, or a selection
+/// of the refusing option.
 fn chosen(message: &Value) -> Option<&'static str> {
+    if message.get("error").is_some() {
+        return None;
+    }
     let outcome = message.get("result")?.get("outcome")?;
     if outcome.get("outcome")?.as_str()? != "selected" {
         return None;
