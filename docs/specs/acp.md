@@ -892,3 +892,39 @@ started it.
 `verified-by: bravebot_ui_bridge::acp::a_call_sends_only_the_metadata_it_can_prove`
 `verified-by: bravebot_ui_bridge::acp::a_finish_sends_the_metadata_its_start_was_sent_with_and_none_it_names_itself`
 `verified-by: bravebot_ui_bridge::reporting::a_delegates_call_crosses_with_its_kind_and_spawning_call_and_the_turns_does_not`
+
+<a id="ACP-24"></a>
+### ACP-24: `$/cancel_request` for a waiting prompt stops it as `session/cancel` does
+
+ACP version 1 defines `$/cancel_request`, a notification naming in `requestId` a request whose
+answer is no longer wanted. Where the editor's `requestId` is the id of a `session/prompt` that is
+waiting, that prompt's session is stopped as [`session/cancel`](#ACP-4) stops it: the turn or the
+`/compact` is cancelled and asks the model nothing more, a question still waiting is refused with no
+effect, and the prompt ends with the stop reason `cancelled`. At the trust question the answer is no
+and no turn starts. The session takes its next prompt as usual.
+
+Ids are compared as JSON values, so the number `3` and the string `"3"` are two ids. Only the ids of
+waiting prompts are compared: every other request of the editor's is answered before the next line is
+read, and the ids of the questions the agent puts are a separate set. A notification that names no
+waiting prompt, or has no `requestId`, does nothing and is answered with nothing. Where two sessions
+wait on prompts of the same id, both are stopped.
+
+The agent sends no `$/cancel_request` for its own questions, and ignores an answer to a question of a
+stopped prompt. It advertises nothing for the notification, which the protocol has no capability for.
+A request the editor gives up on without sending this notification or `session/cancel` is not
+detected, and no timeout stands in for either.
+
+**Why.** An editor that gives up on a prompt reads no more of its turn, and a turn left running
+spends tokens and runs tools. The stop follows from the id in the editor's own message, so nothing a
+model or a tool wrote is read to decide it ([labels.md](labels.md)). The protocol also permits
+an error in answer to a cancelled request. `cancelled` is what an editor already reads for a stopped
+prompt.
+
+`verified-by: bravebot_ui_bridge::acp::cancelling_the_prompt_request_refuses_a_waiting_write_and_asks_the_model_no_more`
+`verified-by: bravebot_ui_bridge::acp::cancelling_the_prompt_request_stops_a_model_request_that_is_still_out`
+`verified-by: bravebot_ui_bridge::acp::cancelling_the_prompt_request_at_the_trust_question_answers_it_no`
+`verified-by: bravebot_ui_bridge::acp::a_cancel_request_that_names_no_waiting_prompt_does_nothing`
+`verified-by: bravebot_ui_bridge::acp::cancelling_one_prompt_request_leaves_another_sessions_prompt_running`
+`verified-by: bravebot_ui_bridge::acp::a_cancel_request_stops_every_prompt_waiting_under_its_id`
+`verified-by: bravebot_ui_bridge::acp::a_cancel_request_matches_a_string_id_and_one_with_no_id_does_not_match_null`
+`verified-by: bravebot_ui_bridge::acp::cancelling_a_compact_prompt_request_stops_the_summary`

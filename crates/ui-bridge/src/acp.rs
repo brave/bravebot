@@ -532,12 +532,39 @@ impl Acp {
     }
 
     fn notification(&mut self, method: &str, params: &Value) {
-        if method != "session/cancel" {
-            return;
+        match method {
+            "session/cancel" => {
+                if let Some(session) = params.get("sessionId").and_then(Value::as_str) {
+                    self.stop(session);
+                }
+            }
+            "$/cancel_request" => self.cancel_request(params),
+            _ => {}
         }
-        let Some(session) = params.get("sessionId").and_then(Value::as_str) else {
+    }
+
+    /// `$/cancel_request` (ACP-24): stop every session whose waiting `session/prompt` has this id.
+    /// Ids are compared as JSON values, so `3` and `"3"` are two ids, and a missing `requestId` is
+    /// not `null`. The questions this side asks are numbered apart from the editor's requests, so
+    /// their ids are not looked at.
+    fn cancel_request(&mut self, params: &Value) {
+        let Some(id) = params.get("requestId") else {
             return;
         };
+        let named: Vec<String> = self
+            .lock()
+            .sessions
+            .iter()
+            .filter(|(_, held)| held.prompt.as_ref() == Some(id))
+            .map(|(session, _)| session.clone())
+            .collect();
+        for session in named {
+            self.stop(&session);
+        }
+    }
+
+    /// Stop what `session` is doing, which ends a prompt waiting on it as `cancelled` (ACP-4).
+    fn stop(&mut self, session: &str) {
         let waiting_on_trust = {
             let mut shared = self.lock();
             let Some(held) = shared.sessions.get_mut(session) else {

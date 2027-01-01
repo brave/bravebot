@@ -2453,6 +2453,280 @@ fn a_session_stopped_at_the_trust_question_can_still_take_a_prompt() {
     assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
 }
 
+impl Editor {
+    /// `$/cancel_request` with `params`, which is a notification and so has no response.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "each caller builds the value for this one call"
+    )]
+    fn cancel_request(&mut self, params: Value) {
+        self.send(json!({"jsonrpc": "2.0", "method": "$/cancel_request", "params": params}));
+    }
+
+    /// The next question put to the editor, left unanswered.
+    fn next_question(&mut self) -> Value {
+        self.until(|message| message["method"] == "session/request_permission")
+    }
+
+    fn approve(&mut self, question: &Value) {
+        self.send(json!({"jsonrpc": "2.0", "id": question["id"],
+            "result": {"outcome": selected("allow-once")}}));
+    }
+}
+
+/// ACP-24. An editor that cancels the prompt request while a write waits on it gets `cancelled`, the
+/// write does not happen even if an approval arrives afterwards, and the model is not asked again.
+///
+/// Rejects: the notification dropped, which leaves the turn waiting and lets the late approval write;
+/// and the prompt answered `cancelled` while its turn is left running, which refuses the next prompt.
+#[test]
+fn cancelling_the_prompt_request_refuses_a_waiting_write_and_asks_the_model_no_more() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("request-cancel-write");
+    let (config, requests, server) = endpoint::endpoint(writing(), None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    // The agent numbers its questions from 1, so a high start keeps the two sets of ids apart.
+    editor.next = 100;
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("write it"));
+    editor.answer_next(selected("reject-once"));
+    let question = editor.next_question();
+    editor.cancel_request(json!({"requestId": prompt}));
+    editor.approve(&question);
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    let next = editor.prompt(&session, text("and now this"));
+    let done = editor.response(next);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 2, "the stopped turn asked the model again");
+    assert!(sent[1].contains("and now this"), "{}", sent[1]);
+    assert!(!project.join("output.txt").exists());
+}
+
+/// ACP-24. A prompt whose model request is still out is stopped too, with no question waiting.
+///
+/// Rejects: a cancel that only refuses a waiting question, which leaves this prompt unanswered.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn cancelling_the_prompt_request_stops_a_model_request_that_is_still_out() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("request-cancel-held");
+    let (config, requests, server) =
+        endpoint::endpoint(vec!["hold".to_string(), endpoint::answer()], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("one"));
+    editor.answer_next(selected("reject-once"));
+    requests.recv_timeout(endpoint::LIMIT).expect("a request");
+    editor.cancel_request(json!({"requestId": prompt}));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    let next = editor.prompt(&session, text("two"));
+    let done = editor.response(next);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+}
+
+/// ACP-24. At the trust question the answer is no and no turn starts: the model never sees the
+/// abandoned words, a late approval grants nothing, and the next prompt runs untrusted.
+///
+/// Rejects: the question left waiting, which never ends the prompt; and a cancel answered by
+/// starting the turn or by trusting the directory, which would let the next prompt write unasked.
+#[test]
+fn cancelling_the_prompt_request_at_the_trust_question_answers_it_no() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("request-cancel-trust");
+    let (config, requests, server) = endpoint::endpoint(writing(), None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    editor.next = 100;
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("abandoned words"));
+    let trust = editor.next_question();
+    editor.cancel_request(json!({"requestId": prompt}));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    editor.approve(&trust);
+    let next = editor.prompt(&session, text("write it"));
+    let question = editor.answer_next(selected("reject-once"));
+    assert_eq!(question["params"]["toolCall"]["kind"], "edit", "{question}");
+    let done = editor.response(next);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert!(
+        sent.iter()
+            .all(|request| !request.contains("abandoned words")),
+        "the abandoned prompt reached the model"
+    );
+    assert!(!project.join("output.txt").exists());
+}
+
+/// ACP-24. Only the id of a prompt that is waiting stops anything. Every other notification is
+/// answered with nothing, and the running prompt goes on to its write.
+///
+/// Rejects: a cancel that stops whatever runs; ids compared as text, so that `"103"` is `103`; the
+/// id of the agent's own question taken for the editor's; the id of an answered or refused prompt
+/// taken for the running one; and an error sent back for an id that matches nothing.
+#[test]
+fn a_cancel_request_that_names_no_waiting_prompt_does_nothing() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("request-cancel-unmatched");
+    let mut replies = vec![endpoint::answer()];
+    replies.extend(writing());
+    let (config, _requests, server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    editor.next = 100;
+    let session = editor.session(&project);
+    let answered = editor.prompt(&session, text("hello"));
+    editor.answer_next(selected("reject-once"));
+    editor.response(answered);
+    let running = editor.prompt(&session, text("write it"));
+    let question = editor.next_question();
+    let refused = editor.prompt(&session, text("while one runs"));
+    assert_eq!(editor.response(refused)["error"]["code"], -32602);
+    for params in [
+        json!({"requestId": answered}),
+        json!({"requestId": refused}),
+        json!({"requestId": 999}),
+        json!({"requestId": running.to_string()}),
+        json!({"requestId": question["id"]}),
+        json!({"requestId": null}),
+        json!({"sessionId": session}),
+        json!({"id": running}),
+        Value::Null,
+    ] {
+        editor.cancel_request(params.clone());
+        // The turn is waiting on the question, so anything written here answers the notification.
+        let written: Vec<Value> = editor.written.try_iter().collect();
+        assert!(written.is_empty(), "{params}: {written:?}");
+    }
+    editor.approve(&question);
+    let done = editor.response(running);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    assert!(project.join("output.txt").exists());
+}
+
+/// ACP-24. Of two sessions with a prompt waiting, the one whose prompt is named stops and the other
+/// goes on.
+///
+/// Rejects: a cancel that stops every session, or one picked without reading the id.
+#[test]
+fn cancelling_one_prompt_request_leaves_another_sessions_prompt_running() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let first_project = project("request-cancel-first");
+    let second_project = project("request-cancel-second");
+    let mut replies = vec![writing().remove(0)];
+    replies.extend(writing());
+    let (config, _requests, server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &first_project);
+    editor.next = 100;
+    let first_session = editor.session(&first_project);
+    let second_session = editor.session(&second_project);
+    let first = editor.prompt(&first_session, text("write it"));
+    editor.answer_next(selected("reject-once"));
+    let first_question = editor.next_question();
+    let second = editor.prompt(&second_session, text("write it"));
+    editor.answer_next(selected("reject-once"));
+    editor.next_question();
+    editor.cancel_request(json!({"requestId": second}));
+    let done = editor.response(second);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    editor.approve(&first_question);
+    let done = editor.response(first);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    assert!(first_project.join("output.txt").exists());
+    assert!(!second_project.join("output.txt").exists());
+}
+
+/// ACP-24. Nothing says which session an editor meant where it gave two waiting prompts one id, so
+/// both stop.
+///
+/// Rejects: the first session found stopped and the other left running, which stops a different one
+/// from run to run.
+#[test]
+fn a_cancel_request_stops_every_prompt_waiting_under_its_id() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let first_project = project("request-cancel-reused-first");
+    let second_project = project("request-cancel-reused-second");
+    let write = writing().remove(0);
+    let (config, _requests, server) = endpoint::endpoint(vec![write.clone(), write], None);
+    let mut editor = Editor::on(&config.endpoint, &first_project);
+    let first_session = editor.session(&first_project);
+    let second_session = editor.session(&second_project);
+    for session in [&first_session, &second_session] {
+        editor.next = 100;
+        editor.prompt(session, text("write it"));
+        editor.answer_next(selected("reject-once"));
+        editor.next_question();
+    }
+    let shared = editor.next;
+    editor.cancel_request(json!({"requestId": shared}));
+    for _ in [&first_session, &second_session] {
+        let done = editor.response(shared);
+        assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    }
+    server.join().unwrap();
+    assert!(!first_project.join("output.txt").exists());
+    assert!(!second_project.join("output.txt").exists());
+}
+
+/// ACP-24. A request id may be a string or `null` too. A string id is stopped by its own, and a
+/// notification with no `requestId` is not one that names `null`.
+///
+/// Rejects: only numeric ids matched; and a missing `requestId` read as `null`.
+#[test]
+fn a_cancel_request_matches_a_string_id_and_one_with_no_id_does_not_match_null() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("request-cancel-id-kinds");
+    let mut replies = vec![writing().remove(0)];
+    replies.extend(writing());
+    let (config, _requests, server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let prompt = |id: &Value| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt",
+            "params": {"sessionId": session, "prompt": text("write it")}})
+    };
+    let response = |editor: &mut Editor, id: &Value| {
+        editor.until(|message| message.get("id") == Some(id) && message.get("method").is_none())
+    };
+
+    let named = json!("seven");
+    editor.send(prompt(&named));
+    editor.answer_next(selected("reject-once"));
+    editor.next_question();
+    editor.cancel_request(json!({"requestId": named}));
+    let done = response(&mut editor, &named);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+
+    editor.send(prompt(&Value::Null));
+    let question = editor.next_question();
+    editor.cancel_request(json!({}));
+    editor.approve(&question);
+    let done = response(&mut editor, &Value::Null);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    assert!(project.join("output.txt").exists());
+}
+
 /// The `available_commands_update` notifications the editor was sent, and the names each listed.
 fn advertised(editor: &Editor) -> Vec<Vec<String>> {
     editor
@@ -2907,12 +3181,34 @@ fn a_compact_command_whose_request_fails_says_so_and_ends_the_prompt() {
 /// Rejects: a cancel that reaches only a turn and leaves the prompt waiting on the summary, and a
 /// stop that ends a cancelled prompt as `end_turn`.
 #[test]
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn cancelling_a_compact_command_stops_the_summary_and_ends_the_prompt_cancelled() {
     if !test_profile::in_isolated_profile() {
         return;
     }
-    let project = project("slash-compact-cancelled");
+    a_stopped_compact_ends_cancelled("slash-compact-cancelled", |editor, session, _| {
+        editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+            "params": {"sessionId": session}}));
+    });
+}
+
+/// ACP-24. A `/compact` prompt is stopped by its request id as `session/cancel` stops it.
+///
+/// Rejects: a cancel by request id that reaches only a turn and leaves the summary running.
+#[test]
+fn cancelling_a_compact_prompt_request_stops_the_summary() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    a_stopped_compact_ends_cancelled("request-cancel-compact", |editor, _, prompt| {
+        editor.cancel_request(json!({"requestId": prompt}));
+    });
+}
+
+/// A `/compact` whose summary request is out, stopped by `stop`, which is given the session and the
+/// prompt's id.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_stopped_compact_ends_cancelled(name: &str, stop: impl FnOnce(&mut Editor, &str, u64)) {
+    let project = project(name);
     let mut replies = vec![endpoint::answer(); 4];
     // The summary request is held and never answered, and one more reply keeps the stand-in
     // listening so the held connection is not dropped.
@@ -2944,8 +3240,7 @@ fn cancelling_a_compact_command_stops_the_summary_and_ends_the_prompt_cancelled(
     for _ in 0..5 {
         requests.recv_timeout(endpoint::LIMIT).expect("a request");
     }
-    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
-        "params": {"sessionId": session}}));
+    stop(&mut editor, &session, prompt);
     let done = editor.response(prompt);
     assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
     assert_eq!(
@@ -3281,8 +3576,8 @@ fn a_turn_whose_model_states_no_window_sends_no_usage_update() {
 ///
 /// Rejects: an adapter that never says it, one that says it on every session, and one that says it
 /// on every prompt rather than once.
-#[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
 fn an_acp_session_with_quarantine_off_says_so_in_its_opening_notes_and_an_ordinary_one_does_not() {
     if !test_profile::in_isolated_profile() {
         return;

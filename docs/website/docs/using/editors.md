@@ -181,6 +181,11 @@ permission request in the editor with the same details. Only choosing an allow o
 Closing the request, an error, or no answer refuses it, and stopping the prompt refuses what is
 waiting. A planner's own question is never shown as an approval.
 
+An editor that cancels the prompt request itself, with ACP's `$/cancel_request` and that request's
+id, stops the prompt as stopping it does: the turn ends, whatever was waiting is refused, and the
+prompt is reported as cancelled. An editor that stops waiting and sends neither leaves the turn
+running.
+
 Where the editor says it can show forms (it advertises `elicitation.form` when it starts), a question the
 planner asks you with `ask_user` is put as one form: a field for each question, a list to pick
 from for a question with choices, a list you may tick several of where the question allows more
