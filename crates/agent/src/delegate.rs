@@ -3190,13 +3190,15 @@ mod tests {
                     .expect("a later delegate was still held after the first request returned");
             }
         });
-        // Once open, a later request does not wait.
+        // Once open, a later request does not wait. A follower that is held waits for
+        // `FIRST_REQUEST_WAIT`, so a bound well under it tells the two apart on a slow machine.
+        let not_held = FIRST_REQUEST_WAIT / 3;
         let began = std::time::Instant::now();
         orders[1]
             .as_ref()
             .expect("an order")
             .before_request(&cancel, None);
-        assert!(began.elapsed() < std::time::Duration::from_millis(40));
+        assert!(began.elapsed() < not_held);
 
         // A first delegate that ends without a request lets the others go.
         let orders = FirstRequest::for_call(2);
@@ -3208,7 +3210,7 @@ mod tests {
             .as_ref()
             .expect("an order")
             .before_request(&cancel, None);
-        assert!(began.elapsed() < std::time::Duration::from_millis(40));
+        assert!(began.elapsed() < not_held);
 
         // And a stopped delegate is not held.
         let orders = FirstRequest::for_call(2);
@@ -3219,6 +3221,6 @@ mod tests {
             .as_ref()
             .expect("an order")
             .before_request(&cancel, Some(&stop));
-        assert!(began.elapsed() < std::time::Duration::from_secs(1));
+        assert!(began.elapsed() < not_held);
     }
 }

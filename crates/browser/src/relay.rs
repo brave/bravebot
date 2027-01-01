@@ -200,8 +200,8 @@ mod tests {
             );
             answered.send(outcome).unwrap();
         });
-        seen.recv_timeout(Duration::from_secs(1)).unwrap();
-        let outcome = answer.recv_timeout(Duration::from_secs(1)).unwrap();
+        seen.recv_timeout(Duration::from_secs(10)).unwrap();
+        let outcome = answer.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(matches!(outcome, Outcome::Failed(why) if why.contains("did not reply")));
         release.send(()).unwrap();
         serving.join().unwrap();

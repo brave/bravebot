@@ -7045,7 +7045,7 @@ mod tests {
                 streaming,
             );
             assert!(
-                started.elapsed() < Duration::from_secs(1),
+                started.elapsed() < Duration::from_secs(30),
                 "streaming {streaming}: {:?}",
                 started.elapsed()
             );

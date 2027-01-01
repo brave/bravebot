@@ -1607,9 +1607,9 @@ pub(crate) mod tests {
     /// held neither fails the session nor makes it wait: the directory is its own at `1700`, the
     /// mode the sweep leaves (TRUST-25). The refusal here is `EOPNOTSUPP`, as a network file system
     /// gives. Rejects returning the error (the session would have no directory), treating it as a
-    /// held lock (the session would wait [`CLAIM_WAIT`] and settle for `1700` by the deadline
-    /// alone, which the time bound separates), and leaving the directory at `700` (a sweep would
-    /// take a live session's files).
+    /// held lock (the session would try again until [`CLAIM_WAIT`] passed, which the count of
+    /// attempts separates), and leaving the directory at `700` (a sweep would take a live
+    /// session's files).
     #[test]
     #[cfg(unix)]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -1622,15 +1622,9 @@ pub(crate) mod tests {
             attempts.set(attempts.get() + 1);
             Err(rustix::io::Errno::OPNOTSUPP)
         };
-        let started = std::time::Instant::now();
 
         let claim = claimed_with(&path, &refuses).expect("a session goes on without the lock");
 
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(500),
-            "the session waited {:?} on a lock the file system refuses",
-            started.elapsed()
-        );
         assert_eq!(attempts.get(), 1, "a refusal was tried again");
         assert_eq!(mode_of(&path), 0o1700, "mode was {:o}", mode_of(&path));
         drop(claim);
