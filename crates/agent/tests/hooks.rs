@@ -134,7 +134,6 @@ fn cancelled_once_there_is(
         while !written() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_millis(200));
         person.cancel();
     });
     (cancel, pressing)
@@ -687,8 +686,8 @@ fn a_stopped_hook_ends_the_programs_it_started() {
         &scratch.path,
         "spawner",
         &format!(
-            "#!/bin/sh\nsleep 61 &\necho $! > '{}'\nwait\n",
-            record.display()
+            "#!/bin/sh\nsleep 61 &\necho $! > '{record}.part'\nmv '{record}.part' '{record}'\nwait\n",
+            record = record.display()
         ),
     );
     let hooks = declaring("turn-finished", &[program.to_str().expect("a path")]);
@@ -743,8 +742,8 @@ fn a_cancel_stops_a_running_hook_and_the_programs_it_started() {
         &scratch.path,
         "spawner",
         &format!(
-            "#!/bin/sh\nsleep 300 &\necho $! > '{}'\nwait\n",
-            record.display()
+            "#!/bin/sh\nsleep 300 &\necho $! > '{record}.part'\nmv '{record}.part' '{record}'\nwait\n",
+            record = record.display()
         ),
     );
     let hooks = declaring_program("turn-started", &program);
@@ -823,8 +822,8 @@ fn a_cancel_that_stops_one_hook_starts_none_after_it() {
         &scratch.path,
         "first",
         &format!(
-            "#!/bin/sh\necho $$ > '{}'\nexec sleep 61\n",
-            record.display()
+            "#!/bin/sh\necho $$ > '{record}.part'\nmv '{record}.part' '{record}'\nexec sleep 61\n",
+            record = record.display()
         ),
     );
     let second = script(
@@ -873,8 +872,8 @@ fn a_hook_a_cancel_stopped_is_over_only_after_it_was_ended_and_reaped() {
         &scratch.path,
         "linger",
         &format!(
-            "#!/bin/sh\necho $$ > '{}'\nexec sleep 61\n",
-            record.display()
+            "#!/bin/sh\necho $$ > '{record}.part'\nmv '{record}.part' '{record}'\nexec sleep 61\n",
+            record = record.display()
         ),
     );
     let hooks = declaring_program("turn-started", &program);
