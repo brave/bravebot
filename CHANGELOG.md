@@ -1,3 +1,7 @@
+## [0.27.1](https://github.com/brave/bravebot/releases/tag/v0.27.1)
+
+ - Fixed the release build, which stopped at the Windows desktop installer for 0.27.0, so nothing was published under that version. This release holds everything listed under 0.27.0.
+
 ## [0.27.0](https://github.com/brave/bravebot/releases/tag/v0.27.0)
 
  - Added voice mode in the terminal: `/voice on` or `F7` talks to a realtime model and `F8` mutes the microphone. A task it hands to bravebot runs only after you press `y`. ([#5360](https://github.com/brave/bravebot/issues/5360), [#5366](https://github.com/brave/bravebot/issues/5366))
