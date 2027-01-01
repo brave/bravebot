@@ -257,6 +257,9 @@ fn initialize_with(editor: &mut Editor, capabilities: Value) -> Value {
 /// run.
 #[test]
 fn a_client_that_runs_terminals_is_offered_a_terminal_method_for_each_way() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let mut editor = offering(&Way::ALL);
     let result = initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
     let methods = result["authMethods"].as_array().unwrap();
@@ -274,6 +277,9 @@ fn a_client_that_runs_terminals_is_offered_a_terminal_method_for_each_way() {
 /// to show, or the id drawn as its name.
 #[test]
 fn every_method_has_a_name_and_a_description_from_the_catalog() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     for capabilities in [json!({"auth": {"terminal": true}}), json!({})] {
         let mut editor = offering(&Way::ALL);
         let result = initialize_with(&mut editor, capabilities);
@@ -353,6 +359,9 @@ fn the_method_ids_are_the_closed_list_whatever_the_settings_name() {
 /// run them, or methods that do not say what to type.
 #[test]
 fn a_client_that_runs_no_terminal_is_offered_methods_that_name_the_command_to_type() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     for capabilities in [
         json!({}),
         json!({"auth": {}}),
@@ -381,6 +390,9 @@ fn a_client_that_runs_no_terminal_is_offered_methods_that_name_the_command_to_ty
 /// advertised that the launcher's own command cannot run.
 #[test]
 fn a_launcher_that_runs_no_sign_in_offers_no_method() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     for capabilities in [json!({"auth": {"terminal": true}}), json!({})] {
         let mut editor = offering(&[]);
         let result = initialize_with(&mut editor, capabilities);
@@ -394,6 +406,9 @@ fn a_launcher_that_runs_no_sign_in_offers_no_method() {
 /// regression it rejects: every way offered whatever the launcher passed.
 #[test]
 fn only_the_ways_the_launcher_passed_are_offered() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let mut editor = offering(&[Way::Xai, Way::Brave]);
     let result = initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
     let ids: Vec<_> = result["authMethods"]
@@ -410,6 +425,9 @@ fn only_the_ways_the_launcher_passed_are_offered() {
 /// regression it rejects: every `authenticate` answered with a success whatever the id.
 #[test]
 fn authenticate_refuses_an_id_the_agent_did_not_advertise() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let mut editor = offering(&[Way::Brave]);
     initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
     for params in [
@@ -478,8 +496,786 @@ fn authenticate_succeeds_only_for_a_way_that_is_signed_in() {
     assert!(!response.to_string().contains(KEY), "{response}");
 }
 
+/// An adapter that reads the sign-ins every few milliseconds, as a launcher's does every few
+/// seconds.
+fn watching(settings: Option<PathBuf>) -> Editor {
+    let (sent, written) = mpsc::channel();
+    Editor {
+        acp: Acp::new(
+            Box::new(move |message| drop(sent.send(message))),
+            Box::new(|| {}),
+            settings,
+        )
+        .checking_sign_ins_every(Duration::from_millis(20), Duration::from_secs(3600))
+        .offering_sign_in(&Way::ALL),
+        written,
+        seen: Vec::new(),
+        cursor: 0,
+        next: 0,
+    }
+}
+
+fn status(editor: &mut Editor) -> Value {
+    let id = editor.request("auth/status", json!({}));
+    let response = editor.response(id);
+    assert!(response.get("error").is_none(), "{response}");
+    response["result"].clone()
+}
+
+impl Editor {
+    /// Every `auth/status_update` written until `quiet` has passed.
+    fn updates_for(&mut self, quiet: Duration) -> Vec<Value> {
+        let until = Instant::now() + quiet;
+        while let Some(left) = until.checked_duration_since(Instant::now()) {
+            if let Ok(message) = self.written.recv_timeout(left) {
+                self.seen.push(message);
+            }
+        }
+        let updates = self.seen[self.cursor..]
+            .iter()
+            .filter(|message| message["method"] == "auth/status_update")
+            .cloned()
+            .collect();
+        self.cursor = self.seen.len();
+        updates
+    }
+
+    fn next_update(&mut self) -> Value {
+        self.until(|message| message["method"] == "auth/status_update")
+    }
+}
+
+/// How long silence is listened to before it counts as nothing sent: twenty of the readings
+/// [`watching`] takes.
+const QUIET: Duration = Duration::from_millis(400);
+
+fn store_brave_key(key: &str) {
+    let directory = bravebot_agent::home::directory().unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    bravebot_agent::key_entry::store_brave_key(
+        &directory,
+        &bravebot_config::Secret::new(key.to_string()),
+    )
+    .unwrap();
+}
+
+/// Settings naming a `provider` block whose key, id, address and model carry markers, and that
+/// model as the default.
+fn marked_gateway(name: &str, key: Value) -> PathBuf {
+    let mut options = json!({"baseURL": "http://address-marker.invalid/v1"});
+    if !key.is_null() {
+        options["apiKey"] = key;
+    }
+    let settings = project(name).with_file_name(format!("{name}-status-settings.json"));
+    std::fs::write(
+        &settings,
+        json!({
+            "model": "gateway-marker/model-marker",
+            "provider": {"gateway-marker": {
+                "options": options,
+                "models": {"model-marker": {}},
+            }},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    settings
+}
+
+/// Settings under which Brave's service is configured and a stored premium key has a host to go
+/// to. The test profile's endpoint is a loopback one, which serves without a sign-in.
+fn brave_settings(name: &str) -> PathBuf {
+    let settings = project(name).with_file_name(format!("{name}-status-settings.json"));
+    let mut env = serde_json::Map::new();
+    for (variable, value) in [
+        (bravebot_config::env_var::SIGNING_KEY, "signing-key-marker"),
+        (bravebot_config::env_var::KEY_ID, "key-id-marker"),
+        (
+            bravebot_config::env_var::PREMIUM_ENDPOINT,
+            "https://ai-chat-premium.bsg.brave.com",
+        ),
+    ] {
+        env.insert(variable.to_string(), json!(value));
+    }
+    std::fs::write(&settings, json!({"env": env}).to_string()).unwrap();
+    settings
+}
+
+/// ACP-27: the capability is advertised by `initialize` whether or not a way to sign in is offered.
+#[test]
+fn the_agent_advertises_the_authentication_status() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    for ways in [&Way::ALL[..], &[]] {
+        let mut editor = offering(ways);
+        let result = initialize_with(&mut editor, json!({}));
+        assert_eq!(result["protocolVersion"], 1);
+        assert_eq!(
+            result["agentCapabilities"]["auth"],
+            json!({"status": {}}),
+            "{result}"
+        );
+    }
+    // A newer protocol offered is answered with this one, which has the method.
+    let mut editor = offering(&Way::ALL);
+    let id = editor.request("initialize", json!({"protocolVersion": 2}));
+    let result = editor.response(id)["result"].clone();
+    assert_eq!(result["protocolVersion"], 1);
+    assert_eq!(result["agentCapabilities"]["auth"], json!({"status": {}}));
+}
+
+/// ACP-27: one update for each change made outside the connection, each the whole snapshot, and
+/// none while nothing changes. The regressions it rejects: an update on every reading, no update
+/// for a sign-in made elsewhere, and an update that holds only what changed.
+#[test]
+fn a_sign_in_made_outside_the_connection_is_told_once() {
+    const KEY: &str = "placeholder-brave-key-for-acp-27";
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = watching(Some(brave_settings("outside")));
+    initialize_with(&mut editor, json!({}));
+    // Nothing is sent for the first reading, nor for the ones after it that find the same.
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+
+    let before = status(&mut editor);
+    assert_eq!(before, json!({"state": "not_required", "accounts": []}));
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+
+    store_brave_key(KEY);
+    let update = editor.next_update();
+    assert_eq!(update["jsonrpc"], "2.0");
+    assert!(update.get("id").is_none(), "{update}");
+    assert_eq!(
+        update["params"],
+        json!({"state": "authenticated",
+            "accounts": [{"label": "Brave premium service", "active": true}]})
+    );
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    assert_eq!(status(&mut editor), update["params"]);
+
+    let directory = bravebot_agent::home::directory().unwrap();
+    std::fs::remove_file(directory.join(bravebot_config::brave_key::FILE)).unwrap();
+    assert_eq!(editor.next_update()["params"], before);
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    for message in &editor.seen {
+        let message = message.to_string();
+        assert!(!message.contains(KEY), "{message}");
+        assert!(!message.contains("marker"), "{message}");
+    }
+}
+
+/// ACP-27: `auth/status` answers before and after a session opens, changes nothing on disk and is
+/// never the authentication error.
+#[test]
+fn auth_status_reads_and_writes_nothing() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let directory = bravebot_agent::home::directory().unwrap();
+    store_brave_key("placeholder-brave-key-for-acp-27");
+    // Every file and directory below the bravebot home, a file with its bytes.
+    let held = |home: &Path| {
+        let mut found: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+        let mut left = vec![home.to_path_buf()];
+        while let Some(directory) = left.pop() {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    left.push(path.clone());
+                    found.push((path, None));
+                } else {
+                    let bytes = std::fs::read(&path).unwrap();
+                    found.push((path, Some(bytes)));
+                }
+            }
+        }
+        found.sort();
+        found
+    };
+    let mut editor = watching(Some(brave_settings("reads")));
+    initialize_with(&mut editor, json!({}));
+    let first = status(&mut editor);
+    assert_eq!(first["state"], "authenticated");
+    let before = held(&directory);
+    for _ in 0..3 {
+        assert_eq!(status(&mut editor), first);
+    }
+    assert_eq!(held(&directory), before);
+    // No session was opened for it, and none was told anything.
+    assert!(
+        editor
+            .seen
+            .iter()
+            .all(|message| message["method"] != "session/update"),
+        "{:#?}",
+        editor.seen
+    );
+}
+
+/// ACP-27: the gateway serving the default model is listed by a fixed label and nothing its block
+/// says: no id, address, model or key. The regression it rejects: the window's rows, which name
+/// the gateway.
+#[test]
+fn a_gateway_is_listed_by_a_fixed_label_and_nothing_it_holds() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = watching(Some(marked_gateway("keyed", json!("key-marker"))));
+    initialize_with(&mut editor, json!({}));
+    let held = status(&mut editor);
+    assert_eq!(
+        held,
+        json!({"state": "authenticated",
+            "accounts": [{"label": "A key for a model service", "active": true}]})
+    );
+    let mut editor = watching(Some(marked_gateway("keyless", Value::Null)));
+    initialize_with(&mut editor, json!({}));
+    assert_eq!(
+        status(&mut editor),
+        json!({"state": "not_required", "accounts": []})
+    );
+}
+
+/// ACP-27: the settings are the ones the server was started with, and no session's project. The
+/// regression it rejects: an update taking its default model from a checkout's settings.
+#[test]
+fn a_session_in_a_project_does_not_change_the_status() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("status-project");
+    std::fs::create_dir_all(project.join(".bravebot")).unwrap();
+    std::fs::write(
+        project.join(".bravebot/settings.json"),
+        json!({"model": "keyless-marker/test", "provider": {"keyless-marker": {
+            "options": {"baseURL": "http://127.0.0.1:9/v1"}, "models": {"test": {}},
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let mut editor = watching(Some(brave_settings("status-project")));
+    initialize_with(&mut editor, json!({}));
+    let before = status(&mut editor);
+    editor.session(&project);
+    assert_eq!(status(&mut editor), before);
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    // The readings are still running, and still of the server's own default model.
+    store_brave_key("placeholder-brave-key-for-acp-27");
+    let update = editor.next_update();
+    assert_eq!(update["params"]["state"], "authenticated", "{update}");
+}
+
+/// ACP-27: nothing is read for an editor that has not sent `auth/status`, so a change sends it
+/// nothing. The regression it rejects: the readings starting at `initialize`.
+#[test]
+fn an_editor_that_never_asks_is_told_nothing() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = watching(Some(brave_settings("never-asks")));
+    initialize_with(&mut editor, json!({}));
+    // Long enough for a reading started here to have something to differ from.
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    store_brave_key("placeholder-brave-key-for-acp-27");
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    // The same setup does send one once the editor has asked.
+    assert_eq!(status(&mut editor)["state"], "authenticated");
+    let directory = bravebot_agent::home::directory().unwrap();
+    std::fs::remove_file(directory.join(bravebot_config::brave_key::FILE)).unwrap();
+    assert_eq!(editor.next_update()["params"]["state"], "not_required");
+}
+
+/// ACP-27: `authenticate` starts no reading for an editor that has not sent `auth/status`. The
+/// regression it rejects: the reading that follows a sign-in starting the periodic ones.
+#[test]
+fn authenticate_starts_no_reading_for_an_editor_that_never_asked() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = watching(Some(brave_settings("authenticates")));
+    initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
+    let id = editor.request("authenticate", json!({"methodId": "brave"}));
+    let response = editor.response(id);
+    assert_eq!(response["error"]["code"], -32000, "{response}");
+    // Long enough for a reading started here to have something to differ from.
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    store_brave_key("placeholder-brave-key-for-acp-27");
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    // The same setup does send one once the editor has asked.
+    assert_eq!(status(&mut editor)["state"], "authenticated");
+    let directory = bravebot_agent::home::directory().unwrap();
+    std::fs::remove_file(directory.join(bravebot_config::brave_key::FILE)).unwrap();
+    assert_eq!(editor.next_update()["params"]["state"], "not_required");
+}
+
+/// ACP-27: an `auth/status` still waiting when the editor goes is answered, and nothing follows.
+#[test]
+fn an_editor_that_goes_is_answered_and_told_nothing_more() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = watching(Some(brave_settings("goes")));
+    initialize_with(&mut editor, json!({}));
+    assert_eq!(status(&mut editor)["state"], "not_required");
+    // Updates are being sent before the editor goes.
+    store_brave_key("placeholder-brave-key-for-acp-27");
+    assert_eq!(editor.next_update()["params"]["state"], "authenticated");
+    let id = editor.request("auth/status", json!({}));
+    assert!(editor.acp.finish(Duration::from_secs(5)));
+    let response = editor.response(id);
+    assert_eq!(response["result"]["state"], "authenticated", "{response}");
+    let directory = bravebot_agent::home::directory().unwrap();
+    std::fs::remove_file(directory.join(bravebot_config::brave_key::FILE)).unwrap();
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+}
+
+/// The messages a server started here writes, read on a thread so that a wait for one can end.
+#[cfg(unix)]
+fn messages_of(child: &mut std::process::Child) -> mpsc::Receiver<Value> {
+    use std::io::{BufRead, BufReader};
+    let (sent, written) = mpsc::channel();
+    let stdout = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            // The test may have stopped reading before the child's last line.
+            if sent
+                .send(serde_json::from_str(&line.unwrap()).unwrap())
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    written
+}
+
+/// The message answering `id`, or a failure once [`endpoint::LIMIT`] has passed or the server has
+/// closed its output without writing it.
+#[cfg(unix)]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn answer_within(written: &mpsc::Receiver<Value>, id: u64) -> Value {
+    let until = Instant::now() + endpoint::LIMIT;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match written.recv_timeout(left) {
+            Ok(message) if message["id"] == id => return message,
+            Ok(_) => {}
+            Err(why) => panic!("the server wrote no answer to {id}: {why}"),
+        }
+    }
+}
+
+/// How the server ended, which it has [`endpoint::LIMIT`] to do before it is killed and the test
+/// fails.
+#[cfg(unix)]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn ended_within(mut child: std::process::Child) -> std::process::ExitStatus {
+    let until = Instant::now() + endpoint::LIMIT;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        if Instant::now() >= until {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the server did not end");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// ACP-27: a turn signs a Vertex project in with bravebot's own Google sign-in wherever one is
+/// stored and with the Google Cloud CLI otherwise, and an unnamed state directory stores none, so
+/// the status is the CLI's standing. The regression it rejects: a second statement of the turn's
+/// choice that takes "nowhere to keep a sign-in" for one.
+#[cfg(unix)]
+#[test]
+fn a_vertex_default_with_no_state_directory_stands_as_the_cli_does() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let home = project("acp-nowhere-home");
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    // A checkout of its own beside `bin`, since no program inside the checkout the server starts
+    // in is run.
+    std::fs::create_dir_all(home.join("work/.git")).unwrap();
+    let gcloud = home.join("bin/gcloud");
+    std::fs::write(&gcloud, "#!/bin/sh\nprintf token-marker\n").unwrap();
+    std::fs::set_permissions(&gcloud, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = home.join("settings.json");
+    std::fs::write(
+        &settings,
+        json!({
+            "model": "google-vertex/model-marker",
+            "provider": {"google-vertex": {
+                "options": {"project": "example-project-1", "location": "us-east5"},
+                "models": {"model-marker": {}},
+            }},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot-acp"))
+        .args(["--settings", settings.to_str().unwrap()])
+        .current_dir(home.join("work"))
+        .env_clear()
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", home.join("bin").display()),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for (id, method, params) in [
+        (1, "initialize", json!({"protocolVersion": 1})),
+        (2, "auth/status", json!({})),
+    ] {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+        )
+        .unwrap();
+    }
+    let written = messages_of(&mut child);
+    let answered = answer_within(&written, 2);
+    drop(stdin);
+    assert!(ended_within(child).success());
+    assert_eq!(answered["result"]["state"], "authenticated", "{answered}");
+}
+
+/// ACP-27 with SANDBOX-30: `bravebot-acp` asks the `aws` and the `gcloud` outside the checkout it
+/// was started in, not ones in a `bin` of that checkout that is first on `PATH`.
+#[cfg(unix)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a scratch directory that is not there needs no removing"
+)]
+#[test]
+fn the_binary_starts_no_cli_from_the_checkout_it_runs_in() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let home = project("acp-planted-home");
+    let _ = std::fs::remove_dir_all(&home);
+    let work = home.join("work");
+    let here = work.join("sub");
+    std::fs::create_dir_all(work.join(".git")).unwrap();
+    std::fs::create_dir_all(&here).unwrap();
+    std::fs::create_dir_all(home.join(".bravebot")).unwrap();
+    let program = |directory: &Path, name: &str, body: String| {
+        std::fs::create_dir_all(directory).unwrap();
+        let path = directory.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let marker = |name: &str| home.join(name);
+    for name in ["aws", "gcloud"] {
+        for (directory, which) in [(&work, "planted"), (&home, "installed")] {
+            program(
+                &directory.join("bin"),
+                name,
+                format!(
+                    "printf x >> '{}'; exit 255",
+                    marker(&format!("{which}-{name}")).display()
+                ),
+            );
+        }
+    }
+    let settings = home.join("settings.json");
+    std::fs::write(
+        &settings,
+        json!({"provider": {
+            "amazon-bedrock": {"options": {"region": "us-west-2", "profile": "work"}},
+            "google-vertex": {"options": {"project": "example-project-1", "location": "us-east5"}},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot-acp"))
+        .args(["--settings", settings.to_str().unwrap()])
+        .current_dir(&here)
+        .env_clear()
+        .env("HOME", &home)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}:/usr/bin:/bin",
+                work.join("bin").display(),
+                home.join("bin").display()
+            ),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for (id, method, params) in [
+        (1, "initialize", json!({"protocolVersion": 1})),
+        (2, "auth/status", json!({})),
+    ] {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+        )
+        .unwrap();
+    }
+    let written = messages_of(&mut child);
+    let answered = answer_within(&written, 2);
+    drop(stdin);
+    assert!(ended_within(child).success());
+    assert!(answered["result"]["state"].is_string(), "{answered}");
+    for name in ["aws", "gcloud"] {
+        assert!(
+            !marker(&format!("planted-{name}")).exists(),
+            "the {name} in the checkout was started"
+        );
+        assert!(
+            marker(&format!("installed-{name}")).exists(),
+            "no {name} was asked: {answered}"
+        );
+    }
+}
+
+/// ACP-27: no CLI is started before `auth/status` is sent, and one that has not answered is not
+/// started again beside itself. The regressions it rejects: readings starting at `initialize`, and
+/// each `auth/status` leaving one more hung `aws` or `gcloud` behind.
+#[cfg(unix)]
+#[test]
+fn a_hung_cli_is_not_started_again() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let home = project("acp-started-once-home");
+    let _removed = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    std::fs::create_dir_all(home.join(".bravebot")).unwrap();
+    // A checkout of its own beside `bin`, since no program inside the checkout the server starts
+    // in is run.
+    std::fs::create_dir_all(home.join("work/.git")).unwrap();
+    for name in ["aws", "gcloud"] {
+        let path = home.join("bin").join(name);
+        let started = home.join(format!("started-{name}"));
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\nprintf x >> '{}'\nexec sleep 60\n",
+                started.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let settings = home.join("settings.json");
+    std::fs::write(
+        &settings,
+        json!({"provider": {
+            "amazon-bedrock": {"options": {"region": "us-west-2", "profile": "work"}},
+            "google-vertex": {"options": {"project": "example-project-1", "location": "us-east5"}},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot-acp"))
+        .args(["--settings", settings.to_str().unwrap()])
+        .current_dir(home.join("work"))
+        .env_clear()
+        .env("HOME", &home)
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", home.join("bin").display()),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let written = messages_of(&mut child);
+    let mut ask = |id: u64, method: &str, params: Value| {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+        )
+        .unwrap();
+        answer_within(&written, id)
+    };
+    let started = |name: &str| {
+        std::fs::read_to_string(home.join(format!("started-{name}"))).unwrap_or_default()
+    };
+    ask(1, "initialize", json!({"protocolVersion": 1}));
+    // Time for a program started at `initialize` to have said so.
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!((started("aws"), started("gcloud")), Default::default());
+    for id in [2, 3] {
+        let answered = ask(id, "auth/status", json!({}));
+        assert!(answered["result"]["state"].is_string(), "{answered}");
+    }
+    drop(ask);
+    drop(stdin);
+    assert!(ended_within(child).success());
+    assert_eq!(
+        (started("aws").as_str(), started("gcloud").as_str()),
+        ("x", "x")
+    );
+}
+
+/// ACP-27: a change is told once to the connection, however many sessions are open, and names
+/// none of them.
+#[test]
+fn a_change_is_told_to_the_connection_and_not_to_each_session() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let settings = marked_gateway("sessions", json!("key-marker"));
+    let mut editor = watching(Some(settings.clone()));
+    initialize_with(&mut editor, json!({}));
+    assert_eq!(status(&mut editor)["state"], "authenticated");
+    editor.session(&project("status-first"));
+    editor.session(&project("status-second"));
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+
+    let keyless = marked_gateway("sessions-keyless", Value::Null);
+    std::fs::rename(keyless, &settings).unwrap();
+    let update = editor.next_update();
+    assert_eq!(
+        update["params"],
+        json!({"state": "not_required", "accounts": []})
+    );
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+}
+
+/// ACP-27: an `aws` that does not answer holds up neither the requests behind the status nor the
+/// end of the connection, and its account is `unknown`, not signed out.
+#[cfg(unix)]
+#[test]
+fn an_aws_that_does_not_answer_holds_up_nothing() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Child, ChildStdin, Command, Stdio};
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let home = project("acp-hung-home");
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    std::fs::create_dir_all(home.join(".bravebot")).unwrap();
+    // A checkout of its own beside `bin`, since no program inside the checkout the server starts
+    // in is run.
+    std::fs::create_dir_all(home.join("work/.git")).unwrap();
+    let aws = home.join("bin/aws");
+    std::fs::write(&aws, "#!/bin/sh\nexec sleep 20\n").unwrap();
+    std::fs::set_permissions(&aws, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = home.join("settings.json");
+    std::fs::write(
+        &settings,
+        json!({
+            "model": "bedrock-model-marker",
+            "env": {
+                "BRAVEBOT_USE_BEDROCK": "1",
+                "AWS_REGION": "us-west-2",
+                "ANTHROPIC_MODEL": "bedrock-model-marker",
+                "ANTHROPIC_DEFAULT_OPUS_MODEL": "bedrock-model-marker",
+            },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let start = |messages: &[Value]| -> (Child, ChildStdin, mpsc::Receiver<Value>) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot-acp"))
+            .args(["--settings", settings.to_str().unwrap()])
+            .current_dir(home.join("work"))
+            .env_clear()
+            .env("HOME", &home)
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", home.join("bin").display()),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        for message in messages {
+            writeln!(stdin, "{message}").unwrap();
+        }
+        let written = messages_of(&mut child);
+        (child, stdin, written)
+    };
+    let request = |id: u64, method: &str, params: Value| json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+    let opening = [
+        request(1, "initialize", json!({"protocolVersion": 1})),
+        request(2, "auth/status", json!({})),
+        request(3, "no/such_method", json!({})),
+    ];
+    let next =
+        |written: &mpsc::Receiver<Value>| written.recv_timeout(Duration::from_secs(15)).unwrap();
+
+    let (child, stdin, written) = start(&opening);
+    assert_eq!(next(&written)["id"], 1);
+    // The request behind the status is answered while `aws` is still being waited for.
+    assert_eq!(next(&written)["id"], 3);
+    let answered = next(&written);
+    assert_eq!(answered["id"], 2);
+    assert_eq!(
+        answered["result"],
+        json!({"state": "unknown", "accounts": []})
+    );
+    drop(stdin);
+    assert!(ended_within(child).success());
+
+    let began = Instant::now();
+    let (child, stdin, written) = start(&opening);
+    drop(stdin);
+    assert!(ended_within(child).success());
+    // Well under the five seconds `aws` is given.
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        began.elapsed()
+    );
+    let answered = answer_within(&written, 2);
+    assert_eq!(answered["result"]["state"], "unknown", "{answered}");
+
+    // An editor that goes at once is still told what an `aws` answering within a second says.
+    std::fs::write(
+        &aws,
+        concat!(
+            "#!/bin/sh\nsleep 0.3\nprintf '{\"Version\":1,\"AccessKeyId\":\"id-marker\",",
+            "\"SecretAccessKey\":\"secret-marker\",\"SessionToken\":\"token-marker\",",
+            "\"Expiration\":\"2099-01-01T00:00:00Z\"}'\n"
+        ),
+    )
+    .unwrap();
+    let (child, stdin, written) = start(&opening);
+    drop(stdin);
+    assert!(ended_within(child).success());
+    let answered = answer_within(&written, 2);
+    assert_eq!(answered["result"]["state"], "authenticated", "{answered}");
+}
+
 #[test]
 fn the_agent_advertises_what_it_carries_and_nothing_more() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let (sent, written) = mpsc::channel();
     let mut editor = Editor {
         acp: Acp::new(
@@ -1609,6 +2405,9 @@ fn a_block_that_could_only_be_carried_as_words_is_refused() {
 fn the_binary_writes_only_protocol_messages_to_stdout() {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let home = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/test-scratch")
         .join("acp-binary-home");
@@ -3639,6 +4438,9 @@ fn written_for(editor: &mut Editor, line: &Value) -> Vec<Value> {
 /// `result` sent beside the error; an id that is no id echoed back; and a dropped line answered.
 #[test]
 fn a_bad_envelope_is_answered_only_where_the_line_is_a_request() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let mut editor = offering(&[]);
     let init = |id: Value| {
         json!({"jsonrpc": "2.0", "id": id, "method": "initialize",
@@ -4045,6 +4847,9 @@ fn keyed_result(stop: &str, message: &str) -> Value {
 /// ACP-26. The agent says it reads keys, and still speaks version 1 to a client that offers 2.
 #[test]
 fn the_agent_advertises_prompt_keys_on_version_one() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let (sent, written) = mpsc::channel();
     let mut editor = Editor {
         acp: Acp::new(

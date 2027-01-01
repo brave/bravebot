@@ -123,7 +123,7 @@ pub(crate) fn held_of(loaded: &Result<Option<Account>, AccountError>) -> Held {
 
 /// Whether a Google sign-in of the program's own is stored, which is when the Google Cloud CLI is
 /// not what signs a turn in.
-pub(crate) fn holds_account() -> bool {
+pub fn holds_account() -> bool {
     held_of(&Account::load()) != Held::NotStored
 }
 

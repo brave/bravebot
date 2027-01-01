@@ -12,6 +12,7 @@ governs:
   - crates/ui-bridge/src/acp_envelope.rs
   - crates/ui-bridge/src/acp_form.rs
   - crates/ui-bridge/src/acp_keys.rs
+  - crates/ui-bridge/src/acp_status.rs
   - crates/agent/src/sign_in.rs
   - crates/cli/src/acp.rs
 documented-by: docs/website/docs/using/editors.md
@@ -58,6 +59,8 @@ with which it puts the planner's own questions to the editor as forms ([ACP-16](
 `session.compaction` and `session.notices` ([ACP-17](#ACP-17)); `session.agents`
 ([ACP-22](#ACP-22)); and `auth.terminal`, which decides how the sign-in methods are offered
 ([ACP-15](#ACP-15)).
+It advertises `auth.status`, and tells an editor whether signing in is needed with `auth/status` and
+`auth/status_update` ([ACP-27](#ACP-27)).
 
 The first prompt of a launch that is reporting crashes is preceded by one message of the session
 saying so, as [CRASH-12](crash-reports.md#CRASH-12) has it. It is a notification like any other
@@ -911,8 +914,10 @@ effect, and the prompt ends with the stop reason `cancelled`. At the trust quest
 and no turn starts. The session takes its next prompt as usual.
 
 Ids are compared as JSON values, so the number `3` and the string `"3"` are two ids. Only the ids of
-waiting prompts are compared: every other request of the editor's is answered before the next line is
-read, and the ids of the questions the agent puts are a separate set. A notification that names no
+waiting prompts are compared, a prompt waiting as a retry under an idempotency key among them. An
+`auth/status` is answered later too, and a cancel naming it does nothing. Every other request of the
+editor's is answered before the next line is read, and the ids of the questions the agent puts are a
+separate set. A notification that names no
 waiting prompt, or has no `requestId`, does nothing and is answered with nothing. Where two sessions
 wait on prompts of the same id, both are stopped.
 
@@ -963,6 +968,7 @@ member the table does not name is not checked, so `_meta` and other additions pa
 |---|---|---|---|
 | `initialize` | request | `protocolVersion` integer | `clientCapabilities` object |
 | `authenticate` | request | `methodId` string | |
+| `auth/status` | request | | |
 | `session/new` | request | `cwd` string | `mcpServers` list, `additionalDirectories` list |
 | `session/set_mode` | request | `sessionId`, `modeId` strings | |
 | `session/set_config_option` | request | `sessionId`, `configId`, `value` strings | |
@@ -1077,3 +1083,85 @@ reaches the model.
 `verified-by: bravebot_ui_bridge::acp::a_key_is_spent_only_by_a_prompt_its_session_took`
 `verified-by: bravebot_ui_bridge::acp_keys::a_new_key_past_the_limit_is_refused_and_no_record_is_dropped`
 `verified-by: bravebot_ui_bridge::acp_keys::a_prompt_with_its_members_in_another_order_is_the_same_prompt`
+
+<a id="ACP-27"></a>
+### ACP-27: an editor is told whether signing in is needed, in fixed words, and again when that changes
+
+`initialize` advertises `agentCapabilities.auth.status`, set to `{}`, whether or not the launcher
+offers a way to sign in. It is the stable `auth/status` and `auth/status_update` of ACP version 1,
+so the protocol version stays 1 and nothing is negotiated.
+
+**The answer.** `auth/status` is a request with no parameters. It writes nothing, opens no session
+and is never answered with the authentication error. The result, and the `params` of an
+`auth/status_update`, are one complete snapshot:
+`{"state": ..., "accounts": [{"label": ..., "active": ...}]}`. Neither names a session.
+
+**`state`** is about the default model under the person's own settings, or the file `--settings`
+names, and no project's. What serves that model is decided as a session's start decides it
+([backends.md](backends.md)).
+
+| What serves the default model | `state` |
+|---|---|
+| a way that is signed in: a key, an account, an AWS session or API key, a Google token | `authenticated` |
+| a way that is not signed in, or has lapsed | `unauthenticated` |
+| a gateway that lists no key, or an endpoint that is not Brave's | `not_required` |
+| a model of Brave's with no premium key | `not_required` |
+| a model whose service is not configured, or Bedrock with no model named | `unauthenticated` |
+| a way that cannot be read or did not answer, a refused model, or a configuration that cannot be read | `unknown` |
+
+The fourth row is not `unauthenticated`: a turn an editor sends in that state goes to the free
+endpoint.
+
+**`accounts`** holds one entry for each way that is signed in, however many AWS accounts or gateway
+keys it has. `label` is the name the way's authentication method has ([ACP-15](#ACP-15)), from the
+catalog. `active` is true on the way serving the default model. Importing is not a way of its own,
+and a gateway that needs no key is not listed.
+
+**What is not in it.** Both messages are built from those four states, the catalog's names and a
+boolean. No key, token, expiry, account or profile name, gateway id, address, model name, error
+text or anything a program printed is held where they are built, so no planner text, file content
+or service response can reach them.
+
+**When it is read.** One thread for the connection reads the standings, so a slow check holds up no
+other request. Nothing is read and no CLI is started until the editor first sends `auth/status`. From then, every
+10 seconds it reads what is held in files and the environment. Every 60 seconds, on each `auth/status` and after
+an `authenticate`, it also asks the AWS and Google Cloud CLIs, each AWS profile for up to 5
+seconds and afresh, not from an export kept earlier. Between those, such a way stands as its CLI
+last said. A `gcloud` that has not answered is not started again beside itself.
+
+**When an update is sent.** `auth/status_update` is sent once when a snapshot differs from the last
+one the editor was answered or sent. Several changes between two
+readings are one update, and requests and wakes waiting together are served by one reading. Nothing
+is sent for an unchanged snapshot.
+
+**The end.** When the input ends, a waiting `auth/status` is given up to a second, then answered
+`unknown` with no accounts, and no update follows.
+
+**Which programs run.** `bravebot-acp` leaves the directory it was started in, and the checkout
+holding it, out of program lookup before it reads a line
+([sandboxing.md](sandboxing.md)), as `bravebot acp` does, so the `aws` asked is not one a
+checkout holds.
+
+`verified-by: bravebot_ui_bridge::acp::the_agent_advertises_the_authentication_status`
+`verified-by: bravebot_ui_bridge::acp::auth_status_reads_and_writes_nothing`
+`verified-by: bravebot_ui_bridge::acp::a_sign_in_made_outside_the_connection_is_told_once`
+`verified-by: bravebot_ui_bridge::acp::a_change_is_told_to_the_connection_and_not_to_each_session`
+`verified-by: bravebot_ui_bridge::acp::a_gateway_is_listed_by_a_fixed_label_and_nothing_it_holds`
+`verified-by: bravebot_ui_bridge::acp::a_session_in_a_project_does_not_change_the_status`
+`verified-by: bravebot_ui_bridge::acp::an_aws_that_does_not_answer_holds_up_nothing`
+`verified-by: bravebot_ui_bridge::acp::an_editor_that_goes_is_answered_and_told_nothing_more`
+`verified-by: bravebot_ui_bridge::acp::the_binary_starts_no_cli_from_the_checkout_it_runs_in`
+`verified-by: bravebot_ui_bridge::acp::a_hung_cli_is_not_started_again`
+`verified-by: bravebot_ui_bridge::acp::a_vertex_default_with_no_state_directory_stands_as_the_cli_does`
+`verified-by: bravebot_ui_bridge::acp::an_editor_that_never_asks_is_told_nothing`
+`verified-by: bravebot_ui_bridge::acp::authenticate_starts_no_reading_for_an_editor_that_never_asked`
+`verified-by: bravebot_ui_bridge::acp_status::each_standing_is_one_fixed_class`
+`verified-by: bravebot_ui_bridge::acp_status::the_state_is_that_of_the_way_serving_the_default_model`
+`verified-by: bravebot_ui_bridge::acp_status::accounts_are_the_signed_in_ways_once_each_under_fixed_labels`
+`verified-by: bravebot_ui_bridge::acp_status::the_account_serving_the_default_model_is_the_one_marked_active`
+`verified-by: bravebot_ui_bridge::acp_status::a_way_not_asked_about_stands_as_the_cli_last_said`
+`verified-by: bravebot_ui_bridge::acp_status::a_tick_asks_no_cli_until_the_longer_period_has_passed`
+`verified-by: bravebot_ui_bridge::acp_status::wakes_waiting_together_are_served_by_one_reading`
+`verified-by: bravebot_ui_bridge::acp_status::a_lapsed_or_unreadable_way_is_not_listed`
+`verified-by: bravebot_cli::acp::acp_tells_an_idle_editor_of_a_key_stored_from_outside`
+`verified-by: bravebot_cli::acp::acp_reports_an_aws_session_and_says_when_authenticate_finds_it_lapsed`

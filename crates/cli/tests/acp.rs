@@ -730,3 +730,176 @@ fn acp_ending_its_input_with_a_question_waiting_writes_nothing_and_exits() {
         "a session was still working when the program ended: {stderr}"
     );
 }
+
+/// The variables that make a process one of a build that reaches Brave's backend, and nothing of
+/// the person's who runs the suite.
+fn brave_environment(command: &mut Command, path: &str) {
+    command
+        .env("PATH", path)
+        .env("SERVICES_KEY_AICHAT", "a-services-key")
+        .env("BRAVE_SERVICES_KEY_ID", "a-key-id")
+        .env("BRAVE_AI_CHAT_ENDPOINT", "https://ai-chat.bsg.brave.com")
+        .env(
+            "BRAVE_AI_CHAT_PREMIUM_ENDPOINT",
+            "https://ai-chat-premium.bsg.brave.com",
+        )
+        .env("BRAVEBOT_USAGE_PING", "0");
+}
+
+fn initialize(editor: &mut Editor) -> Value {
+    let id = editor.request("initialize", json!({"protocolVersion": 1}));
+    editor.response(id)["result"].clone()
+}
+
+fn auth_status(editor: &mut Editor) -> Value {
+    let id = editor.request("auth/status", json!({}));
+    editor.response(id)["result"].clone()
+}
+
+fn updates(editor: &Editor) -> Vec<Value> {
+    editor
+        .seen
+        .iter()
+        .filter(|message| message["method"] == "auth/status_update")
+        .map(|message| message["params"].clone())
+        .collect()
+}
+
+/// ACP-27 over the process: a key stored from outside while the editor is idle is told once, by
+/// the launcher's own polling, and neither the key nor anything else the process holds is in any
+/// message.
+#[test]
+fn acp_tells_an_idle_editor_of_a_key_stored_from_outside() {
+    const KEY: &str = "placeholder-brave-key-marker";
+    let (home, project) = scratch("status-key");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bravebot"));
+    command.env_clear().arg("acp");
+    let mut command = in_home(command, &home, &project);
+    brave_environment(&mut command, "/usr/bin:/bin");
+    let mut editor = Editor::start(command);
+    let result = initialize(&mut editor);
+    assert_eq!(result["agentCapabilities"]["auth"], json!({"status": {}}));
+    let before = auth_status(&mut editor);
+    assert_eq!(before, json!({"state": "not_required", "accounts": []}));
+
+    bravebot_agent::key_entry::store_brave_key(
+        &home.join(".bravebot"),
+        &bravebot_config::Secret::new(KEY.to_string()),
+    )
+    .unwrap();
+    let update = editor.until(|message| message["method"] == "auth/status_update");
+    assert_eq!(
+        update["params"],
+        json!({"state": "authenticated",
+            "accounts": [{"label": "Brave premium service", "active": true}]})
+    );
+    // A second request after the update, so that a second update would have been read by now.
+    assert_eq!(auth_status(&mut editor), update["params"]);
+    assert_eq!(updates(&editor), [update["params"].clone()]);
+    let said = format!("{:?}", editor.seen);
+    let (status, rest, stderr) = editor.finish();
+    assert!(status.success(), "{status}: {stderr}");
+    assert!(rest.is_empty(), "{rest:?}");
+    for secret in [KEY, "a-services-key", "a-key-id", "marker"] {
+        assert!(!said.contains(secret), "{secret}: {said}");
+    }
+}
+
+/// ACP-27 over the process: the AWS account serving the default model is asked of the `aws`
+/// installed outside the checkout and not of one in it (SANDBOX-30), nothing that program prints is
+/// in any message, and a session that lapses is told after `authenticate` without waiting for the
+/// next period.
+#[cfg(unix)]
+#[test]
+fn acp_reports_an_aws_session_and_says_when_authenticate_finds_it_lapsed() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, project) = scratch("status-aws");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    let here = project.join("sub");
+    std::fs::create_dir_all(&here).unwrap();
+    let program = |directory: &Path, body: &str| {
+        std::fs::create_dir_all(directory).unwrap();
+        let path = directory.join("aws");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let installed = home.join("bin");
+    program(
+        &installed,
+        r#"case "$1 $2" in
+  "configure list-profiles") printf 'work\n' ;;
+  "configure export-credentials")
+    if [ -e "$HOME/aws-signed-in" ]; then
+      printf '{"Version":1,"AccessKeyId":"id-marker","SecretAccessKey":"secret-marker","SessionToken":"token-marker","Expiration":"2099-01-01T00:00:00Z"}'
+    else
+      echo stderr-marker >&2
+      exit 255
+    fi ;;
+  *) exit 2 ;;
+esac"#,
+    );
+    let planted = home.join("planted-aws");
+    program(
+        &project.join("bin"),
+        &format!("printf x >> '{}'; exit 255", planted.display()),
+    );
+    std::fs::write(home.join("aws-signed-in"), "").unwrap();
+    let settings = home.join("acp-settings.json");
+    std::fs::write(&settings, r#"{"model": "opus"}"#).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bravebot"));
+    command
+        .env_clear()
+        .args(["acp", "--settings", settings.to_str().unwrap()]);
+    let mut command = in_home(command, &home, &project);
+    command.current_dir(&here);
+    brave_environment(
+        &mut command,
+        &format!(
+            "{}:{}:/usr/bin:/bin",
+            project.join("bin").display(),
+            installed.display()
+        ),
+    );
+    command
+        .env("BRAVEBOT_USE_BEDROCK", "1")
+        .env("AWS_REGION", "us-east-1")
+        .env("AWS_PROFILE", "work")
+        .env("ANTHROPIC_DEFAULT_OPUS_MODEL", "arn-marker");
+    let mut editor = Editor::start(command);
+    initialize(&mut editor);
+    let signed_in = auth_status(&mut editor);
+    assert_eq!(
+        signed_in,
+        json!({"state": "authenticated",
+            "accounts": [{"label": "Amazon Bedrock", "active": true}]})
+    );
+
+    std::fs::remove_file(home.join("aws-signed-in")).unwrap();
+    let asked = Instant::now();
+    let id = editor.request("authenticate", json!({"methodId": "bedrock"}));
+    assert_eq!(editor.response(id)["error"]["code"], -32000);
+    let update = editor.until(|message| message["method"] == "auth/status_update");
+    assert_eq!(
+        update["params"],
+        json!({"state": "unauthenticated", "accounts": []})
+    );
+    // The CLI is otherwise asked once a minute.
+    assert!(asked.elapsed() < Duration::from_secs(30));
+
+    // Sign in again, so that the next reading keeps an export, then sign out and send only
+    // `auth/status`. `authenticate` drops a kept export itself, so it cannot show that the
+    // reading does.
+    std::fs::write(home.join("aws-signed-in"), "").unwrap();
+    assert_eq!(auth_status(&mut editor), signed_in);
+    std::fs::remove_file(home.join("aws-signed-in")).unwrap();
+    assert_eq!(
+        auth_status(&mut editor),
+        json!({"state": "unauthenticated", "accounts": []})
+    );
+
+    let said = format!("{:?}", editor.seen);
+    let (status, _, stderr) = editor.finish();
+    assert!(status.success(), "{status}: {stderr}");
+    assert!(!planted.exists(), "the aws in the checkout was started");
+    assert!(!said.contains("marker"), "{said}");
+}

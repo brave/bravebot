@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// How long each AWS account's session is asked about before its row says it did not answer.
-const BEDROCK_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const BEDROCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What a session in `project` reads, under the settings file the window selected.
 fn config(project: Option<&Path>, selected: Option<&Path>) -> Result<Config, ConfigError> {
@@ -60,7 +60,7 @@ pub(crate) fn list(project: Option<&Path>, selected: Option<&Path>) -> Result<Va
 
 /// What a listing reads for a session in `project` under the settings file `selected`: the settings
 /// layers the session reads, and the rest from the process and the state directory.
-fn read_inputs(
+pub(crate) fn read_inputs(
     project: Option<&Path>,
     selected: Option<&Path>,
     bedrock: BedrockCheck,
@@ -85,7 +85,7 @@ fn read_inputs(
 /// not signed in. Only the answer leaves here: no row, key or account's identity does.
 pub(crate) fn signed_in(way: bravebot_agent::sign_in::Way, selected: Option<&Path>) -> bool {
     accounts::signed_in(way, || {
-        read_inputs(
+        let mut inputs = read_inputs(
             None,
             selected,
             BedrockCheck::Check {
@@ -94,7 +94,10 @@ pub(crate) fn signed_in(way: bravebot_agent::sign_in::Way, selected: Option<&Pat
             GoogleCheck::Check {
                 timeout: accounts::GOOGLE_STATUS_WAIT,
             },
-        )
+        );
+        // This process may have kept an export from before a sign-out made elsewhere.
+        inputs.session = Arc::new(bravebot_agent::backend::Backend::session_now_of);
+        inputs
     })
     .unwrap_or(false)
 }

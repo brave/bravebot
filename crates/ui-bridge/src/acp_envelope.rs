@@ -16,6 +16,7 @@ const INVALID_PARAMS: i64 = -32602;
 pub(crate) enum Call {
     Initialize,
     Authenticate,
+    AuthStatus,
     NewSession,
     SetMode,
     SetConfigOption,
@@ -101,6 +102,7 @@ const REQUESTS: &[(&str, Call, &[Param])] = &[
         Call::Authenticate,
         &[required("methodId", Kind::Text)],
     ),
+    ("auth/status", Call::AuthStatus, &[]),
     (
         "session/new",
         Call::NewSession,
@@ -478,6 +480,7 @@ mod tests {
                 json!({"protocolVersion": 1, "clientCapabilities": {}}),
             ),
             ("authenticate", json!({"methodId": "brave"})),
+            ("auth/status", json!({})),
             (
                 "session/new",
                 json!({"cwd": "/p", "mcpServers": [], "additionalDirectories": []}),

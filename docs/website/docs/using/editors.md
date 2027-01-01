@@ -100,6 +100,26 @@ and waits up to 5 seconds, and the `google` check waits up to 20 seconds for the
 agent does not read the editor's other messages while it waits, so the editor sees no answer until the
 check ends.
 
+## What an editor is told about signing in
+
+An editor can ask whether signing in is needed, and is told again when that changes, whichever of
+`bravebot acp` and `bravebot-acp` it starts. The answer is about your default model, under your own
+settings or the file `--settings` names:
+
+- **authenticated**: what serves the model is signed in.
+- **unauthenticated**: it is not, or the sign-in has lapsed.
+- **not_required**: the model needs no sign-in, such as a local server with no key, or a Brave
+  model with no premium key, where a prompt goes to the free service.
+- **unknown**: it could not be told, for example because the AWS CLI did not answer.
+
+With it comes a list of the ways that are signed in, by name, saying which one serves the default
+model. It holds no key, token, expiry, account or profile name, address or model name.
+
+A change you make elsewhere, such as `bravebot auth login` in a terminal, reaches an idle editor in
+about 10 seconds. An AWS or Google Cloud session is asked about once a minute, so one that lapses
+can take that long. Nothing is checked until the editor first asks. From then, while it stays
+connected, `aws` or `gcloud` runs once a minute where your settings use them.
+
 ## Crash reports
 
 Both programs send a crash report to Brave the next time they start after a panic, unless you turned

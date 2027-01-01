@@ -16,6 +16,7 @@
 use crate::acp_envelope::{self, Call, Line, Notice};
 use crate::acp_form::Field;
 use crate::acp_keys::{self, Earlier, Outcome, Prompts};
+use crate::acp_status::{self, Intervals, Snapshot};
 use crate::bridge::Bridge;
 use crate::protocol::{Event, Request};
 use bravebot_agent::diff::Change;
@@ -24,10 +25,15 @@ use bravebot_session::store::Effort;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::time::{Duration, Instant};
 
 /// Where a line of output goes. Called with the shared state locked, so it must not call back in.
 pub type Writer = Box<dyn FnMut(Value) + Send>;
+
+/// How long the end of a connection waits for an `auth/status` still being read. Enough for what is
+/// read from files, and far under what an AWS or Google Cloud CLI that does not answer takes.
+const STATUS_AT_END: Duration = Duration::from_secs(1);
 
 const INVALID_PARAMS: i64 = -32602;
 /// The code ACP gives an error that says the person has to authenticate first.
@@ -226,6 +232,45 @@ struct Shared {
     /// Whether the client advertised `elicitation.form` in `initialize`, which is whether the
     /// planner's own questions are put to it as forms (ACP-16). Nothing is assumed before then.
     forms: bool,
+    /// The last snapshot of the sign-ins the editor was answered or sent, or the first one read
+    /// where it has had neither (ACP-27). It is the connection's, and no session's.
+    status: Option<Snapshot>,
+    /// The ids of the `auth/status` requests waiting for a reading.
+    status_asked: Vec<Value>,
+    /// The editor has gone, so nothing more about the sign-ins is sent.
+    gone: bool,
+}
+
+impl acp_status::Connection for Arc<Mutex<Shared>> {
+    fn waiting(&self) -> usize {
+        self.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .status_asked
+            .len()
+    }
+
+    fn publish(&self, snapshot: Snapshot, answering: usize) -> bool {
+        let mut shared = self
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if shared.gone {
+            return false;
+        }
+        if answering > 0 {
+            let ids: Vec<Value> = shared.status_asked.drain(..answering).collect();
+            for id in ids {
+                shared.reply(id, Ok(snapshot.wire()));
+            }
+        } else if shared.status.as_ref().is_some_and(|held| *held != snapshot) {
+            shared.send(json!({
+                "jsonrpc": "2.0",
+                "method": "auth/status_update",
+                "params": snapshot.wire(),
+            }));
+        }
+        shared.status = Some(snapshot);
+        true
+    }
 }
 
 impl Shared {
@@ -375,6 +420,10 @@ pub struct Acp {
     /// The sign-in ways the launcher can run, which `initialize` offers as authentication methods
     /// and `authenticate` accepts (ACP-15). None for a launcher that has no entry point for them.
     sign_in: Vec<Way>,
+    /// Wakes the thread that reads the sign-ins (ACP-27), once `initialize` or `auth/status` has
+    /// started it. Dropped with this server, which ends it.
+    status_wake: Option<mpsc::Sender<()>>,
+    status_intervals: Intervals,
 }
 
 impl Acp {
@@ -397,6 +446,9 @@ impl Acp {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         // A home-only key: no checkout's file is read for it, so no project is passed.
         let slash_commands = crate::settings::layers(None, settings.as_deref()).slash_commands();
@@ -415,7 +467,35 @@ impl Acp {
             slash_commands,
             settings: named_settings,
             sign_in: Vec::new(),
+            status_wake: None,
+            status_intervals: Intervals::default(),
         }
+    }
+
+    /// Read the sign-ins this often rather than at the usual periods (ACP-27): `local` for what
+    /// is read without running a program, `cli` for asking the AWS and Google Cloud CLIs. For
+    /// tests, which cannot wait the usual ten seconds.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn checking_sign_ins_every(mut self, local: Duration, cli: Duration) -> Self {
+        self.status_intervals = Intervals { local, cli };
+        self
+    }
+
+    /// Start the thread that reads the sign-ins, or wake the one that is running.
+    fn watch_sign_ins(&mut self) {
+        if let Some(wake) = &self.status_wake {
+            // The thread ends only with this server, so there is always somebody to wake.
+            #[expect(clippy::let_underscore_must_use, reason = "the send cannot fail here")]
+            let _ = wake.send(());
+            return;
+        }
+        let (wake, woken) = mpsc::channel();
+        let shared = Arc::clone(&self.shared);
+        let settings = self.settings.clone();
+        let intervals = self.status_intervals;
+        std::thread::spawn(move || acp_status::watch(settings, intervals, &woken, &shared));
+        self.status_wake = Some(wake);
     }
 
     /// Offer `ways` as authentication methods. Only a launcher whose own command runs
@@ -429,6 +509,19 @@ impl Acp {
     /// The editor has gone: close every session and wait up to `limit` for the work still running
     /// for them, a `session-ended` hook included. Returns whether it had all ended.
     pub fn finish(&mut self, limit: std::time::Duration) -> bool {
+        // A CLI still being asked about a sign-in is not waited for (ACP-27).
+        let until = Instant::now() + STATUS_AT_END.min(limit);
+        while !self.lock().status_asked.is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        {
+            let mut shared = self.lock();
+            for id in std::mem::take(&mut shared.status_asked) {
+                shared.reply(id, Ok(Snapshot::unread().wire()));
+            }
+            shared.gone = true;
+        }
+        self.status_wake = None;
         self.bridge.shut_down(limit)
     }
 
@@ -479,6 +572,12 @@ impl Acp {
         let outcome = match call {
             Call::Initialize => Ok(self.initialize(&params)),
             Call::Authenticate => self.authenticate(&params),
+            Call::AuthStatus => {
+                // Answered by the thread that reads the sign-ins, once it has read them.
+                self.lock().status_asked.push(id);
+                self.watch_sign_ins();
+                return;
+            }
             Call::NewSession => self.new_session(&params),
             Call::SetMode => self.set_mode(&params),
             Call::SetConfigOption => self.set_config_option(&params),
@@ -506,6 +605,12 @@ impl Acp {
                     "availableCommands": available_commands(),
                 }),
             );
+        }
+        drop(shared);
+        // A sign-in just run is read without waiting for the next one. Nothing is read, and no
+        // CLI started, for an editor that has not sent `auth/status` (ACP-27).
+        if call == Call::Authenticate && self.status_wake.is_some() {
+            self.watch_sign_ins();
         }
     }
 
@@ -1092,6 +1197,7 @@ fn initialized(params: &Value, sign_in: &[Way]) -> Value {
             "promptCapabilities": { "image": true, "audio": false, "embeddedContext": false },
             "mcpCapabilities": { "http": false, "sse": false },
             "sessionCapabilities": { "additionalDirectories": {} },
+            "auth": { "status": {} },
             "_meta": { "bravebot/promptIdempotency": true },
         },
         "agentInfo": {
@@ -3778,6 +3884,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         on_event(
             &shared,
@@ -3844,6 +3953,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         let rows = json!({ "rows": [
             { "content": "a", "status": "active" },
@@ -3876,6 +3988,9 @@ mod tests {
             next: 0,
             queued: Vec::new(),
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
             wants_compaction: false,
             wants_notices: false,
             wants_agents: false,
@@ -3907,6 +4022,9 @@ mod tests {
             next: 0,
             queued: Vec::new(),
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
             wants_compaction: false,
             wants_notices: false,
             wants_agents: false,
@@ -3942,6 +4060,9 @@ mod tests {
             next: 0,
             queued: Vec::new(),
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
             wants_compaction: false,
             wants_notices: false,
             wants_agents: false,
@@ -4166,6 +4287,9 @@ mod tests {
             next: 0,
             queued: Vec::new(),
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
             wants_compaction: false,
             wants_notices: false,
             wants_agents: false,
@@ -4219,6 +4343,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         let moved = |mode: &str| json!({ "permissionMode": mode });
         on_event(
@@ -4343,6 +4470,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         let data = json!({
             "call": 1,
@@ -4821,6 +4951,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         let started = json!({"call": 1, "verb": "Download", "target": "https://example.com/blob",
             "shownTarget": "https://example.com/blob"});
@@ -4867,6 +5000,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         (shared, written)
     }
@@ -5077,6 +5213,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         let event = |name: &'static str, call: Value, failed: bool| {
             let data = json!({"call": call, "verb": "Read", "target": "a.rs", "failed": failed});
@@ -5361,6 +5500,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         };
         question(
             &mut shared,
@@ -5417,6 +5559,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         };
         let request = bravebot_agent::confirm::PathRequest {
             path: "/opt/data".into(),
@@ -5485,6 +5630,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         };
         question(
             &mut shared,
@@ -5534,6 +5682,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         };
         question(
             &mut shared,
@@ -5565,6 +5716,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         };
         (shared, written)
     }
@@ -5744,6 +5898,9 @@ mod tests {
                 wants_notices: false,
                 wants_agents: false,
                 forms: false,
+                status: None,
+                status_asked: Vec::new(),
+                gone: false,
             }));
 
             on_event(&shared, Event::new("turn.error", "s", data));
@@ -5958,6 +6115,9 @@ mod tests {
             wants_notices,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         (shared, written)
     }
