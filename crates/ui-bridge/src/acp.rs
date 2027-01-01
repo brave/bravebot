@@ -15,6 +15,7 @@
 
 use crate::acp_envelope::{self, Call, Line, Notice};
 use crate::acp_form::Field;
+use crate::acp_keys::{self, Earlier, Outcome, Prompts};
 use crate::bridge::Bridge;
 use crate::protocol::{Event, Request};
 use bravebot_agent::diff::Change;
@@ -124,6 +125,8 @@ struct Session {
     next_compaction: u64,
     /// How many prompts this session has sent, which names the next one's `messageId`.
     sent: u64,
+    /// The prompts sent with an idempotency key, and how each ended (ACP-26).
+    keys: Prompts,
     /// What to tell the editor before the first prompt's answer: the file `--settings` named is read
     /// as a checkout's file (#2599), and each key the settings dropped or combined (BACKEND-36,
     /// RETRIEVE-23). Said once, because the editor does not know the session id until `session/new`
@@ -305,6 +308,13 @@ impl Shared {
         match outcome {
             Ok(result) => self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
             Err((code, message)) => self.reply_error(id, code, message, None),
+        }
+    }
+
+    fn reply_outcome(&mut self, id: Value, outcome: Outcome) {
+        match outcome {
+            Ok(result) => self.reply(id, Ok(result)),
+            Err((code, message, data)) => self.reply_error(id, code, message, data),
         }
     }
 
@@ -538,7 +548,8 @@ impl Acp {
         }
     }
 
-    /// `$/cancel_request` (ACP-24): stop every session whose waiting `session/prompt` has this id.
+    /// `$/cancel_request` (ACP-24): stop every session whose waiting `session/prompt`, or a retry
+    /// of it (ACP-26), has this id.
     /// Ids are compared as JSON values, so `3` and `"3"` are two ids, and a missing `requestId` is
     /// not `null`. The questions this side asks are numbered apart from the editor's requests, so
     /// their ids are not looked at.
@@ -550,7 +561,7 @@ impl Acp {
             .lock()
             .sessions
             .iter()
-            .filter(|(_, held)| held.prompt.as_ref() == Some(id))
+            .filter(|(_, held)| held.prompt.as_ref() == Some(id) || held.keys.waiting(id))
             .map(|(session, _)| session.clone())
             .collect();
         for session in named {
@@ -824,8 +835,10 @@ impl Acp {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let turn = match turn_params(&session, params.get("prompt")) {
-            Ok(turn) => turn,
+        let read = idempotency_key(params)
+            .and_then(|key| turn_params(&session, params.get("prompt")).map(|turn| (key, turn)));
+        let (key, turn) = match read {
+            Ok(read) => read,
             Err(message) => {
                 self.lock().reply(id, Err((INVALID_PARAMS, message)));
                 return;
@@ -837,6 +850,22 @@ impl Acp {
                 shared.reply(id, Err((INVALID_PARAMS, "unknown session".into())));
                 return;
             };
+            // A retry is settled before the running prompt is looked at, and before anything of
+            // the session is touched (ACP-26).
+            if let Some(key) = &key {
+                match held.keys.earlier(key, &params["prompt"], &id) {
+                    Earlier::New => {}
+                    Earlier::Waiting => return,
+                    Earlier::Answered(outcome) => {
+                        shared.reply_outcome(id, outcome);
+                        return;
+                    }
+                    Earlier::Refused(message) => {
+                        shared.reply(id, Err((INVALID_PARAMS, message)));
+                        return;
+                    }
+                }
+            }
             if held.prompt.is_some() {
                 shared.reply(
                     id,
@@ -858,8 +887,12 @@ impl Acp {
             // A new id for each prompt, made before a trust question can hold the turn back, so
             // the turn that question releases is sent under it too.
             held.sent += 1;
+            let message_id = format!("acp-{}", held.sent);
             if let Work::Turn(turn) = &mut work {
-                turn["messageId"] = json!(format!("acp-{}", held.sent));
+                turn["messageId"] = json!(message_id);
+            }
+            if let Some(key) = key {
+                held.keys.record(key, &params["prompt"], message_id);
             }
             let directory = held.directory.clone();
             for note in std::mem::take(&mut held.opening_notes) {
@@ -955,12 +988,8 @@ impl Acp {
         let Err(failure) = self.call("turn.send", turn) else {
             return;
         };
-        let mut shared = self.lock();
-        if let Some(held) = shared.sessions.get_mut(session)
-            && let Some(id) = held.prompt.take()
-        {
-            shared.reply(id, Err(failed(failure)));
-        }
+        let (code, message) = failed(failure);
+        end_prompt(&mut self.lock(), session, Err((code, message, None)));
     }
 
     /// The editor's answer to a question this side put.
@@ -1063,6 +1092,7 @@ fn initialized(params: &Value, sign_in: &[Way]) -> Value {
             "promptCapabilities": { "image": true, "audio": false, "embeddedContext": false },
             "mcpCapabilities": { "http": false, "sse": false },
             "sessionCapabilities": { "additionalDirectories": {} },
+            "_meta": { "bravebot/promptIdempotency": true },
         },
         "agentInfo": {
             "name": "bravebot",
@@ -1579,6 +1609,21 @@ fn turn_params(session: &str, blocks: Option<&Value>) -> Result<Value, String> {
     }))
 }
 
+/// The key a `session/prompt` carries in its `_meta` (ACP-26), if it carries one. No other member
+/// is read for one, a top-level `idempotencyKey` included, and nothing in the prompt is.
+fn idempotency_key(params: &Value) -> Result<Option<String>, String> {
+    let Some(value) = params.get("_meta").and_then(|meta| meta.get(acp_keys::KEY)) else {
+        return Ok(None);
+    };
+    crate::wire::message_id(Some(value)).map(Some).map_err(|_| {
+        format!(
+            "`_meta[\"{}\"]` must be 1 to {} ASCII letters, digits, `-` or `_`",
+            acp_keys::KEY,
+            crate::wire::MESSAGE_ID_LENGTH
+        )
+    })
+}
+
 /// The local path a `file:` URI names.
 fn path_of(uri: &str) -> Option<String> {
     let rest = uri.strip_prefix("file://")?;
@@ -1628,8 +1673,21 @@ fn finish(shared: &mut Shared, session: &str, reason: &str) {
     held.spawners.clear();
     // A prompt the editor asked to stop ends as stopped, whichever way its turn ended.
     let reason = if held.cancelled { "cancelled" } else { reason };
-    if let Some(id) = held.prompt.take() {
-        shared.reply(id, Ok(json!({ "stopReason": reason })));
+    end_prompt(shared, session, Ok(json!({ "stopReason": reason })));
+}
+
+/// Answer the prompt waiting on `session`, if one is, and every retry of it (ACP-26). Every end of
+/// a prompt comes through here, so a keyed one is recorded however it ended.
+fn end_prompt(shared: &mut Shared, session: &str, outcome: Outcome) {
+    let Some(held) = shared.sessions.get_mut(session) else {
+        return;
+    };
+    let Some(id) = held.prompt.take() else {
+        return;
+    };
+    let (outcome, retries) = held.keys.end(outcome);
+    for id in std::iter::once(id).chain(retries) {
+        shared.reply_outcome(id, outcome.clone());
     }
 }
 
@@ -1982,10 +2040,8 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             };
             held.tools.clear();
             held.spawners.clear();
-            if let Some(id) = held.prompt.take() {
-                let (code, data) = failure_error(data);
-                shared.reply_error(id, code, message, data);
-            }
+            let (code, data) = failure_error(data);
+            end_prompt(&mut shared, &session, Err((code, message, data)));
         }
         name if name.ends_with(".request") => question(&mut shared, &session, name, data),
         _ => {}

@@ -39,6 +39,7 @@ pub mod acp;
 mod acp_auth;
 mod acp_envelope;
 mod acp_form;
+mod acp_keys;
 pub mod acp_loop;
 pub mod allowlist;
 mod answerers;

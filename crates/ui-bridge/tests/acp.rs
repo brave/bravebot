@@ -3837,6 +3837,15 @@ fn a_line_that_is_not_an_answer_leaves_the_question_waiting() {
     );
 }
 
+/// See that no model request arrives. A turn sends from a thread of its own and nothing signals a
+/// request that is never sent, so this waits a while for one.
+fn no_request(requests: &mpsc::Receiver<String>, why: &str) {
+    assert!(
+        requests.recv_timeout(Duration::from_millis(500)).is_err(),
+        "{why}"
+    );
+}
+
 /// Send every line of [`not_answers`] to `question`, and see that the turn stays where it is: the
 /// model, sent one request so far, is sent no other.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -3985,6 +3994,507 @@ fn an_answer_with_an_error_beside_an_approval_refuses() {
         server.join().unwrap();
         assert!(!project.join("output.txt").exists(), "{name}");
     }
+}
+
+/// The params of a `session/prompt` that carries `key` where ACP-26 reads one.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "each caller builds the value for this one call"
+)]
+fn keyed_params(session: &str, blocks: Value, key: &Value) -> Value {
+    json!({"sessionId": session, "prompt": blocks, "_meta": {"bravebot/idempotencyKey": key}})
+}
+
+impl Editor {
+    fn keyed(&mut self, session: &str, words: &str, key: &str) -> u64 {
+        self.request(
+            "session/prompt",
+            keyed_params(session, text(words), &json!(key)),
+        )
+    }
+
+    /// Whether nothing has answered `id` in what has been read.
+    fn unanswered(&self, id: u64) -> bool {
+        !self
+            .seen
+            .iter()
+            .any(|message| message["id"] == json!(id) && message.get("method").is_none())
+    }
+
+    /// How many questions have been put to the editor in what has been read.
+    fn questions(&self) -> usize {
+        self.seen
+            .iter()
+            .filter(|message| message["method"] == "session/request_permission")
+            .count()
+    }
+
+    fn updates_sent(&self) -> usize {
+        self.seen
+            .iter()
+            .filter(|message| message["method"] == "session/update")
+            .count()
+    }
+}
+
+/// The result of a keyed prompt that succeeded.
+fn keyed_result(stop: &str, message: &str) -> Value {
+    json!({"stopReason": stop, "_meta": {"bravebot/messageId": message}})
+}
+
+/// ACP-26. The agent says it reads keys, and still speaks version 1 to a client that offers 2.
+#[test]
+fn the_agent_advertises_prompt_keys_on_version_one() {
+    let (sent, written) = mpsc::channel();
+    let mut editor = Editor {
+        acp: Acp::new(
+            Box::new(move |message| drop(sent.send(message))),
+            Box::new(|| {}),
+            None,
+        ),
+        written,
+        seen: Vec::new(),
+        cursor: 0,
+        next: 0,
+    };
+    let id = editor.request(
+        "initialize",
+        json!({"protocolVersion": 2, "clientCapabilities": {}}),
+    );
+    let result = editor.response(id)["result"].clone();
+    assert_eq!(result["protocolVersion"], 1, "{result}");
+    assert_eq!(
+        result["agentCapabilities"]["_meta"]["bravebot/promptIdempotency"], true,
+        "{result}"
+    );
+}
+
+/// ACP-26. A keyed prompt sent again once it has ended, under a new request id, is answered with
+/// the result and message id it had. The model is asked once, nothing is said again, and the
+/// conversation holds the words once. The same key with other words is refused and leaves the
+/// record as it was.
+///
+/// Rejects: a retry that starts a turn, one answered with a new message id, a comparison that takes
+/// in `_meta` and so refuses a retry whose `_meta` differs, a replayed transcript, and a conflict
+/// that overwrites the record.
+#[test]
+fn a_keyed_prompt_sent_again_is_answered_as_before_and_runs_no_turn() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-replay");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 4], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.keyed(&session, "the marker words", "k1");
+    editor.answer_next(selected("reject-once"));
+    let done = editor.response(first);
+    assert_eq!(done["result"], keyed_result("end_turn", "acp-1"), "{done}");
+    let told = editor.updates_sent();
+
+    let mut params = keyed_params(&session, text("the marker words"), &json!("k1"));
+    params["_meta"]["attempt"] = json!(2);
+    params["idempotencyKey"] = json!("another");
+    let again = editor.request("session/prompt", params);
+    let replayed = editor.response(again);
+    assert_eq!(replayed["result"], done["result"], "{replayed}");
+
+    let clash = editor.keyed(&session, "other secret words", "k1");
+    let refused = editor.response(clash);
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    let said = refused["error"]["message"].as_str().unwrap();
+    assert!(said.contains("another prompt"), "{said}");
+    assert!(!said.contains("secret"), "{said}");
+    let again = editor.keyed(&session, "the marker words", "k1");
+    assert_eq!(editor.response(again)["result"], done["result"]);
+    assert_eq!(editor.updates_sent(), told, "something was said again");
+    assert_eq!(requests.try_iter().count(), 1, "a retry asked the model");
+
+    let next = editor.prompt(&session, text("and now this"));
+    let done = editor.response(next);
+    assert_eq!(done["result"], json!({"stopReason": "end_turn"}), "{done}");
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].matches("the marker words").count(),
+        1,
+        "{}",
+        sent[0]
+    );
+}
+
+/// ACP-26. A retry that arrives while the first prompt's turn runs waits for it: one question, one
+/// write, one turn, and both requests answered with its outcome. Any other prompt meanwhile is
+/// refused, and so is the key with other words.
+///
+/// Rejects: a retry refused as a second prompt, one answered before the turn ends, one that starts
+/// a second turn once the first ends, and an original request left unanswered.
+#[test]
+fn a_retry_while_the_turn_runs_waits_for_it_and_gets_its_outcome() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-running");
+    let mut replies = writing();
+    replies.push(endpoint::answer());
+    let (config, requests, _server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.keyed(&session, "write it", "k1");
+    editor.answer_next(selected("reject-once"));
+    let question = editor.next_question();
+
+    let retry = editor.keyed(&session, "write it", "k1");
+    let clash = editor.keyed(&session, "write something else", "k1");
+    let other = editor.keyed(&session, "write it", "k2");
+    let unkeyed = editor.prompt(&session, text("write it"));
+    let refused = editor.response(clash);
+    let said = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("another prompt"), "{refused}");
+    for id in [other, unkeyed] {
+        let refused = editor.response(id);
+        assert_eq!(
+            refused["error"]["message"], "a prompt is already running",
+            "{refused}"
+        );
+    }
+    assert!(editor.unanswered(retry), "the retry did not wait");
+
+    editor.approve(&question);
+    let done = editor.response(first);
+    assert_eq!(done["result"], keyed_result("end_turn", "acp-1"), "{done}");
+    let replayed = editor.response(retry);
+    assert_eq!(replayed["result"], done["result"], "{replayed}");
+    assert_eq!(editor.questions(), 2, "the trust question and one write");
+    assert_eq!(requests.try_iter().count(), 2, "one turn asks twice");
+    // A key refused because another prompt was running is recorded nowhere, and runs now.
+    let later = editor.keyed(&session, "write it", "k2");
+    assert_eq!(
+        editor.response(later)["result"],
+        keyed_result("end_turn", "acp-2")
+    );
+}
+
+/// ACP-26, ACP-4. A prompt the person stopped stays stopped: the waiting retry and every later one
+/// get `cancelled`, and no turn starts for the key again.
+///
+/// Rejects: a cancelled outcome left out of the record, so that a retry starts the turn over, and a
+/// waiting retry left unanswered by the stop.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_cancelled_keyed_prompt_stays_cancelled_when_sent_again() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-cancel");
+    let replies = vec!["hold".to_string(), endpoint::answer(), endpoint::answer()];
+    let (config, requests, _server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.keyed(&session, "one", "k1");
+    editor.answer_next(selected("reject-once"));
+    requests.recv_timeout(endpoint::LIMIT).expect("a request");
+    let retry = editor.keyed(&session, "one", "k1");
+    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": session}}));
+    for id in [first, retry] {
+        let done = editor.response(id);
+        assert_eq!(done["result"], keyed_result("cancelled", "acp-1"), "{done}");
+    }
+    let again = editor.keyed(&session, "one", "k1");
+    let done = editor.response(again);
+    assert_eq!(done["result"], keyed_result("cancelled", "acp-1"), "{done}");
+    no_request(&requests, "the turn was started again");
+    // A new key is a new prompt.
+    let new = editor.keyed(&session, "one", "k2");
+    assert_eq!(
+        editor.response(new)["result"],
+        keyed_result("end_turn", "acp-2")
+    );
+}
+
+/// ACP-26, ACP-24. `$/cancel_request` stops the prompt by the id of the request that sent it or of a
+/// retry waiting on it, and either way the key is recorded as cancelled.
+///
+/// Rejects: a cancel that matches only the first request's id, and one whose outcome is not recorded.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_cancel_request_for_a_prompt_or_its_retry_is_recorded_as_cancelled() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-cancel-request");
+    let replies = vec!["hold".to_string(), "hold".to_string(), endpoint::answer()];
+    let (config, requests, _server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    for (key, message, by_retry) in [("k1", "acp-1", false), ("k2", "acp-2", true)] {
+        let first = editor.keyed(&session, key, key);
+        if !by_retry {
+            editor.answer_next(selected("reject-once"));
+        }
+        requests.recv_timeout(endpoint::LIMIT).expect("a request");
+        let retry = editor.keyed(&session, key, key);
+        editor.cancel_request(json!({"requestId": if by_retry { retry } else { first }}));
+        for id in [first, retry] {
+            let done = editor.response(id);
+            assert_eq!(done["result"], keyed_result("cancelled", message), "{done}");
+        }
+        let again = editor.keyed(&session, key, key);
+        let done = editor.response(again);
+        assert_eq!(done["result"], keyed_result("cancelled", message), "{done}");
+    }
+    no_request(&requests, "a turn was started again");
+}
+
+/// ACP-26, ACP-4. A retry of a prompt held on the trust question asks no second question and answers
+/// none: the turn waits for the person, and both requests end as it does.
+///
+/// Rejects: a second question, a retry that releases the turn, and a retry refused.
+#[test]
+fn a_retry_at_the_trust_question_asks_nothing_more() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-trust");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 2], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.keyed(&session, "one", "k1");
+    let question = editor.next_question();
+    let retry = editor.keyed(&session, "one", "k1");
+    let flush = editor.prompt(&session, text("two"));
+    editor.response(flush);
+    assert!(editor.unanswered(retry), "the retry did not wait");
+    assert_eq!(editor.questions(), 1);
+    no_request(&requests, "the turn did not wait");
+    editor.send(json!({"jsonrpc": "2.0", "id": question["id"],
+        "result": {"outcome": selected("reject-once")}}));
+    for id in [first, retry] {
+        let done = editor.response(id);
+        assert_eq!(done["result"], keyed_result("end_turn", "acp-1"), "{done}");
+    }
+    assert_eq!(requests.try_iter().count(), 1);
+}
+
+/// ACP-26, ACP-4. Stopping a prompt held on the trust question answers its retry `cancelled` too, and
+/// a later retry neither asks the question again nor starts a turn.
+///
+/// Rejects: the stop at the trust question left out of the record.
+#[test]
+fn a_keyed_prompt_stopped_at_the_trust_question_stays_cancelled() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-trust-cancel");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 2], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.keyed(&session, "one", "k1");
+    editor.next_question();
+    let retry = editor.keyed(&session, "one", "k1");
+    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": session}}));
+    for id in [first, retry] {
+        let done = editor.response(id);
+        assert_eq!(done["result"], keyed_result("cancelled", "acp-1"), "{done}");
+    }
+    let again = editor.keyed(&session, "one", "k1");
+    let done = editor.response(again);
+    assert_eq!(done["result"], keyed_result("cancelled", "acp-1"), "{done}");
+    assert_eq!(editor.questions(), 1);
+    no_request(&requests, "the turn was started again");
+}
+
+/// ACP-26, ACP-8. A turn that failed is the outcome of its key: a retry gets the same error, code,
+/// sentence and `data`, and the model is not asked again.
+///
+/// Rejects: an error left out of the record, so that a retry runs the turn again, and one replayed
+/// without its `data`.
+#[test]
+fn a_failed_keyed_turn_is_replayed_as_it_failed() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-failed");
+    let replies = vec!["fail".to_string(), endpoint::answer()];
+    let (config, requests, _server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.keyed(&session, "one", "k1");
+    editor.answer_next(selected("reject-once"));
+    let done = editor.response(first);
+    assert_eq!(done["error"]["code"], -32603, "{done}");
+    assert_eq!(done["error"]["data"]["kind"], "refused", "{done}");
+    let again = editor.keyed(&session, "one", "k1");
+    let replayed = editor.response(again);
+    assert_eq!(replayed["error"], done["error"], "{replayed}");
+    assert_eq!(requests.try_iter().count(), 1, "the turn ran again");
+}
+
+/// ACP-26. A prompt the bridge refused to send is recorded too: the key is spent, so a retry gets the
+/// refusal even while another prompt runs, and the key takes no other words.
+///
+/// Rejects: a refusal from the send left out of the record.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_keyed_prompt_the_send_refuses_keeps_its_refusal() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-send-refused");
+    let (config, requests, _server) =
+        endpoint::endpoint(vec!["hold".to_string(), endpoint::answer()], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let picture = json!([{"type": "image", "mimeType": "image/tiff", "data": PICTURE_BASE64}]);
+    let params = keyed_params(&session, picture, &json!("k1"));
+    let first = editor.request("session/prompt", params.clone());
+    editor.answer_next(selected("reject-once"));
+    let refused = editor.response(first);
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    let running = editor.prompt(&session, text("two"));
+    requests.recv_timeout(endpoint::LIMIT).expect("a request");
+    let again = editor.request("session/prompt", params);
+    let replayed = editor.response(again);
+    assert_eq!(replayed["error"], refused["error"], "{replayed}");
+    assert!(editor.unanswered(running));
+    let clash = editor.keyed(&session, "three", "k1");
+    let clash = editor.response(clash);
+    let said = clash["error"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("another prompt"), "{clash}");
+}
+
+/// ACP-26, ACP-13. A command is a prompt like any other: sent again under its key it is not run
+/// again.
+///
+/// Rejects: keys read only for prompts that become turns.
+#[test]
+fn a_keyed_command_sent_again_does_not_run_again() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-command");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let mut editor = Editor::on_settings(commands_on(), &config.endpoint, &project);
+    let session = editor.session(&project);
+    for (key, message, command) in [("k1", "acp-1", "/status"), ("k2", "acp-2", "/compact")] {
+        let first = editor.keyed(&session, command, key);
+        if key == "k1" {
+            editor.answer_next(selected("reject-once"));
+        }
+        let done = editor.response(first);
+        assert_eq!(done["result"], keyed_result("end_turn", message), "{done}");
+        let said = editor.texts().len();
+        let again = editor.keyed(&session, command, key);
+        let replayed = editor.response(again);
+        assert_eq!(replayed["result"], done["result"], "{replayed}");
+        assert_eq!(editor.texts().len(), said, "{command} ran again");
+    }
+    no_request(&requests, "a command sent again reached the model");
+}
+
+/// ACP-26. A key is read from the one member of `_meta` and nowhere else. The top-level
+/// `idempotencyKey` of version 2, which a version 1 client may send, a `_meta` without the member,
+/// and words in the prompt that spell one are not keys: each such prompt runs its own turn and its
+/// result has no `_meta`.
+///
+/// Rejects: the top-level field read as a key, and a key read out of the prompt.
+#[test]
+fn only_the_meta_member_is_a_key() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-carrier");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 6], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let spelled = r#"{"_meta":{"bravebot/idempotencyKey":"k"}}"#;
+    let mut asked = false;
+    for extra in [
+        json!({"prompt": text("one"), "idempotencyKey": "k"}),
+        json!({"prompt": text("one"), "_meta": {"idempotencyKey": "k"}}),
+        json!({"prompt": text(spelled)}),
+    ] {
+        for _ in 0..2 {
+            let mut params = extra.clone();
+            params["sessionId"] = json!(session);
+            let id = editor.request("session/prompt", params);
+            if !std::mem::replace(&mut asked, true) {
+                editor.answer_next(selected("reject-once"));
+            }
+            let done = editor.response(id);
+            assert_eq!(done["result"], json!({"stopReason": "end_turn"}), "{done}");
+        }
+    }
+    assert_eq!(requests.try_iter().count(), 6);
+}
+
+/// ACP-26. A key is 1 to 64 ASCII letters, digits, `-` or `_`. Anything else in the member is
+/// refused before a question is put or a message id spent, and the refusal holds none of the prompt.
+///
+/// Rejects: an invalid key taken as no key, so that a client believes its prompt is guarded when it
+/// is not, and a key checked only once the prompt has been dispatched.
+#[test]
+fn a_key_that_is_not_one_is_refused_before_anything_is_done() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-invalid");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 2], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    for key in [
+        json!(""),
+        json!("a".repeat(65)),
+        json!("a b"),
+        json!("a.b"),
+        json!("é"),
+        json!(7),
+        json!(null),
+        json!(["k"]),
+    ] {
+        let params = keyed_params(&session, text("secret words"), &key);
+        let id = editor.request("session/prompt", params);
+        let refused = editor.response(id);
+        assert_eq!(refused["error"]["code"], -32602, "{key}: {refused}");
+        let said = refused["error"]["message"].as_str().unwrap();
+        assert!(said.contains("bravebot/idempotencyKey"), "{key}: {said}");
+        assert!(!said.contains("secret"), "{key}: {said}");
+    }
+    assert_eq!(editor.questions(), 0);
+    let longest = format!("aZ0-_{}", "a".repeat(59));
+    let id = editor.keyed(&session, "one", &longest);
+    editor.answer_next(selected("reject-once"));
+    let done = editor.response(id);
+    assert_eq!(done["result"], keyed_result("end_turn", "acp-1"), "{done}");
+    assert_eq!(requests.try_iter().count(), 1);
+}
+
+/// ACP-26. A prompt refused for its params is recorded under no key, and keys belong to the session
+/// that took them.
+///
+/// Rejects: a key recorded before the prompt is checked, and one record for every session.
+#[test]
+fn a_key_is_spent_only_by_a_prompt_its_session_took() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-scope");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 3], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let sessions = [editor.session(&project), editor.session(&project)];
+    let audio = json!([{"type": "audio", "mimeType": "audio/wav", "data": ""}]);
+    let params = keyed_params(&sessions[0], audio, &json!("k1"));
+    let refused = editor.request("session/prompt", params);
+    assert_eq!(editor.response(refused)["error"]["code"], -32602);
+    for (session, words) in sessions.iter().zip(["one", "two"]) {
+        let id = editor.keyed(session, words, "k1");
+        editor.answer_next(selected("reject-once"));
+        let done = editor.response(id);
+        assert_eq!(done["result"], keyed_result("end_turn", "acp-1"), "{done}");
+    }
+    assert_eq!(requests.try_iter().count(), 2);
 }
 
 /// ACP-16, ACP-25: a form is not answered by a line that is not an answer, and the answer that

@@ -162,6 +162,25 @@ does not stop a command. Other words stay text for the model: `/statuses`, `/mod
 command word that is not at the start of the first text block. A command sent while a prompt is
 running is refused as a second prompt is. Bypass stays unreachable from the editor.
 
+## Sending a prompt again
+
+An editor that lost the answer to a prompt can send it again without running it twice, if it put
+an idempotency key on the prompt: `_meta["bravebot/idempotencyKey"]` in the `session/prompt`
+parameters, holding 1 to 64 ASCII letters, digits, `-` or `_`, such as a UUID. The editor uses a new
+key for each prompt you send, and the same key only to send that prompt again. Brave Bot says it
+reads keys with `agentCapabilities._meta["bravebot/promptIdempotency"]` in its answer to
+`initialize`.
+
+Sent again while the turn runs, the prompt waits and both requests get the turn's answer. Sent again
+afterwards, it gets the same answer at once, with the same `_meta["bravebot/messageId"]`. Neither
+runs a turn, asks a question or repeats the conversation's messages. A prompt you stopped, or one
+that failed, stays that way: to ask for the work again, send it with a new key. The same key with a
+different prompt is refused.
+
+Keys are kept while the program runs, up to 4096 in a session. After that a new key is refused and
+you need a new session. Closing the editor ends the program and forgets them. The top-level
+`idempotencyKey` of protocol version 2 is not read, since Brave Bot speaks version 1.
+
 ## Several workspace roots
 
 Where the editor has more than one workspace root, it sends one as the session's directory and

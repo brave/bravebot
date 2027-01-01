@@ -11,6 +11,7 @@ governs:
   - crates/ui-bridge/src/acp_auth.rs
   - crates/ui-bridge/src/acp_envelope.rs
   - crates/ui-bridge/src/acp_form.rs
+  - crates/ui-bridge/src/acp_keys.rs
   - crates/agent/src/sign_in.rs
   - crates/cli/src/acp.rs
 documented-by: docs/website/docs/using/editors.md
@@ -446,9 +447,10 @@ shorten, was stopped, or failed, the result is the sentence the terminal ends it
 text and ends the prompt the same way.
 
 **While a prompt runs.** A prompt, a command or not, sent while another is running is refused with
-invalid parameters, and the running prompt goes on. The refusal does not depend on the text: the
-first block is parsed, which reads nothing, and the refusal is made before the command is looked up
-or carried out, so a command is never carried out in the middle of a turn.
+invalid parameters, and the running prompt goes on. The one exception is the running prompt sent
+again under its idempotency key, which waits for it ([ACP-26](#ACP-26)). The refusal does not
+depend on the text: the first block is parsed, which reads nothing, and the refusal is made before
+the command is looked up or carried out, so a command is never carried out in the middle of a turn.
 
 **Bypass.** `session/set_mode` still refuses `bypass` and every word but the three of
 [ACP-7](#ACP-7). No command in the list changes the mode.
@@ -1004,3 +1006,74 @@ leaves its question waiting because it says nothing about what the person decide
 `verified-by: bravebot_ui_bridge::acp::a_cancel_with_a_bad_envelope_stops_nothing_and_is_not_answered`
 `verified-by: bravebot_ui_bridge::acp::a_form_waits_past_a_line_that_is_not_an_answer`
 `verified-by: bravebot_ui_bridge::acp::the_binary_writes_only_protocol_messages_to_stdout`
+
+<a id="ACP-26"></a>
+### ACP-26: a `session/prompt` sent again under its idempotency key starts no second turn
+
+A version 1 `session/prompt` may carry an idempotency key in `params._meta["bravebot/idempotencyKey"]`,
+so that a client which saw no answer can send the prompt again. The key is read from that member
+and nowhere else. In particular a top-level `idempotencyKey`, which protocol version 2 defines and
+this version 1 server does not negotiate, is ignored, and so is anything the prompt's blocks spell.
+`initialize` says keys are read with `agentCapabilities._meta["bravebot/promptIdempotency"]`, set
+to `true`.
+
+**The key.** A key is 1 to 64 ASCII letters, digits, `-` or `_`, the rule a desktop or web client's
+[send id](session-view.md) follows. A member that holds anything else,
+null included, is refused with invalid parameters before anything is done, and is not read as no key.
+
+**The record.** A session keeps, for each keyed prompt it takes on, the SHA-256 of its `prompt`
+serialised with its members in sorted order, the `messageId` it was given, and how it ended. It is
+recorded when the prompt is taken on, before a question is put, a command is run or a turn is sent.
+A prompt refused before that, because its key or its blocks were refused, its session is unknown or
+another prompt is running, is recorded under no key. One session's keys say nothing to another. The
+record lasts as long as the session in this process and no longer.
+
+**A prompt sent again.** A `session/prompt` whose key the session has recorded, with an equal
+`prompt`, puts no question, runs no command, sends no turn, adds nothing to the conversation and
+sends no update again.
+
+- While the first one runs, its request waits, and is answered with the same outcome when that one
+  ends. A `$/cancel_request` naming a waiting retry stops the prompt as one naming the first does
+  ([ACP-24](#ACP-24)).
+- After it has ended, it is answered at once with the same outcome, also while another prompt runs.
+
+The outcome is the result or the error, `data` included. A prompt the editor stopped ended
+`cancelled` ([ACP-4](#ACP-4)) and stays so: sending it again starts nothing, and asking for the work
+again takes a new key. A failed turn is the same, and is replayed as it failed
+([ACP-8](#ACP-8)). A result, the first and each replay, holds the prompt's `messageId` in
+`_meta["bravebot/messageId"]`. The result of a prompt sent without a key
+holds no `_meta`.
+
+**Another prompt under a used key** is refused with invalid parameters, in words that quote neither
+prompt, and the record and any running turn are left as they were. Only `prompt` is compared, so a
+retry whose `_meta` or other members differ is the same prompt.
+
+**The limit.** A session records at most 4096 keys, as many as it records
+[send ids](session-view.md). The next new key is
+refused with invalid parameters and starts nothing, and a prompt under a key already recorded is
+still answered from its record. No record is dropped to make room, since a dropped key could be sent again and run twice.
+
+**Why a key outlasts a cancel and a failure.** A turn that was stopped or that failed may already
+have written a file or run a command. A retry is sent by a client that does not know what happened,
+so it is answered with what happened, and doing the work again takes a person's decision.
+
+**Why reading the key is not a branch on untrusted content.** The key is the editor's own metadata
+about its request, and the digest is compared only with a digest of the same editor's earlier
+prompt. Neither is read from anything a model wrote, a tool returned or a file held, and neither
+reaches the model.
+
+`verified-by: bravebot_ui_bridge::acp::the_agent_advertises_prompt_keys_on_version_one`
+`verified-by: bravebot_ui_bridge::acp::a_keyed_prompt_sent_again_is_answered_as_before_and_runs_no_turn`
+`verified-by: bravebot_ui_bridge::acp::a_retry_while_the_turn_runs_waits_for_it_and_gets_its_outcome`
+`verified-by: bravebot_ui_bridge::acp::a_cancelled_keyed_prompt_stays_cancelled_when_sent_again`
+`verified-by: bravebot_ui_bridge::acp::a_cancel_request_for_a_prompt_or_its_retry_is_recorded_as_cancelled`
+`verified-by: bravebot_ui_bridge::acp::a_retry_at_the_trust_question_asks_nothing_more`
+`verified-by: bravebot_ui_bridge::acp::a_keyed_prompt_stopped_at_the_trust_question_stays_cancelled`
+`verified-by: bravebot_ui_bridge::acp::a_failed_keyed_turn_is_replayed_as_it_failed`
+`verified-by: bravebot_ui_bridge::acp::a_keyed_prompt_the_send_refuses_keeps_its_refusal`
+`verified-by: bravebot_ui_bridge::acp::a_keyed_command_sent_again_does_not_run_again`
+`verified-by: bravebot_ui_bridge::acp::only_the_meta_member_is_a_key`
+`verified-by: bravebot_ui_bridge::acp::a_key_that_is_not_one_is_refused_before_anything_is_done`
+`verified-by: bravebot_ui_bridge::acp::a_key_is_spent_only_by_a_prompt_its_session_took`
+`verified-by: bravebot_ui_bridge::acp_keys::a_new_key_past_the_limit_is_refused_and_no_record_is_dropped`
+`verified-by: bravebot_ui_bridge::acp_keys::a_prompt_with_its_members_in_another_order_is_the_same_prompt`

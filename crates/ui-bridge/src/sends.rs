@@ -24,7 +24,7 @@ struct Sent {
     answer: Result<Value, Failure>,
 }
 
-fn digest(params: &Value) -> [u8; 32] {
+pub(crate) fn digest(params: &Value) -> [u8; 32] {
     Sha256::digest(serde_json::to_vec(params).unwrap_or_default()).into()
 }
 
