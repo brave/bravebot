@@ -25,6 +25,20 @@ docs/specs/commits.md:COMMIT-9: taking a turn back takes its commit back, as one
 docs/specs/commits.md:COMMIT-10: a rewind point holds the commit its turn made, and a resume brings it back
 docs/specs/commits.md:COMMIT-11: every front end commits and rewinds through one shared implementation
 docs/specs/references.md:REFER-5: a `repository` entry is fetched once, with the person's yes, into `~/.bravebot/references`
+docs/specs/remote-agents.md:REMOTE-1: only a definition in the person's own directory may name a remote agent
+docs/specs/remote-agents.md:REMOTE-2: a remote definition holds no key that restricts a local run
+docs/specs/remote-agents.md:REMOTE-3: no other definition replaces a remote one
+docs/specs/remote-agents.md:REMOTE-4: the managed layer may forbid remote delegates and declares none
+docs/specs/remote-agents.md:REMOTE-5: the first use puts the card's host and the endpoint to the person
+docs/specs/remote-agents.md:REMOTE-6: every request passes the egress gate and follows no redirect
+docs/specs/remote-agents.md:REMOTE-7: a token is named in the definition and read when it is sent
+docs/specs/remote-agents.md:REMOTE-8: what is sent is the definition's body and the planner's task
+docs/specs/remote-agents.md:REMOTE-9: a private task is asked about at every delegation
+docs/specs/remote-agents.md:REMOTE-10: a remote delegation is gated as a delegation, and only the turn's planner makes one
+docs/specs/remote-agents.md:REMOTE-11: the reply is untrusted and private, and the planner is told its length and its ending
+docs/specs/remote-agents.md:REMOTE-12: the card and the reply are read outside the driver
+docs/specs/remote-agents.md:REMOTE-13: a remote delegate has no capability here and is one bounded request
+docs/specs/remote-agents.md:REMOTE-14: the trail records the host, the task length and the ending
 docs/specs/retrieval.md:RETRIEVE-11: the key goes only to the host it was issued for
 docs/specs/sandboxing.md:SANDBOX-32: a person may remember a reviewed prefix for an unconfined line, for programs on a hand-written list only
 docs/specs/worktrees.md:WORKTREE-1: `--worktree` starts a fresh interactive session in a worktree made for it
